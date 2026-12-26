@@ -73,6 +73,10 @@ public final class WatchAppStore {
     var earlierLoads: [String: WatchEarlierLoad] = [:]
     /// Open conversations that aren't in the list, for example from a notification. Loaded by themselves.
     var guestSessions: [String: WatchSessionSnapshot] = [:]
+    /// The last tap on a question of an open conversation. See `WatchAppStore+Question`.
+    var questionAnswers: [String: WatchQuestionAnswer] = [:]
+    /// How the open board behaves: `--watch-scene chat-history`.
+    @ObservationIgnored var sampleConversation: WatchSampleConversation?
     /// Set by the open chat, so that earlier messages wait until it has come to rest.
     @ObservationIgnored var isChatScrolling = false
     @ObservationIgnored var detailStamps: [String: Int] = [:]
@@ -211,6 +215,7 @@ public final class WatchAppStore {
         case .devices: navigationPath = [.devices]
         case .chat(let id):
             navigationPath = [.chat(cascadeId: id)]
+            openSampleConversation(id)
         case .artifact(let id): navigationPath = [.chat(cascadeId: id), .artifact(cascadeId: id)]
         case .changes(let id): navigationPath = [.chat(cascadeId: id), .changes(cascadeId: id)]
         case .approval(let approval, let progress):
@@ -1574,9 +1579,7 @@ public final class WatchAppStore {
             }
             // Preserve Watch-hydrated details across lightweight background pushes so the open
             // chat screen never flashes blank; re-fetch if step/status advanced while viewing.
-            mergedSnapshot.sessions[idx].recentMessages = previous.recentMessages
-            mergedSnapshot.sessions[idx].artifactSummary = previous.artifactSummary
-            mergedSnapshot.sessions[idx].changes = previous.changes
+            mergedSnapshot.sessions[idx] = incoming.keepingDetails(of: previous)
             let unchangedProgress = previous.status == incoming.status
                 && previous.currentStepIndex == incoming.currentStepIndex
                 && previous.totalSteps == incoming.totalSteps

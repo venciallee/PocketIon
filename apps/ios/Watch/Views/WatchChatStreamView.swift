@@ -1,8 +1,10 @@
-import SwiftUI
 import AntigravityData
+import SwiftUI
 
-/// Screen `W03_CHAT_STREAM`: Watch v4 Conversation built on `WatchFrame`, `WatchWords`, `WatchRow`, `WatchButton`, and `WatchMark`.
+/// Screen `W03_CHAT_STREAM`: a conversation. What you said, what it did, what it answered.
 public struct WatchChatStreamView: View {
+    private static let freshFor: TimeInterval = 5
+
     @Bindable public var store: WatchAppStore
     public let cascadeId: String
     public var onBack: () -> Void
@@ -13,82 +15,26 @@ public struct WatchChatStreamView: View {
         self.onBack = onBack
     }
 
-    private var resolvedSession: WatchSessionSnapshot? {
-        store.session(for: cascadeId)
-    }
+    private var session: WatchSessionSnapshot? { store.session(for: cascadeId) }
 
     public var body: some View {
         Group {
-            if let session = resolvedSession {
-                WatchChatStreamContentView(store: store, session: session, onBack: onBack)
+            if let session {
+                WatchConversationView(store: store, session: session, onBack: onBack)
             } else {
-                unavailableSessionView
+                WatchMissingConversationView(store: store, cascadeId: cascadeId, onBack: onBack)
             }
         }
+        .environment(\.watchHoldsStill, store.isVerificationMode && !WatchAppStore.showsSampleMotion)
         .onAppear {
-            let needsFreshTail = resolvedSession == nil
-                || resolvedSession?.status == .running
-                || resolvedSession?.status == .waitingApproval
-                || Date().timeIntervalSince(store.lastSnapshotAppliedAt) >= 5.0
-            if needsFreshTail {
-                store.requestRefreshFromPhone(
-                    userInitiated: false,
-                    allowColdWakeRetry: false,
-                    focusCascadeId: cascadeId
-                )
-            }
+            let isMoving = session.map { [.running, .waitingApproval].contains($0.status) } ?? true
+            guard isMoving || Date().timeIntervalSince(store.lastSnapshotAppliedAt) >= Self.freshFor else { return }
+            store.requestRefreshFromPhone(userInitiated: false, allowColdWakeRetry: false, focusCascadeId: cascadeId)
         }
-    }
-
-    private var unavailableSessionView: some View {
-        WatchFrame(
-            title: "Session",
-            hasBottomDock: false,
-            leftControl: {
-                WatchGlassCircleButton(
-                    systemName: "chevron.left",
-                    accessibilityLabel: "Back",
-                    accessibilityId: "watch.nav.back",
-                    action: onBack
-                )
-            },
-            bodyContent: {
-                WatchWords(spacing: WatchMetrics.sibling) {
-                    WatchMark.tile("applewatch.radiowaves.left.and.right", tone: .neutral)
-                    Text("Session unavailable")
-                        .watchFont(.read, weight: .semibold)
-                        .foregroundStyle(WatchTheme.ink)
-                    Text("Waiting for iPhone sync or the session has ended.")
-                        .watchFont(.glance)
-                        .foregroundStyle(WatchTheme.soft)
-                        .fixedSize(horizontal: false, vertical: true)
-                    WatchQuietLink(
-                        "Open on iPhone",
-                        systemName: "iphone",
-                        accessibilityId: "watch.chat.unavailable.openOnPhone"
-                    ) {
-                        store.openOnPhone(cascadeId: cascadeId, target: .chat)
-                    }
-                    .padding(.top, WatchMetrics.pair)
-                }
-                .accessibilityIdentifier("watch.chat.unavailable")
-            },
-            bottomDock: { EmptyView() }
-        )
     }
 }
 
-private struct WatchChatStreamContentView: View {
-    @Bindable var store: WatchAppStore
-    let session: WatchSessionSnapshot
-    var onBack: () -> Void
-    /// Starts without an edge: a position tied to one ignores the first move to an offset.
-    @State private var scrollPosition = ScrollPosition()
-    @State private var place = WatchScrollPlace()
-    @State private var lastSeenMessageId: String?
-    @State private var isOpening = true
-    @State private var lastReplyTop: CGFloat?
-
+private struct WatchConversationView: View {
     private struct OpeningStep: Equatable {
         var isLoaded: Bool
         var top: CGFloat?
@@ -96,56 +42,240 @@ private struct WatchChatStreamContentView: View {
 
     /// Long enough for a page of messages to be laid out.
     private static let openingSettleTime: Duration = .milliseconds(300)
+    private static let filesFailedId = "watch.chat.retryFiles"
 
-    private var sessionLinkState: WatchLinkState {
-        store.linkState(for: session)
-    }
+    @Bindable var store: WatchAppStore
+    let session: WatchSessionSnapshot
+    let onBack: () -> Void
 
-    private var renderedMessages: [WatchChatBubbleItem] {
-        store.displayedMessages(for: session)
-    }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.watchLanguage) private var language
+    /// Starts without an edge: a position tied to one ignores the first move to an offset.
+    @State private var scrollPosition = ScrollPosition()
+    @State private var place = WatchScrollPlace()
+    @State private var lastSeenMessageId: String?
+    @State private var isOpening = true
+    @State private var openingTop: CGFloat?
+    @State private var told: WatchToldCard?
 
-    private var transcript: WatchTranscript? {
-        store.transcripts[session.cascadeId]
-    }
+    private var cascadeId: String { session.cascadeId }
+    private var messages: [WatchChatBubbleItem] { store.displayedMessages(for: session) }
+    private var transcript: WatchTranscript? { store.transcripts[cascadeId] }
+    private var isLoading: Bool { store.isLoadingSessionDetail(for: cascadeId) }
+    private var hasNewerPage: Bool { transcript?.hasNewerPage == true }
 
     /// Messages that arrived below while the user was reading further up.
-    private var unseenCount: Int {
+    private func unseenCount(in messages: [WatchChatBubbleItem]) -> Int {
         guard !place.isAtEnd, let lastSeenMessageId,
-              let seen = renderedMessages.lastIndex(where: { $0.id == lastSeenMessageId }) else { return 0 }
-        return renderedMessages.count - 1 - seen
-    }
-
-    /// The reply to start reading at. Nil opens at the end: at a command to approve, or at your own message.
-    private var openingReplyId: String? {
-        guard isOpening, activePendingApproval == nil, let last = renderedMessages.last, !last.isUser else { return nil }
-        return last.id
+              let seen = messages.lastIndex(where: { $0.id == lastSeenMessageId }) else { return 0 }
+        return messages.count - 1 - seen
     }
 
     /// Your last message, while the conversation has not confirmed it yet.
     private var justSentText: String? {
-        guard let last = renderedMessages.last, last.isUser, last.stepIndex == nil else { return nil }
+        guard let last = messages.last, last.isUser, last.stepIndex == nil else { return nil }
         return last.text
     }
 
-    private var hasNewerPage: Bool { transcript?.hasNewerPage == true }
-
-    private func showLatest() {
-        store.showLatestMessages(for: session.cascadeId)
-        scrollPosition.scrollTo(edge: .bottom)
+    var body: some View {
+        let messages = messages
+        let page = WatchConversationPage(
+            session: session, messages: messages, link: store.linkState(for: session), answer: store.questionAnswers[cascadeId]
+        )
+        WatchFrame(
+            title: session.title.isEmpty ? PocketIonWords.conversation(language) : session.title,
+            scrollBehavior: scrollBehavior(page),
+            leftControl: {
+                WatchGlassCircleButton(
+                    systemName: "chevron.left",
+                    accessibilityLabel: PocketIonWords.back(language),
+                    accessibilityId: "watch.nav.back",
+                    action: onBack
+                )
+            },
+            rightControl: { WatchConversationControl(control: page.control, cascadeId: cascadeId, store: store) },
+            bodyContent: { content(page, isEmpty: messages.isEmpty) },
+            bottomDock: { EmptyView() }
+        )
+        .onAppear {
+            store.advertiseHandoff(cascadeId: cascadeId, target: .chat)
+            store.requestSessionDetailIfNeeded(for: cascadeId)
+        }
+        .onDisappear { store.isChatScrolling = false }
+        .onChange(of: store.isPhoneReachable) { _, reachable in
+            if reachable {
+                store.requestSessionDetailIfNeeded(for: cascadeId)
+                loadEarlier(from: place)
+            }
+        }
+        .onChange(of: transcript) { old, new in
+            if hasNewerPage, place.isAtEnd {
+                showLatest()
+                return
+            }
+            // A page of tool steps can add nothing to read. Then nothing scrolls either, so go on from here.
+            guard place.isNearStart, let old, let new, old.earlierCursor != new.earlierCursor,
+                  old.messages.count == new.messages.count else { return }
+            store.loadEarlierMessages(for: cascadeId)
+        }
+        .onChange(of: messages.last?.id, initial: true) { old, last in
+            guard place.isAtEnd || isOpening else { return }
+            lastSeenMessageId = last
+            // Someone at the end stays at the end.
+            if old != nil, old != last, !isOpening { moveToEnd() }
+        }
+        .onChange(of: justSentText) { _, text in
+            if text != nil { moveToEnd() }
+        }
+        .task(id: OpeningStep(isLoaded: transcript != nil, top: openingTop)) {
+            guard transcript != nil, (try? await Task.sleep(for: Self.openingSettleTime)) != nil else { return }
+            isOpening = false
+        }
+        .onChange(of: isOpening) {
+            showSamplePlace(messages)
+            loadEarlier(from: place)
+        }
+        .task(id: told) {
+            guard told != nil, !(store.sampleConversation?.isCardTold ?? false),
+                  (try? await Task.sleep(for: WatchToldCard.duration)) != nil else { return }
+            told = nil
+        }
+        .overlay { newMessagesPill(unseenCount(in: messages)) }
     }
 
-    private var scrollBehavior: WatchScrollBehavior {
+    // MARK: - Page
+
+    @ViewBuilder
+    private func content(_ page: WatchConversationPage, isEmpty: Bool) -> some View {
+        VStack(alignment: .leading, spacing: WatchMetrics.sibling) {
+            if isEmpty, page.items.isEmpty {
+                nothingHere
+            } else {
+                if store.hasEarlierMessages(for: cascadeId) {
+                    WatchEarlierRow(store: store, cascadeId: cascadeId)
+                }
+                ForEach(Array(page.items.enumerated()), id: \.element.id) { index, item in
+                    WatchChatItemView(content: item.content, store: store, cascadeId: cascadeId, told: told, onTap: tapCard)
+                        .background { if isOpening, item.id == page.openingId { openingReader } }
+                        .padding(.top, page.beginsTurn(at: index) ? WatchChatMetrics.turnGap : 0)
+                        .modifier(WatchFadeIn(isNew: !isOpening && transcript?.lastChange == .earlier))
+                        .transition(settling)
+                }
+                if let files = page.files { fileCards(files) }
+                if let live = page.live { WatchLiveLine(live: live, progress: page.progress) }
+                if !session.hasHydratedDetails, !isLoading, let failure = store.detailFailureByCascadeId[cascadeId] {
+                    retryLine(failure)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, WatchMetrics.wordEdge)
+        .padding(.top, WatchChatMetrics.wordsLift)
+        // Only what comes at the end moves in. A page above must not push the line being read.
+        .animation(isOpening || !place.isAtEnd ? nil : moving, value: page.items.last?.id)
+    }
+
+    /// Sent words and new replies come up from a little below.
+    private var settling: AnyTransition {
+        reduceMotion ? .opacity : .opacity.combined(with: .offset(y: WatchMetrics.padding))
+    }
+
+    private var moving: Animation { WatchMotion.adaptive(WatchMotion.move, reduceMotion: reduceMotion) }
+
+    private var openingReader: some View {
+        Color.clear.onGeometryChange(for: CGFloat.self) {
+            $0.frame(in: .named(WatchScrollBehavior.contentSpace)).minY
+        } action: {
+            openingTop = $0
+        }
+    }
+
+    /// Never an empty page that looks like an answer: it says whether there is nothing, or nothing came.
+    @ViewBuilder private var nothingHere: some View {
+        if isLoading {
+            WatchTurningRing()
+                .frame(maxWidth: .infinity)
+                .accessibilityElement()
+                .accessibilityLabel(PocketIonWords.loading(PocketIonWords.conversation(language).lowercased(), language))
+                .accessibilityIdentifier("watch.chat.loadingDetail")
+        } else if session.hasHydratedDetails {
+            quietLine(PocketIonWords.noMessages(language), "watch.chat.empty")
+        } else if store.canReachPhone {
+            retryLine(store.detailFailureByCascadeId[cascadeId])
+        } else {
+            quietLine(PocketIonWords.bringIPhoneNearby(language), "watch.chat.needsPhone")
+        }
+    }
+
+    private func quietLine(_ words: String, _ accessibilityId: String) -> some View {
+        Text(words)
+            .watchFont(.glance)
+            .watchBoardLines(.glance)
+            .foregroundStyle(WatchTheme.soft)
+            .accessibilityIdentifier(accessibilityId)
+    }
+
+    private func retryLine(_ failure: WatchDetailFailure?, _ accessibilityId: String = "watch.chat.retryDetail") -> some View {
+        let (reason, canRetry) = store.loadFailureWords(failure, in: cascadeId)
+        return WatchRetryLine(reason: reason, canRetry: canRetry, accessibilityId: accessibilityId) {
+            store.requestSessionDetailIfNeeded(for: cascadeId, force: true)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: - Files
+
+    @ViewBuilder
+    private func fileCards(_ files: WatchFileList) -> some View {
+        VStack(alignment: .leading, spacing: WatchMetrics.sibling) {
+            ForEach(files.cards) { card in
+                WatchThingCard(
+                    systemName: card.systemName, text: card.text(language), told: told?.id == card.id ? told?.words : nil,
+                    accessibilityId: card.kind == .changes ? "watch.chat.changesCard" : "watch.chat.fileCard"
+                ) {
+                    tapCard(card.id, card)
+                }
+                .padding(.horizontal, WatchChatMetrics.cardOutset)
+            }
+            if files.moreCount > 0 {
+                quietLine(PocketIonWords.moreOnIPhone(files.moreCount, language), "watch.chat.moreFiles")
+            }
+            // Reading them failed. That is not the same as nothing made.
+            if let failure = files.failure { retryLine(failure, Self.filesFailedId) }
+        }
+        .padding(.top, WatchMetrics.sibling)
+    }
+
+    /// A card doesn't open here. It says where for a moment, and the iPhone goes there.
+    private func tapCard(_ id: String, _ file: WatchFileCard?) {
+        let target: WatchPhoneHandoffTarget
+        switch file?.kind {
+        case .changes?: target = .changes
+        case .some where file?.path.isEmpty == false || file?.role != nil: target = .artifact
+        default: target = .chat
+        }
+        let isSent = store.continueOnPhone(
+            cascadeId: cascadeId, target: target, path: target == .artifact ? file?.path : nil
+        )
+        if !isSent { WatchHaptics.failure() }
+        let words = isSent ? PocketIonWords.onIPhoneOrMac(language) : PocketIonWords.noIPhone(language)
+        withAnimation(WatchMotion.fade) { told = WatchToldCard(id: id, words: words) }
+        AccessibilityNotification.Announcement(words).post()
+    }
+
+    // MARK: - Place
+
+    private func scrollBehavior(_ page: WatchConversationPage) -> WatchScrollBehavior {
         WatchScrollBehavior(
             position: $scrollPosition,
             isOpening: $isOpening,
-            openingTop: openingReplyId == nil ? nil : lastReplyTop,
+            openingTop: page.openingId == nil ? nil : openingTop.map { $0 - WatchChatMetrics.wordsLift },
             pageAbove: transcript?.lastChange == .earlier ? transcript?.earlierCursor ?? 0 : nil,
             onPlaceChange: { newPlace in
                 if newPlace != place {
                     place = newPlace
                     if newPlace.isAtEnd {
-                        lastSeenMessageId = renderedMessages.last?.id
+                        lastSeenMessageId = messages.last?.id
                         if hasNewerPage { showLatest() }
                     }
                 }
@@ -158,531 +288,197 @@ private struct WatchChatStreamContentView: View {
     /// Takes the place as an argument: `place` can still hold the previous one right after it is set.
     private func loadEarlier(from place: WatchScrollPlace) {
         guard !isOpening, place.isNearStart else { return }
-        store.loadEarlierMessages(for: session.cascadeId)
+        store.loadEarlierMessages(for: cascadeId)
     }
 
-    private var activePendingApproval: WatchPendingApproval? {
-        guard session.status == .waitingApproval else { return nil }
-        return session.pendingApproval
+    private func moveToEnd() {
+        withAnimation(moving) {
+            scrollPosition.scrollTo(edge: .bottom)
+        }
     }
 
-    private var clampedCurrentStep: Int {
-        max(1, session.currentStepIndex)
+    private func showLatest() {
+        store.showLatestMessages(for: cascadeId)
+        moveToEnd()
     }
 
-    private var clampedTotalSteps: Int {
-        max(clampedCurrentStep, max(1, session.totalSteps))
+    /// The boards show a conversation at places it doesn't open at by itself.
+    private func showSamplePlace(_ messages: [WatchChatBubbleItem]) {
+        guard let sample = store.sampleConversation, !isOpening else { return }
+        switch sample.place {
+        case .latest: break
+        case .start: scrollPosition.scrollTo(y: 0)
+        case .end: scrollPosition.scrollTo(edge: .bottom)
+        }
+        if sample.isCardTold, let last = messages.last {
+            told = WatchToldCard(id: "\(last.id)-full", words: PocketIonWords.onIPhoneOrMac(language))
+        }
     }
 
-    private var stepProgressFraction: Double {
-        Double(clampedCurrentStep) / Double(clampedTotalSteps)
+    @ViewBuilder
+    private func newMessagesPill(_ count: Int) -> some View {
+        ZStack {
+            if count > 0 || hasNewerPage {
+                WatchNewMessagesPill(count: count, action: showLatest)
+                    .transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .ignoresSafeArea()
+        .animation(WatchMotion.fade, value: count > 0 || hasNewerPage)
     }
+}
 
-    private var stepLabelText: String {
-        "\(clampedCurrentStep)/\(clampedTotalSteps)"
-    }
+// MARK: - The control beside Back
 
-    private var headlineSummaryMessage: WatchChatBubbleItem? {
-        renderedMessages.last(where: { !$0.isUser }) ?? renderedMessages.last
-    }
+private struct WatchConversationControl: View {
+    let control: WatchConversationPage.Control
+    let cascadeId: String
+    let store: WatchAppStore
+
+    @Environment(\.watchLanguage) private var language
 
     var body: some View {
-        WatchFrame(
-            title: session.title,
-            hasBottomDock: activePendingApproval != nil,
-            scrollBehavior: scrollBehavior,
-            leftControl: {
-                WatchGlassCircleButton(
-                    systemName: "chevron.left",
-                    accessibilityLabel: "Back",
-                    accessibilityId: "watch.nav.back",
-                    action: onBack
-                )
-            },
-            rightControl: {
-                if activePendingApproval != nil {
-                    stepIndicatorPill
-                } else {
-                    HStack(spacing: WatchMetrics.sibling) {
-                        stepIndicatorPill
-                        WatchGlassCircleButton(
-                            systemName: "mic",
-                            accessibilityLabel: "Reply by voice",
-                            accessibilityId: "watch.chat.voiceFab"
-                        ) {
-                            store.openVoiceInput(for: session.cascadeId)
-                        }
-                    }
-                }
-            },
-            bodyContent: {
-                VStack(alignment: .leading, spacing: WatchMetrics.sibling) {
-                    WatchWords(spacing: WatchMetrics.sibling) {
-                        Text(session.title)
-                            .watchFont(.read, weight: .semibold)
-                            .foregroundStyle(WatchTheme.ink)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-
-                        if let approval = activePendingApproval, transcript?.messages.isEmpty != false {
-                            approvalSummaryWords(approval)
-                        } else if renderedMessages.isEmpty {
-                            if store.isLoadingSessionDetail(for: session.cascadeId) {
-                                HStack(spacing: WatchMetrics.pair) {
-                                    ProgressView()
-                                        .tint(WatchTheme.soft)
-                                    Text("Loading messages…")
-                                        .watchFont(.glance)
-                                        .foregroundStyle(WatchTheme.soft)
-                                }
-                                .accessibilityIdentifier("watch.chat.loadingDetail")
-                            } else if !session.hasHydratedDetails {
-                                if !store.isPhoneReachable {
-                                    Text("Bring iPhone nearby to load messages")
-                                        .watchFont(.glance)
-                                        .foregroundStyle(WatchTheme.soft)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                } else {
-                                    retryDetailButton
-                                }
-                            }
-                        } else {
-                            if store.hasEarlierMessages(for: session.cascadeId) {
-                                earlierRow
-                            }
-                            ForEach(renderedMessages) { message in
-                                messageRow(message)
-                            }
-                            if !session.hasHydratedDetails, store.detailFailureByCascadeId[session.cascadeId] != nil,
-                               !store.isLoadingSessionDetail(for: session.cascadeId) {
-                                retryDetailButton
-                            }
-                        }
-
-                        if !sessionLinkState.isOk && session.status != .done {
-                            WatchCachedText(words: cachedLineWords, snapshot: store.snapshot)
-                                .watchFont(.glance)
-                                .foregroundStyle(WatchTheme.soft)
-                                .accessibilityIdentifier("watch.chat.cachedLabel")
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: WatchMetrics.sibling) {
-                        if let approval = activePendingApproval {
-                            pendingCommandCard(approval)
-                        }
-
-                        if let artifact = session.artifactSummary {
-                            artifactCard(artifact)
-                        }
-
-                        if let changes = session.changes, changes.totalFiles > 0 {
-                            diffSummaryPill(changes)
-                        }
-
-                        if activePendingApproval != nil {
-                            replyByVoiceRow
-                        }
-                    }
-                    .padding(.horizontal, WatchMetrics.shapeEdge)
-                }
-            },
-            bottomDock: {
-                if let approval = activePendingApproval {
-                    WatchButton(
-                        "Review",
-                        accessibilityId: "watch.chat.reviewButton"
-                    ) {
-                        store.activeApprovalSheet = approval
-                    }
-                }
-            }
-        )
-        .onAppear {
-            store.advertiseHandoff(cascadeId: session.cascadeId, target: .chat)
-            store.requestSessionDetailIfNeeded(for: session.cascadeId)
+        ZStack(alignment: .trailing) {
+            pill.transition(.opacity)
         }
-        .onDisappear { store.isChatScrolling = false }
-        .onChange(of: store.isPhoneReachable) { _, reachable in
-            if reachable {
-                store.requestSessionDetailIfNeeded(for: session.cascadeId)
-                loadEarlier(from: place)
-            }
-        }
-        .onChange(of: transcript) { old, new in
-            if hasNewerPage, place.isAtEnd {
-                showLatest()
-                return
-            }
-            // A page of tool steps can add nothing to read. Then nothing scrolls either, so go on from here.
-            guard place.isNearStart, let old, let new, old.earlierCursor != new.earlierCursor,
-                  old.messages.count == new.messages.count else { return }
-            store.loadEarlierMessages(for: session.cascadeId)
-        }
-        .onChange(of: renderedMessages.last?.id, initial: true) { _, last in
-            if place.isAtEnd || isOpening { lastSeenMessageId = last }
-        }
-        .onChange(of: justSentText) { _, text in
-            if text != nil { scrollPosition.scrollTo(edge: .bottom) }
-        }
-        .task(id: OpeningStep(isLoaded: transcript != nil, top: lastReplyTop)) {
-            guard transcript != nil, (try? await Task.sleep(for: Self.openingSettleTime)) != nil else { return }
-            isOpening = false
-        }
-        .onChange(of: isOpening) { loadEarlier(from: place) }
-        .overlay(alignment: .bottom) {
-            if unseenCount > 0 || hasNewerPage { newMessagesPill }
-        }
+        .animation(WatchMotion.fade, value: control)
     }
 
-    // MARK: - Step Indicator
-
-    private var stepIndicatorPill: some View {
-        HStack(spacing: WatchMetrics.pair) {
-            stepIndicatorMark
-            Text(stepLabelText)
-                .watchFont(.glance, weight: .semibold)
-                .foregroundStyle(WatchTheme.soft)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-        }
-        .fixedSize(horizontal: true, vertical: false)
-        .accessibilityLabel("Step \(clampedCurrentStep) of \(clampedTotalSteps)")
-    }
-
-    private var cachedLineWords: String {
-        if case .hostOffline(let name) = sessionLinkState {
-            return "\(name) offline"
-        }
-        return "Cached"
-    }
-
-    @ViewBuilder
-    private var stepIndicatorMark: some View {
-        if !sessionLinkState.isOk && session.status != .done {
-            WatchMark.ring(.openRingOnly(tint: WatchTheme.soft), size: 18)
-        } else {
-            switch session.status {
-            case .running:
-                WatchMark.progress(
-                    clampedTotalSteps > 1 ? stepProgressFraction : nil,
-                    size: 18,
-                    tint: WatchTheme.ink,
-                    isAnimated: !store.isVerificationMode
-                )
-            case .waitingApproval:
-                WatchMark.ring(.openRingOnly(tint: WatchTheme.ink), size: 18)
-            case .done:
-                WatchMark.ring(.openRingOnly(tint: WatchTheme.emerald), size: 18)
-            case .error:
-                WatchMark.ring(.openRingOnly(tint: WatchTheme.coral), size: 18)
-            case .idle:
-                WatchMark.ring(.openRingOnly(tint: WatchTheme.soft), size: 18)
-            }
-        }
-    }
-
-    // MARK: - Approval-Focused & Standard Messages
-
-    @ViewBuilder
-    private func approvalSummaryWords(_ approval: WatchPendingApproval) -> some View {
-        if let summary = headlineSummaryMessage {
-            Text(summary.text)
-                .watchFont(.read)
-                .foregroundStyle(WatchTheme.ink)
-                .lineSpacing(2)
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
-        } else if let detail = approval.detailSummary, !detail.isEmpty {
-            Text(detail)
-                .watchFont(.read)
-                .foregroundStyle(WatchTheme.ink)
-                .lineSpacing(2)
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-
-        let remainingMessages = renderedMessages.filter { $0.id != headlineSummaryMessage?.id }
-        ForEach(remainingMessages) { message in
-            messageRow(message)
-        }
-    }
-
-    private func pendingCommandCard(_ approval: WatchPendingApproval) -> some View {
-        WatchRow(
-            title: approval.promptTitle,
-            action: {
+    @ViewBuilder private var pill: some View {
+        switch control {
+        case .reply:
+            WatchVoicePill(.reply(cascadeId: cascadeId), accessibilityId: "watch.chat.voiceFab")
+        case .answer(let requestId):
+            WatchAnswerPill(target: .answer(cascadeId: cascadeId, requestId: requestId))
+        case .review(let approval):
+            WatchPill(
+                PocketIonWords.review(language), systemName: "chevron.right", isPrimary: true,
+                accessibilityId: "watch.chat.reviewButton"
+            ) {
                 store.activeApprovalSheet = approval
-            },
-            lead: {
-                WatchMark.tile("terminal.fill", tone: .amber)
-            },
-            subtitle: {
-                Text(approval.commandLine)
-                    .watchFont(.mono)
-                    .foregroundStyle(WatchTheme.soft)
             }
-        )
-        .accessibilityIdentifier("watch.chat.pendingApprovalBanner")
+        case .onIPhone:
+            WatchPill(
+                PocketIonWords.onIPhone(language), systemName: "iphone", isPrimary: true, accessibilityId: "watch.chat.onIPhone"
+            ) {
+                store.openOnPhone(cascadeId: cascadeId, target: .chat)
+            }
+        case .cut:
+            let link = store.linkState(for: store.session(for: cascadeId))
+            let words = link.blockedAnswerWords(language) ?? PocketIonWords.noIPhone(language)
+            WatchGlassCircleButton(
+                systemName: link.approvalBlockedSymbolName,
+                foreground: WatchTheme.coral,
+                iconSize: WatchPillMetrics.glyph,
+                accessibilityLabel: words,
+                accessibilityId: "watch.chat.cut"
+            ) {
+                WatchHaptics.failure()
+                store.showToast(words)
+            }
+        }
     }
+}
 
-    /// Same height in every state, so messages below never move when it changes.
-    private var earlierRow: some View {
-        let load = store.earlierLoads[session.cascadeId]
-        return Group {
+// MARK: - Over and under the messages
+
+/// Earlier messages come out of the dark in their place.
+private struct WatchFadeIn: ViewModifier {
+    @State private var isShown: Bool
+
+    init(isNew: Bool) { _isShown = State(initialValue: !isNew) }
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(isShown ? 1 : 0)
+            .onAppear {
+                guard !isShown else { return }
+                withAnimation(WatchMotion.fade) { isShown = true }
+            }
+    }
+}
+
+/// Earlier messages load by themselves. The row is as high in every state, so the messages below never move.
+private struct WatchEarlierRow: View {
+    private static let gapBelow = WatchMetrics.sibling * 2
+
+    let store: WatchAppStore
+    let cascadeId: String
+
+    @Environment(\.watchLanguage) private var language
+
+    var body: some View {
+        let load = store.earlierLoads[cascadeId]
+        ZStack {
             if case .failed(let failure) = load {
-                Button {
-                    store.loadEarlierMessages(for: session.cascadeId, isRetry: true)
-                } label: {
-                    Text(WatchAppStore.retryLabel(for: failure))
-                        .watchFont(.glance, weight: .semibold)
-                        .foregroundStyle(WatchTheme.blue)
+                let (reason, canRetry) = store.loadFailureWords(failure, in: cascadeId)
+                WatchRetryLine(reason: reason, canRetry: canRetry, accessibilityId: "watch.chat.retryEarlier") {
+                    store.loadEarlierMessages(for: cascadeId, isRetry: true)
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("watch.chat.retryEarlier")
             } else if !store.canReachPhone {
-                Text("Earlier ones need iPhone")
+                Text(PocketIonWords.earlierNeedIPhone(language))
+                    .watchFont(.glance, weight: .semibold)
+                    .watchBoardLines(.glance)
+                    .foregroundStyle(WatchTheme.soft)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .accessibilityIdentifier("watch.chat.earlierNeedsPhone")
             } else if load == .loading {
-                HStack(spacing: WatchMetrics.pair) {
-                    ProgressView()
-                        .tint(WatchTheme.soft)
-                        .fixedSize()
-                    Text("Loading earlier…")
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("watch.chat.loadingEarlier")
-            } else {
-                Color.clear
+                WatchTurningRing()
+                    .accessibilityElement()
+                    .accessibilityLabel(PocketIonWords.gettingEarlier(language))
+                    .accessibilityIdentifier("watch.chat.loadingEarlier")
+                    .transition(.opacity)
             }
         }
-        .watchFont(.glance)
-        .foregroundStyle(WatchTheme.soft)
-        .lineLimit(1)
-        .minimumScaleFactor(0.8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: WatchMetrics.control)
+        // Words are higher than the ring and must not shrink to its size.
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity)
+        .frame(height: WatchChatMetrics.ring)
+        .animation(WatchMotion.fade, value: load)
+        .padding(.bottom, Self.gapBelow)
     }
+}
 
-    private var newMessagesPill: some View {
-        Button(action: showLatest) {
-            Label(hasNewerPage ? "Latest" : "\(unseenCount) new", systemImage: "arrow.down")
-                .watchFont(.glance, weight: .semibold)
-                .foregroundStyle(WatchTheme.ink)
-                .padding(.horizontal, WatchMetrics.padding)
-                .padding(.vertical, WatchMetrics.sibling)
-                .background(WatchTheme.platterPressed, in: .capsule)
-                .background(.black, in: .capsule)
+/// Something came while you read further up.
+private struct WatchNewMessagesPill: View {
+    private static let height: CGFloat = 32
+    private static let edge: CGFloat = 14
+    private static let arrow: CGFloat = 12
+    private static let gap: CGFloat = 6
+    private static let fill = Color(red: 44 / 255, green: 45 / 255, blue: 50 / 255).opacity(0.96)
+
+    let count: Int
+    let action: () -> Void
+
+    @Environment(\.watchLanguage) private var language
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: Self.gap) {
+                Text(words)
+                    .watchFont(.glance, weight: .semibold)
+                    .lineLimit(1)
+                Image(systemName: "arrow.down")
+                    .font(.system(size: Self.arrow, weight: .semibold))
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(WatchTheme.ink)
+            .padding(.horizontal, Self.edge)
+            .frame(height: Self.height)
+            .background(Self.fill, in: .capsule)
+            .overlay { Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1) }
+            .watchTouchHeight(Self.height)
         }
         .buttonStyle(WatchTactileButtonStyle())
-        .padding(.bottom, activePendingApproval == nil ? WatchMetrics.pair : WatchMetrics.button + WatchMetrics.padding * 2)
+        .padding(.bottom, Self.edge)
+        .accessibilityLabel(words)
         .accessibilityIdentifier("watch.chat.newMessages")
     }
 
-    private var retryDetailButton: some View {
-        Button {
-            store.requestSessionDetailIfNeeded(for: session.cascadeId, force: true)
-        } label: {
-            Text(WatchAppStore.retryLabel(for: store.detailFailureByCascadeId[session.cascadeId]))
-                .watchFont(.glance, weight: .semibold)
-                .foregroundStyle(WatchTheme.blue)
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("watch.chat.retryDetail")
-    }
-
-    @ViewBuilder
-    private func messageRow(_ message: WatchChatBubbleItem) -> some View {
-        if message.isUser {
-            if let state = message.deliveryState, state == .queued || state == .failed {
-                queuedUserMessageRow(message, state: state)
-            } else {
-                HStack {
-                    Spacer(minLength: WatchMetrics.pair)
-                    HStack(spacing: WatchMetrics.pair) {
-                        if message.isVoiceInput {
-                            Image(systemName: "mic")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(WatchTheme.soft)
-                        }
-                        Text(message.text)
-                            .watchFont(.act)
-                            .foregroundStyle(WatchTheme.ink)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.horizontal, WatchMetrics.padding)
-                    .padding(.vertical, WatchMetrics.sibling)
-                    .background(
-                        RoundedRectangle(cornerRadius: WatchMetrics.platterCorner, style: .continuous)
-                            .fill(WatchTheme.platter)
-                    )
-                }
-            }
-        } else {
-            Text(message.text)
-                .watchFont(.read)
-                .foregroundStyle(WatchTheme.ink)
-                .lineSpacing(2)
-                .fixedSize(horizontal: false, vertical: true)
-                .background {
-                    if message.id == openingReplyId {
-                        Color.clear.onGeometryChange(for: CGFloat.self) {
-                            $0.frame(in: .named(WatchScrollBehavior.contentSpace)).minY
-                        } action: {
-                            lastReplyTop = $0
-                        }
-                    }
-                }
-            if message.isTruncated {
-                WatchQuietLink(
-                    "Full reply on iPhone",
-                    systemName: "iphone",
-                    accessibilityId: "watch.chat.fullReply"
-                ) {
-                    store.openOnPhone(cascadeId: session.cascadeId, target: .chat)
-                }
-            }
-        }
-    }
-
-    private func queuedUserMessageRow(_ message: WatchChatBubbleItem, state: WatchQueuedDeliveryState) -> some View {
-        let isFailed = (state == .failed)
-        let reason = message.queuedReason ?? sessionLinkState.queuedBubbleSuffix
-
-        return VStack(alignment: .trailing, spacing: WatchMetrics.pair) {
-            HStack {
-                Spacer(minLength: WatchMetrics.padding)
-                Text(message.text)
-                    .watchFont(.act)
-                    .foregroundStyle(WatchTheme.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, WatchMetrics.padding)
-                    .padding(.vertical, WatchMetrics.sibling)
-                    .background(
-                        RoundedRectangle(cornerRadius: WatchMetrics.platterCorner, style: .continuous)
-                            .fill(WatchTheme.platter)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: WatchMetrics.platterCorner, style: .continuous)
-                                    .stroke(
-                                        WatchTheme.glassSpecular,
-                                        style: StrokeStyle(lineWidth: 1, dash: [4, 3])
-                                    )
-                            )
-                    )
-            }
-
-            HStack(spacing: WatchMetrics.pair) {
-                Spacer(minLength: 0)
-                Image(systemName: "clock")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(isFailed ? WatchTheme.coral : WatchTheme.amber)
-
-                if isFailed {
-                    Text("Not sent")
-                        .watchFont(.glance, weight: .semibold)
-                        .foregroundStyle(WatchTheme.coral)
-                    Text("·")
-                        .watchFont(.glance)
-                        .foregroundStyle(WatchTheme.soft)
-                    Button {
-                        if let commandId = message.commandId {
-                            store.retryQueuedMessage(commandId: commandId)
-                        } else {
-                            store.openVoiceInput(for: session.cascadeId)
-                        }
-                    } label: {
-                        Text("Send again")
-                            .watchFont(.glance, weight: .semibold)
-                            .foregroundStyle(WatchTheme.ink)
-                            .underline()
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("watch.chat.sendAgain")
-                } else {
-                    Text("Queued")
-                        .watchFont(.glance, weight: .semibold)
-                        .foregroundStyle(WatchTheme.amber)
-                    Text("· \(reason)")
-                        .watchFont(.glance)
-                        .foregroundStyle(WatchTheme.soft)
-                        .lineLimit(1)
-                }
-            }
-            .accessibilityIdentifier(isFailed ? "watch.chat.failedTail" : "watch.chat.queuedTail")
-        }
-    }
-
-    // MARK: - Artifact Row, Diff Pill & Reply Row
-
-    private func artifactCard(_ artifact: WatchArtifactSummarySnapshot) -> some View {
-        let tone: WatchIconTone = (artifact.primaryAction == .proceed) ? .blue : .neutral
-        return WatchRow(
-            title: artifact.title,
-            action: {
-                store.navigationPath.append(.artifact(cascadeId: session.cascadeId))
-            },
-            lead: {
-                WatchMark.tile("doc.text.fill", tone: tone)
-            },
-            subtitle: {
-                Text(artifact.pointsCountLabel)
-                    .watchFont(.glance)
-                    .foregroundStyle(WatchTheme.soft)
-            },
-            trailing: {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(WatchTheme.soft)
-            }
-        )
-        .accessibilityIdentifier("watch.chat.artifactCard")
-    }
-
-    private func diffSummaryPill(_ changes: WatchChangesSnapshot) -> some View {
-        Button {
-            store.navigationPath.append(.changes(cascadeId: session.cascadeId))
-        } label: {
-            HStack(spacing: WatchMetrics.pair) {
-                WatchDiffStatsLabel(
-                    additions: changes.totalAdditions,
-                    deletions: changes.totalDeletions
-                )
-                Text("· \(changes.totalFiles) \(changes.totalFiles == 1 ? "file" : "files")")
-                    .watchFont(.glance)
-                    .foregroundStyle(WatchTheme.soft)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, WatchMetrics.padding)
-            .padding(.vertical, WatchMetrics.sibling)
-            .background(
-                Capsule()
-                    .fill(WatchTheme.platter)
-            )
-        }
-        .buttonStyle(WatchTactileButtonStyle())
-        .accessibilityIdentifier("watch.chat.diffPill")
-    }
-
-    private var replyByVoiceRow: some View {
-        WatchRow(
-            title: "Reply by voice",
-            action: {
-                store.openVoiceInput(for: session.cascadeId)
-            },
-            lead: {
-                WatchMark.tile("mic", tone: .neutral)
-            },
-            subtitle: {
-                Text("Speak a follow-up")
-                    .watchFont(.glance)
-                    .foregroundStyle(WatchTheme.soft)
-            },
-            trailing: {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(WatchTheme.soft)
-            }
-        )
-        .accessibilityIdentifier("watch.chat.voiceFab")
+    /// Nobody counts what the Watch let go of, but something is there.
+    private var words: String {
+        count > 0 ? PocketIonWords.newMessages(count, language) : PocketIonConversationState.unread.word(language) ?? ""
     }
 }

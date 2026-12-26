@@ -23,12 +23,15 @@ extension WatchAppStore {
     /// Merges a loaded conversation into the list row and, while it is open, into its transcript.
     public func applyHydratedSessionDetail(_ detail: WatchSessionSnapshot, stamp: Int? = nil) {
         let cascadeId = detail.cascadeId
-        guard let idx = snapshot.sessions.firstIndex(where: { $0.cascadeId == cascadeId }) else { return }
         if openCascadeIds.contains(cascadeId) {
             transcripts[cascadeId] = (transcripts[cascadeId] ?? WatchTranscript()).applyingLatest(detail)
             detailStamps[cascadeId] = stamp
         }
         if detail.hasHydratedDetails { detailFailureByCascadeId[cascadeId] = nil }
+        guard let idx = snapshot.sessions.firstIndex(where: { $0.cascadeId == cascadeId }) else {
+            if openCascadeIds.contains(cascadeId) { guestSessions[cascadeId] = detail }
+            return
+        }
         var row: WatchSessionSnapshot
         (readMarks, row) = readMarks.received(detail, from: Date())
         if row.recentMessages.isEmpty { row.recentMessages = snapshot.sessions[idx].recentMessages }
@@ -120,7 +123,9 @@ extension WatchAppStore {
     /// Lets go of what was read once the conversation is closed.
     func dropClosedTranscripts() {
         let open = openCascadeIds
-        guard !transcripts.isEmpty || !earlierLoads.isEmpty else { return }
+        guard !transcripts.isEmpty || !earlierLoads.isEmpty || !guestSessions.isEmpty || !questionAnswers.isEmpty else { return }
+        guestSessions = guestSessions.filter { open.contains($0.key) }
+        questionAnswers = questionAnswers.filter { open.contains($0.key) }
         transcripts = transcripts.filter { open.contains($0.key) }
         earlierLoads = earlierLoads.filter { open.contains($0.key) }
         detailStamps = detailStamps.filter { open.contains($0.key) }
@@ -137,13 +142,15 @@ extension WatchAppStore {
         return (ack, ack.detailFailure ?? (ack.sessionDetail == nil ? .temporary : nil))
     }
 
-    public static func retryLabel(for failure: WatchDetailFailure?) -> String {
+    /// Why nothing came, and whether another try can help from here: Couldn’t load · Retry
+    func loadFailureWords(_ failure: WatchDetailFailure?, in cascadeId: String) -> (reason: String, canRetry: Bool) {
         switch failure {
-        case nil: return "Tap to load messages"
-        case .signInRequired: return "Sign in on iPhone"
-        case .phoneOffline: return "iPhone has no network · Try again"
-        case .hostOffline: return "Computer offline · Try again"
-        case .temporary: return "Couldn’t load · Try again"
+        case .signInRequired: return (PocketIonWords.signInOnIPhone(language), false)
+        case .phoneOffline: return (PocketIonWords.iPhoneNoNetwork(language), true)
+        case .hostOffline:
+            let name = session(for: cascadeId)?.hostName ?? ""
+            return (name.isEmpty ? PocketIonWords.couldntLoad(language) : PocketIonWords.whatOffline(name, language), true)
+        case .temporary, nil: return (PocketIonWords.couldntLoad(language), true)
         }
     }
 
@@ -158,6 +165,7 @@ extension WatchAppStore {
     }
 
     private func verificationHistoryReply(before cursor: Int?) async -> (WatchCommandAck, WatchDetailFailure?) {
+        if let sampleConversation { return await sampleReply(from: sampleConversation, before: cursor) }
         let isQuick = CommandLine.arguments.contains("--watch-quick-history")
         try? await Task.sleep(for: .milliseconds(isQuick ? 60 : 400))
         if verificationEarlierFailures > 0 {
@@ -165,6 +173,46 @@ extension WatchAppStore {
             return (WatchCommandAck(accepted: false, detailFailure: .temporary), .temporary)
         }
         let page = WatchVerificationFixtures.makeLongChatPage(before: cursor)
+        return (WatchCommandAck(accepted: true, sessionDetail: page), nil)
+    }
+}
+
+// MARK: - Boards (`--watch-scene chat-history`)
+
+extension WatchAppStore {
+    private static let sampleDelay: Duration = .milliseconds(400)
+    /// Long enough to see the page before.
+    private static let sampleNewsDelay: Duration = .milliseconds(1500)
+    private static let longestSample: Duration = .seconds(600)
+
+    /// Rings turn in a recording of a board. Otherwise they stand still, so that a test finds a page at rest.
+    static let showsSampleMotion = CommandLine.arguments.contains("--watch-moves")
+
+    func openSampleConversation(_ cascadeId: String) {
+        guard let name = Self.launchArgument("--watch-scene"),
+              let sample = WatchVerificationFixtures.sampleConversation(named: name) else { return }
+        sampleConversation = sample
+        if let latest = sample.latest { applyHydratedSessionDetail(latest) }
+        if let answered = sample.answered { questionAnswers[cascadeId] = answered }
+        if sample.earlier == .fails { verificationEarlierFailures = 2 }
+        if let news = sample.news {
+            Task { [weak self] in
+                try? await Task.sleep(for: Self.sampleNewsDelay)
+                self?.applyHydratedSessionDetail(news)
+            }
+        }
+    }
+
+    private func sampleReply(
+        from sample: WatchSampleConversation, before cursor: Int?
+    ) async -> (WatchCommandAck, WatchDetailFailure?) {
+        try? await Task.sleep(for: sample.earlier == .never && cursor != nil ? Self.longestSample : Self.sampleDelay)
+        if verificationEarlierFailures > 0 {
+            verificationEarlierFailures -= 1
+            return (WatchCommandAck(accepted: false, detailFailure: .temporary), .temporary)
+        }
+        let page = sample.pages.first { $0.historyWindow?.endStepIndexExclusive == cursor }
+        guard let page else { return (WatchCommandAck(accepted: false, detailFailure: sample.failure), sample.failure) }
         return (WatchCommandAck(accepted: true, sessionDetail: page), nil)
     }
 }

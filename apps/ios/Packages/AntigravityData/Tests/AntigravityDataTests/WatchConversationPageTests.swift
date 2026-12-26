@@ -182,6 +182,15 @@ struct WatchConversationPageTests {
         guard case .chat(let id) = scene.page else { return #expect(Bool(false)) }
         #expect((scene.snapshot.sessions.contains { $0.cascadeId == id }) == (name != "chat-missing"))
     }
+
+    @Test("The board of the way in starts on Home, with the conversation behind the first row")
+    func flowScene() throws {
+        let scene = try #require(WatchVerificationFixtures.scene(named: "flow-motion"))
+        #expect(scene.page == .home)
+        let first = try #require(scene.snapshot.sessions.first)
+        #expect(first.pendingApproval != nil)
+        #expect(first.recentMessages.last?.text == "Tests pass. The load test needs your OK.")
+    }
 }
 
 @Suite("Watch reply parts")

@@ -40,6 +40,7 @@ public extension WatchVerificationFixtures {
 
     /// The boards of conversations and questions, by their names: `chat-ask`, `question`.
     static func conversationScene(named name: String, now: Date) -> WatchSampleScene? {
+        if name == "flow-motion" { return flowScene(now: now) }
         guard let sample = sampleConversation(named: name, now: now) else { return nil }
         var snapshot = WatchVerificationFixtures.sample(["fix"], on: "macbook-pro", minutesOld: sample.link == nil ? 0 : 8, now: now)
         if let latest = sample.latest {
@@ -50,6 +51,17 @@ public extension WatchVerificationFixtures {
         )
         scene.waiting = sample.waiting
         return scene
+    }
+
+    /// Home, and behind its first row the conversation that waits: to walk in, answer and come back.
+    private static func flowScene(now: Date) -> WatchSampleScene? {
+        guard let asking = sampleConversation(named: "chat-ask", now: now)?.latest else { return nil }
+        var snapshot = sample(["add", "fix"], on: "macbook-pro", now: now)
+        for index in snapshot.sessions.indices where snapshot.sessions[index].cascadeId == asking.cascadeId {
+            snapshot.sessions[index].recentMessages = asking.recentMessages
+            snapshot.sessions[index].historyWindow = asking.historyWindow
+        }
+        return WatchSampleScene(snapshot: snapshot)
     }
 
     static func sampleConversation(named name: String, now: Date = Date()) -> WatchSampleConversation? {
