@@ -150,7 +150,6 @@ fun WelcomeAndPairingScreen(
         label = "welcomeHeroDimAlpha",
     )
 
-
     Box(
         modifier = modifier
             .fillMaxSize()

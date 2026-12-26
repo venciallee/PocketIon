@@ -263,7 +263,6 @@ private fun PocketIonCapsuleButtonCore(
     val style = LocalPocketIonStyle.current
     val metrics = style.metrics
     val spacing = style.spacing
-    val radii = style.radii
     val showsRing = rememberWorkingRing(isLoading)
     // A caller turns the button off while it works. That alone doesn't grey it out.
     val looksDisabled = WorkingButton.looksDisabled(enabled, isLoading || showsRing)
@@ -290,10 +289,11 @@ private fun PocketIonCapsuleButtonCore(
         PocketIonButtonSize.REGULAR_48 -> style.iconSizes.row
         PocketIonButtonSize.SMALL_40 -> style.iconSizes.row
     }
+    // Half as high as one line, so that a second line doesn't make the corners rounder.
     val cornerRadius = when (size) {
-        PocketIonButtonSize.MEDIUM_56 -> radii.buttonMedium
-        PocketIonButtonSize.REGULAR_48 -> radii.capsule
-        PocketIonButtonSize.SMALL_40 -> radii.buttonSmall
+        PocketIonButtonSize.MEDIUM_56 -> style.radii.buttonMedium
+        PocketIonButtonSize.REGULAR_48 -> metrics.ctaHeight / 2
+        PocketIonButtonSize.SMALL_40 -> style.radii.buttonSmall
     }
 
     Surface(

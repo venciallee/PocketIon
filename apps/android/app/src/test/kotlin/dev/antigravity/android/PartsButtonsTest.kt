@@ -3,6 +3,7 @@ package dev.antigravity.android
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.RippleDrawable
+import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.foundation.ScrollState
@@ -22,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -82,8 +84,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.time.Duration
 
 private const val BUTTON = "the-button"
 private const val FRAME = 16L
@@ -221,6 +225,30 @@ class PartsButtonsTest {
         val oneLine = bounds(composeRule.onNodeWithTag("one-line")).height
         val twoLines = bounds(button).height
         assertTrue("$twoLines is not a line more than $oneLine", twoLines > oneLine + 24.dp)
+    }
+
+    @Test
+    fun aButtonWithTwoLinesKeepsTheCornerOfOneLine() {
+        show(fontScale = 2f) {
+            Column {
+                PocketIonButtonSize.entries.forEach { size ->
+                    AnyButton(Kind.PRIMARY, size, text = LONG_LABEL, modifier = Modifier.width(200.dp).testTag("two-lines-$size"))
+                }
+            }
+        }
+        val picture = picture()
+        val fill = AntigravityDesignTokens.extendedColors(darkTheme = false).monochromeCtaBackground.toArgb()
+        for ((size, height) in listOf(
+            PocketIonButtonSize.MEDIUM_56 to AntigravityDesignTokens.Metrics.buttonMediumHeight,
+            PocketIonButtonSize.REGULAR_48 to AntigravityDesignTokens.Metrics.ctaHeight,
+            PocketIonButtonSize.SMALL_40 to AntigravityDesignTokens.Metrics.buttonSmallHeight,
+        )) {
+            val place = composeRule.onNodeWithTag("two-lines-$size").fetchSemanticsNode().boundsInRoot
+            val corner = with(composeRule.density) { height.toPx() / 2 }
+            assertTrue("$size has one line", place.height > corner * 2 + 8)
+            // Where the curve of one line has ended the side is straight. A rounder corner would leave this point empty.
+            assertEquals("$size", fill, picture.getPixel((place.left + 2).toInt(), (place.top + corner).toInt()))
+        }
     }
 
     // --- Time ---
@@ -407,6 +435,8 @@ class PartsButtonsTest {
         row.performTouchInput { up() }
         composeRule.waitForIdle()
         composeRule.mainClock.advanceTimeByFrame()
+        // The system lets go of its ripple a moment later, on the phone's own clock.
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
         assertEquals(0, pressedRipples())
     }
 
