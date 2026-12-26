@@ -2056,6 +2056,9 @@ extension AntigravitySessionStore {
                 didLastAutomationsReadFail = true
                 onFailureBesideList?()
             }
+            if didLastAutomationsReadFail {
+                wereAutomationsRefused = SheetListFailure.from(error, channel: activeHost.channel)?.kind == .signIn
+            }
         }
     }
 

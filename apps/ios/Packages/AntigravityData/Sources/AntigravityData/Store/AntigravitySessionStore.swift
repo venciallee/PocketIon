@@ -320,7 +320,12 @@ public final class AntigravitySessionStore {
     public internal(set) var unavailableAutomationHosts: [UnavailableAutomationHost] = []
     public internal(set) var isUnavailableAutomationsNoticeDismissed = false
     /// Stays set after the user dismisses the message, because the list is still not up to date.
-    public internal(set) var didLastAutomationsReadFail = false
+    public internal(set) var didLastAutomationsReadFail = false {
+        didSet { if !didLastAutomationsReadFail { wereAutomationsRefused = false } }
+    }
+    /// That read was answered with 401 or 403. Unlike `isAutomationsAuthExpired` it outlives a new connection, which
+    /// says nothing about this list. Kotlin has the same field.
+    public internal(set) var wereAutomationsRefused = false
     /// Changes with the set of hosts to read, so that an answer about the previous set is dropped.
     @ObservationIgnored internal var automationsReadGeneration = 0
     /// Hosts that failed to answer, as opposed to `offlineAutomationHostNames`.

@@ -62,6 +62,32 @@ final class AutomationFailureReportingTests: XCTestCase {
         XCTAssertEqual(store.automations.map(\.id), ["auto-a"])
     }
 
+    /// A computer that answers other requests can still refuse this list, and connecting again changes nothing about it.
+    func testARefusedListStaysRefusedUntilItIsReadAgain() async {
+        let store = makeStore(AutomationEngineDouble(listOutcomes: [
+            .failure(AntigravityRPCError.unauthorized("Unauthenticated")),
+            .failure(AntigravityRPCError.httpError(statusCode: 500, body: "internal")),
+            .failure(AntigravityRPCError.httpError(statusCode: 403, body: "denied")),
+            .success(AutomationListResult(items: [])),
+        ]))
+
+        await store.refreshAutomations()
+        XCTAssertTrue(store.wereAutomationsRefused)
+        store.isAutomationsAuthExpired = false  // What a new connection does.
+        XCTAssertTrue(store.wereAutomationsRefused)
+
+        await store.refreshAutomations()
+        XCTAssertTrue(store.didLastAutomationsReadFail)
+        XCTAssertFalse(store.wereAutomationsRefused, "The last answer was an error and not a refusal")
+
+        await store.refreshAutomations()
+        XCTAssertTrue(store.wereAutomationsRefused)
+
+        await store.refreshAutomations()
+        XCTAssertFalse(store.didLastAutomationsReadFail)
+        XCTAssertFalse(store.wereAutomationsRefused)
+    }
+
     /// The rows stay, and one toast says that they aren't new.
     func testAFailedPullSaysSoInAToastWithRetry() async throws {
         let item = Self.item("auto-a", host: Self.hostA)

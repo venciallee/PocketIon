@@ -681,7 +681,9 @@ public struct AutomationsViewController: View {
         return PageContent.of(
             hasContent: !store.automations.isEmpty,
             answered: store.hasCompleteAutomationList,
-            refused: !store.signInRequiredAutomationHostNames.isEmpty || store.isAutomationsAuthExpired,
+            refused: !store.signInRequiredAutomationHostNames.isEmpty
+                || store.isAutomationsAuthExpired
+                || store.wereAutomationsRefused,
             offline: !store.offlineAutomationHostNames.isEmpty || hasNoWay,
             failed: store.didLastAutomationsReadFail || !store.unavailableAutomationHostNames.isEmpty
         ).orStays(retriedContent)

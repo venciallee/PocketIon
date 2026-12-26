@@ -205,38 +205,34 @@ extension AntigravityInteractiveUITests {
         attachScreenshot(named: "Automations_Offline")
     }
 
-    /// Refused, failed and without messages: three cards, never a new conversation's page.
+    /// A conversation whose messages can't be read is neither a new one nor one without messages. (A computer that
+    /// refuses them over the local network counts as lost: that is the capsule's to say.)
     func testAConversationSaysWhyItsMessagesAreNotThere() throws {
         let server = try EmbeddedDesktopMockServer()
         defer { server.stop() }
         let reads = ["GetCascadeTrajectory", "StreamAgentStateUpdates"]
-        reads.forEach { server.setAnswer(to: $0, status: 403) }
+        reads.forEach { server.setAnswer(to: $0, status: 500) }
         let app = launchLiveApp(serverPort: server.port)
         XCTAssertTrue(openSampleReviewFromHome(in: app))
 
         let card = part("chat-load-failed", in: app)
         XCTAssertTrue(card.waitForExistence(timeout: 30), server.requestLogSnapshot(last: 12))
-        XCTAssertTrue(text(beginningWith: "MacBook-Pro-Live refused access", in: card).exists)
+        XCTAssertTrue(text(beginningWith: "Couldn’t load the conversation", in: card).exists)
         XCTAssertFalse(part("chat-empty-ready-card", in: app).exists, "It isn’t a new conversation")
-        XCTAssertFalse(part("chat-empty-history-card", in: app).exists, "A refused answer is not an empty one")
-        attachScreenshot(named: "Conversation_Refused")
-
-        reads.forEach { server.setAnswer(to: $0, status: 500) }
-        let retry = app.buttons["btn-chat-load-retry"].firstMatch
-        XCTAssertEqual(retry.label, "Retry")
-        retry.tap()
-        XCTAssertTrue(
-            waitUntilCondition(timeout: 30) {
-                text(beginningWith: "Couldn’t load the conversation", in: card).exists
-            },
-            server.requestLogSnapshot(last: 12)
-        )
+        XCTAssertFalse(part("chat-empty-history-card", in: app).exists, "A failed answer is not an empty one")
         attachScreenshot(named: "Conversation_Failed")
 
-        reads.forEach { server.setAnswer(to: $0, status: 200) }
-        XCTAssertTrue(waitUntilCondition(timeout: 10) { retry.exists && (retry.value as? String ?? "").isEmpty })
-        retry.tap()
+        reads.forEach { server.setAnswer(to: $0, status: 200, after: 2) }
+        let retry = app.buttons["btn-chat-load-retry"].firstMatch
+        XCTAssertEqual(retry.label, "Retry")
+        XCTAssertTrue(waitUntilResting(retry, for: 0.6))
+        tapOnScreen(retry)
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 2) { retry.exists && (retry.value as? String) == "Loading Retry" },
+            "The card stays while it is tried again, and its button says so"
+        )
         XCTAssertTrue(waitForNonExistence(card, timeout: 30), "The messages take the place of the card")
+        XCTAssertFalse(part("chat-empty-history-card", in: app).exists)
     }
 
     func testArtifactsThatWereRefusedAreNotCalledEmpty() throws {
