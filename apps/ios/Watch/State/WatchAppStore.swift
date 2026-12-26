@@ -18,7 +18,7 @@ public enum WatchNavigationDestination: Hashable, Sendable {
 
 /// Central `@Observable` Watch state coordinator handling `WatchConnectivity` sync with iPhone,
 /// local offline snapshot persistence + Complication mirroring, Handoff (`NSUserActivity`),
-/// Path A voice capture / native TTS playback / interruption Resume, guarded approval voice confirm,
+/// what was spoken on its way to the iPhone, approvals behind the wrist lock,
 /// honest offline/disconnected link states (`WatchLinkState`), and deterministic `--watch-verify` scene launching.
 @MainActor
 @Observable

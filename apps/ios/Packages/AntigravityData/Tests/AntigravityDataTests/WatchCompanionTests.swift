@@ -545,19 +545,6 @@ final class WatchCompanionTests: XCTestCase {
         XCTAssertEqual(loaded?.activeDeviceName, "MacBook Pro")
         XCTAssertEqual(loaded?.sessions.count, 3)
 
-        // Spoken summary formatter checks
-        XCTAssertEqual(
-            WatchSpokenSummaryFormatter.taskDispatchedSummary(targetTitle: "New task", isNewTask: true, deviceName: "MacBook Pro"),
-            "New task started on MacBook Pro."
-        )
-        XCTAssertEqual(
-            WatchSpokenSummaryFormatter.approvalPromptSummary(for: WatchVerificationFixtures.makeLowRiskPendingApproval()),
-            "Add rate limiter wants to run a command. Say yes to allow, or no to deny."
-        )
-        XCTAssertEqual(
-            WatchSpokenSummaryFormatter.approvalPromptSummary(for: WatchVerificationFixtures.makeHighRiskPendingApproval()),
-            "Add rate limiter wants to run a command. Tap or double tap to approve."
-        )
     }
 
     @MainActor
@@ -693,12 +680,10 @@ final class WatchCompanionTests: XCTestCase {
             hostName: "MacBook Pro"
         )
         XCTAssertEqual(unreachable, .phoneUnreachable)
-        XCTAssertEqual(unreachable.topChipLabel, "No iPhone")
+        XCTAssertEqual(unreachable.shortWords(.english), PocketIonWords.noIPhone(.english))
         XCTAssertEqual(unreachable.topChipSymbolName, "iphone.slash")
-        XCTAssertEqual(unreachable.approvalBlockedReason, "Needs iPhone to approve")
-        XCTAssertEqual(unreachable.queuedToastText, "Queued for iPhone")
-        XCTAssertEqual(unreachable.queuedBubbleSuffix, "Waiting for iPhone")
-        XCTAssertEqual(unreachable.voiceQueueChipText, "Sends when iPhone is back")
+        XCTAssertEqual(unreachable.blockedWords(.english), "Needs iPhone to approve")
+        XCTAssertEqual(unreachable.queuedReason(.english), "for iPhone")
         XCTAssertTrue(unreachable.isBlockedForApproval)
 
         // 2. Phone reachable but no internet -> phoneNoNetwork (never mislabelled as MacBook offline)
@@ -709,11 +694,10 @@ final class WatchCompanionTests: XCTestCase {
             hostName: "MacBook Pro"
         )
         XCTAssertEqual(noNetwork, .phoneNoNetwork)
-        XCTAssertEqual(noNetwork.topChipLabel, "No network")
+        XCTAssertEqual(noNetwork.shortWords(.english), PocketIonWords.noNetwork(.english))
         XCTAssertEqual(noNetwork.topChipSymbolName, "wifi.slash")
-        XCTAssertEqual(noNetwork.approvalBlockedReason, "iPhone has no network")
-        XCTAssertEqual(noNetwork.queuedToastText, "Queued · No network")
-        XCTAssertEqual(noNetwork.voiceQueueChipText, "Sends when iPhone is online")
+        XCTAssertEqual(noNetwork.blockedWords(.english), "iPhone has no network")
+        XCTAssertEqual(noNetwork.queuedReason(.english), PocketIonWords.noNetwork(.english))
         XCTAssertTrue(noNetwork.isBlockedForApproval)
 
         // 3. Phone reachable & online, host offline -> hostOffline
@@ -724,9 +708,9 @@ final class WatchCompanionTests: XCTestCase {
             hostName: "MacBook Pro"
         )
         XCTAssertEqual(hostDown, .hostOffline(hostName: "MacBook Pro"))
-        XCTAssertNil(hostDown.topChipLabel)
-        XCTAssertEqual(hostDown.approvalBlockedReason, "MacBook Pro is offline")
-        XCTAssertEqual(hostDown.queuedToastText, "Queued · MacBook Pro offline")
+        XCTAssertNil(hostDown.shortWords(.english))
+        XCTAssertEqual(hostDown.blockedWords(.english), "MacBook Pro is offline")
+        XCTAssertEqual(hostDown.queuedReason(.english), "MacBook Pro offline")
         XCTAssertTrue(hostDown.isBlockedForApproval)
 
         // 4. All links up -> ok
@@ -738,7 +722,7 @@ final class WatchCompanionTests: XCTestCase {
         )
         XCTAssertEqual(ok, .ok)
         XCTAssertFalse(ok.isBlockedForApproval)
-        XCTAssertNil(ok.approvalBlockedReason)
+        XCTAssertNil(ok.blockedWords(.english))
     }
 
     func testWatchSnapshotOfflineFieldsRoundTripAndLegacyDecodeDefaults() throws {
@@ -1002,7 +986,7 @@ final class WatchCompanionTests: XCTestCase {
             hostName: empty.activeDeviceName
         )
         XCTAssertNotEqual(link, .phoneNoNetwork)
-        XCTAssertNil(link.topChipLabel)
+        XCTAssertNil(link.shortWords(.english))
     }
 
     func testCompactSnapshotForWireStaysBelowWCSessionLimitForLargeMultibyteSessions() throws {

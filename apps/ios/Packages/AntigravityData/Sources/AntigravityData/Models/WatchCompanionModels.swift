@@ -196,28 +196,11 @@ public enum WatchLinkState: Equatable, Hashable, Sendable {
         !isOk
     }
 
-    public var topChipLabel: String? {
-        switch self {
-        case .phoneUnreachable: return "No iPhone"
-        case .phoneNoNetwork: return "No network"
-        case .ok, .hostOffline: return nil
-        }
-    }
-
     public var topChipSymbolName: String? {
         switch self {
         case .phoneUnreachable: return "iphone.slash"
         case .phoneNoNetwork: return "wifi.slash"
         case .ok, .hostOffline: return nil
-        }
-    }
-
-    public var approvalBlockedReason: String? {
-        switch self {
-        case .ok: return nil
-        case .phoneUnreachable: return "Needs iPhone to approve"
-        case .phoneNoNetwork: return "iPhone has no network"
-        case .hostOffline(let name): return "\(name) is offline"
         }
     }
 
@@ -227,58 +210,6 @@ public enum WatchLinkState: Equatable, Hashable, Sendable {
         case .phoneNoNetwork: return "wifi.slash"
         case .hostOffline: return "laptopcomputer.slash"
         case .ok: return "lock.fill"
-        }
-    }
-
-    public var devicesDiagnosticTitle: String? {
-        switch self {
-        case .phoneUnreachable: return "iPhone not connected"
-        case .phoneNoNetwork: return "iPhone has no network"
-        case .ok, .hostOffline: return nil
-        }
-    }
-
-    public var devicesDiagnosticBody: String? {
-        switch self {
-        case .phoneUnreachable: return "Bring iPhone nearby to sync live status."
-        case .phoneNoNetwork: return "Connect iPhone to Wi-Fi or cellular."
-        case .ok, .hostOffline: return nil
-        }
-    }
-
-    public var voiceQueueChipText: String? {
-        switch self {
-        case .phoneUnreachable: return "Sends when iPhone is back"
-        case .phoneNoNetwork: return "Sends when iPhone is online"
-        case .hostOffline(let name): return "Sends when \(name) is online"
-        case .ok: return nil
-        }
-    }
-
-    public var queuedRowSuffix: String {
-        switch self {
-        case .phoneUnreachable: return "for iPhone"
-        case .phoneNoNetwork: return "No network"
-        case .hostOffline(let name): return "\(name) offline"
-        case .ok: return "Sending"
-        }
-    }
-
-    public var queuedBubbleSuffix: String {
-        switch self {
-        case .phoneUnreachable: return "Waiting for iPhone"
-        case .phoneNoNetwork: return "No network"
-        case .hostOffline(let name): return "\(name) offline"
-        case .ok: return "Sending"
-        }
-    }
-
-    public var queuedToastText: String {
-        switch self {
-        case .phoneUnreachable: return "Queued for iPhone"
-        case .phoneNoNetwork: return "Queued · No network"
-        case .hostOffline(let name): return "Queued · \(name) offline"
-        case .ok: return "Sent"
         }
     }
 }
@@ -1017,59 +948,6 @@ public enum WatchVoiceApprovalParser {
 
 private extension CharacterSet {
     static let asciiLetters = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
-}
-
-/// Concise one-sentence spoken feedback formatter for Apple Watch native `AVSpeechSynthesizer` playback.
-public enum WatchSpokenSummaryFormatter {
-    public static func taskDispatchedSummary(
-        targetTitle: String,
-        isNewTask: Bool,
-        deviceName: String
-    ) -> String {
-        if isNewTask {
-            let cleanDevice = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
-            return cleanDevice.isEmpty ? "New task started." : "New task started on \(cleanDevice)."
-        }
-        let cleanTarget = targetTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        return cleanTarget.isEmpty ? "Reply sent." : "Sent to \(cleanTarget)."
-    }
-
-    public static func approvalPromptSummary(for approval: WatchPendingApproval) -> String {
-        let base = "\(approval.cascadeTitle) wants to run a command."
-        if approval.allowsVoiceConfirmation {
-            return "\(base) Say yes to allow, or no to deny."
-        }
-        return "\(base) Tap or double tap to approve."
-    }
-
-    public static func approvalResolvedSummary(approved: Bool, scope: WatchApprovalGrantScope) -> String {
-        guard approved else { return "Command denied." }
-        switch scope {
-        case .always:
-            return "Always allowed."
-        case .session:
-            return "Allowed for this session."
-        case .once:
-            return "Command allowed."
-        }
-    }
-
-    public static func sessionUpdateSummary(for session: WatchSessionSnapshot) -> String? {
-        switch session.status {
-        case .waitingApproval:
-            return "\(session.title) needs approval."
-        case .done:
-            if let changes = session.changes, changes.totalFiles > 0 {
-                let unit = changes.totalFiles == 1 ? "file" : "files"
-                return "\(session.title) finished. \(changes.totalFiles) \(unit) changed."
-            }
-            return "\(session.title) finished."
-        case .error:
-            return "\(session.title) needs attention."
-        case .running, .idle:
-            return nil
-        }
-    }
 }
 
 /// Pending command approval payload driving both `W08` Watch notification & in-app approval gate.
