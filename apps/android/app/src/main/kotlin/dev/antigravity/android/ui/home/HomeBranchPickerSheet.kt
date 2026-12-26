@@ -130,6 +130,8 @@ fun HomeBranchPickerSheet(
         onDismiss = onDismiss,
         modifier = modifier,
         fetchedAtEpochMs = snapshot?.fetchedAtEpochMs ?: 0L,
+        // Nobody to ask: the last row says so and has a Retry.
+        onRefresh = if (needsNoComputer || isOffline) null else load::pull,
     )
 }
 
@@ -150,6 +152,7 @@ internal fun BranchPickerSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     fetchedAtEpochMs: Long = 0L,
+    onRefresh: (suspend () -> Unit)? = null,
 ) {
     val lang = LocalAppLanguage.current
     val query = typed.trim()
@@ -180,6 +183,7 @@ internal fun BranchPickerSheet(
         ),
         lastRow = sheet.list.toLastRow(onRetry),
         tags = BranchPickerTags,
+        onRefresh = onRefresh,
         pinned = onNewWorktree?.let { onChange -> { NewWorktreeSwitch(isOn = createNewWorktree, onChange = onChange) } },
         listState = listState,
     ) {

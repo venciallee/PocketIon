@@ -241,7 +241,8 @@ private fun LastRowWords(text: String, align: TextAlign, modifier: Modifier = Mo
 private fun SheetSkeletonRows(skeleton: SheetSkeleton, what: String, tags: SheetTags) {
     val style = LocalPocketIonStyle.current
     val spacing = style.spacing
-    val spoken = UeWords.loading(what, LocalAppLanguage.current).trim()
+    // The rows are silent, so the title that is already there is said with them.
+    val spoken = listOfNotNull(skeleton.titleText, UeWords.loading(what, LocalAppLanguage.current).trim()).joinToString(", ")
     Column(
         modifier = Modifier
             .fillMaxWidth()

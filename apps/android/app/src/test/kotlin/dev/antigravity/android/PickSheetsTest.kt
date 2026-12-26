@@ -13,9 +13,9 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
@@ -23,6 +23,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -35,6 +36,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
@@ -215,7 +217,7 @@ class PickSheetsTest {
             val texts = textsIn("sheet-section-box")
             assertTrue("$next has no text", texts.isNotEmpty())
             texts.forEach { node ->
-                assertFalse("$next: “${node.config.getOrNull(SemanticsProperties.Text)}” is cut", node.layout().hasVisualOverflow)
+                assertFalse("$next: “${node.config.getOrNull(SemanticsProperties.Text)}” is cut", node.layout().isCut())
             }
         }
     }
@@ -388,7 +390,7 @@ class PickSheetsTest {
         composeRule.mainClock.autoAdvance = true
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("home-project-option-ledger-svc").assertIsSelected()
-        composeRule.onNodeWithTag("home-project-option-no-project").assertIsNotSelected()
+        composeRule.onNodeWithTag("home-project-option-no-project").assert(isSelected().not())
         composeRule.onNodeWithTag("home-project-option-payments-gateway").assertTextContains("~/code/payments-gateway")
         composeRule.onNodeWithTag("home-project-option-archive-payments-gateway").assertTextContains("~/archive/payments-gateway")
         composeRule.onNodeWithText("~/code/ledger-svc").assertDoesNotExist()
@@ -447,7 +449,7 @@ class PickSheetsTest {
             host.gate = answer
             showLiveBranches(host)
             assertEquals(1, count("branch-picker-skeleton"))
-            composeRule.onNodeWithText("ledger-svc").assertIsDisplayed()
+            composeRule.onNodeWithContentDescription("ledger-svc, Loading branches").assertIsDisplayed()
             composeRule.onNodeWithTag("home-branch-new-worktree-toggle").assertIsDisplayed()
 
             answer.complete(Unit)
@@ -477,6 +479,28 @@ class PickSheetsTest {
         } finally {
             composeRule.mainClock.autoAdvance = true
             answer.complete(Unit)
+            host.close()
+        }
+    }
+
+    @Test
+    fun `pulling Branch asks the computer again, and the rows stay when it doesn't answer`() {
+        val host = AutomationLiveHost(name = "MacBook Pro")
+        try {
+            host.seed(PickSheetSamples.branches())
+            host.failingMethods["GetRepoInfos"] = HttpStatusCode.GatewayTimeout
+            showLiveBranches(host)
+            waitForContent()
+            val before = host.calls.count { it == "GetRepoInfos" }
+            composeRule.onNodeWithTag("sheet-pull-refresh").performTouchInput {
+                swipeDown(startY = height * 0.2f, endY = height * 0.2f + 400.dp.toPx(), durationMillis = 300)
+            }
+            composeRule.waitUntil(10_000) { host.calls.count { it == "GetRepoInfos" } > before }
+            composeRule.waitUntil(10_000) { host.coordinator.workspaceStore.state.value.repoBranchFailureByKey.isNotEmpty() }
+            waitForContent()
+            composeRule.onNodeWithTag("home-branch-option-main").assertIsDisplayed()
+            assertEquals(0, count("branch-picker-error-row"))
+        } finally {
             host.close()
         }
     }
@@ -536,7 +560,7 @@ class PickSheetsTest {
             useUnmergedTree = true,
         ).fetchSemanticsNode().layout()
         assertEquals(60, PickSheetSamples.LONG_BRANCH.length)
-        assertFalse("the name is cut", name.hasVisualOverflow)
+        assertFalse("the name is cut", name.isCut())
         assertEquals(2, name.lineCount)
     }
 

@@ -85,6 +85,9 @@ internal class BranchLoad(
         answeredQuery = query
     }
 
+    /** The list was pulled. It ends when the computer has answered, well or not, and so does the ring. */
+    suspend fun pull() = ask { coordinator.refreshRepoBranches(repoUri, instanceUuid, forceRefresh = true) }
+
     /** Back to the pace Home keeps. */
     fun close() {
         if (!needsNoComputer) refreshEvery(RepoBranchesSnapshot.DEFAULT_PERIODIC_REFRESH_INTERVAL_MS)
