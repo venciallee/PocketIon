@@ -186,11 +186,15 @@ struct WatchHomeLineText: View {
                     .foregroundStyle(WatchTheme.soft)
                     .frame(width: 11)
             }
-            // The time belongs to the words, the rest is less important.
-            Text(line.isStrong ? "\(Text(line.words).fontWeight(.semibold))" : "\(line.words)")
-                .foregroundStyle(color)
-                + Text(following(line.rest, line.words)).foregroundStyle(WatchTheme.soft)
-                + Text(following(time, line.words + (line.rest ?? ""))).foregroundStyle(line.rest == nil ? color : WatchTheme.soft)
+            if let time {
+                // With large text the time goes first.
+                ViewThatFits(in: .horizontal) {
+                    words(time)
+                    words(nil)
+                }
+            } else {
+                words(nil)
+            }
         }
         .watchFont(.glance)
         .contentTransition(.identity)
@@ -198,6 +202,14 @@ struct WatchHomeLineText: View {
         .accessibilityLabel(
             [line.words, line.rest, page.ago(line.since, .voice, language)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
         )
+    }
+
+    /// The time belongs to the words, the rest is less important.
+    private func words(_ time: String?) -> Text {
+        Text(line.isStrong ? "\(Text(line.words).fontWeight(.semibold))" : "\(line.words)")
+            .foregroundStyle(color)
+            + Text(following(line.rest, line.words)).foregroundStyle(WatchTheme.soft)
+            + Text(following(time, line.words + (line.rest ?? ""))).foregroundStyle(line.rest == nil ? color : WatchTheme.soft)
     }
 
     private var color: Color {

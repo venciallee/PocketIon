@@ -610,7 +610,9 @@ final class PocketIonWatchUITests: PocketIonWatchTestCase {
 
         let blocked = launchWatchApp(verifyScene: "W01_SESSIONS", extraArguments: ["--watch-scene", "approve-blocked"])
         XCTAssertTrue(blocked.staticTexts["watch.approval.title"].waitForExistence(timeout: 8))
-        XCTAssertTrue(waitForTextAnywhere("Needs iPhone to approve", in: blocked, timeout: 4))
+        let reason = blocked.descendants(matching: .any)["watch.approval.blockedReason"].firstMatch
+        XCTAssertTrue(reason.exists)
+        XCTAssertEqual(reason.label, "Needs iPhone to approve")
         let locked = blocked.buttons["watch.approval.allow"]
         XCTAssertTrue(locked.exists)
         XCTAssertFalse(locked.isEnabled)

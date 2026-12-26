@@ -415,6 +415,7 @@ public extension WatchFrame where RightControl == EmptyView {
 
 /// Canonical Watch v4 list row (`minHeight = 54`, `platterCorner = 18`, `platter` 11% / pressed 16%).
 public struct WatchRow<Lead: View, Subtitle: View, Trailing: View>: View {
+    @Environment(\.dynamicTypeSize) private var textSize
     public let title: String
     public var titleIsMonospaced: Bool
     public var minHeight: CGFloat
@@ -466,6 +467,7 @@ public struct WatchRow<Lead: View, Subtitle: View, Trailing: View>: View {
                     .foregroundStyle(WatchTheme.ink)
                     .lineLimit(1)
                     .truncationMode(titleIsMonospaced ? .middle : .tail)
+                    .minimumScaleFactor(textSize.isAccessibilitySize ? 0.85 : 1)
 
                 subtitle()
                     .lineLimit(1)

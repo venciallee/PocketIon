@@ -119,7 +119,7 @@ public struct WatchApprovalNotificationView: View {
             },
             bodyContent: {
                 content
-                    // The 0 keeps the page from growing past the glass for the longer version that isn't shown.
+                    // The 0 keeps the page from growing past the glass for a version that isn't shown.
                     .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
                     .padding(.top, Self.wordsTop)
                     .clipped()
@@ -130,15 +130,23 @@ public struct WatchApprovalNotificationView: View {
     @ViewBuilder
     private var content: some View {
         if linkState.isBlockedForApproval {
-            page(commandLines: 3) { WatchLockedApprovalDock(linkState: linkState) }
+            ViewThatFits(in: .vertical) {
+                page(commandLines: 3) { WatchLockedApprovalDock(linkState: linkState) }
+                scrollingPage(commandLines: 3) { WatchLockedApprovalDock(linkState: linkState) }
+            }
         } else if !approval.canAllowOnWatch {
-            page(commandLines: 4) { denyButton(fullWidth: true) }
+            ViewThatFits(in: .vertical) {
+                page(commandLines: 4) { denyButton(fullWidth: true) }
+                scrollingPage(commandLines: 4) { denyButton(fullWidth: true) }
+            }
         } else {
-            // The whole command and what it can do, or no Allow.
+            // The whole command and what it can do, or no Allow. A page that scrolls never has one.
             ViewThatFits(in: .vertical) {
                 page(commandLines: nil) { denyAndAllow }
                     .onAppear { isTooLong = false }
                 page(commandLines: Self.linesWhenTooLong, caption: tooLongCaption) { denyButton(fullWidth: true) }
+                    .onAppear { isTooLong = true }
+                scrollingPage(commandLines: Self.linesWhenTooLong, caption: tooLongCaption) { denyButton(fullWidth: true) }
                     .onAppear { isTooLong = true }
             }
         }
@@ -149,6 +157,37 @@ public struct WatchApprovalNotificationView: View {
         caption: String? = nil,
         @ViewBuilder dock: () -> Dock
     ) -> some View {
+        VStack(spacing: 0) {
+            words(commandLines: commandLines, caption: caption)
+            // Counts when it is measured whether all of it fits above the buttons.
+            Spacer(minLength: WatchMetrics.pair)
+            pinned(dock)
+        }
+    }
+
+    /// For large text: the words move, the buttons stay.
+    private func scrollingPage<Dock: View>(
+        commandLines: Int?,
+        caption: String? = nil,
+        @ViewBuilder dock: () -> Dock
+    ) -> some View {
+        VStack(spacing: WatchMetrics.pair) {
+            ScrollView {
+                words(commandLines: commandLines, caption: caption)
+            }
+            .contentMargins(.vertical, 0, for: .scrollContent)
+            pinned(dock)
+        }
+    }
+
+    private func pinned<Dock: View>(_ dock: () -> Dock) -> some View {
+        dock()
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, WatchMetrics.shapeEdge)
+            .padding(.bottom, WatchMetrics.padding)
+    }
+
+    private func words(commandLines: Int?, caption: String?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(approval.question(language))
                 .watchFont(.read, weight: .semibold)
@@ -193,16 +232,8 @@ public struct WatchApprovalNotificationView: View {
                     .padding(.top, WatchMetrics.sibling)
                     .accessibilityIdentifier("watch.approval.tooLongCaption")
             }
-
         }
-        // Counts when it is measured whether all of it fits above the buttons.
-        .padding(.bottom, WatchMetrics.pair + WatchMetrics.button + WatchMetrics.padding)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .overlay(alignment: .bottom) {
-            dock()
-                .padding(.horizontal, WatchMetrics.shapeEdge)
-                .padding(.bottom, WatchMetrics.padding)
-        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var denyAndAllow: some View {
