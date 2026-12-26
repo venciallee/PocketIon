@@ -89,8 +89,8 @@ ALL_XCUITESTS: list[str] = [
     # ComposerRowUITests.swift, an extension of the same class
     "testComposerRowNeverMovesOnHome",
     "testComposerRowNeverMovesInAConversation",
-    "testComposerRowKeepsItsPlaceWithAFileAndAtTheLargestText",
     "testFailedMessageSaysSoUnderItAndNotInTheComposer",
+    "testComposerRowKeepsItsPlaceWithAFileAndAtTheLargestText",
     # AntigravityDesignSizeUITests.swift, another one
     "testSettingsRowsAndSectionsFollowTheData",
     "testSettingsSubpagesKeepTheGapBetweenSections",
