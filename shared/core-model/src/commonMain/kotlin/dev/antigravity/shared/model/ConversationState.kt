@@ -14,10 +14,33 @@ public fun LiveProgressPhase.conversationState(isConnected: Boolean = true): UeC
     connected = isConnected,
 )
 
-public fun CascadeSummary.conversationState(isConnected: Boolean = true): UeConversationState = UeConversationState.of(
-    needsYou = status == CortexStepStatus.WAITING || status == CortexStepStatus.BLOCKED,
-    running = isEffectivelyRunning,
-    // Opening it or marking it as read puts the dot out, as in the lists (`SidebarTaskStatusHelper`).
+public fun CascadeSummary.conversationState(isConnected: Boolean = true): UeConversationState = conversationStateOf(
+    status = status,
+    pendingInteractionTitle = pendingInteractionTitle,
+    isUnread = isUnread,
+    isBackgroundWorking = isBackgroundWorking,
+    hasRunningSubagents = hasRunningSubagents,
+    isConnected = isConnected,
+)
+
+/** The one rule for the lists (`SidebarTaskStatusHelper`), the mark and the widgets. */
+internal fun conversationStateOf(
+    status: CortexStepStatus,
+    pendingInteractionTitle: String?,
+    isUnread: Boolean,
+    isBackgroundWorking: Boolean,
+    hasRunningSubagents: Boolean,
+    isConnected: Boolean,
+): UeConversationState = UeConversationState.of(
+    // An agent that ended can still have a helper that asks or works.
+    needsYou = !pendingInteractionTitle.isNullOrBlank() ||
+        status == CortexStepStatus.WAITING ||
+        status == CortexStepStatus.BLOCKED,
+    running = status == CortexStepStatus.IN_PROGRESS ||
+        status == CortexStepStatus.PENDING ||
+        isBackgroundWorking ||
+        hasRunningSubagents,
+    // Opening it or marking it as read puts the dot out, as it does for every other end.
     failed = status == CortexStepStatus.ERROR && isUnread,
     unread = isUnread,
     connected = isConnected,

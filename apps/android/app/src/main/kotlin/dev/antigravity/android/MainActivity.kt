@@ -43,7 +43,6 @@ import dev.antigravity.shared.model.EsddVerifySceneCase
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -242,10 +241,8 @@ class MainActivity : FragmentActivity() {
         val coordinator = activeCoordinator ?: return
         coordinator.setAppForeground(false)
         if (!coordinator.isVerificationMode) {
-            lifecycleScope.launch(Dispatchers.IO) {
-                // What was read in the app loses its dot on the widget too, however recent the last update was.
-                runCatching { AntigravityAgentsGlanceWidget.updateAllWidgets(applicationContext, force = true) }
-            }
+            // What was read in the app loses its dot on the widget too.
+            AntigravityAgentsGlanceWidget.updateAllWidgets(applicationContext)
             val keepingLiveSyncInService = if (publishedBackgroundLiveUpdateOnLeave) {
                 publishedBackgroundLiveUpdateOnLeave = false
                 true

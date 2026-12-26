@@ -93,9 +93,10 @@ class GlanceWidgetPresentationTest {
         summaries: List<CascadeSummary>,
         language: AppLanguage = AppLanguage.ENGLISH,
         online: Boolean = true,
+        isHostOnline: (CascadeSummary) -> Boolean = { online },
     ): GlanceWidgetPresentation = buildGlanceWidgetPresentation(
         summaries = summaries,
-        isHostOnline = { online },
+        isHostOnline = isHostOnline,
         isUnsentDraft = { false },
         offlineSinceMs = { NOW_MS - 4 * 60_000 },
         nowMs = NOW_MS,
@@ -187,33 +188,40 @@ class GlanceWidgetPresentationTest {
         assertEquals("运行中 · 云端" to "运行中", words(cloud, AppLanguage.ZH_HANS))
     }
 
+    private fun GlanceWidgetPresentation.ids(): List<String> = rows.map { it.cascadeId }
+
     @Test
-    fun whatNeedsYouComesFirstThenWhatRunsThenTheNewest() {
-        val shown = present(all.reversed()).rows.map { it.cascadeId }
-        assertEquals(listOf("cas-1", "cas-2", "cas-3"), shown)
+    fun theOrderIsThatOfTheStatesAndThenTheNewest() {
+        // The other way round in time, so that only the state can put them in order.
+        val byState = all.mapIndexed { index, summary -> summary.copy(updatedAtEpochMs = index.toLong()) }
+        for (count in 1..3) {
+            val rest = byState.drop(count - 1)
+            assertEquals(rest.take(3).map { it.cascadeId }, present(rest.reversed()).ids())
+        }
+        val newer = unread.copy(cascadeId = "cas-6", updatedAtEpochMs = 9)
+        assertEquals(listOf("cas-6", "cas-4"), present(listOf(unread, newer)).ids())
     }
 
     @Test
-    fun withoutAnyConversationItShowsThreeExamples() {
-        fun examples(language: AppLanguage) =
-            present(emptyList(), language).rows.map { Row(it.state, it.isGrey, it.compactSubtitle, it.trailingLabel) }
-        assertEquals(
-            listOf(
-                Row(UeConversationState.NEEDS_YOU, false, "Needs approval", "Review"),
-                Row(UeConversationState.RUNNING, false, "2/5 · Cloud", "2/5"),
-                Row(UeConversationState.UNREAD, false, "New reply", "New reply"),
-            ),
-            examples(AppLanguage.ENGLISH),
-        )
-        assertEquals(
-            listOf(
-                Row(UeConversationState.NEEDS_YOU, false, "需要确认", "审批"),
-                Row(UeConversationState.RUNNING, false, "2/5 · 云端", "2/5"),
-                Row(UeConversationState.UNREAD, false, "新回复", "新回复"),
-            ),
-            examples(AppLanguage.ZH_HANS),
-        )
-        assertTrue("Archived ones are no reason for examples", present(listOf(read.copy(isArchived = true))).rows.isEmpty())
+    fun aNewReplyIsNotPushedOutByNewerOnesThatWereRead() {
+        val newerRead = (1..3).map { read.copy(cascadeId = "cas-read-$it", updatedAtEpochMs = 100L + it) }
+        val shown = present(newerRead + unread)
+        assertEquals("cas-4", shown.rows.first().cascadeId)
+        assertTrue("New reply" in draw(shown, isWide = false).texts())
+    }
+
+    @Test
+    fun besideAConnectedComputerTheOthersKeepOnlyWhatCannotGetOld() {
+        val here = read.copy(cascadeId = "cas-here", updatedAtEpochMs = 100)
+        fun beside(vararg away: CascadeSummary) =
+            present(listOf(here, *away), isHostOnline = { it.cascadeId == here.cascadeId })
+
+        assertEquals(listOf("cas-here"), beside(needsYou, running, read).ids())
+        val shown = beside(failed, unread)
+        assertEquals(listOf("cas-3", "cas-4", "cas-here"), shown.ids())
+        assertEquals(listOf("Failed", "New reply", "Done"), shown.rows.map { it.trailingLabel })
+        assertFalse("Their marks keep the colours", shown.rows.any { it.isGrey })
+        assertFalse(shown.isOffline)
     }
 
     @Test
@@ -289,7 +297,8 @@ class GlanceWidgetPresentationTest {
     private fun View.all(): List<View> =
         listOf(this) + if (this is ViewGroup) (0 until childCount).flatMap { getChildAt(it).all() } else emptyList()
 
-    private fun View.texts(): List<String> = all().filterIsInstance<TextView>().map { it.text.toString() }
+    private fun View.texts(): List<String> =
+        all().filterIsInstance<TextView>().map { it.text.toString() }.filter { it.isNotEmpty() }
 
     private fun View.colorOf(text: String): Color =
         Color(all().filterIsInstance<TextView>().last { it.text.toString() == text }.currentTextColor)
@@ -322,11 +331,12 @@ class GlanceWidgetPresentationTest {
 
     @Test
     fun withNothingToShowItSaysHowToStart() {
-        val archived = listOf(read.copy(isArchived = true))
-        assertTrue("Ready" in draw(present(archived), isWide = false).texts())
-        assertTrue("Tap + to start a conversation" in draw(present(archived), isWide = true).texts())
-        assertTrue("就绪" in draw(present(archived, AppLanguage.ZH_HANS), isWide = false).texts())
-        assertTrue("轻点 + 开始对话" in draw(present(archived, AppLanguage.ZH_HANS), isWide = true).texts())
+        for (nothing in listOf(emptyList(), listOf(read.copy(isArchived = true)))) {
+            assertEquals(listOf("PocketIon", "Ready"), draw(present(nothing), isWide = false).texts())
+            assertEquals(listOf("PocketIon", "Tap + to start a conversation"), draw(present(nothing), isWide = true).texts())
+            assertEquals(listOf("PocketIon", "就绪"), draw(present(nothing, AppLanguage.ZH_HANS), isWide = false).texts())
+            assertEquals(listOf("PocketIon", "轻点 + 开始对话"), draw(present(nothing, AppLanguage.ZH_HANS), isWide = true).texts())
+        }
     }
 
     private fun picture(name: String, presentation: GlanceWidgetPresentation) {
@@ -340,7 +350,6 @@ class GlanceWidgetPresentationTest {
 
     @Test
     fun pictures() {
-        picture("EXAMPLES", present(emptyList()))
         picture("NEEDS_YOU", present(listOf(needsYou, failed, unread)))
         picture("NEEDS_YOU_ZH", present(listOf(needsYou, failed, unread), AppLanguage.ZH_HANS))
         picture("RUNNING", present(listOf(running, read, unread)))
@@ -348,7 +357,7 @@ class GlanceWidgetPresentationTest {
         picture("FAILED", present(listOf(failed)))
         picture("OFFLINE", present(listOf(needsYou, unread, read), online = false))
         picture("OFFLINE_ZH", present(listOf(needsYou, unread, read), AppLanguage.ZH_HANS, online = false))
-        picture("EMPTY", present(listOf(read.copy(isArchived = true))))
+        picture("EMPTY", present(emptyList()))
     }
 
     @Test

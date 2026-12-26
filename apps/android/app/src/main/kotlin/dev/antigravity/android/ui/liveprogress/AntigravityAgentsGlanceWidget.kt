@@ -63,15 +63,19 @@ import dev.antigravity.android.ui.time.PageNow
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CortexStepStatus
-import dev.antigravity.shared.model.LiveProgressPhase
 import dev.antigravity.shared.model.UeConversationState
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.conversationState
 import dev.antigravity.shared.model.hasGreyMark
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 internal enum class GlanceSegmentPosition {
     SINGLE,
@@ -99,11 +103,12 @@ internal data class GlanceWidgetPresentation(
 
 /**
  * Pure Kotlin presentation mapper for [AntigravityAgentsGlanceWidget] (Board 143):
- * - Sorts by urgency (`WAITING`/`BLOCKED` -> `IN_PROGRESS`/`PENDING` -> recency), taking top 3.
+ * - The first three in the order of the states (needs you, running, failed, unread, read), then the newest, as on the
+ *   iPhone and in the live queue.
  * - Never includes raw shell commands or tool arguments (titles + step counts only).
  * - Without a connection a row says `"<HostName> offline · 4m ago"` on a grey mark: since when the computer is offline
  *   ([offlineSinceMs]), not when the conversation last changed. Without that time only the words. A failure and a new
- *   reply can't get old, so they keep their dot, word and colour.
+ *   reply can't get old, so they keep their dot, word and colour, and their place beside what is connected.
  */
 internal fun buildGlanceWidgetPresentation(
     summaries: List<CascadeSummary>,
@@ -121,25 +126,23 @@ internal fun buildGlanceWidgetPresentation(
     }
     if (nonArchived.isEmpty()) {
         return GlanceWidgetPresentation(
-            rows = if (summaries.isEmpty()) demoRows(now, language) else emptyList(),
+            rows = emptyList(),
             isOffline = false,
             offlineHostLabel = null,
             language = language,
         )
     }
 
-    val onlineSummaries = nonArchived.filter(isHostOnline)
-    val allOffline = onlineSummaries.isEmpty()
-    val candidates = if (allOffline) nonArchived else onlineSummaries
+    val allOffline = nonArchived.none(isHostOnline)
+    // Beside a computer that is connected, the others keep only what can't get old.
+    val candidates = if (allOffline) {
+        nonArchived
+    } else {
+        nonArchived.filter { isHostOnline(it) || it.conversationState(isConnected = false).accent != null }
+    }
 
     val ordered = candidates
-        .sortedWith(
-            compareByDescending<CascadeSummary> {
-                it.status == CortexStepStatus.WAITING || it.status == CortexStepStatus.BLOCKED
-            }.thenByDescending {
-                it.isEffectivelyRunning
-            }.thenByDescending { it.updatedAtEpochMs },
-        )
+        .sortedWith(compareBy<CascadeSummary> { it.conversationState() }.thenByDescending { it.updatedAtEpochMs })
         .take(3)
 
     val rows = ordered.map { summary ->
@@ -183,25 +186,6 @@ internal fun buildGlanceWidgetPresentation(
         language = language,
     )
 }
-
-/** What the widget shows while there is no conversation at all. */
-private fun demoRows(now: PageNow, language: AppLanguage): List<GlanceWidgetRowModel> =
-    defaultLiveProgressSpecSnapshot().multiAgentItems.take(3).map { item ->
-        val state = item.phase.conversationState()
-        glanceRow(
-            cascadeId = item.id,
-            title = item.title,
-            state = state,
-            isGrey = state.hasGreyMark(isConnected = true),
-            stepRatio = item.trailingLabel,
-            isCloud = true,
-            hostName = null,
-            offlineSinceMs = null,
-            now = now,
-            isFailure = item.phase == LiveProgressPhase.FAILED,
-            language = language,
-        )
-    }
 
 /** One row and its words: the second line of the 2×2 widget and the right side of a row in the 4×2 one. */
 private fun glanceRow(
@@ -284,8 +268,9 @@ class AntigravityAgentsGlanceWidget : GlanceAppWidget() {
         }
     }
 
-    private fun currentPresentation(context: Context): GlanceWidgetPresentation {
+    private suspend fun currentPresentation(context: Context): GlanceWidgetPresentation {
         val coordinator = runCatching { AppGraph.coordinator(context) }.getOrNull()
+        if (coordinator != null) AppGraph.awaitSavedConversations(context)
         val now = PageNow.read()
         return buildGlanceWidgetPresentation(
             summaries = coordinator?.syncState?.value?.summaries.orEmpty(),
@@ -309,26 +294,44 @@ class AntigravityAgentsGlanceWidget : GlanceAppWidget() {
         private val SIZE_2X2 = DpSize(170.dp, 170.dp)
         private val SIZE_4X2 = DpSize(360.dp, 230.dp)
         private val WIDE_BREAKPOINT_WIDTH = 250.dp
-        private const val MIN_UPDATE_INTERVAL_MS = 1_500L
-
-        @Volatile
-        private var lastUpdateElapsedMs: Long = 0L
 
         /** Counts the updates, so that a widget that is being drawn already hears of the next one. */
         private val updates = MutableStateFlow(0)
 
+        /** One update after the other. Guards [plan] and [laterUpdate]. */
+        private val updating = Mutex()
+        private var plan = WidgetUpdatePlan()
+        private var laterUpdate: Job? = null
+
         /**
-         * Refreshes all active home-screen Glance widgets from the Live Update stream (Board 143),
-         * throttled to prevent redundant RemoteViews redraws during rapid streaming updates.
-         * [force] is for what must not be missed because nothing else may follow: a conversation was read, the app was left.
+         * Draws every widget on the Home Screen again if what it shows has changed: another state at once, progress when
+         * its turn comes ([WidgetUpdatePlan]). It runs in the scope of the app, because the last change often comes from
+         * a service or a page that ends right after it.
          */
-        suspend fun updateAllWidgets(context: Context, force: Boolean = false) {
-            val now = SystemClock.elapsedRealtime()
-            if (!force && (now - lastUpdateElapsedMs) < MIN_UPDATE_INTERVAL_MS) return
-            lastUpdateElapsedMs = now
-            updates.update { it + 1 }
-            runCatching {
-                AntigravityAgentsGlanceWidget().updateAll(context.applicationContext)
+        fun updateAllWidgets(context: Context): Job {
+            val appContext = context.applicationContext
+            return AppGraph.appScope.launch { update(appContext, isItsTurn = false) }
+        }
+
+        private suspend fun update(context: Context, isItsTurn: Boolean) {
+            updating.withLock {
+                val widget = AntigravityAgentsGlanceWidget()
+                val next = widget.currentPresentation(context)
+                val waitMs = if (isItsTurn) 0L else plan.waitMs(next, SystemClock.elapsedRealtime())
+                if (waitMs > 0L) {
+                    if (laterUpdate?.isActive != true) {
+                        laterUpdate = AppGraph.appScope.launch {
+                            delay(waitMs)
+                            update(context, isItsTurn = true)
+                        }
+                    }
+                    return@withLock
+                }
+                if (!isItsTurn) laterUpdate?.cancel()
+                laterUpdate = null
+                updates.update { it + 1 }
+                widget.updateAll(context)
+                plan = plan.showing(next, SystemClock.elapsedRealtime())
             }
         }
     }
