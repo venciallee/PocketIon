@@ -16,6 +16,10 @@ public struct ImplementationPlanReviewViewController: View {
     private let isEmbeddedInNavigationStack: Bool
 
     @Environment(\.dismiss) private var dismiss
+    /// What the bar above and the buttons below cover of the plan.
+    private static let topBarRoom: CGFloat = 70
+    private static let reviewBarRoom: CGFloat = 140
+
     /// The words of a plan can take a read of their own. They stay on the page until there is another plan or version.
     @State private var readText: (planKey: String, text: String)? = nil
     /// How that read ended. `nil` while it runs, and as long as there was no computer to ask.
@@ -224,8 +228,8 @@ public struct ImplementationPlanReviewViewController: View {
                 variant: .assistant,
                 store: store,
                 horizontalPadding: PocketIonSpacing.s20,
-                topInset: 70,
-                bottomInset: 140,
+                topInset: Self.topBarRoom,
+                bottomInset: Self.reviewBarRoom,
                 headerFooterFingerprint: versionFingerprint(of: plan)
             ) {
                 if let plan {
@@ -275,8 +279,8 @@ public struct ImplementationPlanReviewViewController: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 70)
-            .padding(.bottom, isAwaitingLiveReview ? 140 : PocketIonSpacing.s32)
+            .padding(.top, Self.topBarRoom)
+            .padding(.bottom, isAwaitingLiveReview ? Self.reviewBarRoom : PocketIonSpacing.s32)
         }
     }
 
@@ -288,8 +292,8 @@ public struct ImplementationPlanReviewViewController: View {
             variant: .assistant,
             store: store,
             horizontalPadding: PocketIonSpacing.s20,
-            topInset: 70,
-            bottomInset: isAwaitingLiveReview ? 140 : PocketIonSpacing.s32,
+            topInset: Self.topBarRoom,
+            bottomInset: isAwaitingLiveReview ? Self.reviewBarRoom : PocketIonSpacing.s32,
             showsHeader: true,
             showsFooter: hasComments,
             headerFooterFingerprint: fingerprint,
