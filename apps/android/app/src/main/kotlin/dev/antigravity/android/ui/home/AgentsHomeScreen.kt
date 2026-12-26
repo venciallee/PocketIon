@@ -441,10 +441,12 @@ fun AgentsHomeScreen(
         hostScope,
         connectionState.knownHosts,
         connectionState.activeHost,
+        coordinator.isVerificationMode,
     ) {
         mergeAuthoritativeProjects(
             syncedProjects = syncState.projects,
             workspaceProjects = workspaceState.projects,
+            preferWorkspaceFixtures = coordinator.isVerificationMode,
         )
             .filter { project ->
                 !project.isNoProject && coordinator.projectMatchesHostScope(project, hostScope)
@@ -4352,10 +4354,12 @@ fun AgentsSidebarDrawerContent(
         hostScope,
         connectionState.knownHosts,
         connectionState.activeHost,
+        coordinator.isVerificationMode,
     ) {
         mergeAuthoritativeProjects(
             syncedProjects = syncState.projects,
             workspaceProjects = workspaceState.projects,
+            preferWorkspaceFixtures = coordinator.isVerificationMode,
         )
             .filter { coordinator.projectMatchesHostScope(it, hostScope) }
     }
@@ -6792,7 +6796,11 @@ private fun HomeSelectorPillRow(
 internal fun mergeAuthoritativeProjects(
     syncedProjects: List<ProjectWorkspace>,
     workspaceProjects: List<ProjectWorkspace>,
+    preferWorkspaceFixtures: Boolean = false,
 ): List<ProjectWorkspace> {
+    if (preferWorkspaceFixtures) {
+        return (workspaceProjects + syncedProjects).distinctBy { it.id }
+    }
     if (syncedProjects.isEmpty()) return workspaceProjects.distinctBy { it.id }
     if (workspaceProjects.isEmpty()) return syncedProjects.distinctBy { it.id }
 
