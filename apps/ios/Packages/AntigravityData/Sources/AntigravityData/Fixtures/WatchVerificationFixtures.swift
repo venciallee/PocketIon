@@ -29,6 +29,15 @@ public enum WatchVerificationFixtures {
                 isSelected: true
             ),
             WatchDeviceSnapshot(
+                id: "mac-mini",
+                name: "Mac mini",
+                kind: .desktop,
+                isOnline: true,
+                runningCount: 1,
+                lastSeenLabel: nil,
+                isSelected: false
+            ),
+            WatchDeviceSnapshot(
                 id: "cloud",
                 name: "Cloud",
                 kind: .cloud,
@@ -37,16 +46,20 @@ public enum WatchVerificationFixtures {
                 lastSeenLabel: nil,
                 isSelected: false
             ),
-            WatchDeviceSnapshot(
-                id: "office-imac",
-                name: "Office iMac",
-                kind: .desktop,
-                isOnline: false,
-                runningCount: 0,
-                lastSeenLabel: nil,
-                isSelected: false
-            ),
         ]
+    }
+
+    /// `--watch-offline-computer`: one more, which can't be reached.
+    public static func makeOfflineDevice() -> WatchDeviceSnapshot {
+        WatchDeviceSnapshot(
+            id: "office-imac",
+            name: "Office iMac",
+            kind: .desktop,
+            isOnline: false,
+            runningCount: 0,
+            lastSeenLabel: nil,
+            isSelected: false
+        )
     }
 
     public static func makeWalkthroughSummary() -> WatchArtifactSummarySnapshot {
@@ -171,13 +184,13 @@ public enum WatchVerificationFixtures {
         WatchPendingApproval(
             id: "approval-vegeta-step5",
             cascadeId: rateLimiterCascadeId,
-            cascadeTitle: "Rate limiter",
+            cascadeTitle: "Add rate limiter",
             stepIndex: 5,
             totalSteps: 7,
             promptTitle: "Run this command?",
-            commandLine: "vegeta attack -rate=2000/s -duration=30s",
+            commandLine: "vegeta attack \\\n  -rate=2000/s",
             workingDirectory: "/Users/dev/ledger-svc",
-            detailSummary: "Load-test staging POST /transfers endpoint at 2,000 req/s for 30 seconds.",
+            detailSummary: "Load-test staging POST /transfers at 2,000 requests a second.",
             isWholeCommand: true,
             hostName: "MacBook Pro"
         )
@@ -188,7 +201,7 @@ public enum WatchVerificationFixtures {
         WatchPendingApproval(
             id: "approval-pytest-step4",
             cascadeId: rateLimiterCascadeId,
-            cascadeTitle: "Rate limiter",
+            cascadeTitle: "Add rate limiter",
             stepIndex: 4,
             totalSteps: 7,
             promptTitle: "Run this command?",
@@ -203,15 +216,15 @@ public enum WatchVerificationFixtures {
     /// High-risk destructive command approval fixture.
     public static func makeHighRiskPendingApproval() -> WatchPendingApproval {
         WatchPendingApproval(
-            id: "approval-force-push-step6",
+            id: "approval-delete-cache-step6",
             cascadeId: rateLimiterCascadeId,
-            cascadeTitle: "Rate limiter",
+            cascadeTitle: "Add rate limiter",
             stepIndex: 6,
             totalSteps: 7,
             promptTitle: "Run this command?",
-            commandLine: "rm -rf build/ && git push --force origin staging",
+            commandLine: "rm -rf build/cache",
             workingDirectory: "/Users/dev/ledger-svc",
-            detailSummary: "Deletes build output and force-pushes the staging branch.",
+            detailSummary: "Deletes the build cache.",
             isWholeCommand: true,
             hostName: "MacBook Pro"
         )
@@ -222,7 +235,7 @@ public enum WatchVerificationFixtures {
         WatchPendingApproval(
             id: "approval-four-line-step5",
             cascadeId: rateLimiterCascadeId,
-            cascadeTitle: "Rate limiter",
+            cascadeTitle: "Add rate limiter",
             stepIndex: 5,
             totalSteps: 7,
             promptTitle: "Run this command?",
@@ -233,16 +246,16 @@ public enum WatchVerificationFixtures {
         )
     }
 
-    /// 5-line whole command fixture that exceeds the viewport above the bottom dock on 46 mm -> Deny + On iPhone only.
-    public static func makeFiveLinePendingApproval() -> WatchPendingApproval {
+    /// A command of 8 lines, too long for every Watch -> Deny + On iPhone only.
+    public static func makeLongPendingApproval() -> WatchPendingApproval {
         WatchPendingApproval(
-            id: "approval-five-line-step5",
+            id: "approval-long-step5",
             cascadeId: upgradeGoCascadeId,
             cascadeTitle: "Upgrade Go",
             stepIndex: 5,
             totalSteps: 7,
             promptTitle: "Run this command?",
-            commandLine: "cd ledger-svc &&\n  go test ./... -race &&\n  go build ./cmd/api &&\n  docker compose build &&\n  docker compose up -d",
+            commandLine: "cd ledger-svc &&\n  go test ./... -race\n  && docker compose up\n  --build --wait\n  && ./scripts/seed.sh\n  && go test ./e2e/...\n  && docker compose\n  down --volumes",
             workingDirectory: "/Users/dev/ledger-svc",
             isWholeCommand: true,
             hostName: "Mac mini"
@@ -254,7 +267,7 @@ public enum WatchVerificationFixtures {
         WatchPendingApproval(
             id: "approval-non-command-step5",
             cascadeId: rateLimiterCascadeId,
-            cascadeTitle: "Rate limiter",
+            cascadeTitle: "Add rate limiter",
             stepIndex: 5,
             totalSteps: 7,
             promptTitle: "Allow access to file?",
@@ -277,7 +290,7 @@ public enum WatchVerificationFixtures {
         let sessions: [WatchSessionSnapshot] = [
             WatchSessionSnapshot(
                 cascadeId: rateLimiterCascadeId,
-                title: "Rate limiter",
+                title: "Add rate limiter",
                 status: rateLimiterStatus,
                 isCloud: false,
                 currentStepIndex: 6,
@@ -308,7 +321,7 @@ public enum WatchVerificationFixtures {
             ),
             WatchSessionSnapshot(
                 cascadeId: darkModeCascadeId,
-                title: "Dark mode settings",
+                title: "Dark mode",
                 status: .running,
                 isCloud: true,
                 currentStepIndex: 2,
@@ -339,7 +352,7 @@ public enum WatchVerificationFixtures {
             ),
             WatchSessionSnapshot(
                 cascadeId: upgradeGoCascadeId,
-                title: "Upgrade to Go 1.25",
+                title: "Upgrade Go",
                 status: .done,
                 isCloud: false,
                 currentStepIndex: 4,
@@ -381,9 +394,9 @@ public enum WatchVerificationFixtures {
     /// `makeSnapshot`.
     public static func makeFinishedSessions() -> [WatchSessionSnapshot] {
         let items: [(id: String, title: String, status: WatchSessionStatus, subtitle: String, hasUnread: Bool)] = [
-            (readCascadeId, "Rename the config keys", .done, "Done", false),
+            (readCascadeId, "Ledger metrics", .done, "Done", false),
             (failedCascadeId, "Fix flaky test", .error, "Failed", true),
-            (openedFailureCascadeId, "Migrate the ledger", .error, "Failed", false),
+            (openedFailureCascadeId, "Retry budget", .error, "Failed", false),
         ]
         return items.map { item in
             WatchSessionSnapshot(

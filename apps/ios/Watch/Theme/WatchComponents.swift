@@ -102,7 +102,7 @@ public struct WatchGlassCircleButton: View {
     public init(
         systemName: String,
         foreground: Color = WatchTheme.ink,
-        iconSize: CGFloat = 16,
+        iconSize: CGFloat = 11,
         iconWeight: Font.Weight = .semibold,
         accessibilityLabel: String? = nil,
         accessibilityId: String? = nil,
@@ -132,9 +132,9 @@ public struct WatchGlassCircleButton: View {
 }
 
 /// Canonical Watch v4 page frame used by EVERY Watch screen:
-/// - Clock band page name at `x = wordEdge (16)`, `y = 10`, `glance` semibold, `soft` (clears system clock).
-/// - Pinned control row at `y = 34`, `height = 32`, `shapeEdge = 10` horizontal inset, OUTSIDE `ScrollView`.
-/// - Scrollable content starting at `y = 82` (`34 + 32 + 16`), scrolling UNDER the control row with a smooth fade.
+/// - Clock band page name at `x = wordEdge (16)`, `y = 18`, `glance` semibold, `soft`, at most 112 wide (clears system clock).
+/// - Pinned control row at `y = 40`, `height = 32`, `shapeEdge = 10` horizontal inset, OUTSIDE `ScrollView`.
+/// - Scrollable content starting at `y = 88` (`40 + 32 + 16`), scrolling UNDER the control row with a smooth fade.
 /// - Optional pinned bottom dock.
 public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: View, BottomDock: View>: View {
     public let title: String
@@ -239,8 +239,9 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
                     .foregroundStyle(WatchTheme.soft)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .frame(maxWidth: WatchMetrics.pageNameMaxWidth, alignment: .leading)
                     .accessibilityIdentifier(titleAccessibilityId)
-                Spacer(minLength: 64)
+                Spacer(minLength: 0)
             }
             .padding(.leading, WatchMetrics.wordEdge)
             .padding(.top, WatchMetrics.clockBandY)
@@ -252,11 +253,13 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
                     leftControl()
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
+                    // A pill takes the rest of the row; a circle stands at its end.
                     HStack(spacing: WatchMetrics.sibling) {
                         leftControl()
-                        Spacer(minLength: WatchMetrics.sibling)
                         rightControl()
+                            .frame(maxWidth: .infinity, alignment: .trailing)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .frame(height: WatchMetrics.control)
@@ -276,7 +279,8 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .watchBackdrop()
-        .ignoresSafeArea(.container, edges: [.top, .bottom])
+        // The system keeps 2 free at the sides of some sizes. The edges here are measured from the glass.
+        .ignoresSafeArea(.container, edges: .all)
         .navigationBarBackButtonHidden(true)
         .toolbar(.hidden, for: .automatic)
     }
@@ -410,10 +414,10 @@ public struct WatchRow<Lead: View, Subtitle: View, Trailing: View>: View {
     }
 
     private var rowContent: some View {
-        HStack(alignment: .center, spacing: WatchMetrics.sibling) {
+        HStack(alignment: .center, spacing: WatchMetrics.rowMarkGap) {
             lead()
 
-            VStack(alignment: .leading, spacing: WatchMetrics.pair / 2) {
+            VStack(alignment: .leading, spacing: WatchMetrics.rowLineGap) {
                 Text(title)
                     .watchFont(titleIsMonospaced ? .mono : .act, weight: .semibold)
                     .foregroundStyle(WatchTheme.ink)
@@ -926,7 +930,8 @@ public struct WatchHoldToConfirmButton: View {
                 Capsule()
                     .fill(WatchTheme.ink)
 
-                Capsule()
+                // A straight edge: only the button's shape is round.
+                Rectangle()
                     .fill(WatchTheme.emerald)
                     .scaleEffect(x: displayedProgress, y: 1.0, anchor: .leading)
 
@@ -1123,8 +1128,13 @@ public enum WatchMark {
         WatchStatusDot(color: color, size: size)
     }
 
-    public static func tile(_ systemName: String, tone: WatchIconTone = .neutral) -> WatchMarkTile {
-        WatchMarkTile(systemName: systemName, tone: tone)
+    public static func tile(_ systemName: String) -> WatchMarkTile {
+        WatchMarkTile(systemName: systemName)
+    }
+
+    /// Goes when the last page stopped asking for a colour.
+    public static func tile(_ systemName: String, tone: WatchIconTone) -> WatchMarkTile {
+        WatchMarkTile(systemName: systemName)
     }
 
     public static func progress(
@@ -1154,31 +1164,30 @@ public struct WatchStatusDot: View {
     }
 }
 
-/// Rounded tile (`28x28`, corner `9`) for device types, artifacts, and file kinds.
+/// Rounded tile (`28x28`, corner `9`) for a kind of computer or file. It says what a thing is, never its state, so it
+/// has no colour.
 public struct WatchMarkTile: View {
+    /// As large as a sign of 16 on the boards, which has its own edge around it.
+    private static let glyphShare: CGFloat = 12.0 / 28.0
+
     public let systemName: String
-    public var tone: WatchIconTone
     public var size: CGFloat
 
-    public init(systemName: String, tone: WatchIconTone = .neutral, size: CGFloat = 28) {
+    public init(systemName: String, size: CGFloat = 28) {
         self.systemName = systemName
-        self.tone = tone
         self.size = size
     }
 
     public var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(tone.tileFill)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(tone.tileBorder, lineWidth: 0.75)
-                )
-            Image(systemName: systemName)
-                .font(.system(size: max(12, size * 0.54), weight: .semibold))
-                .foregroundStyle(tone.color)
-        }
-        .frame(width: size, height: size)
+        Image(systemName: systemName)
+            .font(.system(size: size * Self.glyphShare, weight: .semibold))
+            .symbolRenderingMode(.monochrome)
+            .foregroundStyle(WatchTheme.ink)
+            .frame(width: size, height: size)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(WatchTheme.tile)
+            )
     }
 }
 

@@ -158,7 +158,7 @@ final class WatchCompanionTests: XCTestCase {
         XCTAssertEqual(decoded.activeDeviceName, "MacBook Pro")
         XCTAssertEqual(decoded.devices.count, 3)
         XCTAssertEqual(decoded.sessions.count, 3)
-        XCTAssertEqual(decoded.activeApproval?.commandLine, "vegeta attack -rate=2000/s -duration=30s")
+        XCTAssertEqual(decoded.activeApproval?.commandLine, "vegeta attack \\\n  -rate=2000/s")
 
         // Verify approval command carries wristVerified and requiresWristUnlockApproval
         let approveCmd = WatchRemoteCommand(
@@ -552,11 +552,11 @@ final class WatchCompanionTests: XCTestCase {
         )
         XCTAssertEqual(
             WatchSpokenSummaryFormatter.approvalPromptSummary(for: WatchVerificationFixtures.makeLowRiskPendingApproval()),
-            "Rate limiter wants to run a command. Say yes to allow, or no to deny."
+            "Add rate limiter wants to run a command. Say yes to allow, or no to deny."
         )
         XCTAssertEqual(
             WatchSpokenSummaryFormatter.approvalPromptSummary(for: WatchVerificationFixtures.makeHighRiskPendingApproval()),
-            "Rate limiter wants to run a command. Tap or double tap to approve."
+            "Add rate limiter wants to run a command. Tap or double tap to approve."
         )
     }
 

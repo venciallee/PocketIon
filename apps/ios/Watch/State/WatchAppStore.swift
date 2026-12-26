@@ -349,6 +349,9 @@ public final class WatchAppStore {
         hasSyncedFromPhone = true
         activeVerifyScene = scene
         snapshot = WatchVerificationFixtures.makeSnapshot(for: scene)
+        if CommandLine.arguments.contains("--watch-offline-computer") {
+            snapshot.devices.append(WatchVerificationFixtures.makeOfflineDevice())
+        }
         navigationPath = []
         isVoiceSheetPresented = false
         activeApprovalSheet = nil
@@ -392,8 +395,8 @@ public final class WatchAppStore {
                 switch approvalCase {
                 case "four-line", "4-line", "4line":
                     selectedApproval = WatchVerificationFixtures.makeFourLinePendingApproval()
-                case "five-line", "5-line", "5line":
-                    selectedApproval = WatchVerificationFixtures.makeFiveLinePendingApproval()
+                case "long":
+                    selectedApproval = WatchVerificationFixtures.makeLongPendingApproval()
                 case "non-command", "noncommand", "question":
                     selectedApproval = WatchVerificationFixtures.makeNonCommandPendingApproval()
                 default:

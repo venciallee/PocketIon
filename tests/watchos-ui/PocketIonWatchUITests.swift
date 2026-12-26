@@ -251,7 +251,7 @@ final class PocketIonWatchUITests: XCTestCase {
     // MARK: - WTC-01 & WTC-02: Sessions Home & Online Devices Switching
 
     func testWTC01_WTC02_HomeSessionsAndDeviceSwitching() {
-        let app = launchWatchApp(verifyScene: "W01_SESSIONS")
+        let app = launchWatchApp(verifyScene: "W01_SESSIONS", extraArguments: ["--watch-offline-computer"])
 
         let homeTitle = app.staticTexts["watch.home.title"]
         XCTAssertTrue(homeTitle.waitForExistence(timeout: 8))
@@ -263,7 +263,7 @@ final class PocketIonWatchUITests: XCTestCase {
         // MacBook Pro is active initially: MacBook Pro sessions show, Cloud session is filtered out.
         let rateLimiterBtn = app.buttons["watch.home.session.cas-rate-limiter"]
         XCTAssertTrue(rateLimiterBtn.waitForExistence(timeout: 5))
-        XCTAssertTrue(rateLimiterBtn.label.localizedCaseInsensitiveContains("Rate limiter"))
+        XCTAssertTrue(rateLimiterBtn.label.localizedCaseInsensitiveContains("Add rate limiter"))
         XCTAssertTrue(rateLimiterBtn.label.localizedCaseInsensitiveContains("Approve command"))
         XCTAssertFalse(app.buttons["watch.home.session.cas-dark-mode-settings"].exists)
 
@@ -484,7 +484,7 @@ final class PocketIonWatchUITests: XCTestCase {
     func testWTC03_WTC04_ChatStreamAndArtifactWalkthrough() {
         let app = launchWatchApp(verifyScene: "W03_CHAT_STREAM")
 
-        XCTAssertTrue(app.staticTexts["Rate limiter"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Add rate limiter"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["watch.nav.back"].exists)
         XCTAssertTrue(app.buttons["watch.chat.voiceFab"].exists)
 
@@ -733,13 +733,13 @@ final class PocketIonWatchUITests: XCTestCase {
             )
         }
 
-        // 2. 5-line command: NEVER shows Hold to allow; shows Deny, On iPhone, and Too long here.
-        let appFiveLine = launchWatchApp(verifyScene: "W08_APPROVAL_NOTIFICATION", approvalCase: "five-line")
-        XCTAssertTrue(appFiveLine.staticTexts["watch.approval.title"].waitForExistence(timeout: 8))
-        XCTAssertFalse(appFiveLine.buttons["watch.approval.allow"].exists)
-        XCTAssertTrue(appFiveLine.buttons["watch.approval.deny"].exists)
-        XCTAssertTrue(appFiveLine.buttons["watch.approval.openOnPhone"].exists)
-        XCTAssertTrue(waitForTextAnywhere("Too long here.", in: appFiveLine, timeout: 4))
+        // 2. 8-line command: NEVER shows Hold to allow; shows Deny, On iPhone, and Too long here.
+        let appLong = launchWatchApp(verifyScene: "W08_APPROVAL_NOTIFICATION", approvalCase: "long")
+        XCTAssertTrue(appLong.staticTexts["watch.approval.title"].waitForExistence(timeout: 8))
+        XCTAssertFalse(appLong.buttons["watch.approval.allow"].exists)
+        XCTAssertTrue(appLong.buttons["watch.approval.deny"].exists)
+        XCTAssertTrue(appLong.buttons["watch.approval.openOnPhone"].exists)
+        XCTAssertTrue(waitForTextAnywhere("Too long here.", in: appLong, timeout: 4))
 
         // 3. Non-command approval: NEVER shows Hold to allow; shows Deny and On iPhone
         let appNonCommand = launchWatchApp(verifyScene: "W08_APPROVAL_NOTIFICATION", approvalCase: "non-command")
@@ -751,7 +751,7 @@ final class PocketIonWatchUITests: XCTestCase {
         // 4. Deny navigates to the conversation
         appNonCommand.buttons["watch.approval.deny"].tap()
         XCTAssertTrue(appNonCommand.buttons["watch.chat.voiceFab"].waitForExistence(timeout: 6))
-        XCTAssertTrue(appNonCommand.staticTexts["Rate limiter"].exists)
+        XCTAssertTrue(appNonCommand.staticTexts["Add rate limiter"].exists)
 
         // 5. Allow returns to where you came from (PocketIon home)
         let appAllow = launchWatchApp(verifyScene: "W08_APPROVAL_NOTIFICATION")

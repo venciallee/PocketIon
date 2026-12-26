@@ -640,6 +640,73 @@ That is iPhone. Android has the ripple.
 | Your text is kept. Send it when you are back online. | 文字会保留，联网后再发送。 | Under No internet connection | Connect to the internet before sending |
 | Pick another project | 换一个项目 | Only read aloud, for what a tap on the project above the composer does | Select project |
 | Pick another computer | 换一台电脑 | Only read aloud, for what a tap on the computer above the composer does | Target Device, Switch host |
+| Hold to speak | 按住说话 | The Watch’s pill for a new task. Held, it records | New task, Dictate |
+| Hold to reply | 按住回复 | The same in a conversation | Reply by voice |
+| Hold to answer | 按住回答 | The same on a question | Dictate your answer |
+| Speak | 说话 | The same pill on a Watch too small for the sentence | Voice |
+| New task | 新任务 | The name of the page while you speak, and of its row until it has a title | New conversation |
+| Reply | 回复 | The name of the page while you speak to a conversation | Respond |
+| Answer | 回答 | The name of the page while you answer a question | Respond |
+| the question | 这个问题 | Who an answer goes to, after To | question |
+| Release to send | 松开发送 | While the finger is on the pill | Recording, Listening |
+| Slide off to cancel. | 滑出取消。 | The line under it | Drag away to cancel |
+| Release to cancel | 松开取消 | While the finger is off the pill | Cancelled |
+| Slide back to go on. | 滑回继续。 | The line under it | Drag back to continue |
+| Tap to send | 轻点发送 | After a tap on the pill: hands free, until the next tap | Stop |
+| Take your time. | 慢慢说。 | The line under it | Listening |
+| Transcribing… | 正在转写… | iPhone has the recording and writes it down | Processing, Thinking |
+| Starting… | 正在启动… | The computer has the task and hasn’t begun | Sending |
+| Didn’t catch that | 没听清 | iPhone heard no words | No speech detected, Transcription failed |
+| Not sent | 未发送 | A message from the Watch that didn’t arrive. With Send again | Failed to send |
+| Send again | 重新发送 | Next to Not sent | Retry, Try again |
+| Queued | 已排队 | A message from the Watch that waits. With what it waits for | Pending |
+| Sending | 正在发送 | It is on its way | Submitting |
+| for iPhone | 等待 iPhone | What a queued message waits for, after Queued | Waiting for iPhone |
+| No iPhone | 无 iPhone | The Watch doesn’t reach the iPhone. In place of the name | iPhone not connected, Disconnected |
+| Cached | 缓存 | What the Watch shows is from before. With how long ago | Stale, Offline copy |
+| Computers | 电脑 | The Watch’s page to pick one | Devices, Hosts |
+| All computers | 所有电脑 | The first choice there | All hosts, All devices |
+| Always on | 始终在线 | Cloud, while the Watch can’t ask | Online |
+| Can’t reach | 无法连接 | A computer while the iPhone has no network | Unreachable, Offline |
+| Sync now | 立即同步 | The Watch asks the iPhone again | Refresh |
+| Waiting for iPhone | 等待 iPhone | The Watch has nothing yet. Heading | Connecting to iPhone |
+| Open PocketIon on iPhone to sync. | 在 iPhone 上打开 PocketIon 以同步。 | The line under it | Launch the app on your phone |
+| Sign in on iPhone | 在 iPhone 上登录 | No computer and no sign-in yet. Heading | Not signed in |
+| Open PocketIon on iPhone to sign in or pair. | 在 iPhone 上打开 PocketIon 登录或配对。 | The line under it | Pair a host |
+| Not synced | 未同步 | In place of the name, before the first sync | No data |
+| Not paired | 未配对 | In place of the name, without a computer | No host |
+| No active agents | 没有活跃的 Agent | Home on the Watch when nothing runs or waits. Heading | No sessions, Empty |
+| Start one by voice. | 用语音开始一个。 | The line under it | Tap Speak |
+| Bring iPhone nearby. | 把 iPhone 拿近一点。 | The Watch doesn’t reach the iPhone, on Computers | iPhone not connected |
+| Connect iPhone to Wi-Fi or cellular. | 让 iPhone 连上 Wi-Fi 或蜂窝网络。 | The iPhone has no network, on Computers | Check your connection |
+| Needs iPhone to approve | 需要 iPhone 才能允许 | Over a locked Hold to allow | Unavailable |
+| Needs iPhone to answer | 需要 iPhone 才能回答 | Over a locked Hold to answer | Unavailable |
+| iPhone has no network | iPhone 无网络 | Over a locked button | Offline |
+| Hold to allow | 按住允许 | The Watch allows only what is held | Allow, Tap to approve |
+| Run this command? | 运行此命令？ | The question over a command | Approve command |
+| Approve | 需要确认 | A row that waits, where the computer’s name stands behind it | Approve command |
+| Question | 问题 | The agent asks something | Input needed |
+| Plan to review | 待审阅的计划 | The agent waits for a word on its plan | Plan review |
+| Review | 查看 | Goes to what waits, one tap | Approve, Open |
+| Answered | 已回答 | A question after the answer | Resolved |
+| Recommended | 推荐 | The answer the agent would take | Default |
+| Working… | 正在工作… | The agent works and hasn’t said on what | Running, Thinking |
+| Full reply | 完整回复 | The rest of a long answer | Show more, Read more |
+| On iPhone | 在 iPhone 上看 | Opens it there | Open on phone, Continue on iPhone |
+| On iPhone or Mac | 在 iPhone 或 Mac 上看 | Where the Watch can’t show it | Not supported |
+| Conversation | 对话 | The name of the page before its title is there | Chat, Session |
+| Can’t show this one | 无法显示这个对话 | The iPhone doesn’t have it. Heading | Session unavailable |
+| Open PocketIon on iPhone, then try again. | 在 iPhone 上打开 PocketIon，然后重试。 | The line under it, with Retry | Something went wrong |
+| Couldn’t load | 无法加载 | What was asked for didn’t come. With Retry | Failed to load |
+| Code block | 代码块 | Code in an answer, before it is opened | Snippet |
+| This one can only be answered on your computer. | 这个只能在电脑上回答。 | A question the iPhone can’t answer either | Unsupported |
+| Too long here. | 在这里放不下。 | A command that doesn’t fit whole, so the Watch doesn’t allow it | Truncated |
+| Say what the agent should do. | 说说要让 Agent 做什么。 | Over the system’s dictation, without an iPhone | Dictate a prompt |
+| Microphone is off | 麦克风已关闭 | PocketIon may not record | Permission denied |
+| Turn it on in the Watch’s Settings. | 在手表的“设置”中打开。 | The line under it | Grant access |
+| Speech is off on iPhone | iPhone 未开启语音识别 | The iPhone may not write it down | Not authorized |
+| Unlock iPhone once to reconnect. | 解锁一次 iPhone 即可重新连接。 | The iPhone was restarted and not unlocked since | Unlock your paired iPhone |
+| Install PocketIon on iPhone to sync. | 在 iPhone 上安装 PocketIon 以同步。 | The Watch app is there, the iPhone app isn’t | Companion app missing |
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
 | {what} didn’t answer. | {what} 没有回应。 | The second line when it is there but nothing came back. what: its name | Host didn’t answer, Request timed out |
@@ -657,6 +724,18 @@ That is iPhone. Android has the ripple.
 | Connecting to {what} | 正在连接 {what} | Under grey bars or a ring, after 2 s. what: the computer’s name | Loading, Please wait |
 | Project, {what} | 项目，{what} | Only read aloud, for the project above the composer. what: its name, or No Project · 无项目 | The name alone |
 | Computer, {what} | 电脑，{what} | Only read aloud, for the computer above the composer. what: its name | The name alone |
+| Worked {what} | 工作了 {what} | What a turn took, on the Watch. what: 2m 4s | Finished in, Duration |
+| Running {what}… | 正在运行{what}… | The step it is at. what: load test · 压测 | Executing |
+| To {what} | 发给 {what} | Who hears it, while you speak. what: the conversation’s title | Recipient, Target |
+| On {what} | 在 {what} 上 | Where a new task runs, while you speak. what: the computer’s name | Host |
+| Last synced {what}. | 上次同步：{what}。 | When the Watch last got something. what: 12m ago | Updated |
+| {what} offline | {what} 离线 | The same as is offline, in the second line of a row. what: its name | Host offline |
+| Online {what} | {what}在线 | A computer while the Watch can’t ask. what: 12m ago | Last seen |
+| You allowed {what} | 你允许了 {what} | What you did, in the conversation. what: the command | Approved |
+| You denied {what} | 你拒绝了 {what} | What you did, in the conversation. what: the command | Rejected |
+| Run on {what}? | 在 {what} 上运行？ | The question over a command on the Watch. what: the computer’s name | Approve command, Allow execution |
+|  of {what} | /{what} | Between two numbers, 1 of 3. what: the second | Step 1 / 3 |
+| {what} done | 已完成 {what} | How far the plan is. what: 1 of 3 | Step 1 of 3, Progress |
 
 ## Time and numbers
 

@@ -738,6 +738,140 @@ public enum PocketIonWords {
     public static func pickAnotherProject(_ language: AppLanguage) -> String { language.t("Pick another project", "换一个项目") }
     /// Only read aloud, for what a tap on the computer above the composer does. Not: Target Device, Switch host
     public static func pickAnotherComputer(_ language: AppLanguage) -> String { language.t("Pick another computer", "换一台电脑") }
+    /// The Watch’s pill for a new task. Held, it records. Not: New task, Dictate
+    public static func holdToSpeak(_ language: AppLanguage) -> String { language.t("Hold to speak", "按住说话") }
+    /// The same in a conversation. Not: Reply by voice
+    public static func holdToReply(_ language: AppLanguage) -> String { language.t("Hold to reply", "按住回复") }
+    /// The same on a question. Not: Dictate your answer
+    public static func holdToAnswer(_ language: AppLanguage) -> String { language.t("Hold to answer", "按住回答") }
+    /// The same pill on a Watch too small for the sentence. Not: Voice
+    public static func speak(_ language: AppLanguage) -> String { language.t("Speak", "说话") }
+    /// The name of the page while you speak, and of its row until it has a title. Not: New conversation
+    public static func newTask(_ language: AppLanguage) -> String { language.t("New task", "新任务") }
+    /// The name of the page while you speak to a conversation. Not: Respond
+    public static func reply(_ language: AppLanguage) -> String { language.t("Reply", "回复") }
+    /// The name of the page while you answer a question. Not: Respond
+    public static func answer(_ language: AppLanguage) -> String { language.t("Answer", "回答") }
+    /// Who an answer goes to, after To. Not: question
+    public static func theQuestion(_ language: AppLanguage) -> String { language.t("the question", "这个问题") }
+    /// While the finger is on the pill. Not: Recording, Listening
+    public static func releaseToSend(_ language: AppLanguage) -> String { language.t("Release to send", "松开发送") }
+    /// The line under it. Not: Drag away to cancel
+    public static func slideOffToCancel(_ language: AppLanguage) -> String { language.t("Slide off to cancel.", "滑出取消。") }
+    /// While the finger is off the pill. Not: Cancelled
+    public static func releaseToCancel(_ language: AppLanguage) -> String { language.t("Release to cancel", "松开取消") }
+    /// The line under it. Not: Drag back to continue
+    public static func slideBackToGoOn(_ language: AppLanguage) -> String { language.t("Slide back to go on.", "滑回继续。") }
+    /// After a tap on the pill: hands free, until the next tap. Not: Stop
+    public static func tapToSend(_ language: AppLanguage) -> String { language.t("Tap to send", "轻点发送") }
+    /// The line under it. Not: Listening
+    public static func takeYourTime(_ language: AppLanguage) -> String { language.t("Take your time.", "慢慢说。") }
+    /// iPhone has the recording and writes it down. Not: Processing, Thinking
+    public static func transcribing(_ language: AppLanguage) -> String { language.t("Transcribing…", "正在转写…") }
+    /// The computer has the task and hasn’t begun. Not: Sending
+    public static func starting(_ language: AppLanguage) -> String { language.t("Starting…", "正在启动…") }
+    /// iPhone heard no words. Not: No speech detected, Transcription failed
+    public static func didntCatchThat(_ language: AppLanguage) -> String { language.t("Didn’t catch that", "没听清") }
+    /// A message from the Watch that didn’t arrive. With Send again. Not: Failed to send
+    public static func notSent(_ language: AppLanguage) -> String { language.t("Not sent", "未发送") }
+    /// Next to Not sent. Not: Retry, Try again
+    public static func sendAgain(_ language: AppLanguage) -> String { language.t("Send again", "重新发送") }
+    /// A message from the Watch that waits. With what it waits for. Not: Pending
+    public static func queued(_ language: AppLanguage) -> String { language.t("Queued", "已排队") }
+    /// It is on its way. Not: Submitting
+    public static func sending(_ language: AppLanguage) -> String { language.t("Sending", "正在发送") }
+    /// What a queued message waits for, after Queued. Not: Waiting for iPhone
+    public static func forIPhone(_ language: AppLanguage) -> String { language.t("for iPhone", "等待 iPhone") }
+    /// The Watch doesn’t reach the iPhone. In place of the name. Not: iPhone not connected, Disconnected
+    public static func noIPhone(_ language: AppLanguage) -> String { language.t("No iPhone", "无 iPhone") }
+    /// What the Watch shows is from before. With how long ago. Not: Stale, Offline copy
+    public static func cached(_ language: AppLanguage) -> String { language.t("Cached", "缓存") }
+    /// The Watch’s page to pick one. Not: Devices, Hosts
+    public static func computers(_ language: AppLanguage) -> String { language.t("Computers", "电脑") }
+    /// The first choice there. Not: All hosts, All devices
+    public static func allComputers(_ language: AppLanguage) -> String { language.t("All computers", "所有电脑") }
+    /// Cloud, while the Watch can’t ask. Not: Online
+    public static func alwaysOn(_ language: AppLanguage) -> String { language.t("Always on", "始终在线") }
+    /// A computer while the iPhone has no network. Not: Unreachable, Offline
+    public static func cantReach(_ language: AppLanguage) -> String { language.t("Can’t reach", "无法连接") }
+    /// The Watch asks the iPhone again. Not: Refresh
+    public static func syncNow(_ language: AppLanguage) -> String { language.t("Sync now", "立即同步") }
+    /// The Watch has nothing yet. Heading. Not: Connecting to iPhone
+    public static func waitingForIPhone(_ language: AppLanguage) -> String { language.t("Waiting for iPhone", "等待 iPhone") }
+    /// The line under it. Not: Launch the app on your phone
+    public static func openIPhoneToSync(_ language: AppLanguage) -> String { language.t("Open PocketIon on iPhone to sync.", "在 iPhone 上打开 PocketIon 以同步。") }
+    /// No computer and no sign-in yet. Heading. Not: Not signed in
+    public static func signInOnIPhone(_ language: AppLanguage) -> String { language.t("Sign in on iPhone", "在 iPhone 上登录") }
+    /// The line under it. Not: Pair a host
+    public static func openIPhoneToSignIn(_ language: AppLanguage) -> String { language.t("Open PocketIon on iPhone to sign in or pair.", "在 iPhone 上打开 PocketIon 登录或配对。") }
+    /// In place of the name, before the first sync. Not: No data
+    public static func notSynced(_ language: AppLanguage) -> String { language.t("Not synced", "未同步") }
+    /// In place of the name, without a computer. Not: No host
+    public static func notPaired(_ language: AppLanguage) -> String { language.t("Not paired", "未配对") }
+    /// Home on the Watch when nothing runs or waits. Heading. Not: No sessions, Empty
+    public static func noActiveAgents(_ language: AppLanguage) -> String { language.t("No active agents", "没有活跃的 Agent") }
+    /// The line under it. Not: Tap Speak
+    public static func startOneByVoice(_ language: AppLanguage) -> String { language.t("Start one by voice.", "用语音开始一个。") }
+    /// The Watch doesn’t reach the iPhone, on Computers. Not: iPhone not connected
+    public static func bringIPhoneNearby(_ language: AppLanguage) -> String { language.t("Bring iPhone nearby.", "把 iPhone 拿近一点。") }
+    /// The iPhone has no network, on Computers. Not: Check your connection
+    public static func connectIPhone(_ language: AppLanguage) -> String { language.t("Connect iPhone to Wi-Fi or cellular.", "让 iPhone 连上 Wi-Fi 或蜂窝网络。") }
+    /// Over a locked Hold to allow. Not: Unavailable
+    public static func needsIPhoneToApprove(_ language: AppLanguage) -> String { language.t("Needs iPhone to approve", "需要 iPhone 才能允许") }
+    /// Over a locked Hold to answer. Not: Unavailable
+    public static func needsIPhoneToAnswer(_ language: AppLanguage) -> String { language.t("Needs iPhone to answer", "需要 iPhone 才能回答") }
+    /// Over a locked button. Not: Offline
+    public static func iPhoneNoNetwork(_ language: AppLanguage) -> String { language.t("iPhone has no network", "iPhone 无网络") }
+    /// The Watch allows only what is held. Not: Allow, Tap to approve
+    public static func holdToAllow(_ language: AppLanguage) -> String { language.t("Hold to allow", "按住允许") }
+    /// The question over a command. Not: Approve command
+    public static func runThisCommand(_ language: AppLanguage) -> String { language.t("Run this command?", "运行此命令？") }
+    /// A row that waits, where the computer’s name stands behind it. Not: Approve command
+    public static func approve(_ language: AppLanguage) -> String { language.t("Approve", "需要确认") }
+    /// The agent asks something. Not: Input needed
+    public static func question(_ language: AppLanguage) -> String { language.t("Question", "问题") }
+    /// The agent waits for a word on its plan. Not: Plan review
+    public static func planToReview(_ language: AppLanguage) -> String { language.t("Plan to review", "待审阅的计划") }
+    /// Goes to what waits, one tap. Not: Approve, Open
+    public static func review(_ language: AppLanguage) -> String { language.t("Review", "查看") }
+    /// A question after the answer. Not: Resolved
+    public static func answered(_ language: AppLanguage) -> String { language.t("Answered", "已回答") }
+    /// The answer the agent would take. Not: Default
+    public static func recommended(_ language: AppLanguage) -> String { language.t("Recommended", "推荐") }
+    /// The agent works and hasn’t said on what. Not: Running, Thinking
+    public static func working(_ language: AppLanguage) -> String { language.t("Working…", "正在工作…") }
+    /// The rest of a long answer. Not: Show more, Read more
+    public static func fullReply(_ language: AppLanguage) -> String { language.t("Full reply", "完整回复") }
+    /// Opens it there. Not: Open on phone, Continue on iPhone
+    public static func onIPhone(_ language: AppLanguage) -> String { language.t("On iPhone", "在 iPhone 上看") }
+    /// Where the Watch can’t show it. Not: Not supported
+    public static func onIPhoneOrMac(_ language: AppLanguage) -> String { language.t("On iPhone or Mac", "在 iPhone 或 Mac 上看") }
+    /// The name of the page before its title is there. Not: Chat, Session
+    public static func conversation(_ language: AppLanguage) -> String { language.t("Conversation", "对话") }
+    /// The iPhone doesn’t have it. Heading. Not: Session unavailable
+    public static func cantShowThis(_ language: AppLanguage) -> String { language.t("Can’t show this one", "无法显示这个对话") }
+    /// The line under it, with Retry. Not: Something went wrong
+    public static func openIPhoneThenRetry(_ language: AppLanguage) -> String { language.t("Open PocketIon on iPhone, then try again.", "在 iPhone 上打开 PocketIon，然后重试。") }
+    /// What was asked for didn’t come. With Retry. Not: Failed to load
+    public static func couldntLoad(_ language: AppLanguage) -> String { language.t("Couldn’t load", "无法加载") }
+    /// Code in an answer, before it is opened. Not: Snippet
+    public static func codeBlock(_ language: AppLanguage) -> String { language.t("Code block", "代码块") }
+    /// A question the iPhone can’t answer either. Not: Unsupported
+    public static func onlyOnComputer(_ language: AppLanguage) -> String { language.t("This one can only be answered on your computer.", "这个只能在电脑上回答。") }
+    /// A command that doesn’t fit whole, so the Watch doesn’t allow it. Not: Truncated
+    public static func tooLongHere(_ language: AppLanguage) -> String { language.t("Too long here.", "在这里放不下。") }
+    /// Over the system’s dictation, without an iPhone. Not: Dictate a prompt
+    public static func sayWhat(_ language: AppLanguage) -> String { language.t("Say what the agent should do.", "说说要让 Agent 做什么。") }
+    /// PocketIon may not record. Not: Permission denied
+    public static func microphoneOff(_ language: AppLanguage) -> String { language.t("Microphone is off", "麦克风已关闭") }
+    /// The line under it. Not: Grant access
+    public static func turnOnMicrophone(_ language: AppLanguage) -> String { language.t("Turn it on in the Watch’s Settings.", "在手表的“设置”中打开。") }
+    /// The iPhone may not write it down. Not: Not authorized
+    public static func speechOffOnIPhone(_ language: AppLanguage) -> String { language.t("Speech is off on iPhone", "iPhone 未开启语音识别") }
+    /// The iPhone was restarted and not unlocked since. Not: Unlock your paired iPhone
+    public static func unlockIPhoneOnce(_ language: AppLanguage) -> String { language.t("Unlock iPhone once to reconnect.", "解锁一次 iPhone 即可重新连接。") }
+    /// The Watch app is there, the iPhone app isn’t. Not: Companion app missing
+    public static func installOnIPhone(_ language: AppLanguage) -> String { language.t("Install PocketIon on iPhone to sync.", "在 iPhone 上安装 PocketIon 以同步。") }
     public static func needYou(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) needs you" : "\(count) need you", "\(count) 项等你处理") }
     public static func unread(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) unread", "\(count) 项未读") }
     public static func running(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) running", "\(count) 项运行中") }
@@ -747,6 +881,16 @@ public enum PocketIonWords {
     public static func conversationsFailed(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) failed", "\(count) 条失败") }
     public static func conversationsRunning(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) running", "\(count) 条运行中") }
     public static func conversationsUnread(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) unread", "\(count) 条未读") }
+    public static func moreLines(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) more line." : "\(count) more lines.", "还有 \(count) 行。") }
+    public static func words(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) word" : "\(count) words", "\(count) 字") }
+    public static func moreOnIPhone(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) more on iPhone", "iPhone 上还有 \(count) 条") }
+    public static func newMessages(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) new", "\(count) 条新消息") }
+    public static func commandsFailed(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) failed", "\(count) 个失败") }
+    public static func edits(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) edit" : "\(count) edits", "\(count) 处编辑") }
+    public static func filesChanged(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) file changed" : "\(count) files changed", "已更改 \(count) 个文件") }
+    public static func questions(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) question" : "\(count) questions", "\(count) 个问题") }
+    public static func pickAnyOf(_ count: Int, _ language: AppLanguage) -> String { language.t("Pick any of \(count)", "\(count) 项中任选") }
+    public static func subagentsBlocked(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) subagent blocked" : "\(count) subagents blocked", "\(count) 个子 Agent 受阻") }
     /// Something failed. what: open the conversation · 打开对话. Not: Failed to, Unable to, Could not
     public static func couldnt(_ what: String, _ language: AppLanguage) -> String { language.t("Couldn’t \(what)", "无法\(what)") }
     /// The computer can’t be reached. what: its name. Not: Host offline
@@ -781,6 +925,30 @@ public enum PocketIonWords {
     public static func targetProject(_ what: String, _ language: AppLanguage) -> String { language.t("Project, \(what)", "项目，\(what)") }
     /// Only read aloud, for the computer above the composer. what: its name. Not: The name alone
     public static func targetComputer(_ what: String, _ language: AppLanguage) -> String { language.t("Computer, \(what)", "电脑，\(what)") }
+    /// What a turn took, on the Watch. what: 2m 4s. Not: Finished in, Duration
+    public static func worked(_ what: String, _ language: AppLanguage) -> String { language.t("Worked \(what)", "工作了 \(what)") }
+    /// The step it is at. what: load test · 压测. Not: Executing
+    public static func runningWhat(_ what: String, _ language: AppLanguage) -> String { language.t("Running \(what)…", "正在运行\(what)…") }
+    /// Who hears it, while you speak. what: the conversation’s title. Not: Recipient, Target
+    public static func to(_ what: String, _ language: AppLanguage) -> String { language.t("To \(what)", "发给 \(what)") }
+    /// Where a new task runs, while you speak. what: the computer’s name. Not: Host
+    public static func on(_ what: String, _ language: AppLanguage) -> String { language.t("On \(what)", "在 \(what) 上") }
+    /// When the Watch last got something. what: 12m ago. Not: Updated
+    public static func lastSynced(_ what: String, _ language: AppLanguage) -> String { language.t("Last synced \(what).", "上次同步：\(what)。") }
+    /// The same as is offline, in the second line of a row. what: its name. Not: Host offline
+    public static func whatOffline(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) offline", "\(what) 离线") }
+    /// A computer while the Watch can’t ask. what: 12m ago. Not: Last seen
+    public static func onlineAgo(_ what: String, _ language: AppLanguage) -> String { language.t("Online \(what)", "\(what)在线") }
+    /// What you did, in the conversation. what: the command. Not: Approved
+    public static func youAllowed(_ what: String, _ language: AppLanguage) -> String { language.t("You allowed \(what)", "你允许了 \(what)") }
+    /// What you did, in the conversation. what: the command. Not: Rejected
+    public static func youDenied(_ what: String, _ language: AppLanguage) -> String { language.t("You denied \(what)", "你拒绝了 \(what)") }
+    /// The question over a command on the Watch. what: the computer’s name. Not: Approve command, Allow execution
+    public static func runOn(_ what: String, _ language: AppLanguage) -> String { language.t("Run on \(what)?", "在 \(what) 上运行？") }
+    /// Between two numbers, 1 of 3. what: the second. Not: Step 1 / 3
+    public static func outOf(_ what: String, _ language: AppLanguage) -> String { language.t(" of \(what)", "/\(what)") }
+    /// How far the plan is. what: 1 of 3. Not: Step 1 of 3, Progress
+    public static func partDone(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) done", "已完成 \(what)") }
     /// 7, 99+
     public static func short(_ count: Int) -> String { count > 99 ? "99+" : "\(count)" }
 }

@@ -66,6 +66,8 @@ public enum WatchTheme {
     // 3. Platter — rows, cards, commands (pressed: 16%)
     public static let platter = Color.white.opacity(0.11)
     public static let platterPressed = Color.white.opacity(0.16)
+    /// Behind the glyph of a computer or a file.
+    public static let tile = Color.white.opacity(WatchKitTokenSpec.tileOpacity)
 
     // 4. Glass — the control row and Deny (10% -> 4% gradient + crisp border/specular)
     public static let glass = LinearGradient(
@@ -150,14 +152,16 @@ public enum WatchTypeStyle: String, CaseIterable, Sendable {
 }
 
 public enum WatchTypography {
-    /// True on 40–42 mm Apple Watch displays (< 184 pt wide).
-    public static var isCompactWatch: Bool {
+    public static var screenWidth: CGFloat {
         #if os(watchOS)
-        WKInterfaceDevice.current().screenBounds.width < 184
+        WKInterfaceDevice.current().screenBounds.width
         #else
-        false
+        208
         #endif
     }
+
+    /// True on 40–42 mm Apple Watch displays (< 184 pt wide).
+    public static var isCompactWatch: Bool { screenWidth < 184 }
 
     /// System Dynamic Type fonts for inline `Text` concatenation where a view modifier cannot be applied.
     public static let read = Font.body
@@ -225,9 +229,13 @@ public enum WatchMetrics {
     public static let commandCorner: CGFloat = 12
 
     // Frame band coordinates
-    public static let clockBandY: CGFloat = 10
-    public static let controlRowY: CGFloat = 34
-    public static let contentStartY: CGFloat = controlRowY + control + group // 82
+    public static let clockBandY = CGFloat(WatchKitTokenSpec.clockBandY)
+    public static let controlRowY = CGFloat(WatchKitTokenSpec.controlRowY)
+    public static let contentStartY = CGFloat(WatchKitTokenSpec.contentStartY)
+    public static let pageNameMaxWidth = CGFloat(WatchKitTokenSpec.pageNameMaxWidth)
+    public static let rowMarkGap = CGFloat(WatchKitTokenSpec.rowMarkGap)
+    /// Between the two lines of a row. The system's lines are a little taller than the boards'.
+    public static let rowLineGap: CGFloat = 1
 }
 
 // MARK: - Watch v4 Motion (`WatchMotion`)
