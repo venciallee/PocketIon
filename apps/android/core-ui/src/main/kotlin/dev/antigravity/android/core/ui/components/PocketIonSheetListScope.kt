@@ -57,6 +57,8 @@ class SheetListScope internal constructor() {
      * @param key when two sections can have the same title, or the title changes while the list is open.
      * @param isOpen only with [onToggle]: closed, the title alone stays.
      * @param onToggle the whole line of the title opens and closes the section, and a chevron at its end says so.
+     * @param movesRows rows that come and go while somebody looks do it visibly.
+     * @param isOneText the rows are the lines of one text: nothing between them.
      */
     fun section(
         title: String? = null,
@@ -65,12 +67,22 @@ class SheetListScope internal constructor() {
         isOpen: Boolean = true,
         onToggle: (() -> Unit)? = null,
         toggleTag: String? = null,
+        movesRows: Boolean = false,
+        isOneText: Boolean = false,
         rows: SheetSectionScope.() -> Unit,
     ) {
         val groups = SheetSectionScope().apply(rows).groups
         if (groups.none { it.count > 0 }) return
         val toggle = onToggle?.let { SheetToggle(isOpen, it, toggleTag) }
-        blocks += SheetBlock.Section(key ?: title, title, trailing, toggle, if (isOpen || toggle == null) groups else emptyList())
+        blocks += SheetBlock.Section(
+            key = key ?: title,
+            title = title,
+            trailing = trailing,
+            toggle = toggle,
+            groups = if (isOpen || toggle == null) groups else emptyList(),
+            movesRows = movesRows || toggle != null,
+            isOneText = isOneText,
+        )
     }
 
     /**
@@ -105,8 +117,8 @@ class SheetListScope internal constructor() {
 
     /** Every row is an item of the list, so a long section costs what is on screen. */
     internal fun emitTo(list: LazyListScope, boxTag: String) {
-        // Only a list with a section that closes moves its rows; elsewhere they are where they are at once.
-        val moves = blocks.any { it is SheetBlock.Section && it.toggle != null }
+        // Everything under a row that leaves has to move with it, so one section decides for the whole list.
+        val moves = blocks.any { it is SheetBlock.Section && it.movesRows }
         val used = mutableSetOf<String>()
         blocks.forEachIndexed { index, block ->
             val wanted = block.key ?: "block-$index"
@@ -145,12 +157,14 @@ class SheetListScope internal constructor() {
                 SheetBoxRow(
                     position = PocketIonSegmentedPosition.forIndex(position, total),
                     above = when {
+                        position > 0 && section.isOneText -> 0.dp
                         position > 0 -> LocalPocketIonStyle.current.spacing.androidSegmentedRowGap
                         title == null -> above
                         else -> 0.dp
                     },
                     tag = boxTag,
                     modifier = movement(moves),
+                    innerRadius = if (section.isOneText) 0.dp else LocalPocketIonStyle.current.radii.xs4,
                 ) { group.row(index) }
             }
             before += group.count
@@ -278,6 +292,8 @@ private sealed interface SheetBlock {
         val trailing: (@Composable () -> Unit)?,
         val toggle: SheetToggle?,
         val groups: List<SheetRows>,
+        val movesRows: Boolean,
+        val isOneText: Boolean,
     ) : SheetBlock
 }
 
@@ -288,6 +304,7 @@ internal fun SheetBoxRow(
     above: Dp,
     tag: String,
     modifier: Modifier = Modifier,
+    innerRadius: Dp = LocalPocketIonStyle.current.radii.xs4,
     content: @Composable () -> Unit,
 ) {
     Box(
@@ -296,7 +313,7 @@ internal fun SheetBoxRow(
             .padding(horizontal = PocketIonPopupSpec.edge)
             .fillMaxWidth()
             .testTag(tag)
-            .clip(pocketIonSegmentedShape(position))
+            .clip(pocketIonSegmentedShape(position, innerRadius = innerRadius))
             .background(LocalPocketIonStyle.current.colors.surfacePopover),
     ) { content() }
 }

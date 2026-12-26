@@ -72,7 +72,7 @@ data class SheetAction(
     val enabled: Boolean = true,
     /** Takes the place of the word where everyone knows the glyph. TalkBack still says [text]. */
     val icon: ImageVector? = null,
-    /** With an [icon]: the ring takes its place until it is done. */
+    /** The ring takes its place until it is done. */
     val isWorking: Boolean = false,
     val onClick: () -> Unit,
 )

@@ -76,19 +76,6 @@ internal fun SheetHeaderRow(
 @Composable
 private fun SheetActionButton(action: SheetAction, tag: String) {
     val style = LocalPocketIonStyle.current
-    val spacing = style.spacing
-    if (action.icon == null) {
-        PocketIonTextActionButton(
-            text = action.text,
-            onClick = action.onClick,
-            enabled = action.enabled,
-            size = PocketIonButtonSize.REGULAR_48,
-            horizontalPadding = spacing.s12,
-            // Its words end where the boxes do.
-            modifier = Modifier.overhangEnd(spacing.s12).testTag(tag),
-        )
-        return
-    }
     val beside = (PocketIonPopupSpec.headerHeight - style.iconSizes.androidBar) / 2
     if (action.isWorking) {
         Box(
@@ -101,6 +88,16 @@ private fun SheetActionButton(action: SheetAction, tag: String) {
         ) {
             AntigravityThinSpinner(size = style.iconSizes.toolbar, tint = style.colors.inkSecondary)
         }
+    } else if (action.icon == null) {
+        PocketIonTextActionButton(
+            text = action.text,
+            onClick = action.onClick,
+            enabled = action.enabled,
+            size = PocketIonButtonSize.REGULAR_48,
+            horizontalPadding = style.spacing.s12,
+            // Its words end where the boxes do.
+            modifier = Modifier.overhangEnd(style.spacing.s12).testTag(tag),
+        )
     } else {
         PocketIonTopBarIconButton(
             icon = action.icon,
