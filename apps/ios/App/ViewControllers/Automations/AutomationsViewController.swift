@@ -1065,7 +1065,7 @@ public struct AutomationsViewController: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             PocketIonCapsuleButton(
-                isBusy ? lang.t("Refreshing…", "正在关联…") : lang.t("Connect", "关联"),
+                lang.t("Connect", "关联"),
                 role: .secondary,
                 size: .compact,
                 isLoading: isBusy,
@@ -1078,6 +1078,7 @@ public struct AutomationsViewController: View {
                 }
             }
             .disabled(isBusy)
+            .accessibilityValue(isBusy ? lang.t("Refreshing…", "正在关联…") : "")
         }
         .padding(.horizontal, PocketIonSpacing.s12)
         .padding(.vertical, PocketIonSpacing.s10)
@@ -1112,7 +1113,7 @@ public struct AutomationsViewController: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             PocketIonCapsuleButton(
-                isBusy ? lang.t("Refreshing…", "刷新中…") : lang.t("Refresh", "刷新凭证"),
+                lang.t("Refresh", "刷新凭证"),
                 role: .secondary,
                 size: .compact,
                 isLoading: isBusy,
@@ -1121,6 +1122,7 @@ public struct AutomationsViewController: View {
                 Task { await store.renewAllCloudTriggerCredentials() }
             }
             .disabled(isBusy)
+            .accessibilityValue(isBusy ? lang.t("Refreshing…", "刷新中…") : "")
         }
         .padding(.horizontal, PocketIonSpacing.s12)
         .padding(.vertical, PocketIonSpacing.s10)

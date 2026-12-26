@@ -60,7 +60,7 @@ public struct PocketIonRingSpinner: View {
                 checkMark
                     .transition(.opacity)
             } else if isVisible {
-                PocketIonRingDrawing(isAnimated: isAnimated && isLoading, size: size, lineWidth: lineWidth, tint: tint)
+                PocketIonRingDrawing(isAnimated: isAnimated, size: size, lineWidth: lineWidth, tint: tint)
                     .transition(.opacity)
             }
         }
