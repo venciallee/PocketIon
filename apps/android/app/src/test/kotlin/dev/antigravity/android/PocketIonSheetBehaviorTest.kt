@@ -47,9 +47,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.test.espresso.Espresso
+import dev.antigravity.android.core.ui.components.PocketIonListRow
+import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.PocketIonSkeletonRow
+import dev.antigravity.android.core.ui.components.SheetAction
 import dev.antigravity.android.core.ui.components.SheetContentState
+import dev.antigravity.android.core.ui.components.SheetHeader
+import dev.antigravity.android.core.ui.components.SheetKind
 import dev.antigravity.android.core.ui.components.SheetLastRow
+import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -284,6 +290,34 @@ class PocketIonSheetBehaviorTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("MacBook Pro is offline").assertIsDisplayed()
         assertEquals(0, count("btn-sheet-last-row-retry"))
+    }
+
+    @Test
+    fun `an action with a glyph keeps its place and name while its ring turns`() {
+        var taps = 0
+        var isLoading by mutableStateOf(false)
+        open {
+            PocketIonModalSheet(
+                kind = SheetKind.Short,
+                header = SheetHeader.Title("Model"),
+                action = SheetAction("Refresh models", icon = LineGlyphs.Refresh, isLoading = isLoading) { taps += 1 },
+                onDismiss = close,
+            ) {
+                section { item { PocketIonListRow(title = "Quill 4 Pro", onClick = {}) } }
+            }
+        }
+        val action = composeRule.onNodeWithTag("btn-sheet-action")
+        action.assertContentDescriptionEquals("Refresh models").performClick()
+        assertEquals(1, taps)
+        val glyph = bounds("btn-sheet-action")
+
+        isLoading = true
+        composeRule.waitForIdle()
+        action.assertContentDescriptionEquals("Refresh models").assertIsNotEnabled()
+        val ring = bounds("btn-sheet-action")
+        assertDp(glyph.left, ring.left, "start of the ring")
+        assertDp(glyph.top, ring.top, "top of the ring")
+        assertDp(48.dp, ring.bottom - ring.top, "height of the ring's button")
     }
 
     // endregion
