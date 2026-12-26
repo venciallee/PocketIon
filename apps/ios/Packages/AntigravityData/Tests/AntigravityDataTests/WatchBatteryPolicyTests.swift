@@ -94,6 +94,16 @@ import Testing
         #expect(decide(stopped, after: running(at: now), sentAgo: 1).shouldUpdateApplicationContext)
     }
 
+    @Test("A dot that goes on or out is sent at once", arguments: [WatchSessionStatus.done, .error])
+    func sendsReadAtOnce(status: WatchSessionStatus) {
+        var read = running(status: status, at: now)
+        read.sessions[0].hasUnread = false
+        var unread = read
+        unread.sessions[0].hasUnread = true
+        #expect(decide(read, after: unread, sentAgo: 1).shouldUpdateApplicationContext)
+        #expect(decide(unread, after: read, sentAgo: 1).shouldUpdateApplicationContext)
+    }
+
     @Test("A long step is confirmed before the watch face calls it out of date")
     func confirmsLongStepToClosedApp() {
         let first = running(at: now)

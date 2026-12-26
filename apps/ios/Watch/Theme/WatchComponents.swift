@@ -1230,7 +1230,7 @@ public struct WatchPocketIonMark: View {
         case .waitingApproval, .running, .done, .error:
             return nil
         case .idle, .cached:
-            return WatchTheme.soft
+            return WatchTheme.markGrey
         case .openRingOnly(let tint):
             return tint
         }
@@ -1246,7 +1246,7 @@ public struct WatchPocketIonMark: View {
         case .waitingApproval:
             return WatchTheme.amber
         case .error:
-            return WatchTheme.coral
+            return WatchTheme.markFailedDot
         case .done(let isUnread):
             return isUnread ? WatchTheme.emerald : nil
         case .running, .idle, .cached, .openRingOnly:
