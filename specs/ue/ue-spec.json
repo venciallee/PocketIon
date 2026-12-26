@@ -259,6 +259,7 @@
       "island": {
         "leave": ["The old ring, dot and right side fade out", 120, "ms"],
         "pieces": ["Pieces of the new ring", 24, "n"],
+        "overlap": ["Each reaches into the next by", 0.6, "deg"],
         "step": ["From one piece to the next", 30, "ms"],
         "piece": ["One piece fades in", 160, "ms"],
         "whole": ["The whole ring comes over them", 800, "ms"],
