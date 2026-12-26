@@ -222,7 +222,7 @@
  },
  "ios-word": {
   "apps/ios/App/Services/VoiceInputManager.swift": 1,
-  "apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift": 43,
+  "apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift": 41,
   "apps/ios/App/ViewControllers/Home/AgentsHomeViewController.swift": 17,
   "apps/ios/App/ViewControllers/Home/HomeHostMenuContent.swift": 6,
   "apps/ios/App/ViewControllers/Home/MissingConversationListNotice.swift": 1,
