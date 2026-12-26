@@ -1653,6 +1653,20 @@ public final class AntigravitySessionStore {
         capability: HostCapability,
         fallbackActionLabel: String
     ) async {
+        let formatted = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+        await handleLiveCapabilityWriteError(
+            error,
+            capability: capability,
+            notice: "\(fallbackActionLabel) failed: \(formatted)"
+        )
+    }
+
+    /// `notice`: what to say, unless the computer is too old for this.
+    internal func handleLiveCapabilityWriteError(
+        _ error: Error,
+        capability: HostCapability,
+        notice: String
+    ) async {
         await refreshHostCapabilitiesFromClient()
         if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) {
             markLocalHostOffline(
@@ -1664,8 +1678,7 @@ public final class AntigravitySessionStore {
         if ProtocolCompatibilityEngine.isMethodUnimplementedError(error) {
             presentCompatibilityNotice(activeHostCapabilities.userFacingUnsupportedMessage(for: capability))
         } else {
-            let formatted = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
-            presentCompatibilityNotice("\(fallbackActionLabel) failed: \(formatted)")
+            presentCompatibilityNotice(notice)
         }
     }
 

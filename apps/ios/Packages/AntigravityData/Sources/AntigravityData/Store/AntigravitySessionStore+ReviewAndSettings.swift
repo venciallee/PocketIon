@@ -1,7 +1,10 @@
 import Foundation
+import os
 
 /// Embed & artifact resolution, Implementation Plan & Turn Diff review, Git VCS, customizations, preferences, and extension bridges.
 extension AntigravitySessionStore {
+    private static let permissionLogger = Logger(subsystem: "dev.antigravity.data", category: "Permissions")
+
     // MARK: - Embed & Artifact Resource Resolution (`<agent-embed>`, `file:///` Images & HTML Widgets)
 
     public func harvestEmbedResources(from steps: [CascadeStep]) {
@@ -860,8 +863,21 @@ extension AntigravitySessionStore {
             isSyncingPermissions = false
         } catch {
             isSyncingPermissions = false
-            permissionSyncError = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+            let language = appearancePreferences.language
+            permissionSyncError = PocketIonWords.couldnt(language.t("load the permissions", "加载权限"), language)
+            Self.permissionLogger.error("Not loaded: \(ProtocolCompatibilityEngine.formatUserFacingRpcError(error))")
         }
+    }
+
+    /// Says that a choice wasn't saved. What the computer answered is for the log: nobody can do anything with "HTTP 500".
+    private func reportPermissionNotSaved(_ answer: String?, isOffline: Bool = false) -> String {
+        Self.permissionLogger.error("Not saved: \(answer ?? "no reason")")
+        let language = appearancePreferences.language
+        let words = isOffline
+            ? PocketIonWords.permissionsNeedComputer(language)
+            : PocketIonWords.couldntSavePermissions(language)
+        permissionSyncError = words
+        return words
     }
 
     /// Updates global `This Computer` (`isRemote = false`) or `Remote` (`isRemote = true`) permission preset.
@@ -882,12 +898,7 @@ extension AntigravitySessionStore {
         }
         guard let target = resolveOnlineDesktopTargetForPermissions(instanceUuidOverride: instanceUuidOverride),
               (kmpEngine != nil || rpcClient != nil) else {
-            let offlineMsg = appearancePreferences.language.t(
-                "Your computer is offline. Connect it to change the permissions.",
-                "电脑已离线，连接后才能修改权限。"
-            )
-            permissionSyncError = offlineMsg
-            presentCompatibilityNotice(offlineMsg)
+            presentCompatibilityNotice(reportPermissionNotSaved("offline", isOffline: true))
             return false
         }
 
@@ -921,10 +932,6 @@ extension AntigravitySessionStore {
                     instanceUuidOverride: target.instanceUuid
                 )
                 if !res.succeeded {
-                    let msg = res.errorMessage ?? appearancePreferences.language.t(
-                        "Couldn’t save the permissions on the computer.",
-                        "无法把权限保存到电脑上。"
-                    )
                     if isRemote {
                         remotePermissionPreset = previousRemote
                         isUpdatingRemotePermission = false
@@ -933,8 +940,7 @@ extension AntigravitySessionStore {
                         appearancePreferences = previousAppearance
                         isUpdatingLocalPermission = false
                     }
-                    permissionSyncError = msg
-                    presentCompatibilityNotice(msg)
+                    presentCompatibilityNotice(reportPermissionNotSaved(res.errorMessage, isOffline: res.isOffline))
                     return false
                 }
             } else if let client = rpcClient {
@@ -980,12 +986,10 @@ extension AntigravitySessionStore {
                 appearancePreferences = previousAppearance
                 isUpdatingLocalPermission = false
             }
-            let formatted = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
-            permissionSyncError = formatted
             await handleLiveCapabilityWriteError(
                 error,
                 capability: .permissionPreset,
-                fallbackActionLabel: "Syncing permission settings"
+                notice: reportPermissionNotSaved(ProtocolCompatibilityEngine.formatUserFacingRpcError(error))
             )
             return false
         }
@@ -1073,12 +1077,7 @@ extension AntigravitySessionStore {
                     if let summaryIdx {
                         summaries[summaryIdx].permissionPreset = previousSummaryPreset
                     }
-                    let msg = res.errorMessage ?? appearancePreferences.language.t(
-                        "Failed to update conversation permission preset.",
-                        "更新当前对话权限失败。"
-                    )
-                    permissionSyncError = msg
-                    presentCompatibilityNotice(msg)
+                    presentCompatibilityNotice(reportPermissionNotSaved(res.errorMessage, isOffline: res.isOffline))
                     return false
                 }
             } else if let client = rpcClient {
@@ -1110,11 +1109,10 @@ extension AntigravitySessionStore {
             if let summaryIdx {
                 summaries[summaryIdx].permissionPreset = previousSummaryPreset
             }
-            permissionSyncError = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
             await handleLiveCapabilityWriteError(
                 error,
                 capability: .conversationAnnotations,
-                fallbackActionLabel: "Updating conversation permission preset"
+                notice: reportPermissionNotSaved(ProtocolCompatibilityEngine.formatUserFacingRpcError(error))
             )
             return false
         }

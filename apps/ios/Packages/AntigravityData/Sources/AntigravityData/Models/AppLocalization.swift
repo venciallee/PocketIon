@@ -17,7 +17,7 @@ public extension AgentsQuickFilter {
         switch self {
         case .all: return language.t("All", "全部")
         case .running: return language.t("Running", "运行中")
-        case .needsYou: return language.t("Needs you", "待处理")
+        case .needsYou: return PocketIonWords.needsYou(language)
         case .unread: return language.t("Unread", "未读")
         }
     }

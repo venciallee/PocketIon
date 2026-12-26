@@ -63,17 +63,32 @@ public struct SheetListFailure: Sendable, Equatable {
     }
 
     /// Where only the words of an error came through (`WorkspaceFileSearchResult.errorMessage`). `nil`: none came.
+    /// What the computer said may name any file, so "HTTP 500: open /srv/app-403" is decided by its code, and a path in a
+    /// sentence of the app counts for nothing.
     public static func from(message: String?, needsGoogleSignIn: Bool = false) -> SheetListFailure? {
         let detail = message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !detail.isEmpty else { return nil }
         if needsGoogleSignIn { return SheetListFailure(kind: .signIn, detail: detail, isHostRefusal: false) }
-        let words = detail.lowercased()
-        func says(_ parts: [String]) -> Bool { parts.contains { words.contains($0) } }
-        if says(["unauthorized", "401", "403"]) { return SheetListFailure(kind: .signIn, detail: detail) }
-        if says(["timed out", "offline", "disconnected", "connection", "408", "502", "503", "504"]) {
-            return SheetListFailure(kind: .noAnswer, detail: detail)
+        if let match = detail.prefixMatch(of: #/http (?:error )?(-?\d+)\b/#.ignoresCase()), let code = Int(match.1) {
+            return SheetListFailure(kind: kind(ofCode: code), detail: detail)
         }
-        return SheetListFailure(kind: .other, detail: detail)
+        let words = detail.split(separator: " ").filter { !$0.contains("/") }.joined(separator: " ").lowercased()
+        let kind: Kind = if words.hasPrefix("unauthorized") {
+            .signIn
+        } else if noAnswerWords.contains(where: { words.contains($0) }) {
+            .noAnswer
+        } else {
+            .other
+        }
+        return SheetListFailure(kind: kind, detail: detail)
+    }
+
+    private static func kind(ofCode code: Int) -> Kind {
+        switch code {
+        case 401, 403: .signIn
+        case _ where noAnswerCodes.contains(code): .noAnswer
+        default: .other
+        }
     }
 
     public static func isCancellation(_ error: any Error) -> Bool {
@@ -82,6 +97,7 @@ public struct SheetListFailure: Sendable, Equatable {
 
     /// -1: the connection broke.
     private static let noAnswerCodes: Set<Int> = [-1, 408, 502, 503, 504]
+    private static let noAnswerWords = ["timed out", "offline", "disconnected", "connection"]
 }
 
 /// What a sheet with a list shows, the same for every list (`v2-ds-sheets`). Kotlin has the same rules in

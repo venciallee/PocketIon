@@ -2703,11 +2703,15 @@ public struct SyncedPermissionSettingsSnapshot: Codable, Sendable, Equatable {
 
 public struct PermissionPresetWriteResult: Codable, Sendable, Equatable {
     public var succeeded: Bool
+    /// What the computer said. For the log.
     public var errorMessage: String?
+    /// It was never asked: the computer can't be reached.
+    public var isOffline: Bool
 
-    public init(succeeded: Bool, errorMessage: String? = nil) {
+    public init(succeeded: Bool, errorMessage: String? = nil, isOffline: Bool = false) {
         self.succeeded = succeeded
         self.errorMessage = errorMessage
+        self.isOffline = isOffline
     }
 }
 

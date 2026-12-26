@@ -1907,7 +1907,8 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
             )
             return AntigravityData.PermissionPresetWriteResult(
                 succeeded: res.succeeded,
-                errorMessage: res.errorMessage
+                errorMessage: res.errorMessage,
+                isOffline: res.isOffline
             )
         } catch {
             throw KmpModelConverters.mapKmpError(error)
@@ -1932,7 +1933,8 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
             )
             return AntigravityData.PermissionPresetWriteResult(
                 succeeded: res.succeeded,
-                errorMessage: res.errorMessage
+                errorMessage: res.errorMessage,
+                isOffline: res.isOffline
             )
         } catch {
             throw KmpModelConverters.mapKmpError(error)
