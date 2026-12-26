@@ -11,12 +11,15 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import okio.ByteString.Companion.toByteString
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -755,6 +758,61 @@ class AutomationAndCloud403RegressionTest {
             assertTrue("SIDECAR_ACTION_SET_ALL_PROJECTS" in savedBodies.last())
             assertFailsWith<IllegalArgumentException> { save("gone", AutomationProjectChange()) }
             assertTrue(savedBodies.isEmpty(), "nothing is saved when the project is not on the computer")
+        }
+    }
+
+    @Test
+    fun automationsAreAskedForWhileAHostRecoversOnlyWhenSomeoneWaits() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostId = "inst-recovering-1"
+            var isRelayDown = false
+            val asked = MutableStateFlow(emptyList<String>())
+            val json = headersOf(HttpHeaders.ContentType, "application/json+protobuf")
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                when {
+                    path.endsWith("/ListInstances") -> if (isRelayDown) {
+                        respond("gateway timeout", HttpStatusCode.GatewayTimeout)
+                    } else {
+                        respond("""[[["$hostId",["demo-mac","2.40.0",true],1,[1740000000,0]]],5]""", HttpStatusCode.OK, json)
+                    }
+                    path.endsWith("/ProxyCommand") -> {
+                        asked.update { it + request.url.parameters["\$unique"].orEmpty() }
+                        val nothing = "{}".encodeToByteArray().toByteString().base64()
+                        respond("""["$nothing",[["content-type","application/json"]]]""", HttpStatusCode.OK, json)
+                    }
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            }
+            val client = AntigravityKmpRpcClient(
+                host = RemoteHostInstance(
+                    instanceId = hostId,
+                    hostname = "demo-mac",
+                    channel = RemoteConnectionChannel.CLOUD_RELAY,
+                    endpointUrl = "https://antigravity.google.com/r/$hostId",
+                    isOnline = true,
+                ),
+                sessionCookie = "SAPISID=test_sapisid; SID=test_sid",
+                resolvedInstanceUuid = hostId,
+                relayApiKey = "AI" + "zaSyVALIDKEY0000000000000000000000000",
+                httpClientOverride = HttpClient(engine),
+            )
+            client.directCloudRetryBaseDelayMs = 0L
+            try {
+                assertEquals(1, client.listRelayInstances().size)
+                isRelayDown = true
+                repeat(2) { assertFailsWith<AntigravityRpcError.HttpError> { client.listRelayInstances() } }
+                assertTrue(client.isMetadataSheddingActive(targetUuid = hostId))
+
+                assertFailsWith<AntigravityRpcError.HttpError> { client.loadAutomations() }
+                assertEquals(emptyList(), asked.value, "A quiet read must leave a host alone that recovers")
+
+                val read = client.loadAutomations(isUserWaiting = true)
+                assertTrue(asked.value.containsAll(listOf("GetSidecars", "ListTriggers")), "asked: ${asked.value}")
+                assertEquals(emptyList(), read.unavailableHosts, "Everything answered, so nothing is missing")
+            } finally {
+                client.close()
+            }
         }
     }
 }

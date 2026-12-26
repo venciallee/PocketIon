@@ -520,6 +520,7 @@ public class WorkspaceAndAutomationStore(
                     client.loadAutomations(
                         includeAllOnlineLocalHosts = includeAllOnlineLocalHosts,
                         targetInstanceUuid = targetInstanceUuid,
+                        isUserWaiting = !silent,
                     )
                 }
                 val optionsDeferred = async {
