@@ -175,10 +175,10 @@ def inspect_watch_spec_and_contracts(repo_root: Path = ROOT) -> dict[str, Any]:
     watch_swift_files = sorted(watch_dir.rglob("*.swift")) if watch_dir.exists() else []
     combined_watch_swift = "\n".join(p.read_text(encoding="utf-8", errors="ignore") for p in watch_swift_files)
 
-    uitest_path = repo_root / "tests" / "watchos-ui" / "PocketIonWatchUITests.swift"
-    uitest_swift = uitest_path.read_text(encoding="utf-8", errors="ignore") if uitest_path.is_file() else ""
+    uitest_files = sorted((repo_root / "tests" / "watchos-ui").glob("*Tests.swift"))
+    uitest_swift = "\n".join(p.read_text(encoding="utf-8", errors="ignore") for p in uitest_files)
     if not uitest_swift:
-        errors.append("Missing tests/watchos-ui/PocketIonWatchUITests.swift")
+        errors.append("Missing the Watch UI tests in tests/watchos-ui")
 
     missing_views: list[str] = []
     missing_swift_ids: list[str] = []
@@ -201,10 +201,10 @@ def inspect_watch_spec_and_contracts(repo_root: Path = ROOT) -> dict[str, Any]:
     if missing_swift_ids:
         errors.append(f"Missing required Watch accessibilityIdentifiers in SwiftUI views: {missing_swift_ids}")
     if missing_uitest_ids:
-        errors.append(f"Missing Watch accessibilityIdentifiers coverage in PocketIonWatchUITests.swift: {missing_uitest_ids}")
+        errors.append(f"Missing Watch accessibilityIdentifiers coverage in tests/watchos-ui: {missing_uitest_ids}")
     if not missing_views and not missing_swift_ids and not missing_uitest_ids:
         checks.append(
-            f"100% Watch view & accessibilityIdentifier parity ({total_ids} selectors across {len(watch_swift_files)} Watch Swift files + PocketIonWatchUITests)"
+            f"100% Watch view & accessibilityIdentifier parity ({total_ids} selectors across {len(watch_swift_files)} Watch Swift files + {len(uitest_files)} UI test files)"
         )
 
     # 6. Architectural, Swift 6 & Six Product Guardrail Invariants
@@ -242,7 +242,8 @@ def inspect_watch_spec_and_contracts(repo_root: Path = ROOT) -> dict[str, Any]:
         if "deviceOwnerAuthenticationWithWristDetection" not in wrist_text:
             errors.append("WatchWristUnlockGuard.swift must enforce LAPolicy.deviceOwnerAuthenticationWithWristDetection")
 
-    store_text = (repo_root / "apps" / "ios" / "Watch" / "State" / "WatchAppStore.swift").read_text(encoding="utf-8")
+    state_dir = repo_root / "apps" / "ios" / "Watch" / "State"
+    store_text = "\n".join(p.read_text(encoding="utf-8") for p in sorted(state_dir.glob("WatchAppStore*.swift")))
     if re.search(r"class\s+WatchAppStore\s*:\s*NSObject", store_text):
         errors.append("WatchAppStore must not inherit NSObject alongside @Observable (use WatchSessionDelegateProxy)")
     if "WatchSessionDelegateProxy" not in store_text:
@@ -260,11 +261,12 @@ def inspect_watch_spec_and_contracts(repo_root: Path = ROOT) -> dict[str, Any]:
         "func selectAllHosts()",
     ):
         if tok not in store_text:
-            errors.append(f"WatchAppStore.swift missing required product-rule implementation: {tok}")
+            errors.append(f"WatchAppStore missing required product-rule implementation: {tok}")
 
-    sessions_view_text = (repo_root / "apps" / "ios" / "Watch" / "Views" / "WatchSessionsListView.swift").read_text(encoding="utf-8")
-    if "store.openNewVoiceTask()" not in sessions_view_text:
-        errors.append("WatchSessionsListView top-right mic button must call store.openNewVoiceTask()")
+    control_row_text = (repo_root / "apps" / "ios" / "Watch" / "Views" / "WatchHomeControlRow.swift").read_text(encoding="utf-8")
+    for tok in ("store.newTaskTarget", "watch.home.voiceButton"):
+        if tok not in control_row_text:
+            errors.append(f"WatchHomeControlRow.swift must start a new task by voice: missing `{tok}`")
 
     artifact_view_text = (repo_root / "apps" / "ios" / "Watch" / "Views" / "WatchArtifactSummaryView.swift").read_text(encoding="utf-8")
     for tok in ("maxKeyPoints", ".proceed", "watchPrimaryDoubleTap"):
@@ -318,8 +320,13 @@ def inspect_watch_spec_and_contracts(repo_root: Path = ROOT) -> dict[str, Any]:
         ),
         (
             "apps/ios/Watch/State/WatchVoiceEngine.swift",
-            ("AVAudioEngine", "AVSpeechSynthesizer", "interruptionNotification", "resumeAfterInterruption"),
-            "Watch Path A voice engine (capture, TTS & interruption Resume)",
+            ("AVAudioRecorder", "requestRecordPermission", "func finish()", "func discard()"),
+            "Watch recorder: nothing is recorded without permission, and what is thrown away is deleted",
+        ),
+        (
+            "apps/ios/Watch/State/WatchVoiceSession.swift",
+            ("interruptionNotification", "func interrupt()"),
+            "A call or Siri keeps what was said and never sends it by itself",
         ),
         (
             "apps/ios/App/Services/WatchVoiceTranscriptionService.swift",
@@ -327,13 +334,13 @@ def inspect_watch_spec_and_contracts(repo_root: Path = ROOT) -> dict[str, Any]:
             "iOS companion Path A Speech-to-Text service",
         ),
         (
-            "apps/ios/Watch/Views/WatchVoiceInputView.swift",
-            ("watch.voice.phaseBadge", "watch.voice.resumeButton", "watch.voice.muteButton", "watch.voice.speakerToggle"),
-            "W07 3-state voice UX & Resume controls",
+            "apps/ios/Watch/Theme/WatchVoiceParts.swift",
+            ("struct WatchHoldToSpeakButton", "accessibilityReduceMotion", "watch.voice.send", "watch.voice.cancel"),
+            "W07 hold to speak, and the two ways out without the finger",
         ),
         (
             "apps/ios/Watch/Views/WatchApprovalNotificationView.swift",
-            ("ViewThatFits(in: .vertical)", "scrollable: false", "Too long here.", "watch.approval.openOnPhone", "canAllowOnWatch"),
+            ("ViewThatFits(in: .vertical)", "scrollable: false", "PocketIonWords.tooLongHere", "watch.approval.openOnPhone", "canAllowOnWatch"),
             "W08 whole-command ViewThatFits approval gate & On iPhone pill",
         ),
     ]
@@ -354,17 +361,19 @@ def inspect_watch_spec_and_contracts(repo_root: Path = ROOT) -> dict[str, Any]:
         "watch.approval.voiceConfirm",
         "startApprovalVoiceConfirmation",
         "voiceCountdownCancelPill",
+        "watch.approval.replyByVoice",
     ):
         if removed_approval_sym in combined_watch_swift:
             errors.append(f"Removed Watch approval symbol still referenced in apps/ios/Watch/: {removed_approval_sym}")
 
     for v12_test in (
         "testWTC15_ComplicationDeepLinkOpensVoiceNewTask",
-        "testWTC16_VoiceAudioInterruptionShowsPausedAndResume",
+        "testWTC16_InterruptedRecordingIsKeptAndNotSent",
         "testWTC17_ApprovalWholeCommandVisibilityAndNavigation",
+        "testWTC17_RiskIsSaidAboveTheButtonsAndABrokenLinkLocksThem",
     ):
         if v12_test not in uitest_swift:
-            errors.append(f"PocketIonWatchUITests.swift missing v1.2 E2E test: {v12_test}")
+            errors.append(f"tests/watchos-ui missing E2E test: {v12_test}")
 
     # 8. Watch v4 one-kit invariants: 8 canonical parts, deleted unused components, >=12pt floor, haptics discipline
     components_path = repo_root / "apps" / "ios" / "Watch" / "Theme" / "WatchComponents.swift"
@@ -543,17 +552,15 @@ const state = {
     { id: "office-imac", name: "Office iMac", online: false, sub: "Offline · seen 3h ago" }
   ],
   sessions: [
-    { id: "cas-rate-limiter", title: "Rate limiter", status: "waiting", sub: "Approve command" },
-    { id: "cas-dark-mode-settings", title: "Dark mode settings", status: "running", sub: "Cloud · 2 of 5" },
+    { id: "cas-rate-limiter", title: "Rate limiter", status: "waiting", sub: "Needs approval · 3m" },
+    { id: "cas-dark-mode-settings", title: "Dark mode settings", status: "running", sub: "2 of 5 done" },
     { id: "cas-upgrade-go-125", title: "Upgrade to Go 1.25", status: "done", add: 42, del: 31 }
   ],
-  voiceTargets: ["New task", "Rate limiter", "Dark mode settings", "Upgrade to Go 1.25"],
-  voiceTargetIdx: params.get("scene") === "W07_VOICE_INPUT" ? 1 : 0,
-  voiceListening: true,
+  // Where the mic was: that says whom you speak to. null is a new task.
+  replyTo: params.get("scene") === "W07_VOICE_INPUT" ? "Rate limiter" : null,
   acceptedAll: false,
   proceededPlan: false,
   expandedGroup: false,
-  sentMessages: [],
   toast: null
 };
 
@@ -561,34 +568,36 @@ function showToast(msg) { state.toast = msg; render(); }
 
 function requireWristUnlock(onSuccess) {
   if (state.wristLocked) {
-    showToast("Unlock Watch on wrist to approve");
+    showToast("Unlock your Watch to allow");
     return;
   }
   onSuccess();
 }
 
-function openNewVoiceTask() {
-  state.voiceTargetIdx = 0; // "New task"
+function speak(replyTo) {
+  state.replyTo = replyTo;
   state.screen = "W07_VOICE_INPUT";
   render();
 }
 
-function submitVoice() {
-  const target = state.voiceTargets[state.voiceTargetIdx];
-  state.sentMessages.push(target);
-  if (target === "New task") {
-    state.sessions.unshift({
-      id: "cas-watch-new",
-      title: "Fix flaky webhook retries",
-      status: "running",
-      sub: "Starting…"
-    });
-    state.screen = "W01_SESSIONS";
-    showToast("New task sent");
+// Files open on the iPhone, and the card says so.
+function openCard(card) { state.openedCard = card; render(); }
+
+function cancelVoice() {
+  state.screen = state.replyTo ? "W03_CHAT_STREAM" : "W01_SESSIONS";
+  render();
+}
+
+// What you said shows as a row or a message, so no toast says it again.
+function sendVoice() {
+  if (state.replyTo) {
+    state.reply = "Use one thousand per second";
+    state.screen = "W03_CHAT_STREAM";
   } else {
+    state.sessions.unshift({ id: "voice-1", title: "New task", status: "running", sub: "Transcribing…" });
     state.screen = "W01_SESSIONS";
-    showToast("Sent");
   }
+  render();
 }
 
 function render() {
@@ -600,7 +609,7 @@ function render() {
         <button class="circle-btn" data-testid="watch.home.devicesButton" onclick="state.screen='W02_DEVICES';render()">
           <span>&#x1F4BB;</span><span class="online-badge"></span>
         </button>
-        <button class="circle-btn blue" data-testid="watch.home.voiceButton" onclick="openNewVoiceTask()">&#x1F3A4;</button>
+        <button class="circle-btn blue" data-testid="watch.home.voiceButton" onclick="speak(null)">Hold to speak &#x1F3A4;</button>
       </div>
       <div class="header-row">
         <div class="big-title" data-testid="watch.home.title">PocketIon</div>
@@ -621,7 +630,7 @@ function render() {
   } else if (state.screen === "W02_DEVICES") {
     html = `
       <div class="top-row"><button class="circle-btn" data-testid="watch.devices.back" onclick="state.screen='W01_SESSIONS';render()">&lsaquo;</button></div>
-      <div class="header-row"><div class="big-title">Devices</div></div>
+      <div class="header-row"><div class="big-title">Computers</div></div>
       <div class="stack">
         ${state.devices.map(d => {
           const sel = d.id === state.activeDeviceId;
@@ -645,18 +654,17 @@ function render() {
         <div style="display:flex;align-items:center;gap:6px;font-size:12px;padding:0 2px">
           <span class="arc" style="margin:0"></span><span class="blue-txt">Step 6 of 7 · Running</span>
         </div>
-        <div class="voice-bubble">&#x1F3A4; Use 1000/s on staging</div>
+        <div class="voice-bubble">&#x1F3A4; ${state.reply || "Use 1000/s on staging"}</div>
         <div class="agent-msg">Load test passed. p99 is 3.8 ms at 1000/s.</div>
-        <button class="card" style="align-items:center" data-testid="watch.chat.artifactCard" onclick="state.screen='W04_ARTIFACT_SUMMARY';render()">
+        <button class="card" style="align-items:center" data-testid="watch.chat.fileCard" onclick="openCard('file')">
           <span class="icon-tile">&#x1F4C4;</span>
-          <div class="row-body"><div class="row-title">Walkthrough</div><div class="row-sub">3 key points</div></div>
-          <span class="muted">&rsaquo;</span>
+          <div class="row-body"><div class="row-title">Walkthrough</div><div class="row-sub">${state.openedCard === "file" ? "On iPhone" : "Markdown"}</div></div>
         </button>
-        <button class="pill-btn" data-testid="watch.chat.diffPill" onclick="state.screen='W05_CHANGED_FILES_COMPACT';render()">
-          <span class="green">+128</span> <span class="red">-14</span> · 4 files
+        <button class="card" style="align-items:center" data-testid="watch.chat.changesCard" onclick="openCard('changes')">
+          <div class="row-body"><div class="row-title">4 files changed</div><div class="row-sub">${state.openedCard === "changes" ? "On iPhone" : '<span class="green">+128</span> <span class="red">-14</span>'}</div></div>
         </button>
       </div>
-      <button class="circle-btn blue fab-br" style="width:38px;height:38px;border-radius:19px" data-testid="watch.chat.voiceFab" onclick="state.voiceTargetIdx=1;state.screen='W07_VOICE_INPUT';render()">&#x1F3A4;</button>`;
+      <button class="circle-btn blue fab-br" style="width:38px;height:38px;border-radius:19px" data-testid="watch.chat.voiceFab" onclick="speak('Rate limiter')">&#x1F3A4;</button>`;
   } else if (state.screen === "W04_ARTIFACT_SUMMARY") {
     const title = state.planMode ? "Plan" : "Walkthrough";
     const cta = state.planMode
@@ -737,20 +745,15 @@ function render() {
       <button class="cta fab-br" style="flex:none;padding:0 14px" data-testid="watch.changes.handoffIPhone" onclick="showToast('Opened on iPhone')">&#x1F4F1; iPhone</button>`;
   } else if (state.screen === "W07_VOICE_INPUT") {
     const heights = [5,9,17,7,20,14,17,9,9,9,6];
-    const isNewTask = state.voiceTargets[state.voiceTargetIdx] === "New task";
     html = `
-      <div class="top-row"><button class="circle-btn" data-testid="watch.voice.close" onclick="state.screen='W01_SESSIONS';render()">&times;</button></div>
-      <div style="padding:4px 10px 0">
-        <button class="pill-btn" style="padding:5px 10px;color:#C2C2CA" data-testid="watch.voice.targetSelector" onclick="state.voiceTargetIdx=(state.voiceTargetIdx+1)%state.voiceTargets.length;render()">To: ${state.voiceTargets[state.voiceTargetIdx]} &#x25BE;</button>
+      <div class="nav-row">
+        <button class="circle-btn" data-testid="watch.voice.cancel" onclick="cancelVoice()">&times;</button>
+        <button class="cta" data-testid="watch.voice.send" onclick="sendVoice()"><span class="wave">${heights.map(h => `<span style="height:${h}px;background:currentColor"></span>`).join("")}</span></button>
       </div>
-      <div style="padding:8px 10px 0;font-size:15.5px;font-weight:700;line-height:1.25" data-testid="watch.voice.transcript">
-        ${isNewTask ? 'Fix flaky webhook retries on staging' : 'Use 1000/s on staging, keep prod at <span class="muted">2000</span>'}
-      </div>
-      <div class="wave">${heights.map(h => `<span style="height:${h}px"></span>`).join("")}</div>
-      <div style="text-align:center;font-size:11.5px;color:#8E8E98;margin-bottom:8px">Double tap to send</div>
-      <div class="bottom-bar">
-        <button class="circle-btn elevated" data-testid="watch.voice.stopButton" onclick="state.voiceListening=!state.voiceListening;render()">&#x25A0;</button>
-        <button class="cta" data-testid="watch.voice.sendButton" onclick="submitVoice()">&#x2191; Send</button>
+      <div class="stack" style="padding:20px 14px 0;gap:7px">
+        <div style="font-size:13px" data-testid="watch.voice.whom">${state.replyTo ? "To " + state.replyTo : "On " + state.activeDeviceName}</div>
+        <div style="font-size:16px;font-weight:600" data-testid="watch.voice.heading">Tap to send</div>
+        <div class="muted" style="font-size:13px" data-testid="watch.voice.help">Take your time.</div>
       </div>`;
   } else if (state.screen === "W08_APPROVAL_NOTIFICATION") {
     html = `
@@ -766,7 +769,6 @@ function render() {
         <div class="mono" style="background:#1C1C1F;border-radius:13px;padding:9px 10px;font-size:12px;color:#E2E2E6;line-height:1.3" data-testid="watch.approval.command">vegeta attack -rate=2000/s -duration=30s</div>
         <button class="cta amber-cta" data-testid="watch.approval.allow" onclick="requireWristUnlock(() => { state.sessions[0].status='running'; state.sessions[0].sub='Step 6 of 7'; state.screen='W01_SESSIONS'; showToast('Allowed'); })">Allow</button>
         <button class="cta dark-cta" data-testid="watch.approval.deny" onclick="state.sessions[0].status='done';state.sessions[0].add=0;state.sessions[0].del=0;state.screen='W01_SESSIONS';showToast('Denied')">Deny</button>
-        <button class="cta dark-cta" data-testid="watch.approval.replyByVoice" onclick="state.voiceTargetIdx=1;state.screen='W07_VOICE_INPUT';render()">Reply by voice</button>
       </div>`;
   }
   if (state.toast) {
@@ -984,13 +986,13 @@ def run_headless_watch_e2e(repo_root: Path, out_dir: Path) -> dict[str, Any]:
         # WTC-01: PocketIon Home
         load_scene("W01_SESSIONS")
         txt = body_text()
-        assert "PocketIon" in txt and "MacBook Pro" in txt and "Rate limiter" in txt and "Approve command" in txt
+        assert "PocketIon" in txt and "MacBook Pro" in txt and "Rate limiter" in txt and "Needs approval" in txt
         assert overflow_audit["W01_SESSIONS"] == 0
         tc_results.append({"id": "WTC-01", "passed": True, "detail": "PocketIon Home renders all 3 status rows with 0px overflow"})
 
         # WTC-02: Devices switching + offline guard
         click_tid("watch.home.devicesButton")
-        assert "Devices" in body_text() and "Offline · seen 3h ago" in body_text()
+        assert "Computers" in body_text() and "Offline · seen 3h ago" in body_text()
         click_tid("watch.devices.row.office-imac")
         assert "Office iMac is offline" in body_text()
         click_tid("watch.devices.row.cloud")
@@ -1001,10 +1003,12 @@ def run_headless_watch_e2e(repo_root: Path, out_dir: Path) -> dict[str, Any]:
         load_scene("W03_CHAT_STREAM")
         txt = body_text()
         assert "Rate limiter" in txt and "Step 6 of 7" in txt and "Walkthrough" in txt and "+128" in txt
-        tc_results.append({"id": "WTC-03", "passed": True, "detail": "Chat stream renders voice bubble, reply, Walkthrough card & diff pill"})
+        click_tid("watch.chat.fileCard")
+        assert "On iPhone" in body_text() and "Rate limiter" in body_text()
+        tc_results.append({"id": "WTC-03", "passed": True, "detail": "A conversation shows its reply and its files; a card says that it opens on the iPhone"})
 
         # WTC-04: Walkthrough artifact summary (<= 3 points) + iPhone handoff + See changes
-        click_tid("watch.chat.artifactCard")
+        load_scene("W04_ARTIFACT_SUMMARY")
         txt = body_text()
         assert "Per-tenant token bucket" in txt and "ratelimit.go" in txt and "3.8 ms" in txt
         pt_count = int(eval_js("document.querySelectorAll('.pt-row').length") or 0)
@@ -1033,15 +1037,15 @@ def run_headless_watch_e2e(repo_root: Path, out_dir: Path) -> dict[str, Any]:
         assert "Opened on iPhone" in body_text()
         tc_results.append({"id": "WTC-06", "passed": True, "detail": "Grouped changes surfaces WORTH A LOOK, expands cluster & hands off to iPhone"})
 
-        # WTC-07: Voice input target cycle + stop + Send
+        # WTC-07: the page says whom you speak to; cancel throws it away, the light pill sends
         load_scene("W07_VOICE_INPUT")
-        assert "To: Rate limiter" in body_text() and "Double tap to send" in body_text()
-        click_tid("watch.voice.targetSelector")
-        assert "To: Dark mode settings" in body_text()
-        click_tid("watch.voice.stopButton")
-        click_tid("watch.voice.sendButton")
-        assert "Sent" in body_text() and "PocketIon" in body_text()
-        tc_results.append({"id": "WTC-07", "passed": True, "detail": "Voice input cycles target session and sends reply"})
+        assert "To Rate limiter" in body_text() and "Tap to send" in body_text()
+        click_tid("watch.voice.cancel")
+        assert "Use one thousand per second" not in body_text()
+        click_tid("watch.chat.voiceFab")
+        click_tid("watch.voice.send")
+        assert "Use one thousand per second" in body_text() and "Rate limiter" in body_text()
+        tc_results.append({"id": "WTC-07", "passed": True, "detail": "A reply says whom it goes to, can be thrown away, and shows in its conversation"})
 
         # WTC-08: Approval Allow (unlocked on wrist)
         load_scene("W08_APPROVAL_NOTIFICATION")
@@ -1051,14 +1055,13 @@ def run_headless_watch_e2e(repo_root: Path, out_dir: Path) -> dict[str, Any]:
         assert "Allowed" in body_text() and "PocketIon" in body_text()
         tc_results.append({"id": "WTC-08", "passed": True, "detail": "Approval Allow resolves pending command when Watch is unlocked on wrist"})
 
-        # WTC-09: Approval Deny + Reply by voice
+        # WTC-09: Approval Deny; a reply by voice belongs to the conversation, not to the approval
         load_scene("W08_APPROVAL_NOTIFICATION")
         click_tid("watch.approval.deny")
         assert "Denied" in body_text()
         load_scene("W08_APPROVAL_NOTIFICATION")
-        click_tid("watch.approval.replyByVoice")
-        assert "Double tap to send" in body_text()
-        tc_results.append({"id": "WTC-09", "passed": True, "detail": "Approval Deny & Reply-by-voice transition verified"})
+        assert "voice" not in body_text().lower()
+        tc_results.append({"id": "WTC-09", "passed": True, "detail": "Approval Deny verified; the page asks for one thing only"})
 
         # WTC-10..WTC-12: Mechanical verification that Swift XCTests cover <=5 & zero-risk triage, <=3 points, wrist guard & store loop
         xctest_src = (
@@ -1084,14 +1087,14 @@ def run_headless_watch_e2e(repo_root: Path, out_dir: Path) -> dict[str, Any]:
         load_scene("W08_APPROVAL_NOTIFICATION", extra_query="wristLocked=1")
         click_tid("watch.approval.allow")
         txt = body_text()
-        assert "Unlock Watch on wrist to approve" in txt and "Run this command?" in txt
+        assert "Unlock your Watch to allow" in txt and "Run this command?" in txt
         shot = cdp.call("Page.captureScreenshot", {"format": "png"})
         p_locked = shots_dir / "WTC13_WRIST_LOCKED.png"
         p_locked.write_bytes(base64.b64decode(shot["data"]))
         load_scene("W05_CHANGED_FILES_COMPACT", extra_query="wristLocked=1")
         click_tid("watch.changes.acceptAll")
         txt = body_text()
-        assert "Unlock Watch on wrist to approve" in txt and "Accepted" not in txt
+        assert "Unlock your Watch to allow" in txt and "Accepted" not in txt
         load_scene("W05_CHANGED_FILES_COMPACT", extra_query="riskySmall=1")
         txt = body_text()
         assert "3 files" in txt and "WORTH A LOOK · 1" in txt and "go.mod" in txt and "Accept all" not in txt and "iPhone" in txt
@@ -1104,19 +1107,19 @@ def run_headless_watch_e2e(repo_root: Path, out_dir: Path) -> dict[str, Any]:
             "detail": "Locked/off-wrist Watch blocks Allow & Accept all; <=5 files with risk item forces WORTH A LOOK + iPhone CTA",
         })
 
-        # WTC-14: Top-right mic on W01 creates New task + Implementation Plan Proceed (wrist-unlocked + Double Tap)
+        # WTC-14: Hold to speak on W01 creates New task + Implementation Plan Proceed (wrist-unlocked + Double Tap)
         load_scene("W01_SESSIONS")
         click_tid("watch.home.voiceButton")
-        assert "To: New task" in body_text() and "Fix flaky webhook retries on staging" in body_text()
+        assert "On MacBook Pro" in body_text() and "Tap to send" in body_text()
         shot = cdp.call("Page.captureScreenshot", {"format": "png"})
         p_new_task = shots_dir / "WTC14_VOICE_NEW_TASK.png"
         p_new_task.write_bytes(base64.b64decode(shot["data"]))
-        click_tid("watch.voice.sendButton")
+        click_tid("watch.voice.send")
         txt = body_text()
-        assert "New task sent" in txt and "Fix flaky webhook retries" in txt and "PocketIon" in txt
+        assert "New task" in txt and "Transcribing" in txt and "PocketIon" in txt
         load_scene("W04_ARTIFACT_SUMMARY", extra_query="plan=1&wristLocked=1")
         click_tid("watch.artifact.proceed")
-        assert "Unlock Watch on wrist to approve" in body_text() and "Proceeding" not in body_text()
+        assert "Unlock your Watch to allow" in body_text() and "Proceeding" not in body_text()
         load_scene("W04_ARTIFACT_SUMMARY", extra_query="plan=1")
         shot = cdp.call("Page.captureScreenshot", {"format": "png"})
         p_plan = shots_dir / "WTC14_PLAN_PROCEED.png"
@@ -1124,7 +1127,7 @@ def run_headless_watch_e2e(repo_root: Path, out_dir: Path) -> dict[str, Any]:
         click_tid("watch.artifact.proceed")
         assert "Proceeding" in body_text()
         guardrail_shots = [
-            ("WTC-14a: Top-Right -> New task", p_new_task),
+            ("WTC-14a: Hold to speak -> New task", p_new_task),
             ("WTC-14b: Plan <=3 pts + Proceed", p_plan),
             ("WTC-13a: 3 files w/ risk -> iPhone", p_risky),
             ("WTC-13b: Wrist Locked -> Blocked", p_locked),
@@ -1132,7 +1135,7 @@ def run_headless_watch_e2e(repo_root: Path, out_dir: Path) -> dict[str, Any]:
         tc_results.append({
             "id": "WTC-14",
             "passed": True,
-            "detail": "Top-right mic dispatches New task onto PocketIon home; Plan Proceed enforces wrist-unlock gate",
+            "detail": "What was spoken shows as a row on PocketIon home; Plan Proceed enforces wrist-unlock gate",
         })
 
         # Verify zero horizontal overflow across all 8 screens
