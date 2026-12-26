@@ -5,6 +5,7 @@ import dev.antigravity.shared.model.ActionFeedbackKind
 import dev.antigravity.shared.model.ActionFeedbackTone
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CortexStepStatus
+import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.platform.InMemorySecretStore
 import dev.antigravity.shared.platform.SavedBackendCredentials
@@ -113,7 +114,6 @@ class ActionFeedbackCoordinatorTest {
         assertTrue(coordinator.syncState.value.summaries.first { it.cascadeId == target.cascadeId }.isPinned)
         assertEquals("Pinned to the top", coordinator.currentActionFeedback.value?.textEn)
         assertEquals("已置顶", coordinator.currentActionFeedback.value?.textZh)
-        assertNull(coordinator.capabilityNotice.value)
 
         coordinator.toggleConversationPinned(target.cascadeId)
         assertFalse(coordinator.syncState.value.summaries.first { it.cascadeId == target.cascadeId }.isPinned)
@@ -170,7 +170,6 @@ class ActionFeedbackCoordinatorTest {
             assertEquals(ActionFeedbackKind.PIN, coordinator.currentActionFeedback.value?.kind)
             assertEquals("Pinned to the top", coordinator.currentActionFeedback.value?.textEn)
             assertEquals("已置顶", coordinator.currentActionFeedback.value?.textZh)
-            assertNull(coordinator.capabilityNotice.value)
         }
     }
 
@@ -216,8 +215,8 @@ class ActionFeedbackCoordinatorTest {
             }
             assertTrue(rolledBack, "Expected failed pin to roll back and post error toast")
             assertFalse(coordinator.syncState.value.summaries.first { it.cascadeId == cascadeId }.isPinned)
-            assertNull(coordinator.capabilityNotice.value)
             val feedback = coordinator.currentActionFeedback.value
+            assertEquals(ActionFeedbackKind.PIN, feedback?.kind)
             assertTrue(
                 feedback?.textEn?.startsWith("Couldn't pin \u00B7 ") == true,
                 "Expected failure toast text starting with 'Couldn't pin · ', got ${feedback?.textEn}",
@@ -401,29 +400,137 @@ class ActionFeedbackCoordinatorTest {
     }
 
     @Test
-    fun aNoticeIsAToastAndClosingItClearsTheNotice() = runTest {
+    fun aNoticeIsAToastAndItsErrorGoesWithIt() = runTest {
         withContext(Dispatchers.Default) {
-            val engine = MockEngine { respond(content = "{}", status = HttpStatusCode.OK) }
-            val coordinator = createLiveCoordinatorWithMockEngine(engine = engine, cascadeId = "cas-notice")
+            val computer = RefusingComputer()
+            val coordinator = createLiveCoordinatorWithMockEngine(engine = computer.engine, cascadeId = "cas-notice")
+            computer.refuses = HttpStatusCode.InternalServerError
+            val client = coordinator.connectionStore.activeClient()
+            suspend fun failToStage() {
+                coordinator.reviewStore.stageFile(client = client, cascadeId = "cas-notice", filePath = "a.go")
+                assertEquals(ActionFeedbackKind.NOTICE, coordinator.currentActionFeedback.value?.kind)
+                assertTrue(coordinator.reviewStore.state.value.lastCapabilityError != null)
+            }
 
-            coordinator.presentCapabilityNotice("MacBook Pro needs a newer Antigravity to share a page.")
+            failToStage()
             val toast = coordinator.currentActionFeedback.value
-            assertEquals(ActionFeedbackKind.NOTICE, toast?.kind)
             assertEquals(ActionFeedback.AUTO_DISMISS_NOTICE_MS, toast?.autoDismissMs)
-            assertEquals(toast?.textEn, coordinator.capabilityNotice.value?.message)
-
             coordinator.dismissActionFeedback(id = toast?.id)
-            assertNull(coordinator.capabilityNotice.value)
-            assertNull(coordinator.capabilityErrorBanner.value)
+            assertNull(coordinator.reviewStore.state.value.lastCapabilityError)
 
-            // The other way round, and a newer toast is left alone.
-            coordinator.presentCapabilityNotice("Something else went wrong.")
+            // The other way round.
+            failToStage()
             coordinator.dismissCapabilityError()
             assertNull(coordinator.currentActionFeedback.value)
-            coordinator.presentCapabilityNotice("Something else went wrong.")
+            assertNull(coordinator.reviewStore.state.value.lastCapabilityError)
+
+            // Another toast in its place ends it too, and is itself left alone.
+            failToStage()
             coordinator.notifyConversationIdCopied("cas-notice")
+            assertNull(coordinator.reviewStore.state.value.lastCapabilityError)
             coordinator.dismissCapabilityError()
             assertEquals(ActionFeedbackKind.COPY_ID, coordinator.currentActionFeedback.value?.kind)
+
+            // The next notice doesn't take its own error away.
+            failToStage()
+            failToStage()
+        }
+    }
+
+    /** Answers everything until [refuses] is set, and then no command any more. */
+    private class RefusingComputer {
+        @kotlin.concurrent.Volatile
+        var refuses: HttpStatusCode? = null
+        val engine = MockEngine { request ->
+            val path = request.url.encodedPath
+            val refusal = refuses
+            val json = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            when {
+                path.endsWith("/ListInstances") -> respond(
+                    content = """[[["uuid-online",["demo-mac","2.42.0",1],1,[1794406100,0]]],5]""",
+                    status = HttpStatusCode.OK,
+                    headers = json,
+                )
+                path.endsWith("/ProxyCommand") && refusal != null -> respond(content = "refused", status = refusal)
+                path.endsWith("/ProxyCommand") ->
+                    respond(content = """["e30=",[["content-type","application/json"]]]""", status = HttpStatusCode.OK, headers = json)
+                else -> respond(content = "{}", status = HttpStatusCode.OK)
+            }
+        }
+    }
+
+    private fun AntigravityCoreCoordinator.showOneChangedFile() = reviewStore.seedFixture(
+        artifacts = emptyList(),
+        planChanges = emptyList(),
+        planComments = emptyList(),
+        diffs = listOf(FilePatchDiff(filePath = CHANGED_FILE, additions = 2, deletions = 1, lines = emptyList())),
+    )
+
+    /** Asks for [CHANGED_FILE] back while the computer answers with [refusal]. */
+    private suspend fun revertThatFails(refusal: HttpStatusCode): Pair<AntigravityCoreCoordinator, RefusingComputer> {
+        val computer = RefusingComputer()
+        val coordinator = createLiveCoordinatorWithMockEngine(engine = computer.engine, cascadeId = "cas-revert")
+        coordinator.showOneChangedFile()
+        computer.refuses = refusal
+        coordinator.revertFileChanges(cascadeId = "cas-revert", filePath = CHANGED_FILE)
+        assertTrue(waitUntil(timeoutMs = 10_000L) { coordinator.currentActionFeedback.value != null }, "Nobody said that it failed")
+        assertEquals(1, coordinator.reviewStore.state.value.diffs.size, "The file is still changed")
+        return coordinator to computer
+    }
+
+    @Test
+    fun aFileThatIsNotRevertedSaysWhyOnceAndRetries() = runTest {
+        withContext(Dispatchers.Default) {
+            val (coordinator, computer) = revertThatFails(HttpStatusCode.BadRequest)
+            val toast = coordinator.currentActionFeedback.value
+            assertEquals("Couldn’t revert limiter.go \u00B7 demo-mac answered with an error.", toast?.textEn)
+            assertEquals("Retry", toast?.action?.labelEn)
+            assertNull(coordinator.reviewStore.state.value.lastCapabilityError)
+
+            computer.refuses = null
+            coordinator.invokeCurrentActionFeedbackAction()
+
+            assertTrue(waitUntil(timeoutMs = 10_000L) { coordinator.reviewStore.state.value.diffs.isEmpty() }, "Retry reverts it")
+            assertNull(coordinator.currentActionFeedback.value)
+        }
+    }
+
+    @Test
+    fun aFileThatNeedsASignInSaysSo() = runTest {
+        withContext(Dispatchers.Default) {
+            val (coordinator, _) = revertThatFails(HttpStatusCode.Unauthorized)
+            assertEquals("Couldn’t revert limiter.go \u00B7 Google sign-in expired", coordinator.currentActionFeedback.value?.textEn)
+        }
+    }
+
+    /** Paired, but nobody to ask. */
+    private fun offlineCoordinator(cascadeId: String, isUnread: Boolean): AntigravityCoreCoordinator {
+        val coordinator = AntigravityCoreCoordinator(
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+            enablePostConnectHydration = false,
+        )
+        coordinator.actionFeedbackAutoDismissEnabled = false
+        val host = EsddVerificationFixtures.macHost.copy(isOnline = false)
+        coordinator.connectionStore.seedVerificationConnection(activeHost = host, knownHosts = listOf(host))
+        coordinator.conversationSyncStore.upsertSummary(
+            EsddVerificationFixtures.summaries.first().copy(cascadeId = cascadeId, isUnread = isUnread),
+        )
+        return coordinator
+    }
+
+    @Test
+    fun markAsReadWithoutTheComputerIsPutBackAndSaysWhy() = runTest {
+        withContext(Dispatchers.Default) {
+            val coordinator = offlineCoordinator("cas-offline-read", isUnread = true)
+
+            coordinator.toggleConversationUnread("cas-offline-read")
+
+            assertTrue(waitUntil { coordinator.currentActionFeedback.value?.tone == ActionFeedbackTone.ERROR })
+            val toast = coordinator.currentActionFeedback.value
+            assertEquals("Couldn’t mark as read \u00B7 ${EsddVerificationFixtures.macHost.hostname} is offline", toast?.textEn)
+            assertEquals("Retry", toast?.action?.labelEn)
+            assertTrue(coordinator.listed("cas-offline-read")!!.isUnread)
         }
     }
 
@@ -449,5 +556,9 @@ class ActionFeedbackCoordinatorTest {
             coordinator.invokeCurrentActionFeedbackAction()
             assertEquals(1, undone, "Undo works after the sheet too")
         }
+    }
+
+    private companion object {
+        const val CHANGED_FILE = "/work/pocketion/internal/limiter.go"
     }
 }

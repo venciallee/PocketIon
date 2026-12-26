@@ -3218,6 +3218,8 @@ public class ConversationSyncStore(
     ) {
         val cleanIds = cascadeIds.map { it.trim() }.filterTo(LinkedHashSet()) { it.isNotEmpty() }
         if (cleanIds.isEmpty()) return
+        // One that still waits to be sent would turn the rows read again.
+        if (isUnread) cleanIds.forEach(::clearPendingMarkRead)
         val now = currentTimeMillis()
         if (recordOverride) {
             for (cid in cleanIds) {
@@ -3319,6 +3321,8 @@ public class ConversationSyncStore(
         recordOverride: Boolean = true,
     ) {
         if (cascadeId.isBlank()) return
+        // One that still waits to be sent would turn the row read again.
+        if (isUnread) clearPendingMarkRead(cascadeId)
         val now = currentTimeMillis()
         if (recordOverride) {
             recordPendingUnreadOverride(cascadeId = cascadeId, isUnread = isUnread)

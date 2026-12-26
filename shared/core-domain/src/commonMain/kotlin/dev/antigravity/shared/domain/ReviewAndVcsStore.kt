@@ -587,11 +587,12 @@ public class ReviewAndVcsStore(
         }
     }
 
+    /** @return why the computer didn't do it, or `null`. It isn't reported here: who asked for it says it, with Retry. */
     public suspend fun discardFile(
         client: AntigravityKmpRpcClient?,
         cascadeId: String,
         filePath: String,
-    ) {
+    ): Throwable? {
         val previousDiffs = _state.value.diffs
         val previousIndex = _state.value.selectedDiffFileIndex
         _state.update { prev ->
@@ -603,17 +604,14 @@ public class ReviewAndVcsStore(
                 lastCapabilityError = null,
             )
         }
-        performLiveCapabilityWrite(
-            client = client,
-            capability = HostCapability.GIT_VCS,
-            onUnsupported = ::recordCapabilityError,
-            rollback = {
-                _state.update {
-                    it.copy(diffs = previousDiffs, selectedDiffFileIndex = previousIndex)
-                }
-            },
-        ) { rpc ->
-            rpc.gitDiscardFile(cascadeId = cascadeId, filePath = filePath)
+        return try {
+            client?.gitDiscardFile(cascadeId = cascadeId, filePath = filePath)
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            _state.update { it.copy(diffs = previousDiffs, selectedDiffFileIndex = previousIndex) }
+            e
         }
     }
 

@@ -214,6 +214,11 @@ class ConversationMenuModelTest {
         )
         assertEquals("Needs a newer Antigravity", unimplementedReason.first)
 
+        val notReverted = ActionFeedback.failedRevertFile("6", "internal/limits/limiter.go", reasonEn = "MacBook is offline", reasonZh = "MacBook 已离线")
+        assertEquals("Couldn’t revert limiter.go \u00B7 MacBook is offline", notReverted.textEn)
+        assertEquals("无法还原 limiter.go \u00B7 MacBook 已离线", notReverted.textZh)
+        assertEquals("Retry", notReverted.action?.labelEn)
+
         val syncing = ActionFeedback.syncing("5")
         assertNull(syncing.autoDismissMs)
         assertEquals("Syncing\u2026", syncing.textEn)

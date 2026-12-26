@@ -95,6 +95,9 @@ public data class ActionFeedback(
         public const val AUTO_DISMISS_WITH_ACTION_MS: Long = UeSpec.Toast.WITH_ACTION
         public const val AUTO_DISMISS_NOTICE_MS: Long = UeSpec.Toast.NOTICE
 
+        /** The reason when nothing better is known. */
+        public val TRY_AGAIN: Pair<String, String> = "Try again" to "请重试"
+
         public fun defaultAutoDismissMs(tone: ActionFeedbackTone, hasAction: Boolean): Long? {
             if (tone == ActionFeedbackTone.PROGRESS) return null
             return if (hasAction) AUTO_DISMISS_WITH_ACTION_MS else AUTO_DISMISS_NO_ACTION_MS
@@ -104,6 +107,7 @@ public data class ActionFeedback(
             hostName: String?,
             isHostOffline: Boolean,
             isMethodUnimplemented: Boolean,
+            otherwise: Pair<String, String> = TRY_AGAIN,
         ): Pair<String, String> {
             if (isHostOffline) {
                 val trimmed = hostName?.trim().orEmpty()
@@ -116,7 +120,7 @@ public data class ActionFeedback(
             if (isMethodUnimplemented) {
                 return "Needs a newer Antigravity" to "需要更新版 Antigravity"
             }
-            return "Try again" to "请重试"
+            return otherwise
         }
 
         public fun pendingPin(id: String, isPinning: Boolean): ActionFeedback = ActionFeedback(
@@ -374,6 +378,29 @@ public data class ActionFeedback(
             ),
             tone = ActionFeedbackTone.ERROR,
         )
+
+        /** @param filePath only the name of the file is shown, as in the question before it. */
+        public fun failedRevertFile(
+            id: String,
+            filePath: String,
+            reasonEn: String,
+            reasonZh: String,
+            retryActionId: String = "retry_revert_file",
+        ): ActionFeedback {
+            val name = filePath.trim().trimEnd('/').substringAfterLast('/')
+            return ActionFeedback(
+                id = id,
+                kind = ActionFeedbackKind.GENERAL,
+                textEn = UeWords.couldnt("revert ${name.ifEmpty { "this file" }}", AppLanguage.ENGLISH) + " \u00B7 $reasonEn",
+                textZh = UeWords.couldnt("还原 ${name.ifEmpty { "这个文件" }}", AppLanguage.ZH_HANS) + " \u00B7 $reasonZh",
+                action = ActionFeedbackAction(
+                    id = retryActionId,
+                    labelEn = UeWords.retry(AppLanguage.ENGLISH),
+                    labelZh = UeWords.retry(AppLanguage.ZH_HANS),
+                ),
+                tone = ActionFeedbackTone.ERROR,
+            )
+        }
 
         /** [message] is in the app's language already. */
         public fun notice(id: String, message: String): ActionFeedback = ActionFeedback(

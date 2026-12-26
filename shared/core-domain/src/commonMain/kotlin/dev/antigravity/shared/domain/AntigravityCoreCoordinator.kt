@@ -3,10 +3,12 @@ package dev.antigravity.shared.domain
 import dev.antigravity.shared.markdown.AntigravityMarkdownParser
 import dev.antigravity.shared.markdown.MarkdownBlock
 import dev.antigravity.shared.model.ActionFeedback
+import dev.antigravity.shared.model.ActionFeedbackKind
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AgentsQuickFilter
 import dev.antigravity.shared.model.AntigravityCloudDetector
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationListResult
 import dev.antigravity.shared.model.CascadeExecutionMode
@@ -32,6 +34,7 @@ import dev.antigravity.shared.model.ForkConversationResult
 import dev.antigravity.shared.model.ForkConversationTarget
 import dev.antigravity.shared.model.GitHubPullRequestInfo
 import dev.antigravity.shared.model.HomeBranchSelection
+import dev.antigravity.shared.model.HostRemovalFailure
 import dev.antigravity.shared.model.InteractionDecision
 import dev.antigravity.shared.model.LiveModelCatalogResult
 import dev.antigravity.shared.model.LiveProgressAgentSummary
@@ -60,6 +63,7 @@ import dev.antigravity.shared.model.EmbedResourceSource
 import dev.antigravity.shared.model.EmbedSignInException
 import dev.antigravity.shared.model.ResolvedEmbedResource
 import dev.antigravity.shared.model.RevertPreviewResult
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.SidebarTaskStatusHelper
 import dev.antigravity.shared.model.SkillSummary
 import dev.antigravity.shared.model.SlashCommandCatalog
@@ -194,11 +198,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.Throws
 
-public data class CapabilityNoticeEvent(
-    public val revision: Long,
-    public val message: String,
-)
-
 /**
  * Unified KMP Core Coordinator exported to both iOS (via SKIE `AsyncSequence` + `async throws`)
  * and Android (via Jetpack Compose `collectAsStateWithLifecycle`).
@@ -253,11 +252,6 @@ public class AntigravityCoreCoordinator(
         )
     },
 ) {
-    private var nextCapabilityNoticeRevision: Long = 0L
-    private val _capabilityNotice = MutableStateFlow<CapabilityNoticeEvent?>(null)
-    public val capabilityNotice: StateFlow<CapabilityNoticeEvent?> = _capabilityNotice.asStateFlow()
-    private val _capabilityErrorBanner = MutableStateFlow<String?>(null)
-    public val capabilityErrorBanner: StateFlow<String?> = _capabilityErrorBanner.asStateFlow()
     private var nextActionFeedbackRevision: Long = 0L
     private var unreadBatchWriteGeneration: Long = 0L
     private val _currentActionFeedback = MutableStateFlow<ActionFeedback?>(null)
@@ -2851,36 +2845,31 @@ public class AntigravityCoreCoordinator(
     }
 
     public fun dismissCapabilityError() {
-        val notice = _capabilityNotice.value
-        _capabilityNotice.value = null
-        if (notice != null) dismissActionFeedback(id = noticeFeedbackId(notice.revision))
-        _capabilityErrorBanner.value = null
+        _currentActionFeedback.value?.takeIf { it.kind == ActionFeedbackKind.NOTICE }?.let { dismissActionFeedback(id = it.id) }
+        clearToldCapabilityErrors()
         workspaceStore.clearCapabilityError()
+    }
+
+    /** What a notice has said is over with it. */
+    private fun clearToldCapabilityErrors() {
+        workspaceStore.clearToldCapabilityError()
         reviewStore.clearCapabilityError()
         orchestrationStore.clearCapabilityError()
         settingsStore.clearCapabilityError()
     }
 
-    public fun dismissCapabilityErrorIfRevision(revision: Long) {
-        if (_capabilityNotice.value?.revision != revision) return
-        dismissCapabilityError()
-    }
-
     public fun presentCapabilityNotice(message: String) {
         val trimmed = message.trim()
-        if (trimmed.isEmpty()) return
-        val revision = ++nextCapabilityNoticeRevision
-        _capabilityNotice.value = CapabilityNoticeEvent(
-            revision = revision,
-            message = trimmed,
-        )
-        _capabilityErrorBanner.value = trimmed
-        if (!isVerificationMode) {
-            postActionFeedback(ActionFeedback.notice(id = noticeFeedbackId(revision), message = trimmed))
-        }
+        if (trimmed.isEmpty() || isVerificationMode) return
+        postActionFeedback(ActionFeedback.notice(id = nextActionFeedbackId("notice"), message = trimmed))
     }
 
-    private fun noticeFeedbackId(revision: Long): String = "notice-$revision"
+    /** For where nothing else says what went wrong with an automation. Its page and the list say it themselves. */
+    public fun presentAutomationActionError(automationId: String) {
+        val message = workspaceStore.state.value.automationActionError(automationId) ?: return
+        workspaceStore.clearCapabilityError()
+        presentCapabilityNotice(message)
+    }
 
     private fun reportCapabilityError(message: String) {
         presentCapabilityNotice(message)
@@ -2890,8 +2879,11 @@ public class AntigravityCoreCoordinator(
         feedback: ActionFeedback,
         onAction: (() -> Unit)? = null,
     ) {
+        val replacesNotice = _currentActionFeedback.value?.kind == ActionFeedbackKind.NOTICE
         _currentActionFeedback.value = feedback
         currentActionFeedbackHandler = onAction
+        // Not for the next notice: its own error is in the store already.
+        if (replacesNotice && feedback.kind != ActionFeedbackKind.NOTICE) clearToldCapabilityErrors()
         restartActionFeedbackTimer()
     }
 
@@ -2934,8 +2926,7 @@ public class AntigravityCoreCoordinator(
         actionFeedbackDismissJob = null
         _currentActionFeedback.value = null
         currentActionFeedbackHandler = null
-        val notice = _capabilityNotice.value
-        if (notice != null && current?.id == noticeFeedbackId(notice.revision)) dismissCapabilityError()
+        if (current?.kind == ActionFeedbackKind.NOTICE) clearToldCapabilityErrors()
     }
 
     public fun invokeCurrentActionFeedbackAction() {
@@ -2976,9 +2967,13 @@ public class AntigravityCoreCoordinator(
         pendingActionFeedbackJobs.remove(operationKey)?.cancel()
     }
 
-    private fun resolveActionFailureReason(error: Throwable?): Pair<String, String> {
+    /** @param namesTheAnswer says that the computer didn't answer, or answered with an error, instead of only "Try again". */
+    private fun resolveActionFailureReason(error: Throwable?, namesTheAnswer: Boolean = false): Pair<String, String> {
         val activeHost = connectionStore.state.value.activeHost
         val hostName = activeHost?.hostname?.trim()?.takeIf { it.isNotEmpty() }
+        // A rejected sign-in makes the computer look offline too, and signing in again is what helps.
+        val failure = error?.let { SheetListFailure.from(it, activeHost?.channel) }
+        if (failure?.kind == SheetListFailure.Kind.SIGN_IN) return failure.reasons(hostName)
         val isOffline = when {
             activeHost?.isOnline == false -> true
             error == null -> !connectionStore.state.value.isConnected
@@ -2996,7 +2991,38 @@ public class AntigravityCoreCoordinator(
             hostName = hostName,
             isHostOffline = isOffline,
             isMethodUnimplemented = isUnimplemented,
+            otherwise = failure?.takeIf { namesTheAnswer }?.reasons(hostName) ?: ActionFeedback.TRY_AGAIN,
         )
+    }
+
+    private fun SheetListFailure.reasons(hostName: String?): Pair<String, String> {
+        // The whole sentence is too long for a toast.
+        if (kind == SheetListFailure.Kind.SIGN_IN && !isHostRefusal) {
+            return HostRemovalFailure.SignInExpired.reasonEn to HostRemovalFailure.SignInExpired.reasonZh
+        }
+        return message(hostName.orEmpty(), AppLanguage.ENGLISH) to message(hostName.orEmpty(), AppLanguage.ZH_HANS)
+    }
+
+    /** Takes the uncommitted changes in a file back. When the computer doesn't do it, one toast says why, with Retry. */
+    public fun revertFileChanges(cascadeId: String, filePath: String) {
+        scope.launch {
+            val client = awaitActiveClientIfConnecting()
+            val refusal = if (client == null && !isVerificationMode) {
+                null
+            } else {
+                reviewStore.discardFile(client = client, cascadeId = cascadeId, filePath = filePath) ?: return@launch
+            }
+            val (reasonEn, reasonZh) = resolveActionFailureReason(refusal, namesTheAnswer = true)
+            postActionFeedback(
+                ActionFeedback.failedRevertFile(
+                    id = nextActionFeedbackId("revert-file-fail"),
+                    filePath = filePath,
+                    reasonEn = reasonEn,
+                    reasonZh = reasonZh,
+                ),
+                onAction = { revertFileChanges(cascadeId, filePath) },
+            )
+        }
     }
 
     public fun syncLatestMessagesWithFeedback(cascadeId: String) {
@@ -13901,9 +13927,23 @@ public class AntigravityCoreCoordinator(
         val conn = connectionStore.state.value
         val canDispatch = conn.isConnected || conn.hasPairedBackend || (existing?.isCloud == true && conn.isCloudOnline)
         if (isVerificationMode || existing == null || !canDispatch) return
+        fun putBack(error: Throwable?) {
+            conversationSyncStore.clearPendingUnreadOverride(cascadeId)
+            conversationSyncStore.setUnread(cascadeId, isUnread = !nextUnread, recordOverride = false)
+            val (reasonEn, reasonZh) = resolveActionFailureReason(error)
+            postActionFeedback(
+                ActionFeedback.failedUnread(
+                    id = nextActionFeedbackId("unread-fail"),
+                    isUnread = nextUnread,
+                    reasonEn = reasonEn,
+                    reasonZh = reasonZh,
+                ),
+                onAction = { setConversationUnreadWithFeedback(cascadeId, nextUnread = nextUnread, known = existing) },
+            )
+        }
         scope.launch {
             try {
-                val client = awaitActiveClientIfConnecting() ?: return@launch
+                val client = awaitActiveClientIfConnecting() ?: return@launch putBack(error = null)
                 client.setCascadeUnread(
                     cascadeId = cascadeId,
                     isUnread = nextUnread,
@@ -13913,18 +13953,7 @@ public class AntigravityCoreCoordinator(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                conversationSyncStore.clearPendingUnreadOverride(cascadeId)
-                conversationSyncStore.setUnread(cascadeId, isUnread = !nextUnread, recordOverride = false)
-                val (reasonEn, reasonZh) = resolveActionFailureReason(e)
-                postActionFeedback(
-                    ActionFeedback.failedUnread(
-                        id = nextActionFeedbackId("unread-fail"),
-                        isUnread = nextUnread,
-                        reasonEn = reasonEn,
-                        reasonZh = reasonZh,
-                    ),
-                    onAction = { setConversationUnreadWithFeedback(cascadeId, nextUnread = nextUnread, known = existing) },
-                )
+                putBack(error = e)
             }
         }
     }
