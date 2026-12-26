@@ -692,6 +692,8 @@ public object UeWords {
     public fun edit(language: AppLanguage): String = language.t("Edit", "编辑")
     /** Only read aloud, for the button that empties a search field. Not: Reset */
     public fun clearSearch(language: AppLanguage): String = language.t("Clear search", "清除搜索内容")
+    /** Only read aloud: the button you tapped is at it, the ring says it to the eye. Not: Loading, Processing, Please wait */
+    public fun working(language: AppLanguage): String = language.t("Working", "正在处理")
     /** On top of a conversation, the button that gets more. Not: Load earlier messages */
     public fun earlierMessages(language: AppLanguage): String = language.t("Earlier messages", "更早消息")
     /** On top of a conversation, while they come, for more than 2 s. Not: Loading earlier messages */

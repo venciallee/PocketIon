@@ -855,30 +855,7 @@ public struct RemotePairingViewController: View {
 
         // 1. Hosts Section Eyebrow
         PocketIonSectionEyebrow(lang.t("Hosts", "主机")) {
-            Button {
-                AntigravityHaptics.selection()
-                Task {
-                    await store.refreshAvailableRelayHosts(verifyEndToEnd: true)
-                }
-            } label: {
-                HStack(spacing: PocketIonSpacing.s4) {
-                    if store.isRefreshingRelayHosts {
-                        PocketIonRingSpinner(
-                            isLoading: true,
-                            size: PocketIonMetrics.Progress.inlineRingSize - 2,
-                            tint: AntigravityTheme.inkSecondary
-                        )
-                        Text(lang.t("Refreshing…", "刷新中…"))
-                    } else {
-                        Text(lang.t("Pull to refresh", "下拉刷新"))
-                    }
-                }
-                .pocketIonFont(.footnote, maxPointSize: 15)
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-            }
-            .buttonStyle(.plain)
-            .disabled(store.isRefreshingRelayHosts)
-            .accessibilityIdentifier("btn-refresh-hosts")
+            HostsRefreshButton(store: store, lang: lang)
         }
 
         // 2. Unified Grouped Hosts Card (Board 124 1:1)
@@ -1551,7 +1528,7 @@ public struct RemotePairingViewController: View {
                         .frame(maxWidth: .infinity)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.97))
+                    .buttonStyle(.pocketIonRow)
                     .accessibilityIdentifier(appearanceModeAccessibilityId(for: mode))
                     .accessibilityAddTraits(isSelected ? [.isSelected] : [])
                     .accessibilityValue(isSelected ? "selected" : "unselected")
@@ -1909,20 +1886,14 @@ public struct RemotePairingViewController: View {
                                 .foregroundStyle(AntigravityTheme.inkSecondary)
                         }
                         Spacer()
-                        Button(role: .destructive) {
-                            AntigravityHaptics.lightImpact()
+                        PocketIonCapsuleButton(
+                            lang.t("Disconnect", "断开"),
+                            role: .destructive,
+                            size: .compact,
+                            accessibilityIdentifier: "btn-settings-github-disconnect"
+                        ) {
                             githubService.disconnect()
-                        } label: {
-                            Text(lang.t("Disconnect", "断开"))
-                                .pocketIonFont(.caption1, maxPointSize: 13)
-                                .fontWeight(.semibold)
-                                .foregroundStyle(PocketIonAccentSlot.coral.textColor)
-                                .padding(.horizontal, PocketIonSpacing.s10)
-                                .padding(.vertical, PocketIonSpacing.s6)
-                                .background(PocketIonAccentSlot.coral.softCarrierFill, in: Capsule())
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("btn-settings-github-disconnect")
                     }
                     .padding(.horizontal, PocketIonSpacing.s16)
                     .padding(.vertical, PocketIonSpacing.s10)
@@ -2171,5 +2142,34 @@ public struct RemotePairingViewController: View {
 
         // 2. First-time pairing -> automatically present Google Sign-In sheet (`WKWebView`)
         presentModalSheet(.googleSignIn)
+    }
+}
+
+/// `Pull to refresh` over the list of computers. A tap does the same.
+private struct HostsRefreshButton: View {
+    let store: AntigravitySessionStore
+    let lang: AppLanguage
+    @State private var showsRing = false
+
+    var body: some View {
+        let isWorking = store.isRefreshingRelayHosts
+        let title = lang.t("Pull to refresh", "下拉刷新")
+        let touchShape = Rectangle().pocketIonTouchTarget(height: PocketIonTypography.Style.footnote.lineHeight)
+        Button {
+            guard WorkingButton.takesTaps(isEnabled: true, isWorking: isWorking) else { return }
+            AntigravityHaptics.selection()
+            Task { await store.refreshAvailableRelayHosts(verifyEndToEnd: true) }
+        } label: {
+            PocketIonWorkingLabel(showsRing: showsRing, tint: AntigravityTheme.inkSecondary) {
+                Text(title)
+                    .pocketIonFont(.footnote, maxPointSize: 15)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+            }
+            .contentShape(touchShape)
+        }
+        .buttonStyle(AntigravityTactileButtonStyle())
+        .pocketIonWorking(isWorking, showsRing: $showsRing, touchShape: touchShape)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier("btn-refresh-hosts")
     }
 }

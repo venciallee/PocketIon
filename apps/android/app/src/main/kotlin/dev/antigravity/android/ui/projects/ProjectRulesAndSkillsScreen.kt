@@ -239,27 +239,14 @@ fun ProjectRulesAndSkillsScreen(
             },
             actions = {
                 if (showTopRefreshAction) {
-                    if (settingsState.isRefreshingCustomizations) {
-                        Box(
-                            modifier = Modifier
-                                .size(style.metrics.minTouchTarget)
-                                .testTag("btn-refresh-customizations"),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            PocketIonBrandRingSpinner(
-                                size = style.iconSizes.row,
-                                animated = true,
-                            )
-                        }
-                    } else {
-                        PocketIonTopBarIconButton(
-                            icon = Icons.Rounded.Refresh,
-                            contentDescription = tr("Refresh plugins", "刷新插件列表"),
-                            onClick = triggerRefresh,
-                            tint = colors.inkReading,
-                            modifier = Modifier.testTag("btn-refresh-customizations"),
-                        )
-                    }
+                    PocketIonTopBarIconButton(
+                        icon = Icons.Rounded.Refresh,
+                        contentDescription = tr("Refresh plugins", "刷新插件列表"),
+                        onClick = triggerRefresh,
+                        tint = colors.inkReading,
+                        isLoading = settingsState.isRefreshingCustomizations,
+                        modifier = Modifier.testTag("btn-refresh-customizations"),
+                    )
                 }
             },
         )

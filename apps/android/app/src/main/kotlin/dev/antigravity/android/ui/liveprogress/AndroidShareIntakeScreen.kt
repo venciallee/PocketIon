@@ -4,7 +4,6 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -73,7 +72,6 @@ import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
-import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
@@ -664,15 +662,12 @@ fun AndroidShareIntakeScreen(
             }
 
             // Detached 48x48dp M3 Expressive Squircle Send FAB (`r=16dp`, monochrome `#F4F5F6`/`#08090A`)
-            val sendInteraction = remember { MutableInteractionSource() }
             Surface(
                 onClick = ::submitSharedConversation,
                 enabled = canSend,
-                interactionSource = sendInteraction,
                 modifier = Modifier
                     .size(spacing.s48)
                     .defaultMinSize(minWidth = style.metrics.minTouchTarget, minHeight = style.metrics.minTouchTarget)
-                    .antigravityTactilePress(interactionSource = sendInteraction)
                     .semantics {
                         role = Role.Button
                         contentDescription = "Send"

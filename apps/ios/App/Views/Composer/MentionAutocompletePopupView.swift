@@ -190,7 +190,7 @@ public struct MentionAutocompletePopupView: View {
                                     .padding(.vertical, 2)
                                     .contentShape(Rectangle())
                             }
-                            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.78))
+                            .buttonStyle(AntigravityTactileButtonStyle())
                             .accessibilityIdentifier("mention-host-retry-button")
                         }
                     }
@@ -311,7 +311,7 @@ public struct MentionAutocompletePopupView: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.88))
+        .buttonStyle(.pocketIonRow)
         .accessibilityIdentifier("mention-row-\(item.id)")
     }
 
@@ -448,7 +448,7 @@ public struct MentionAutocompletePopupView: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.88))
+        .buttonStyle(.pocketIonRow)
         .accessibilityIdentifier("mention-row-google-drive")
     }
 }

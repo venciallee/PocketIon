@@ -3,19 +3,26 @@ package dev.antigravity.android
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTouchHeightIsEqualTo
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import dev.antigravity.android.core.ui.components.WORKING_RING_TEST_TAG
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.home.AgentsHomeScreen
 import dev.antigravity.android.ui.home.MissingConversationListNotice
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.InMemoryProjectionStorage
 import dev.antigravity.shared.model.AgentsHostFilterScope
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.platform.InMemoryPreferencesStore
 import dev.antigravity.shared.platform.InMemorySecretStore
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
@@ -47,7 +54,7 @@ class MissingConversationListNoticeTest {
     private val isListFailing = AtomicBoolean(true)
 
     @Test
-    fun retryAsksOnceAndGivesWayToProgress() {
+    fun retryAsksOnceAndShowsThatItWorksInItsPlace() {
         var isReloading by mutableStateOf(false)
         var retries = 0
         composeRule.setContent {
@@ -61,10 +68,21 @@ class MissingConversationListNoticeTest {
                 )
             }
         }
-        composeRule.onNodeWithTag(RETRY).assertTouchHeightIsEqualTo(48.dp).performClick()
+        val retry = composeRule.onNodeWithTag(RETRY)
+        val buttonBefore = retry.getUnclippedBoundsInRoot()
+        val noticeBefore = composeRule.onNodeWithTag(NOTICE).getUnclippedBoundsInRoot()
+        retry.assertTouchHeightIsEqualTo(48.dp).performClick()
 
-        composeRule.onNodeWithTag(RETRY).assertDoesNotExist()
-        composeRule.onNodeWithTag(NOTICE).assertIsDisplayed()
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(UeSpec.Wait.SHOW + 100)
+        composeRule.onNodeWithTag(WORKING_RING_TEST_TAG, useUnmergedTree = true).assertExists()
+        retry
+            .assertIsNotEnabled()
+            .assertTouchHeightIsEqualTo(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Working"))
+            .performClick()
+        assertEquals(buttonBefore, retry.getUnclippedBoundsInRoot())
+        assertEquals(noticeBefore, composeRule.onNodeWithTag(NOTICE).assertIsDisplayed().getUnclippedBoundsInRoot())
         assertEquals(1, retries)
     }
 

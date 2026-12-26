@@ -19,7 +19,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,6 +52,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -92,7 +92,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
-import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
@@ -843,14 +842,11 @@ fun StepMediaThumbnailTile(
         }
     }
 
-    val interactionSource = remember { MutableInteractionSource() }
     Surface(
         onClick = onClick,
-        interactionSource = interactionSource,
         modifier = modifier
             .width(width)
             .height(height)
-            .antigravityTactilePress(interactionSource = interactionSource, pressedScale = 0.96f)
             .testTag("step-media-thumb-${media.id}"),
         shape = RoundedCornerShape(cornerRadius),
         color = colors.surfaceElevated,
@@ -983,7 +979,6 @@ internal fun MarkdownInlineImageCard(
     val bitmap = picture
     when {
         bitmap != null -> {
-            val interactionSource = remember { MutableInteractionSource() }
             val description = tr("Preview image $caption", "预览图片 $caption")
             var showsMenu by remember { mutableStateOf(false) }
             val copyFailed = tr("Couldn't copy this picture", "无法复制这张图片")
@@ -1016,11 +1011,10 @@ internal fun MarkdownInlineImageCard(
                         contentDescription = description,
                         contentScale = if (stripHeight != null) ContentScale.Crop else ContentScale.Fit,
                         modifier = size
-                            .antigravityTactilePress(interactionSource = interactionSource, pressedScale = 0.98f)
                             .clip(PICTURE_SHAPE)
                             .combinedClickable(
-                                interactionSource = interactionSource,
-                                indication = null,
+                                interactionSource = null,
+                                indication = ripple(),
                                 role = Role.Button,
                                 onLongClickLabel = tr("Copy or share", "复制或分享"),
                                 onLongClick = { showsMenu = true },
@@ -1859,19 +1853,16 @@ private fun ZoomableImagePreviewPage(
                         textAlign = TextAlign.Center,
                     )
                     if (hasFetchableSource) {
-                        val retryInteraction = remember { MutableInteractionSource() }
                         Surface(
                             onClick = {
                                 loadPhase = ImagePreviewLoadPhase.LOADING
                                 reloadNonce += 1
                             },
-                            interactionSource = retryInteraction,
                             shape = RoundedCornerShape(style.radii.capsule),
                             color = Color.White.copy(alpha = 0.16f),
                             border = BorderStroke(style.metrics.dividerThickness, Color.White.copy(alpha = 0.24f)),
                             modifier = Modifier
                                 .padding(top = spacing.s4)
-                                .antigravityTactilePress(interactionSource = retryInteraction, pressedScale = 0.94f)
                                 .testTag("image-preview-retry"),
                         ) {
                             Row(

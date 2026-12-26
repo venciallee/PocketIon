@@ -2,7 +2,6 @@ package dev.antigravity.android.core.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -19,8 +18,8 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -30,8 +29,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import dev.antigravity.android.core.ui.motion.AntigravityMotion
-import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
@@ -284,7 +281,6 @@ fun PocketIonFloatingMenuRow(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
-    val interactionSource = remember { MutableInteractionSource() }
 
     val rowBg = if (selected) {
         colors.inkReading.copy(alpha = if (colors.isDark) 0.08f else 0.06f)
@@ -302,14 +298,10 @@ fun PocketIonFloatingMenuRow(
             .fillMaxWidth()
             .defaultMinSize(minHeight = spacing.androidRowSingleLineHeight)
             .background(rowBg)
-            .antigravityTactilePress(
-                interactionSource = interactionSource,
-                pressedScale = AntigravityMotion.ModelSwitch.PRESS_SCALE,
-            )
             .clickable(
                 enabled = enabled,
-                interactionSource = interactionSource,
-                indication = null,
+                interactionSource = null,
+                indication = ripple(),
                 role = Role.Button,
                 onClick = onClick,
             )

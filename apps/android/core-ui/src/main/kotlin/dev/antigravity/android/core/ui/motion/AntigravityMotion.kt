@@ -16,7 +16,6 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.TweenSpec
 import androidx.compose.animation.core.VisibilityThreshold
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.snap
@@ -31,23 +30,16 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.interaction.InteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.theme.AntigravityDesignProfile
-import dev.antigravity.android.core.ui.theme.LocalAntigravityDesignProfile
 import dev.antigravity.shared.model.UeSpec
 import kotlin.math.PI
 
@@ -337,6 +329,9 @@ object AntigravityMotion {
         const val CARET_BLINK_MS: Int = 1000
         const val DONE_CHECK_DRAW_MS: Int = 220
 
+        fun showFadeSpec(reducedMotion: Boolean = false): TweenSpec<Float> =
+            tween(durationMillis = if (reducedMotion) 0 else SHOW_FADE_IN_MS, easing = EaseOutEasing)
+
         fun ringRotateSpec(): InfiniteRepeatableSpec<Float> = infiniteRepeatable(
             animation = tween(durationMillis = RING_ROTATE_MS, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
@@ -608,8 +603,6 @@ object AntigravityMotion {
     // Motion 08 · Board 160: Model Switch
     // -------------------------------------------------------------------------
     object ModelSwitch {
-        const val PRESS_SCALE: Float = 0.98f
-        const val PRESS_MS: Int = 90
         const val OLD_CHECK_FADE_MS: Int = 90
         const val CHECK_STROKE_DRAW_MS: Int = 170
         const val SHEET_ROW_VALUE_FADE_MS: Int = 150
@@ -645,28 +638,5 @@ object AntigravityMotion {
 
         fun quotaBarSpec(reducedMotion: Boolean = false): TweenSpec<Float> =
             tween(durationMillis = if (reducedMotion) UeSpec.Motion.Base.FADE else QUOTA_BAR_MS, easing = EaseOutEasing)
-    }
-}
-
-/**
- * Adds subtle spring press-scale tactile feedback adapted to the active [AntigravityDesignProfile]
- * and [LocalReducedMotion].
- */
-fun Modifier.antigravityTactilePress(
-    interactionSource: InteractionSource,
-    pressedScale: Float = 0.97f,
-): Modifier = composed {
-    val profile = LocalAntigravityDesignProfile.current
-    val reducedMotion = LocalReducedMotion.current
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val targetScale = if (isPressed && !reducedMotion) pressedScale else 1f
-    val scale by animateFloatAsState(
-        targetValue = targetScale,
-        animationSpec = if (reducedMotion) tween(0) else AntigravityMotion.pressScaleSpring(profile),
-        label = "antigravityTactilePressScale",
-    )
-    this.graphicsLayer {
-        scaleX = scale
-        scaleY = scale
     }
 }

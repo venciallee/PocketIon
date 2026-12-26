@@ -484,50 +484,43 @@ public struct UserPromptContextBubbleView: View {
             lang.t("Couldn’t send · \(trimmedReason)\(retrySuffix)", "发送失败 · \(trimmedReason)\(retrySuffix)")
         }
 
-        HStack(spacing: PocketIonSpacing.s6) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+        VStack(alignment: .trailing, spacing: PocketIonSpacing.s6) {
+            HStack(spacing: PocketIonSpacing.s6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(PocketIonAccentSlot.coral.textColor)
 
-            Text(summaryLabel)
-                .font(.system(size: 12))
-                .foregroundStyle(PocketIonAccentSlot.coral.textColor)
-                .multilineTextAlignment(.trailing)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("step-user-failed-reason")
-
-            // Sent again, it would fail again: a message with a skill that is gone is edited instead.
-            if let sendAgain = missingSkill == nil ? onRetryFailedSend : onEditFailedSend {
-                Text("·")
+                Text(summaryLabel)
                     .font(.system(size: 12))
                     .foregroundStyle(PocketIonAccentSlot.coral.textColor)
-                Button {
-                    AntigravityHaptics.selection()
-                    sendAgain()
-                } label: {
-                    Text(missingSkill == nil ? lang.t("Retry", "重试") : PocketIonWords.edit(lang))
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(PocketIonAccentSlot.coral.textColor)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier(missingSkill == nil ? "btn-user-failed-retry" : "btn-user-failed-edit")
+                    .multilineTextAlignment(.trailing)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("step-user-failed-reason")
             }
 
-            if let onDismissFailedSend {
-                Text("·")
-                    .font(.system(size: 12))
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-                Button {
-                    AntigravityHaptics.selection()
-                    onDismissFailedSend()
-                } label: {
-                    Text(lang.t("Delete", "删除"))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
+            HStack(spacing: PocketIonSpacing.s8) {
+                if let onDismissFailedSend {
+                    PocketIonCapsuleButton(
+                        lang.t("Delete", "删除"),
+                        role: .quietDestructive,
+                        size: .compact,
+                        accessibilityIdentifier: "btn-user-failed-dismiss",
+                        action: onDismissFailedSend
+                    )
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("btn-user-failed-dismiss")
+
+                // Sent again, it would fail again: a message with a skill that is gone is edited instead.
+                if let sendAgain = missingSkill == nil ? onRetryFailedSend : onEditFailedSend {
+                    PocketIonCapsuleButton(
+                        missingSkill == nil ? lang.t("Retry", "重试") : PocketIonWords.edit(lang),
+                        systemImage: missingSkill == nil ? "arrow.clockwise" : "pencil",
+                        role: .secondary,
+                        size: .compact,
+                        accessibilityIdentifier: missingSkill == nil ? "btn-user-failed-retry" : "btn-user-failed-edit",
+                        action: sendAgain
+                    )
+                }
             }
         }
         .padding(.trailing, 2)
@@ -918,7 +911,7 @@ public struct EmbeddedImplementationPlanCardView: View {
                 )
             }
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.94))
+        .buttonStyle(.pocketIonRow)
         .accessibilityIdentifier("card-artifact-plan")
     }
 }
@@ -2534,7 +2527,7 @@ public struct CommandOutputFullScreenSheetView: View {
                 .pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())
                 .contentShape(Capsule())
             }
-            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.97, pressedOpacity: 0.86))
+            .buttonStyle(AntigravityTactileButtonStyle())
             .accessibilityLabel(didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"))
             .accessibilityIdentifier("btn-command-output-copy")
             .padding(.horizontal, 18)
@@ -3634,7 +3627,7 @@ public struct CascadeStepCellView: View {
                             .contentShape(Rectangle())
                         }
                     }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.94))
+                    .buttonStyle(.pocketIonRow)
                 }
 
             case .viewFile, .listDirectory, .viewContentChunk:

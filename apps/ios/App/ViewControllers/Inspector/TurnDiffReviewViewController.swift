@@ -810,11 +810,14 @@ public struct TurnDiffReviewViewController: View {
                     .padding(.top, PocketIonSpacing.s12)
                     .padding(.bottom, showRetry ? 0 : PocketIonSpacing.s12)
                     if showRetry {
-                        Button(lang.t("Retry", "重试"), action: retryLiveLoad)
-                            .buttonStyle(.bordered)
-                            .buttonBorderShape(.capsule)
-                            .padding(.horizontal, PocketIonSpacing.s16)
-                            .padding(.bottom, PocketIonSpacing.s12)
+                        PocketIonCapsuleButton(
+                            lang.t("Retry", "重试"),
+                            role: .secondary,
+                            size: .compact,
+                            action: retryLiveLoad
+                        )
+                        .padding(.horizontal, PocketIonSpacing.s16)
+                        .padding(.bottom, PocketIonSpacing.s12)
                     }
                 }
             }
@@ -1187,11 +1190,14 @@ public struct TurnDiffReviewViewController: View {
                     .padding(.top, PocketIonSpacing.s12)
                     .padding(.bottom, (liveLoadFailure == nil && !isVerify) ? 0 : PocketIonSpacing.s12)
                     if liveLoadFailure == nil && !isVerify {
-                        Button(lang.t("Retry", "重试"), action: retryLiveLoad)
-                            .buttonStyle(.bordered)
-                            .buttonBorderShape(.capsule)
-                            .padding(.horizontal, PocketIonSpacing.s16)
-                            .padding(.bottom, PocketIonSpacing.s12)
+                        PocketIonCapsuleButton(
+                            lang.t("Retry", "重试"),
+                            role: .secondary,
+                            size: .compact,
+                            action: retryLiveLoad
+                        )
+                        .padding(.horizontal, PocketIonSpacing.s16)
+                        .padding(.bottom, PocketIonSpacing.s12)
                     }
                 }
             }

@@ -1946,9 +1946,10 @@ public struct CascadeChatViewController: View {
         // reuse never allocates/tears down `UITextInteraction` + gesture trees.
         .environment(\.antigravityInlineTextSelectionEnabled, false)
         // `UIHostingConfiguration` cells don't inherit custom SwiftUI
-        // environment, so forward the Duo profile for the 720pt readable measure.
+        // environment, so forward the Duo profile for the 720pt readable measure, and the language.
         .antigravityReadableContentWidth()
         .environment(\.antigravityDuoLayoutProfile, duoLayout)
+        .environment(\.appLanguage, lang)
         .environment(pageNow)
         .knowsCommands(of: store)
     }
@@ -3948,38 +3949,28 @@ public struct CascadeChatViewController: View {
                         .foregroundStyle(AntigravityTheme.statusError)
                 }
                 HStack(spacing: 10) {
-                    Button {
+                    PocketIonCapsuleButton(
+                        missingSkill == nil ? lang.t("Retry Send", "重试发送") : PocketIonWords.edit(lang),
+                        systemImage: missingSkill == nil ? "arrow.clockwise" : "pencil",
+                        role: .secondary,
+                        size: .compact,
+                        accessibilityIdentifier: missingSkill == nil ? "btn-empty-failed-retry" : "btn-empty-failed-edit"
+                    ) {
                         if missingSkill == nil {
                             store.retryLastFailedSend(for: failed.cascadeId)
                         } else {
                             editFailedSend(for: failed.cascadeId)
                         }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: missingSkill == nil ? "arrow.clockwise" : "pencil")
-                                .font(.system(size: 11.5, weight: .semibold))
-                            Text(missingSkill == nil ? lang.t("Retry Send", "重试发送") : PocketIonWords.edit(lang))
-                                .font(.system(size: 13.5, weight: .semibold))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 36)
-                        .background(Capsule().fill(AntigravityTheme.statusError))
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier(missingSkill == nil ? "btn-empty-failed-retry" : "btn-empty-failed-edit")
 
-                    Button {
+                    PocketIonCapsuleButton(
+                        lang.t("Delete", "删除"),
+                        role: .quietDestructive,
+                        size: .compact,
+                        accessibilityIdentifier: "btn-empty-failed-dismiss"
+                    ) {
                         store.dismissFailedSend(for: failed.cascadeId)
-                    } label: {
-                        Text(lang.t("Delete", "删除"))
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 36)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("btn-empty-failed-dismiss")
                 }
             }
             .padding(14)
@@ -4670,7 +4661,7 @@ public struct CascadeChatViewController: View {
             )
             .contentShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.985))
+        .buttonStyle(.pocketIonRow)
         .accessibilityIdentifier("card-docked-question-\(waitingStep.stepIndex)")
     }
 }
@@ -4772,37 +4763,22 @@ private struct RevertConfirmationSheetView: View {
             Spacer(minLength: 0)
 
             HStack(spacing: 12) {
-                Button {
-                    onCancel()
-                } label: {
-                    Text(lang.t("Cancel", "取消"))
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .frame(maxWidth: .infinity, minHeight: 42)
-                        .background(
-                            Capsule()
-                                .fill(AntigravityTheme.surfaceCard)
-                                .overlay(
-                                    Capsule()
-                                        .stroke(AntigravityTheme.cardBorder, lineWidth: 1)
-                                )
-                        )
-                }
-                .buttonStyle(AntigravityTactileButtonStyle())
-                .accessibilityIdentifier("btn-cancel-user-revert")
+                PocketIonCapsuleButton(
+                    lang.t("Cancel", "取消"),
+                    role: .secondary,
+                    isFullWidth: true,
+                    accessibilityIdentifier: "btn-cancel-user-revert",
+                    action: onCancel
+                )
 
-                Button {
-                    AntigravityHaptics.lightImpact()
+                PocketIonCapsuleButton(
+                    lang.t("Revert", "回退"),
+                    role: .destructive,
+                    isFullWidth: true,
+                    accessibilityIdentifier: "btn-confirm-user-revert"
+                ) {
                     onConfirm(effectiveConversationOnly)
-                } label: {
-                    Text(lang.t("Revert", "回退"))
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, minHeight: 42)
-                        .background(Capsule().fill(AntigravityTheme.statusError))
                 }
-                .buttonStyle(AntigravityTactileButtonStyle())
-                .accessibilityIdentifier("btn-confirm-user-revert")
             }
         }
         .padding(.horizontal, 20)

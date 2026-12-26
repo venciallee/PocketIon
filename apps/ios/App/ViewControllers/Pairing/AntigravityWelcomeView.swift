@@ -401,7 +401,7 @@ public struct AntigravityWelcomeView: View {
                             .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
                             .contentShape(Capsule())
                     }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.80))
+                    .buttonStyle(AntigravityTactileButtonStyle())
                     .accessibilityIdentifier("btn-welcome-cancel-connecting")
                 }
             }
@@ -428,7 +428,7 @@ public struct AntigravityWelcomeView: View {
                                 .fill(PocketIonAccentSlot.coral.softCarrierFill)
                         )
                     }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.85))
+                    .buttonStyle(AntigravityTactileButtonStyle())
                     .accessibilityIdentifier("badge-welcome-session-expired")
                 } else if !isShowingConnectSheet,
                           let errorText = store.connectionErrorText,
@@ -654,7 +654,7 @@ public struct AntigravityWelcomeView: View {
                             .frame(maxWidth: .infinity, minHeight: PocketIonMetrics.Button.regularHeight)
                             .contentShape(Capsule())
                     }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.97, pressedOpacity: 0.82))
+                    .buttonStyle(AntigravityTactileButtonStyle())
                     .accessibilityIdentifier("btn-welcome-demo")
                 }
             }

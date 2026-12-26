@@ -35,7 +35,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -46,6 +45,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -93,7 +93,6 @@ import com.google.mlkit.vision.barcode.ZoomSuggestionOptions
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
-import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.shared.model.PairingScan
@@ -354,7 +353,6 @@ internal fun QrViewfinderGlassButton(
     val style = LocalPocketIonStyle.current
     val colors = AntigravityDesignTokens.extendedColors(darkTheme = true)
     val glass = AntigravityDesignTokens.glassTokens(darkTheme = true)
-    val interactionSource = remember { MutableInteractionSource() }
 
     val backgroundModifier = if (active) {
         Modifier.background(colors.monochromeCtaBackground, CircleShape)
@@ -375,14 +373,13 @@ internal fun QrViewfinderGlassButton(
             .size(style.metrics.buttonSmallHeight)
             .clip(CircleShape)
             .then(backgroundModifier)
-            .antigravityTactilePress(interactionSource = interactionSource)
             .semantics {
                 this.contentDescription = contentDescription
                 this.role = Role.Button
             }
             .clickable(
-                interactionSource = interactionSource,
-                indication = null,
+                interactionSource = null,
+                indication = ripple(),
                 onClick = onClick,
             ),
         contentAlignment = Alignment.Center,

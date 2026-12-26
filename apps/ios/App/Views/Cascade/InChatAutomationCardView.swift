@@ -211,55 +211,26 @@ struct InChatAutomationCardView: View {
         HStack(spacing: 8) {
             switch visualState {
             case .off:
-                Button {
-                    AntigravityHaptics.selection()
+                PocketIonCapsuleButton(lang.t("Turn on", "开启"), size: .compact) {
                     store.resumeAutomation(item.id)
-                } label: {
-                    Text(lang.t("Turn on", "开启"))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Color.white)
-                        .padding(.horizontal, 14)
-                        .frame(height: 36)
-                        .background(AntigravityTheme.accentPrimary)
-                        .clipShape(Capsule())
                 }
-                .buttonStyle(.plain)
 
-                Button {
-                    AntigravityHaptics.selection()
+                PocketIonCapsuleButton(lang.t("Edit", "编辑"), role: .secondary, size: .compact) {
                     store.openAutomationEdit(item.id)
-                } label: {
-                    Text(lang.t("Edit", "编辑"))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .padding(.horizontal, 14)
-                        .frame(height: 36)
-                        .background(AntigravityTheme.surfaceElevated)
-                        .clipShape(Capsule())
                 }
-                .buttonStyle(.plain)
 
                 Spacer()
 
             case .on:
-                Button {
-                    AntigravityHaptics.selection()
+                PocketIonCapsuleButton(
+                    lang.t("Run now", "立即运行"),
+                    systemImage: "play.fill",
+                    role: .secondary,
+                    size: .compact
+                ) {
                     isStartingLocally = true
                     store.triggerAutomationNow(item.id)
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                        Text(lang.t("Run now", "立即运行"))
-                    }
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .padding(.horizontal, 14)
-                    .frame(height: 36)
-                    .background(AntigravityTheme.surfaceElevated)
-                    .clipShape(Capsule())
                 }
-                .buttonStyle(.plain)
 
                 Spacer()
 
@@ -281,72 +252,39 @@ struct InChatAutomationCardView: View {
                 .tint(Color(red: 0.06, green: 0.73, blue: 0.51))
 
             case .starting, .running:
-                Button {
-                    AntigravityHaptics.selection()
+                PocketIonCapsuleButton(lang.t("Open run", "查看运行"), role: .quiet, size: .compact) {
                     if let cid = item.lastRunCascadeId, !cid.isEmpty {
                         store.selectCascade(cid)
                     } else {
                         store.openAutomationDetail(item.id)
                     }
-                } label: {
-                    Text(lang.t("Open run", "查看运行"))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .padding(.horizontal, 10)
-                        .frame(height: 36)
                 }
-                .buttonStyle(.plain)
 
                 Spacer()
 
-                Button {
-                    AntigravityHaptics.selection()
+                PocketIonCapsuleButton(lang.t("Cancel", "取消"), role: .quietDestructive, size: .compact) {
                     isStartingLocally = false
                     if let cid = item.lastRunCascadeId, !cid.isEmpty {
                         store.stopCascadeStreaming(cid)
                     } else {
                         store.pauseAutomation(item.id)
                     }
-                } label: {
-                    Text(lang.t("Cancel", "取消"))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Color(red: 0.94, green: 0.34, blue: 0.34))
-                        .padding(.horizontal, 10)
-                        .frame(height: 36)
                 }
-                .buttonStyle(.plain)
 
             case .failed:
-                Button {
-                    AntigravityHaptics.selection()
+                PocketIonCapsuleButton(
+                    lang.t("Retry", "重试"),
+                    systemImage: "arrow.clockwise",
+                    role: .secondary,
+                    size: .compact
+                ) {
                     isStartingLocally = true
                     store.triggerAutomationNow(item.id)
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 12.5, weight: .semibold))
-                        Text(lang.t("Retry", "重试"))
-                    }
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .padding(.horizontal, 14)
-                    .frame(height: 36)
-                    .background(AntigravityTheme.surfaceElevated)
-                    .clipShape(Capsule())
                 }
-                .buttonStyle(.plain)
 
-                Button {
-                    AntigravityHaptics.selection()
+                PocketIonCapsuleButton(lang.t("Edit", "编辑"), role: .quiet, size: .compact) {
                     store.openAutomationEdit(item.id)
-                } label: {
-                    Text(lang.t("Edit", "编辑"))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .padding(.horizontal, 10)
-                        .frame(height: 36)
                 }
-                .buttonStyle(.plain)
 
                 Spacer()
             }

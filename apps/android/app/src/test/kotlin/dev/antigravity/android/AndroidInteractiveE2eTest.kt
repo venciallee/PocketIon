@@ -1701,6 +1701,8 @@ class AndroidInteractiveE2eTest {
         val attemptsBeforeManualRetry = page2Attempts
         allowPage2Success = true
         composeRule.onNodeWithTag("image-preview-retry").assertIsDisplayed().performClick()
+        // Nothing moves on screen after this tap, so only an idle main thread hands it to the page.
+        composeRule.waitForIdle()
         composeRule.waitUntil(timeoutMillis = 5_000) {
             page2Attempts > attemptsBeforeManualRetry &&
                 composeRule.onAllNodesWithTag("image-preview-full").fetchSemanticsNodes().isNotEmpty()

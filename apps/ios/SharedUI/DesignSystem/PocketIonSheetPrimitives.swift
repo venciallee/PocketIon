@@ -51,16 +51,22 @@ public extension View {
 /// Circular `40×40pt` (or `36×36pt`) glass-nested icon button sitting inside a Liquid Glass sheet
 /// (`xmark`, `checkmark`, `chevron.left`, `pencil`, `trash`). Uses lightweight nested fill with
 /// zero double `.glassEffect()` and guaranteed `44pt` minimum touch target.
+/// While it works (`isLoading`) a ring takes the place of its glyph; `workingLabel` is read aloud.
 public struct PocketIonSheetNestedIconButton: View {
+    @Environment(\.isEnabled) private var isEnabled
+
     public var systemImage: String
     public var diameter: CGFloat
     public var iconSize: CGFloat
     public var iconWeight: Font.Weight
     public var iconTint: Color
     public var isLoading: Bool
+    public var workingLabel: String?
     public var accessibilityLabel: String
     public var accessibilityIdentifier: String?
     public var action: () -> Void
+
+    @State private var showsRing = false
 
     public init(
         systemImage: String,
@@ -69,6 +75,7 @@ public struct PocketIonSheetNestedIconButton: View {
         iconWeight: Font.Weight = .semibold,
         iconTint: Color = AntigravityTheme.inkReading,
         isLoading: Bool = false,
+        workingLabel: String? = nil,
         accessibilityLabel: String,
         accessibilityIdentifier: String? = nil,
         action: @escaping () -> Void
@@ -79,25 +86,21 @@ public struct PocketIonSheetNestedIconButton: View {
         self.iconWeight = iconWeight
         self.iconTint = iconTint
         self.isLoading = isLoading
+        self.workingLabel = workingLabel
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityIdentifier = accessibilityIdentifier
         self.action = action
     }
 
     public var body: some View {
-        Button(action: action) {
-            Group {
-                if isLoading {
-                    AntigravityRunningArcIndicatorView(
-                        isAnimated: true,
-                        size: PocketIonMetrics.Progress.inlineRingSize,
-                        tint: iconTint
-                    )
-                } else {
-                    Image(systemName: systemImage)
-                        .font(.system(size: iconSize, weight: iconWeight))
-                        .foregroundStyle(iconTint)
-                }
+        Button {
+            guard WorkingButton.takesTaps(isEnabled: isEnabled, isWorking: isLoading) else { return }
+            action()
+        } label: {
+            PocketIonWorkingLabel(showsRing: showsRing, tint: iconTint) {
+                Image(systemName: systemImage)
+                    .font(.system(size: iconSize, weight: iconWeight))
+                    .foregroundStyle(iconTint)
             }
             .frame(width: diameter, height: diameter)
             .pocketIonGlassNestedSurface(.sheetNestedControl, in: Circle())
@@ -107,14 +110,19 @@ public struct PocketIonSheetNestedIconButton: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.92, pressedOpacity: 0.80))
+        .buttonStyle(AntigravityTactileButtonStyle())
+        .pocketIonWorking(isLoading, showsRing: $showsRing, saying: workingLabel, touchShape: Rectangle())
         .accessibilityLabel(accessibilityLabel)
         .modifier(OptionalAccessibilityIdentifierModifier(identifier: accessibilityIdentifier))
     }
 }
 
 /// Compact `36pt` glass-nested capsule pill button inside a sheet card (e.g. `Steer` with amber bolt in Board 045).
+/// While it works (`isLoading`) a ring takes the place of its words and it keeps its size; `workingLabel` is read aloud.
 public struct PocketIonSheetNestedPillButton: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.isEnabled) private var isEnabled
+
     public var title: String
     public var leadingSystemImage: String?
     public var leadingIconColor: Color?
@@ -125,8 +133,12 @@ public struct PocketIonSheetNestedPillButton: View {
     public var maxPointSize: CGFloat
     public var horizontalPadding: CGFloat
     public var height: CGFloat
+    public var isLoading: Bool
+    public var workingLabel: String?
     public var accessibilityIdentifier: String?
     public var action: () -> Void
+
+    @State private var showsRing = false
 
     public init(
         _ title: String,
@@ -138,6 +150,8 @@ public struct PocketIonSheetNestedPillButton: View {
         maxPointSize: CGFloat = 17,
         horizontalPadding: CGFloat = PocketIonSpacing.s16,
         height: CGFloat = PocketIonMetrics.Button.compactHeight,
+        isLoading: Bool = false,
+        workingLabel: String? = nil,
         accessibilityIdentifier: String? = nil,
         action: @escaping () -> Void
     ) {
@@ -150,26 +164,34 @@ public struct PocketIonSheetNestedPillButton: View {
         self.maxPointSize = maxPointSize
         self.horizontalPadding = horizontalPadding
         self.height = height
+        self.isLoading = isLoading
+        self.workingLabel = workingLabel
         self.accessibilityIdentifier = accessibilityIdentifier
         self.action = action
     }
 
     public var body: some View {
-        Button(action: action) {
-            HStack(spacing: PocketIonSpacing.s6) {
-                if let leadingSystemImage {
-                    Image(systemName: leadingSystemImage)
-                        .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
-                        .foregroundStyle(leadingIconColor ?? foregroundColor)
-                        .accessibilityHidden(true)
+        Button {
+            guard WorkingButton.takesTaps(isEnabled: isEnabled, isWorking: isLoading) else { return }
+            action()
+        } label: {
+            PocketIonWorkingLabel(showsRing: showsRing, tint: foregroundColor) {
+                HStack(spacing: PocketIonSpacing.s6) {
+                    if let leadingSystemImage {
+                        Image(systemName: leadingSystemImage)
+                            .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                            .foregroundStyle(leadingIconColor ?? foregroundColor)
+                            .accessibilityHidden(true)
+                    }
+                    Text(title)
+                        .pocketIonFont(textStyle, maxPointSize: maxPointSize)
+                        .foregroundStyle(foregroundColor)
+                        .pocketIonButtonTitleLines()
                 }
-                Text(title)
-                    .pocketIonFont(textStyle, maxPointSize: maxPointSize)
-                    .foregroundStyle(foregroundColor)
-                    .lineLimit(1)
             }
             .padding(.horizontal, horizontalPadding)
-            .frame(height: height)
+            .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? PocketIonSpacing.s8 : 0)
+            .frame(minHeight: height)
             .background {
                 if isProminent {
                     Capsule().fill(AntigravityTheme.monochromeCTABackground)
@@ -177,10 +199,17 @@ public struct PocketIonSheetNestedPillButton: View {
                     Color.clear.pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())
                 }
             }
-            .contentShape(Capsule())
+            .contentShape(touchShape)
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.95, pressedOpacity: 0.84))
+        .buttonStyle(AntigravityTactileButtonStyle())
+        .pocketIonWorking(isLoading, showsRing: $showsRing, saying: workingLabel, touchShape: touchShape)
+        // The title is transparent under the ring, and VoiceOver leaves out what is transparent.
+        .accessibilityLabel(title)
         .modifier(OptionalAccessibilityIdentifierModifier(identifier: accessibilityIdentifier))
+    }
+
+    private var touchShape: some Shape {
+        Capsule().pocketIonTouchTarget(height: height)
     }
 }
 
@@ -535,7 +564,7 @@ public struct PocketIonSheetActionTile: View {
             .pocketIonGlassNestedSurface(.sheetNestedGroup, in: shape)
             .contentShape(shape)
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.97, pressedOpacity: 0.86))
+        .buttonStyle(.pocketIonRow)
         .modifier(OptionalAccessibilityIdentifierModifier(identifier: accessibilityIdentifier))
     }
 }

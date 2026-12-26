@@ -487,7 +487,7 @@ public struct CreateProjectSheetView: View {
                         showsChevron: true
                     )
                 }
-                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.82))
+                .buttonStyle(.pocketIonRow)
                 .accessibilityIdentifier("btn-browse-folder")
 
                 PocketIonInsetDivider()
@@ -570,7 +570,7 @@ public struct CreateProjectSheetView: View {
                         }
                     }
                 }
-                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.82))
+                .buttonStyle(.pocketIonRow)
                 .accessibilityIdentifier("source-card-github")
 
                 PocketIonInsetDivider()
@@ -595,7 +595,7 @@ public struct CreateProjectSheetView: View {
                         }
                     }
                 }
-                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.82))
+                .buttonStyle(.pocketIonRow)
                 .accessibilityIdentifier("source-card-drive")
             }
 

@@ -69,11 +69,8 @@ import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WifiOff
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -84,7 +81,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.pullToRefresh
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
@@ -197,7 +193,9 @@ import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.ForkConversationTarget
 import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
 import dev.antigravity.android.core.ui.components.KeyboardFriendlyBox
+import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.keepsEndInView
+import dev.antigravity.android.core.ui.components.tonalFillOnCard
 import dev.antigravity.shared.model.ConversationMenuModel
 import dev.antigravity.shared.model.ConversationMenuSurface
 import dev.antigravity.shared.model.InteractionDecision
@@ -2041,38 +2039,24 @@ fun CascadeChatScreen(
                         color = colors.surfaceCard,
                         border = BorderStroke(1.dp, colors.statusWaiting.copy(alpha = 0.4f)),
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Warning,
-                                contentDescription = null,
-                                tint = colors.statusWaiting,
-                                modifier = Modifier.size(15.dp),
-                            )
-                            Text(
-                                text = chatState.forkWarningText.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.inkReading,
-                                maxLines = 4,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(
-                                onClick = { coordinator.dismissForkWarning() },
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                                modifier = Modifier.testTag("chat-fork-warning-dismiss"),
-                            ) {
-                                Text(
-                                    text = tr("Dismiss", "关闭"),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colors.inkSecondary,
+                        ChatBannerContent(
+                            text = chatState.forkWarningText.orEmpty(),
+                            textColor = colors.inkReading,
+                            mark = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Warning,
+                                    contentDescription = null,
+                                    tint = colors.statusWaiting,
+                                    modifier = Modifier.size(15.dp),
                                 )
-                            }
+                            },
+                        ) {
+                            PocketIonTextActionButton(
+                                text = tr("Dismiss", "关闭"),
+                                onClick = { coordinator.dismissForkWarning() },
+                                horizontalPadding = style.spacing.s8,
+                                modifier = Modifier.testTag("chat-fork-warning-dismiss"),
+                            )
                         }
                     }
                 }
@@ -2104,29 +2088,21 @@ fun CascadeChatScreen(
                         color = colors.surfaceCard,
                         border = BorderStroke(1.dp, colors.statusError.copy(alpha = 0.35f)),
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ChatBannerContent(
+                            text = missingSkill?.let { UeWords.couldntFind(it, lang) }
+                                ?: chatState.stepLoadErrorText.orEmpty(),
+                            textColor = colors.statusError,
+                            mark = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.statusError),
+                                )
+                            },
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.statusError),
-                            )
-                            Text(
-                                text = missingSkill?.let { UeWords.couldntFind(it, lang) }
-                                    ?: chatState.stepLoadErrorText.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.statusError,
-                                maxLines = 4,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(
+                            PocketIonTextActionButton(
+                                text = if (missingSkill != null) UeWords.edit(lang) else tr("Retry", "重试"),
                                 onClick = {
                                     if (missingSkill != null) {
                                         editFailedSend()
@@ -2150,18 +2126,13 @@ fun CascadeChatScreen(
                                         onRetryLoadSteps()
                                     }
                                 },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                horizontalPadding = style.spacing.s8,
                                 modifier = Modifier.testTag(
                                     if (missingSkill != null) "chat-inline-error-edit" else "chat-inline-error-retry",
                                 ),
-                            ) {
-                                Text(
-                                    text = if (missingSkill != null) UeWords.edit(lang) else tr("Retry", "重试"),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colors.accentPeriwinkle,
-                                )
-                            }
-                            TextButton(
+                            )
+                            PocketIonTextActionButton(
+                                text = tr("Dismiss", "关闭"),
                                 onClick = {
                                     if (hasFailedSend) {
                                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -2180,15 +2151,9 @@ fun CascadeChatScreen(
                                         coordinator.chatStore.clearStepLoadError()
                                     }
                                 },
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                horizontalPadding = style.spacing.s8,
                                 modifier = Modifier.testTag("chat-inline-error-dismiss"),
-                            ) {
-                                Text(
-                                    text = tr("Dismiss", "关闭"),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colors.inkSecondary,
-                                )
-                            }
+                            )
                         }
                     }
                 }
@@ -2278,6 +2243,7 @@ fun CascadeChatScreen(
                             step = takeoverStep,
                             requested = takeoverInteraction,
                             isSubmitting = chatState.isSubmittingApproval(activeCascadeId, takeoverStep),
+                            isDenying = chatState.isSubmittingDenial(activeCascadeId, takeoverStep),
                             failureMessage = chatState.approvalFailureMessage(activeCascadeId, takeoverStep),
                             onResolve = { decision ->
                                 keyboardController?.hide()
@@ -3565,33 +3531,18 @@ fun CascadeChatScreen(
                                         }
                                     }
                                 }
-                                Surface(
+                                PocketIonSecondaryButton(
+                                    text = if (missingSkill != null) UeWords.edit(lang) else tr("Retry Send", "重试发送"),
                                     onClick = if (missingSkill != null) editFailedSend else retryFailedSend,
-                                    shape = CircleShape,
-                                    color = colors.statusError,
-                                    modifier = Modifier
-                                        .defaultMinSize(minHeight = 36.dp)
-                                        .testTag(if (missingSkill != null) "btn-empty-failed-edit" else "btn-empty-failed-retry"),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = if (missingSkill != null) LineGlyphs.Edit else Icons.Rounded.Refresh,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                        Text(
-                                            text = if (missingSkill != null) UeWords.edit(lang) else tr("Retry Send", "重试发送"),
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                            color = Color.White,
-                                        )
-                                    }
-                                }
-                                TextButton(
+                                    size = PocketIonButtonSize.SMALL_40,
+                                    leadingIcon = if (missingSkill != null) LineGlyphs.Edit else Icons.Rounded.Refresh,
+                                    containerColor = colors.tonalFillOnCard,
+                                    modifier = Modifier.testTag(
+                                        if (missingSkill != null) "btn-empty-failed-edit" else "btn-empty-failed-retry",
+                                    ),
+                                )
+                                PocketIonDestructiveButton(
+                                    text = tr("Delete", "删除"),
                                     onClick = {
                                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                             try {
@@ -3606,14 +3557,10 @@ fun CascadeChatScreen(
                                             }
                                         }
                                     },
+                                    size = PocketIonButtonSize.SMALL_40,
+                                    textOnly = true,
                                     modifier = Modifier.testTag("btn-empty-failed-dismiss"),
-                                ) {
-                                    Text(
-                                        text = tr("Delete", "删除"),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = colors.inkSecondary,
-                                    )
-                                }
+                                )
                             }
                         }
                     }
@@ -3677,22 +3624,15 @@ fun CascadeChatScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.inkSecondary,
                             )
-                            FilledTonalButton(
+                            PocketIonSecondaryButton(
+                                text = tr("Retry", "重试"),
                                 onClick = {
                                     coordinator.chatStore.clearStepLoadError()
                                     onRetryLoadSteps()
                                 },
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = colors.accentPeriwinkle.copy(alpha = 0.16f),
-                                    contentColor = colors.accentPeriwinkle,
-                                ),
+                                size = PocketIonButtonSize.SMALL_40,
                                 modifier = Modifier.testTag("btn-chat-retry-steps"),
-                            ) {
-                                Text(
-                                    text = tr("Retry", "重试"),
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                )
-                            }
+                            )
                         }
                     }
                 }
@@ -3747,22 +3687,15 @@ fun CascadeChatScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = colors.inkSecondary,
                                     )
-                                    FilledTonalButton(
+                                    PocketIonSecondaryButton(
+                                        text = tr("Reload", "重新加载"),
                                         onClick = {
                                             coordinator.chatStore.clearStepLoadError()
                                             onRetryLoadSteps()
                                         },
-                                        colors = ButtonDefaults.filledTonalButtonColors(
-                                            containerColor = colors.accentPeriwinkle.copy(alpha = 0.16f),
-                                            contentColor = colors.accentPeriwinkle,
-                                        ),
+                                        size = PocketIonButtonSize.SMALL_40,
                                         modifier = Modifier.testTag("btn-chat-reload-empty"),
-                                    ) {
-                                        Text(
-                                            text = tr("Reload", "重新加载"),
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                        )
-                                    }
+                                    )
                                 }
                             }
                         } else if (knownStepCount > 0) {
@@ -3801,32 +3734,16 @@ fun CascadeChatScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = colors.inkSecondary,
                                     )
-                                    FilledTonalButton(
+                                    PocketIonSecondaryButton(
+                                        text = tr("Load History", "加载历史记录"),
                                         onClick = {
                                             coordinator.chatStore.clearStepLoadError()
                                             onRetryLoadSteps()
                                         },
-                                        colors = ButtonDefaults.filledTonalButtonColors(
-                                            containerColor = colors.accentPeriwinkle.copy(alpha = 0.16f),
-                                            contentColor = colors.accentPeriwinkle,
-                                        ),
+                                        size = PocketIonButtonSize.SMALL_40,
+                                        leadingIcon = Icons.Rounded.Refresh,
                                         modifier = Modifier.testTag("chat-btn-load-unhydrated-history"),
-                                    ) {
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Refresh,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(14.dp),
-                                            )
-                                            Text(
-                                                text = tr("Load History", "加载历史记录"),
-                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                            )
-                                        }
-                                    }
+                                    )
                                 }
                             }
                         }

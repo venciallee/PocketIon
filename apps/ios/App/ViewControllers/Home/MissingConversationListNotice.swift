@@ -16,27 +16,19 @@ struct MissingConversationListNotice: View {
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(AntigravityTheme.textPrimary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if store.isReloadingSelectedConversationList {
-                ProgressView()
-                    .controlSize(.small)
-                    .padding(.horizontal, PocketIonSpacing.s12)
-                    .accessibilityLabel(lang.t("Loading conversations", "正在加载会话"))
-            } else {
-                Button {
-                    Task { await store.reloadMissingConversationList() }
-                } label: {
-                    Text(lang.t("Retry", "重试"))
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                        .padding(.horizontal, PocketIonSpacing.s12)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("btn-missing-conversation-list-retry")
+            PocketIonCapsuleButton(
+                lang.t("Retry", "重试"),
+                role: .secondary,
+                size: .compact,
+                isLoading: store.isReloadingSelectedConversationList,
+                accessibilityIdentifier: "btn-missing-conversation-list-retry"
+            ) {
+                Task { await store.reloadMissingConversationList() }
             }
         }
         .padding(.leading, PocketIonSpacing.s14)
+        .padding(.trailing, PocketIonSpacing.s4)
+        .padding(.vertical, PocketIonSpacing.s4)
         .frame(minHeight: 44)
         .background(AntigravityTheme.surfaceCard)
         .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))

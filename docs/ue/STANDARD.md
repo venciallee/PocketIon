@@ -129,7 +129,7 @@ iPhone `PocketIonListRow in PocketIonGroupedCard` · Android `PocketIonListRow i
 Doing something. One or two words that say what happens, or a glyph everyone knows.
 
 - One solid button per page, never for something that deletes
-- Works on it: the ring takes the place of the glyph, the button keeps its size
+- Works on it: the ring takes the place of the words or the glyph, the button keeps its size
 - Can’t be used now: say why beside it, don’t only grey it out
 
 iPhone `PocketIonCapsuleButton, AntigravityGlassIconButton` · Android `PocketIonPrimaryButton, PocketIonSecondaryButton, PocketIonTextActionButton, PocketIonTopBarIconButton` · Watch WatchTheme’s shapes
@@ -636,6 +636,7 @@ That is iPhone. Android has the ripple.
 | Not available | 不可用 | Only read aloud, for a row that can’t be picked. Its second line says why | Disabled |
 | Edit | 编辑 | Puts a message back into the box | Modify, Re-edit |
 | Clear search | 清除搜索内容 | Only read aloud, for the button that empties a search field | Reset |
+| Working | 正在处理 | Only read aloud: the button you tapped is at it, the ring says it to the eye | Loading, Processing, Please wait |
 | Earlier messages | 更早消息 | On top of a conversation, the button that gets more | Load earlier messages |
 | Getting earlier messages | 正在获取更早消息 | On top of a conversation, while they come, for more than 2 s | Loading earlier messages |
 | Slow connection | 网络较慢 | On top of a conversation, while they come, for more than 10 s | Slow network |

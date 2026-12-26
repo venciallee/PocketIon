@@ -231,7 +231,7 @@ public struct SlashCommandAutocompletePopupView: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.88))
+        .buttonStyle(.pocketIonRow)
         .accessibilityIdentifier("composer-slash-item-\(cmd.command.dropFirst())")
     }
 

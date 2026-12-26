@@ -6,7 +6,6 @@ import android.content.Context
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -77,7 +76,6 @@ import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
-import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
@@ -797,7 +795,6 @@ private fun SingleFileModePill(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
-    val interactionSource = remember { MutableInteractionSource() }
 
     val bgColor by animateColorAsState(
         targetValue = if (selected) colors.monochromeCtaBackground else Color.Transparent,
@@ -812,11 +809,9 @@ private fun SingleFileModePill(
 
     Surface(
         onClick = onClick,
-        interactionSource = interactionSource,
         shape = RoundedCornerShape(style.radii.attachmentChip),
         color = bgColor,
         modifier = Modifier
-            .antigravityTactilePress(interactionSource = interactionSource)
             .semantics {
                 role = Role.Tab
                 this.selected = selected

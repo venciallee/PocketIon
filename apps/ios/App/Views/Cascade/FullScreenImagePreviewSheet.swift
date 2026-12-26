@@ -921,7 +921,7 @@ internal struct StepMediaThumbnailView: View {
                         .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
                 )
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.92))
+        .buttonStyle(.pocketIonRow)
         .accessibilityLabel(lang.t("Preview image \(media.label)", "预览图片 \(media.label)"))
         .accessibilityIdentifier("step-media-thumb-\(media.id)")
         .task(id: currentTaskId) {
@@ -1975,26 +1975,11 @@ private struct ZoomableImagePageView: View {
                         Text(refusalText ?? lang.t("Full image unavailable", "原图加载失败"))
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(Color.white.opacity(0.9))
-                        Button {
-                            AntigravityHaptics.selection()
-                            triggerLoadIfNeeded(force: true)
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "arrow.clockwise")
-                                    .font(.system(size: 11, weight: .semibold))
-                                Text(lang.t("Retry", "重试"))
-                                    .font(.system(size: 12, weight: .semibold))
-                            }
-                            .foregroundStyle(Color.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Color.white.opacity(0.18), in: Capsule())
-                        }
-                        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.94, pressedOpacity: 0.85))
-                        .accessibilityIdentifier("image-preview-retry")
+                        retryButton
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
+                    .padding(.leading, PocketIonSpacing.s14)
+                    .padding(.trailing, PocketIonSpacing.s4)
+                    .padding(.vertical, PocketIonSpacing.s4)
                     .background(.ultraThinMaterial, in: Capsule())
                     .overlay(
                         Capsule()
@@ -2033,6 +2018,20 @@ private struct ZoomableImagePageView: View {
         refusal.map { MarkdownHostNotice.reason(store: store, language: lang, refusal: $0) }
     }
 
+    /// On black, whatever the app's appearance is.
+    private var retryButton: some View {
+        PocketIonCapsuleButton(
+            lang.t("Retry", "重试"),
+            systemImage: "arrow.clockwise",
+            role: .glass,
+            size: .compact,
+            accessibilityIdentifier: "image-preview-retry"
+        ) {
+            triggerLoadIfNeeded(force: true)
+        }
+        .environment(\.colorScheme, .dark)
+    }
+
     private var unavailableState: some View {
         VStack(spacing: 12) {
             Image(systemName: "photo.badge.exclamationmark")
@@ -2060,28 +2059,8 @@ private struct ZoomableImagePageView: View {
             .padding(.horizontal, 28)
 
             if hasFetchableSource {
-                Button {
-                    AntigravityHaptics.selection()
-                    triggerLoadIfNeeded(force: true)
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 13, weight: .semibold))
-                        Text(lang.t("Retry", "重试"))
-                            .font(.system(size: 14, weight: .semibold))
-                    }
-                    .foregroundStyle(Color.white)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 9)
-                    .background(Color.white.opacity(0.16), in: Capsule())
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.75)
-                    )
-                }
-                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.94, pressedOpacity: 0.85))
-                .padding(.top, 4)
-                .accessibilityIdentifier("image-preview-retry")
+                retryButton
+                    .padding(.top, 4)
             }
         }
         .padding(.horizontal, 24)
