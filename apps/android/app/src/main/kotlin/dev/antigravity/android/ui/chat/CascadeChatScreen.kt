@@ -202,6 +202,7 @@ import dev.antigravity.shared.domain.HostStatusShown
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.ComposerAttachmentChip
+import dev.antigravity.shared.model.ComposerBoxText
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.ForkConversationTarget
@@ -216,6 +217,7 @@ import dev.antigravity.shared.model.MissingSkill
 import dev.antigravity.shared.model.PendingDraftConversation
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
+import dev.antigravity.shared.model.PromptCapsule
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.RepoBranchesSnapshot
@@ -625,6 +627,9 @@ fun CascadeChatScreen(
     var dismissedCompatKeys by remember { mutableStateOf(setOf<String>()) }
     var showCompatGuideSheet by remember { mutableStateOf(false) }
     var hasPendingLocalDraftEdit by remember(activeCascadeId) { mutableStateOf(false) }
+    val boxId = activeCascadeId.ifBlank { NEW_CONVERSATION_BOX }
+    val pickedCommands = chatState.pickedCommands(boxId)
+    val box = remember(localDraftText, pickedCommands) { ComposerBoxText.of(localDraftText, pickedCommands) }
     // What this screen stored last. When it comes back, it must not undo a key pressed since.
     var ownStoredDraft by remember(activeCascadeId) { mutableStateOf<String?>(null) }
     fun storeLocalDraft() {
@@ -1057,42 +1062,51 @@ fun CascadeChatScreen(
     }
     var preEditDraftBackup by remember(activeCascadeId) { mutableStateOf("") }
     var preEditChipsBackup by remember(activeCascadeId) { mutableStateOf<List<ComposerAttachmentChip>>(emptyList()) }
+    var preEditPickedBackup by remember(activeCascadeId) { mutableStateOf(emptyList<String>()) }
+    var preEditWorkflowBackup by remember(activeCascadeId) { mutableStateOf<String?>(null) }
 
     fun beginEditingQueued(queued: dev.antigravity.shared.model.QueuedMessageItem) {
         if (activeEditingQueuedId == null) {
             preEditDraftBackup = localDraftText
             preEditChipsBackup = workspaceState.attachedComposerChips
+            preEditPickedBackup = box.picked
+            preEditWorkflowBackup = chatState.composerWorkflowCommand
         }
         coordinator.beginEditingQueuedMessage(queued.id)
+        coordinator.chatStore.setComposerWorkflowCommand(null)
+        coordinator.chatStore.setPickedCommands(boxId, emptyList())
         localDraftText = queued.text
         coordinator.chatStore.setDraftInputText(queued.text)
         coordinator.workspaceStore.clearComposerChips()
         queued.attachments.forEach { coordinator.workspaceStore.addComposerChip(it) }
     }
 
-    fun cancelEditingQueued() {
-        coordinator.cancelEditingQueuedMessage()
+    fun restoreBoxFromBeforeEditing() {
+        coordinator.chatStore.setComposerWorkflowCommand(preEditWorkflowBackup)
+        coordinator.chatStore.setPickedCommands(boxId, preEditPickedBackup)
         localDraftText = preEditDraftBackup
         coordinator.chatStore.setDraftInputText(preEditDraftBackup)
         coordinator.workspaceStore.clearComposerChips()
         preEditChipsBackup.forEach { coordinator.workspaceStore.addComposerChip(it) }
         preEditDraftBackup = ""
         preEditChipsBackup = emptyList()
+        preEditPickedBackup = emptyList()
+        preEditWorkflowBackup = null
+    }
+
+    fun cancelEditingQueued() {
+        coordinator.cancelEditingQueuedMessage()
+        restoreBoxFromBeforeEditing()
     }
 
     fun confirmEditingQueued() {
         val editingId = activeEditingQueuedId ?: return
         coordinator.commitEditingQueuedMessage(
-            newText = localDraftText,
+            newText = PromptCapsule.messageOf(chatState.composerWorkflowCommand, localDraftText),
             attachments = workspaceState.attachedComposerChips,
             id = editingId,
         )
-        localDraftText = preEditDraftBackup
-        coordinator.chatStore.setDraftInputText(preEditDraftBackup)
-        coordinator.workspaceStore.clearComposerChips()
-        preEditChipsBackup.forEach { coordinator.workspaceStore.addComposerChip(it) }
-        preEditDraftBackup = ""
-        preEditChipsBackup = emptyList()
+        restoreBoxFromBeforeEditing()
     }
 
     fun sendAllQueuedNow() {
@@ -1123,16 +1137,15 @@ fun CascadeChatScreen(
     val editFailedSend: () -> Unit = {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                val edited = coordinator.editFailedSend(activeCascadeId)
-                if (edited?.isConversationGone == true) {
-                    onBack()
-                } else if (edited != null) {
-                    localDraftText = edited.text
-                }
+                // What was in the box before a queued message was edited comes back first.
+                if (activeEditingQueuedId != null) cancelEditingQueued()
+                val edited = coordinator.editFailedSend(activeCascadeId, draftOnScreen = localDraftText)
+                if (edited != null) localDraftText = if (edited.isConversationGone) "" else edited.text
+                if (edited?.isConversationGone == true) onBack()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (_: Throwable) {
-                // The message stays where it is, with the same buttons.
+            } catch (e: Throwable) {
+                coordinator.chatStore.setStepLoadError(e.message ?: e.toString())
             }
         }
     }
@@ -1271,12 +1284,26 @@ fun CascadeChatScreen(
         return true
     }
 
+    fun pickCommand(command: SlashCommandItem) {
+        val picked = box.picking(command)
+        coordinator.chatStore.setPickedCommands(boxId, picked.picked)
+        localDraftText = picked.draft()
+        coordinator.chatStore.setDraftInputText(localDraftText)
+    }
+
+    fun clearComposer() {
+        localDraftText = ""
+        coordinator.chatStore.setDraftInputText("")
+        coordinator.chatStore.setComposerWorkflowCommand(null)
+        coordinator.workspaceStore.clearComposerChips()
+    }
+
     fun submitComposerDraft(strategyOverride: MessageDeliveryStrategy? = null) {
         voiceController.stopRecording()
         val rawDraft = localDraftText
-        val text = rawDraft.trim()
-        val attachments = workspaceState.attachedComposerChips
         val hasWorkflow = !chatState.composerWorkflowCommand.isNullOrBlank()
+        val text = PromptCapsule.messageOf(chatState.composerWorkflowCommand, rawDraft.trim())
+        val attachments = workspaceState.attachedComposerChips
 
         if (!hasWorkflow) {
             val feedbackAction = SlashCommandItem.matchImmediateClientAction(text)
@@ -1287,7 +1314,7 @@ fun CascadeChatScreen(
         }
 
         if (isPendingDraftSendBlocked) return
-        if (text.isEmpty() && attachments.isEmpty() && !hasWorkflow) return
+        if (text.isEmpty() && attachments.isEmpty()) return
 
         if (!hasWorkflow) {
             val clientAction = SlashCommandItem.matchImmediateClientAction(text)
@@ -1301,9 +1328,7 @@ fun CascadeChatScreen(
                 rawText = rawDraft,
                 attachments = attachments,
             ) ?: return
-            localDraftText = ""
-            coordinator.chatStore.setDraftInputText("")
-            coordinator.workspaceStore.clearComposerChips()
+            clearComposer()
             isAutoScrollPinnedToBottom = true
             effectiveSendScope.launch(start = CoroutineStart.UNDISPATCHED) {
                 try {
@@ -1339,9 +1364,7 @@ fun CascadeChatScreen(
         if (!coordinator.isVerificationMode && activePendingDraft == null && pendingWaitingStep != null) {
             val waitingReq = pendingWaitingStep.effectiveRequestedInteraction
             if (waitingReq != null) {
-                localDraftText = ""
-                coordinator.chatStore.setDraftInputText("")
-                coordinator.workspaceStore.clearComposerChips()
+                clearComposer()
                 val isWaitingQuestion = waitingReq.kind == RequestedInteraction.MemberKind.ASK_QUESTION ||
                     waitingReq.kind == RequestedInteraction.MemberKind.ELICITATION
                 if (isWaitingQuestion) {
@@ -1377,17 +1400,13 @@ fun CascadeChatScreen(
                     text = text,
                     attachments = attachments,
                 )
-                localDraftText = ""
-                coordinator.chatStore.setDraftInputText("")
-                coordinator.workspaceStore.clearComposerChips()
+                clearComposer()
                 isAutoScrollPinnedToBottom = true
                 userSendScrollNonce += 1
                 return
             }
             if (shouldSteerMidTurn) {
-                localDraftText = ""
-                coordinator.chatStore.setDraftInputText("")
-                coordinator.workspaceStore.clearComposerChips()
+                clearComposer()
                 isAutoScrollPinnedToBottom = true
                 effectiveSendScope.launch(start = CoroutineStart.UNDISPATCHED) {
                     try {
@@ -1421,9 +1440,7 @@ fun CascadeChatScreen(
         } else {
             MessageDeliveryStrategy.UNSPECIFIED
         }
-        localDraftText = ""
-        coordinator.chatStore.setDraftInputText("")
-        coordinator.workspaceStore.clearComposerChips()
+        clearComposer()
         isAutoScrollPinnedToBottom = true
         effectiveSendScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
@@ -2383,7 +2400,9 @@ fun CascadeChatScreen(
                     SlashCommandItem.isFeedbackCommand(localDraftText)
                 ChatComposerCard(
                     draftText = localDraftText,
+                    box = box,
                     onDraftChange = { updated ->
+                        coordinator.chatStore.setPickedCommands(boxId, box.picked)
                         localDraftText = updated
                         hasPendingLocalDraftEdit = true
                         voiceController.handleUserDraftChanged(updated)
@@ -2396,7 +2415,11 @@ fun CascadeChatScreen(
                     onAddPastedTextChip = { coordinator.workspaceStore.addComposerChip(it) },
                     onOpenPastedText = { activeComposerPastedTextChip = it },
                     workflowCommand = chatState.composerWorkflowCommand,
-                    onRemoveWorkflowCommand = { coordinator.chatStore.setComposerWorkflowCommand(null) },
+                    onRemoveCommand = { command ->
+                        if (command == chatState.composerWorkflowCommand) coordinator.chatStore.setComposerWorkflowCommand(null)
+                        localDraftText = box.draftWithout(command)
+                        hasPendingLocalDraftEdit = true
+                    },
                     isSendBlocked = isPendingDraftSendBlocked && !isFeedbackDraft,
                     isHostOffline = isHeaderHostOffline && (isNoInternetTopLevel || isOfflinePairedTopLevel),
                     permissionPreset = activePermissionPreset,
@@ -6538,9 +6561,7 @@ fun CascadeChatScreen(
                         onSelectCommand = { cmd ->
                             isSlashPopupForced = false
                             if (cmd.insertsDraftOnSelection || !handleChatClientSlashAction(cmd)) {
-                                val updated = SlashCommandItem.applySelection(cmd, localDraftText)
-                                localDraftText = updated
-                                coordinator.chatStore.setDraftInputText(updated)
+                                pickCommand(cmd)
                             }
                         },
                         onTopCommandChanged = { topCmd ->
@@ -6548,9 +6569,7 @@ fun CascadeChatScreen(
                                 {
                                     isSlashPopupForced = false
                                     if (cmd.insertsDraftOnSelection || !handleChatClientSlashAction(cmd)) {
-                                        val updated = SlashCommandItem.applySelection(cmd, localDraftText)
-                                        localDraftText = updated
-                                        coordinator.chatStore.setDraftInputText(updated)
+                                        pickCommand(cmd)
                                     }
                                     true
                                 }
@@ -7271,6 +7290,9 @@ private fun DraftTargetSelectorBar(
     }
 }
 
+/** The box of a conversation that doesn't exist yet. Home has a box of its own. */
+private const val NEW_CONVERSATION_BOX = "new-conversation"
+
 /**
  * The composer of a conversation: [PocketIonComposerChrome] with the text, what is attached to it, and while
  * someone speaks the words that were said. The text field stays the same one with one line and with more, so the
@@ -7279,13 +7301,14 @@ private fun DraftTargetSelectorBar(
 @Composable
 private fun ChatComposerCard(
     draftText: String,
+    box: ComposerBoxText,
     onDraftChange: (String) -> Unit,
     chips: List<ComposerAttachmentChip>,
     onRemoveChip: (String) -> Unit,
     onAddPastedTextChip: (ComposerAttachmentChip) -> Unit = {},
     onOpenPastedText: (ComposerAttachmentChip) -> Unit = {},
     workflowCommand: String? = null,
-    onRemoveWorkflowCommand: () -> Unit = {},
+    onRemoveCommand: (String) -> Unit = {},
     isSendBlocked: Boolean = false,
     isHostOffline: Boolean = false,
     permissionPreset: AgentPermissionPreset,
@@ -7349,9 +7372,11 @@ private fun ChatComposerCard(
         isEditingQueuedMessage = isEditingQueuedMessage,
     )
 
-    val chatSlashVisual = remember(colors.slotIonBlueText) {
-        SlashCommandHighlightVisualTransformation(accentColor = colors.slotIonBlueText)
+    val knownCommands = LocalKnownCommands.current
+    val chatSlashVisual = remember(colors.slotIonBlueText, knownCommands) {
+        SlashCommandHighlightVisualTransformation(colors.slotIonBlueText, knownCommands)
     }
+    val commands = remember(workflowCommand, box.picked) { (listOfNotNull(workflowCommand) + box.picked).distinct() }
 
     val hideKeyboard: () -> Unit = {
         keyboardController?.hide()
@@ -7451,12 +7476,12 @@ private fun ChatComposerCard(
             ComposerAttachmentsStrip(
                 chips = chips,
                 onRemoveChip = onRemoveChip,
-                workflowCommand = workflowCommand,
-                onRemoveWorkflowCommand = onRemoveWorkflowCommand,
+                commands = commands,
+                onRemoveCommand = onRemoveCommand,
                 onOpenPastedText = onOpenPastedText,
                 modifier = Modifier
                     .padding(horizontal = style.metrics.composerTextInset)
-                    .padding(top = style.spacing.s14),
+                    .padding(top = style.metrics.composerTextInset),
             )
         }
 
@@ -7480,7 +7505,7 @@ private fun ChatComposerCard(
         } else {
             PocketIonComposerTextLine(
                 isExpanded = isComposerExpanded,
-                isUnderChips = chips.isNotEmpty() || !workflowCommand.isNullOrBlank(),
+                isUnderChips = chips.isNotEmpty() || commands.isNotEmpty(),
             ) {
                 Box(
                     modifier = Modifier
@@ -7493,22 +7518,22 @@ private fun ChatComposerCard(
                     var chatFieldValue by remember {
                         mutableStateOf(
                             TextFieldValue(
-                                text = draftText,
-                                selection = TextRange(draftText.length),
+                                text = box.text,
+                                selection = TextRange(box.text.length),
                             ),
                             policy = neverEqualPolicy(),
                         )
                     }
-                    val resolvedChatFieldValue = if (chatFieldValue.text == draftText) {
+                    val resolvedChatFieldValue = if (chatFieldValue.text == box.text) {
                         chatFieldValue
                     } else {
                         TextFieldValue(
-                            text = draftText,
-                            selection = TextRange(draftText.length),
+                            text = box.text,
+                            selection = TextRange(box.text.length),
                         )
                     }
                     SideEffect {
-                        if (chatFieldValue.text != draftText) {
+                        if (chatFieldValue.text != box.text) {
                             chatFieldValue = resolvedChatFieldValue
                         }
                     }
@@ -7517,7 +7542,7 @@ private fun ChatComposerCard(
                         onValueChange = { nextFieldValue ->
                             val updated = nextFieldValue.text
                             if (dev.antigravity.shared.model.MentionContextEngine.isAutocompleteReturnInsertion(
-                                    previous = draftText,
+                                    previous = box.text,
                                     updated = updated,
                                 ) &&
                                 onSelectHighlightedAutocomplete?.invoke() == true
@@ -7525,7 +7550,7 @@ private fun ChatComposerCard(
                                 return@BasicTextField
                             }
                             val extraction = dev.antigravity.shared.model.LongText.extractLongPaste(
-                                previous = draftText,
+                                previous = box.text,
                                 updated = updated,
                                 columns = dev.antigravity.shared.model.LongText.DEFAULT_COLUMNS,
                                 limit = composerLongTextLimit,
@@ -7542,11 +7567,11 @@ private fun ChatComposerCard(
                                     text = extraction.remainingText,
                                     selection = TextRange(clampedCursor),
                                 )
-                                onDraftChange(extraction.remainingText)
+                                onDraftChange(box.draft(extraction.remainingText))
                                 return@BasicTextField
                             }
                             chatFieldValue = nextFieldValue
-                            onDraftChange(updated)
+                            onDraftChange(box.draft(updated))
                         },
                         textStyle = style.typography.bodyLarge.copy(color = colors.inkReading),
                         visualTransformation = chatSlashVisual,
@@ -7578,7 +7603,7 @@ private fun ChatComposerCard(
                                     .defaultMinSize(minHeight = inputMinHeight),
                                 contentAlignment = if (isComposerExpanded) Alignment.TopStart else Alignment.CenterStart,
                             ) {
-                                if (draftText.isEmpty()) {
+                                if (box.text.isEmpty()) {
                                     Text(
                                         text = placeholderText,
                                         style = style.typography.bodyLarge,

@@ -208,6 +208,8 @@ public enum PocketIonSpec {
         public static let skeletonRows: Int = 5
         /// A long name on a chip is shortened in the middle and keeps at least this many characters
         public static let chipName: Int = 12
+        /// Lines of chips above the text, and half of the next one, which shows that there are more. The rest scrolls
+        public static let chipLines: Int = 3
     }
 
     /// 0xRRGGBB

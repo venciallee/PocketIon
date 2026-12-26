@@ -30,8 +30,11 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
@@ -42,16 +45,20 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -578,35 +585,60 @@ private fun makeUniqueLabel(preferred: String, ext: String, existing: Set<String
     }
 }
 
-/** One thing above the text: the command for the whole message, or something that was added to it. */
-private class ComposerAddition(val capsule: PromptCapsule, val chip: ComposerAttachmentChip?) {
-    val key: String get() = chip?.id ?: COMMAND_KEY
+/** One thing above the text: a [command] for the whole message, or a [chip] that was added to it. */
+private class ComposerAddition(
+    val capsule: PromptCapsule,
+    val command: String? = null,
+    val chip: ComposerAttachmentChip? = null,
+) {
+    val key: String get() = chip?.id ?: "command $command"
+}
 
-    companion object {
-        const val COMMAND_KEY = "command"
+/** Some lines and half of the next one, so that the text and the buttons keep their room. */
+private const val CHIPS_MAX_HEIGHT =
+    UeSpec.Limit.CHIP_LINES * (UeSpec.Button.CHIP + UeSpec.Distance.INLINE) + UeSpec.Button.CHIP / 2
+
+/** Scrolls from [CHIPS_MAX_HEIGHT] on, and shows the newest when [count] grows. */
+@Composable
+private fun Modifier.scrollsWhenTooHigh(count: Int): Modifier {
+    val maxHeight = with(LocalDensity.current) { CHIPS_MAX_HEIGHT.dp.roundToPx() }
+    val scroll = rememberScrollState()
+    var isTooHigh by remember { mutableStateOf(false) }
+    var lastCount by remember { mutableIntStateOf(count) }
+    LaunchedEffect(count, isTooHigh) {
+        if (isTooHigh && count > lastCount) {
+            withFrameNanos {} // until the new one has its place
+            scroll.scrollTo(scroll.maxValue)
+        }
+        if (isTooHigh || count < lastCount) lastCount = count
     }
+    return heightIn(max = CHIPS_MAX_HEIGHT.dp)
+        // A scroll clips, and the ✕ can be touched outside its chip: so none while everything fits.
+        .then(if (isTooHigh) Modifier.verticalScroll(scroll) else Modifier.wrapContentHeight(Alignment.Top, unbounded = true))
+        .onSizeChanged { isTooHigh = it.height > maxHeight }
 }
 
 /**
- * What is added to the message, above its text on Home, in a conversation and when sharing: the command as
- * [workflowCommand], 56dp image thumbnails, cards of pasted text and quiet chips for the rest. What has no room goes on
- * to the next line. [modifier] is only used while there is something to show.
+ * What is added to the message, above its text on Home, in a conversation and when sharing: the [commands] that were
+ * picked for it, 56dp image thumbnails, cards of pasted text and quiet chips for the rest. What has no room goes on to
+ * the next line, and more than [CHIPS_MAX_HEIGHT] scrolls. [modifier] is only used while there is something to show.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ComposerAttachmentsStrip(
     chips: List<ComposerAttachmentChip>,
     onRemoveChip: (String) -> Unit,
-    workflowCommand: String? = null,
-    onRemoveWorkflowCommand: () -> Unit = {},
+    commands: List<String> = emptyList(),
+    onRemoveCommand: (String) -> Unit = {},
     isImporting: Boolean = false,
     onOpenPastedText: ((ComposerAttachmentChip) -> Unit)? = null,
     longTextLimit: Int = LongTextDeviceThreshold.rememberLimit(),
     modifier: Modifier = Modifier,
 ) {
-    val additions = remember(chips, workflowCommand) {
-        val command = PromptCapsule.ofCommand(workflowCommand)?.let { ComposerAddition(it, chip = null) }
-        listOfNotNull(command) + chips.map { ComposerAddition(UserPromptCapsuleParser.fromComposerChip(it), it) }
+    val known = LocalKnownCommands.current
+    val additions = remember(chips, commands, known) {
+        commands.mapNotNull { command -> PromptCapsule.ofCommand(command, known)?.let { ComposerAddition(it, command = command) } } +
+            chips.map { ComposerAddition(UserPromptCapsuleParser.fromComposerChip(it), chip = it) }
     }
     val colors = LocalAntigravityColors.current
     val style = LocalPocketIonStyle.current
@@ -631,7 +663,7 @@ fun ComposerAttachmentsStrip(
 
     val flow: @Composable (@Composable () -> Unit) -> Unit = { content ->
         FlowRow(
-            modifier = modifier.fillMaxWidth(),
+            modifier = modifier.scrollsWhenTooHigh(additions.size + if (isImporting) 1 else 0).fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(UeSpec.Distance.INLINE.dp),
             verticalArrangement = Arrangement.spacedBy(UeSpec.Distance.INLINE.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
@@ -650,7 +682,7 @@ fun ComposerAttachmentsStrip(
         if (chip == null) {
             PromptCapsuleChip(
                 capsule = addition.capsule,
-                onRemove = onRemoveWorkflowCommand,
+                onRemove = { addition.command?.let(onRemoveCommand) },
                 modifier = Modifier.testTag("composer-workflow-chip"),
             )
         } else if (chip.kind == ComposerAttachmentChip.Kind.PASTED_TEXT) {

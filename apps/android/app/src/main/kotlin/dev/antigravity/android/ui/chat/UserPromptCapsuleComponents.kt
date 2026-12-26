@@ -31,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -66,6 +67,7 @@ import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.shared.model.ComposerAttachmentChip
+import dev.antigravity.shared.model.KnownCommands
 import dev.antigravity.shared.model.ParsedUserPrompt
 import dev.antigravity.shared.model.PromptCapsule
 import dev.antigravity.shared.model.PromptCapsuleGlyph
@@ -84,6 +86,9 @@ internal val UserPromptBubbleShape: RoundedCornerShape = RoundedCornerShape(
     bottomStart = 20.dp,
     bottomEnd = 4.dp,
 )
+
+/** The commands and skills the phone knows by name, for every page that shows what was added to a message. */
+internal val LocalKnownCommands = compositionLocalOf { KnownCommands.BUILT_IN }
 
 /** The one colour of a chip, in its glyph. [ink] is the colour of the text it stands with. */
 internal fun promptCapsuleGlyphColor(
@@ -125,7 +130,7 @@ private fun promptCapsuleIcon(capsule: PromptCapsule): ImageVector = when (capsu
 private fun PromptCapsuleGlyphIcon(capsule: PromptCapsule, size: Dp, ink: Color) {
     if (capsule.glyph == PromptCapsuleGlyph.FILE) {
         AntigravityFileIcon(
-            path = capsule.label,
+            path = capsule.targetUri ?: capsule.label,
             modifier = Modifier.alpha(ink.alpha),
             isDirectory = capsule.kind == PromptCapsuleKind.FOLDER,
             size = size,
@@ -266,9 +271,6 @@ private class ItemsOnScreen<T> {
 
 private fun glyphId(index: Int): String = "prompt-capsule-$index"
 
-/** Keeps a glyph and its name on the same line. */
-private const val WORD_JOINER = "\u2060"
-
 /**
  * A sent message. What was added to it is part of the sentence: its glyph and its name in medium, no box, so a line with
  * a command is as high as the others.
@@ -293,8 +295,8 @@ internal fun UserPromptInlineText(
                     is UserPromptInlineSegment.Text -> append(segment.value)
                     is UserPromptInlineSegment.Capsule -> {
                         appendInlineContent(id = glyphId(index))
-                        append(WORD_JOINER)
-                        withStyle(SpanStyle(fontWeight = FontWeight.Medium)) { append(segment.capsule.label) }
+                        append(PromptCapsule.WORD_JOINER)
+                        withStyle(SpanStyle(fontWeight = FontWeight.Medium)) { append(segment.capsule.unbrokenLabel) }
                         index += 1
                     }
                 }
@@ -361,11 +363,9 @@ internal fun UserPromptBubbleTextContent(
     val colors = style.colors
     val resolvedTextColor = if (textColor == Color.Unspecified) colors.inkReading else textColor
     val trimmedText = text.trim()
-    val parsedPrompt = remember(trimmedText) {
-        UserPromptCapsuleParser.parse(
-            promptText = trimmedText,
-            attachedMentions = emptyList(),
-        )
+    val known = LocalKnownCommands.current
+    val parsedPrompt = remember(trimmedText, known) {
+        UserPromptCapsuleParser.parse(promptText = trimmedText, known = known)
     }
 
     Column(
@@ -403,9 +403,12 @@ internal fun UserPromptBubbleTextContent(
 }
 
 /** The `/command` and the `@name` that are being typed are blue. The text itself stays as it is. */
-internal data class SlashCommandHighlightVisualTransformation(private val accentColor: Color) : VisualTransformation {
+internal data class SlashCommandHighlightVisualTransformation(
+    private val accentColor: Color,
+    private val known: KnownCommands = KnownCommands.BUILT_IN,
+) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
-        val ranges = UserPromptCapsuleParser.typedTokenRanges(text.text)
+        val ranges = UserPromptCapsuleParser.typedTokenRanges(text.text, known)
         if (ranges.isEmpty()) return TransformedText(text, OffsetMapping.Identity)
         val styled = buildAnnotatedString {
             append(text.text)

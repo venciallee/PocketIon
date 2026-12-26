@@ -201,36 +201,87 @@ class MissingSkillSendDomainTest {
             phone.retryLastFailedMessage(conversation)
             assertEquals(0, computer.sent)
 
-            phone.chatStore.setDraftInputText("Typed since")
-            val edited = assertNotNull(phone.editFailedSend(conversation))
+            phone.chatStore.setDraftInputText("Typed")
+            val edited = assertNotNull(phone.editFailedSend(conversation, draftOnScreen = "Typed since"))
 
-            assertEquals("Typed since\n/release-notes for two", edited.text)
+            assertEquals("/release-notes Typed since\nfor two", edited.text)
             assertEquals(false, edited.isConversationGone)
             assertEquals(edited.text, phone.chatStore.state.value.draftInputText)
+            assertEquals(setOf("/release-notes"), phone.chatStore.state.value.pickedCommands(conversation))
             assertEquals(listOf("@main.go"), phone.workspaceStore.state.value.attachedComposerChips.map { it.label })
             assertNull(phone.chatStore.state.value.lastFailedSendByCascadeId[conversation])
             assertNull(phone.editFailedSend(conversation), "There is nothing left to edit")
         }
     }
 
+    /** A phone with a message in [cascadeId] that wasn't sent. */
+    private suspend fun phoneWithFailedMessage(message: String, cascadeId: String = conversation): AntigravityCoreCoordinator {
+        val storage = InMemoryProjectionStorage()
+        storage.saveFailedSend(
+            FailedSendRequest(
+                cascadeId = cascadeId,
+                stepIndex = 0,
+                message = message,
+                workspaceUri = workspace,
+                errorMessage = MissingSkill.reason("go-lint"),
+            ),
+        )
+        val phone = phone(Computer(listOf("go-testing")), storage)
+        phone.hydratePersistedDeliveryState()
+        phone.chatStore.setActiveCascade(cascadeId)
+        return phone
+    }
+
     @Test
     fun aPickedCommandComesBackAsAChip() = runTest {
         withContext(Dispatchers.Default) {
-            val storage = InMemoryProjectionStorage()
-            storage.saveFailedSend(
-                FailedSendRequest(
-                    cascadeId = conversation,
-                    stepIndex = 0,
-                    message = "/automation Every morning",
-                    workspaceUri = workspace,
-                    errorMessage = MissingSkill.reason("go-lint"),
-                ),
-            )
-            val phone = phone(Computer(listOf("go-testing")), storage)
-            phone.hydratePersistedDeliveryState()
+            val phone = phoneWithFailedMessage("/automation Every morning")
 
-            assertEquals("Every morning", phone.editFailedSend(conversation)?.text)
-            assertEquals("/automation", phone.chatStore.state.value.composerWorkflowCommand)
+            assertEquals("/automation Every morning", phone.editFailedSend(conversation)?.text)
+            assertEquals(setOf("/automation"), phone.chatStore.state.value.pickedCommands(conversation))
+        }
+    }
+
+    @Test
+    fun aCommandThatWasPickedSinceStaysInFront() = runTest {
+        withContext(Dispatchers.Default) {
+            val phone = phoneWithFailedMessage("/automation Every morning")
+            phone.chatStore.setComposerWorkflowCommand("/browser")
+
+            assertEquals("Typed since\n/automation Every morning", phone.editFailedSend(conversation, "Typed since")?.text)
+            assertEquals("/browser", phone.chatStore.state.value.composerWorkflowCommand)
+            assertEquals(emptySet(), phone.chatStore.state.value.pickedCommands(conversation))
+        }
+    }
+
+    @Test
+    fun theFirstMessageOfANewConversationGoesHomeWithWhatWasTypedSince() = runTest {
+        withContext(Dispatchers.Default) {
+            val phone = phoneWithFailedMessage("/plan the release", cascadeId = "cascade-new-1")
+            phone.chatStore.setHomeDraftInputText("On Home")
+
+            val edited = assertNotNull(phone.editFailedSend("cascade-new-1", draftOnScreen = "Typed since"))
+
+            assertEquals(true, edited.isConversationGone)
+            assertEquals("/plan On Home\nTyped since\nthe release", edited.text)
+            val chat = phone.chatStore.state.value
+            assertEquals(edited.text, chat.homeDraftInputText)
+            assertEquals(setOf("/plan"), chat.pickedCommands(""))
+            assertEquals("", chat.draftForCascade("cascade-new-1"))
+        }
+    }
+
+    @Test
+    fun leavingAConversationKeepsWhatWasTyped() = runTest {
+        withContext(Dispatchers.Default) {
+            val phone = phone(Computer(emptyList()), InMemoryProjectionStorage())
+            phone.chatStore.setDraftInputText("Typed")
+            phone.chatStore.setComposerWorkflowCommand("/browser")
+
+            phone.discardPendingDraftConversation()
+
+            assertEquals("Typed", phone.chatStore.state.value.draftInputText)
+            assertNull(phone.chatStore.state.value.composerWorkflowCommand)
         }
     }
 }

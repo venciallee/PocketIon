@@ -205,6 +205,8 @@ public object UeSpec {
         public const val SKELETON_ROWS: Int = 5
         /** A long name on a chip is shortened in the middle and keeps at least this many characters */
         public const val CHIP_NAME: Int = 12
+        /** Lines of chips above the text, and half of the next one, which shows that there are more. The rest scrolls */
+        public const val CHIP_LINES: Int = 3
     }
 
     /** 0xAARRGGBB */

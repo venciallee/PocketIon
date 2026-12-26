@@ -142,7 +142,11 @@ fun PocketIonComposerTextLine(
     val style = LocalPocketIonStyle.current
     val metrics = style.metrics
     val besideButton = metrics.composerInset + metrics.composerButton + metrics.composerGap
-    val top = if (isUnderChips) UeSpec.Distance.INLINE.dp else style.spacing.s14
+    val top by animateDpAsState(
+        targetValue = if (isUnderChips) UeSpec.Distance.INLINE.dp else style.spacing.s14,
+        animationSpec = AntigravityMotion.Composer.textPlaceSpec(style.reducedMotion),
+        label = "composer-text-top",
+    )
     Box(
         modifier = modifier
             .fillMaxWidth()

@@ -24,7 +24,8 @@ class MissingSkillTest {
         assertEquals(listOf("/go-testing"), names("/plan /go-testing run"))
         assertEquals(emptyList(), names("/plan this"), "A command of Antigravity is always there")
         assertEquals(emptyList(), names("/tmp is full"), "The phone never knew it, so it was typed by hand")
-        assertEquals(emptyList(), names("Use /release-notes"), "Only at the start is it a command")
+        assertEquals(listOf("/release-notes"), names("Check it with /release-notes, please"))
+        assertEquals(emptyList(), names("Look in /tmp and /docs/release-notes"))
     }
 
     @Test

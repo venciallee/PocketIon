@@ -6,8 +6,8 @@ package dev.antigravity.shared.model
  */
 public object MissingSkill {
     /**
-     * The skills [message] asks for, written as in the message: the ones on chips and the ones at its start that the
-     * phone [known] as a skill of the user. Another `/word` there was typed by hand and may be a path.
+     * The skills [message] asks for, written as in the message: the ones on chips and every `/name` that the phone
+     * [known] as a skill of the user. Another `/word` was typed by hand and may be a path.
      */
     public fun namesIn(
         message: String,
@@ -18,7 +18,7 @@ public object MissingSkill {
             .filter { it.kind == ComposerAttachmentChip.Kind.SKILL }
             .map { it.label.trim().removePrefix("@") }
         val userSkills = known.filter(::isUserSkill)
-        val typed = UserPromptCapsuleParser.leadingSlashCommandRanges(message)
+        val typed = UserPromptCapsuleParser.commandRanges(message, KnownCommands.of(userSkills))
             .map { message.substring(it) }
             .filter { isKnown(it, userSkills) }
         return (onChips + typed).filter { key(it).isNotEmpty() }.distinct()

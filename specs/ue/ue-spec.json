@@ -125,7 +125,8 @@
     "pinned": ["Pinned conversations in the sidebar, then “9 more”. One more than this shows all", 5],
     "largeText": ["Text size in per cent from which a name in the sidebar has two lines, and its time or its number a line of its own. On iPhone the accessibility sizes", 150],
     "skeletonRows": ["Grey rows while a list comes", 5],
-    "chipName": ["A long name on a chip is shortened in the middle and keeps at least this many characters", 12]
+    "chipName": ["A long name on a chip is shortened in the middle and keeps at least this many characters", 12],
+    "chipLines": ["Lines of chips above the text, and half of the next one, which shows that there are more. The rest scrolls", 3]
   },
   "color": {
     "canvas": ["The page", "#F4F5F7", "#08090A"],

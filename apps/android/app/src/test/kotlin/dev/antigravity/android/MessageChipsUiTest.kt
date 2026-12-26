@@ -5,8 +5,10 @@ import android.graphics.Canvas
 import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -25,12 +27,16 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.ui.chat.ComposerAttachmentsStrip
+import dev.antigravity.android.ui.chat.LocalKnownCommands
 import dev.antigravity.android.ui.chat.SlashCommandHighlightVisualTransformation
 import dev.antigravity.android.ui.chat.UserInputStepView
 import dev.antigravity.android.ui.chat.UserPromptInlineText
@@ -40,7 +46,13 @@ import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
+import dev.antigravity.shared.model.KnownCommands
 import dev.antigravity.shared.model.MissingSkill
+import dev.antigravity.shared.model.PromptCapsule
+import dev.antigravity.shared.model.SemanticIcon
+import dev.antigravity.shared.model.SlashCommandCategory
+import dev.antigravity.shared.model.SlashCommandItem
+import dev.antigravity.shared.model.StepMediaAttachment
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UserPromptCapsuleParser
 import kotlin.math.abs
@@ -125,13 +137,13 @@ class MessageChipsUiTest {
 
     @Test
     fun aCommandInTheBoxHasNoBorderAndNoBlueLight() {
-        show { ComposerAttachmentsStrip(emptyList(), onRemoveChip = {}, workflowCommand = "/automation") }
+        show { ComposerAttachmentsStrip(emptyList(), onRemoveChip = {}, commands = listOf("/automation")) }
         assertQuiet()
     }
 
     @Test
     fun aCommandInTheBoxHasNoBorderAndNoBlueDark() {
-        show(dark = true) { ComposerAttachmentsStrip(emptyList(), onRemoveChip = {}, workflowCommand = "/automation") }
+        show(dark = true) { ComposerAttachmentsStrip(emptyList(), onRemoveChip = {}, commands = listOf("/automation")) }
         assertQuiet()
     }
 
@@ -142,8 +154,8 @@ class MessageChipsUiTest {
             ComposerAttachmentsStrip(
                 chips = listOf(file("main.go")),
                 onRemoveChip = {},
-                workflowCommand = "/automation",
-                onRemoveWorkflowCommand = { removed += 1 },
+                commands = listOf("/automation"),
+                onRemoveCommand = { removed += 1 },
             )
         }
         composeRule.onNodeWithContentDescription("Remove main.go").assertIsDisplayed()
@@ -160,7 +172,7 @@ class MessageChipsUiTest {
     @Test
     fun theChipIsReadInChinese() {
         show(language = AppLanguage.ZH_HANS) {
-            ComposerAttachmentsStrip(emptyList(), onRemoveChip = {}, workflowCommand = "/automation")
+            ComposerAttachmentsStrip(emptyList(), onRemoveChip = {}, commands = listOf("/automation"))
         }
         composeRule.onNodeWithContentDescription("/automation，命令").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("移除 /automation").assertIsDisplayed()
@@ -170,7 +182,7 @@ class MessageChipsUiTest {
     fun chipsWrapWithLargeTextAndKeepEnoughOfTheirNames() {
         val longName = "a-very-long-name-of-a-file-that-never-fits-into-one-line-of-the-box.go"
         show(fontScale = 2f) {
-            ComposerAttachmentsStrip(listOf(file(longName)), onRemoveChip = {}, workflowCommand = "/automation")
+            ComposerAttachmentsStrip(listOf(file(longName)), onRemoveChip = {}, commands = listOf("/automation"))
         }
         val command = bounds("composer-workflow-chip")
         val name = composeRule.onNodeWithText(longName, useUnmergedTree = true).getUnclippedBoundsInRoot()
@@ -183,12 +195,84 @@ class MessageChipsUiTest {
     }
 
     @Test
+    fun manyFilesScrollAndLeaveRoomForTheText() {
+        var files by mutableStateOf((1..12).map { file("a-file-with-a-long-name-$it.go") })
+        show {
+            Column {
+                ComposerAttachmentsStrip(files, onRemoveChip = {})
+                Box(Modifier.size(1.dp).testTag("text"))
+            }
+        }
+        val height = (bounds("text").top - 16.dp).value
+        val lines = UeSpec.Limit.CHIP_LINES
+        val line = (UeSpec.Button.CHIP + UeSpec.Distance.INLINE).toFloat()
+        assertTrue("$height is more than $lines lines, less than ${lines + 1}", height > lines * line && height < (lines + 1) * line)
+        composeRule.onNodeWithContentDescription("Remove a-file-with-a-long-name-1.go").assertIsDisplayed()
+
+        composeRule.runOnIdle { files = files + file("the-new-one.go") }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Remove the-new-one.go").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Remove a-file-with-a-long-name-1.go").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
     fun aRemovedChipIsGoneWithReduceMotionToo() {
         var command by mutableStateOf<String?>("/automation")
-        show(reducedMotion = true) { ComposerAttachmentsStrip(emptyList(), onRemoveChip = {}, workflowCommand = command) }
+        show(reducedMotion = true) { ComposerAttachmentsStrip(emptyList(), onRemoveChip = {}, commands = listOfNotNull(command)) }
         composeRule.runOnIdle { command = null }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("composer-workflow-chip").assertDoesNotExist()
+    }
+
+    private val skill = KnownCommands.of(
+        listOf(
+            SlashCommandItem(
+                command = "/release-notes",
+                title = "release-notes",
+                summary = "Writes the release notes",
+                icon = SemanticIcon.COMMAND_CUSTOM_SKILL,
+                category = SlashCommandCategory.CUSTOM_SKILL,
+            ),
+        ),
+    )
+
+    @Test
+    fun severalPickedCommandsStandBesideEachOtherAndASkillGoesByItsName() {
+        val removed = mutableListOf<String>()
+        show {
+            CompositionLocalProvider(LocalKnownCommands provides skill) {
+                ComposerAttachmentsStrip(
+                    chips = emptyList(),
+                    onRemoveChip = {},
+                    commands = listOf("/automation", "/release-notes"),
+                    onRemoveCommand = { removed += it },
+                )
+            }
+        }
+        composeRule.onNodeWithContentDescription("/automation, command").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("release-notes, skill").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Remove release-notes").performClick()
+        composeRule.runOnIdle { assertEquals(listOf("/release-notes"), removed) }
+    }
+
+    @Test
+    fun aNameIsNeverBrokenOverTwoLines() {
+        val name = "/check-the-release-notes"
+        val message = PromptCapsule.ofCommand(name)!!.unbrokenLabel
+        val whole = mutableListOf<Boolean>()
+        show {
+            val measurer = rememberTextMeasurer()
+            val style = LocalPocketIonStyle.current.typography.bodyLarge
+            // At every width that has room for the name, it stands on one line.
+            val narrowest = measurer.measure(message, style).size.width
+            for (width in narrowest..narrowest * 2 step 16) {
+                val text = "Please $message now"
+                val layout = measurer.measure(text, style, constraints = Constraints(maxWidth = width))
+                val first = layout.getLineForOffset(text.indexOf('/'))
+                whole += first == layout.getLineForOffset(text.indexOf(" now") - 1)
+            }
+        }
+        assertTrue("$whole", whole.isNotEmpty() && whole.all { it })
     }
 
     @Composable
@@ -239,6 +323,30 @@ class MessageChipsUiTest {
             assertEquals(blue, it.item.color)
             assertEquals(Color.Unspecified, it.item.background)
         }
+    }
+
+    @Test
+    fun aSentFileIsAWordOfTheMessageWithoutABox() {
+        show {
+            UserInputStepView(
+                step = CascadeStep(
+                    cascadeId = "cas-1",
+                    stepIndex = 0,
+                    type = CortexStepType.USER_INPUT,
+                    status = CortexStepStatus.DONE,
+                    userInput = "Look at this",
+                    attachedMedia = listOf(
+                        StepMediaAttachment(id = "1", label = "main.go", mimeType = "text/x-go", uri = "file:///Users/dev/main.go"),
+                    ),
+                ),
+            )
+        }
+        val file = composeRule.onNodeWithTag("step-user-file-main.go", useUnmergedTree = true)
+        file.assertIsDisplayed()
+        val touch = file.fetchSemanticsNode().touchBoundsInRoot
+        assertTrue("$touch", touch.height >= 48f * 2)
+        val line = file.getUnclippedBoundsInRoot()
+        assertTrue("as high as a line, not as a chip", line.bottom - line.top < UeSpec.Button.CHIP.dp)
     }
 
     private fun showFailed(language: AppLanguage, onEdit: () -> Unit) = show(language = language) {

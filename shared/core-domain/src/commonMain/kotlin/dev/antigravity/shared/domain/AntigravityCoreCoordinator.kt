@@ -19,6 +19,7 @@ import dev.antigravity.shared.model.CascadeUserInteractionPayload
 import dev.antigravity.shared.model.CloudTriggerAuthState
 import dev.antigravity.shared.model.CloudTriggerRenewCredentialsResult
 import dev.antigravity.shared.model.ComposerAttachmentChip
+import dev.antigravity.shared.model.ComposerBoxText
 import dev.antigravity.shared.model.ConversationNotificationEvent
 import dev.antigravity.shared.model.ConversationOverviewSnapshot
 import dev.antigravity.shared.model.CortexStepStatus
@@ -34,6 +35,7 @@ import dev.antigravity.shared.model.HomeBranchSelection
 import dev.antigravity.shared.model.InteractionDecision
 import dev.antigravity.shared.model.LiveModelCatalogResult
 import dev.antigravity.shared.model.LiveProgressAgentSummary
+import dev.antigravity.shared.model.KnownCommands
 import dev.antigravity.shared.model.LongText
 import dev.antigravity.shared.model.LiveProgressPhase
 import dev.antigravity.shared.model.LiveProgressSnapshot
@@ -1882,6 +1884,18 @@ public class AntigravityCoreCoordinator(
             return emptyList()
         }
         return settings.customizations.skills
+    }
+
+    /** The commands and skills this phone knows by name. */
+    public fun knownCommands(): KnownCommands {
+        val settings = settingsStore.state.value
+        return KnownCommands.of(
+            SlashCommandItem.commands(
+                isRemoteAgent = false,
+                customSkills = effectiveCustomSkillsForSlashMenu(),
+                liveCommands = settings.liveSlashCommands,
+            ),
+        )
     }
 
     public fun filteredSlashCommands(
@@ -3821,15 +3835,9 @@ public class AntigravityCoreCoordinator(
             return null
         }
         val trimmed = rawText.trim()
-        val workflowPrefix = chatSnapshot.composerWorkflowCommand?.trim().orEmpty()
-        if (trimmed.isEmpty() && attachments.isEmpty() && workflowPrefix.isEmpty()) {
+        val combinedText = PromptCapsule.messageOf(chatSnapshot.composerWorkflowCommand, trimmed)
+        if (combinedText.isEmpty() && attachments.isEmpty()) {
             return null
-        }
-        val combinedText = when {
-            workflowPrefix.isEmpty() -> trimmed
-            trimmed.isEmpty() -> workflowPrefix
-            trimmed.lowercase().startsWith(workflowPrefix.lowercase()) -> trimmed
-            else -> "$workflowPrefix $trimmed"
         }
         val pastedTexts = attachments.mapNotNull { it.decodedPastedText() }
         val assembledPrompt = LongText.assemblePrompt(typedText = combinedText, pastedTexts = pastedTexts)
@@ -9485,21 +9493,35 @@ public class AntigravityCoreCoordinator(
         dismissFailedSendInternal(cascadeId)
     }
 
-    /** Takes the message that wasn't sent out of the conversation and puts its words and chips back into the box. */
+    /**
+     * Puts the words, the commands and the chips of the message that wasn't sent back into the box, and only then takes
+     * it out of the conversation. [draftOnScreen] is what the box holds right now, the saved draft may be older.
+     */
     @Throws(Throwable::class)
-    public suspend fun editFailedSend(cascadeId: String): EditedFailedSend? = withContext(workDispatcher) {
-        val failed = chatStore.state.value.lastFailedSendByCascadeId[cascadeId] ?: return@withContext null
-        val (command, words) = PromptCapsule.splitPickedCommand(failed.typedText)
-        val isConversationGone = dismissFailedSendInternal(cascadeId)
+    public suspend fun editFailedSend(
+        cascadeId: String,
+        draftOnScreen: String? = null,
+    ): EditedFailedSend? = withContext(workDispatcher) {
         val chat = chatStore.state.value
-        val text = UnsentQueuedTombstone.mergeIntoDraft(
-            existingDraft = if (isConversationGone) chat.homeDraftInputText else chat.draftInputText,
-            restoredText = words,
-        )
-        if (isConversationGone) chatStore.setHomeDraftInputText(text) else chatStore.setDraftInputText(text)
-        if (command != null) chatStore.setComposerWorkflowCommand(command)
+        val failed = chat.lastFailedSendByCascadeId[cascadeId] ?: return@withContext null
+        val known = knownCommands().including(MissingSkill.nameIn(failed.errorMessage))
+        fun restore(message: String, draft: String, box: String): ComposerBoxText {
+            val now = ComposerBoxText.of(draft, chat.pickedCommands(box))
+            val hasCommand = chat.composerWorkflowCommand != null || now.picked.isNotEmpty()
+            return now.restoring(message, known, hasCommand).also { chatStore.setPickedCommands(box, it.picked) }
+        }
+
+        val text = restore(failed.typedText, draftOnScreen ?: chat.draftInputText, cascadeId).draft()
+        chatStore.setDraftInputText(text)
         failed.attachments.forEach(workspaceStore::addComposerChip)
-        EditedFailedSend(text = text, isConversationGone = isConversationGone)
+        val isConversationGone = dismissFailedSendInternal(cascadeId)
+        if (!isConversationGone) return@withContext EditedFailedSend(text = text, isConversationGone = false)
+
+        val homeText = restore(text, chat.homeDraftInputText, box = "").draft()
+        chatStore.setHomeDraftInputText(homeText)
+        chatStore.removeDraftForCascade(cascadeId)
+        chatStore.setDraftInputText("")
+        EditedFailedSend(text = homeText, isConversationGone = true)
     }
 
     private suspend fun dismissFailedSendInternal(cascadeId: String): Boolean {

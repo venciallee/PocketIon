@@ -196,6 +196,7 @@ import dev.antigravity.android.ui.chat.ComposerLeadingSlot
 import dev.antigravity.android.ui.chat.ComposerModelLine
 import dev.antigravity.android.ui.chat.ComposerRowMiddle
 import dev.antigravity.android.ui.chat.ComposerVoiceTranscript
+import dev.antigravity.android.ui.chat.LocalKnownCommands
 import dev.antigravity.android.ui.hostStatusSlot
 import dev.antigravity.android.ui.connectionLostText
 import dev.antigravity.android.ui.hostStatusText
@@ -207,6 +208,7 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.chat.ComposerAttachmentsStrip
 import dev.antigravity.android.ui.chat.SlashCommandHighlightVisualTransformation
 import dev.antigravity.shared.model.ComposerAttachmentChip
+import dev.antigravity.shared.model.ComposerBoxText
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.android.ui.chat.AddContextSheetScreen
 import dev.antigravity.android.ui.chat.MentionAutocompletePopup
@@ -260,6 +262,7 @@ import dev.antigravity.shared.model.DisplayGroupBy
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.ProjectWorkspace
+import dev.antigravity.shared.model.PromptCapsule
 import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.model.SlashCommandExecutionKind
 import dev.antigravity.shared.model.SlashCommandItem
@@ -333,6 +336,11 @@ fun AgentsHomeScreen(
     }.collectAsStateWithLifecycle(
         initialValue = remember(coordinator) { coordinator.chatState.value.composerWorkflowCommand },
     )
+    val pickedCommands by remember(coordinator) {
+        coordinator.chatState.map { it.pickedCommands(HOME_BOX) }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = remember(coordinator) { coordinator.chatState.value.pickedCommands(HOME_BOX) },
+    )
     val failedSendCascadeIds by remember(coordinator) {
         coordinator.chatState.map { it.lastFailedSendByCascadeId.keys }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(
@@ -400,6 +408,16 @@ fun AgentsHomeScreen(
         } else {
             coordinator.chatStore.setHomeDraftInputText(updated)
         }
+    }
+    val box = remember(draftText, pickedCommands) { ComposerBoxText.of(draftText, pickedCommands) }
+    fun updateHomeText(typed: String) {
+        coordinator.chatStore.setPickedCommands(HOME_BOX, box.picked)
+        updateHomeDraft(box.draft(typed))
+    }
+    fun pickHomeCommand(command: SlashCommandItem) {
+        val picked = box.picking(command)
+        coordinator.chatStore.setPickedCommands(HOME_BOX, picked.picked)
+        updateHomeDraft(picked.draft())
     }
 
     val pairedLocalHosts = remember(
@@ -812,17 +830,11 @@ fun AgentsHomeScreen(
         } else {
             coordinator.chatState.value.homeDraftInputText
         }
-        val rawText = latestDraft.trim()
-        val workflowPrefix = coordinator.chatState.value.composerWorkflowCommand?.trim().orEmpty()
+        val workflowCommand = coordinator.chatState.value.composerWorkflowCommand
+        val text = PromptCapsule.messageOf(workflowCommand, latestDraft.trim())
         val attachments = workspaceState.attachedComposerChips
-        if (rawText.isEmpty() && attachments.isEmpty() && workflowPrefix.isEmpty()) return
-        val text = when {
-            workflowPrefix.isEmpty() -> rawText
-            rawText.isEmpty() -> workflowPrefix
-            rawText.startsWith(workflowPrefix, ignoreCase = true) -> rawText
-            else -> "$workflowPrefix $rawText"
-        }
-        if (workflowPrefix.isEmpty()) {
+        if (text.isEmpty() && attachments.isEmpty()) return
+        if (workflowCommand == null) {
             val clientAction = SlashCommandItem.matchImmediateClientAction(text)
             if (clientAction != null && handleHomeClientSlashAction(clientAction, rawDraftForArgs = text)) {
                 return
@@ -2490,8 +2502,12 @@ fun AgentsHomeScreen(
                             "Ask anything, @ files, / actions",
                             "输入任何问题，@ 引用文件，/ 快捷操作",
                         )
-                        val homeSlashVisual = remember(colors.slotIonBlueText) {
-                            SlashCommandHighlightVisualTransformation(accentColor = colors.slotIonBlueText)
+                        val knownCommands = LocalKnownCommands.current
+                        val homeSlashVisual = remember(colors.slotIonBlueText, knownCommands) {
+                            SlashCommandHighlightVisualTransformation(colors.slotIonBlueText, knownCommands)
+                        }
+                        val homeCommands = remember(composerWorkflowCommand, box.picked) {
+                            (listOfNotNull(composerWorkflowCommand) + box.picked).distinct()
                         }
                         val triggerHomeAddContext: () -> Unit = {
                             keyboardController?.hide()
@@ -2590,12 +2606,15 @@ fun AgentsHomeScreen(
                                 ComposerAttachmentsStrip(
                                     chips = workspaceState.attachedComposerChips,
                                     onRemoveChip = { coordinator.workspaceStore.removeComposerChip(it) },
-                                    workflowCommand = composerWorkflowCommand,
-                                    onRemoveWorkflowCommand = { coordinator.chatStore.setComposerWorkflowCommand(null) },
+                                    commands = homeCommands,
+                                    onRemoveCommand = { command ->
+                                        if (command == composerWorkflowCommand) coordinator.chatStore.setComposerWorkflowCommand(null)
+                                        updateHomeDraft(box.draftWithout(command))
+                                    },
                                     onOpenPastedText = { activeHomePastedTextChip = it },
                                     modifier = Modifier
                                         .padding(horizontal = style.metrics.composerTextInset)
-                                        .padding(top = style.spacing.s14),
+                                        .padding(top = style.metrics.composerTextInset),
                                 )
                             }
 
@@ -2619,8 +2638,7 @@ fun AgentsHomeScreen(
                             } else {
                                 PocketIonComposerTextLine(
                                     isExpanded = isHomeComposerExpanded,
-                                    isUnderChips = workspaceState.attachedComposerChips.isNotEmpty() ||
-                                        !composerWorkflowCommand.isNullOrBlank(),
+                                    isUnderChips = workspaceState.attachedComposerChips.isNotEmpty() || homeCommands.isNotEmpty(),
                                 ) {
                                     Box(
                                         modifier = Modifier
@@ -2632,22 +2650,22 @@ fun AgentsHomeScreen(
                                             var homeFieldValue by remember {
                                                 mutableStateOf(
                                                     TextFieldValue(
-                                                        text = draftText,
-                                                        selection = TextRange(draftText.length),
+                                                        text = box.text,
+                                                        selection = TextRange(box.text.length),
                                                     ),
                                                     policy = neverEqualPolicy(),
                                                 )
                                             }
-                                            val resolvedHomeFieldValue = if (homeFieldValue.text == draftText) {
+                                            val resolvedHomeFieldValue = if (homeFieldValue.text == box.text) {
                                                 homeFieldValue
                                             } else {
                                                 TextFieldValue(
-                                                    text = draftText,
-                                                    selection = TextRange(draftText.length),
+                                                    text = box.text,
+                                                    selection = TextRange(box.text.length),
                                                 )
                                             }
                                             SideEffect {
-                                                if (homeFieldValue.text != draftText) {
+                                                if (homeFieldValue.text != box.text) {
                                                     homeFieldValue = resolvedHomeFieldValue
                                                 }
                                             }
@@ -2657,7 +2675,7 @@ fun AgentsHomeScreen(
                                                     val updated = nextFieldValue.text
                                                     if (isHomeAutocompleteOpen &&
                                                         dev.antigravity.shared.model.MentionContextEngine.isAutocompleteReturnInsertion(
-                                                            previous = draftText,
+                                                            previous = box.text,
                                                             updated = updated,
                                                         ) &&
                                                         homeAutocompleteActionHolder.selectHighlighted?.invoke() == true
@@ -2665,7 +2683,7 @@ fun AgentsHomeScreen(
                                                         return@BasicTextField
                                                     }
                                                     val extraction = dev.antigravity.shared.model.LongText.extractLongPaste(
-                                                        previous = draftText,
+                                                        previous = box.text,
                                                         updated = updated,
                                                         columns = dev.antigravity.shared.model.LongText.DEFAULT_COLUMNS,
                                                         limit = homeLongTextLimit,
@@ -2682,13 +2700,13 @@ fun AgentsHomeScreen(
                                                             text = extraction.remainingText,
                                                             selection = TextRange(clampedCursor),
                                                         )
-                                                        voiceController.handleUserDraftChanged(extraction.remainingText)
-                                                        updateHomeDraft(extraction.remainingText)
+                                                        voiceController.handleUserDraftChanged(box.draft(extraction.remainingText))
+                                                        updateHomeText(extraction.remainingText)
                                                         return@BasicTextField
                                                     }
                                                     homeFieldValue = nextFieldValue
-                                                    voiceController.handleUserDraftChanged(updated)
-                                                    updateHomeDraft(updated)
+                                                    voiceController.handleUserDraftChanged(box.draft(updated))
+                                                    updateHomeText(updated)
                                                     isSlashPopupDismissed = false
                                                     isSlashPopupForced = false
                                                     isMentionPopupDismissed = false
@@ -2725,7 +2743,7 @@ fun AgentsHomeScreen(
                                                             .defaultMinSize(minHeight = homeInputMinHeight),
                                                         contentAlignment = if (isHomeComposerExpanded) Alignment.TopStart else Alignment.CenterStart,
                                                     ) {
-                                                        if (draftText.isEmpty()) {
+                                                        if (box.text.isEmpty()) {
                                                             Text(
                                                                 text = placeholderCopy,
                                                                 style = MaterialTheme.typography.bodyLarge.copy(
@@ -2884,7 +2902,7 @@ fun AgentsHomeScreen(
                                 onSelectCommand = { cmd ->
                                     isSlashPopupForced = false
                                     if (cmd.insertsDraftOnSelection || !handleHomeClientSlashAction(cmd)) {
-                                        updateHomeDraft(SlashCommandItem.applySelection(cmd, draftText))
+                                        pickHomeCommand(cmd)
                                     }
                                 },
                                 onTopCommandChanged = { topCmd ->
@@ -2892,7 +2910,7 @@ fun AgentsHomeScreen(
                                         {
                                             isSlashPopupForced = false
                                             if (cmd.insertsDraftOnSelection || !handleHomeClientSlashAction(cmd)) {
-                                                updateHomeDraft(SlashCommandItem.applySelection(cmd, draftText))
+                                                pickHomeCommand(cmd)
                                             }
                                             true
                                         }
@@ -3604,6 +3622,9 @@ private fun HomeSectionSheet(
 
 /** Search never covers the greeting behind it, however long the list is. */
 private const val GLOBAL_SEARCH_MAX_HEIGHT_FRACTION = 0.84f
+
+/** What is typed on Home belongs to no conversation. */
+private const val HOME_BOX = ""
 
 private data class GlobalSearchResultPayload(
     val chats: List<CascadeSummary> = emptyList(),

@@ -3,8 +3,8 @@ package dev.antigravity.shared.domain
 import dev.antigravity.shared.model.ComposerAttachmentChip
 
 /**
- * A message that wasn't sent and is back in the box. [text] is what the box holds now. [isConversationGone] is true when
- * it was the only message of a new conversation: then the text is in the box on Home.
+ * A message that wasn't sent and is back in the box. [text] is the whole draft now, with its commands.
+ * [isConversationGone] is true when it was the only message of a new conversation: then it is in the box on Home.
  */
 public data class EditedFailedSend(
     public val text: String,

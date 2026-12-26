@@ -3,7 +3,6 @@ package dev.antigravity.android
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -17,6 +16,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -89,7 +89,7 @@ class AndroidEmulatorE2eTest {
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodesWithTag("composer-slash-popup").fetchSemanticsNodes().isEmpty()
             }
-            composeRule.onNodeWithTag("home-composer-input").assertTextContains("/plan ")
+            composeRule.onNodeWithTag("composer-workflow-chip").assertIsDisplayed()
 
             composeRule.onNodeWithTag("home-composer-input").performTextReplacement("/go")
             composeRule.waitUntil(timeoutMillis = 5_000L) {
@@ -99,7 +99,7 @@ class AndroidEmulatorE2eTest {
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodesWithTag("composer-slash-popup").fetchSemanticsNodes().isEmpty()
             }
-            composeRule.onNodeWithTag("home-composer-input").assertTextContains("/go-testing ")
+            assertEquals(2, composeRule.onAllNodesWithTag("composer-workflow-chip").fetchSemanticsNodes().size)
 
             composeRule.onNodeWithTag("home-composer-input").performTextReplacement("@")
             composeRule.waitUntil(timeoutMillis = 5_000L) {

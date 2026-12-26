@@ -60,10 +60,10 @@ class UserPromptCapsuleUiTest {
         }
 
         composeRule.onNodeWithContentDescription("/swarm 发消息后输入框不会自动滚到底").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("介绍下是啥 @修复点击展开闪烁问题").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("介绍下是啥 修复点击展开闪烁问题").assertIsDisplayed()
         composeRule.onNodeWithText("@[conversation:", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText("AGENTS.md", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("go-testing", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("go-testing, skill", substring = true).assertIsDisplayed()
     }
 
     @Test
@@ -88,7 +88,7 @@ class UserPromptCapsuleUiTest {
             }
         }
 
-        composeRule.onNodeWithContentDescription("Check @sample-folder please").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Check sample-folder please").assertIsDisplayed()
         composeRule.onNodeWithText("/Users/dev/", substring = true).assertDoesNotExist()
     }
 

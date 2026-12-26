@@ -294,6 +294,7 @@ public data class CascadeChatState(
     public val draftsByCascadeId: Map<String, String> = emptyMap(),
     public val pendingDraftConversation: PendingDraftConversation? = null,
     public val composerWorkflowCommand: String? = null,
+    public val pickedCommandsByDraft: Map<String, Set<String>> = emptyMap(),
     public val lastFailedSendByCascadeId: Map<String, FailedSendRequest> = emptyMap(),
     public val retryingOutboxByCascadeId: Map<String, OutboxRetryStatus> = emptyMap(),
     public val lastMigratedCascadeIds: Map<String, String> = emptyMap(),
@@ -406,6 +407,16 @@ public data class CascadeChatState(
     public fun draftForCascade(cascadeId: String): String {
         val key = AntigravityCloudDetector.bareCascadeIdentifier(cascadeId)
         return if (key.isEmpty()) "" else draftsByCascadeId[key].orEmpty()
+    }
+
+    /** The commands that were picked from a list for the draft of [cascadeId], blank for Home: chips in front of its text. */
+    public fun pickedCommands(cascadeId: String): Set<String> =
+        pickedCommandsByDraft[AntigravityCloudDetector.bareCascadeIdentifier(cascadeId)].orEmpty()
+
+    internal fun withPickedCommands(cascadeId: String, commands: Set<String>): CascadeChatState {
+        val key = AntigravityCloudDetector.bareCascadeIdentifier(cascadeId)
+        val others = pickedCommandsByDraft - key
+        return copy(pickedCommandsByDraft = if (commands.isEmpty()) others else others + (key to commands))
     }
 
     public companion object {
@@ -2061,6 +2072,12 @@ public class CascadeChatDomainStore(
         persistDrafts(homeDraft = homeDraft, conversationDrafts = conversationDrafts)
     }
 
+    /** The [commands] at the start of the draft of [cascadeId], blank for Home, are chips. None when it is typed by hand. */
+    public fun setPickedCommands(cascadeId: String, commands: Collection<String>) {
+        val picked = commands.mapTo(mutableSetOf()) { it.lowercase() }
+        _state.update { if (it.pickedCommands(cascadeId) == picked) it else it.withPickedCommands(cascadeId, picked) }
+    }
+
     public fun setComposerWorkflowCommand(command: String?) {
         val normalized = command?.trim()?.takeIf { it.isNotEmpty() }
         _state.update { it.copy(composerWorkflowCommand = normalized) }
@@ -2102,7 +2119,7 @@ public class CascadeChatDomainStore(
                 prev.copy(
                     pendingDraftConversation = null,
                     composerWorkflowCommand = null,
-                    draftInputText = "",
+                    draftInputText = if (prev.pendingDraftConversation == null) prev.draftInputText else "",
                     isLoadingSteps = false,
                     isSyncingLatestSteps = false,
                     stepLoadErrorText = null,

@@ -294,6 +294,7 @@ Pinned conversations in the sidebar, then “9 more”. One more than this shows
 Text size in per cent from which a name in the sidebar has two lines, and its time or its number a line of its own. On iPhone the accessibility sizes: 150 (`Limit.largeText`).
 Grey rows while a list comes: 5 (`Limit.skeletonRows`).
 A long name on a chip is shortened in the middle and keeps at least this many characters: 12 (`Limit.chipName`).
+Lines of chips above the text, and half of the next one, which shows that there are more. The rest scrolls: 3 (`Limit.chipLines`).
 
 ## Colours
 

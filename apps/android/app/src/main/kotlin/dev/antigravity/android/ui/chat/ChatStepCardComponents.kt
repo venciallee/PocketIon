@@ -21,8 +21,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -663,7 +661,7 @@ internal fun CascadeStepItemView(
 // Board 090 — User Prompt Bubble (asymmetric r20/20/4/20, queued & failed states)
 // ---------------------------------------------------------------------------
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun UserInputStepView(
     step: CascadeStep,
@@ -736,23 +734,25 @@ internal fun UserInputStepView(
         )
     }
     val remainingPromptText = longTextSplit.bubblePromptText
-    val parsedPrompt = remember(longTextSplit, remainingMentions) {
+    val knownCommands = LocalKnownCommands.current
+    val parsedPrompt = remember(longTextSplit, remainingMentions, knownCommands) {
         UserPromptCapsuleParser.parse(
             promptText = remainingPromptText,
             attachedMentions = remainingMentions,
             userInputItems = longTextSplit.bubbleUserInputItems,
+            known = knownCommands,
         )
     }
     val copyableText = remember(text, longTextSplit, parsedPrompt) {
         if (longTextSplit.cards.isEmpty()) {
-            if (parsedPrompt.hasInlineCapsules) parsedPrompt.accessibilityText else text
+            if (parsedPrompt.hasInlineCapsules) parsedPrompt.copyText else text
         } else if (!text.isNullOrBlank() && !parsedPrompt.hasInlineCapsules) {
             text
         } else {
             buildList {
                 longTextSplit.cards.forEach { add(it.text) }
                 val trailing = if (parsedPrompt.hasInlineCapsules) {
-                    parsedPrompt.accessibilityText
+                    parsedPrompt.copyText
                 } else {
                     remainingPromptText
                 }
@@ -855,24 +855,6 @@ internal fun UserInputStepView(
                     }
                 }
 
-                // Non-image attachment chips positioned cleanly above bubble (Board 090)
-                if (nonImageMedia.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(UeSpec.Distance.INLINE.dp, Alignment.End),
-                        verticalArrangement = Arrangement.spacedBy(UeSpec.Distance.INLINE.dp),
-                    ) {
-                        nonImageMedia.forEach { media ->
-                            val targetUri = media.uri ?: return@forEach
-                            PromptCapsuleChip(
-                                capsule = PromptCapsule(kind = PromptCapsuleKind.FILE, label = media.label),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(style.radii.chip))
-                                    .clickable(role = Role.Button) { previewArtifactUri = targetUri },
-                            )
-                        }
-                    }
-                }
-
                 if (longTextSplit.cards.isNotEmpty() || hasTextBubbleBody) {
                     Box {
                         Column(
@@ -943,6 +925,23 @@ internal fun UserInputStepView(
                                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
+                                        nonImageMedia.forEach { media ->
+                                            val targetUri = media.uri ?: return@forEach
+                                            val file = PromptCapsule(
+                                                kind = PromptCapsuleKind.FILE,
+                                                label = media.label,
+                                                targetUri = targetUri,
+                                            )
+                                            PromptCapsuleWords(
+                                                capsules = listOf(file),
+                                                textColor = effectiveTextColor,
+                                                modifier = Modifier
+                                                    .clickable(role = Role.Button) { previewArtifactUri = targetUri }
+                                                    // Room for the finger inside the bubble, which cuts off what is outside.
+                                                    .padding(vertical = style.spacing.s2)
+                                                    .testTag("step-user-file-${media.label}"),
+                                            )
+                                        }
                                         if (parsedPrompt.hasInlineCapsules) {
                                             UserPromptInlineText(
                                                 parsed = parsedPrompt,

@@ -524,6 +524,10 @@ object AntigravityMotion {
         fun heightSpec(reducedMotion: Boolean = false): FiniteAnimationSpec<IntSize> =
             Springs.fastSpatial(reducedMotion, IntSize.VisibilityThreshold)
 
+        /** The text goes to its place under the chips, or back up without them, as the box changes its height. */
+        fun textPlaceSpec(reducedMotion: Boolean = false): FiniteAnimationSpec<Dp> =
+            Springs.fastSpatial(reducedMotion, Dp.VisibilityThreshold)
+
         /** The model's capsule fades in once the text has gone up (`150ms` after `120ms`). */
         fun toolbarFadeSpec(
             expanding: Boolean,
