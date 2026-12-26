@@ -1632,6 +1632,10 @@ public struct AntigravityRootContainerView: View {
             LiveActivityShowcaseScene(store: store)
         case .widgets:
             PocketIonWidgetSpecShowcaseView()
+        case .islandNotice:
+            IslandNoticeShowcaseView()
+        case .islandNoticeLive:
+            IslandNoticeShowcaseView(playsLive: true)
         case .activitySwarm:
             SwarmBoardSheetView(store: store, stepIndex: 0)
         case .richMediaStress, .markdownPreviewStress, .stepsRailRunning, .stepsRailDone, .stepsRailOpen, .stepsRailWaiting,
