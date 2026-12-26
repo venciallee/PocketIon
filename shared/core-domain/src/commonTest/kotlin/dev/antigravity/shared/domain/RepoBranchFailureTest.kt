@@ -31,6 +31,7 @@ class RepoBranchFailureTest {
             }
             assertEquals(SheetListFailure.Kind.NO_ANSWER, kindAfter(HttpStatusCode.GatewayTimeout))
             assertEquals(SheetListFailure.Kind.SIGN_IN, kindAfter(HttpStatusCode.Unauthorized))
+            assertEquals(SheetListFailure.Kind.SIGN_IN, kindAfter(HttpStatusCode.Forbidden))
             assertNull(kindAfter(HttpStatusCode.OK, """{"repos":[]}"""), "A folder without a repository isn't a failure")
             assertNull(kindAfter(HttpStatusCode.NotFound, """{"code":"unimplemented","message":"GetRepoInfos is not implemented"}"""))
         }
@@ -41,6 +42,12 @@ class RepoBranchFailureTest {
         val store = WorkspaceAndAutomationStore()
         store.fetchRepoBranches(client = null, repoUri = repo)
         assertEquals(SheetListFailure.Kind.NO_ANSWER, store.repoBranchFailure(repo)?.kind)
+
+        val heldBack = WorkspaceAndAutomationStore()
+        heldBack.fetchRepoBranches(clientResponding(HttpStatusCode.OK, answer), repo, isScreenVisible = false)
+        assertNull(heldBack.repoBranchFailure(repo), "Nobody looks")
+        heldBack.fetchRepoBranches(clientResponding(HttpStatusCode.OK, answer), repo, isUnderPressure = true)
+        assertEquals(SheetListFailure.Kind.NO_ANSWER, heldBack.repoBranchFailure(repo)?.kind)
 
         val verification = WorkspaceAndAutomationStore()
         verification.fetchRepoBranches(client = null, repoUri = repo, isVerificationMode = true)
@@ -60,6 +67,29 @@ class RepoBranchFailureTest {
             val retry = client { duringRetry = store.repoBranchFailure(repo) }
             store.fetchRepoBranches(retry, repo, forceRefresh = true)
             assertEquals(SheetListFailure.Kind.NO_ANSWER, duringRetry?.kind)
+            assertNull(store.repoBranchFailure(repo))
+        }
+    }
+
+    @Test
+    fun aSignInThatRanOutLaterReplacesTheOldReason() = runTest {
+        val signIn = SheetListFailure(SheetListFailure.Kind.SIGN_IN)
+        val noAnswer = SheetListFailure(SheetListFailure.Kind.NO_ANSWER)
+        val store = WorkspaceAndAutomationStore()
+        store.fetchRepoBranches(client = null, repoUri = repo, failureWithoutClient = noAnswer)
+        store.fetchRepoBranches(client = null, repoUri = repo, failureWithoutClient = signIn)
+        assertEquals(signIn, store.repoBranchFailure(repo))
+        store.fetchRepoBranches(client = null, repoUri = repo, failureWithoutClient = noAnswer)
+        assertEquals(signIn, store.repoBranchFailure(repo), "What was said first stays")
+    }
+
+    @Test
+    fun anotherComputerStartsWithoutTheFailureOfTheLast() = runTest {
+        withContext(Dispatchers.Default) {
+            val store = WorkspaceAndAutomationStore()
+            store.fetchRepoBranches(clientResponding(HttpStatusCode.GatewayTimeout), repo)
+            assertEquals(SheetListFailure.Kind.NO_ANSWER, store.repoBranchFailure(repo)?.kind)
+            store.resetRepoBranchesCache()
             assertNull(store.repoBranchFailure(repo))
         }
     }

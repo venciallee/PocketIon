@@ -49,7 +49,7 @@ public data class BranchSheet(
             val rows = matching(all, query)
             val what = language.t("load branches", "加载分支")
             val hasRows = stored.isNotEmpty() || needsNoComputer || (firstLoadEnded && !isRetrying && !isOffline && failure == null)
-            val base = SheetListState.of(
+            fun state(hasRows: Boolean) = SheetListState.of(
                 hasRows = hasRows,
                 isLoading = isRetrying || (!firstLoadEnded && !isOffline),
                 isOffline = isOffline && !needsNoComputer,
@@ -59,26 +59,37 @@ public data class BranchSheet(
                 language = language,
                 isPhoneOffline = isPhoneOffline && !needsNoComputer,
             )
+            val base = state(hasRows)
             val total = all.size.takeIf { hasRows }
             val body = base.body
-            if (body is SheetListState.Body.Failed) {
-                val message = sentence(body.message, language) + language.t(" ", "") + UeWords.startOn(project.defaultBranchName, language)
-                return BranchSheet(emptyList(), total, SheetListState(body.copy(message = message)))
-            }
+            if (body is SheetListState.Body.Failed) return failed(body, total, project, language)
             if (body != SheetListState.Body.Content) return BranchSheet(emptyList(), total, base)
 
             val isSearching = query.isNotBlank()
-            if (rows.isEmpty() && !isAskingForQuery) return BranchSheet(rows, total, SheetListState(SheetListState.Body.Empty))
+            val isAsking = isRetrying || (isSearching && isAskingForQuery)
             val last = base.lastRow
+            if (rows.isEmpty() && !isAsking) {
+                // Only what the phone has was searched. The computer may know one that fits, so "no matches" would be a guess.
+                val unanswered = if (last == null) null else state(hasRows = false).body as? SheetListState.Body.Failed
+                return unanswered?.let { failed(it, total, project, language) }
+                    ?: BranchSheet(rows, total, SheetListState(SheetListState.Body.Empty))
+            }
             val lastRow = when {
-                rows.size > shown || (isSearching && isAskingForQuery) -> SheetListState.LastRow.Loading
+                rows.isEmpty() || (isSearching && isAskingForQuery) -> SheetListState.LastRow.Loading
+                // Before the ring of the next page: that one comes from the phone, whatever this row says.
                 last is SheetListState.LastRow.Failed && failure?.kind != SheetListFailure.Kind.SIGN_IN ->
                     SheetListState.LastRow.Failed(UeWords.couldnt(language.t("load more", "加载更多"), language))
                 last != null -> last
+                rows.size > shown -> SheetListState.LastRow.Loading
                 isSearching || needsNoComputer || all.size < 2 -> null
                 else -> SheetListState.LastRow.Note(UeWords.allBranches(all.size, language))
             }
             return BranchSheet(rows, total, base.copy(lastRow = lastRow))
+        }
+
+        private fun failed(body: SheetListState.Body.Failed, total: Int?, project: ProjectWorkspace, language: AppLanguage): BranchSheet {
+            val message = sentence(body.message, language) + language.t(" ", "") + UeWords.startOn(project.defaultBranchName, language)
+            return BranchSheet(emptyList(), total, SheetListState(body.copy(message = message)))
         }
 
         /**
@@ -112,7 +123,7 @@ public data class BranchSheet(
         }
 
         /** Only to draw it: lets a line end after `/`, `-`, `_` and `.`. Read aloud, copy and test the name itself. */
-        public fun breakable(text: String): String = text.replace(Regex("[/_.-](?=.)")) { it.value + ZERO_WIDTH_SPACE }
+        public fun breakable(text: String): String = text.replace(lineMayEndAfter) { it.value + ZERO_WIDTH_SPACE }
 
         /**
          * The time at the right, made from the age the computer sent when it was asked ([fetchedAtEpochMs], 0: unknown).
@@ -135,7 +146,7 @@ public data class BranchSheet(
         /** 12m, 5h, 3d, 2w, 1mo, 1y, now. A month counts 30 days, a year 365. */
         private fun ageSeconds(label: String): Long? {
             if (label == "now" || label == "just now") return 0
-            val (count, unit) = Regex("""(\d{1,6})\s?(mo|[smhdwy])(?: ago)?""").matchEntire(label)?.destructured ?: return null
+            val (count, unit) = age.matchEntire(label)?.destructured ?: return null
             val each = when (unit) {
                 "s" -> 1L
                 "m" -> 60L
@@ -168,5 +179,7 @@ public data class BranchSheet(
             if (text.isEmpty() || text.last() in ".!?。！？") text else text + language.t(".", "。")
 
         private const val ZERO_WIDTH_SPACE = "\u200B"
+        private val lineMayEndAfter = Regex("[/_.-](?=.)")
+        private val age = Regex("""(\d{1,6})\s?(mo|[smhdwy])(?: ago)?""")
     }
 }

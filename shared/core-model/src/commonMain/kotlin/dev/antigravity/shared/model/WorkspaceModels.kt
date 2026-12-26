@@ -898,12 +898,13 @@ public data class RepoBranchInfo(
         }
 }
 
-private val homePath = Regex("""^/(?:Users|home)/[^/]+(/.*)$""")
+private val homePath = Regex("""^/(?:Users|home)/[^/]+(/.*)?$""")
 
 /** `file:///Users/alex/code/ledger-svc` → `~/code/ledger-svc` */
 internal fun homeRelativePath(raw: String): String {
-    val path = raw.removePrefix("file://")
-    return homePath.matchEntire(path)?.let { "~${it.groupValues[1]}" } ?: path
+    // Only an address is encoded. A path may have a % of its own.
+    val path = if (raw.startsWith("file://")) percentDecodeUtf8(raw.removePrefix("file://")) else raw
+    return homePath.matchEntire(path)?.let { "~${it.groupValues[1].trimEnd('/')}" } ?: path
 }
 
 @Serializable

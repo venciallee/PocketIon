@@ -2029,10 +2029,13 @@ public class WorkspaceAndAutomationStore(
         }
     }
 
-    /** Nothing stored and nobody to ask: the sheet has to say so instead of waiting. */
+    /**
+     * Nothing stored and nobody to ask: the sheet has to say so instead of waiting. What a computer said when it was asked
+     * is worth more than "no answer", but a sign-in that ran out since then is what has to be done first.
+     */
     private fun markRepoBranchesUnanswered(key: String, why: SheetListFailure?) {
         _state.update { prev ->
-            if (key in prev.repoBranchFailureByKey) prev
+            if (key in prev.repoBranchFailureByKey && why?.kind != SheetListFailure.Kind.SIGN_IN) prev
             else prev.copy(repoBranchFailureByKey = prev.repoBranchFailureByKey + (key to (why ?: SheetListFailure(SheetListFailure.Kind.NO_ANSWER))))
         }
     }

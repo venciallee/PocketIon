@@ -97,7 +97,9 @@ class BranchSheetTest {
         assertEquals(LastRow.Note("All 214 branches"), last())
         assertEquals(LastRow.Note("共 214 个分支"), last(language = AppLanguage.ZH_HANS))
         assertEquals(LastRow.Loading, last(shown = 200))
-        assertEquals(LastRow.Loading, last(shown = 200, failure = noAnswer), "First the ones that are there")
+        assertEquals(LastRow.Failed("Couldn’t load more"), last(shown = 200, failure = noAnswer), "Said at once, not after the last page")
+        assertEquals(LastRow.Note("MacBook Pro is offline"), last(shown = 50, isOffline = true))
+        assertEquals(LastRow.Loading, last(shown = 200, failure = noAnswer, isRetrying = true))
         assertEquals(LastRow.Failed("Couldn’t load more"), last(failure = noAnswer))
         assertEquals(LastRow.Failed("无法加载更多"), last(failure = noAnswer, language = AppLanguage.ZH_HANS))
         assertEquals(LastRow.Failed("Sign in again on MacBook Pro, then retry."), last(failure = signIn))
@@ -117,6 +119,30 @@ class BranchSheetTest {
         assertEquals(3, sheet(some, query = "clock").total, "The field keeps counting all")
         assertEquals(SheetListState(Body.Content, LastRow.Loading), sheet(some, query = "payroll", isAskingForQuery = true).list)
         assertEquals(SheetListState(Body.Empty), sheet(some, query = "payroll").list)
+    }
+
+    @Test
+    fun nothingFitsIsOnlySaidWhenTheComputerWasAsked() {
+        fun list(
+            isRetrying: Boolean = false, isAsking: Boolean = false, isOffline: Boolean = false,
+            failure: SheetListFailure? = null, language: AppLanguage = AppLanguage.ENGLISH,
+        ) = sheet(many, query = "payroll", isRetrying = isRetrying, isAskingForQuery = isAsking, isOffline = isOffline, failure = failure, language = language)
+
+        fun failed(message: String) = SheetListState(Body.Failed("Couldn’t load branches", message))
+        assertEquals(SheetListState(Body.Empty), list().list)
+        assertEquals(failed("MacBook Pro didn’t answer. You can start on main."), list(failure = noAnswer).list)
+        assertEquals(failed("MacBook Pro is offline. You can start on main."), list(isOffline = true).list)
+        assertEquals(failed("Sign in again on MacBook Pro, then retry. You can start on main."), list(failure = signIn).list)
+        assertEquals(
+            SheetListState(Body.Failed("无法加载分支", "MacBook Pro 没有回应。可以先从 main 开始。")),
+            list(failure = noAnswer, language = AppLanguage.ZH_HANS).list,
+        )
+        assertEquals(214, list(failure = noAnswer).total, "The field keeps counting all")
+
+        val waits = SheetListState(Body.Content, LastRow.Loading)
+        assertEquals(waits, list(isRetrying = true, failure = noAnswer).list, "Retry shows the ring")
+        assertEquals(waits, list(isAsking = true, failure = noAnswer).list, "An old failure doesn't hide a new question")
+        assertEquals(SheetListState(Body.Empty), sheet(needsNoComputer = true, query = "payroll", failure = noAnswer).list, "Cloud asks nobody")
     }
 
     @Test
