@@ -161,6 +161,22 @@ class AutomationFailureReportingTest {
     }
 
     @Test
+    fun aPulledListLeavesOnlyAnExpiredSignInToThePage() = runTest {
+        withContext(Dispatchers.Default) {
+            val store = WorkspaceAndAutomationStore()
+            store.seedAutomation("auto-a")
+            var timesTold = 0
+
+            store.readAutomations(client = null, onFailureBesideList = { timesTold += 1 })
+            assertEquals(1, timesTold)
+
+            store.readAutomations(client = rejectingClient(), onFailureBesideList = { timesTold += 1 })
+            assertEquals(1, timesTold)
+            assertFalse(store.state.value.automationsLoadError.isNullOrBlank())
+        }
+    }
+
+    @Test
     fun anActionErrorBelongsToItsAutomationOnly() = runTest {
         withContext(Dispatchers.Default) {
             val store = WorkspaceAndAutomationStore()

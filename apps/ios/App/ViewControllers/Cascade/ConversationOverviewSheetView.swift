@@ -157,6 +157,8 @@ public struct ConversationOverviewSheetView: View {
         !store.isVerificationMode && (store.hasPairedBackend || store.isLiveBackendConnected)
     }
 
+    private var canPull: Bool { !store.isVerificationMode && store.hasPairedBackend }
+
     private var isOffline: Bool {
         showcase == .offline || store.isOpenConversationOffline
     }
@@ -260,6 +262,7 @@ public struct ConversationOverviewSheetView: View {
                 empty: "overview-empty-state",
                 failed: "artifacts-failed"
             ),
+            onRefresh: canPull ? { await store.refreshArtifactsFromPull() } : nil,
             onClose: { store.presentedSheet = nil }
         ) {
             if !tabs.isEmpty {

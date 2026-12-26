@@ -107,6 +107,7 @@ public enum ChatMessageContextPreviewFormatter {
         userInputItems: [UserInputItem] = [],
         attachmentCount: Int = 0,
         isChinese: Bool = false,
+        known: KnownCommands = .builtIn,
         maxCharacters: Int = defaultUserMaxCharacters,
         maxLines: Int = defaultUserMaxLines
     ) -> String {
@@ -129,7 +130,8 @@ public enum ChatMessageContextPreviewFormatter {
                 let parsed = UserPromptCapsuleParser.parse(
                     promptText: rawTrimmed.isEmpty ? nil : rawTrimmed,
                     attachedMentions: contextChips,
-                    userInputItems: userInputItems
+                    userInputItems: userInputItems,
+                    known: known
                 )
                 let candidate = parsed.hasInlineCapsules ? parsed.accessibilityText : rawTrimmed
                 let cleaned = candidate.trimmingCharacters(in: .whitespacesAndNewlines)

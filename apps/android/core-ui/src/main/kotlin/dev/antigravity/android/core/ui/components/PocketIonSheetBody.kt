@@ -24,12 +24,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -56,7 +60,9 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Grey rows that were seen stay for at least half a second, so that a quick answer doesn't make them flash. */
 @Composable
@@ -87,6 +93,7 @@ internal fun SheetBody(
     lastRow: SheetLastRow?,
     hasPinned: Boolean,
     tags: SheetTags,
+    onRefresh: (suspend () -> Unit)?,
     content: SheetListScope.() -> Unit,
 ) {
     updateTransition(shown, label = "sheet-state").Crossfade(
@@ -96,12 +103,49 @@ internal fun SheetBody(
     ) { target ->
         when (target) {
             is SheetContentState.Loading -> SheetSkeletonRows(skeleton, loadingWhat, tags)
-            is SheetContentState.Content -> SheetRowsList(listState, lastRow, hasPinned, tags, content)
+            is SheetContentState.Content -> if (onRefresh == null) {
+                SheetRowsList(listState, lastRow, hasPinned, tags, content)
+            } else {
+                PulledSheetRows(onRefresh, tags) { SheetRowsList(listState, lastRow, hasPinned, tags, content) }
+            }
             is SheetContentState.Empty -> SheetMessage(place, target.title, target.message, null, tags.empty, tags)
             is SheetContentState.Failed ->
                 SheetMessage(place, target.title, target.message, target.onRetry, tags.failed, tags)
         }
     }
+}
+
+/** The ring lies over the rows, as on a page. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PulledSheetRows(onRefresh: suspend () -> Unit, tags: SheetTags, rows: @Composable () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val pullState = rememberPullToRefreshState()
+    var isRefreshing by remember { mutableStateOf(false) }
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = {
+            if (!isRefreshing) {
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    isRefreshing = true
+                    try {
+                        onRefresh()
+                    } finally {
+                        isRefreshing = false
+                    }
+                }
+            }
+        },
+        state = pullState,
+        indicator = {
+            AntigravityPullToRefreshIndicator(
+                state = pullState,
+                isRefreshing = isRefreshing,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        },
+        modifier = Modifier.fillMaxWidth().testTag(tags.refresh),
+    ) { rows() }
 }
 
 @Composable

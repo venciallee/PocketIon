@@ -200,6 +200,14 @@ public struct ScopedWorkspaceSyncResult: Sendable, Equatable {
     /// Same as `backgroundSyncHostUuids`, for Cloud.
     public let cloudSyncsInBackground: Bool
 
+    /// A computer is online, didn't answer and isn't asked in the background. The cloud can't answer for it: its list on
+    /// the phone is still the old one.
+    var isOnlyFromCloud: Bool {
+        refreshedCloud && refreshedLocalHostUuids.isEmpty && relayInstances.contains {
+            $0.status.isReachable && !backgroundSyncHostUuids.contains($0.uuid)
+        }
+    }
+
     public var effectiveAuthoritativeSummaryLocalHostUuids: Set<String> {
         authoritativeSummaryLocalHostUuids ?? refreshedLocalHostUuids
     }

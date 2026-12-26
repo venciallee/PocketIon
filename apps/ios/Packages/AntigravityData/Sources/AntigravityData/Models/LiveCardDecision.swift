@@ -163,6 +163,26 @@ extension AntigravityActivityAttributes.ContentState {
         }
     }
 
+    /// The word beside the mark on the small card (Smart Stack on the Watch). `isAnswer`: it answers a tap and is green,
+    /// like the check elsewhere. Otherwise it has the colour of the state.
+    public func smallCardBadge(isChinese: Bool, isStale: Bool) -> (word: String, isAnswer: Bool) {
+        if isStale { return (isChinese ? "离线" : "Offline", false) }
+        if isJustRead == true {
+            return (AntigravityActivityAttributes.UserActionKind.markRead.confirmationLabel(isChinese: isChinese), true)
+        }
+        if processingAction != nil { return (isChinese ? "发送中" : "Sending", false) }
+        if isJustAllowed == true {
+            return (AntigravityActivityAttributes.UserActionKind.approve.confirmationLabel(isChinese: isChinese), true)
+        }
+        switch phase {
+        case .waitingApproval: return (isChinese ? "等你处理" : "Needs you", false)
+        case .unread: return (isChinese ? "新回复" : "New reply", false)
+        case .completed: return (isChinese ? "已完成" : "Done", true)
+        case .failed: return (isChinese ? "失败" : "Failed", false)
+        case .running: return (compactTrailingText(isChinese: isChinese) ?? (isChinese ? "运行中" : "Running"), false)
+        }
+    }
+
     fileprivate func showingProgress(of action: AntigravityActivityAttributes.UserActionKind) -> Self {
         var next = self
         next.processingAction = action
