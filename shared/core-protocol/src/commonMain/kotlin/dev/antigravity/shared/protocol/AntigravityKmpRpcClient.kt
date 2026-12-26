@@ -7841,7 +7841,7 @@ public class AntigravityKmpRpcClient(
         val isWeakRelayForProjects = channel == RemoteConnectionChannel.CLOUD_RELAY && isWeakNetworkLink()
         if (isWeakRelayForProjects && !forceRefresh) return false
         val effectiveBudget = if (channel == RemoteConnectionChannel.CLOUD_RELAY) {
-            totalBudgetMs.coerceAtLeast(2_000L)
+            totalBudgetMs.coerceAtLeast(if (forceRefresh) 8_000L else 2_000L)
         } else {
             minOf(totalBudgetMs, 3_000L).coerceAtLeast(1_000L)
         }
@@ -7850,7 +7850,13 @@ public class AntigravityKmpRpcClient(
         } else {
             minOf(perCallTimeoutMs, 2_500L)
         }
-        val beforeCount = stateMutex.withLock { cachedLocalProjectsByHostAndId.size }
+        val hostKey = stateMutex.withLock { hostCapabilityKey(instanceUuidOverride) }
+        val hostPrefix = "$hostKey|"
+        val beforeHostSnapshot = stateMutex.withLock {
+            cachedLocalProjectsByHostAndId.entries
+                .filter { it.key.startsWith(hostPrefix) }
+                .associate { it.key to it.value }
+        }
         withSafeTimeoutOrNull(effectiveBudget + 150L) {
             ensureLocalProjectIndex(
                 instanceUuidOverride = instanceUuidOverride,
@@ -7859,10 +7865,13 @@ public class AntigravityKmpRpcClient(
                 totalBudgetMs = effectiveBudget,
             )
         }
-        val afterCount = stateMutex.withLock { cachedLocalProjectsByHostAndId.size }
-        return afterCount != beforeCount || stateMutex.withLock {
-            val hostKey = hostCapabilityKey(instanceUuidOverride)
-            (lastLocalProjectFetchMsByHost[hostKey] ?: 0L) > 0L
+        return stateMutex.withLock {
+            val afterHostSnapshot = cachedLocalProjectsByHostAndId.entries
+                .filter { it.key.startsWith(hostPrefix) }
+                .associate { it.key to it.value }
+            afterHostSnapshot != beforeHostSnapshot ||
+                afterHostSnapshot.isNotEmpty() ||
+                (lastLocalProjectFetchMsByHost[hostKey] ?: 0L) > 0L
         }
     }
 
@@ -7887,6 +7896,7 @@ public class AntigravityKmpRpcClient(
         perCallTimeoutMs: Long? = null,
         lightweightPoll: Boolean = false,
         awaitLocalProjectIndex: Boolean = true,
+        forceLocalProjectIndexRefresh: Boolean = false,
     ): FederatedWorkspaceSyncResult = fetchFederatedWorkspacesAndSummariesInternal(
         skipRelayListRefresh = skipRelayListRefresh,
         targetInstanceUuid = targetInstanceUuid,
@@ -7896,6 +7906,7 @@ public class AntigravityKmpRpcClient(
         perCallTimeoutMs = perCallTimeoutMs,
         lightweightPoll = lightweightPoll,
         awaitLocalProjectIndex = awaitLocalProjectIndex,
+        forceLocalProjectIndexRefresh = forceLocalProjectIndexRefresh,
     )
 
     private suspend fun fetchFederatedWorkspacesAndSummariesInternal(
@@ -7911,6 +7922,7 @@ public class AntigravityKmpRpcClient(
         isInitialHandshake: Boolean = false,
         outTrajectorySucceededUuids: MutableSet<String>? = null,
         awaitLocalProjectIndex: Boolean = true,
+        forceLocalProjectIndexRefresh: Boolean = false,
     ): FederatedWorkspaceSyncResult {
         val startMs = currentTimeMillis()
         if (channel == RemoteConnectionChannel.DIRECT_HOST) {
@@ -7949,7 +7961,7 @@ public class AntigravityKmpRpcClient(
                             withSafeTimeoutOrNull(localProjBudgetMs + 150L) {
                                 ensureLocalProjectIndex(
                                     instanceUuidOverride = null,
-                                    forceRefresh = false,
+                                    forceRefresh = forceLocalProjectIndexRefresh,
                                     perCallTimeoutMs = localProjBudgetMs,
                                     totalBudgetMs = localProjBudgetMs,
                                 )
@@ -8300,13 +8312,13 @@ public class AntigravityKmpRpcClient(
                         } else {
                             minOf(instCallTimeoutMs, 2_500L)
                         }
-                        val localProjDeferred = if (awaitLocalProjectIndex && !lightweightPoll && !isWeakRelayForProjects && (!isInitialHandshake || isPrimaryTarget)) {
+                        val localProjDeferred = if (awaitLocalProjectIndex && !lightweightPoll && (!isWeakRelayForProjects || forceLocalProjectIndexRefresh) && (!isInitialHandshake || isPrimaryTarget)) {
                             async {
                                 try {
                                     withSafeTimeoutOrNull(localProjBudgetMs + 150L) {
                                         ensureLocalProjectIndex(
                                             instanceUuidOverride = inst.uuid,
-                                            forceRefresh = false,
+                                            forceRefresh = forceLocalProjectIndexRefresh,
                                             perCallTimeoutMs = localProjPerCallMs,
                                             totalBudgetMs = localProjBudgetMs,
                                         )
@@ -22186,7 +22198,7 @@ public class AntigravityKmpRpcClient(
             val withScheme = if (trimmed.startsWith("/")) "file://$trimmed" else trimmed
             return percentDecodeGrpcMessage(withScheme).trimEnd('/')
         }
-        val rawResources = projObj["projectResources"]
+        val rawResources = projObj["projectResources"] ?: projObj["project_resources"]
         val resources: JsonArray = when (rawResources) {
             is JsonObject -> rawResources["resources"] as? JsonArray ?: JsonArray(emptyList())
             is JsonArray -> rawResources
@@ -22195,19 +22207,26 @@ public class AntigravityKmpRpcClient(
         for (entry in resources) {
             val resObj = entry as? JsonObject ?: continue
             val folderObj = (resObj["gitFolder"] as? JsonObject)
+                ?: (resObj["git_folder"] as? JsonObject)
                 ?: (resObj["localFolder"] as? JsonObject)
+                ?: (resObj["local_folder"] as? JsonObject)
                 ?: (resObj["workspaceFolder"] as? JsonObject)
+                ?: (resObj["workspace_folder"] as? JsonObject)
                 ?: continue
             val candidate = listOf(
                 (folderObj["folderUri"] as? JsonPrimitive)?.contentOrNull,
+                (folderObj["folder_uri"] as? JsonPrimitive)?.contentOrNull,
                 (folderObj["workspaceUri"] as? JsonPrimitive)?.contentOrNull,
+                (folderObj["workspace_uri"] as? JsonPrimitive)?.contentOrNull,
                 (folderObj["path"] as? JsonPrimitive)?.contentOrNull,
             ).firstOrNull { !it.isNullOrBlank() }?.trim() ?: continue
             val normalized = normalizeLocalWorkspaceUriKey(candidate)
             if (normalized.isNotEmpty()) {
                 val branch = listOf(
                     (folderObj["gitBranch"] as? JsonPrimitive)?.contentOrNull,
+                    (folderObj["git_branch"] as? JsonPrimitive)?.contentOrNull,
                     (folderObj["activeBranch"] as? JsonPrimitive)?.contentOrNull,
+                    (folderObj["active_branch"] as? JsonPrimitive)?.contentOrNull,
                     (folderObj["branch"] as? JsonPrimitive)?.contentOrNull,
                 ).firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty()
                 return ExtractedLocalProjectFolder(
@@ -22219,7 +22238,9 @@ public class AntigravityKmpRpcClient(
         }
         val topLevel = listOf(
             (projObj["folderUri"] as? JsonPrimitive)?.contentOrNull,
+            (projObj["folder_uri"] as? JsonPrimitive)?.contentOrNull,
             (projObj["workspaceUri"] as? JsonPrimitive)?.contentOrNull,
+            (projObj["workspace_uri"] as? JsonPrimitive)?.contentOrNull,
             (projObj["path"] as? JsonPrimitive)?.contentOrNull,
         ).firstOrNull { !it.isNullOrBlank() }?.trim()
         if (topLevel != null) {
@@ -22227,7 +22248,9 @@ public class AntigravityKmpRpcClient(
             if (normalized.isNotEmpty()) {
                 val branch = listOf(
                     (projObj["gitBranch"] as? JsonPrimitive)?.contentOrNull,
+                    (projObj["git_branch"] as? JsonPrimitive)?.contentOrNull,
                     (projObj["activeBranch"] as? JsonPrimitive)?.contentOrNull,
+                    (projObj["active_branch"] as? JsonPrimitive)?.contentOrNull,
                 ).firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty()
                 return ExtractedLocalProjectFolder(
                     workspaceUri = normalizeDisplayUri(topLevel),
@@ -22493,11 +22516,13 @@ public class AntigravityKmpRpcClient(
             perCallTimeoutMs
         }
         val listResp = try {
-            callUnaryJson(
+            callUnaryJsonInternal(
                 method = "ListProjects",
                 body = JsonObject(emptyMap()),
                 instanceUuidOverride = instanceUuidOverride,
                 perCallTimeoutMs = listTimeoutMs,
+                allowMicroCacheWithTimeout = !forceRefresh,
+                forceFreshRead = forceRefresh,
             )
         } catch (e: CancellationException) {
             throw e
@@ -22552,7 +22577,8 @@ public class AntigravityKmpRpcClient(
                                     body = buildJsonObject { put("id", pid) },
                                     instanceUuidOverride = instanceUuidOverride,
                                     perCallTimeoutMs = batchCallTimeoutMs,
-                                    allowMicroCacheWithTimeout = true,
+                                    allowMicroCacheWithTimeout = !forceRefresh,
+                                    forceFreshRead = forceRefresh,
                                 )
                             } catch (e: CancellationException) {
                                 throw e
