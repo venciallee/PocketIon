@@ -28,6 +28,8 @@ public object UeSpec {
         public const val ONE: Int = 56
         /** Row, two lines */
         public const val TWO: Int = 72
+        /** A permission and what it allows */
+        public const val PERMISSION: Int = 72
         /** Height of the tinted badge in that room */
         public const val BADGE: Int = 40
         /** A conversation in the sidebar */
@@ -665,7 +667,7 @@ public object UeWords {
     public fun needsReview(language: AppLanguage): String = language.t("Needs review", "待审查")
     /** The title over what waits for you: on Home, in its sheet, in Background tasks. Not: Waiting, Pending approvals · 待你处理 */
     public fun needsYou(language: AppLanguage): String = language.t("Needs you", "需要确认")
-    /** Shows how to update Antigravity or this app. Not: Update PC, Upgrade */
+    /** Before the name of what is behind: Update Antigravity, and under it the computer; Update PocketIon. Not: Update PC, Upgrade · 更新电脑端 */
     public fun update(language: AppLanguage): String = language.t("Update", "更新")
     /** The title over which Antigravity and which PocketIon go together, when nothing has to be updated. Not: Version compatibility */
     public fun versions(language: AppLanguage): String = language.t("Versions", "版本")

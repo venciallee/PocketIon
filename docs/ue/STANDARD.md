@@ -187,6 +187,7 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | Room for a row’s icon | 34 | 40 | `Row.slot` |
 | Row, one line | 52 | 56 | `Row.one` |
 | Row, two lines | 60 | 72 | `Row.two` |
+| A permission and what it allows | 70 | 72 | `Row.permission` |
 | Height of the tinted badge in that room | 28 | 40 | `Row.badge` |
 | A conversation in the sidebar | 44 | 48 | `Row.conversation` |
 | The dot in front of a row’s second line | 7 | 7 | `Row.dot` |
@@ -617,7 +618,7 @@ That is iPhone. Android has the ripple.
 | Reconnect | 重新连接 | The button under a computer that can’t be reached | Connect again, Retry |
 | Needs review | 待审查 | An artifact that waits for you to read it, in amber | Draft ready, Review needed |
 | Needs you | 需要确认 | The title over what waits for you: on Home, in its sheet, in Background tasks | Waiting, Pending approvals · 待你处理 |
-| Update | 更新 | Shows how to update Antigravity or this app | Update PC, Upgrade |
+| Update | 更新 | Before the name of what is behind: Update Antigravity, and under it the computer; Update PocketIon | Update PC, Upgrade · 更新电脑端 |
 | Versions | 版本 | The title over which Antigravity and which PocketIon go together, when nothing has to be updated | Version compatibility |
 | Update available | 发现新版本 | The title over what is new in a version of this app that can be had | Update Available, New version |
 | Enjoying PocketIon? | 喜欢 PocketIon 吗？ | The title over where this app can be rated | Rate us |
