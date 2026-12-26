@@ -133,8 +133,8 @@ fun RemoteFolderPickerDialog(
         manualPathInput = normalized
         isLoading = true
         inlineError = null
+        val rpcClient = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
         try {
-            val rpcClient = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
             val loaded = coordinator.workspaceStore.readRemoteDirectory(
                 client = rpcClient,
                 path = normalized,
@@ -152,7 +152,7 @@ fun RemoteFolderPickerDialog(
             entries = emptyList()
             isLoading = false
             coordinator.connectionStore.recordDiagnosticEvent("FolderPicker.readFailed", e.message.orEmpty())
-            val failure = DiffLoadFailure.from(e, unsupportedMessage = unsupportedBrowseCopy)
+            val failure = DiffLoadFailure.from(e, unsupportedMessage = unsupportedBrowseCopy, channel = rpcClient?.channel)
             isReadDirUnsupported = failure.kind == DiffLoadFailure.Kind.UNSUPPORTED
             loadFailure = failure
         }
@@ -740,6 +740,9 @@ internal fun FolderNotOpened(
             what = what,
             onRetry = onRetry,
             place = PocketIonStateCardPlace.SHEET,
+            // Through the relay it is this phone's sign-in that has expired, not the computer's.
+            refusedLine = UeWords.googleSignInExpired(LocalAppLanguage.current)
+                .takeIf { failure.listFailure?.isHostRefusal == false },
             isTryingAgain = isTryingAgain,
             retryTestTag = "btn-retry-folder-picker",
             modifier = Modifier.testTag("folder-picker-error-state"),

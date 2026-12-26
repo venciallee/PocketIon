@@ -6120,7 +6120,6 @@ private fun DrawerConversationMark(
         category == SidebarQuickStatusFilter.RUNNING -> {
             PocketIonBrandRingSpinner(
                 size = UeSpec.Ring.INLINE.dp,
-                label = tr("Running", "运行中"),
                 animated = animated,
                 modifier = Modifier.saysState(UeConversationState.RUNNING, LocalAppLanguage.current),
             )

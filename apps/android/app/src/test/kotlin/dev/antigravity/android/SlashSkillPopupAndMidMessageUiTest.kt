@@ -235,12 +235,13 @@ class SlashSkillPopupAndMidMessageUiTest {
     }
 
     @Test
-    fun slashPopupShowsALoadingLineOnlyWhileSkillsAreStillLoading() {
+    fun slashPopupShowsGreyBarsOnlyWhileNothingFitsYet() {
         var isLoading by mutableStateOf(true)
+        var commands by mutableStateOf(emptyList<SlashCommandItem>())
         composeRule.setContent {
             AntigravityTheme(darkTheme = false) {
                 SlashCommandAutocompletePopup(
-                    commands = emptyList(),
+                    commands = commands,
                     hasActiveQuery = true,
                     isLoading = isLoading,
                     onSelectCommand = {},
@@ -250,10 +251,29 @@ class SlashSkillPopupAndMidMessageUiTest {
         }
 
         composeRule.onNodeWithTag("composer-slash-popup").assertIsDisplayed()
-        composeRule.onNodeWithTag("composer-slash-awaiting").assertIsDisplayed()
-        composeRule.onNodeWithText("Loading skills…").assertIsDisplayed()
+        composeRule.onNodeWithTag("composer-slash-awaiting").assertIsDisplayed().assertContentDescriptionEquals("Loading skills")
+        composeRule.onNodeWithTag("composer-slash-loading").assertDoesNotExist()
 
-        composeRule.runOnIdle { isLoading = false }
+        // Once something fits, only a small ring says that more is on its way.
+        composeRule.runOnIdle {
+            commands = listOf(
+                SlashCommandItem(
+                    command = "/goal",
+                    title = "Goal",
+                    summary = "Set a goal",
+                    icon = SemanticIcon.COMMAND_CUSTOM_SKILL,
+                    category = SlashCommandCategory.CUSTOM_SKILL,
+                ),
+            )
+        }
+        composeRule.onNodeWithTag("composer-slash-item-goal").assertIsDisplayed()
+        composeRule.onNodeWithTag("composer-slash-awaiting").assertDoesNotExist()
+        composeRule.onNodeWithTag("composer-slash-loading").assertContentDescriptionEquals("Loading skills")
+
+        composeRule.runOnIdle {
+            commands = emptyList()
+            isLoading = false
+        }
         composeRule.onNodeWithTag("composer-slash-popup").assertDoesNotExist()
     }
 }

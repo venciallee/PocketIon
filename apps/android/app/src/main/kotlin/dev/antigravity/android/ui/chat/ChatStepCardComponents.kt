@@ -3106,12 +3106,15 @@ private fun StepPlanList(
             ) {
                 val isCurrent = isRunning && stepItem.status == StepPlanStatus.IN_PROGRESS
                 if (isCurrent) {
-                    PocketIonBrandRingSpinner(
-                        size = StepPlanMarkSize,
-                        tint = colors.inkReading,
-                        trackColor = colors.inkMuted.copy(alpha = 0.28f),
-                        animated = isAnimated,
-                    )
+                    // As wide as the other marks, so that the steps stay in one line.
+                    Box(modifier = Modifier.size(StepPlanMarkSize), contentAlignment = Alignment.Center) {
+                        PocketIonBrandRingSpinner(
+                            size = UeSpec.Ring.INLINE.dp,
+                            tint = colors.inkReading,
+                            trackColor = colors.inkMuted.copy(alpha = 0.28f),
+                            animated = isAnimated,
+                        )
+                    }
                 } else {
                     StepPlanMark(status = stepItem.status)
                 }

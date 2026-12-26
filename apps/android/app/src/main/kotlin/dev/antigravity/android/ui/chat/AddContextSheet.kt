@@ -62,12 +62,15 @@ import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonHostLabel
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
+import dev.antigravity.android.core.ui.components.PocketIonLoadingContent
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.PocketIonPageSection
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
+import dev.antigravity.android.core.ui.components.PocketIonStateCard
+import dev.antigravity.android.core.ui.components.PocketIonStateCardPlace
 import dev.antigravity.android.core.ui.components.TimedLine
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
 import dev.antigravity.android.core.ui.icons.LineGlyphs
@@ -80,6 +83,7 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.StateCardRoom
 import dev.antigravity.android.ui.home.AgentsHomeScreen
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
@@ -90,6 +94,8 @@ import dev.antigravity.shared.model.ContextCandidateItem
 import dev.antigravity.shared.model.MentionContextEngine
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.RemoteFolderPathUtils
+import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.WorkspaceFileSearchItem
 import dev.antigravity.shared.model.WorkspaceFileSearchResult
 import dev.antigravity.shared.model.localizedTitle
@@ -526,8 +532,8 @@ fun AddContextSheetScreen(
         var liveSearchResult by remember(drilldownCategory, activeWorkspaceUri) {
             mutableStateOf(WorkspaceFileSearchResult.empty)
         }
-        var isSearchingLiveFiles by remember(drilldownCategory, activeWorkspaceUri) {
-            mutableStateOf(false)
+        var answered by remember(drilldownCategory, activeWorkspaceUri) {
+            mutableStateOf<WorkspaceListQuestion?>(null)
         }
         var searchRetryNonce by remember(drilldownCategory, activeWorkspaceUri) {
             mutableStateOf(0)
@@ -575,6 +581,18 @@ fun AddContextSheetScreen(
                 RemoteFolderPathUtils.fileUriToPath(resolvedBrowseRootUri).trimEnd('/').ifEmpty { "/" }
             }
         }
+        val asksComputer = !coordinator.isVerificationMode && !isCloudSession && (
+            drilldownCategory == ContextCandidateCategory.FILES ||
+                drilldownCategory == ContextCandidateCategory.FOLDER
+            )
+        val question = WorkspaceListQuestion(
+            query = searchQuery,
+            browseRootUri = activeBrowseRootUri,
+            browsePath = currentBrowsePath,
+            instanceUuid = resolvedInstanceUuid,
+            retries = searchRetryNonce,
+        )
+        val isSearchingLiveFiles = asksComputer && answered != question
         val trimmedSearchQuery = searchQuery.trim()
         val isBrowsingDirectory = !coordinator.isVerificationMode &&
             trimmedSearchQuery.isEmpty() &&
@@ -688,15 +706,8 @@ fun AddContextSheetScreen(
             resolvedInstanceUuid,
             searchRetryNonce,
         ) {
-            if (coordinator.isVerificationMode || isCloudSession) {
-                isSearchingLiveFiles = false
-                return@LaunchedEffect
-            }
-            if (drilldownCategory != ContextCandidateCategory.FILES && drilldownCategory != ContextCandidateCategory.FOLDER) {
-                isSearchingLiveFiles = false
-                return@LaunchedEffect
-            }
-            isSearchingLiveFiles = true
+            answered = null
+            if (!asksComputer) return@LaunchedEffect
             val forceRefresh = searchRetryNonce != consumedRetryNonce
             consumedRetryNonce = searchRetryNonce
             val trimmed = searchQuery.trim()
@@ -727,7 +738,7 @@ fun AddContextSheetScreen(
                 }
                 if (browseRes != null) {
                     showDirectoryListing(browseRes)
-                    isSearchingLiveFiles = false
+                    answered = question
                     return@LaunchedEffect
                 }
                 // Host does not support ReadDir (or no local workspace root yet): fall back to flat SearchFiles
@@ -750,7 +761,7 @@ fun AddContextSheetScreen(
                         errorMessage = dev.antigravity.shared.protocol.ProtocolCompatibilityEngine.formatUserFacingRpcError(err),
                     )
                 }
-                isSearchingLiveFiles = false
+                answered = question
                 return@LaunchedEffect
             }
 
@@ -773,7 +784,7 @@ fun AddContextSheetScreen(
                     errorMessage = dev.antigravity.shared.protocol.ProtocolCompatibilityEngine.formatUserFacingRpcError(err),
                 )
             }
-            isSearchingLiveFiles = false
+            answered = question
         }
 
         val toDirectoryCandidate: (WorkspaceFileSearchItem) -> ContextCandidateItem = { item ->
@@ -1067,88 +1078,33 @@ fun AddContextSheetScreen(
                 }
             }
 
-            Box(
+            PocketIonLoadingContent(
+                isLoading = isSearchingLiveFiles && !hasPickerItems,
+                says = UeWords.connectingTo(hostName, lang),
+                alignment = Alignment.Center,
+                placeholder = {
+                    PocketIonBrandRingSpinner(
+                        size = UeSpec.Ring.ALONE.dp,
+                        label = UeWords.loading(
+                            if (isBrowsingDirectory) tr("the folder", "文件夹") else tr("files", "文件"),
+                            lang,
+                        ),
+                    )
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(280.dp),
             ) {
-                if (!coordinator.isVerificationMode && isSearchingLiveFiles && !hasPickerItems) {
-                    Row(
-                        modifier = Modifier.align(Alignment.Center),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(spacing.s10),
-                    ) {
-                        PocketIonBrandRingSpinner(
-                            size = style.iconSizes.row,
-                            tint = colors.slotIonBlue,
-                        )
-                        Text(
-                            text = if (isBrowsingDirectory) {
-                                tr("Loading folder contents…", "正在加载目录内容…")
-                            } else if (drilldownCategory == ContextCandidateCategory.FOLDER) {
-                                tr("Searching workspace folders…", "正在搜索主机文件夹…")
-                            } else {
-                                tr("Searching workspace files…", "正在搜索主机文件…")
-                            },
-                            style = style.typography.bodyMedium,
-                            color = colors.inkSecondary,
-                        )
-                    }
-                } else if (!hasPickerItems) {
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(horizontal = spacing.s20)
-                            .testTag("ctx-workspace-empty-state"),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(spacing.s8),
-                    ) {
-                        Text(
-                            text = if (isBrowsingDirectory) {
-                                if (drilldownCategory == ContextCandidateCategory.FOLDER) {
-                                    tr("No subfolders in this directory", "此目录下没有子文件夹")
-                                } else {
-                                    tr("This folder is empty", "此文件夹为空")
-                                }
-                            } else if (drilldownCategory == ContextCandidateCategory.FOLDER) {
-                                tr("No matching folders found", "未找到匹配的文件夹")
-                            } else {
-                                tr("No matching files found", "未找到匹配的文件")
-                            },
-                            style = style.typography.titleMedium,
-                            color = colors.inkReading,
-                        )
-                        if (isBrowsingDirectory && drilldownCategory == ContextCandidateCategory.FOLDER && currentFolderCandidate != null) {
-                            val isCurrentSelected = currentFolderCandidate.id in liveSelectedIds
-                            Surface(
-                                shape = RoundedCornerShape(100.dp),
-                                color = if (isCurrentSelected) colors.surfaceSelectionTint else colors.surfaceWell,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(100.dp))
-                                    .clickable(role = Role.Button) {
-                                        toggleCandidateSelection(currentFolderCandidate)
-                                    }
-                                    .testTag("btn-ctx-select-current-folder"),
-                            ) {
-                                Text(
-                                    text = if (isCurrentSelected) {
-                                        tr("Selected current folder", "已选择当前文件夹")
-                                    } else {
-                                        tr("Select this folder", "选择当前文件夹")
-                                    },
-                                    style = style.typography.secondary.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.inkReading,
-                                    modifier = Modifier.padding(horizontal = spacing.s14, vertical = spacing.s8),
-                                )
-                            }
-                        } else if (!isBrowsingDirectory) {
-                            Text(
-                                text = tr(
-                                    "Try another keyword or make sure $hostName is online.",
-                                    "请更换搜索关键词，或确认 $hostName 已在线连接。",
-                                ),
-                                style = style.typography.secondary,
-                                color = colors.inkSecondary,
+                if (!hasPickerItems) {
+                    // The banner above says why nothing came, which is not the same as nothing there.
+                    if (liveSearchResult.errorMessage.isNullOrBlank() && liveSearchResult.unsupportedMessage.isNullOrBlank()) {
+                        StateCardRoom {
+                            NothingToAddCard(
+                                query = trimmedSearchQuery,
+                                category = drilldownCategory,
+                                isFolderSelected = currentFolderCandidate != null && currentFolderCandidate.id in liveSelectedIds,
+                                onSelectFolder = currentFolderCandidate?.let { folder -> { toggleCandidateSelection(folder) } },
+                                onClearSearch = { searchQuery = "" },
                             )
                         }
                     }
@@ -1388,6 +1344,64 @@ fun AddContextSheetScreen(
                 }
             }
         }
+    }
+}
+
+/** What the computer was asked for. Only once this very question is answered can its list be called empty. */
+private data class WorkspaceListQuestion(
+    val query: String,
+    val browseRootUri: String,
+    val browsePath: String,
+    val instanceUuid: String?,
+    val retries: Int,
+)
+
+/**
+ * Nothing fits the search, or nothing is in the folder.
+ *
+ * @param onSelectFolder `null` where the folder that is open can't be added
+ */
+@Composable
+private fun NothingToAddCard(
+    query: String,
+    category: ContextCandidateCategory?,
+    isFolderSelected: Boolean,
+    onSelectFolder: (() -> Unit)?,
+    onClearSearch: () -> Unit,
+) {
+    val lang = LocalAppLanguage.current
+    val modifier = Modifier.testTag("ctx-workspace-empty-state")
+    when {
+        query.isNotEmpty() -> PocketIonStateCard(
+            title = UeWords.noMatches(query, lang),
+            place = PocketIonStateCardPlace.SHEET,
+            // `btn-clear-search` is the X in the search field.
+            actionText = UeWords.clearSearch(lang),
+            actionTestTag = "btn-state-clear-search",
+            onActionClick = onClearSearch,
+            modifier = modifier,
+        )
+        category == ContextCandidateCategory.FOLDER -> PocketIonStateCard(
+            title = tr("No subfolders here", "这里没有子文件夹"),
+            place = PocketIonStateCardPlace.SHEET,
+            actionText = if (isFolderSelected) {
+                tr("Selected current folder", "已选择当前文件夹")
+            } else {
+                tr("Select this folder", "选择当前文件夹")
+            },
+            actionTestTag = "btn-ctx-select-current-folder",
+            onActionClick = onSelectFolder,
+            modifier = modifier,
+        )
+        else -> PocketIonStateCard(
+            title = if (category == ContextCandidateCategory.FILES) {
+                tr("This folder is empty", "此文件夹为空")
+            } else {
+                tr("Nothing to add yet", "还没有可添加的内容")
+            },
+            place = PocketIonStateCardPlace.SHEET,
+            modifier = modifier,
+        )
     }
 }
 
