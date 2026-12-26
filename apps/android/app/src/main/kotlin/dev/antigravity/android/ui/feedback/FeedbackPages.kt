@@ -17,7 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import dev.antigravity.android.core.ui.components.AntigravityThinSpinner
+import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
@@ -171,7 +171,7 @@ private fun FeedbackWaiting(text: String) {
         horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AntigravityThinSpinner(size = style.iconSizes.row, tint = style.colors.slotIonBlue)
+        PocketIonBrandRingSpinner(size = style.iconSizes.row)
         Text(text = text, style = style.typography.bodyMedium, color = style.colors.inkSecondary)
     }
 }

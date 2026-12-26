@@ -421,7 +421,7 @@ private fun SwarmWorkerButtons(
     onOpenConversation: ((String) -> Unit)?,
     onMention: (String) -> Unit,
 ) {
-    val mention = tr("Message @$name in Chat", "在主对话中 @$name")
+    val mention = tr("Message @$name in the conversation", "在主对话中 @$name")
     val mentionModifier = Modifier.fillMaxWidth().testTag("btn-swarm-mention-$name")
     if (conversationId == null || onOpenConversation == null) {
         PocketIonPrimaryButton(

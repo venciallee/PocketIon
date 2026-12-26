@@ -38,7 +38,7 @@ fun DesktopCompatUpdateGuideSheet(
     onRetryCheck: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val computer = hostName.trim().ifEmpty { lang.t("Desktop", "桌面端") }
+    val computer = hostName.trim().ifEmpty { lang.t("Computer", "电脑") }
     val versionColor = serverVersionColor(assessment.settingsStatus)
     PocketIonModalSheet(
         kind = SheetKind.Short,

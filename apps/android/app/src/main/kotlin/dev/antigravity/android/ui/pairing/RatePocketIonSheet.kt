@@ -16,6 +16,7 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.links.rememberLinkOpener
+import dev.antigravity.shared.model.PocketIonAppMetadata
 
 /** For an app that didn't come from Google Play, whose own rating can't be asked for. Stays open when a link doesn't open. */
 @Composable

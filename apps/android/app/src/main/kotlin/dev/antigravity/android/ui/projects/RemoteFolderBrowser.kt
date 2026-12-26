@@ -71,7 +71,7 @@ internal class RemoteFolderBrowser(
         get() = (hasRead && path.isNotEmpty() && !isLoading) || (isTyping && typedPath.isNotBlank() && !isWorking)
     val canMakeFolder: Boolean get() = path.isNotEmpty() && !isUnsupported && !isWorking
 
-    private val client get() = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
+    private suspend fun client() = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
 
     fun startTyping() {
         typedPath = path
@@ -94,7 +94,7 @@ internal class RemoteFolderBrowser(
     suspend fun retry() = if (wantedPath.isEmpty()) start("") else load(wantedPath)
 
     private suspend fun homeFolder(): String = try {
-        coordinator.workspaceStore.fetchRemoteHomeDirectory(client, hostId, coordinator.isVerificationMode)
+        coordinator.workspaceStore.fetchRemoteHomeDirectory(client(), hostId, coordinator.isVerificationMode)
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
@@ -110,7 +110,7 @@ internal class RemoteFolderBrowser(
         problem = null
         try {
             val loaded = showingSlowness {
-                coordinator.workspaceStore.readRemoteDirectory(client, wanted, hostId, coordinator.isVerificationMode)
+                coordinator.workspaceStore.readRemoteDirectory(client(), wanted, hostId, coordinator.isVerificationMode)
             }
             if (wantedPath == wanted) show(wanted, loaded)
         } catch (e: CancellationException) {
@@ -184,7 +184,7 @@ internal class RemoteFolderBrowser(
         val wanted = RemoteFolderPathUtils.normalizeDisplayPath(typed)
         working {
             val stat = try {
-                coordinator.workspaceStore.resolveRemotePathStat(client, wanted, hostId, coordinator.isVerificationMode)
+                coordinator.workspaceStore.resolveRemotePathStat(client(), wanted, hostId, coordinator.isVerificationMode)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -221,7 +221,7 @@ internal class RemoteFolderBrowser(
         var made: String? = null
         working {
             try {
-                made = coordinator.workspaceStore.createRemoteDirectory(client, folder, hostId, coordinator.isVerificationMode)
+                made = coordinator.workspaceStore.createRemoteDirectory(client(), folder, hostId, coordinator.isVerificationMode)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
