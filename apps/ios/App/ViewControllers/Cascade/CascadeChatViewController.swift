@@ -2809,7 +2809,7 @@ public struct CascadeChatViewController: View {
                         GeometryReader { room in
                             ScrollView {
                                 VStack(alignment: .leading, spacing: 9) {
-                                    emptyOrLoadingSessionCard(
+                                    middleWithoutMessages(
                                         isFloatingPillActive: activeFloatingPillModel != nil,
                                         middleHeight: room.size.height - effectiveTopInset - PocketIonSpacing.s4 - PocketIonSpacing.s8
                                     )
@@ -3921,9 +3921,10 @@ public struct CascadeChatViewController: View {
         .accessibilityIdentifier("chat-load-failed")
     }
 
+    /// What fills a conversation that shows no messages: its draft, why they are missing, or that there are none.
     /// `middleHeight` is the room between the bar and the composer. What is taller scrolls.
     @ViewBuilder
-    private func emptyOrLoadingSessionCard(isFloatingPillActive: Bool, middleHeight: CGFloat) -> some View {
+    private func middleWithoutMessages(isFloatingPillActive: Bool, middleHeight: CGFloat) -> some View {
         if let draft = unsentPage {
             let status = unsentPageHostStatus
             NewConversationPage(
