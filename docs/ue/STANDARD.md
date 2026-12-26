@@ -226,7 +226,7 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | Room on top of a conversation, the same in every state | 44 | 44 | `Top.place` |
 | What it says there about earlier messages | 30 | 34 | `Top.capsule` |
 | The ring there, alone or before the words | 14 | 14 | `Top.ring` |
-| The ring of a list that is pulled, with what is around it | 40 | 44 | `Top.refresh` |
+| The ring of a list that is pulled, with what is around it | 40 | 40 | `Top.refresh` |
 | That ring without what is around it, its line included. Android: Material’s | 22 | the system’s | `Top.arc` |
 | Its line, while it is pulled and while it turns | 2.2 | the system’s | `Top.line` |
 | The page rests this much lower while it refreshes | 60 | 0 | `Top.room` |
