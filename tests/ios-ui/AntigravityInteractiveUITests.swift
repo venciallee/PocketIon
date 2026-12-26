@@ -2781,6 +2781,13 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(app.buttons["row-about-features"].waitForExistence(timeout: 3), "About screen must render Features row")
         XCTAssertTrue(app.buttons["row-about-check-update"].waitForExistence(timeout: 3), "About screen must render Check for Updates row")
 
+        app.buttons["btn-about-copy-version"].firstMatch.tap()
+        XCTAssertTrue(
+            app.descendants(matching: .any)["pocketion-action-toast"].firstMatch.waitForExistence(timeout: 4),
+            "Copying the version must say so in the app's own toast"
+        )
+        XCTAssertTrue(waitForTextContaining("PocketIon v", in: app, timeout: 4), "The toast must say what was copied")
+
         let copyrightCard = app.descendants(matching: .any)["card-about-copyright"].firstMatch
         scrollUntilHittable(copyrightCard, in: app, maxSwipes: 4)
         XCTAssertTrue(
