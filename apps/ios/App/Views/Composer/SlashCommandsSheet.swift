@@ -53,12 +53,12 @@ struct SlashCommandsSheet: View {
         ) {
             if !actions.isEmpty {
                 PocketIonSheetSection {
-                    ForEach(actions) { row($0, icon: "slash.circle", slot: .ionBlue, prefix: "slash-item-") }
+                    ForEach(actions) { row($0, icon: "slash.circle", slot: .ionBlue, identifier: "slash-item-\($0.name)") }
                 }
             }
             if !skills.isEmpty {
                 PocketIonSheetSection(lang.t("Skills", "技能")) {
-                    ForEach(skills) { row($0, icon: "cube", slot: .cyan, prefix: "slash-skill-") }
+                    ForEach(skills) { row($0, icon: "cube", slot: .cyan, identifier: "slash-skill-\($0.name)") }
                 }
             }
         }
@@ -66,7 +66,7 @@ struct SlashCommandsSheet: View {
         .task { await refresh(force: false) }
     }
 
-    private func row(_ item: Item, icon: String, slot: PocketIonAccentSlot, prefix: String) -> some View {
+    private func row(_ item: Item, icon: String, slot: PocketIonAccentSlot, identifier: String) -> some View {
         Button {
             AntigravityHaptics.selection()
             pick(item)
@@ -78,7 +78,7 @@ struct SlashCommandsSheet: View {
             )
         }
         .buttonStyle(.pocketIonRow)
-        .accessibilityIdentifier("\(prefix)\(item.name)")
+        .accessibilityIdentifier(identifier)
     }
 
     private func pick(_ item: Item) {
