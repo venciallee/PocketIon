@@ -33,6 +33,7 @@ import kotlin.test.assertTrue
 class PullToRefreshResultTest {
 
     private class Computer {
+        /** Neither the computer nor the cloud answers; the relay still lists the computer. */
         var fails = false
         var calls = 0
 
@@ -51,6 +52,7 @@ class PullToRefreshResultTest {
                         respond(content = """["e30=",[["content-type","application/json"]]]""", headers = json)
                     }
                 }
+                fails -> respond(content = "server error", status = HttpStatusCode.InternalServerError)
                 else -> respond(content = "{}")
             }
         }
@@ -92,6 +94,12 @@ class PullToRefreshResultTest {
         return coordinator
     }
 
+    /** For a failed check: what the phone thought of the computer when the pull ended. */
+    private fun AntigravityCoreCoordinator.seen(list: PulledList): String = connectionStore.state.value.let {
+        val shown = it.displaySyncState(it.selectedHostScope, hostSyncHealthFlow.value)
+        "$list, ${it.selectedHostScope}, shown as $shown, cloud ${it.isCloudOnline}, ${it.statusText}, ${it.errorText}"
+    }
+
     private suspend fun waitUntil(condition: () -> Boolean) {
         withTimeout(5_000L) { while (!condition()) delay(10L) }
     }
@@ -99,13 +107,14 @@ class PullToRefreshResultTest {
     @Test
     fun aFailedPullSaysSoOnceAndRetryPullsAgain() = runTest {
         withContext(Dispatchers.Default) {
-            for (list in PulledList.entries) {
+            for (list in PulledList.entries) for (scope in SCOPES) {
                 val computer = Computer()
                 val coordinator = coordinatorFor(computer)
+                coordinator.syncSelectedHostScope(scope)
                 computer.fails = true
                 coordinator.refreshFromPull(list)
 
-                val toast = assertNotNull(coordinator.currentActionFeedback.value, "$list")
+                val toast = assertNotNull(coordinator.currentActionFeedback.value, coordinator.seen(list))
                 assertEquals("Couldn’t refresh", toast.textEn)
                 assertEquals("无法刷新", toast.textZh)
                 assertEquals("Retry", toast.action?.labelEn)
@@ -179,5 +188,9 @@ class PullToRefreshResultTest {
         assertFalse(nothing.hasReached(AgentsHostFilterScope.AllHosts, relay))
         val direct = relay.copy(channel = RemoteConnectionChannel.DIRECT_HOST)
         assertTrue(nothing.hasReached(AgentsHostFilterScope.AllHosts, direct))
+    }
+
+    private companion object {
+        val SCOPES = listOf(AgentsHostFilterScope.AllHosts, AgentsHostFilterScope.LocalHost("uuid-online", "demo-mac"))
     }
 }

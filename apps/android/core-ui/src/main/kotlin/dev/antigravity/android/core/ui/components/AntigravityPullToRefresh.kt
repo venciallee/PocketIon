@@ -37,6 +37,7 @@ import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.AndroidDesignLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.shared.model.UeSpec
 
 /**
  * Pure geometry and motion helpers for [AntigravityPullToRefreshIndicator],
@@ -87,7 +88,7 @@ object AntigravityPullToRefreshMetrics {
  *   crisp hairline border, standard spring settling, and smooth brand ring.
  * - **Android 10–11 (API 29–30 · Material 2 Fallback)**: Elevated circular container with crisp
  *   border, zero blur, and non-oscillating motion.
- * - **Reduce Motion**: Stops rotation and pulses opacity cleanly without bounce.
+ * - **Reduce Motion**: no bounce and no change of shape. The ring goes on turning, it says that something works.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -126,7 +127,7 @@ fun AntigravityPullToRefreshIndicator(
     }
 
     val containerSize = when (profile.designLanguage) {
-        AndroidDesignLanguage.ANDROID_16_EXPRESSIVE -> metrics.glassCircleButtonSize
+        AndroidDesignLanguage.ANDROID_16_EXPRESSIVE -> UeSpec.Top.REFRESH.dp
         AndroidDesignLanguage.ANDROID_12_MATERIAL_YOU -> metrics.androidIconBoxSize + spacing.s2
         AndroidDesignLanguage.ANDROID_10_LEGACY_FALLBACK -> metrics.androidIconBoxSize
     }

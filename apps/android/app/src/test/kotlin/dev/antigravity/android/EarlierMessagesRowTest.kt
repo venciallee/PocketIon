@@ -28,28 +28,34 @@ import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.ui.AntigravityAppRoot
 import dev.antigravity.android.ui.chat.CHAT_TOP_END_OF_HISTORY_KEY
 import dev.antigravity.android.ui.chat.CHAT_TOP_LOADING_TAG
 import dev.antigravity.android.ui.chat.CHAT_TOP_STATUS_SLOT_KEY
 import dev.antigravity.android.ui.chat.EarlierMessagesRow
 import dev.antigravity.android.ui.chat.EarlierMessagesTimer
+import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.EarlierMessagesStatus
 import dev.antigravity.shared.domain.HistoryPaginationPhase
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.EsddVerifySceneCase
 import dev.antigravity.shared.model.UeSpec
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -290,6 +296,20 @@ class EarlierMessagesRowTest {
         val before = pixels()
         composeRule.mainClock.advanceTimeBy(400)
         assertFalse("the ring stands still", before.contentEquals(pixels()))
+    }
+
+    /** The same steps as `emulatorTheTopOfAChatKeepsItsPlace`, which runs on a device. */
+    @Test
+    fun theChatPageHasThePlaceOnTopOfTheOldestMessage() {
+        composeRule.setContent {
+            AntigravityAppRoot(
+                coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator(),
+                initialVerifyScene = EsddVerifySceneCase.CHAT_AND_COMPOSER,
+            )
+        }
+        composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag(CHAT_TOP_STATUS_SLOT_KEY))
+        node(CHAT_TOP_STATUS_SLOT_KEY).assertIsDisplayed().assertHeightIsEqualTo(UeSpec.Top.PLACE.dp)
+        composeRule.onNodeWithTag(CHAT_TOP_LOADING_TAG, useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test
