@@ -24,6 +24,7 @@ extension AntigravitySessionStore {
 
     /// What Retry does before it reads again: without a way to the computer the read would end at once.
     func reachConversationComputer() async {
+        askAgainNow()
         guard !canAskConversationComputer else { return }
         await reconnectNow(userInitiated: true)
     }
@@ -66,6 +67,7 @@ extension DiffLoadFailure {
     /// The one line under a title. What the host said can be English or a status code: that stays in the log.
     func reason(_ computer: String, _ lang: AppLanguage) -> String {
         switch kind {
+        case .auth where listFailure?.isHostRefusal == false: return PocketIonWords.googleSignInExpired(lang)
         case .auth: return PocketIonWords.signInAgain(computer, lang)
         case .unsupported: return detail
         case .other: return PocketIonWords.didntAnswer(computer, lang)

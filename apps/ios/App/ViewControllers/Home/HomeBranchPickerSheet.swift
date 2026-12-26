@@ -530,6 +530,7 @@ struct HomeBranchPickerSheet: View {
     private func retryLoad(_ content: PageContent) {
         retriedContent = content == .bars || content == .content ? nil : content
         Task { @MainActor in
+            store.askAgainNow(instanceId: instanceUuid)
             if !store.isProjectHostReachable(project) {
                 await store.reconnectNow(userInitiated: true)
             }

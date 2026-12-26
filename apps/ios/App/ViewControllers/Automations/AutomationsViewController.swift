@@ -693,6 +693,7 @@ public struct AutomationsViewController: View {
         let content = pageContent
         retriedContent = content == .bars ? nil : content
         Task {
+            store.askAgainNow()
             await store.refreshAutomationsFromPull()
             retriedContent = nil
         }
