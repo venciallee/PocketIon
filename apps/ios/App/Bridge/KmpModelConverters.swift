@@ -595,7 +595,8 @@ enum KmpModelConverters {
                     question: qa.question,
                     options: qa.options,
                     isMultiSelect: qa.isMultiSelect,
-                    optionIdByLabel: qa.optionIdByLabel
+                    optionIdByLabel: qa.optionIdByLabel,
+                    questionCount: Int(qa.questionCount)
                 )
             },
             executeUrl: kmp.executeUrl.map { eu in

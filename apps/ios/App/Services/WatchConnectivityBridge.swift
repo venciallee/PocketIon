@@ -529,6 +529,34 @@ public final class WatchConnectivityBridge: NSObject {
                 now: now
             )
 
+        case .answerQuestion:
+            guard let cascadeId = command.cascadeId, !cascadeId.isEmpty else {
+                return WatchCommandAck(accepted: false, reason: "Missing session id")
+            }
+            NotificationCoordinator.shared.clearDeliveredNotifications(forCascadeId: cascadeId)
+            let outcome = await store.answerQuestionFromWatch(
+                cascadeId,
+                requestId: command.approvalRequestId,
+                answers: command.answers ?? [],
+                ownWords: command.text
+            )
+            let projected = projectSnapshot(from: store)
+            let updatedSnapshot = WatchConnectivityCodec.compactSnapshotForWire(projected)?.snapshot ?? projected
+            lastPushedLiveSnapshot = nil
+            pushSnapshotNow(
+                from: store,
+                immediate: true,
+                force: true,
+                prebuiltSnapshot: updatedSnapshot,
+                suppressLiveMessage: replyWillDeliverSnapshot
+            )
+            return WatchCommandAck(
+                accepted: outcome == .resolved,
+                reason: outcome.rejectionReason,
+                updatedSnapshot: updatedSnapshot,
+                answeredRequestId: outcome == .resolved ? command.approvalRequestId : nil
+            )
+
         case .requestRefresh:
             let focusCascadeId = command.cascadeId
             let raceState = WatchRefreshRaceState()
@@ -670,7 +698,7 @@ public final class WatchConnectivityBridge: NSObject {
         case .selectDevice:
             applyDeviceSelection(command.deviceId, in: store)
 
-        case .approveCommand, .denyCommand, .markRead:
+        case .approveCommand, .denyCommand, .markRead, .answerQuestion:
             // These wait for the host's answer; only `handleIncomingCommandAsync` can report it.
             return WatchCommandAck(accepted: false, reason: "Not sent · Try again")
 
@@ -742,15 +770,7 @@ public final class WatchConnectivityBridge: NSObject {
 
         case .openOnPhone:
             if let cascadeId = command.cascadeId, !cascadeId.isEmpty {
-                store.selectCascade(cascadeId)
-                switch command.handoffTarget ?? .chat {
-                case .chat:
-                    store.activeRoute = .cascadeChat(cascadeId)
-                case .artifact:
-                    store.activeRoute = .planReview
-                case .changes:
-                    store.activeRoute = .turnDiffReview
-                }
+                store.openFromWatch(cascadeId, target: command.handoffTarget ?? .chat, path: command.artifactPath)
             }
 
         case .requestRefresh:

@@ -186,6 +186,73 @@ extension AntigravitySessionStore {
         }
     }
 
+    /// Answers the question the Watch showed, named by `requestId`, and no other: with the exact words of one
+    /// of its options, or with `ownWords`. Several questions, or several answers, are for the iPhone.
+    public func answerQuestionFromWatch(
+        _ cascadeId: String,
+        requestId: String?,
+        answers: [String],
+        ownWords: String?,
+        settleDelay: Duration = .seconds(1)
+    ) async -> WatchApprovalOutcome {
+        guard let shown = ApprovalRequestReference(encoded: requestId) else { return .notSent }
+        let words = ownWords?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard answers.count == 1 || (answers.isEmpty && !words.isEmpty) else { return .notSent }
+        let cid = summaryForWatch(cascadeId)?.cascadeId ?? cascadeId
+        // Without a copy here the request is read from the computer, which names it by its words.
+        if let asked = waitingStep(forCascadeId: cid, requestId: requestId)?.effectiveRequestedInteraction {
+            guard let question = asked.askQuestion, question.questionCount == 1,
+                  answers.isEmpty || !question.isMultiSelect && question.options.contains(answers[0]) else {
+                return .notSent
+            }
+        }
+        return await answerFromWatch(shown, in: cid, settleDelay: settleDelay) {
+            await self.resolveShownApproval(
+                cid,
+                requestId: requestId,
+                allow: true,
+                decisionOverride: .answerQuestion(selectedOptions: answers, customWriteIn: answers.isEmpty ? words : nil)
+            )
+        }
+    }
+
+    /// Opens on the iPhone what was tapped on the Watch. A file needs the list of this conversation first; one
+    /// that isn't in it leaves the conversation open.
+    public func openFromWatch(_ cascadeId: String, target: WatchPhoneHandoffTarget, path: String?) {
+        let cid = summaryForWatch(cascadeId)?.cascadeId ?? cascadeId
+        selectCascade(cid)
+        switch target {
+        case .chat: activeRoute = .cascadeChat(cid)
+        case .changes: activeRoute = .turnDiffReview
+        case .artifact:
+            guard let path, !path.isEmpty else {
+                activeRoute = .planReview
+                return
+            }
+            activeRoute = .cascadeChat(cid)
+            Task {
+                if !activeArtifacts.contains(where: { $0.artifactPath == path }) {
+                    await loadLiveArtifactsAndDiffs(for: cid)
+                }
+                showFileFromWatch(path, in: cid)
+            }
+        }
+    }
+
+    func showFileFromWatch(_ path: String, in cid: String) {
+        guard activeCascadeId == cid, activeRoute == .cascadeChat(cid) else { return }
+        guard let file = activeArtifacts.first(where: { $0.artifactPath == path }) else {
+            recordConnectionDiagnostic(code: "watch-open", detail: "file not in the list")
+            return
+        }
+        selectedArtifactPath = file.artifactPath
+        if file.kind == .implementationPlan, file.requestFeedback {
+            activeRoute = .planReview
+        } else {
+            presentedSheet = .richArtifactViewer(artifactPath: file.artifactPath)
+        }
+    }
+
     /// Goes ahead with a plan. The Watch showed the plan and not the request behind it, so this answers a
     /// request for a review and never allows an action.
     public func proceedPlanFromWatch(

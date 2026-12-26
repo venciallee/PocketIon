@@ -83,48 +83,12 @@ private struct V3ParsedQuestionOption: Hashable, Sendable {
     let isRecommended: Bool
     let testId: String
 
-    static func parse(_ raw: String, testId: String) -> V3ParsedQuestionOption {
-        var working = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        var recommended = false
-        let recommendedPatterns = [
-            "(Recommended)",
-            "[Recommended]",
-            "· Recommended",
-            "（推荐）",
-            "(推荐)",
-            "【推荐】",
-            "· 推荐"
-        ]
-        for token in recommendedPatterns {
-            if let range = working.range(of: token, options: .caseInsensitive) {
-                recommended = true
-                working.removeSubrange(range)
-            }
-        }
-        working = working.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        var titlePart = working
-        var subtitlePart: String?
-        for separator in ["\n", " — ", " – ", " - "] {
-            if let sepRange = working.range(of: separator) {
-                let left = String(working[..<sepRange.lowerBound])
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                let right = String(working[sepRange.upperBound...])
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                if !left.isEmpty && !right.isEmpty {
-                    titlePart = left
-                    subtitlePart = right
-                    break
-                }
-            }
-        }
-        return V3ParsedQuestionOption(
-            rawTitle: raw,
-            displayTitle: titlePart.isEmpty ? raw : titlePart,
-            subtitle: subtitlePart,
-            isRecommended: recommended,
-            testId: testId
-        )
+    init(_ option: QuestionOptionText, testId: String) {
+        rawTitle = option.raw
+        displayTitle = option.title
+        subtitle = option.subtitle
+        isRecommended = option.isRecommended
+        self.testId = testId
     }
 }
 
@@ -153,7 +117,7 @@ private struct V3QuestionStepModel: Identifiable, Sendable {
         let sub = lines.count > 1 ? lines[1] : nil
 
         let parsed = rawOptions.enumerated().map { offset, raw in
-            V3ParsedQuestionOption.parse(raw, testId: "\(testIdPrefix)-\(offset)")
+            V3ParsedQuestionOption(QuestionOptionText(raw), testId: "\(testIdPrefix)-\(offset)")
         }
         // Promote the agent's recommended option(s) to the top while preserving relative order.
         let recommended = parsed.filter(\.isRecommended)

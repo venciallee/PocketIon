@@ -366,7 +366,8 @@ extension AntigravityRPCClient {
                     question: questionText,
                     options: options,
                     isMultiSelect: primaryQ["isMultiSelect"]?.boolValue ?? qaInt["isMultiSelect"]?.boolValue ?? false,
-                    optionIdByLabel: optIdByLabel
+                    optionIdByLabel: optIdByLabel,
+                    questionCount: qaInt["questions"]?.arrayValue?.count ?? 1
                 ),
                 rawMemberKey: isElicitation ? "elicitation" : "askQuestion",
                 rawSummary: questionText
