@@ -696,12 +696,12 @@ public enum PocketIonWords {
     public static func googleSignInExpired(_ language: AppLanguage) -> String { language.t("Your Google sign-in has expired. Sign in again, then retry.", "Google 登录已过期。请重新登录，然后重试。") }
     /// Only read aloud, for a row that can’t be picked. Its second line says why. Not: Disabled
     public static func notAvailable(_ language: AppLanguage) -> String { language.t("Not available", "不可用") }
+    /// Puts a message back into the box. Not: Modify, Re-edit
+    public static func edit(_ language: AppLanguage) -> String { language.t("Edit", "编辑") }
     /// Only read aloud, for the button that empties a search field. Not: Reset
     public static func clearSearch(_ language: AppLanguage) -> String { language.t("Clear search", "清除搜索内容") }
     /// Only read aloud: the button you tapped is at it, the ring says it to the eye. Not: Loading, Processing, Please wait
     public static func working(_ language: AppLanguage) -> String { language.t("Working", "正在处理") }
-    /// Puts a message back into the box. Not: Modify, Re-edit
-    public static func edit(_ language: AppLanguage) -> String { language.t("Edit", "编辑") }
     /// On top of a conversation, the button that gets more. Not: Load earlier messages
     public static func earlierMessages(_ language: AppLanguage) -> String { language.t("Earlier messages", "更早消息") }
     /// On top of a conversation, while they come, for more than 2 s. Not: Loading earlier messages
