@@ -73,7 +73,8 @@ internal class ConversationRowMenuState {
         deleting = summary
     }
 
-    fun asksAbout(cascadeId: String): Boolean = renaming?.cascadeId == cascadeId || deleting?.cascadeId == cascadeId
+    val isAsking: Boolean
+        get() = renaming != null || deleting != null
 
     fun closeQuestion() {
         renaming = null
@@ -195,10 +196,10 @@ internal fun ConversationRowMenuDialogs(coordinator: AntigravityCoreCoordinator,
     }
     state.deleting?.let { target ->
         PocketIonConfirmDialog(
-            title = tr("Delete conversation?", "删除此会话？"),
+            title = tr("Delete conversation?", "删除此对话？"),
             message = tr(
                 "This conversation will be permanently deleted.",
-                "此会话将被永久删除，无法恢复。",
+                "此对话将被永久删除，无法恢复。",
             ),
             confirmText = tr("Delete", "删除"),
             cancelText = tr("Cancel", "取消"),
@@ -219,7 +220,7 @@ private fun RenameConversationDialog(currentTitle: String, onDismiss: () -> Unit
     var draft by remember { mutableStateOf(currentTitle) }
     val trimmed = draft.trim()
     PocketIonModalDialog(
-        title = tr("Rename conversation", "重命名会话"),
+        title = tr("Rename conversation", "重命名对话"),
         onDismiss = onDismiss,
         dialogTestTag = "dialog-home-rename-conversation",
         actions = {

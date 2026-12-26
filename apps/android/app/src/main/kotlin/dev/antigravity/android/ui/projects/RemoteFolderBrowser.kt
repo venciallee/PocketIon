@@ -74,7 +74,8 @@ internal class RemoteFolderBrowser(
     private suspend fun client() = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
 
     fun startTyping() {
-        typedPath = path
+        // The first folder may not have come: then the one that was asked for is what has to be changed.
+        typedPath = path.ifEmpty { wantedPath }
         isTyping = true
     }
 

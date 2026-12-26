@@ -555,30 +555,42 @@ private fun PermissionRow(preset: AgentPermissionPreset, onClick: () -> Unit) {
 
 // region From this phone
 
+/** Side by side. With large text one above the other, or half the width leaves a word a few letters a line. */
 @Composable
 private fun PhoneTiles(onPhotos: () -> Unit, onFiles: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
-        horizontalArrangement = Arrangement.spacedBy(LocalPocketIonStyle.current.spacing.s8),
-    ) {
-        PhoneTile(
-            icon = SolidGlyphs.Photo,
-            slot = PocketIonAccentSlot.CORAL,
-            title = tr("Photos", "照片"),
-            subtitle = tr("Library", "图库"),
-            onClick = onPhotos,
-            modifier = Modifier.weight(1f).fillMaxHeight().testTag("ctx-menu-photos"),
-        )
-        PhoneTile(
-            icon = SolidGlyphs.File,
-            slot = PocketIonAccentSlot.CYAN,
-            title = tr("Files", "文件"),
-            subtitle = tr("On this phone", "在此手机上"),
-            onClick = onFiles,
-            modifier = Modifier.weight(1f).fillMaxHeight().testTag("ctx-menu-device-file"),
-        )
+    val gap = Arrangement.spacedBy(LocalPocketIonStyle.current.spacing.s8)
+    if (isLargeText()) {
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = gap) {
+            PhotosTile(onPhotos, Modifier.fillMaxWidth())
+            FilesTile(onFiles, Modifier.fillMaxWidth())
+        }
+    } else {
+        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = gap) {
+            PhotosTile(onPhotos, Modifier.weight(1f).fillMaxHeight())
+            FilesTile(onFiles, Modifier.weight(1f).fillMaxHeight())
+        }
     }
 }
+
+@Composable
+private fun PhotosTile(onClick: () -> Unit, modifier: Modifier) = PhoneTile(
+    icon = SolidGlyphs.Photo,
+    slot = PocketIonAccentSlot.CORAL,
+    title = tr("Photos", "照片"),
+    subtitle = tr("Library", "图库"),
+    onClick = onClick,
+    modifier = modifier.testTag("ctx-menu-photos"),
+)
+
+@Composable
+private fun FilesTile(onClick: () -> Unit, modifier: Modifier) = PhoneTile(
+    icon = SolidGlyphs.File,
+    slot = PocketIonAccentSlot.CYAN,
+    title = tr("Files", "文件"),
+    subtitle = tr("On this phone", "在此手机上"),
+    onClick = onClick,
+    modifier = modifier.testTag("ctx-menu-device-file"),
+)
 
 @Composable
 private fun PhoneTile(

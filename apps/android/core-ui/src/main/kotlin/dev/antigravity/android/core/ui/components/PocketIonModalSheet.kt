@@ -87,8 +87,14 @@ sealed interface SheetContentState {
     @Immutable
     data class Empty(val title: String, val message: String? = null) : SheetContentState
 
+    /** @param isRetrying a ring in the button. Only for a sheet without grey rows, which say it otherwise. */
     @Immutable
-    data class Failed(val title: String, val message: String?, val onRetry: () -> Unit) : SheetContentState
+    data class Failed(
+        val title: String,
+        val message: String?,
+        val onRetry: () -> Unit,
+        val isRetrying: Boolean = false,
+    ) : SheetContentState
 }
 
 /** What the grey rows look like. Name what the real list has, so that nothing jumps when it comes. */
@@ -138,7 +144,8 @@ data class SheetTags(
  * The one sheet (`v2-ds-sheets`). A caller names its [kind], its [header] and its rows; height, handle, surface, distances
  * and states come from here, and every number from [PocketIonPopupSpec].
  *
- * It is a window of its own, so whatever belongs to it is composed inside it: a `BackHandler` in [page], a dialog in [content].
+ * It is a window of its own, so whatever belongs to it is composed inside it: a `BackHandler` in [page], a question in
+ * [dialogs].
  *
  * @param onDismiss it was closed: Back, a swipe down or a tap outside.
  * @param modifier for the content, a test tag for example. Not for its height.
@@ -150,6 +157,7 @@ data class SheetTags(
  *   shows is a [PocketIonSheetPage].
  * @param pinned one button, or one box with a switch: a [PocketIonListRow] with [PocketIonSegmentedPosition.SINGLE]. It stays
  *   at the lower end of what is visible.
+ * @param dialogs questions about what is in the sheet. They stay whatever happens to the row they are about.
  */
 @Composable
 fun PocketIonModalSheet(
@@ -166,6 +174,7 @@ fun PocketIonModalSheet(
     onRefresh: (suspend () -> Unit)? = null,
     page: (@Composable () -> Unit)? = null,
     pinned: (@Composable () -> Unit)? = null,
+    dialogs: (@Composable () -> Unit)? = null,
     content: SheetListScope.() -> Unit,
 ) {
     val place = rememberSheetPlace(opensAtHalf = kind == SheetKind.List)
@@ -190,6 +199,7 @@ fun PocketIonModalSheet(
             isFull = page != null || (kind == SheetKind.List && isSearching),
         )
         val title = header.spokenTitle
+        dialogs?.invoke()
         Column(
             modifier = modifier
                 .fillMaxWidth()

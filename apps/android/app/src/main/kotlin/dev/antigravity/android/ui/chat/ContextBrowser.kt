@@ -257,17 +257,7 @@ internal class ContextBrowser(
         WorkspaceFileSearchResult(files = before, errorMessage = ProtocolCompatibilityEngine.formatUserFacingRpcError(error))
     }
 
-    /** Only the words of an error come through here. Swift's twin reads them the same way. */
-    fun failure(needsGoogleSignIn: Boolean): SheetListFailure? {
-        val detail = found.errorMessage?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        val words = detail.lowercase()
-        return when {
-            needsGoogleSignIn -> SheetListFailure(SheetListFailure.Kind.SIGN_IN, detail, isHostRefusal = false)
-            SIGN_IN_WORDS.any { it in words } -> SheetListFailure(SheetListFailure.Kind.SIGN_IN, detail)
-            NO_ANSWER_WORDS.any { it in words } -> SheetListFailure(SheetListFailure.Kind.NO_ANSWER, detail)
-            else -> SheetListFailure(SheetListFailure.Kind.OTHER, detail)
-        }
-    }
+    fun failure(needsGoogleSignIn: Boolean): SheetListFailure? = SheetListFailure.from(found.errorMessage, needsGoogleSignIn)
 
     // endregion
 
@@ -342,5 +332,3 @@ private fun pathOf(uri: String): String =
     if (uri.isBlank()) "" else RemoteFolderPathUtils.fileUriToPath(uri).trimEnd('/').ifEmpty { "/" }
 
 private val MENTIONED = setOf(ContextCandidateCategory.RULES, ContextCandidateCategory.PLUGINS)
-private val SIGN_IN_WORDS = listOf("unauthorized", "401", "403")
-private val NO_ANSWER_WORDS = listOf("timed out", "offline", "disconnected", "connection", "408", "502", "503", "504")

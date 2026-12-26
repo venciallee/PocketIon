@@ -9,7 +9,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -25,8 +25,6 @@ import dev.antigravity.android.ui.links.rememberLinkOpener
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.GitHubRepoItem
 import dev.antigravity.shared.model.ProjectRuntimeTarget
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.launch
 
 private const val GITHUB_INSTALLATIONS_URL = "https://github.com/settings/installations"
 
@@ -44,7 +42,6 @@ fun CreateProjectScreen(
     modifier: Modifier = Modifier,
 ) {
     val language = LocalAppLanguage.current
-    val scope = rememberCoroutineScope()
     val workspace by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
     val connection by coordinator.connectionState.collectAsStateWithLifecycle()
     val isDemo = coordinator.isVerificationMode
@@ -58,12 +55,7 @@ fun CreateProjectScreen(
     var picksFolder by remember { mutableStateOf(false) }
 
     fun submit() {
-        val draft = form.draft() ?: return
-        coordinator.workspaceStore.updateNewProjectDraft { draft }
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            val client = if (isDemo) null else coordinator.connectionStore.activeClient()
-            coordinator.workspaceStore.createProject(client = client, draft = draft)
-        }
+        coordinator.createProject(form.draft() ?: return)
         onCreated()
     }
 

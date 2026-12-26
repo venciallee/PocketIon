@@ -1,17 +1,22 @@
 package dev.antigravity.android.ui.chat
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
 import androidx.test.espresso.Espresso
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.automations.AutomationLiveHost
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AppLanguage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,9 +38,12 @@ class AddContextSheetTest {
     private fun open(
         coordinator: AntigravityCoreCoordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator(),
         language: AppLanguage = AppLanguage.ENGLISH,
+        fontScale: Float = 1f,
     ) = composeRule.setContent {
-        AntigravityTheme(darkTheme = true, language = language) {
-            AddContextSheetScreen(coordinator = coordinator, onDismiss = { dismissed += 1 }, showHomeBackdrop = false)
+        CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+            AntigravityTheme(darkTheme = true, language = language) {
+                AddContextSheetScreen(coordinator = coordinator, onDismiss = { dismissed += 1 }, showHomeBackdrop = false)
+            }
         }
     }
 
@@ -87,6 +95,27 @@ class AddContextSheetTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("ctx-menu-permission").assertIsDisplayed()
         assertEquals("Back went out", 0, dismissed)
+    }
+
+    private fun tile(tag: String) = composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot()
+
+    @Test
+    fun `Photos and Files are side by side, and equally high`() {
+        open()
+        composeRule.waitForIdle()
+        assertEquals(tile("ctx-menu-photos").top.value, tile("ctx-menu-device-file").top.value, 0.6f)
+        assertEquals(tile("ctx-menu-photos").bottom.value, tile("ctx-menu-device-file").bottom.value, 0.6f)
+    }
+
+    @Test
+    fun `with large text Files is under Photos, and both are as wide as the sheet`() {
+        open(fontScale = 2f)
+        composeRule.waitForIdle()
+        val photos = tile("ctx-menu-photos")
+        val files = tile("ctx-menu-device-file")
+        assertTrue("$files beside $photos", files.top >= photos.bottom)
+        assertEquals(photos.left.value, files.left.value, 0.6f)
+        assertEquals(photos.right.value, files.right.value, 0.6f)
     }
 
     @Test

@@ -29,12 +29,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.coerceAtMost
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.icons.LineGlyphs
@@ -232,17 +235,18 @@ private fun SheetSectionTitle(
     }
 }
 
-/** Down while the section is open, else to the right. It turns; with Reduce Motion one fades into the other. */
+/** Down while the section is open, else to where the line ends. It turns; with Reduce Motion one fades into the other. */
 @Composable
 private fun SheetSectionChevron(isOpen: Boolean) {
     val style = LocalPocketIonStyle.current
     val shape = Modifier.size(style.iconSizes.toolbar)
+    val closed = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 90f else -90f
     if (style.reducedMotion) {
         Crossfade(isOpen, animationSpec = tween(PocketIonPopupSpec.contentFade), label = "sheet-section-chevron") { opened ->
-            Icon(if (opened) LineGlyphs.ChevronDown else LineGlyphs.ChevronRight, null, shape, style.colors.inkSecondary)
+            Icon(LineGlyphs.ChevronDown, null, shape.rotate(if (opened) 0f else closed), style.colors.inkSecondary)
         }
     } else {
-        val turn by animateFloatAsState(if (isOpen) 0f else -90f, AntigravityMotion.Disclosure.chevronSpec(), label = "sheet-section-chevron")
+        val turn by animateFloatAsState(if (isOpen) 0f else closed, AntigravityMotion.Disclosure.chevronSpec(), label = "sheet-section-chevron")
         Icon(LineGlyphs.ChevronDown, null, shape.graphicsLayer { rotationZ = turn }, style.colors.inkSecondary)
     }
 }

@@ -21,6 +21,7 @@ import dev.antigravity.android.core.ui.components.SheetListScope
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.protocol.DesktopCompatibilityAction
 import dev.antigravity.shared.protocol.DesktopCompatibilityAssessment
 import dev.antigravity.shared.protocol.DesktopVersionSettingsStatus
@@ -66,10 +67,9 @@ fun DesktopCompatUpdateGuideSheet(
 }
 
 private fun guideTitle(status: DesktopVersionSettingsStatus, lang: AppLanguage): String = when (status) {
-    DesktopVersionSettingsStatus.UPDATE_PC -> lang.t("Update Antigravity", "更新电脑端")
-    DesktopVersionSettingsStatus.UPDATE_APP -> lang.t("Update PocketIon", "更新 PocketIon")
-    DesktopVersionSettingsStatus.CHECK_VERSIONS -> lang.t("Version compatibility", "版本兼容")
-    DesktopVersionSettingsStatus.COMPATIBLE -> lang.t("Versions are compatible", "版本兼容正常")
+    DesktopVersionSettingsStatus.UPDATE_PC -> "${UeWords.update(lang)} Antigravity"
+    DesktopVersionSettingsStatus.UPDATE_APP -> "${UeWords.update(lang)} PocketIon"
+    DesktopVersionSettingsStatus.CHECK_VERSIONS, DesktopVersionSettingsStatus.COMPATIBLE -> UeWords.versions(lang)
 }
 
 /** Only a version that asks for something, or is just right, has a colour. */

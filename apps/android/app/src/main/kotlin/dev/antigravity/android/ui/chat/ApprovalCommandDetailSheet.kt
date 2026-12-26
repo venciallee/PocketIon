@@ -192,25 +192,8 @@ internal object CommandRiskAnalyzer {
 internal data class ApprovalCommandDetailPreview(
     val title: String,
     val detail: String,
-    val reason: String? = null,
-    val hostLabel: String? = null,
-    val cwd: String? = null,
-    val shellLabel: String? = null,
-    val taskContextTitle: String? = null,
-    val taskContextSubtitle: String? = null,
-    val scopeNote: String? = null,
-    val supportsScopedAllow: Boolean = false,
-    val supportsDenyFeedback: Boolean = false,
-    val onAllowOnce: (() -> Unit)? = null,
-    val onAllowInConversation: (() -> Unit)? = null,
-    val onAlwaysAllow: (() -> Unit)? = null,
-    val onDeny: (() -> Unit)? = null,
-    val onDenyWithFeedback: ((String) -> Unit)? = null,
-    val allowLabel: String? = null,
-    val requiresBiometric: Boolean = true,
     val output: String? = null,
     val durationMs: Int? = null,
-    val durationLabel: String? = null,
     val exitCode: Int? = null,
     val isRunning: Boolean = false,
 ) {
@@ -223,7 +206,6 @@ internal data class ApprovalCommandDetailPreview(
                 ?: preview.commandLine.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
                 ?: "Command",
             detail = preview.commandLine,
-            hostLabel = preview.hostLabel,
             output = preview.output,
             durationMs = preview.durationMs,
             exitCode = preview.exitCode,
@@ -245,7 +227,9 @@ internal fun ApprovalCommandDetailBottomSheet(
     val copied = rememberCopiedMark()
     val command = preview.detail.trimEnd('\n', '\r')
     val output = preview.output.orEmpty().trimEnd('\n', '\r')
-    val lines = remember(output) { RunCommandPayload.splitOutputLines(output) }
+    val blocks = remember(output) {
+        RunCommandPayload.splitOutputLines(output).chunked(LINES_PER_BLOCK).map { it.joinToString("\n") }
+    }
     val everything = listOf(command, output).filter { it.isNotEmpty() }.joinToString("\n\n")
     val isCopied = copied.key == everything
 
@@ -269,22 +253,24 @@ internal fun ApprovalCommandDetailBottomSheet(
             item(key = "command") { CommandText(preview.detail, Modifier.testTag("command-detail-code-well")) }
         }
         section(title = language.t("Output", "输出"), isOneText = true) {
-            items(lines.withIndex().toList(), key = { it.index }) { (index, line) ->
-                OutputLine(line, isFirst = index == 0, isLast = index == lines.lastIndex)
+            items(blocks.withIndex().toList(), key = { it.index }) { (index, block) ->
+                OutputBlock(block, isFirst = index == 0, isLast = index == blocks.lastIndex)
             }
         }
     }
 }
 
-/** The computer's own text comes first. */
+/** A selection can't go from one block to the next, and thousands of lines in one would make the sheet stutter. */
+private const val LINES_PER_BLOCK = 200
+
 private fun ApprovalCommandDetailPreview.howItEnded(language: AppLanguage): String? {
-    val duration = durationLabel?.trim()?.takeIf { it.isNotEmpty() } ?: UeTime.tookOrNull(durationMs?.toLong(), language)
+    val duration = UeTime.tookOrNull(durationMs?.toLong(), language)
     val failed = exitCode?.takeIf { it != 0 }
     return when {
         isRunning -> language.t("Running…", "运行中…")
         duration != null && failed != null -> language.t("Finished in $duration · exit $failed", "用时 $duration · 退出码 $failed")
         duration != null -> language.t("Finished in $duration", "用时 $duration")
-        failed != null -> language.t("Exit $failed", "退出码 $failed")
+        failed != null -> language.t("Failed · exit $failed", "失败 · 退出码 $failed")
         else -> null
     }
 }
@@ -303,18 +289,18 @@ private fun CommandText(command: String, modifier: Modifier) {
 }
 
 @Composable
-private fun OutputLine(line: String, isFirst: Boolean, isLast: Boolean) {
+private fun OutputBlock(text: String, isFirst: Boolean, isLast: Boolean) {
     val style = LocalPocketIonStyle.current
     val spacing = style.spacing
     SelectionContainer {
         Text(
-            text = line.ifEmpty { " " },
+            text = text,
             style = style.typography.mono12,
             color = style.colors.inkSecondary,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = spacing.s16)
-                .padding(top = if (isFirst) spacing.s16 else spacing.s2, bottom = if (isLast) spacing.s16 else 0.dp)
+                .padding(top = if (isFirst) spacing.s16 else 0.dp, bottom = if (isLast) spacing.s16 else 0.dp)
                 .testTag("command-detail-output"),
         )
     }

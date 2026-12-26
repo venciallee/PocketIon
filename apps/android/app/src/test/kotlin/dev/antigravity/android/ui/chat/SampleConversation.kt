@@ -5,6 +5,8 @@ import dev.antigravity.shared.model.BackgroundTaskItem
 import dev.antigravity.shared.model.ConversationOverviewSnapshot
 import dev.antigravity.shared.model.ConversationPlace
 import dev.antigravity.shared.model.CortexStepStatus
+import dev.antigravity.shared.model.SwarmBoardPayload
+import dev.antigravity.shared.model.SwarmMemberItem
 
 /** Longer than a phone is wide, at any text size. */
 internal const val LONG_BRANCH = "feature/payments-ledger-rate-limiter-with-token-bucket-retry"
@@ -19,6 +21,15 @@ internal val sampleTasks = listOf(
 
 internal fun AntigravityCoreCoordinator.seedSampleTasks() =
     orchestrationStore.seedFixture(overview = ConversationOverviewSnapshot(backgroundTasks = sampleTasks))
+
+internal fun AntigravityCoreCoordinator.seedSampleSwarm() = orchestrationStore.seedFixture(
+    overview = ConversationOverviewSnapshot(),
+    swarmBoard = SwarmBoardPayload(
+        swarmId = chatState.value.activeCascadeId,
+        title = "Ledger Swarm",
+        members = listOf(SwarmMemberItem(name = "Lead", role = "Architect", status = CortexStepStatus.DONE)),
+    ),
+)
 
 internal fun sampleLocation(
     state: ConversationPlace.State = ConversationPlace.State.ONLINE,

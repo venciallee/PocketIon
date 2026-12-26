@@ -1,5 +1,7 @@
 package dev.antigravity.android.ui.chat
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -11,12 +13,14 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.Density
 import androidx.test.espresso.Espresso
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.automations.AutomationLiveHost
@@ -29,11 +33,14 @@ import dev.antigravity.shared.model.ConversationOverviewSnapshot
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.SwarmBoardPayload
 import dev.antigravity.shared.model.SwarmMemberItem
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.platform.NetworkReachabilityStatus
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -77,10 +84,16 @@ class ActivitySheetTest {
         }
     }
 
-    private fun open(language: AppLanguage = AppLanguage.ENGLISH, tab: ConversationActivityTab? = null) {
+    private fun open(
+        language: AppLanguage = AppLanguage.ENGLISH,
+        tab: ConversationActivityTab? = null,
+        fontScale: Float = 1f,
+    ) {
         composeRule.setContent {
-            AntigravityTheme(darkTheme = true, language = language) {
-                ConversationActivitySheet(coordinator = host.coordinator, onDismiss = { dismissed += 1 }, initialTab = tab)
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                AntigravityTheme(darkTheme = true, language = language) {
+                    ConversationActivitySheet(coordinator = host.coordinator, onDismiss = { dismissed += 1 }, initialTab = tab)
+                }
             }
         }
     }
@@ -150,6 +163,70 @@ class ActivitySheetTest {
     }
 
     @Test
+    fun `with large text Review is under the words, which are shown in full`() {
+        failTheTasks()
+        seed()
+        open(fontScale = 2f)
+        val button = node("btn-activity-review-bg-deploy").getUnclippedBoundsInRoot()
+        val line = node("activity-task-line-bg-deploy").getUnclippedBoundsInRoot()
+        assertTrue("$button beside $line", button.top >= line.bottom)
+        assertEquals("not at the right too", 1, composeRule.onAllNodesWithTag("btn-activity-review-bg-deploy", true).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `a task that was stopped stays so when you go back at once`() {
+        letTheComputerStopTasks()
+        seed()
+        open()
+        val asked = CompletableDeferred<Unit>()
+        stopTheRaceTest(asked)
+        composeRule.onNodeWithTag("btn-activity-back").performClick()
+        composeRule.waitForIdle()
+        assertEquals("the request was called off", CortexStepStatus.CANCELLED, statusOfTheRaceTest())
+        composeRule.waitUntil("nobody asked the computer", WAIT_MS) { stopRequests() == 1 }
+        asked.complete(Unit)
+        composeRule.waitForIdle()
+        assertEquals(CortexStepStatus.CANCELLED, statusOfTheRaceTest())
+    }
+
+    @Test
+    fun `a task the computer won't stop runs again, also after you went back`() {
+        letTheComputerStopTasks()
+        host.failingMethods["CancelBackgroundTask"] = HttpStatusCode.BadGateway
+        seed()
+        open()
+        val asked = CompletableDeferred<Unit>()
+        stopTheRaceTest(asked)
+        composeRule.onNodeWithTag("btn-activity-back").performClick()
+        composeRule.waitForIdle()
+        asked.complete(Unit)
+        composeRule.waitUntil("it stays stopped", WAIT_MS) { statusOfTheRaceTest() == CortexStepStatus.IN_PROGRESS }
+        assertNotNull("nobody was told", host.coordinator.orchestrationStore.state.value.lastCapabilityError)
+    }
+
+    /** It is known to, once it did. */
+    private fun letTheComputerStopTasks() {
+        failTheTasks()
+        runBlocking {
+            checkNotNull(host.coordinator.connectionStore.activeClient()).cancelBackgroundTask("cas-ledger-outbox", "an-earlier-one")
+        }
+        host.calls.clear()
+    }
+
+    private fun stopTheRaceTest(gate: CompletableDeferred<Unit>) {
+        composeRule.onNodeWithTag("activity-task-row-bg-race").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet-list").performScrollToNode(hasTestTag("btn-activity-stop-task"))
+        host.gate = gate
+        composeRule.onNodeWithTag("btn-activity-stop-task").performClick()
+    }
+
+    private fun stopRequests() = host.calls.count { it == "CancelBackgroundTask" }
+
+    private fun statusOfTheRaceTest() =
+        host.coordinator.orchestrationStore.state.value.overview.backgroundTasks.single { it.id == "race" }.status
+
+    @Test
     fun `Finished closes and opens, and says which it is`() {
         failTheTasks()
         seed()
@@ -194,7 +271,13 @@ class ActivitySheetTest {
         composeRule.onNodeWithText("Couldn’t load background tasks").assertIsDisplayed()
 
         host.failingMethods.clear()
+        val answer = CompletableDeferred<Unit>()
+        host.gate = answer
         node("btn-sheet-last-row-retry").performClick()
+        composeRule.waitUntil("nothing says that it asks again", WAIT_MS) { !exists("btn-sheet-last-row-retry") }
+        val ring = UeWords.loading("", AppLanguage.ENGLISH).trim()
+        composeRule.onNodeWithContentDescription(ring, useUnmergedTree = true).assertIsDisplayed()
+        answer.complete(Unit)
         composeRule.waitUntil("the last row stays", WAIT_MS) { !exists("sheet-last-row") }
     }
 
@@ -255,6 +338,19 @@ class ActivitySheetTest {
         waitFor("activity-empty-state")
         composeRule.onNodeWithText("No background tasks yet").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithText("Couldn’t", substring = true).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `a swarm that isn't here yet has grey rows, and no words about loading`() {
+        val answer = CompletableDeferred<Unit>()
+        host.gate = answer
+        seed(items = emptyList())
+        open(tab = ConversationActivityTab.SWARM)
+        composeRule.onNodeWithTag("sheet-skeleton").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Loading Swarm", substring = true).fetchSemanticsNodes().size)
+        assertEquals("one sign is enough", false, exists("sheet-last-row"))
+        answer.complete(Unit)
+        composeRule.waitUntil("the grey rows stay", WAIT_MS) { !exists("sheet-skeleton") }
     }
 
     private companion object {

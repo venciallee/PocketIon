@@ -57,7 +57,7 @@ import kotlinx.coroutines.launch
 
 private const val FIELD_LINES = 6
 
-/** `/btw` (`v2-and-side-question`): a question beside the conversation. Its answer stays here unless it is added to the chat. */
+/** `/btw` (`v2-and-side-question`): a question beside the conversation. Its answer stays here unless it is added to it. */
 @Composable
 fun SideQuestionBottomSheet(
     coordinator: AntigravityCoreCoordinator,
@@ -105,7 +105,7 @@ fun SideQuestionBottomSheet(
             SheetContentState.Empty(
                 title = language.t("No side question yet", "还没有旁路提问"),
                 message = if (isSupported) {
-                    language.t("Answers stay here unless you add them to the chat.", "回答只留在这里，除非你主动添加到对话。")
+                    language.t("Answers stay here unless you add them to the conversation.", "回答只留在这里，除非你主动添加到对话。")
                 } else {
                     unsupported
                 },
@@ -174,7 +174,7 @@ private fun Answer(message: SideQuestionMessage, modifier: Modifier, onAddToChat
         PocketIonMarkdownContentView(markdown = message.text, modifier = Modifier.fillMaxWidth())
         if (onAddToChat != null) {
             PocketIonSecondaryButton(
-                text = tr("Add to chat", "添加到对话"),
+                text = tr("Add to conversation", "添加到对话"),
                 onClick = { onAddToChat(message) },
                 size = PocketIonButtonSize.SMALL_40,
                 leadingIcon = Icons.Rounded.ArrowUpward,

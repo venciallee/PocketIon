@@ -28,6 +28,7 @@ import dev.antigravity.shared.model.AppDistributionChannel
 import dev.antigravity.shared.model.AppUpdateCheckResult
 import dev.antigravity.shared.model.OpenSourceLicenseNotice
 import dev.antigravity.shared.model.PocketIonAppMetadata
+import dev.antigravity.shared.model.UeWords
 
 /** What is new in the version that can be had, and where to get it. */
 @Composable
@@ -52,8 +53,8 @@ internal fun UpdateAvailableSheet(result: AppUpdateCheckResult, channel: AppDist
     PocketIonModalSheet(
         kind = SheetKind.List,
         header = SheetHeader.Title(
-            title = language.t("Update Available · v${result.latestVersion.orEmpty()}", "发现新版本 v${result.latestVersion.orEmpty()}"),
-            subtitle = language.t("Current v${result.currentVersion}$date", "当前版本 v${result.currentVersion}$date"),
+            title = UeWords.updateAvailable(language),
+            subtitle = "v${result.latestVersion.orEmpty()}$date" + language.t(" · Current v${result.currentVersion}", " · 当前 v${result.currentVersion}"),
         ),
         onDismiss = onDismiss,
         modifier = Modifier.testTag("sheet-about-update"),

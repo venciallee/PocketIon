@@ -57,7 +57,8 @@ class DesktopCompatUpdateGuideSheetTest {
         }
 
         composeRule.onNodeWithTag("sheet-desktop-version-compat").assertIsDisplayed()
-        composeRule.onNodeWithText("版本兼容正常").assertIsDisplayed()
+        composeRule.onNodeWithText("版本").assertIsDisplayed()
+        composeRule.onNodeWithText("无需更新", substring = true).assertIsDisplayed()
         composeRule.onNodeWithTag("btn-sheet-action").assertIsDisplayed()
         composeRule.onAllNodesWithText("完成").assertCountEquals(0)
 
@@ -169,7 +170,7 @@ class DesktopCompatUpdateGuideSheetTest {
             }
         }
 
-        composeRule.onNodeWithText("Version compatibility").assertIsDisplayed()
+        composeRule.onNodeWithText("Versions").assertIsDisplayed()
         composeRule.onNodeWithText("latest PocketIon build", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("2.34.0+").assertIsDisplayed()
         composeRule.onAllNodesWithText("Google Play", substring = true).assertCountEquals(0)

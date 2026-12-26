@@ -71,6 +71,16 @@ internal fun ChatLocationSheet(
         ) {
             section {
                 item(key = "computer") { ComputerRow(coordinator, location) }
+                if (location.state != ConversationPlace.State.ONLINE) {
+                    item(key = "reconnect") {
+                        PocketIonListRow(
+                            title = UeWords.reconnect(LocalAppLanguage.current),
+                            onClick = onReconnect,
+                            leadingContent = { LocationIcon(LineGlyphs.Refresh) },
+                            modifier = Modifier.testTag("btn-host-popover-reconnect"),
+                        )
+                    }
+                }
                 if (location.path.isNotBlank()) {
                     item(key = PATH) {
                         CopyRow(
@@ -102,16 +112,6 @@ internal fun ChatLocationSheet(
                             shown = location.branch,
                             action = tr("Copy branch", "复制分支"),
                             copied = copied,
-                        )
-                    }
-                }
-                if (location.state != ConversationPlace.State.ONLINE) {
-                    item(key = "reconnect") {
-                        PocketIonListRow(
-                            title = UeWords.reconnect(LocalAppLanguage.current),
-                            onClick = onReconnect,
-                            leadingContent = { LocationIcon(LineGlyphs.Refresh) },
-                            modifier = Modifier.testTag("btn-host-popover-reconnect"),
                         )
                     }
                 }

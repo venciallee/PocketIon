@@ -3395,7 +3395,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("ctx-menu-permission").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("permissions-preset-popover").assertIsDisplayed()
-        composeRule.onNodeWithText("Remote permissions", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Cloud permissions", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Default for new Cloud conversations.", substring = true, useUnmergedTree = true).assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("preset-option-auto").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("preset-option-request_review").performClick()
@@ -3519,7 +3519,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithText("Compatible", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("row-settings-versions").performClick()
         composeRule.onNodeWithTag("sheet-desktop-version-compat").assertIsDisplayed()
-        composeRule.onNodeWithText("Versions are compatible", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("No update needed", substring = true, useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test

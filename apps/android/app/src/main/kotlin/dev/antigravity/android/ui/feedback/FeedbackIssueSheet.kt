@@ -54,6 +54,7 @@ import dev.antigravity.shared.model.FeedbackKind
 import dev.antigravity.shared.model.FeedbackSubmissionOutcome
 import dev.antigravity.shared.model.PocketIonAppMetadata
 import dev.antigravity.shared.model.UeTime
+import dev.antigravity.shared.model.UeWords
 
 /**
  * `/feedback`: a public issue on GitHub (`v2-ds-feedback`). It needs no computer, and nothing of it goes to the agent.
@@ -150,7 +151,7 @@ private fun FeedbackReport.submitButton(account: String?, language: AppLanguage)
         isSubmitting -> language.t("Posting…", "正在提交…")
         opensBrowser -> language.t("Open on GitHub", "前往 GitHub 提交")
         error?.requiresReconnect == true -> language.t("Connect again", "重新连接 GitHub")
-        error != null -> language.t("Try again", "重试提交")
+        error != null -> UeWords.retry(language)
         account != null -> language.t("Post issue", "提交 Issue")
         else -> language.t("Continue with GitHub", "连接 GitHub 并提交")
     }
@@ -250,8 +251,8 @@ private fun NeverIncludedNote() {
         Icon(Icons.Rounded.Lock, null, Modifier.size(style.iconSizes.row), style.colors.slotEmerald)
         Text(
             text = tr(
-                "Never included: conversations, prompts, code, file paths, host names, or screenshots.",
-                "绝不附带：对话内容、提示词、代码、文件路径、主机名或截图。",
+                "Never included: conversations, prompts, code, file paths, computer names, or screenshots.",
+                "绝不附带：对话内容、提示词、代码、文件路径、电脑名称或截图。",
             ),
             style = style.typography.bodyMedium,
             color = style.colors.inkSecondary,

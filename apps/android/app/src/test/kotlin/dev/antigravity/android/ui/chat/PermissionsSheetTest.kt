@@ -32,13 +32,14 @@ class PermissionsSheetTest {
 
     private var dismissed = 0
 
-    private fun open(coordinator: AntigravityCoreCoordinator) {
+    private fun open(coordinator: AntigravityCoreCoordinator, isRemote: Boolean = false) {
         composeRule.setContent {
             AntigravityTheme(darkTheme = true) {
                 PermissionsPresetOverlayScreen(
                     coordinator = coordinator,
                     onDismiss = { dismissed += 1 },
                     isGlobalSettings = true,
+                    isRemote = isRemote,
                     showHomeBackdrop = false,
                 )
             }
@@ -67,12 +68,31 @@ class PermissionsSheetTest {
     fun `without the computer the old choice stays and the sheet says why`() = withHost { host ->
         host.coordinator.connectionStore.onNetworkStatusChanged(NetworkReachabilityStatus.Unsatisfied)
         assertRefused(host)
+        composeRule.onNodeWithText("Your computer is offline. Connect it to change the permissions.").assertIsDisplayed()
+    }
+
+    @Test
+    fun `with Turbo the note says what it skips`() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        coordinator.settingsStore.selectPermissionPreset(AgentPermissionPreset.TURBO)
+        open(coordinator)
+        composeRule.onNodeWithText("Permissions").assertIsDisplayed()
+        composeRule.onNodeWithText("Turbo skips command confirmations everywhere on this computer.").assertIsDisplayed()
+        composeRule.onNodeWithText("Default for new conversations.", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `Cloud has a title of its own`() {
+        open(AntigravityCoreCoordinator.createEsddVerificationCoordinator(), isRemote = true)
+        composeRule.onNodeWithText("Cloud permissions").assertIsDisplayed()
+        composeRule.onNodeWithText("Cloud conversations", substring = true).assertIsDisplayed()
     }
 
     @Test
     fun `what the computer refuses is taken back, and Retry saves it`() = withHost { host ->
         host.failsWith = HttpStatusCode.InternalServerError
         val other = assertRefused(host)
+        composeRule.onNodeWithText("Couldn’t save the permissions on the computer.").assertIsDisplayed()
 
         host.failsWith = null
         composeRule.onNodeWithTag("btn-sheet-last-row-retry", useUnmergedTree = true).performClick()
