@@ -58,6 +58,9 @@ private val BarHeight = 64.dp
 /** How far the bar has to be pulled down for the page to close. */
 private val PullToCloseDistance = 96.dp
 
+/** In a second. */
+private val PullToCloseVelocity = 600.dp
+
 /**
  * Everything that is opened full screen: a table, a diagram, a file, a picture, a long text, a command's output.
  *
@@ -248,7 +251,7 @@ private fun Modifier.pullToClose(pull: Animatable<Float, *>, onClose: () -> Unit
     val reducedMotion = LocalPocketIonStyle.current.reducedMotion
     val density = LocalDensity.current
     val farEnough = with(density) { PullToCloseDistance.toPx() }
-    val fastEnough = with(density) { AntigravityMotion.Sheet.DISMISS_VELOCITY_DP_PER_SEC.dp.toPx() }
+    val fastEnough = with(density) { PullToCloseVelocity.toPx() }
     return draggable(
         orientation = Orientation.Vertical,
         state = rememberDraggableState { delta ->

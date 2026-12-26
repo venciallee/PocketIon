@@ -87,7 +87,7 @@ public struct SlashCommandAutocompletePopupView: View {
             title: command.command,
             isMono: true,
             badge: command.requiresPaidPlan ? "Pro" : nil,
-            line: localizedSummary(for: command),
+            line: TimedText([localizedSummary(for: command)], nil, language),
             kind: localizedKind(for: command),
             isHighlighted: isHighlighted,
             identifier: "composer-slash-item-\(command.command.dropFirst())",

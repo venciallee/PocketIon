@@ -18,6 +18,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -62,49 +63,52 @@ fun PocketIonModalDialog(
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        modifier = modifier
-            .widthIn(max = UeSpec.Alert.WIDTH.dp)
-            .fillMaxWidth()
-            .then(if (dialogTestTag != null) Modifier.testTag(dialogTestTag) else Modifier),
-        shape = RoundedCornerShape(UeSpec.Alert.CORNER.dp),
-        containerColor = colors.surfacePopover,
-        titleContentColor = colors.inkReading,
-        textContentColor = colors.inkSecondary,
-        tonalElevation = 0.dp,
-        properties = DialogProperties(
-            dismissOnBackPress = enableBackHandler,
-            dismissOnClickOutside = dismissOnScrimClick,
-        ),
-        icon = icon?.let {
-            {
-                Icon(
-                    imageVector = it,
-                    contentDescription = null,
-                    tint = iconSlot.textColor(colors),
-                    modifier = Modifier.size(UeSpec.Icon.BAR.dp),
+    // It has a surface of its own, also when it was asked for in a sheet.
+    CompositionLocalProvider(LocalIsOnSheet provides false) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            modifier = modifier
+                .widthIn(max = UeSpec.Alert.WIDTH.dp)
+                .fillMaxWidth()
+                .then(if (dialogTestTag != null) Modifier.testTag(dialogTestTag) else Modifier),
+            shape = RoundedCornerShape(UeSpec.Alert.CORNER.dp),
+            containerColor = colors.surfacePopover,
+            titleContentColor = colors.inkReading,
+            textContentColor = colors.inkSecondary,
+            tonalElevation = 0.dp,
+            properties = DialogProperties(
+                dismissOnBackPress = enableBackHandler,
+                dismissOnClickOutside = dismissOnScrimClick,
+            ),
+            icon = icon?.let {
+                {
+                    Icon(
+                        imageVector = it,
+                        contentDescription = null,
+                        tint = iconSlot.textColor(colors),
+                        modifier = Modifier.size(UeSpec.Icon.BAR.dp),
+                    )
+                }
+            },
+            title = {
+                Text(
+                    text = title,
+                    style = style.typography.headlineSmall,
+                    textAlign = if (icon != null) TextAlign.Center else TextAlign.Start,
                 )
-            }
-        },
-        title = {
-            Text(
-                text = title,
-                style = style.typography.headlineSmall,
-                textAlign = if (icon != null) TextAlign.Center else TextAlign.Start,
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(style.spacing.s10),
-                content = body,
-            )
-        },
-        confirmButton = actions,
-    )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(style.spacing.s10),
+                    content = body,
+                )
+            },
+            confirmButton = actions,
+        )
+    }
 }
 
 /** The words of a dialog, in its own type and colour. */

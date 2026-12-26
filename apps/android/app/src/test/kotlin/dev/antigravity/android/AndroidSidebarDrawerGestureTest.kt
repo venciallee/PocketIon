@@ -874,7 +874,7 @@ class AndroidSidebarDrawerGestureTest {
         composeRule.waitForIdle()
 
         // 3. Scroll into pinned-lib conversations -> Tier 1 Pinned + Tier 2 pinned-lib stick together
-        // Index layout: 0=Pinned header, 1..8=pinned convs, 9=pinned-lib header, 10..17=pinned-lib convs
+        // Index layout: 0=Pinned header, 1..5=pinned convs, 6=3 more, 7=pinned-lib header, 8..15=pinned-lib convs
         composeRule.onNodeWithTag("sidebar-drawer-list").performScrollToIndex(12)
         composeRule.waitForIdle()
         val pinnedTier1Bounds = composeRule.onNodeWithTag("sticky-section-pinned").assertIsDisplayed().getUnclippedBoundsInRoot()
@@ -885,7 +885,7 @@ class AndroidSidebarDrawerGestureTest {
         )
 
         // 4. Scroll into Projects -> demo-app conversations -> Tier 1 Projects + Tier 2 demo-app stick together
-        // Index layout: 18=spacer, 19=Projects header, 20=demo-app header, 21..32=demo-app convs
+        // Index layout: 16=spacer, 17=Projects header, 18=demo-app header, 19..30=demo-app convs
         composeRule.onNodeWithTag("sidebar-drawer-list").performScrollToIndex(24)
         composeRule.waitForIdle()
         val projectsTier1Bounds = composeRule.onNodeWithTag("sticky-section-projects").assertIsDisplayed().getUnclippedBoundsInRoot()
@@ -898,7 +898,7 @@ class AndroidSidebarDrawerGestureTest {
         composeRule.onNodeWithTag("sticky-btn-create-project").assertIsDisplayed()
 
         // 5. Scroll into sample-svc conversations -> Tier 1 Projects stays pinned, Tier 2 switches to sample-svc
-        // Index layout: 33=sample-svc header, 34..45=sample-svc convs
+        // Index layout: 31=sample-svc header, 32..43=sample-svc convs
         composeRule.onNodeWithTag("sidebar-drawer-list").performScrollToIndex(37)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sticky-section-projects").assertIsDisplayed()
@@ -914,7 +914,7 @@ class AndroidSidebarDrawerGestureTest {
         // Re-expand sample-svc and scroll into Recents -> Tier 1 Recents sticks alone
         coordinator.workspaceStore.toggleProjectExpanded(projectId = sampleSvc.id, persist = false)
         composeRule.waitForIdle()
-        // Index layout: 46=spacer, 47=Recents header, 48..67=Recents convs
+        // Index layout: 44=spacer, 45=Recents header, 46..65=Recents convs
         composeRule.onNodeWithTag("sidebar-drawer-list").performScrollToIndex(52)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sticky-section-recents").assertIsDisplayed()

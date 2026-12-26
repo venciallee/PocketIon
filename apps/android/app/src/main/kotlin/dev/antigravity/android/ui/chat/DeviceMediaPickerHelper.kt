@@ -79,6 +79,7 @@ import java.io.ByteArrayOutputStream
 import java.util.UUID
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -294,8 +295,9 @@ internal suspend fun loadMediaAttachmentFromUri(
     val rawFileName = queryDisplayName(context, uri)
     val ext = rawFileName?.substringAfterLast('.', "")?.lowercase().orEmpty()
 
+    // An SVG is text that Android cannot draw as a picture, so it goes as a file.
     val isImage = preferImageKind ||
-        resolvedMime?.startsWith("image/") == true ||
+        (resolvedMime?.startsWith("image/") == true && resolvedMime != "image/svg+xml") ||
         ext in setOf("png", "jpg", "jpeg", "webp", "heic", "heif", "gif")
 
     val rawBytes = resolver.openInputStream(uri)?.use { stream ->
@@ -352,6 +354,51 @@ internal suspend fun loadMediaAttachmentFromUri(
     }
 }
 
+/** The files that were read, and the names of those that could not be. */
+internal data class LoadedAttachments(
+    val chips: List<ComposerAttachmentChip>,
+    val failedNames: List<String>,
+)
+
+/**
+ * Reads pictures and files to be added next to [existing]. A file that cannot be opened or is too large never
+ * stops the others; its name is in the result, so the page can say so. All pictures together still have to pass
+ * [rebalanceInlineImageChipsIfNeeded].
+ */
+internal suspend fun loadMediaAttachments(
+    context: Context,
+    uris: List<Uri>,
+    existing: List<ComposerAttachmentChip>,
+    preferImageKind: Boolean = false,
+): LoadedAttachments {
+    val existingImages = existing.count {
+        it.kind == ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT && !it.inlinePayload.isNullOrEmpty()
+    }
+    var chips = emptyList<ComposerAttachmentChip>()
+    var failedNames = emptyList<String>()
+    for (uri in uris) {
+        val chip = try {
+            loadMediaAttachmentFromUri(
+                context = context,
+                uri = uri,
+                existingLabels = (existing + chips).mapTo(mutableSetOf()) { it.label },
+                preferImageKind = preferImageKind,
+                expectedTotalImages = existingImages + uris.size,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null // The other app may refuse access or be gone; the name is reported below.
+        }
+        if (chip != null) {
+            chips = chips + chip
+        } else {
+            failedNames = failedNames + (withContext(Dispatchers.IO) { queryDisplayName(context, uri) } ?: "file")
+        }
+    }
+    return LoadedAttachments(chips, failedNames)
+}
+
 /**
  * Re-compresses existing inline image chips if adding a second batch of photos pushed combined raw
  * inline image bytes past [InlineMediaBudget.MAX_TOTAL_TURN_IMAGE_BYTES].
@@ -406,11 +453,7 @@ private fun prepareImageBytes(
     BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
     val srcW = bounds.outWidth
     val srcH = bounds.outHeight
-    if (srcW <= 0 || srcH <= 0) {
-        val mime = preferredMime ?: "image/jpeg"
-        val ext = if (mime.contains("png")) "png" else "jpg"
-        return PreparedImageBytes(rawBytes, mime, ext)
-    }
+    if (srcW <= 0 || srcH <= 0) return null
 
     val largest = max(srcW, srcH)
     val isStandardWeb = preferredMime == "image/png" || preferredMime == "image/jpeg" || preferredMime == "image/jpg"

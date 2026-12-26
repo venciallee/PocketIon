@@ -63,9 +63,11 @@ import dev.antigravity.android.core.ui.components.fieldOutline
 import dev.antigravity.android.core.ui.components.tonalFillOnCard
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AutomationItem
@@ -73,6 +75,8 @@ import dev.antigravity.shared.model.AutomationListPresentation
 import dev.antigravity.shared.model.AutomationRunStatus
 import dev.antigravity.shared.model.AutomationSectionKind
 import dev.antigravity.shared.model.RemoteHostInstance
+import dev.antigravity.shared.model.UeTime
+import dev.antigravity.shared.model.localizedTitle
 
 /*
  * The parts of the Automations page (UE `v2-and-automations`). A row says what runs and when, and opens it; what you can
@@ -350,7 +354,12 @@ internal fun AutomationRow(
         PocketIonListRow(
             title = item.title,
             titleWeight = FontWeight.Normal,
-            subtitle = automationRowSubtitle(item, hostSuffix),
+            subtitle = automationRowSubtitle(item, hostSuffix, UeTime.Style.LINE),
+            subtitleSpoken = if (item.saysLastRun && LocalPageNow.current.isKnown(item.lastRunAtEpochMs)) {
+                automationRowSubtitle(item, hostSuffix, UeTime.Style.VOICE)
+            } else {
+                null
+            },
             subtitleMaxLines = 1,
             segmentPosition = segmentPosition,
             leadingContent = { AutomationRowIcon(item, animated) },
@@ -378,14 +387,18 @@ internal fun AutomationRow(
     }
 }
 
+/** The row says how the last run went and when, in place of the schedule. */
+private val AutomationItem.saysLastRun: Boolean
+    get() = !isRunningNow && needsReview && section != AutomationSectionKind.SCHEDULED && lastRunText.isNotBlank()
+
 @Composable
-private fun automationRowSubtitle(item: AutomationItem, hostSuffix: String?): String {
+private fun automationRowSubtitle(item: AutomationItem, hostSuffix: String?, timeStyle: UeTime.Style): String {
     if (item.isRunningNow) {
         val isStarting = item.recentRuns.firstOrNull()?.status == AutomationRunStatus.STARTING
         return if (isStarting) tr("Starting…", "正在启动…") else tr("Running now…", "正在运行…")
     }
-    if (item.needsReview && item.section != AutomationSectionKind.SCHEDULED && item.lastRunText.isNotBlank()) {
-        return item.lastRunText
+    if (item.saysLastRun) {
+        return automationLastRun(item, LocalPageNow.current, LocalAppLanguage.current, timeStyle)
     }
     val schedule = AutomationListPresentation.rowSubtitle(item.scheduleSummary, item.projectSlug)
     val isNamed = hostSuffix.isNullOrBlank() || schedule.contains(hostSuffix, ignoreCase = true)
@@ -432,7 +445,7 @@ private fun AutomationResumeButton(item: AutomationItem, onResume: () -> Unit) {
 @Composable
 private fun AutomationNeedsReviewDot() {
     val style = LocalPocketIonStyle.current
-    val label = tr("Needs review", "待检查")
+    val label = AutomationRunStatus.NEEDS_REVIEW.localizedTitle(LocalAppLanguage.current)
     StatusDot(
         color = style.colors.slotAmber,
         size = style.metrics.statusDotSize,

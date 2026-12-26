@@ -90,6 +90,7 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.core.ui.theme.wholeLines
+import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.DeviceSwitchEntryPoint
 import dev.antigravity.shared.model.AgentsHostFilterScope
@@ -100,6 +101,7 @@ import dev.antigravity.shared.model.AutomationRunStatus
 import dev.antigravity.shared.model.AutomationSectionKind
 import dev.antigravity.shared.model.CloudTriggerAuthState
 import dev.antigravity.shared.model.TriggerCredentialExpiryStatus
+import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.currentTimeMillis
@@ -1233,11 +1235,6 @@ fun AutomationDetailScreen(
                         visibleRuns.forEachIndexed { idx, run ->
                             val targetCascadeId = run.cascadeId?.takeIf { it.isNotBlank() }
                                 ?: automation.lastRunCascadeId?.takeIf { it.isNotBlank() }
-                            val runTitle = if (run.status == AutomationRunStatus.STARTING) {
-                                tr("Starting · just now", "正在启动 · 刚刚")
-                            } else {
-                                run.timestampLabel
-                            }
                             val runSummary = if (run.status == AutomationRunStatus.STARTING &&
                                 run.summary == "Waiting for host to record this run…"
                             ) {
@@ -1256,7 +1253,12 @@ fun AutomationDetailScreen(
                             val pos = PocketIonSegmentedPosition.forIndex(idx, visibleRuns.size)
 
                             PocketIonListRow(
-                                title = runTitle,
+                                title = automationRunTitle(run, LocalPageNow.current, LocalAppLanguage.current),
+                                titleSpoken = if (LocalPageNow.current.isKnown(run.atEpochMs)) {
+                                    automationRunTitle(run, LocalPageNow.current, LocalAppLanguage.current, UeTime.Style.VOICE)
+                                } else {
+                                    null
+                                },
                                 subtitle = runSummary,
                                 segmentPosition = pos,
                                 showChevron = targetCascadeId != null && !run.canRetry,

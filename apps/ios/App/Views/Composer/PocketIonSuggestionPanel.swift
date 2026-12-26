@@ -205,7 +205,8 @@ struct PocketIonSuggestionRow<Sign: View>: View {
     var isMono = false
     /// A short word beside the name, like Pro.
     var badge: String?
-    var line: String = ""
+    /// A time in it counts on, and VoiceOver reads it in full.
+    var line: TimedText?
     var lineTruncation: Text.TruncationMode = .tail
     let kind: String
     let isHighlighted: Bool
@@ -223,7 +224,7 @@ struct PocketIonSuggestionRow<Sign: View>: View {
             action()
         } label: {
             HStack(spacing: PocketIonSpec.Distance.iconGap) {
-                sign
+                sign.accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: PocketIonSpacing.s6) {
                         styledTitle
@@ -231,8 +232,8 @@ struct PocketIonSuggestionRow<Sign: View>: View {
                             .truncationMode(.tail)
                         if let badge { badgeText(badge) }
                     }
-                    if !line.isEmpty {
-                        Text(line)
+                    if let line, !line.isEmpty {
+                        line
                             .pocketIonFont(.footnote)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                             .lineLimit(textLines)
@@ -253,7 +254,6 @@ struct PocketIonSuggestionRow<Sign: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(AntigravityTactileButtonStyle())
-        .accessibilityLabel([title, badge ?? "", kind, line].filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityIdentifier(identifier)
     }
 

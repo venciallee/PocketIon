@@ -119,7 +119,11 @@ public data class HostSyncHealth(
     public val lastFailureReason: String? = null,
     /** The tunnel to a host that was reachable dropped. Ends when the host answers or is confirmed offline. */
     public val reconnecting: Boolean = false,
-)
+) {
+    /** When the computer last answered. `null` when it hasn't since the app started. */
+    public val lastHeardAt: Long?
+        get() = listOfNotNull(lastTargetRpcSuccessAt, lastStreamFrameAt, lastSummaryVerifiedAt, lastApprovalVerifiedAt).maxOrNull()
+}
 
 /**
  * Thread-safe per-host tracker separating transport reachability from verified

@@ -39,18 +39,12 @@ class PocketIonToast(
     var current: ActionFeedback? by mutableStateOf(null)
         private set
 
-    /** The toast a sheet has covered. It waits, and is there again when the sheet is closed. */
-    private var coveredId: String? by mutableStateOf(null)
-
-    /** The page, and what covers it with a window of its own. */
-    private var hosts: List<Any> by mutableStateOf(emptyList())
-
-    /** A sheet can open another one. */
-    private var openSheets = 0
+    /** The page, and the windows over it in their order: what is full screen draws the toast itself, a sheet covers it. */
+    private var layers: List<Any> by mutableStateOf(emptyList())
     private var nextId = 0
 
-    /** What can be seen now. A toast that comes while a sheet is open stands on the sheet. */
-    val visible: ActionFeedback? get() = current?.takeIf { it.id != coveredId }
+    /** With a sheet in front the toast waits until it is closed, and then has its whole time (`v2-ds-sheets`). */
+    private val isCovered: Boolean get() = layers.lastOrNull() is Sheet
 
     fun show(feedback: ActionFeedback, onAction: (() -> Unit)? = null) = onPost(feedback, onAction)
 
@@ -104,40 +98,31 @@ class PocketIonToast(
     /** The app's toast has changed. */
     fun update(feedback: ActionFeedback?) {
         current = feedback
-        if (coveredId != null && feedback?.id != coveredId) cover(null)
     }
 
-    /** Draws the toast from now on, instead of what is behind it. */
-    internal fun hostOpened(host: Any) {
-        hosts = hosts + host
-    }
+    /** Draws the toast from now on, instead of what is behind it. The page is the first, also when a sheet came up with it. */
+    internal fun hostOpened(host: Any) = change(if (layers.all { it is Sheet }) listOf(host) + layers else layers + host)
 
-    internal fun hostClosed(host: Any) {
-        hosts = hosts - host
-    }
+    internal fun sheetOpened(sheet: Sheet) = change(layers + sheet)
+
+    internal fun layerClosed(layer: Any) = change(layers - layer)
 
     /** Only the front one draws, or the toast would be read out twice. */
-    internal fun isInFront(host: Any): Boolean = hosts.lastOrNull() === host
+    internal fun isInFront(host: Any): Boolean = layers.lastOrNull() === host
 
-    fun sheetOpened() {
-        openSheets += 1
-        if (openSheets == 1) current?.let { cover(it.id) }
-    }
-
-    fun sheetClosed() {
-        openSheets = (openSheets - 1).coerceAtLeast(0)
-        if (openSheets == 0 && coveredId != null) cover(null)
-    }
-
-    private fun cover(id: String?) {
-        coveredId = id
-        onHold(id != null)
+    private fun change(next: List<Any>) {
+        val wasCovered = isCovered
+        layers = next
+        if (isCovered != wasCovered) onHold(isCovered)
     }
 
     private fun newId(): String {
         nextId += 1
         return "toast-$nextId"
     }
+
+    /** One open sheet. */
+    internal class Sheet
 }
 
 /** Shows a toast from anywhere. Without the app around it, as in a preview, nothing is shown. */
@@ -150,8 +135,9 @@ val LocalPocketIonToast = staticCompositionLocalOf {
 internal fun PocketIonToastCover() {
     val toast = LocalPocketIonToast.current
     DisposableEffect(toast) {
-        toast.sheetOpened()
-        onDispose { toast.sheetClosed() }
+        val sheet = PocketIonToast.Sheet()
+        toast.sheetOpened(sheet)
+        onDispose { toast.layerClosed(sheet) }
     }
 }
 

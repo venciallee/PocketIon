@@ -306,6 +306,20 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
         )
     }
 
+    /// Pictures or files that could not be added to a draft.
+    public static func failedAttachments(id: String = UUID().uuidString, names: [String]) -> ActionFeedback {
+        let what: (en: String, zh: String) = names.count == 1
+            ? (names[0], " \(names[0])")
+            : ("\(names.count) files", " \(names.count) 个文件")
+        return ActionFeedback(
+            id: id,
+            kind: .general,
+            textEn: "Couldn't add \(what.en) \u{00B7} Unreadable or too large (pictures 24 MB, files 8 MB)",
+            textZh: "无法添加\(what.zh) \u{00B7} 打不开或太大（图片上限 24 MB，其他文件 8 MB）",
+            tone: .error
+        )
+    }
+
     public static func idCopied(id: String = UUID().uuidString) -> ActionFeedback {
         ActionFeedback(
             id: id,

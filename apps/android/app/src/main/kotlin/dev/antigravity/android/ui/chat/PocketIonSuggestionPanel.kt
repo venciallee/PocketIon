@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.components.AntigravityMaterialElevatedPopupSurface
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
+import dev.antigravity.android.core.ui.components.TimedLine
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
@@ -312,6 +313,8 @@ internal fun PocketIonSuggestionRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     line: String = "",
+    /** Only for a [line] with a time in it: how TalkBack says it. */
+    spokenLine: String? = null,
     badge: String? = null,
     /** Files and commands are typed, so they look typed. */
     isMono: Boolean = false,
@@ -324,7 +327,7 @@ internal fun PocketIonSuggestionRow(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val wash = colors.inkReading.copy(alpha = if (colors.isDark) 0.08f else 0.06f)
-    val spoken = listOf(title.text, badge, kind, line).filterNot { it.isNullOrBlank() }.joinToString(", ")
+    val spoken = listOf(title.text, badge, kind, spokenLine ?: line).filterNot { it.isNullOrBlank() }.joinToString(", ")
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -360,7 +363,9 @@ internal fun PocketIonSuggestionRow(
                 )
                 badge?.let { SuggestionBadge(it) }
             }
-            if (line.isNotBlank()) {
+            if (spokenLine != null) {
+                TimedLine(text = line, spoken = spokenLine, style = style.typography.bodyMedium, color = colors.inkSecondary)
+            } else if (line.isNotBlank()) {
                 Text(
                     text = line,
                     style = style.typography.bodyMedium,

@@ -525,23 +525,33 @@ fun PocketIonStreamingCaret(
 /**
  * Centered full-width Empty / Auth-Rejected (401/403) / Error State Card (Board 116):
  * - Solid elevated card (`radii.card` corners, `1dp` hairline rim)
- * - Centered `40×40dp r12` tinted [PocketIonLeadingIconBox]
+ * - Centered `40×40dp r12` tinted [PocketIonLeadingIconBox], if there is an [icon]
  * - Centered semibold title + secondary description + optional monochrome primary CTA pill.
+ *
+ * [isPlain] is how a sheet shows it (`v2-ds-sheets`): the same words and button, straight on the sheet, without card and icon.
  */
 @Composable
 fun PocketIonStateCard(
     title: String,
-    icon: ImageVector,
+    icon: ImageVector? = null,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     iconSlot: PocketIonAccentSlot = PocketIonAccentSlot.NEUTRAL,
     actionText: String? = null,
     actionIcon: ImageVector? = null,
     onActionClick: (() -> Unit)? = null,
+    isPlain: Boolean = false,
+    actionTestTag: String? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
+    val actionModifier = if (actionTestTag != null) Modifier.testTag(actionTestTag) else Modifier
+
+    if (isPlain) {
+        PlainStateMessage(title, modifier, subtitle, actionText, actionModifier, onActionClick)
+        return
+    }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -556,10 +566,12 @@ fun PocketIonStateCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(spacing.s8),
         ) {
-            PocketIonLeadingIconBox(
-                icon = icon,
-                slot = iconSlot,
-            )
+            if (icon != null) {
+                PocketIonLeadingIconBox(
+                    icon = icon,
+                    slot = iconSlot,
+                )
+            }
             Text(
                 text = title,
                 style = style.typography.bodyEmphasis,
@@ -580,7 +592,73 @@ fun PocketIonStateCard(
                     onClick = onActionClick,
                     size = PocketIonButtonSize.SMALL_40,
                     leadingIcon = actionIcon,
-                    modifier = Modifier.padding(top = spacing.s4),
+                    modifier = Modifier.padding(top = spacing.s4).then(actionModifier),
+                )
+            }
+        }
+    }
+}
+
+private const val BONE_DARK = 0.10f
+private const val BONE_LIGHT = 0.08f
+
+/** The grey of a bar that stands for text, seen on a row and on the sheet itself. */
+@Composable
+internal fun boneColor(): Color {
+    val colors = LocalPocketIonStyle.current.colors
+    return colors.inkReading.copy(alpha = if (colors.isDark) BONE_DARK else BONE_LIGHT)
+}
+
+private data class BoneRow(val title: Float, val second: Float)
+
+private val TwoLineBones = listOf(BoneRow(0.62f, 0.38f), BoneRow(0.48f, 0.52f), BoneRow(0.70f, 0.30f))
+private val OneLineBones = listOf(0.24f, 0.46f, 0.58f, 0.40f, 0.66f)
+
+/**
+ * One grey row while a list loads, exactly as high as the [PocketIonListRow] that takes its place: 72, or 56 with one line.
+ * It draws no box of its own.
+ *
+ * @param index which row it is, so that not all bars are equally long.
+ */
+@Composable
+fun PocketIonSkeletonRow(
+    modifier: Modifier = Modifier,
+    showsIcon: Boolean = true,
+    showsSecondLine: Boolean = true,
+    index: Int = 0,
+) {
+    val style = LocalPocketIonStyle.current
+    val spacing = style.spacing
+    val bone = boneColor()
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(if (showsSecondLine) spacing.androidRowTwoLineHeight else spacing.androidRowSingleLineHeight)
+            .padding(horizontal = spacing.androidRowLeadingInset),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(spacing.androidRowLeadToTextGap),
+    ) {
+        if (showsIcon) {
+            PocketIonSkeletonBox(
+                modifier = Modifier.size(style.metrics.androidIconBoxSize),
+                cornerRadius = style.radii.androidIconBox,
+                baseColor = bone,
+            )
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(spacing.s10)) {
+            val widths = TwoLineBones[index % TwoLineBones.size]
+            PocketIonSkeletonBox(
+                modifier = Modifier
+                    .fillMaxWidth(if (showsSecondLine) widths.title else OneLineBones[index % OneLineBones.size])
+                    .height(spacing.s12),
+                cornerRadius = spacing.s12 / 2,
+                baseColor = bone,
+            )
+            if (showsSecondLine) {
+                PocketIonSkeletonBox(
+                    modifier = Modifier.fillMaxWidth(widths.second).height(spacing.s10),
+                    cornerRadius = spacing.s10 / 2,
+                    baseColor = bone,
                 )
             }
         }

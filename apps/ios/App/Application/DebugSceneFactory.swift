@@ -36,6 +36,24 @@ public extension ESDDVerifySceneCase {
 /// Resolves `pocketion://verify/<case>` (and legacy `pocketagy://` / `antigravity://` verify) deep links
 /// and `--ui-verify` CLI arguments into deterministic offline scenes without requiring external network credentials.
 public enum DebugSceneFactory {
+    #if DEBUG
+    /// Leaves files for the app like the share sheet does, for UI tests. They do not open the real sheet: that
+    /// means driving Photos, whose screens change with the iOS version.
+    /// `ANTIGRAVITY_UITEST_SHARED_FILES` is a JSON object of file names and their bytes in Base64.
+    static func leaveSharedFiles(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        bridge: SharedAppGroupBridge = .shared
+    ) async {
+        guard let json = environment["ANTIGRAVITY_UITEST_SHARED_FILES"],
+              let files = try? JSONDecoder().decode([String: Data].self, from: Data(json.utf8)) else { return }
+        await bridge.clearShares()
+        let copies = files.sorted { $0.key < $1.key }.compactMap { name, bytes in
+            try? bridge.fileInbox.add(bytes, name: name)
+        }
+        await bridge.saveSharePayload(PendingSharePayload(text: "", files: copies))
+    }
+    #endif
+
     public static func resolveDeepLink(_ url: URL) -> ESDDVerifySceneCase? {
         guard let scheme = url.scheme?.lowercased(),
               (scheme == "pocketion" || scheme == "pocketagy" || scheme == "antigravity"),
@@ -161,6 +179,14 @@ public enum DebugSceneFactory {
         return nil
     }
 
+    /// `--ui-language en|zh-Hans`: the app has its own language setting, so `-AppleLanguages` alone doesn't change a scene.
+    public static func launchLanguageOverride(
+        arguments: [String] = ProcessInfo.processInfo.arguments
+    ) -> AppLanguage? {
+        guard let flag = arguments.firstIndex(of: "--ui-language"), flag + 1 < arguments.count else { return nil }
+        return AppLanguage.fromTag(arguments[flag + 1])
+    }
+
     /// Resolves optional `?appearance=light|dark|system` query item on `antigravity://verify/<case>` deep links.
     public static func resolveDeepLinkAppearance(_ url: URL) -> AppAppearanceMode? {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
@@ -220,8 +246,30 @@ public enum DebugSceneFactory {
 public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case welcome = "UE00_WELCOME"
     case connectHost = "UE00B_CONNECT_HOST"
+    case pairQR = "UE00C_PAIR_QR"
+    case pairQRForeign = "UE00D_PAIR_QR_FOREIGN"
+    case pairQROffline = "UE00E_PAIR_QR_OFFLINE"
+    case pairQRBackOnline = "UE00F_PAIR_QR_BACK_ONLINE"
+    case pairQRNoCamera = "UE00G_PAIR_QR_NO_CAMERA"
+    case linkExpired = "UE00H_LINK_EXPIRED"
+    case pairQRNoCameraOffline = "UE00I_PAIR_QR_NO_CAMERA_OFFLINE"
     case globalSearch = "UE01C_GLOBAL_SEARCH"
+    case sidebarPinned = "UE01E_SIDEBAR_PINNED"
+    case sidebarOffline = "UE01F_SIDEBAR_OFFLINE"
+    case sidebarFolded = "UE01G_SIDEBAR_FOLDED"
     case conversationOverview = "UE07C_CONVERSATION_OVERVIEW"
+    case artifactsLoading = "UE07C_ARTIFACTS_LOADING"
+    case artifactsEmpty = "UE07C_ARTIFACTS_EMPTY"
+    case artifactsFailed = "UE07C_ARTIFACTS_FAILED"
+    case artifactsOffline = "UE07C_ARTIFACTS_OFFLINE"
+    case sheetSearch = "UE20_SHEET_SEARCH"
+    case sheetForm = "UE20_SHEET_FORM"
+    case sheetFormTyped = "UE20_SHEET_FORM_TYPED"
+    case sheetFormPages = "UE20_SHEET_FORM_PAGES"
+    case sheetFew = "UE20_SHEET_FEW"
+    case sheetFewLoads = "UE20_SHEET_FEW_LOADS"
+    case sheetShort = "UE20_SHEET_SHORT"
+    case sheetShortPinned = "UE20_SHEET_SHORT_PINNED"
     case modelUsage = "UE09B_MODEL_USAGE"
     case liveActivityLive = "UE13B_LIVE_ACTIVITY_LIVE"
     case richMediaStress = "UE07D_RICH_MEDIA_STRESS"
@@ -232,6 +280,9 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case stepsRailWaiting = "UE07H_STEPS_RAIL_WAITING"
     /// Which one is said by `--ui-popup`, see `PopupShowcaseScene`.
     case popups = "UE23_POPUPS"
+    case tableGroups = "UE07I_TABLE_GROUPS"
+    case tableWide = "UE07J_TABLE_WIDE"
+    case tableNames = "UE07K_TABLE_NAMES"
 
     public static func resolve(_ raw: String) -> ShowcaseSceneCase? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -243,10 +294,54 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .welcome
         case "ue00b", "connect-host", "connect":
             return .connectHost
+        case "ue00c", "pair-qr":
+            return .pairQR
+        case "ue00d", "pair-qr-foreign":
+            return .pairQRForeign
+        case "ue00e", "pair-qr-offline":
+            return .pairQROffline
+        case "ue00f", "pair-qr-back-online":
+            return .pairQRBackOnline
+        case "ue00g", "pair-qr-no-camera":
+            return .pairQRNoCamera
+        case "ue00h", "link-expired":
+            return .linkExpired
+        case "ue00i", "pair-qr-no-camera-offline":
+            return .pairQRNoCameraOffline
         case "ue01c", "global-search", "search":
             return .globalSearch
+        case "ue01e", "sidebar-pinned":
+            return .sidebarPinned
+        case "ue01f", "sidebar-offline":
+            return .sidebarOffline
+        case "ue01g", "sidebar-folded":
+            return .sidebarFolded
         case "ue07c", "conversation-overview", "overview":
             return .conversationOverview
+        case "ue07c-loading", "artifacts-loading":
+            return .artifactsLoading
+        case "ue07c-empty", "artifacts-empty":
+            return .artifactsEmpty
+        case "ue07c-failed", "artifacts-failed":
+            return .artifactsFailed
+        case "ue07c-offline", "artifacts-offline":
+            return .artifactsOffline
+        case "ue20-search", "sheet-search":
+            return .sheetSearch
+        case "ue20-form", "sheet-form":
+            return .sheetForm
+        case "ue20-form-typed", "sheet-form-typed":
+            return .sheetFormTyped
+        case "ue20-form-pages", "sheet-form-pages":
+            return .sheetFormPages
+        case "ue20-few", "sheet-few":
+            return .sheetFew
+        case "ue20-few-loads", "sheet-few-loads":
+            return .sheetFewLoads
+        case "ue20-short", "sheet-short":
+            return .sheetShort
+        case "ue20-short-pinned", "sheet-short-pinned":
+            return .sheetShortPinned
         case "ue09b", "model-usage", "usage":
             return .modelUsage
         case "ue13b", "live-activity-live", "dynamic-island":
@@ -265,6 +360,12 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .stepsRailWaiting
         case "ue23", "popups":
             return .popups
+        case "ue07i", "table-groups":
+            return .tableGroups
+        case "ue07j", "table-wide":
+            return .tableWide
+        case "ue07k", "table-names":
+            return .tableNames
         default:
             return nil
         }

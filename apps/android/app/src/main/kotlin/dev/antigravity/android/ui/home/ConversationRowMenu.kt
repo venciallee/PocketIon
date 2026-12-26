@@ -168,7 +168,7 @@ internal fun HomeConversationCard(
     }
 }
 
-/** What Rename and Delete ask before anything happens. Once per screen, over its sheets. */
+/** What Rename and Delete ask before anything happens. Once per screen, and inside its sheet while one is open. */
 @Composable
 internal fun ConversationRowMenuDialogs(coordinator: AntigravityCoreCoordinator, state: ConversationRowMenuState) {
     state.renaming?.let { target ->

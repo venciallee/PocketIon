@@ -104,6 +104,12 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.time.LocalPageNow
+import dev.antigravity.android.ui.time.PageSeconds
+import dev.antigravity.android.ui.time.RunningClock
+import dev.antigravity.android.ui.time.TimeLabel
+import dev.antigravity.android.ui.time.TimeText
+import dev.antigravity.android.ui.time.rememberPageSeconds
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.ActivityTaskKind
 import dev.antigravity.shared.model.AppLanguage
@@ -361,27 +367,16 @@ fun ConversationActivitySheet(
         }
     }
 
-    // Predictive Back: pop detail route back to root before dismissing the sheet.
-    BackHandler(enabled = true) {
-        if (route != ActivitySheetRoute.Root) {
-            route = ActivitySheetRoute.Root
-        } else {
-            onDismiss()
-        }
-    }
-
     val density = LocalDensity.current
     val slideOffsetPx = with(density) { AntigravityMotion.Navigation.SharedAxisOffset.roundToPx() }
 
     AntigravityMaterialSheetContainer(
         onDismiss = onDismiss,
-        modifier = modifier.testTag(rootTestTag),
-        sheetModifier = Modifier.fillMaxHeight(0.86f),
-        enableBackHandler = false,
-        showDragHandle = true,
+        sheetModifier = modifier.fillMaxHeight(0.86f).testTag(rootTestTag),
         containerColor = colors.surfaceSheetContainer,
-        shadowElevation = 0.dp,
     ) {
+        // Inside the sheet, which is a window of its own: Back goes to the list first, then closes it.
+        BackHandler(enabled = route != ActivitySheetRoute.Root) { route = ActivitySheetRoute.Root }
         if (tasksUnavailable) Text(language.t("Background tasks unavailable", "暂时无法读取后台任务"))
         AnimatedContent(
             targetState = route,
@@ -534,6 +529,7 @@ private fun ActivityRootContent(
     val colors = style.colors
     val spacing = style.spacing
     val haptics = LocalHapticFeedback.current
+    val seconds = rememberPageSeconds()
 
     val title = when {
         snapshot.showsTabSwitcher -> tr("Activity", "活动")
@@ -834,6 +830,7 @@ private fun ActivityRootContent(
                                         ActivityRunningTaskRow(
                                             task = task,
                                             runtimeBadgeLabel = runtimeBadgeLabel,
+                                            seconds = seconds,
                                             language = language,
                                             position = PocketIonSegmentedPosition.forIndex(index, running.size),
                                             onOpenTask = { onOpenTask(task.id) },
@@ -1013,6 +1010,7 @@ private fun ActivityWaitingTaskRow(
 private fun ActivityRunningTaskRow(
     task: ConversationActivityTask,
     runtimeBadgeLabel: String,
+    seconds: PageSeconds,
     language: AppLanguage,
     position: PocketIonSegmentedPosition,
     onOpenTask: () -> Unit,
@@ -1021,7 +1019,7 @@ private fun ActivityRunningTaskRow(
     val badge = activityTaskLeadBadge(task)
     PocketIonListRow(
         title = task.title,
-        subtitle = task.subtitleLine(language),
+        subtitleContent = { RunningTaskSubtitle(task, seconds, language) },
         trailingValue = runtimeBadgeLabel,
         rhythm = PocketIonRowRhythm.ANDROID_M3,
         segmentPosition = position,
@@ -1035,6 +1033,30 @@ private fun ActivityRunningTaskRow(
         },
         modifier = Modifier.testTag("activity-task-row-${task.id}"),
     )
+}
+
+/** `Shell · Running · 0:42`, without the clock when nobody knows when it began. */
+@Composable
+internal fun RunningTaskSubtitle(task: ConversationActivityTask, seconds: PageSeconds, language: AppLanguage) {
+    val style = LocalPocketIonStyle.current
+    val textStyle = style.typography.rowSubtitle
+    val showsClock = LocalPageNow.current.isKnown(task.startedAtEpochMs)
+    Row(horizontalArrangement = Arrangement.spacedBy(style.spacing.s4)) {
+        Text(
+            text = if (showsClock) "${task.subtitleLine(language)} ·" else task.subtitleLine(language),
+            style = textStyle,
+            color = style.colors.inkSecondary,
+            maxLines = if (showsClock) 1 else 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false).alignByBaseline(),
+        )
+        if (showsClock) {
+            // Chinese words are taller than digits: on one baseline they still read as one line.
+            RunningClock(
+                task.startedAtEpochMs, seconds, Modifier.alignByBaseline().testTag("activity-task-clock-${task.id}"), textStyle,
+            )
+        }
+    }
 }
 
 @Composable
@@ -1290,6 +1312,7 @@ private fun ActivityTaskDetailContent(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
+    val seconds = rememberPageSeconds()
 
     Column(
         modifier = Modifier
@@ -1365,8 +1388,14 @@ private fun ActivityTaskDetailContent(
                             task.modelLabel?.takeIf { it.isNotBlank() }?.let { model ->
                                 DetailMetadataChip(icon = SolidGlyphs.Sparkle, text = model, monospace = false)
                             }
-                            task.durationLabel?.takeIf { it.isNotBlank() }?.let { dur ->
-                                DetailMetadataChip(icon = null, text = dur, monospace = true)
+                            if (task.isRunning && LocalPageNow.current.isKnown(task.startedAtEpochMs)) {
+                                DetailMetadataChip(icon = null) {
+                                    RunningClock(task.startedAtEpochMs, seconds, textStyle = style.typography.mono12)
+                                }
+                            } else {
+                                task.durationText(language)?.let { dur ->
+                                    DetailMetadataChip(icon = null, text = dur, monospace = true)
+                                }
                             }
                         }
                     }
@@ -1796,13 +1825,7 @@ private fun SwarmPostCard(
                         )
                     }
                 }
-                if (post.timestampLabel.isNotBlank()) {
-                    Text(
-                        text = post.timestampLabel,
-                        style = style.typography.labelMedium,
-                        color = colors.inkMuted,
-                    )
-                }
+                SwarmPostTime(post)
             }
             Text(
                 text = post.body,
@@ -1810,6 +1833,17 @@ private fun SwarmPostCard(
                 color = colors.inkBody,
             )
         }
+    }
+}
+
+/** When it was written, or the computer's own text when that could not be read as a time. */
+@Composable
+internal fun SwarmPostTime(post: SwarmBoardPost) {
+    val tag = Modifier.testTag("swarm-post-time-${post.id}")
+    if (LocalPageNow.current.isKnown(post.createdAtEpochMs)) {
+        TimeText(thenMs = post.createdAtEpochMs, modifier = tag)
+    } else if (post.timestampLabel.isNotBlank()) {
+        TimeLabel(text = post.timestampLabel, spoken = null, modifier = tag)
     }
 }
 
@@ -1824,7 +1858,7 @@ private fun TaskStatusBadge(task: ConversationActivityTask) {
     val exitCode = task.exitCode
     val label = when {
         task.isWaiting -> tr("Needs you", "待审批")
-        task.isRunning -> task.durationLabel ?: tr("Running", "运行中")
+        task.isRunning -> tr("Running", "运行中")
         exitCode != null -> "exit $exitCode"
         task.status == CortexStepStatus.ERROR -> tr("Failed", "失败")
         task.status == CortexStepStatus.CANCELLED -> tr("Stopped", "已停止")
@@ -1839,6 +1873,20 @@ private fun DetailMetadataChip(
     text: String,
     monospace: Boolean,
 ) {
+    val style = LocalPocketIonStyle.current
+    DetailMetadataChip(icon = icon) {
+        Text(
+            text = text,
+            style = if (monospace) style.typography.mono12 else style.typography.labelMedium,
+            color = style.colors.inkSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun DetailMetadataChip(icon: ImageVector?, text: @Composable () -> Unit) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
@@ -1860,13 +1908,7 @@ private fun DetailMetadataChip(
                     modifier = Modifier.size(style.iconSizes.inline),
                 )
             }
-            Text(
-                text = text,
-                style = if (monospace) style.typography.mono12 else style.typography.labelMedium,
-                color = colors.inkSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            text()
         }
     }
 }

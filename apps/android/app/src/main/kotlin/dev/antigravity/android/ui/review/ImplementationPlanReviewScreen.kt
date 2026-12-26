@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
@@ -53,17 +54,21 @@ import dev.antigravity.android.core.ui.components.PocketIonToast
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.shareText
+import dev.antigravity.android.core.ui.components.spokenAs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.ArtifactKind
 import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.InteractionDecision
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 private const val VERIFY_PLAN_PREVIEW_MARKDOWN = """### Goal
@@ -92,6 +97,8 @@ fun ImplementationPlanReviewScreen(
     onBack: () -> Unit,
     onProceed: () -> Unit = onBack,
     modifier: Modifier = Modifier,
+    /** Outlives this screen, so leaving it does not cancel an approval that is being sent. */
+    sendScope: CoroutineScope? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -137,7 +144,10 @@ fun ImplementationPlanReviewScreen(
     }
 
     var isLoadingPlan by remember(activeCascadeId) { mutableStateOf(false) }
-    var isApproving by remember(activeCascadeId) { mutableStateOf(false) }
+    var isApprovingHere by remember(activeCascadeId) { mutableStateOf(false) }
+    // The approval outlives this screen, so coming back must not offer to send it a second time.
+    val isApproving = isApprovingHere || chatState.hasInFlightSend(activeCascadeId) ||
+        (waitingStep != null && chatState.isSubmittingApproval(activeCascadeId, waitingStep))
     var approvalError by remember(activeCascadeId) { mutableStateOf<String?>(null) }
     var copiedNotice by remember(activeCascadeId) { mutableStateOf<String?>(null) }
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -197,19 +207,7 @@ fun ImplementationPlanReviewScreen(
     } else {
         livePlanArtifact?.version ?: 1
     }
-    val relativeUpdated = remember(isVerify, livePlanArtifact?.updatedAtEpochMs, lang) {
-        if (isVerify) {
-            lang.t("3 min ago", "3 分钟前")
-        } else {
-            formatRelativeArtifactTime(livePlanArtifact?.updatedAtEpochMs ?: 0L, lang.isChinese)
-        }
-    }
-    val metaCaption = remember(planVersion, relativeUpdated) {
-        buildList {
-            add("v$planVersion")
-            if (relativeUpdated.isNotBlank()) add(relativeUpdated)
-        }.joinToString(" · ")
-    }
+    val planUpdatedAtMs = (if (isVerify) reviewState.selectedArtifact else livePlanArtifact)?.updatedAtEpochMs
 
     val toast = LocalPocketIonToast.current
     val sharePlan: () -> Unit = {
@@ -345,8 +343,8 @@ fun ImplementationPlanReviewScreen(
                                 onProceed()
                                 return@PocketIonPrimaryButton
                             }
-                            isApproving = true
-                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                            isApprovingHere = true
+                            (sendScope ?: scope).launch(start = CoroutineStart.UNDISPATCHED) {
                                 try {
                                     coordinator.notifyUserTaskDispatched()
                                     val targetWaiting = waitingStep
@@ -376,14 +374,15 @@ fun ImplementationPlanReviewScreen(
                                         )
                                     }
                                     coordinator.reviewStore.proceedPlan()
-                                    onProceed()
+                                    // The user may have left already; do not navigate away from where they are now.
+                                    if (scope.isActive) onProceed()
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (t: Throwable) {
                                     approvalError = t.message?.takeIf { it.isNotBlank() }
                                         ?: lang.t("Failed to approve plan. Please try again.", "批准计划失败，请重试。")
                                 } finally {
-                                    isApproving = false
+                                    isApprovingHere = false
                                 }
                             }
                         },
@@ -462,10 +461,10 @@ fun ImplementationPlanReviewScreen(
                     }
 
                     item(key = "plan-meta-caption") {
-                        Text(
-                            text = metaCaption,
-                            style = style.typography.bodySmall,
-                            color = colors.inkSecondary,
+                        ArtifactVersionCaption(
+                            version = planVersion,
+                            updatedAtMs = planUpdatedAtMs,
+                            textStyle = style.typography.bodySmall,
                             modifier = Modifier.padding(bottom = spacing.s14),
                         )
                     }
@@ -494,10 +493,10 @@ fun ImplementationPlanReviewScreen(
                     )
                 }
 
-                Text(
-                    text = metaCaption,
-                    style = style.typography.bodySmall,
-                    color = colors.inkSecondary,
+                ArtifactVersionCaption(
+                    version = planVersion,
+                    updatedAtMs = planUpdatedAtMs,
+                    textStyle = style.typography.bodySmall,
                     modifier = Modifier.padding(bottom = spacing.s4),
                 )
 
@@ -534,22 +533,21 @@ internal fun PocketIonToast.shareArtifactPlainText(context: Context, subject: St
         shareText(context, body, chooserTitle = subject, subject = subject)
     }
 
-internal fun formatRelativeArtifactTime(epochMs: Long, isChinese: Boolean): String {
-    if (epochMs <= 0L) return ""
-    val deltaSec = ((System.currentTimeMillis() - epochMs) / 1000L).coerceAtLeast(0L)
-    return when {
-        deltaSec < 60L -> if (isChinese) "刚刚" else "just now"
-        deltaSec < 3600L -> {
-            val mins = deltaSec / 60L
-            if (isChinese) "$mins 分钟前" else "$mins min ago"
-        }
-        deltaSec < 86_400L -> {
-            val hrs = deltaSec / 3600L
-            if (isChinese) "$hrs 小时前" else "$hrs hr ago"
-        }
-        else -> {
-            val days = deltaSec / 86_400L
-            if (isChinese) "$days 天前" else "${days}d ago"
-        }
-    }
+/** `v2 · 5m ago`, or only `v2` when nobody knows when it changed. */
+@Composable
+internal fun ArtifactVersionCaption(
+    version: Int,
+    updatedAtMs: Long?,
+    textStyle: TextStyle,
+    modifier: Modifier = Modifier,
+) {
+    val now = LocalPageNow.current
+    val language = LocalAppLanguage.current
+    val shown = now.after("v$version", updatedAtMs, language)
+    Text(
+        text = shown,
+        style = textStyle,
+        color = LocalPocketIonStyle.current.colors.inkSecondary,
+        modifier = modifier.spokenAs(shown, now.spokenAfter("v$version", updatedAtMs, language)),
+    )
 }

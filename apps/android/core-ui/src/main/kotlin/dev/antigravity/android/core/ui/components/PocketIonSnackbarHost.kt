@@ -76,12 +76,12 @@ fun PocketIonSnackbarHost(modifier: Modifier = Modifier) {
     val host = remember { Any() }
     DisposableEffect(toast, host) {
         toast.hostOpened(host)
-        onDispose { toast.hostClosed(host) }
+        onDispose { toast.layerClosed(host) }
     }
     val reducedMotion = LocalPocketIonStyle.current.reducedMotion
     val rise = with(LocalDensity.current) { UeSpec.Motion.Base.RISE.dp.roundToPx() }
     AnimatedContent(
-        targetState = toast.visible?.takeIf { toast.isInFront(host) },
+        targetState = toast.current?.takeIf { toast.isInFront(host) },
         contentKey = { it?.id },
         contentAlignment = Alignment.BottomCenter,
         transitionSpec = {

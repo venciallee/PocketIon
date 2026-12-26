@@ -80,6 +80,7 @@ import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
+import dev.antigravity.android.core.ui.components.keepsItsDrags
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -87,6 +88,7 @@ import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CloudRelayWebNavigationPolicy
+import dev.antigravity.shared.model.RemoteControlPairingGuide
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.protocol.SapisidHashGenerator
 import java.util.concurrent.Executors
@@ -148,6 +150,8 @@ fun CloudRelaySignInScreen(
     var loadErrorMeta by remember { mutableStateOf<WebViewLoadErrorMeta?>(null) }
     var transientStatusHint by remember { mutableStateOf<String?>(null) }
     var overflowMenuExpanded by remember { mutableStateOf(false) }
+    // Something may be typed into it: from here on only the button and Back close the sheet.
+    var isPageTouched by remember { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
     val loadErrorText = remember(loadErrorMeta, lang) {
@@ -380,6 +384,7 @@ fun CloudRelaySignInScreen(
     PocketIonModalSheet(
         title = tr("Sign in with Google", "使用 Google 登录"),
         onDismiss = dismissSignIn,
+        isDirty = isPageTouched,
         modifier = modifier,
         sheetModifier = Modifier
             .fillMaxHeight(0.95f)
@@ -588,6 +593,7 @@ fun CloudRelaySignInScreen(
                     factory = { ctx ->
                         WebView(ctx).apply {
                             webViewRef = this
+                            keepsItsDrags(onTouch = { isPageTouched = true })
                             val cookieManager = CookieManager.getInstance()
                             cookieManager.setAcceptCookie(true)
                             cookieManager.setAcceptThirdPartyCookies(this, true)
@@ -822,7 +828,7 @@ fun RemoteControlLinkDialog(
     var linkText by rememberSaveable { mutableStateOf(initialValue) }
 
     PocketIonModalDialog(
-        title = tr("Pair via Remote Control Link", "通过远程控制链接配对"),
+        title = tr("Pair via Remote Control Link", "通过 Remote Control 链接配对"),
         onDismiss = onDismiss,
         dialogTestTag = "dialog-remote-control-link",
         icon = Icons.Rounded.QrCodeScanner,
@@ -837,19 +843,20 @@ fun RemoteControlLinkDialog(
             )
         },
         body = {
+            val whereTheLinkIs = RemoteControlPairingGuide.pasteLink(LocalAppLanguage.current)
             Text(
-                text = tr(
-                    "Paste the link from Antigravity Desktop → Remote Control (or scan its QR code with your Android Camera app to open PocketIon directly).",
-                    "粘贴来自 Antigravity Desktop → 远程控制 的链接（或使用系统相机扫描二维码直接打开 PocketIon）。",
-                ),
+                text = whereTheLinkIs,
                 style = style.typography.bodyMedium,
                 color = colors.inkSecondary,
+                modifier = Modifier.semantics {
+                    contentDescription = RemoteControlPairingGuide.spoken(whereTheLinkIs)
+                },
             )
 
             OutlinedTextField(
                 value = linkText,
                 onValueChange = { linkText = it },
-                label = { Text(tr("Remote Control URL or Pairing URI", "远程控制 URL 或配对链接")) },
+                label = { Text(tr("Link", "链接")) },
                 placeholder = { Text("https://antigravity.google.com/r/...") },
                 singleLine = true,
                 modifier = Modifier

@@ -83,7 +83,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -153,6 +152,8 @@ import dev.antigravity.android.core.ui.components.SevenSegmentProgressBar
 import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.components.StepMediaThumbnailTile
 import dev.antigravity.android.core.ui.components.shareText
+import dev.antigravity.android.core.ui.components.TimedLine
+import dev.antigravity.android.core.ui.components.spokenAs
 import dev.antigravity.android.core.ui.components.statusColorFor
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
@@ -164,10 +165,12 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.FailedSendRequest
 import dev.antigravity.shared.domain.OutboxRetryStatus
 import dev.antigravity.shared.markdown.AntigravityMarkdownParser
-import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ApprovalCodeWellMetrics
 import dev.antigravity.shared.model.ApprovalDisplayFormatter
 import dev.antigravity.shared.markdown.MarkdownEmbedKind
+import dev.antigravity.android.ui.time.LocalPageNow
+import dev.antigravity.android.ui.time.TimeText
+import dev.antigravity.android.ui.time.rememberPageSeconds
 import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeTimelineRow
@@ -198,10 +201,8 @@ import dev.antigravity.shared.model.SubagentPayload
 import dev.antigravity.shared.model.SwarmBoardPayload
 import dev.antigravity.shared.model.TaskBoundaryPayload
 import dev.antigravity.shared.model.TaskChecklistStatus
+import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.VoiceCallTranscriptSummary
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -649,32 +650,6 @@ internal fun CascadeStepItemView(
             )
         }
     }
-}
-
-internal fun formatChatRelativeTime(
-    epochMs: Long,
-    nowMs: Long = System.currentTimeMillis(),
-    language: AppLanguage,
-): String? {
-    if (epochMs <= 1_000_000_000_000L) return null
-    val elapsedSeconds = ((nowMs - epochMs) / 1000L).coerceAtLeast(0L)
-    if (elapsedSeconds < 60L) {
-        return language.t("just now", "刚刚")
-    }
-    val minutes = elapsedSeconds / 60L
-    if (minutes < 60L) {
-        return language.t("${minutes}m ago", "${minutes}分钟前")
-    }
-    val hours = minutes / 60L
-    if (hours < 24L) {
-        return language.t("${hours}h ago", "${hours}小时前")
-    }
-    val days = hours / 24L
-    if (days < 30L) {
-        return language.t("${days}d ago", "${days}天前")
-    }
-    val sdf = SimpleDateFormat("MMM d", Locale.getDefault())
-    return sdf.format(Date(epochMs))
 }
 
 // ---------------------------------------------------------------------------
@@ -1765,7 +1740,7 @@ internal data class CommandOutputFullScreenPreview(
  * while ticking, keeping the surrounding timeline and plan box static.
  */
 @Composable
-private fun TurnElapsedClockText(
+internal fun TurnElapsedClockText(
     startedAtEpochMs: Long?,
     animated: Boolean,
     staticFallback: String? = null,
@@ -1773,32 +1748,12 @@ private fun TurnElapsedClockText(
 ) {
     val colors = LocalPocketIonStyle.current.colors
     val validStartEpochMs = startedAtEpochMs?.takeIf { it > 1_000_000_000_000L }
-    var elapsedSec by remember(validStartEpochMs) {
-        val initial = if (validStartEpochMs != null) {
-            ((System.currentTimeMillis() - validStartEpochMs).coerceAtLeast(0L) / 1000L).toInt()
-        } else {
-            -1
-        }
-        mutableIntStateOf(initial)
-    }
-
-    LaunchedEffect(validStartEpochMs, animated) {
-        if (!animated || validStartEpochMs == null) return@LaunchedEffect
-        while (true) {
-            val sec = ((System.currentTimeMillis() - validStartEpochMs).coerceAtLeast(0L) / 1000L).toInt()
-            if (sec != elapsedSec) {
-                elapsedSec = sec
-            }
-            delay(500L)
-        }
-    }
-
-    val label = when {
-        validStartEpochMs != null && elapsedSec > 0 ->
-            CascadeDisplayItem.EvidenceGroup.formatClockElapsedSeconds(elapsedSec)
-        !staticFallback.isNullOrBlank() -> staticFallback
-        else -> return
-    }
+    val seconds = rememberPageSeconds()
+    if (animated && validStartEpochMs != null) seconds.CountWhileShown()
+    val elapsedSec = validStartEpochMs?.let { seconds.now - it.floorDiv(1_000L) }?.takeIf { it > 0L }
+    val label = elapsedSec?.let(UeTime::clock) ?: staticFallback?.takeIf { it.isNotBlank() } ?: return
+    // As a length: `42 seconds`, then only whole minutes.
+    val spoken = elapsedSec?.let { UeTime.took(it, LocalAppLanguage.current, UeTime.Style.VOICE) }
 
     Text(
         text = label,
@@ -1812,7 +1767,7 @@ private fun TurnElapsedClockText(
         color = colors.inkMuted,
         maxLines = 1,
         softWrap = false,
-        modifier = modifier.testTag("chat-live-turn-clock"),
+        modifier = modifier.testTag("chat-live-turn-clock").spokenAs(label, spoken),
     )
 }
 
@@ -2365,7 +2320,10 @@ private fun commandSummary(preview: CommandOutputFullScreenPreview, lineCount: I
             preview.isRunning -> tr("running", "运行中") to quiet.copy(fontFamily = FontFamily.Monospace)
             else -> null
         },
-        RunCommandPayload.formatDuration(preview.durationMs)?.let { it to quiet },
+        // The page shows the command as it was when it opened, so a length would stand still while it runs.
+        preview.durationMs?.takeUnless { preview.isRunning }
+            ?.let { UeTime.tookOrNull(it.toLong(), LocalAppLanguage.current) }
+            ?.let { it to quiet },
         (if (lineCount == 1) tr("1 line", "1 行") else tr("$lineCount lines", "$lineCount 行")) to quiet,
     )
     return buildAnnotatedString {
@@ -3809,7 +3767,7 @@ private fun PlannerResponseStepView(
                         PocketIonBrandRingSpinner(size = 13.dp)
                         Text(
                             text = if (thinkingElapsedSec != null) {
-                                tr("Thinking · ${thinkingElapsedSec}s…", "思考中 · ${thinkingElapsedSec}秒…")
+                                UeTime.clock(thinkingElapsedSec.toLong()).let { tr("Thinking · $it…", "思考中 · $it…") }
                             } else {
                                 tr("Thinking…", "思考中…")
                             },
@@ -3825,7 +3783,8 @@ private fun PlannerResponseStepView(
                         )
                         Text(
                             text = if (thinkingElapsedSec != null) {
-                                tr("Thought for ${thinkingElapsedSec}s", "已思考 ${thinkingElapsedSec} 秒")
+                                UeTime.took(thinkingElapsedSec.toLong(), LocalAppLanguage.current)
+                                    .let { tr("Thought for $it", "已思考 $it") }
                             } else {
                                 tr("Thought", "思考过程")
                             },
@@ -3867,10 +3826,6 @@ private fun PlannerResponseStepView(
 
         // Borderless v2 Rich Markdown prose (Board 090) — older replies expose long-press menu
         if (planner.response.isNotBlank()) {
-            val lang = LocalAppLanguage.current
-            val relativeTimeLabel = remember(step.createdAtEpochMs, lang) {
-                formatChatRelativeTime(epochMs = step.createdAtEpochMs, language = lang)
-            }
             var olderReplyMenuExpanded by remember(step.id) { mutableStateOf(false) }
             var olderReplyMenuAnchorOffset by remember(step.id) { mutableStateOf(Offset.Zero) }
 
@@ -4177,14 +4132,11 @@ private fun PlannerResponseStepView(
                             )
                         }
 
-                        if (!relativeTimeLabel.isNullOrBlank()) {
-                            Text(
-                                text = relativeTimeLabel,
-                                style = style.typography.bodySmall,
-                                color = colors.inkMuted,
-                                modifier = Modifier.padding(start = 4.dp),
-                            )
-                        }
+                        TimeText(
+                            thenMs = step.createdAtEpochMs,
+                            modifier = Modifier.padding(start = 4.dp).testTag("reply-time-${step.stepIndex}"),
+                            style = UeTime.Style.LINE,
+                        )
                     }
 
                     AnimatedVisibility(
@@ -4779,6 +4731,8 @@ private fun TaskBoundaryProgressCard(taskBoundary: TaskBoundaryPayload) {
 private fun ProcessLayerStepRow(
     text: String,
     modifier: Modifier = Modifier,
+    /** Only for a text with a time in it. */
+    spokenText: String? = null,
     showChevron: Boolean = false,
     textColor: Color = LocalPocketIonStyle.current.colors.inkSecondary,
     onClick: (() -> Unit)? = null,
@@ -4800,17 +4754,22 @@ private fun ProcessLayerStepRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyMedium.copy(
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-            ),
-            color = textColor,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
+        val textStyle = MaterialTheme.typography.bodyMedium.copy(
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
         )
+        if (spokenText != null) {
+            TimedLine(text = text, spoken = spokenText, style = textStyle, color = textColor, modifier = Modifier.weight(1f), maxLines = 2)
+        } else {
+            Text(
+                text = text,
+                style = textStyle,
+                color = textColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        }
         if (showChevron) {
             Icon(
                 imageVector = LineGlyphs.ChevronRight,
@@ -4832,10 +4791,7 @@ private fun ResolvedAskHistoryRow(
     val isDesktopOnly = requested != null &&
         requested.isUnrecognizedWireMember &&
         requested.rawMemberKey.isNullOrBlank()
-    val relativeTime = remember(step.createdAtEpochMs, lang) {
-        formatChatRelativeTime(epochMs = step.createdAtEpochMs, language = lang)
-    }
-    val text = if (isDesktopOnly) {
+    val answered = if (isDesktopOnly) {
         tr(
             "This ask can only be answered on your computer",
             "此请求只能在电脑上处理",
@@ -4844,7 +4800,7 @@ private fun ResolvedAskHistoryRow(
         val subject = resolveAskHistorySubject(step = step, requested = requested)
         val isDenied = step.status == CortexStepStatus.CANCELLED
         val isQuestion = requested?.kind == RequestedInteraction.MemberKind.ASK_QUESTION
-        val base = when {
+        when {
             isQuestion && isDenied && subject.isNotEmpty() ->
                 tr("You skipped $subject", "你已跳过 $subject")
             isQuestion && isDenied ->
@@ -4862,10 +4818,12 @@ private fun ResolvedAskHistoryRow(
             else ->
                 tr("You allowed this request", "你已允许此请求")
         }
-        if (!relativeTime.isNullOrBlank()) "$base · $relativeTime" else base
     }
+    val now = LocalPageNow.current
+    val answeredAtMs = step.createdAtEpochMs.takeUnless { isDesktopOnly }
     ProcessLayerStepRow(
-        text = text,
+        text = now.after(answered, answeredAtMs, lang),
+        spokenText = now.spokenAfter(answered, answeredAtMs, lang),
         textColor = if (isDesktopOnly) colors.inkMuted else colors.inkSecondary,
         modifier = Modifier.testTag("row-ask-history-${step.stepIndex}"),
     )

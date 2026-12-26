@@ -80,6 +80,7 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.home.AgentsHomeScreen
+import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ContextCandidateCategory
@@ -552,10 +553,13 @@ private fun MentionCandidateRow(
     val title = remember(item.title, query, colors.inkReading) {
         buildHighlightedMatchText(item.title, query, colors.inkReading)
     }
+    val now = LocalPageNow.current
+    val lang = LocalAppLanguage.current
     PocketIonSuggestionRow(
         title = title,
         kind = mentionKind(item.category),
-        line = item.subtitle.ifBlank { if (isFolder) tr("Folder", "文件夹") else "" },
+        line = now.after(item.subtitle, item.updatedAtEpochMs, lang).ifBlank { if (isFolder) tr("Folder", "文件夹") else "" },
+        spokenLine = now.spokenAfter(item.subtitle, item.updatedAtEpochMs, lang),
         isMono = isFileOrFolder,
         isHighlighted = isHighlighted,
         onClick = onClick,

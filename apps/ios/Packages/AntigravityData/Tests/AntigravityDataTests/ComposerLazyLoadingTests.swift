@@ -5,7 +5,7 @@ import XCTest
 /// Engine whose answers wait until the test releases them, so each loading stage can be inspected.
 private actor GatedComposerEngineDouble: AntigravityKmpEnginePort {
     nonisolated var engineName: String { "GatedComposerEngineDouble" }
-    nonisolated var hasActiveBackendClient: Bool { true }
+    nonisolated let hasActiveBackendClient: Bool
     nonisolated var isSummaryStreamHealthy: Bool { true }
     nonisolated var supportsNativeCustomizations: Bool { true }
 
@@ -15,6 +15,10 @@ private actor GatedComposerEngineDouble: AntigravityKmpEnginePort {
     }
 
     private(set) var slashFetches: [SlashFetch] = []
+    private(set) var skillReads: [SkillRead] = []
+    private var savedCommands: [SlashCommandItem]?
+    private var partialCatalog: CustomizationsCatalog = .empty
+    private var finalCatalog: CustomizationsCatalog = .empty
     private(set) var browseCount = 0
     private var partialCommands: [SlashCommandItem] = []
     private var finalCommands: Result<[SlashCommandItem], AntigravityRPCError> = .success([])
@@ -22,6 +26,33 @@ private actor GatedComposerEngineDouble: AntigravityKmpEnginePort {
     private var finalFiles: Result<WorkspaceFileSearchResult, AntigravityRPCError> = .success(.empty)
     private var isGateOpen = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    init(isConnected: Bool = true) { hasActiveBackendClient = isConnected }
+
+    func setSaved(_ commands: [SlashCommandItem]) { savedCommands = commands }
+
+    func setCatalog(partial: CustomizationsCatalog, final: CustomizationsCatalog) {
+        partialCatalog = partial
+        finalCatalog = final
+    }
+
+    func savedSlashCommands(workspaceUris: [String], instanceUuidOverride: String?) async -> [SlashCommandItem]? {
+        savedCommands
+    }
+
+    func fetchCustomizationsCatalog(
+        workspaceUris: [String],
+        instanceUuidOverride: String?,
+        skillRead: SkillRead,
+        onPartialCatalog: (@Sendable (CustomizationsCatalog) -> Void)?
+    ) async throws -> CustomizationsCatalog {
+        skillReads.append(skillRead)
+        let answer = finalCatalog
+        onPartialCatalog?(partialCatalog)
+        // What is saved on the phone needs no answer from the computer.
+        if skillRead != .savedOnly { await waitForGate() }
+        return answer
+    }
 
     func setSlash(partial: [SlashCommandItem], final: Result<[SlashCommandItem], AntigravityRPCError>) {
         partialCommands = partial
@@ -380,13 +411,11 @@ final class ComposerLazyLoadingTests: XCTestCase {
         await waitUntil("the first open asks the engine") { await engine.slashFetches.count == 1 }
         first.cancel()
         let second = Task { await store.refreshSlashCommands(workspaceUris: [workspaceUri], userInitiated: true) }
-        let prefetch = Task { await store.refreshSlashCommands(workspaceUris: [workspaceUri]) }
         for _ in 0..<50 { await Task.yield() }
 
         await engine.openGate()
         await first.value
         await second.value
-        await prefetch.value
         let fetchCount = await engine.slashFetches.count
         XCTAssertEqual(fetchCount, 1)
         XCTAssertEqual(store.liveSlashCommands?.map(\.command), ["/a"])
@@ -423,20 +452,129 @@ final class ComposerLazyLoadingTests: XCTestCase {
         XCTAssertEqual(store.liveSlashCommands?.map(\.command), ["/current"])
     }
 
-    func testComposerFocusLoadsEachScopeOnce() async {
+    func testNothingIsAskedOfTheComputerUntilTheUserOpensTheList() async {
         let engine = GatedComposerEngineDouble()
         let store = makeStore(engine: engine)
         await engine.openGate()
+        await engine.setSaved([command("/saved")])
         await engine.setSlash(partial: [], final: .success([command("/a")]))
         await engine.setFiles(cached: nil, final: .success(WorkspaceFileSearchResult(files: [file("README.md")])))
+
         await store.prewarmComposerContext(workspaceUri: workspaceUri, isCloudSession: false, instanceUuidOverride: "host-a")
-        await store.prewarmComposerContext(workspaceUri: workspaceUri, isCloudSession: false, instanceUuidOverride: "host-a")
+        await store.refreshSlashCommands(workspaceUris: [workspaceUri], instanceUuidOverride: "host-a")
         await store.prewarmComposerContext(workspaceUri: workspaceUri, isCloudSession: true, instanceUuidOverride: "host-a")
-        let fetchCount = await engine.slashFetches.count
+
+        var fetchCount = await engine.slashFetches.count
         let browseCount = await engine.browseCount
-        XCTAssertEqual(fetchCount, 1, "Skill lists can be several MB")
-        XCTAssertEqual(browseCount, 2, "The engine answers repeated root listings from its cache")
+        XCTAssertEqual(fetchCount, 0, "Skill lists can be several MB")
+        XCTAssertEqual(browseCount, 1, "The files for `@` are small and still load early")
+        XCTAssertEqual(store.liveSlashCommands?.last?.command, "/saved")
+        XCTAssertFalse(store.isRefreshingSlashCommands)
+
+        await store.refreshSlashCommands(workspaceUris: [workspaceUri], instanceUuidOverride: "host-a", userInitiated: true)
+        fetchCount = await engine.slashFetches.count
+        XCTAssertEqual(fetchCount, 1)
         XCTAssertEqual(store.liveSlashCommands?.map(\.command), ["/a"])
+    }
+
+    func testEnteringAnotherWorkspaceHidesTheSkillsOfTheFirst() async {
+        let engine = GatedComposerEngineDouble()
+        let store = makeStore(engine: engine)
+        await engine.openGate()
+        await engine.setSlash(partial: [], final: .success([command("/only-a")]))
+        await store.refreshSlashCommands(workspaceUris: [workspaceUri], userInitiated: true)
+        store.cachedSlashCommandsByHostId.removeAll()
+        await engine.setSaved([command("/saved-for-b")])
+
+        await store.refreshSlashCommands(workspaceUris: ["file:///Users/dev/other"])
+
+        XCTAssertEqual(store.liveSlashCommands?.last?.command, "/saved-for-b")
+        XCTAssertFalse(store.liveSlashCommands?.contains { $0.command == "/only-a" } ?? true)
+        let fetchCount = await engine.slashFetches.count
+        XCTAssertEqual(fetchCount, 1)
+    }
+
+    // MARK: - Saved skills
+
+    func testSavedSkillsFillTheListBeforeTheConnectionIsThere() async {
+        let engine = GatedComposerEngineDouble(isConnected: false)
+        let store = makeStore(engine: engine)
+        store.isLiveBackendConnected = false
+        store.rpcClient = nil
+        await engine.setSaved([command("/saved")])
+        await store.refreshSlashCommands(workspaceUris: [workspaceUri], userInitiated: true)
+        XCTAssertEqual(store.liveSlashCommands?.last?.command, "/saved")
+        XCTAssertFalse(store.isRefreshingSlashCommands)
+        let fetchCount = await engine.slashFetches.count
+        XCTAssertEqual(fetchCount, 0)
+    }
+
+    func testPluginsAreShownWhileSkillsStillLoad() async {
+        let engine = GatedComposerEngineDouble()
+        let store = makeStore(engine: engine)
+        let plugin = PluginCatalogItem(
+            id: "demo", name: "demo", provider: "Demo", description: "", isInstalled: true, isEnabled: true
+        )
+        func catalog(skills: [SkillSummary]) -> CustomizationsCatalog {
+            CustomizationsCatalog(skills: skills, rules: [], customAgents: [], mcpServers: [], plugins: [plugin])
+        }
+        await engine.setCatalog(
+            partial: catalog(skills: []),
+            final: catalog(skills: [SkillSummary(name: "demo-skill", description: "Demo", scope: "Global")])
+        )
+        let refresh = Task { await store.refreshCustomizations(scope: .global) }
+        await waitUntil("the plugins are shown") { store.customizations.plugins.map(\.id) == ["demo"] }
+        XCTAssertTrue(store.customizations.skills.isEmpty)
+        XCTAssertTrue(store.isRefreshingCustomizations)
+
+        await engine.openGate()
+        await refresh.value
+        XCTAssertEqual(store.customizations.skills.map(\.name), ["demo-skill"])
+        XCTAssertFalse(store.isRefreshingCustomizations)
+    }
+
+    func testConnectingDoesNotEndTheDownloadThePluginsPageWaitsFor() async {
+        let engine = GatedComposerEngineDouble()
+        let store = makeStore(engine: engine)
+        let page = Task { await store.refreshCustomizations(scope: .global) }
+        await waitUntil("the page asks the engine") { await engine.skillReads.count == 1 }
+
+        await store.refreshCustomizations(scope: .global, skillRead: .savedOnly)
+        XCTAssertTrue(store.isRefreshingCustomizations, "Without skills the page would look empty")
+        XCTAssertEqual(store.customizationsLoadPhase, .loading)
+
+        await engine.openGate()
+        await page.value
+        XCTAssertFalse(store.isRefreshingCustomizations)
+        XCTAssertEqual(store.customizationsLoadPhase, .loaded)
+    }
+
+    func testConnectingWithoutTheEngineAsksForNothing() async {
+        let store = makeStore(engine: GatedComposerEngineDouble())
+        store.kmpEngine = nil
+        store.rpcClient = nil
+        store.customizationsLoadPhase = .loaded
+        await store.refreshCustomizations(scope: .global, skillRead: .savedOnly)
+        XCTAssertEqual(store.customizationsLoadPhase, .loaded, "Only the engine has a saved list")
+    }
+
+    func testOnlyTheRefreshButtonAlwaysAsksForTheSkillList() async {
+        let engine = GatedComposerEngineDouble()
+        let store = makeStore(engine: engine)
+        await engine.openGate()
+        await store.refreshCustomizations(scope: .global)
+        await store.refreshCustomizations(scope: .global, probeIfOffline: true)
+        await store.refreshCustomizations(scope: .global, skillRead: .savedOnly)
+        let reads = await engine.skillReads
+        XCTAssertEqual(reads, [.opened, .refresh, .savedOnly])
+    }
+
+    func testARefusedOptionalRequestIsRememberedAlsoThroughTheRelay() {
+        let refusal = AntigravityRPCError.httpError(statusCode: 500, body: #"[2,"Unknown Error."]"#)
+        XCTAssertTrue(ProtocolCompatibilityEngine.isMethodMissingOnHost("GetAllCustomAgentConfigs", error: refusal))
+        XCTAssertFalse(ProtocolCompatibilityEngine.isMethodMissingOnHost("GetSlashCommands", error: refusal))
+        XCTAssertTrue(HostCapability.shouldNegativeCacheOnUnimplemented("GetAllCustomAgentConfigs"))
+        XCTAssertTrue(HostCapability.allRegisteredMethods.contains("GetAllCustomAgentConfigs"))
     }
 
     // MARK: - Mentions, Files, Folders

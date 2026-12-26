@@ -43,13 +43,6 @@ public struct ChatComposerView: View {
         }
     }
 
-    private struct PreparedMediaPayload: Sendable {
-        let base64: String
-        let mimeType: String
-        let byteSize: Int
-        let fileExtension: String
-    }
-
     @Bindable public var store: AntigravitySessionStore
     public var placeholderOverride: String?
     public var isHomeComposer: Bool
@@ -1027,6 +1020,11 @@ public struct ChatComposerView: View {
                 draftMessageText = newValue
             }
         }
+        .onChange(of: store.sharedFilesFailure, initial: true) { _, failure in
+            guard isHomeComposer, let failure else { return }
+            mediaErrorMessage = lang.t(failure.textEn, failure.textZh)
+            store.sharedFilesFailure = nil
+        }
         .onChange(of: store.composerAttachments.map(\.id)) { _, _ in
             if !store.composerAttachments.isEmpty || !store.isVerificationMode || isHomeComposer {
                 attachedChipLabels = store.composerAttachments.map(\.label)
@@ -1943,10 +1941,7 @@ public struct ChatComposerView: View {
         mediaErrorMessage = nil
         defer { isImportingMedia = false }
 
-        let existingImageCount = store.composerAttachments.filter {
-            $0.kind == .imageScreenshot && !($0.inlineBase64Data ?? "").isEmpty
-        }.count
-        let expectedTotalImages = existingImageCount + items.count
+        let expectedTotalImages = store.composerAttachments.filter(\.isInlineImage).count + items.count
 
         var failedCount = 0
         for item in items {
@@ -1956,7 +1951,7 @@ public struct ChatComposerView: View {
                 continue
             }
             let prepared = await Task.detached(priority: .userInitiated) {
-                Self.prepareImagePayload(
+                AttachmentImporter.prepareImage(
                     from: rawData,
                     preferredMimeType: preferredMime,
                     expectedTotalImages: expectedTotalImages
@@ -1966,7 +1961,11 @@ public struct ChatComposerView: View {
                 failedCount += 1
                 continue
             }
-            let label = uniqueAttachmentLabel(base: "photo", ext: prepared.fileExtension)
+            let label = AttachmentImporter.uniqueLabel(
+                base: "photo",
+                fileExtension: prepared.fileExtension,
+                taken: Set(attachedChipLabels).union(store.composerAttachments.map(\.label))
+            )
             let chipId = UUID().uuidString
             let chip = ComposerAttachmentChip(
                 id: chipId,
@@ -1982,7 +1981,7 @@ public struct ChatComposerView: View {
                 attachedChipLabels.append(label)
             }
         }
-        await rebalanceAttachedImagesIfNeeded()
+        await store.rebalanceAttachedImages()
         if failedCount > 0 {
             mediaErrorMessage = failedCount == 1
                 ? lang.t("Could not load 1 selected photo.", "无法加载 1 张所选照片。")
@@ -1995,245 +1994,17 @@ public struct ChatComposerView: View {
         mediaErrorMessage = nil
         defer { isImportingMedia = false }
 
-        let incomingImageCount = urls.filter {
-            ["png", "jpg", "jpeg", "webp", "heic", "heif", "gif"].contains($0.pathExtension.lowercased())
-        }.count
-        let existingImageCount = store.composerAttachments.filter {
-            $0.kind == .imageScreenshot && !($0.inlineBase64Data ?? "").isEmpty
-        }.count
-        let expectedTotalImages = max(1, existingImageCount + incomingImageCount)
-
-        var failedCount = 0
-        for url in urls {
-            let ext = url.pathExtension.lowercased()
-            let originalName = url.lastPathComponent.isEmpty ? "file" : url.lastPathComponent
-            let kind: ComposerAttachmentChip.Kind = {
-                if ext == "pdf" { return .pdfDocument }
-                if ext == "zip" { return .archiveZip }
-                if ["png", "jpg", "jpeg", "webp", "heic", "heif", "gif"].contains(ext) { return .imageScreenshot }
-                if ["m4a", "mp3", "wav", "aac", "flac"].contains(ext) { return .audioRecording }
-                if ["mp4", "mov", "m4v"].contains(ext) { return .videoClip }
-                return .genericFile
-            }()
-            let inferredMime = UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
-
-            let prepared: PreparedMediaPayload? = await Task.detached(priority: .userInitiated) {
-                let accessed = url.startAccessingSecurityScopedResource()
-                defer {
-                    if accessed { url.stopAccessingSecurityScopedResource() }
-                }
-                guard let rawData = try? Data(contentsOf: url), !rawData.isEmpty else {
-                    return nil
-                }
-                if kind == .imageScreenshot {
-                    return Self.prepareImagePayload(
-                        from: rawData,
-                        preferredMimeType: inferredMime,
-                        expectedTotalImages: expectedTotalImages
-                    )
-                }
-                let maxFileBytes = 8 * 1024 * 1024
-                guard rawData.count <= maxFileBytes else { return nil }
-                return PreparedMediaPayload(
-                    base64: rawData.base64EncodedString(),
-                    mimeType: inferredMime,
-                    byteSize: rawData.count,
-                    fileExtension: ext.isEmpty ? "bin" : ext
-                )
-            }.value
-
-            guard let prepared else {
-                failedCount += 1
-                continue
-            }
-
-            let chipLabel: String = {
-                if kind == .imageScreenshot && (ext == "heic" || ext == "heif") {
-                    let stem = (originalName as NSString).deletingPathExtension
-                    return "\(stem).\(prepared.fileExtension)"
-                }
-                return originalName
-            }()
-            let uniqueLabel = attachedChipLabels.contains(chipLabel)
-                ? uniqueAttachmentLabel(base: (chipLabel as NSString).deletingPathExtension, ext: prepared.fileExtension)
-                : chipLabel
-            let chipId = UUID().uuidString
-            let chip = ComposerAttachmentChip(
-                id: chipId,
-                kind: kind,
-                label: uniqueLabel,
-                targetUri: "attachment://file/\(chipId)/\(uniqueLabel)",
-                mimeType: prepared.mimeType,
-                byteSize: prepared.byteSize,
-                inlineBase64Data: prepared.base64
-            )
-            store.composerAttachments.append(chip)
-            if !attachedChipLabels.contains(uniqueLabel) {
-                attachedChipLabels.append(uniqueLabel)
-            }
-        }
-        await rebalanceAttachedImagesIfNeeded()
-        if failedCount > 0 {
-            mediaErrorMessage = lang.t("Some files could not be attached (exceeds 8 MB or unreadable).", "部分文件无法附加（超过 8 MB 或不可读）。")
-        }
-    }
-
-    private func rebalanceAttachedImagesIfNeeded() async {
-        let snapshot = store.composerAttachments
-        guard InlineMediaBudget.totalInlineImageRawBytes(in: snapshot) > InlineMediaBudget.maxTotalTurnImageBytes else {
-            return
-        }
-        let imageCount = snapshot.filter {
-            $0.kind == .imageScreenshot && !($0.inlineBase64Data ?? "").isEmpty
-        }.count
-        guard imageCount > 0 else { return }
-        let perChipBudget = InlineMediaBudget.perImageByteBudget(totalImageCount: imageCount)
-        let rebalanced = await Task.detached(priority: .userInitiated) {
-            snapshot.map { chip -> ComposerAttachmentChip in
-                guard chip.kind == .imageScreenshot,
-                      let b64 = chip.inlineBase64Data,
-                      !b64.isEmpty else {
-                    return chip
-                }
-                let currentBytes = chip.byteSize ?? InlineMediaBudget.estimatedRawBytesFromBase64(b64.count)
-                guard currentBytes > perChipBudget,
-                      let raw = Data(base64Encoded: b64),
-                      let recompressed = Self.prepareImagePayload(
-                          from: raw,
-                          preferredMimeType: chip.mimeType,
-                          expectedTotalImages: imageCount
-                      ) else {
-                    return chip
-                }
-                var updated = chip
-                updated.mimeType = recompressed.mimeType
-                updated.byteSize = recompressed.byteSize
-                updated.inlineBase64Data = recompressed.base64
-                return updated
-            }
-        }.value
-        store.composerAttachments = rebalanced
-    }
-
-    private func uniqueAttachmentLabel(base: String, ext: String) -> String {
-        let cleanBase = base.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "photo" : base
-        let cleanExt = ext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "jpg" : ext
-        var counter = 1
-        while true {
-            let candidate = "\(cleanBase)-\(counter).\(cleanExt)"
-            if !attachedChipLabels.contains(candidate)
-                && !store.composerAttachments.contains(where: { $0.label == candidate }) {
-                return candidate
-            }
-            counter += 1
-        }
-    }
-
-    private nonisolated static func prepareImagePayload(
-        from rawData: Data,
-        preferredMimeType: String?,
-        expectedTotalImages: Int = 1
-    ) -> PreparedMediaPayload? {
-        #if canImport(UIKit)
-        guard let image = UIImage(data: rawData) else { return nil }
-        // Enforce both per-image and total-turn raw byte budgets (`<= 1,536 KB` total raw across all
-        // attached photos) so double Base64 encoding over Desktop Cloud Relay stays well under gRPC's 4 MB ceiling.
-        let maxEncodedBytes = InlineMediaBudget.perImageByteBudget(totalImageCount: expectedTotalImages)
-        let maxPassthroughBytes = maxEncodedBytes
-        let maxPassthroughDimension = CGFloat(InlineMediaBudget.maxPassthroughDimensionPx)
-        let maxDimension = CGFloat(InlineMediaBudget.maxDimensionPx(forByteBudget: maxEncodedBytes))
-        let pixelWidth = image.size.width * image.scale
-        let pixelHeight = image.size.height * image.scale
-        let largest = max(pixelWidth, pixelHeight)
-
-        let lowerMime = (preferredMimeType ?? "").lowercased()
-        let isStandardWebImage = lowerMime == "image/png" || lowerMime == "image/jpeg" || lowerMime == "image/jpg"
-        let hasUpOrientation = image.imageOrientation == .up
-        if isStandardWebImage && hasUpOrientation && largest <= maxPassthroughDimension && rawData.count <= maxPassthroughBytes {
-            let normalizedMime = lowerMime == "image/png" ? "image/png" : "image/jpeg"
-            let ext = normalizedMime == "image/png" ? "png" : "jpg"
-            return PreparedMediaPayload(
-                base64: rawData.base64EncodedString(),
-                mimeType: normalizedMime,
-                byteSize: rawData.count,
-                fileExtension: ext
-            )
-        }
-
-        let baseScale: CGFloat = largest > maxDimension && largest > 0 ? (maxDimension / largest) : 1.0
-        let encodingPlan: [(scale: CGFloat, qualities: [CGFloat])] = [
-            (1.0, [0.88, 0.82, 0.74, 0.66]),
-            (0.82, [0.82, 0.74, 0.64]),
-            (0.66, [0.76, 0.66, 0.56]),
-            (0.50, [0.68, 0.56, 0.44])
-        ]
-        var encoded: Data? = nil
-        var encodedMime = "image/jpeg"
-        var encodedExt = "jpg"
-        var lastRenderedImage: UIImage? = nil
-
-        for step in encodingPlan {
-            let effectiveScale = baseScale * step.scale
-            let targetSize = CGSize(
-                width: max(1, (pixelWidth * effectiveScale).rounded()),
-                height: max(1, (pixelHeight * effectiveScale).rounded())
-            )
-            let format = UIGraphicsImageRendererFormat()
-            format.scale = 1.0
-            format.opaque = (lowerMime != "image/png") || step.scale < 1.0
-            let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
-            let normalizedImage = renderer.image { _ in
-                image.draw(in: CGRect(origin: .zero, size: targetSize))
-            }
-            lastRenderedImage = normalizedImage
-
-            if lowerMime == "image/png" && step.scale == 1.0
-                && Int(targetSize.width * targetSize.height) <= InlineMediaBudget.maxPngPreservePixels,
-               let png = normalizedImage.pngData(),
-               png.count <= maxEncodedBytes {
-                encoded = png
-                encodedMime = "image/png"
-                encodedExt = "png"
-                break
-            }
-
-            var fitWithinBudget = false
-            for quality in step.qualities {
-                if let jpeg = normalizedImage.jpegData(compressionQuality: quality) {
-                    encoded = jpeg
-                    encodedMime = "image/jpeg"
-                    encodedExt = "jpg"
-                    if jpeg.count <= maxEncodedBytes {
-                        fitWithinBudget = true
-                        break
-                    }
-                }
-            }
-            if fitWithinBudget {
-                break
-            }
-        }
-        guard let finalData = encoded ?? lastRenderedImage?.pngData(), !finalData.isEmpty else {
-            return nil
-        }
-        let mime = encoded != nil ? encodedMime : "image/png"
-        let ext = encoded != nil ? encodedExt : "png"
-        return PreparedMediaPayload(
-            base64: finalData.base64EncodedString(),
-            mimeType: mime,
-            byteSize: finalData.count,
-            fileExtension: ext
+        let failedNames = await store.attachFiles(
+            urls.map { AttachmentSource(url: $0) },
+            reservedLabels: Set(attachedChipLabels)
         )
-        #else
-        let mime = preferredMimeType ?? "image/jpeg"
-        let ext = mime.contains("png") ? "png" : "jpg"
-        return PreparedMediaPayload(
-            base64: rawData.base64EncodedString(),
-            mimeType: mime,
-            byteSize: rawData.count,
-            fileExtension: ext
-        )
-        #endif
+        for chip in store.composerAttachments where !attachedChipLabels.contains(chip.label) {
+            attachedChipLabels.append(chip.label)
+        }
+        if !failedNames.isEmpty {
+            let failure = ActionFeedback.failedAttachments(names: failedNames)
+            mediaErrorMessage = lang.t(failure.textEn, failure.textZh)
+        }
     }
 
     // MARK: - Actions
@@ -2438,9 +2209,7 @@ private struct VoiceElapsedTimerLabel: View {
                 guard let startedAt else { return 0 }
                 return max(0, Int(context.date.timeIntervalSince(startedAt)))
             }()
-            let minutes = elapsedSeconds / 60
-            let seconds = elapsedSeconds % 60
-            Text(String(format: "%d:%02d", minutes, seconds))
+            Text(PocketIonTime.clock(elapsedSeconds))
                 .pocketIonFont(.monoSmall, maxPointSize: 14)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
                 .monospacedDigit()

@@ -1570,7 +1570,6 @@ extension AntigravityRPCClient {
     public static func decodeTrajectorySummaryEntry(
         cascadeId: String,
         value: JSONValue,
-        now: Date = Date(),
         forceCloud: Bool = false,
         authoritativeAnnotations: Bool = false,
         authoritativeActivityState: Bool = false
@@ -1884,8 +1883,8 @@ extension AntigravityRPCClient {
             trajMeta?["lastUserViewTime"]
         ]
         let lastViewedDate = lastViewedCandidates.compactMap { Self.parseProtoTimestamp($0) }.first
-        let updatedAt = updatedDate ?? now
-        let relativeLabel = Self.formatRelativeTimeLabel(from: updatedDate, now: now)
+        // Not sent: 1970, so the lists show no time. Now would be a time that is not true.
+        let updatedAt = updatedDate ?? Date(timeIntervalSince1970: 0)
 
         let unreadCandidates: [Bool?] = [
             obj["markedAsUnread"]?.boolValue,
@@ -2029,7 +2028,6 @@ extension AntigravityRPCClient {
             currentStepIndex: max(1, stepCount),
             totalSteps: max(1, stepCount),
             updatedAt: updatedAt,
-            relativeTimeLabel: relativeLabel,
             statusSubtitle: subtitle,
             isPinned: isPinned,
             isArchived: isArchived,
@@ -2142,25 +2140,6 @@ extension AntigravityRPCClient {
         let plainFormatter = ISO8601DateFormatter()
         plainFormatter.formatOptions = [.withInternetDateTime]
         return plainFormatter.date(from: rawString)
-    }
-
-    /// Formats a compact mobile relative timestamp (`now`, `8m`, `2h`, `Yesterday`, `4d`, `2w`).
-    public static func formatRelativeTimeLabel(from date: Date?, now: Date = Date()) -> String {
-        guard let date else { return "now" }
-        let delta = max(0, now.timeIntervalSince(date))
-        if delta < 60 {
-            return "now"
-        } else if delta < 3_600 {
-            return "\(Int(delta / 60))m"
-        } else if delta < 86_400 {
-            return "\(Int(delta / 3_600))h"
-        } else if delta < 172_800 {
-            return "Yesterday"
-        } else if delta < 604_800 {
-            return "\(Int(delta / 86_400))d"
-        } else {
-            return "\(Int(delta / 604_800))w"
-        }
     }
 
     public static func buildLiveStatusSubtitle(

@@ -46,10 +46,11 @@ import dev.antigravity.shared.model.ViewFilePayload
 import dev.antigravity.shared.model.WorkspaceInfo
 
 /**
- * Canonical 1:1 deterministic offline ESDD verification dataset (`UE01` .. `UE13`) shared across
+ * Canonical 1:1 offline ESDD verification dataset (`UE01` .. `UE13`) shared across
  * Android Compose, iOS UIKit/SwiftUI, and KMP JVM tests. Mirrors `ESDDVerificationFixtures.swift`.
  */
 public object EsddVerificationFixtures {
+    /** The clock of a page with made-up data stands still at this time, so that `1h` is the same on every picture. */
     public const val BASE_NOW_EPOCH_MS: Long = 1_762_793_357_000L
 
     public const val INITIAL_COMPOSER_DRAFT: String =
@@ -186,7 +187,6 @@ public object EsddVerificationFixtures {
             currentStepIndex = 4,
             totalSteps = 7,
             updatedAtEpochMs = BASE_NOW_EPOCH_MS,
-            relativeTimeLabel = "now",
             statusSubtitle = "Running · Step 4 of 7 · go test ./internal/...",
             isPinned = true,
             isArchived = false,
@@ -211,7 +211,6 @@ public object EsddVerificationFixtures {
             currentStepIndex = 2,
             totalSteps = 5,
             updatedAtEpochMs = BASE_NOW_EPOCH_MS - 480_000L,
-            relativeTimeLabel = "8m",
             statusSubtitle = "Needs review · Implementation plan ready",
             isPinned = false,
             isArchived = false,
@@ -235,8 +234,7 @@ public object EsddVerificationFixtures {
             stepCount = 19,
             currentStepIndex = 5,
             totalSteps = 5,
-            updatedAtEpochMs = BASE_NOW_EPOCH_MS - 3_500_000L,
-            relativeTimeLabel = "1h",
+            updatedAtEpochMs = BASE_NOW_EPOCH_MS - 3_600_000L,
             statusSubtitle = "Done · Walkthrough ready",
             isPinned = true,
             isArchived = false,
@@ -260,7 +258,6 @@ public object EsddVerificationFixtures {
             currentStepIndex = 6,
             totalSteps = 6,
             updatedAtEpochMs = BASE_NOW_EPOCH_MS - 14_400_000L,
-            relativeTimeLabel = "4h",
             statusSubtitle = "Done · 6 files changed",
             isPinned = false,
             isArchived = false,
@@ -284,7 +281,6 @@ public object EsddVerificationFixtures {
             currentStepIndex = 2,
             totalSteps = 5,
             updatedAtEpochMs = BASE_NOW_EPOCH_MS - 7_200_000L,
-            relativeTimeLabel = "12:04",
             statusSubtitle = "Running in cloud · Step 2 of 5",
             isPinned = false,
             isArchived = false,
@@ -308,7 +304,6 @@ public object EsddVerificationFixtures {
             currentStepIndex = 4,
             totalSteps = 4,
             updatedAtEpochMs = BASE_NOW_EPOCH_MS - 172_800_000L,
-            relativeTimeLabel = "2d",
             statusSubtitle = "Done · -18KB gzipped",
             isPinned = false,
             isArchived = false,
@@ -332,7 +327,6 @@ public object EsddVerificationFixtures {
             currentStepIndex = 8,
             totalSteps = 8,
             updatedAtEpochMs = BASE_NOW_EPOCH_MS - 86_400_000L,
-            relativeTimeLabel = "1d",
             statusSubtitle = "Done · Merged into main",
             isPinned = false,
             isArchived = false,
@@ -356,7 +350,6 @@ public object EsddVerificationFixtures {
             currentStepIndex = 2,
             totalSteps = 3,
             updatedAtEpochMs = BASE_NOW_EPOCH_MS - 172_800_000L,
-            relativeTimeLabel = "2d",
             statusSubtitle = "Archived · /plan interview",
             isPinned = false,
             isArchived = true,
@@ -378,7 +371,6 @@ public object EsddVerificationFixtures {
             currentStepIndex = 6,
             totalSteps = 6,
             updatedAtEpochMs = BASE_NOW_EPOCH_MS - 345_600_000L,
-            relativeTimeLabel = "4d",
             statusSubtitle = "Archived · Merged",
             isPinned = false,
             isArchived = true,
@@ -399,7 +391,8 @@ public object EsddVerificationFixtures {
             scheduleSummary = "ledger-svc · Daily at 02:00 · Flash",
             section = AutomationSectionKind.SCHEDULED,
             nextRunText = "Tonight, 02:00",
-            lastRunText = "Succeeded · 22h ago",
+            lastRunText = "Succeeded",
+            lastRunAtEpochMs = BASE_NOW_EPOCH_MS - 79_200_000L,
             needsReview = false,
             isRunningNow = false,
             prompt = "Check go.mod for outdated or vulnerable modules. Open a PR for patch bumps only and summarize the rest.",
@@ -411,26 +404,26 @@ public object EsddVerificationFixtures {
                 dev.antigravity.shared.model.AutomationRunRecord(
                     id = "run-1",
                     status = dev.antigravity.shared.model.AutomationRunStatus.SUCCEEDED,
-                    timestampLabel = "Succeeded · 22h ago",
                     summary = "No vulnerable modules · 2 patch bumps",
                     canRetry = false,
                     cascadeId = "cas-upgrade-go",
+                    atEpochMs = BASE_NOW_EPOCH_MS - 79_200_000L,
                 ),
                 dev.antigravity.shared.model.AutomationRunRecord(
                     id = "run-2",
                     status = dev.antigravity.shared.model.AutomationRunStatus.NEEDS_REVIEW,
-                    timestampLabel = "Needs review · 2d ago",
                     summary = "PR for golang.org/x/net waiting",
                     canRetry = false,
                     cascadeId = "cas-flaky-settlement",
+                    atEpochMs = BASE_NOW_EPOCH_MS - 172_800_000L,
                 ),
                 dev.antigravity.shared.model.AutomationRunRecord(
                     id = "run-3",
                     status = dev.antigravity.shared.model.AutomationRunStatus.FAILED,
-                    timestampLabel = "Failed · 3d ago",
                     summary = "Google sign-in expired",
                     canRetry = true,
                     cascadeId = null,
+                    atEpochMs = BASE_NOW_EPOCH_MS - 259_200_000L,
                 ),
             ),
         ),
@@ -441,7 +434,8 @@ public object EsddVerificationFixtures {
             scheduleSummary = "ledger-svc · Mondays at 09:00 · Pro",
             section = AutomationSectionKind.SCHEDULED,
             nextRunText = "Mon, 09:00",
-            lastRunText = "Needs review · 2d",
+            lastRunText = "Needs review",
+            lastRunAtEpochMs = BASE_NOW_EPOCH_MS - 172_800_000L,
             needsReview = true,
             isRunningNow = false,
             prompt = "Analyze CI test flake trends from the past 7 days and open a prioritized summary.",
@@ -457,7 +451,8 @@ public object EsddVerificationFixtures {
             scheduleSummary = "web-console · On PR opened · Flash Lite",
             section = AutomationSectionKind.ALWAYS_ON,
             nextRunText = "On PR opened",
-            lastRunText = "Last run 14m ago",
+            lastRunText = "Ran",
+            lastRunAtEpochMs = BASE_NOW_EPOCH_MS - 840_000L,
             needsReview = false,
             isRunningNow = false,
             prompt = "Label incoming pull requests, verify required checks, and summarize diff risk.",
@@ -473,7 +468,8 @@ public object EsddVerificationFixtures {
             scheduleSummary = "web-console · Daily at 08:00 · Flash",
             section = AutomationSectionKind.PAUSED,
             nextRunText = "Paused",
-            lastRunText = "Paused · 5d ago",
+            lastRunText = "Paused",
+            lastRunAtEpochMs = BASE_NOW_EPOCH_MS - 432_000_000L,
             needsReview = false,
             isRunningNow = false,
             prompt = "Measure production web bundle gzipped size and alert if main chunk grows > 10KB.",
@@ -889,7 +885,7 @@ public object EsddVerificationFixtures {
             requestFeedback = false,
             userFacing = true,
             version = 1,
-            updatedAtEpochMs = BASE_NOW_EPOCH_MS - 3_500_000L,
+            updatedAtEpochMs = BASE_NOW_EPOCH_MS - 3_600_000L,
         ),
     )
 
@@ -1037,14 +1033,14 @@ public object EsddVerificationFixtures {
                 author = "Worker-Go",
                 channel = "impl",
                 body = "42/42 unit tests pass under go test -race ./internal/...",
-                timestampLabel = "2m ago",
+                createdAtEpochMs = BASE_NOW_EPOCH_MS - 120_000L,
             ),
             SwarmBoardPost(
                 id = "post-2",
                 author = "Verifier",
                 channel = "qa",
                 body = "Standing by to verify p99 latency once vegeta load test is approved.",
-                timestampLabel = "just now",
+                createdAtEpochMs = BASE_NOW_EPOCH_MS,
             ),
         ),
     )
@@ -1204,7 +1200,7 @@ public object EsddVerificationFixtures {
         configureCoordinatorForVerifyScene(coordinator, EsddVerifySceneCase.CHAT_AND_COMPOSER)
         val normalized = mode.trim().lowercase()
         val cid = "steps-rail-$normalized"
-        val nowMs = dev.antigravity.shared.protocol.currentTimeMillis()
+        val nowMs = BASE_NOW_EPOCH_MS
         val ws = "file:///Users/dev/code/ledger-svc"
         val steps = mutableListOf<CascadeStep>()
 

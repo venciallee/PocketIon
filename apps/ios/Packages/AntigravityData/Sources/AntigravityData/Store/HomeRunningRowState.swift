@@ -55,4 +55,11 @@ extension AntigravitySessionStore {
         if host.isConnectionLost { return HomeRunningRowState(host: host) }
         return !summary.isEffectivelyRunning || isRunningConversationStale(summary) ? .syncing : .live
     }
+
+    /// When the running turn began: with the person's last message. nil when that one isn't loaded or not sent yet.
+    public func turnStartedAt(forCascadeId cascadeId: String) -> Date? {
+        guard let turn = stepsByCascadeId[cascadeId]?.last(where: { $0.type == .userInput }),
+              !turn.isOptimisticLocal, !turn.isQueuedInOutbox, PocketIonTime.isKnown(turn.createdAt) else { return nil }
+        return turn.createdAt
+    }
 }

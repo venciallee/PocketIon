@@ -155,7 +155,7 @@ public struct MentionAutocompletePopupView: View {
             title: item.title,
             typed: query,
             isMono: isFile,
-            line: item.subtitle,
+            line: item.timedSubtitle(language),
             lineTruncation: .middle,
             kind: localizedKind(for: item),
             isHighlighted: isHighlighted,
@@ -221,7 +221,11 @@ public struct MentionAutocompletePopupView: View {
     private func googleDriveRow(isHighlighted: Bool, action: @escaping () -> Void) -> some View {
         PocketIonSuggestionRow(
             title: "Google Drive",
-            line: language.t("Search files with @drive: or paste Drive links", "使用 @drive: 搜索文件或粘贴 Drive 链接"),
+            line: TimedText(
+                [language.t("Search files with @drive: or paste Drive links", "使用 @drive: 搜索文件或粘贴 Drive 链接")],
+                nil,
+                language
+            ),
             kind: language.t("Plugin", "插件"),
             isHighlighted: isHighlighted,
             identifier: "mention-row-google-drive",

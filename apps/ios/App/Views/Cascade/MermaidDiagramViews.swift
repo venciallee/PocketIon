@@ -887,7 +887,11 @@ internal struct MarkdownMermaidCardView: View {
     private func openFullScreen(_ target: FullScreen) {
         if let parentOpenMermaidFullScreen {
             parentOpenMermaidFullScreen(
-                MermaidFullScreenPresentation(source: source, showsSource: target == .source)
+                MermaidFullScreenPresentation(
+                    source: source,
+                    showsSource: target == .source,
+                    zoomSource: PocketIonZoomSource(id: Self.mermaidZoomSourceID, namespace: mermaidZoomNamespace)
+                )
             )
         } else {
             fullScreen = target
@@ -998,11 +1002,11 @@ internal struct MarkdownMermaidCardView: View {
                 InlineEmbedHeightCache.setHeight(newHeight, for: heightSourceKey)
             }
         }
+        .pocketIonZoomTransitionSource(id: Self.mermaidZoomSourceID, in: mermaidZoomNamespace)
         if parentOpenMermaidFullScreen != nil {
             cardBody
         } else {
             cardBody
-                .pocketIonZoomTransitionSource(id: Self.mermaidZoomSourceID, in: mermaidZoomNamespace)
                 .fullScreenCover(item: $fullScreen) { shown in
                     MermaidFullScreenModalView(
                         source: source,
