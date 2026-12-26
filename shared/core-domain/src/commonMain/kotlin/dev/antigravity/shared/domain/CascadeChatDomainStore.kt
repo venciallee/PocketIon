@@ -315,6 +315,8 @@ public data class CascadeChatState(
     public val forkWarningText: String? = null,
     public val pendingSubagentWaitingStepsByCascadeId: Map<String, List<CascadeStep>> = emptyMap(),
     public val submittingApprovalKeys: Set<String> = emptySet(),
+    /** Those of [submittingApprovalKeys] that say no. */
+    public val submittingDenialKeys: Set<String> = emptySet(),
     public val approvalFailureByKey: Map<String, String> = emptyMap(),
     public val timelineRevisionByCascadeId: Map<String, Long> = emptyMap(),
     public val contentRevisionByCascadeId: Map<String, Long> = emptyMap(),
@@ -408,6 +410,23 @@ public data class CascadeChatState(
 
     public fun isSubmittingApproval(cascadeId: String, step: CascadeStep): Boolean =
         approvalStateKey(cascadeId, step) in submittingApprovalKeys
+
+    public fun isSubmittingDenial(cascadeId: String, step: CascadeStep): Boolean =
+        approvalStateKey(cascadeId, step) in submittingDenialKeys
+
+    internal fun withSubmission(approvalKey: String, decision: InteractionDecision): CascadeChatState = copy(
+        submittingApprovalKeys = submittingApprovalKeys + approvalKey,
+        submittingDenialKeys = if (decision is InteractionDecision.Reject) {
+            submittingDenialKeys + approvalKey
+        } else {
+            submittingDenialKeys - approvalKey
+        },
+    )
+
+    internal fun withoutSubmission(approvalKey: String): CascadeChatState = copy(
+        submittingApprovalKeys = submittingApprovalKeys - approvalKey,
+        submittingDenialKeys = submittingDenialKeys - approvalKey,
+    )
 
     public fun approvalFailureMessage(cascadeId: String, step: CascadeStep): String? =
         approvalFailureByKey[approvalStateKey(cascadeId, step)]
@@ -6151,7 +6170,11 @@ public class CascadeChatDomainStore(
      * network verification begins so UI controls reflect submitting state on Frame 0 and
      * suppress duplicate taps. Returns the claimed key, or `null` if already submitting.
      */
-    internal fun tryBeginApprovalSubmission(cascadeId: String, step: CascadeStep): String? {
+    internal fun tryBeginApprovalSubmission(
+        cascadeId: String,
+        step: CascadeStep,
+        decision: InteractionDecision,
+    ): String? {
         val targetCascadeId = cascadeId.ifBlank { _state.value.activeCascadeId }
         val approvalKey = CascadeChatState.approvalStateKey(targetCascadeId, step)
         var claimed = false
@@ -6161,8 +6184,7 @@ public class CascadeChatDomainStore(
                 prev
             } else {
                 claimed = true
-                prev.copy(
-                    submittingApprovalKeys = prev.submittingApprovalKeys + approvalKey,
+                prev.withSubmission(approvalKey, decision).copy(
                     approvalFailureByKey = prev.approvalFailureByKey - approvalKey,
                     stepLoadErrorText = if (prev.activeCascadeId == targetCascadeId &&
                         prev.stepLoadErrorText?.startsWith("Approval failed:") == true
@@ -6197,11 +6219,7 @@ public class CascadeChatDomainStore(
     internal fun endApprovalSubmission(approvalKey: String) {
         if (approvalKey.isEmpty()) return
         _state.update { prev ->
-            if (approvalKey !in prev.submittingApprovalKeys) {
-                prev
-            } else {
-                prev.copy(submittingApprovalKeys = prev.submittingApprovalKeys - approvalKey)
-            }
+            if (approvalKey !in prev.submittingApprovalKeys) prev else prev.withoutSubmission(approvalKey)
         }
     }
 
@@ -6249,9 +6267,8 @@ public class CascadeChatDomainStore(
             if (!submissionAlreadyClaimed && approvalKey in it.submittingApprovalKeys) {
                 throw AntigravityRpcError.InteractionRejected("Approval already in progress")
             }
-            it.copy(
+            it.withSubmission(approvalKey, decision).copy(
                 lastDispatchedInteraction = payload,
-                submittingApprovalKeys = it.submittingApprovalKeys + approvalKey,
                 approvalFailureByKey = it.approvalFailureByKey - approvalKey,
                 stepLoadErrorText = if (it.activeCascadeId == targetCascadeId && it.stepLoadErrorText?.startsWith("Approval failed:") == true) {
                     null
@@ -6364,9 +6381,7 @@ public class CascadeChatDomainStore(
             showApprovalFailure(targetCascadeId, approvalKey, e)
             throw e
         } finally {
-            _state.update { prev ->
-                prev.copy(submittingApprovalKeys = prev.submittingApprovalKeys - approvalKey)
-            }
+            _state.update { prev -> prev.withoutSubmission(approvalKey) }
             projectionStorage.removeOutbox(outboxEntry.id)
             refreshOutboxCount()
         }
