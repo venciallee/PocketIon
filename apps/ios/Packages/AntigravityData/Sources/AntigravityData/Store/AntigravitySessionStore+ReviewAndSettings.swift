@@ -883,8 +883,8 @@ extension AntigravitySessionStore {
         guard let target = resolveOnlineDesktopTargetForPermissions(instanceUuidOverride: instanceUuidOverride),
               (kmpEngine != nil || rpcClient != nil) else {
             let offlineMsg = appearancePreferences.language.t(
-                "Paired Mac/PC is offline. Connect it to sync permission settings.",
-                "已配对的 Mac/PC 当前离线，连接后才能同步修改权限设置。"
+                "Your computer is offline. Connect it to change the permissions.",
+                "电脑已离线，连接后才能修改权限。"
             )
             permissionSyncError = offlineMsg
             presentCompatibilityNotice(offlineMsg)
@@ -922,8 +922,8 @@ extension AntigravitySessionStore {
                 )
                 if !res.succeeded {
                     let msg = res.errorMessage ?? appearancePreferences.language.t(
-                        "Failed to sync permission settings with Mac/PC.",
-                        "同步权限设置到 Mac/PC 失败。"
+                        "Couldn’t save the permissions on the computer.",
+                        "无法把权限保存到电脑上。"
                     )
                     if isRemote {
                         remotePermissionPreset = previousRemote
