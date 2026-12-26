@@ -12179,17 +12179,23 @@ public class AntigravityCoreCoordinator(
             )
         }
 
-    /** Like [listAutomations], but also names the hosts whose automations could not be read. */
+    /**
+     * Like [listAutomations], but also names the hosts whose automations could not be read.
+     *
+     * @param isUserWaiting asks also while a host recovers, as the client does
+     */
     @Throws(Throwable::class)
     public suspend fun loadAutomations(
         includeAllOnlineLocalHosts: Boolean = true,
         targetInstanceUuid: String? = null,
+        isUserWaiting: Boolean = false,
     ): AutomationListResult? =
         withContext(workDispatcher) {
             val client = awaitActiveClientIfConnecting() ?: return@withContext null
             client.loadAutomations(
                 includeAllOnlineLocalHosts = includeAllOnlineLocalHosts,
                 targetInstanceUuid = targetInstanceUuid,
+                isUserWaiting = isUserWaiting,
             )
         }
 

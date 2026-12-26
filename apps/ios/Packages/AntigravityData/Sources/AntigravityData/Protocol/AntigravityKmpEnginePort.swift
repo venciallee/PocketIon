@@ -595,7 +595,12 @@ public protocol AntigravityKmpEnginePort: Sendable {
     func listAutomations(includeAllOnlineLocalHosts: Bool, targetInstanceUuid: String?) async throws -> [AutomationItem]?
 
     /// Like `listAutomations`, but also names the hosts whose automations could not be read.
-    func loadAutomations(includeAllOnlineLocalHosts: Bool, targetInstanceUuid: String?) async throws -> AutomationListResult?
+    /// `isUserWaiting` asks also while a host recovers. A quiet read is left out then.
+    func loadAutomations(
+        includeAllOnlineLocalHosts: Bool,
+        targetInstanceUuid: String?,
+        isUserWaiting: Bool
+    ) async throws -> AutomationListResult?
 
     func createAutomation(
         displayName: String,
@@ -1659,7 +1664,11 @@ public extension AntigravityKmpEnginePort {
         return try await listAutomations(includeAllOnlineLocalHosts: includeAllOnlineLocalHosts)
     }
 
-    func loadAutomations(includeAllOnlineLocalHosts: Bool, targetInstanceUuid: String?) async throws -> AutomationListResult? {
+    func loadAutomations(
+        includeAllOnlineLocalHosts: Bool,
+        targetInstanceUuid: String?,
+        isUserWaiting: Bool
+    ) async throws -> AutomationListResult? {
         try await listAutomations(
             includeAllOnlineLocalHosts: includeAllOnlineLocalHosts,
             targetInstanceUuid: targetInstanceUuid

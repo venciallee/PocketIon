@@ -1958,7 +1958,8 @@ extension AntigravitySessionStore {
                     do {
                         if let kmpList = try await engineRef.loadAutomations(
                             includeAllOnlineLocalHosts: includeAllOnlineHosts,
-                            targetInstanceUuid: scopedTargetInstanceUuid
+                            targetInstanceUuid: scopedTargetInstanceUuid,
+                            isUserWaiting: !silent
                         ) {
                             return (kmpList, false)
                         }
@@ -2905,7 +2906,8 @@ extension AntigravitySessionStore {
         if let engineRef = kmpEngine, engineRef.hasActiveBackendClient,
            let list = try await engineRef.loadAutomations(
                includeAllOnlineLocalHosts: false,
-               targetInstanceUuid: DirectOnePlatformCodec.cloudTriggerOriginUuid
+               targetInstanceUuid: DirectOnePlatformCodec.cloudTriggerOriginUuid,
+               isUserWaiting: false
            ) {
             return list.items.first { $0.id == automationId }
         }

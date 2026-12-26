@@ -768,12 +768,14 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
 
     public func loadAutomations(
         includeAllOnlineLocalHosts: Bool,
-        targetInstanceUuid: String?
+        targetInstanceUuid: String?,
+        isUserWaiting: Bool
     ) async throws -> AntigravityData.AutomationListResult? {
         do {
             guard let kmpResult = try await coordinator.loadAutomations(
                 includeAllOnlineLocalHosts: includeAllOnlineLocalHosts,
-                targetInstanceUuid: targetInstanceUuid
+                targetInstanceUuid: targetInstanceUuid,
+                isUserWaiting: isUserWaiting
             ) else {
                 return nil
             }
