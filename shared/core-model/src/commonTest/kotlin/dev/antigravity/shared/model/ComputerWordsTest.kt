@@ -53,4 +53,19 @@ class ComputerWordsTest {
         assertEquals("Your computer can’t list its plugins yet", PluginWords.unsupportedTitle("Antigravity Desktop", en))
         assertEquals("你的电脑暂时无法列出插件", PluginWords.unsupportedTitle(null, zh))
     }
+
+    @Test
+    fun aSentenceAboutSeveralComputersNamesThem() {
+        val isAway = "{name} 离线"
+        assertEquals("Mac Studio, Cloud can’t be read", ComputerWords.fillAll("{name} can’t be read", listOf("Mac Studio", "Antigravity Cloud"), en))
+        assertEquals("Mac Studio、云端离线", ComputerWords.fillAll(isAway, listOf("Mac Studio.local", "Antigravity Cloud"), zh))
+        assertEquals("Mac Studio、另一台电脑离线", ComputerWords.fillAll(isAway, listOf("Desktop", "Mac Studio"), zh))
+        assertEquals("Your computer is away", ComputerWords.fillAll("{name} is away", listOf("Desktop", ""), en))
+    }
+
+    @Test
+    fun onlyTheCloudIsCloud() {
+        for (raw in listOf("Cloud", "云端", "Antigravity Cloud")) assertEquals(true, ComputerWords.isCloud(raw), raw)
+        for (raw in listOf(null, "", "Desktop", "Cloud Mac")) assertEquals(false, ComputerWords.isCloud(raw), "$raw")
+    }
 }

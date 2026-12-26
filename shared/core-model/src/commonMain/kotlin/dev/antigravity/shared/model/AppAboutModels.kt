@@ -139,13 +139,13 @@ public object PocketIonFeatureCatalog {
         AppReleaseEntry(
             version = "0.0.1",
             date = "2026-12",
-            titleEn = "What's New in PocketIon 0.0.1",
+            titleEn = "What’s new in PocketIon 0.0.1",
             titleZh = "PocketIon 0.0.1 主要更新",
             highlightsEn = listOf(
                 "One-tap QR pairing for Antigravity on your computer and in Cloud via Remote Control.",
                 "Native iOS Liquid Glass & Android Material 3 experience with Obsidian Dark and Ion Porcelain Light themes.",
                 "Live Activities, Dynamic Island, Android Live Updates, and Apple Watch glanceable run tracking.",
-                "New About PocketIon screen with Rate PocketIon, Features & What's New, and channel-aware Update Check.",
+                "A new About page: rate PocketIon, read what it can do and what’s new, and check for updates.",
             ),
             highlightsZh = listOf(
                 "支持扫码一键连接电脑上的 Antigravity 与云端。",
@@ -160,7 +160,7 @@ public object PocketIonFeatureCatalog {
         AppFeatureHighlight(
             id = "remote-pairing",
             iconKey = "pairing",
-            titleEn = "One-Tap Remote Pairing",
+            titleEn = "One-tap remote pairing",
             titleZh = "扫码一键远程配对",
             descriptionEn = "Pair with Antigravity on your computer or in Cloud over Wi-Fi and 5G, with no scripts to install.",
             descriptionZh = "跨 Wi-Fi 与 5G 连接电脑上的 Antigravity 与云端，无需安装脚本。",
@@ -168,7 +168,7 @@ public object PocketIonFeatureCatalog {
         AppFeatureHighlight(
             id = "live-chat-approval",
             iconKey = "chat",
-            titleEn = "Live Conversations & One-Tap Approvals",
+            titleEn = "Live conversations & one-tap approvals",
             titleZh = "实时对话与一键命令审批",
             descriptionEn = "Stream agent steps, switch models and thinking effort, and safely approve or deny commands.",
             descriptionZh = "实时查看 Agent 的思考过程，随时切换模型与推理强度，安全批准或拒绝终端命令。",
@@ -184,7 +184,7 @@ public object PocketIonFeatureCatalog {
         AppFeatureHighlight(
             id = "plan-and-diff",
             iconKey = "diff",
-            titleEn = "Plan & Line-Level Diff Review",
+            titleEn = "Plan & line-by-line diff review",
             titleZh = "实施计划与逐行 Diff 审阅",
             descriptionEn = "Inspect implementation plans, browse changed files with sticky headers, and post inline comments.",
             descriptionZh = "审阅实施计划、浏览全部变更文件与高亮 Diff，并支持提交行级评审意见。",
@@ -192,10 +192,10 @@ public object PocketIonFeatureCatalog {
         AppFeatureHighlight(
             id = "automations-skills",
             iconKey = "automations",
-            titleEn = "Automations, Rules & Skills",
+            titleEn = "Automations, rules & skills",
             titleZh = "定时自动化与规则技能管理",
-            descriptionEn = "Manage scheduled Automations, slash actions, and global or project-level rules on mobile.",
-            descriptionZh = "移动端查看并触发定时自动化任务，统一管理斜杠命令、全局与项目级规则技能。",
+            descriptionEn = "Manage scheduled automations, slash commands, and the rules of a project or of all of them.",
+            descriptionZh = "在手机上查看并运行定时自动化，统一管理斜杠命令、全局与项目级规则技能。",
         ),
     )
 }
@@ -217,17 +217,17 @@ public enum class OpenSourceLicenseCategory(
 ) {
     CORE_AND_NETWORKING(
         rawValue = "core_and_networking",
-        titleEn = "Core & Networking",
+        titleEn = "Core & networking",
         titleZh = "核心框架与网络",
     ),
     UI_AND_VISUALS(
         rawValue = "ui_and_visuals",
-        titleEn = "UI, Diagrams & Icons",
+        titleEn = "UI, diagrams & icons",
         titleZh = "界面、图表与图标",
     ),
     PLATFORM_AND_SECURITY(
         rawValue = "platform_and_security",
-        titleEn = "Platform & Security",
+        titleEn = "Platform & security",
         titleZh = "平台能力与安全",
     ),
     PROJECT(

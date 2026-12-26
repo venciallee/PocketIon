@@ -477,7 +477,7 @@ public class SettingsAndCustomizationStore(
             performLiveCapabilityWrite(
                 client = client,
                 capability = HostCapability.PERMISSION_PRESET,
-                language = _state.value.appearance.language,
+                failed = failedWrite(computer = null) { lang -> lang.t("sync permission settings", "同步权限设置") },
                 onUnsupported = ::recordCapabilityError,
                 rollback = {
                     rolledBack = true
@@ -717,7 +717,7 @@ public class SettingsAndCustomizationStore(
             performLiveCapabilityWrite(
                 client = client,
                 capability = HostCapability.PERMISSION_PRESET,
-                language = _state.value.appearance.language,
+                failed = failedWrite(hostName) { lang -> lang.t("sync permission settings", "同步权限设置") },
                 onUnsupported = { msg ->
                     failureMessage = msg
                     _state.update { it.copy(permissionSyncError = msg) }
@@ -875,6 +875,7 @@ public class SettingsAndCustomizationStore(
         isRemote: Boolean,
         instanceUuidOverride: String? = null,
         isLiveMode: Boolean = true,
+        hostName: String? = null,
         onOptimisticApply: ((String, AgentPermissionPreset?) -> Unit)? = null,
     ): PermissionPresetWriteResult {
         val resolved = preset.resolveForRuntime(isRemote = isRemote)
@@ -906,7 +907,9 @@ public class SettingsAndCustomizationStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.CONVERSATION_ANNOTATIONS,
-            language = _state.value.appearance.language,
+            failed = failedWrite(hostName) { lang ->
+                lang.t("update this conversation’s permissions", "更新当前对话的权限")
+            },
             onUnsupported = { msg ->
                 failureMessage = msg
                 _state.update { it.copy(permissionSyncError = msg) }
@@ -1018,6 +1021,8 @@ public class SettingsAndCustomizationStore(
         hostName: String?,
         message: String,
     ) {
+        // The computer went away under it: its late failure must not replace what is said here.
+        latestCustomizationsRead.update { it?.takeIf(CustomizationsRead::isForPage) }
         _state.update { prev ->
             prev.copy(
                 customizations = CustomizationsCatalog.empty,
@@ -1178,7 +1183,7 @@ public class SettingsAndCustomizationStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.CUSTOMIZATIONS_CATALOG,
-            language = _state.value.appearance.language,
+            failed = failedWrite(_state.value.customizationsHostName) { lang -> lang.t("restart the MCP server", "重启 MCP 服务器") },
             onUnsupported = ::recordCapabilityError,
             rollback = { _state.update { it.copy(customizations = previous) } },
         ) { rpc ->
@@ -1210,7 +1215,7 @@ public class SettingsAndCustomizationStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.CUSTOMIZATIONS_CATALOG,
-            language = _state.value.appearance.language,
+            failed = failedWrite(_state.value.customizationsHostName) { lang -> lang.t("change this plugin", "更改这个插件") },
             onUnsupported = ::recordCapabilityError,
             rollback = { _state.update { it.copy(customizations = previous) } },
         ) { rpc ->
@@ -1245,7 +1250,7 @@ public class SettingsAndCustomizationStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.CUSTOMIZATIONS_CATALOG,
-            language = _state.value.appearance.language,
+            failed = failedWrite(_state.value.customizationsHostName) { lang -> lang.t("install the plugin", "安装插件") },
             onUnsupported = ::recordCapabilityError,
             rollback = { _state.update { it.copy(customizations = previous) } },
         ) { rpc ->
@@ -1284,6 +1289,11 @@ public class SettingsAndCustomizationStore(
         runCatching {
             preferencesStore.putString(KEY_CACHED_MODEL_CATALOG, persistenceJson.encodeToString(result))
         }
+    }
+
+    private fun failedWrite(computer: String?, couldnt: (AppLanguage) -> String): FailedWrite {
+        val lang = _state.value.appearance.language
+        return FailedWrite(couldnt(lang), computer, lang)
     }
 
     private fun recordCapabilityError(message: String) {

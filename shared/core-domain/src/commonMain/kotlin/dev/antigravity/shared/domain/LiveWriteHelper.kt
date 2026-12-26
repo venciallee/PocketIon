@@ -9,6 +9,17 @@ import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import kotlinx.coroutines.CancellationException
 
 /**
+ * How to say that a write failed: "Couldn’t [couldnt] · why". [computer] is the name of the one that was asked, if it is
+ * known, and [instanceUuid] its id when it may be another one than the connected computer.
+ */
+internal class FailedWrite(
+    val couldnt: String,
+    val computer: String?,
+    val language: AppLanguage,
+    val instanceUuid: String? = null,
+)
+
+/**
  * Standardized live-backend capability write wrapper shared across KMP domain stores.
  *
  * - When `client == null` (offline/ESDD verification mode), returns `null` without rolling back
@@ -17,14 +28,14 @@ import kotlinx.coroutines.CancellationException
  *   [rollback] and surfaces an honest user-facing message via [onUnsupported] — using
  *   `profile.userFacingUnsupportedMessage(capability)` when the host does not implement the RPC.
  *   Never silently swallows live write errors.
- * - With a [language], that message is a sentence for the screen (see [failureSentence]). Without one it is the raw error.
+ * - With [failed], that message is a sentence for the screen (see [failureSentence]). Without it, it is the raw error.
  */
 internal suspend fun <T> performLiveCapabilityWrite(
     client: AntigravityKmpRpcClient?,
     capability: HostCapability,
     onUnsupported: (String) -> Unit,
     rollback: () -> Unit,
-    language: AppLanguage? = null,
+    failed: FailedWrite? = null,
     block: suspend (AntigravityKmpRpcClient) -> T,
 ): T? {
     if (client == null) return null
@@ -35,10 +46,10 @@ internal suspend fun <T> performLiveCapabilityWrite(
     } catch (e: Throwable) {
         rollback()
         val message = when {
-            language != null -> client.failureSentence(e, capability, language)
+            failed != null -> client.failureSentence(e, capability, failed)
             ProtocolCompatibilityEngine.isMethodUnimplementedError(e) ->
                 client.capabilityProfile().userFacingUnsupportedMessage(capability)
-            else -> e.message ?: "${capability.displayTitle} failed"
+            else -> e.message ?: "${capability.title(AppLanguage.ENGLISH)} failed"
         }
         onUnsupported(message)
         null
@@ -55,12 +66,29 @@ internal suspend fun AntigravityKmpRpcClient.failureSentence(
     language: AppLanguage,
     computer: String? = null,
 ): String = if (ProtocolCompatibilityEngine.isMethodUnimplementedError(error)) {
-    capabilityProfile().userFacingUnsupportedMessage(capability, language)
+    capabilityProfile().userFacingUnsupportedMessage(capability, language, computer)
 } else {
     ComputerFailureWords.sentence(
         error = error,
         computer = computer,
         language = language,
+        isCloudRelay = channel == RemoteConnectionChannel.CLOUD_RELAY,
+    )
+}
+
+/** The same about a write, starting with what didn't work. */
+internal suspend fun AntigravityKmpRpcClient.failureSentence(
+    error: Throwable,
+    capability: HostCapability,
+    failed: FailedWrite,
+): String = if (ProtocolCompatibilityEngine.isMethodUnimplementedError(error)) {
+    capabilityProfile(failed.instanceUuid).userFacingUnsupportedMessage(capability, failed.language, failed.computer)
+} else {
+    ComputerFailureWords.couldnt(
+        what = failed.couldnt,
+        error = error,
+        computer = failed.computer,
+        language = failed.language,
         isCloudRelay = channel == RemoteConnectionChannel.CLOUD_RELAY,
     )
 }

@@ -22,8 +22,11 @@ public object ComputerWords {
     /** Alone, as a title or in a list: the name, Cloud, or "This computer". */
     public fun label(raw: String?, language: AppLanguage): String {
         val name = name(raw) ?: return UeWords.thisComputer(language)
-        return if (name.lowercase() in cloudNames) UeWords.cloud(language) else name
+        return if (isCloud(raw)) UeWords.cloud(language) else name
     }
+
+    /** Whether a name stands for the cloud, where no computer can be asked and the Google sign-in decides. */
+    public fun isCloud(raw: String?): Boolean = name(raw)?.lowercase() in cloudNames
 
     /**
      * Puts the computer into a [sentence] that says `{name}`. Without a name it says [UeWords.theComputer], with its
@@ -39,6 +42,17 @@ public object ComputerWords {
             val right = if (language.isChinese && name.last().isHan() && after.trimStart().firstOrNull()?.isHan() == true) after.trimStart() else after
             left + name + right
         }
+    }
+
+    /** [fill] for several [computers]: by name, and as "another computer" when only some of them have one. */
+    public fun fillAll(sentence: String, computers: List<String>, language: AppLanguage): String {
+        val known = computers.filter { name(it) != null }.map { label(it, language) }
+        val others = if (known.isEmpty() || known.size == computers.size) {
+            emptyList()
+        } else {
+            listOf(language.t("another computer", "另一台电脑"))
+        }
+        return fill(sentence, (known + others).joinToString(language.t(", ", "、")), language)
     }
 
     public fun isOffline(raw: String?, language: AppLanguage): String = fill(UeWords.isOffline(PLACE, language), raw, language)
@@ -72,10 +86,9 @@ public object PluginWords {
         language.t("Connect a computer to see its plugins.", "连接电脑后即可查看它的插件。")
 
     public fun noInternet(language: AppLanguage): String =
-        language.t("No internet connection. Reconnect to see your plugins.", "网络未连接，联网后即可查看插件。")
+        UeWords.noInternet(language) + language.t(". Reconnect to see your plugins.", "，联网后即可查看插件。")
 
-    public fun signInExpired(language: AppLanguage): String =
-        language.t("Your Google sign-in expired. Sign in again to see your plugins.", "Google 登录已过期，请重新登录后查看插件。")
+    public fun signInExpired(language: AppLanguage): String = UeWords.googleSignInExpired(language)
 
     public fun computerOffline(language: AppLanguage): String =
         language.t("Connect it to see its plugins.", "连接后即可查看它的插件。")

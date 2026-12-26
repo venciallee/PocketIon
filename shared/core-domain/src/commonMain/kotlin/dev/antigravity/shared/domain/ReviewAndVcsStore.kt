@@ -137,6 +137,8 @@ public class ReviewAndVcsStore(
     private val language: () -> AppLanguage = { AppLanguage.ENGLISH },
     /** Why there is nobody to ask. `null` without a paired computer: then nothing went wrong. */
     private val failureWithoutClient: () -> SheetListFailure? = { null },
+    /** The name of the computer a conversation runs on, `null` when it isn't known. */
+    private val computerName: (cascadeId: String) -> String? = { null },
 ) {
     private val _state = MutableStateFlow(ReviewAndVcsState())
     public val state: StateFlow<ReviewAndVcsState> = _state.asStateFlow()
@@ -273,6 +275,7 @@ public class ReviewAndVcsStore(
             client = client,
             capability = HostCapability.TURN_DIFF,
             onUnsupported = ::recordCapabilityError,
+            failed = failedWrite(cascadeId) { lang -> lang.t("send your comments", "发送评论") },
             rollback = {
                 _state.update {
                     it.copy(
@@ -391,11 +394,11 @@ public class ReviewAndVcsStore(
             throw c
         } catch (e: Throwable) {
             val unsupportedMessage = if (ProtocolCompatibilityEngine.isMethodUnimplementedError(e)) {
-                client.capabilityProfile().userFacingUnsupportedMessage(HostCapability.TURN_DIFF, language())
+                client.capabilityProfile().userFacingUnsupportedMessage(HostCapability.TURN_DIFF, language(), computerName(cascadeId))
             } else {
                 ""
             }
-            val failure = DiffLoadFailure.from(e, unsupportedMessage, client.channel, language = language())
+            val failure = DiffLoadFailure.from(e, unsupportedMessage, client.channel, computerName(cascadeId), language())
             updateFor(cascadeId) { it.copy(turnDiffLoadFailure = failure) }
             val synthesized = if (fallbackSteps.isNotEmpty()) {
                 FilePatchDiff.synthesizeFromSteps(fallbackSteps)
@@ -487,6 +490,7 @@ public class ReviewAndVcsStore(
             client = client,
             capability = HostCapability.TURN_DIFF,
             onUnsupported = ::recordCapabilityError,
+            failed = failedWrite(cascadeId) { lang -> lang.t("send your comments", "发送评论") },
             rollback = { _state.update { it.copy(diffLineComments = previous) } },
         ) { rpc ->
             rpc.sendDiffReviewComments(cascadeId = cascadeId, comments = toSend)
@@ -532,6 +536,7 @@ public class ReviewAndVcsStore(
             client = client,
             capability = HostCapability.TURN_DIFF,
             onUnsupported = ::recordCapabilityError,
+            failed = failedWrite(cascadeId) { lang -> lang.t("revert this change", "还原这处更改") },
             rollback = {
                 _state.update {
                     it.copy(diffs = previousDiffs, selectedDiffFileIndex = previousIndex)
@@ -564,6 +569,7 @@ public class ReviewAndVcsStore(
             client = client,
             capability = HostCapability.GIT_VCS,
             onUnsupported = ::recordCapabilityError,
+            failed = failedWrite(cascadeId) { lang -> lang.t("stage the file", "暂存文件") },
             rollback = { _state.update { it.copy(diffs = previousDiffs) } },
         ) { rpc ->
             rpc.gitStageFile(cascadeId = cascadeId, filePath = filePath)
@@ -588,17 +594,19 @@ public class ReviewAndVcsStore(
             client = client,
             capability = HostCapability.GIT_VCS,
             onUnsupported = ::recordCapabilityError,
+            failed = failedWrite(cascadeId) { lang -> lang.t("unstage the file", "取消暂存文件") },
             rollback = { _state.update { it.copy(diffs = previousDiffs) } },
         ) { rpc ->
             rpc.gitUnstageFile(cascadeId = cascadeId, filePath = filePath)
         }
     }
 
+    /** `false` when the computer didn't do it: the file is back in the list, and the notice says why. */
     public suspend fun discardFile(
         client: AntigravityKmpRpcClient?,
         cascadeId: String,
         filePath: String,
-    ) {
+    ): Boolean {
         val previousDiffs = _state.value.diffs
         val previousIndex = _state.value.selectedDiffFileIndex
         _state.update { prev ->
@@ -610,11 +618,14 @@ public class ReviewAndVcsStore(
                 lastCapabilityError = null,
             )
         }
+        var isDiscarded = true
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.GIT_VCS,
             onUnsupported = ::recordCapabilityError,
+            failed = failedWrite(cascadeId) { lang -> lang.t("revert the file", "还原文件") },
             rollback = {
+                isDiscarded = false
                 _state.update {
                     it.copy(diffs = previousDiffs, selectedDiffFileIndex = previousIndex)
                 }
@@ -622,6 +633,7 @@ public class ReviewAndVcsStore(
         ) { rpc ->
             rpc.gitDiscardFile(cascadeId = cascadeId, filePath = filePath)
         }
+        return isDiscarded
     }
 
     public suspend fun commitChanges(
@@ -652,6 +664,7 @@ public class ReviewAndVcsStore(
             client = client,
             capability = HostCapability.GIT_VCS,
             onUnsupported = ::recordCapabilityError,
+            failed = failedWrite(cascadeId) { lang -> lang.t("commit the changes", "提交更改") },
             rollback = {
                 _state.update {
                     it.copy(lastCommitResult = previousResult, diffs = previousDiffs)
@@ -683,6 +696,7 @@ public class ReviewAndVcsStore(
             client = client,
             capability = HostCapability.GIT_VCS,
             onUnsupported = ::recordCapabilityError,
+            failed = failedWrite(cascadeId) { lang -> lang.t("push the branch", "推送分支") },
             rollback = { _state.update { it.copy(lastCommitResult = previousResult) } },
         ) { rpc ->
             rpc.gitPushBranch(cascadeId = cascadeId, branchName = branchName)
@@ -692,6 +706,11 @@ public class ReviewAndVcsStore(
 
     public fun clearCapabilityError() {
         _state.update { it.copy(lastCapabilityError = null) }
+    }
+
+    private fun failedWrite(cascadeId: String, couldnt: (AppLanguage) -> String): FailedWrite {
+        val lang = language()
+        return FailedWrite(couldnt(lang), computerName(cascadeId), lang)
     }
 
     private fun recordCapabilityError(message: String) {

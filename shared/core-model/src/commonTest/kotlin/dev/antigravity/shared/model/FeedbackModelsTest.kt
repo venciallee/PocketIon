@@ -142,4 +142,12 @@ class FeedbackModelsTest {
         assertEquals(ActionFeedbackTone.SUCCESS, copied.tone)
         assertEquals(ActionFeedback.AUTO_DISMISS_NO_ACTION_MS, copied.autoDismissMs)
     }
+
+    @Test
+    fun aFailedReportSaysWhatHappenedAndNeverACode() {
+        val failed = FeedbackGitHubError.OfflineOrServer(503)
+        assertEquals("Couldn’t reach GitHub", failed.localizedHeadline(AppLanguage.ENGLISH))
+        assertEquals("Nothing was posted. Your report is kept.", failed.localizedDetail(AppLanguage.ENGLISH))
+        assertEquals("尚未提交，你的内容已保留。", failed.localizedDetail(AppLanguage.ZH_HANS))
+    }
 }

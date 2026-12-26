@@ -2026,7 +2026,7 @@ class ExtendedDomainStoresTest {
         )
         assertFalse(failedLocal.succeeded)
         assertEquals(AgentPermissionPreset.TURBO, store.state.value.localPermissionPreset)
-        assertTrue(!store.state.value.permissionSyncError.isNullOrBlank())
+        assertTrue(store.state.value.permissionSyncError.orEmpty().startsWith("Couldn’t sync permission settings · "))
 
         // 5. Offline PC rejects global Settings write without silently pretending it synced
         failNextWrite = false

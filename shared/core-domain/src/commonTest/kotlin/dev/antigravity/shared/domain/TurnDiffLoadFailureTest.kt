@@ -5,6 +5,7 @@ import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CodeActionPayload
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
+import dev.antigravity.shared.model.GitCommitDraft
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.SheetListFailure
@@ -141,6 +142,37 @@ class TurnDiffLoadFailureTest {
 
             store.resetForConversation()
             assertNull(store.state.value.turnDiffLoadFailure)
+        }
+    }
+
+    @Test
+    fun aFileThatCouldNotBeRevertedIsBackInTheListWithTheReason() = runTest {
+        withContext(Dispatchers.Default) {
+            val notices = mutableListOf<String>()
+            val store = ReviewAndVcsStore(onCapabilityError = { notices += it }, computerName = { "MacBook Pro" })
+            store.refreshTurnDiff(clientResponding(HttpStatusCode.GatewayTimeout), "cas-diff-fail", fallbackSteps = listOf(editStep()))
+            val path = store.state.value.diffs.single().filePath
+
+            assertFalse(store.discardFile(clientResponding(HttpStatusCode.InternalServerError), "cas-diff-fail", path))
+            assertEquals(listOf(path), store.state.value.diffs.map { it.filePath })
+            assertEquals("Couldn’t revert the file · host error", notices.single())
+
+            assertTrue(store.discardFile(clientResponding(HttpStatusCode.OK), "cas-diff-fail", path))
+            assertTrue(store.state.value.diffs.isEmpty())
+        }
+    }
+
+    @Test
+    fun aFailedReviewActionNamesTheComputerOfTheConversation() = runTest {
+        withContext(Dispatchers.Default) {
+            val notices = mutableListOf<String>()
+            val store = ReviewAndVcsStore(
+                onCapabilityError = { notices += it },
+                language = { AppLanguage.ZH_HANS },
+                computerName = { id -> "MacBook Pro".takeIf { id == "cas-1" } },
+            )
+            store.commitChanges(clientResponding(HttpStatusCode.GatewayTimeout), "cas-1", GitCommitDraft(message = "Fix the limiter"))
+            assertEquals("无法提交更改 · MacBook Pro 没有回应。", notices.single())
         }
     }
 

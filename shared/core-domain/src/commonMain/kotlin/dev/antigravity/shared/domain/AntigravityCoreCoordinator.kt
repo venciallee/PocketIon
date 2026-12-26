@@ -107,6 +107,7 @@ import dev.antigravity.shared.protocol.ActivitySilenceProfile
 import dev.antigravity.shared.protocol.AdaptiveNetworkQualityTracker
 import dev.antigravity.shared.protocol.BackendHandshakeResult
 import dev.antigravity.shared.protocol.CacheLookupTier
+import dev.antigravity.shared.protocol.ComputerFailureWords
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
 import dev.antigravity.shared.protocol.HeartbeatDecisionKind
 import dev.antigravity.shared.protocol.HeartbeatNetworkProfile
@@ -973,16 +974,20 @@ public class AntigravityCoreCoordinator(
         preferencesStore = preferencesStore,
         onCapabilityError = ::reportCapabilityError,
         language = ::appLanguage,
+        computerName = ::automationComputerName,
     )
 
     public val reviewStore: ReviewAndVcsStore = ReviewAndVcsStore(
         onCapabilityError = ::reportCapabilityError,
         language = ::appLanguage,
         failureWithoutClient = { connectionStore.state.value.failureWithoutClient },
+        computerName = ::conversationComputerName,
     )
 
     public val orchestrationStore: OrchestrationAndSideChannelStore = OrchestrationAndSideChannelStore(
         onCapabilityError = ::reportCapabilityError,
+        language = ::appLanguage,
+        computerName = ::conversationComputerName,
     )
 
     public val settingsStore: SettingsAndCustomizationStore = SettingsAndCustomizationStore(
@@ -2893,6 +2898,28 @@ public class AntigravityCoreCoordinator(
     }
 
     private fun appLanguage(): AppLanguage = settingsStore.state.value.appearance.language
+
+    /** The computer a conversation runs on, for a sentence about it. Empty when it has no name. */
+    private fun conversationComputerName(cascadeId: String): String {
+        val summary = conversationSyncStore.state.value.summaries.firstOrNull {
+            it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
+        }
+        return connectionStore.state.value.conversationComputerName(
+            isInCloud = isSummaryCloudRuntime(cascadeId, summary),
+            originInstanceUuid = summary?.originInstanceUuid,
+            originHostName = summary?.originHostName,
+            language = appLanguage(),
+        )
+    }
+
+    /** The computer an automation or a project belongs to, for a sentence about it. No id: the connected one. */
+    private fun automationComputerName(instanceUuid: String?): String =
+        connectionStore.state.value.conversationComputerName(
+            isInCloud = instanceUuid == DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID,
+            originInstanceUuid = instanceUuid,
+            originHostName = null,
+            language = appLanguage(),
+        )
 
     private fun reportCapabilityError(message: String) {
         presentCapabilityNotice(message)
@@ -13518,11 +13545,15 @@ public class AntigravityCoreCoordinator(
         instanceUuidOverride: String?,
     ) {
         scope.launch {
+            val lang = appLanguage()
+            val couldnt = lang.t("update this conversation’s permissions", "更新当前对话的权限")
+            val computer = conversationComputerName(cascadeId)
             try {
                 val client = awaitActiveClientIfConnecting() ?: return@launch
                 performLiveCapabilityWrite(
                     client = client,
                     capability = HostCapability.CONVERSATION_ANNOTATIONS,
+                    failed = FailedWrite(couldnt, computer, lang),
                     onUnsupported = ::reportCapabilityError,
                     rollback = {
                         settingsStore.recordConversationPermissionOverride(cascadeId, null)
@@ -13538,7 +13569,7 @@ public class AntigravityCoreCoordinator(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                reportCapabilityError(e.message ?: "Failed to sync conversation permission preset")
+                reportCapabilityError(ComputerFailureWords.couldnt(couldnt, e, computer, lang))
             }
         }
     }
@@ -15709,6 +15740,7 @@ public class AntigravityCoreCoordinator(
             isRemote = isRemote,
             instanceUuidOverride = instanceUuidOverride ?: summary?.originInstanceUuid,
             isLiveMode = isLiveMode,
+            hostName = conversationComputerName(cid),
             onOptimisticApply = { targetCid, overridePreset ->
                 conversationSyncStore.setPermissionPreset(targetCid, overridePreset)
             },

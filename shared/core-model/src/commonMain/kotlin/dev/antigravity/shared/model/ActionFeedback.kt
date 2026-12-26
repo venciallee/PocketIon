@@ -36,7 +36,7 @@ public sealed interface HostRemovalFailure {
 
     public data object HostOnline : HostRemovalFailure {
         override val reasonEn: String = "Turn off Remote Control on it first"
-        override val reasonZh: String = "请先在该电脑上关闭远程控制"
+        override val reasonZh: String = "请先在该电脑上关闭 Remote Control"
     }
 
     public data object HostInUse : HostRemovalFailure {

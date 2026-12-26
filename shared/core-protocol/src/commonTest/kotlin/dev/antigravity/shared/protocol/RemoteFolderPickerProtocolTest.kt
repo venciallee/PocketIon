@@ -1,5 +1,6 @@
 package dev.antigravity.shared.protocol
 
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.NewProjectDraft
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.RemoteConnectionChannel
@@ -52,11 +53,13 @@ class RemoteFolderPickerProtocolTest {
         assertEquals("/new-proj", RemoteFolderPathUtils.joinChildPath("/", "new-proj"))
         assertEquals("C:\\Users\\new-proj", RemoteFolderPathUtils.joinChildPath("C:\\Users", "new-proj"))
 
-        assertNull(RemoteFolderPathUtils.validateFolderName("sample-svc"))
-        assertNotNull(RemoteFolderPathUtils.validateFolderName(""))
-        assertNotNull(RemoteFolderPathUtils.validateFolderName(".."))
-        assertNotNull(RemoteFolderPathUtils.validateFolderName("a/b"))
-        assertNotNull(RemoteFolderPathUtils.validateFolderName("a\\b"))
+        assertNull(RemoteFolderPathUtils.validateFolderName("sample-svc", AppLanguage.ENGLISH))
+        assertEquals("Give the folder a name", RemoteFolderPathUtils.validateFolderName(" ", AppLanguage.ENGLISH))
+        assertEquals("请输入文件夹名称", RemoteFolderPathUtils.validateFolderName("", AppLanguage.ZH_HANS))
+        assertEquals("文件夹名称不能是“.”或“..”", RemoteFolderPathUtils.validateFolderName("..", AppLanguage.ZH_HANS))
+        assertEquals("文件夹名称过长", RemoteFolderPathUtils.validateFolderName("a".repeat(256), AppLanguage.ZH_HANS))
+        assertEquals("A name can’t contain / or \\", RemoteFolderPathUtils.validateFolderName("a/b", AppLanguage.ENGLISH))
+        assertEquals("文件夹名称不能包含 / 或 \\", RemoteFolderPathUtils.validateFolderName("a\\b", AppLanguage.ZH_HANS))
 
         val crumbs = RemoteFolderPathUtils.breadcrumbs("/Users/dev/workspace")
         assertEquals(listOf("/", "Users", "dev", "workspace"), crumbs.map { it.label })

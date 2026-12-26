@@ -1,7 +1,9 @@
 package dev.antigravity.shared.protocol
 
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.ResilientEnumSerializer
+import dev.antigravity.shared.model.UeWords
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -108,17 +110,14 @@ public data class AntigravitySemVer(
  */
 @Serializable(with = HostCapabilitySerializer::class)
 public enum class HostCapability(
-    public val displayTitle: String,
     public val minimumRecommendedVersion: AntigravitySemVer?,
     public val rpcMethods: List<String>,
 ) {
     JETBOX_SUMMARIES(
-        displayTitle = "Real-time Conversation Stream",
         minimumRecommendedVersion = AntigravitySemVer(2, 0, 11),
         rpcMethods = listOf("JetboxSubscribeToSummaries"),
     ),
     SIDECAR_AUTOMATIONS(
-        displayTitle = "Native Sidecar Automations",
         minimumRecommendedVersion = AntigravitySemVer(2, 20, 0),
         rpcMethods = listOf(
             "GetSidecars",
@@ -134,42 +133,34 @@ public enum class HostCapability(
         ),
     ),
     CONVERSATION_ANNOTATIONS(
-        displayTitle = "Conversation Annotations",
         minimumRecommendedVersion = AntigravitySemVer(2, 10, 0),
         rpcMethods = listOf("UpdateConversationAnnotations", "DeleteCascadeTrajectory"),
     ),
     TURN_DIFF(
-        displayTitle = "Turn Diff Review",
         minimumRecommendedVersion = AntigravitySemVer(2, 33, 0),
         rpcMethods = listOf("GetTrajectoryFileDiffs", "GetTurnDiff", "RevertDiffHunk", "SendDiffReviewComments"),
     ),
     GIT_VCS(
-        displayTitle = "Git Stage, Commit & Push",
         minimumRecommendedVersion = AntigravitySemVer(2, 33, 0),
         rpcMethods = listOf("GitStage", "GitUnstage", "GitDiscard", "GitStageFile", "GitUnstageFile", "GitDiscardFile", "GitCommit", "GitPush"),
     ),
     BACKGROUND_TASK_LIST(
-        displayTitle = "Background Task List",
         minimumRecommendedVersion = null,
         rpcMethods = listOf("ListBackgroundTasks"),
     ),
     CONVERSATION_OVERVIEW(
-        displayTitle = "Conversation Overview",
         minimumRecommendedVersion = AntigravitySemVer(2, 33, 0),
         rpcMethods = listOf("GetConversationOverview"),
     ),
     SIDE_QUESTION(
-        displayTitle = "/btw Side Questions",
         minimumRecommendedVersion = AntigravitySemVer(2, 33, 0),
         rpcMethods = listOf("SendSideQuestion"),
     ),
     REVERT_TO_STEP(
-        displayTitle = "Revert Conversation to Step",
         minimumRecommendedVersion = AntigravitySemVer(2, 15, 0),
         rpcMethods = listOf("RevertToCascadeStep", "GetRevertPreview"),
     ),
     PERMISSION_PRESET(
-        displayTitle = "Permission Settings Sync",
         minimumRecommendedVersion = AntigravitySemVer(2, 33, 0),
         rpcMethods = listOf(
             "JetboxReadUserConfig",
@@ -181,75 +172,93 @@ public enum class HostCapability(
         ),
     ),
     CUSTOMIZATIONS_CATALOG(
-        displayTitle = "Plugins & MCP Controls",
         minimumRecommendedVersion = AntigravitySemVer(2, 33, 0),
         rpcMethods = listOf("GetAllPlugins", "GetAllSkills", "GetCustomizationsCatalog", "RefreshMcpServers", "RestartMcpServer", "TogglePlugin", "InstallCascadePlugin", "InstallPlugin"),
     ),
     FULL_TEXT_SEARCH(
-        displayTitle = "Server Full-Text Search",
         minimumRecommendedVersion = AntigravitySemVer(2, 33, 0),
         rpcMethods = listOf("SearchConversations", "SearchAllConversations"),
     ),
     BACKGROUND_TASK_CONTROL(
-        displayTitle = "Background Task & Subagent Control",
         minimumRecommendedVersion = AntigravitySemVer(2, 33, 0),
         rpcMethods = listOf("CancelBackgroundTask", "ForceStopCascadeTree", "StopSubagent"),
     ),
     THINKING_EFFORT_EXTRA(
-        displayTitle = "Extra Thinking Effort (XHigh)",
         minimumRecommendedVersion = AntigravitySemVer(2, 33, 0),
         rpcMethods = emptyList(),
     ),
     ORCHESTRATOR_MODELS(
-        displayTitle = "Orchestrator Models",
         minimumRecommendedVersion = AntigravitySemVer(2, 33, 0),
         rpcMethods = emptyList(),
     ),
     USAGE_QUOTA(
-        displayTitle = "Model Usage Quota",
         minimumRecommendedVersion = AntigravitySemVer(2, 33, 0),
         rpcMethods = listOf("RetrieveUserQuotaSummary"),
     ),
     STREAM_CHUNKING(
-        displayTitle = "Chunked Relay Streaming",
         minimumRecommendedVersion = AntigravitySemVer(2, 0, 0),
         rpcMethods = emptyList(),
     ),
     AGENT_STATE_PAGING(
-        displayTitle = "Agent State Step Paging",
         minimumRecommendedVersion = AntigravitySemVer(2, 30, 0),
         rpcMethods = listOf("RequestAgentStatePageUpdate"),
     ),
     ANALYTICS_FEEDBACK(
-        displayTitle = "Response Feedback Telemetry",
         minimumRecommendedVersion = AntigravitySemVer(2, 10, 0),
         rpcMethods = listOf("RecordAnalyticsEvent"),
     ),
     WORKSPACE_FILE_SEARCH(
-        displayTitle = "Workspace File Search (@ Mentions)",
         minimumRecommendedVersion = AntigravitySemVer(2, 33, 0),
         rpcMethods = listOf("SearchFiles", "SearchWorkspaceFiles"),
     ),
     REMOTE_DIRECTORY_BROWSER(
-        displayTitle = "Remote Folder Browser",
         minimumRecommendedVersion = AntigravitySemVer(2, 33, 0),
         rpcMethods = listOf("GetLocalUserInfo", "ReadDir", "StatUri", "CreateDirectory"),
     ),
     FORK_CONVERSATION(
-        displayTitle = "Fork Conversation",
         minimumRecommendedVersion = AntigravitySemVer(2, 38, 0),
         rpcMethods = listOf("ForkConversation"),
     ),
     REPO_BRANCHES(
-        displayTitle = "Repository Branches & Worktrees",
         minimumRecommendedVersion = AntigravitySemVer(2, 33, 0),
         rpcMethods = listOf("GetRepoInfos", "CreateWorktree"),
     ),
     SLASH_COMMANDS(
-        displayTitle = "Live Slash Commands",
         minimumRecommendedVersion = AntigravitySemVer(2, 33, 0),
         rpcMethods = listOf("GetSlashCommands", "GetAllWorkflows", "ListMcpPrompts"),
     );
+
+    /**
+     * What a person calls it: a tag in the version notice, and the start of "… needs Antigravity 2.33.0 or later."
+     *
+     * Swift twin: `HostCapability.title`.
+     */
+    public fun title(language: AppLanguage): String = when (this) {
+        JETBOX_SUMMARIES -> language.t("Live conversation list", "实时对话列表")
+        SIDECAR_AUTOMATIONS -> language.t("Automations", "自动化")
+        CONVERSATION_ANNOTATIONS -> language.t("Conversation settings", "对话设置")
+        TURN_DIFF -> language.t("Changed files", "文件变更")
+        GIT_VCS -> language.t("Commit and push", "提交与推送")
+        BACKGROUND_TASK_LIST -> language.t("Background tasks", "后台任务")
+        CONVERSATION_OVERVIEW -> language.t("Conversation overview", "对话概览")
+        SIDE_QUESTION -> language.t("Side question", "旁路提问")
+        REVERT_TO_STEP -> language.t("Revert conversation", "回退对话")
+        PERMISSION_PRESET -> language.t("Permissions", "权限")
+        CUSTOMIZATIONS_CATALOG -> language.t("Plugins", "插件")
+        FULL_TEXT_SEARCH -> language.t("Search in messages", "搜索消息内容")
+        BACKGROUND_TASK_CONTROL -> language.t("Stop background tasks", "停止后台任务")
+        THINKING_EFFORT_EXTRA -> language.t("Extra thinking effort", "更高思考强度")
+        ORCHESTRATOR_MODELS -> language.t("Orchestrator models", "编排模型")
+        USAGE_QUOTA -> language.t("Model usage", "模型用量")
+        STREAM_CHUNKING -> language.t("Live replies", "实时回复")
+        AGENT_STATE_PAGING -> UeWords.earlierMessages(language)
+        ANALYTICS_FEEDBACK -> language.t("Rate a reply", "评价回复")
+        WORKSPACE_FILE_SEARCH -> language.t("Project file search (@)", "项目文件搜索（@）")
+        REMOTE_DIRECTORY_BROWSER -> language.t("Folder browser", "文件夹浏览")
+        FORK_CONVERSATION -> language.t("Fork conversation", "分叉对话")
+        REPO_BRANCHES -> language.t("Branches", "分支")
+        SLASH_COMMANDS -> language.t("Commands (/)", "命令（/）")
+    }
 
     public companion object {
         private val methodToCapability: Map<String, HostCapability> = buildMap {
@@ -622,23 +631,25 @@ public data class HostCapabilityProfile(
     }
 
     /**
-     * Honest user-facing explanation when an older Antigravity rejects a newer mobile feature.
+     * Honest user-facing explanation when an older Antigravity rejects a newer mobile feature. [computer] is the name of
+     * the one this profile belongs to.
      */
     public fun userFacingUnsupportedMessage(
         capability: HostCapability,
         language: AppLanguage = AppLanguage.ENGLISH,
+        computer: String? = null,
     ): String {
-        val current = (parsedVersion?.toString() ?: normalizedVersionString(reportedVersion))
-            ?.removePrefix("v")?.takeIf { it.isNotBlank() }
+        val title = capability.title(language)
         val needed = capability.minimumRecommendedVersion?.toString()?.removePrefix("v")
-        // The list of capabilities has English titles only, so the Chinese sentence says what to do without one.
         val need = if (needed != null) {
-            language.t("${capability.displayTitle} needs Antigravity $needed or later.", "需要 Antigravity $needed 或更高版本。")
+            language.t("$title needs Antigravity $needed or later.", "${title}需要 Antigravity $needed 或更高版本。")
         } else {
-            language.t("${capability.displayTitle} needs a newer Antigravity.", "需要更新版本的 Antigravity。")
+            language.t("$title needs a newer Antigravity.", "${title}需要更新版本的 Antigravity。")
         }
-        val now = current?.let { language.t(" Your computer has $it.", "你的电脑上是 $it。") }.orEmpty()
-        return need + now
+        val current = (parsedVersion?.toString() ?: normalizedVersionString(reportedVersion))
+            ?.removePrefix("v")?.takeIf { it.isNotBlank() } ?: return need
+        val has = ComputerWords.fill(language.t("{name} has $current.", "{name} 上是 $current。"), computer, language)
+        return need + language.t(" ", "") + has
     }
 
     public companion object {

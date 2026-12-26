@@ -159,7 +159,7 @@ public fun DiffCompareMode.localizedTitle(language: AppLanguage): String = when 
 }
 
 public fun RemoteConnectionChannel.localizedTitle(language: AppLanguage): String = when (this) {
-    RemoteConnectionChannel.CLOUD_RELAY -> language.t("Remote Control", "远程控制")
+    RemoteConnectionChannel.CLOUD_RELAY -> "Remote Control"
     RemoteConnectionChannel.DIRECT_HOST -> language.t("Local Network", "局域网")
 }
 
@@ -181,13 +181,13 @@ public object AppLocalizationFormatter {
         return when {
             trimmed.equals("Not Connected", ignoreCase = true) -> "未连接"
             trimmed.equals("Connected", ignoreCase = true) -> "已连接"
-            trimmed.equals("Connecting...", ignoreCase = true) || trimmed.equals("Connecting…", ignoreCase = true) -> "连接中…"
+            trimmed.equals("Connecting...", ignoreCase = true) || trimmed.equals("Connecting…", ignoreCase = true) -> "${UeWords.connecting(language)}…"
             trimmed.equals("Reconnecting...", ignoreCase = true) || trimmed.equals("Reconnecting…", ignoreCase = true) -> "正在重连…"
             trimmed.equals("Offline", ignoreCase = true) -> "离线"
             trimmed.equals("Cloud Online · Local hosts offline", ignoreCase = true) -> "云端在线 · 本地电脑离线"
             trimmed.startsWith("Offline · ") -> "离线 · ${trimmed.removePrefix("Offline · ")}"
             trimmed.startsWith("Connected · ") -> "已连接 · ${trimmed.removePrefix("Connected · ")}"
-            trimmed.startsWith("Connecting · ") -> "连接中 · ${trimmed.removePrefix("Connecting · ")}"
+            trimmed.startsWith("Connecting · ") -> "${UeWords.connecting(language)} · ${trimmed.removePrefix("Connecting · ")}"
             trimmed.endsWith(" · Offline") -> "${trimmed.removeSuffix(" · Offline")} · 离线"
             else -> raw
         }

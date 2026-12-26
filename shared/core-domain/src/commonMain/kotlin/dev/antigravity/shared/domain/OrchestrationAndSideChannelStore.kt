@@ -226,6 +226,10 @@ public class OrchestrationAndSideChannelStore(
     private val onCapabilityError: (String) -> Unit = {},
     private val swarmCacheConfig: SwarmBoardCacheConfig = SwarmBoardCacheConfig(),
     swarmMonotonicClock: () -> Long = SwarmBoardLruCache.defaultMonotonicMsProvider(),
+    /** The language of the app, read when a failure is put into words. */
+    private val language: () -> AppLanguage = { AppLanguage.ENGLISH },
+    /** The name of the computer a conversation runs on, `null` when it isn't known. */
+    private val computerName: (cascadeId: String) -> String? = { null },
 ) {
     private val _state = MutableStateFlow(OrchestrationState())
     public val state: StateFlow<OrchestrationState> = _state.asStateFlow()
@@ -473,6 +477,9 @@ public class OrchestrationAndSideChannelStore(
         val answer = performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDE_QUESTION,
+            failed = language().let { lang ->
+                FailedWrite(lang.t("ask the side question", "发送旁路提问"), computerName(parentCascadeId), lang)
+            },
             onUnsupported = ::recordCapabilityError,
             rollback = { _state.update { it.copy(sideQuestionThread = previousThread) } },
         ) { rpc ->
