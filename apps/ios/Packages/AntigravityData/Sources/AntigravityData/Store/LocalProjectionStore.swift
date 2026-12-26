@@ -144,6 +144,16 @@ public struct PersistedFailedSendRecord: Codable, Sendable, Equatable {
         deliveryState == .unknownPendingReconciliation
     }
 
+    /// What was typed. Nobody typed the sentence that a message made only of files carries.
+    var composerText: String {
+        message == Self.filesOnlyPrompt(attachments) ? "" : message
+    }
+
+    /// What the agent is told when files are sent without a word.
+    static func filesOnlyPrompt(_ attachments: [ComposerAttachmentChip]) -> String {
+        "Inspect attached context: \(attachments.map(\.label).joined(separator: ", "))"
+    }
+
     public init(
         cascadeId: String,
         stepIndex: Int,

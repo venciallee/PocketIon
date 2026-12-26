@@ -226,11 +226,23 @@ class SavedSkillListTest {
 
             val app = desktop.connect(desktop.startApp())
             app.prewarmComposerContext(workspaceUri = repo.single())
-            app.send("/demo-skill go")
-            assertEquals(1, desktop.skillDownloads(), "The saved list knows this one")
-
             app.send("/new-skill go")
             assertEquals(2, desktop.skillDownloads())
+        }
+    }
+
+    @Test
+    fun `a saved skill is looked for once when its message goes out`() = runTest {
+        withContext(Dispatchers.Default) {
+            desktop.connect(desktop.startApp()).refreshSlashCommands(repo, userInitiated = true)
+
+            val app = desktop.connect(desktop.startApp())
+            app.prewarmComposerContext(workspaceUri = repo.single())
+            app.send("/demo-skill go")
+            assertEquals(2, desktop.skillDownloads(), "The saved list can't say whether the skill is still there")
+
+            app.send("/demo-skill again")
+            assertEquals(2, desktop.skillDownloads(), "The computer was asked a moment ago")
         }
     }
 

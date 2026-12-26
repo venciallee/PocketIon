@@ -1856,7 +1856,7 @@ public object ProtobufStepCodec {
                 }
                 27 -> { // SlashCommandScopeItem: 1=info (SlashCommandInfo: 1=name, 2=model_facing_text, 3=type[2=SKILL], 5=definition_path, 6=display_name)
                     val infoMsg = extractMessageField(nested, 1)
-                    val name = infoMsg?.let { nonEmpty(extractStringField(it, 6)) ?: nonEmpty(extractStringField(it, 1)) } ?: "command"
+                    val name = infoMsg?.let { nonEmpty(extractStringField(it, 1)) ?: nonEmpty(extractStringField(it, 6)) } ?: "command"
                     val cmdType = infoMsg?.let { extractVarintField(it, 3)?.toInt() } ?: 0
                     val isSkill = cmdType == 2
                     val kind = if (isSkill) ContextScopeKind.SKILL else ContextScopeKind.SLASH_COMMAND

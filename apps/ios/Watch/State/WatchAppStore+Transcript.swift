@@ -29,10 +29,34 @@ extension WatchAppStore {
             detailStamps[cascadeId] = stamp
         }
         if detail.hasHydratedDetails { detailFailureByCascadeId[cascadeId] = nil }
-        var row = detail
+        var row: WatchSessionSnapshot
+        (readMarks, row) = readMarks.received(detail, from: Date())
         if row.recentMessages.isEmpty { row.recentMessages = snapshot.sessions[idx].recentMessages }
         snapshot.sessions[idx] = row
+        if isSceneActive { markOpenConversationRead() }
         persistCachedSnapshot()
+    }
+
+    /// Opening it puts the dot out, here and on every other device. `isOpening`: also when it was called unread again
+    /// after it was read.
+    func markOpenConversationRead(isOpening: Bool = false) {
+        guard let cascadeId = focusedCascadeId,
+              let idx = snapshot.sessions.firstIndex(where: { $0.cascadeId == cascadeId }),
+              snapshot.sessions[idx].hasUnread,
+              [.done, .error].contains(snapshot.sessions[idx].status),
+              isOpening || readMarks.isNews(snapshot.sessions[idx]) else { return }
+        readMarks = readMarks.reading(snapshot.sessions[idx])
+        snapshot.sessions[idx].hasUnread = false
+        persistCachedSnapshot()
+        sendWaitingReadMarks()
+    }
+
+    /// Right after launch the connection to iPhone is not up yet, so this is called again once it is.
+    func sendWaitingReadMarks() {
+        for (cascadeId, stepIndex) in readMarks.waiting
+        where sendCommand(WatchRemoteCommand(kind: .markRead, cascadeId: cascadeId, stepIndex: stepIndex)) {
+            readMarks = readMarks.sent(cascadeId, at: Date())
+        }
     }
 
     /// Loads the page above the oldest message. Tries once more by itself, then waits for the user.

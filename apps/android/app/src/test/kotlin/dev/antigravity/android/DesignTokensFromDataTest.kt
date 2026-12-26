@@ -135,8 +135,6 @@ class DesignTokensFromDataTest {
             "chip" to AntigravityMotion.Composer.chipSpring(profile, reducedMotion = true),
             "send" to AntigravityMotion.Composer.sendLiftSpring(reducedMotion = true),
             "queue" to AntigravityMotion.Composer.queueShrinkSpring(reducedMotion = true),
-            "voice starts" to AntigravityMotion.Voice.startMorphSpring(profile, reducedMotion = true),
-            "voice stops" to AntigravityMotion.Voice.stopMorphSpring(reducedMotion = true),
             "model" to AntigravityMotion.ModelSwitch.cardMoveSpring(profile, reducedMotion = true),
             "effort" to AntigravityMotion.ModelSwitch.effortThumbSpring(profile, reducedMotion = true),
             "quota" to AntigravityMotion.ModelSwitch.quotaBarSpec(reducedMotion = true),

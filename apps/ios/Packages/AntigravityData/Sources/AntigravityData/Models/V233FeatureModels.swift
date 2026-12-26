@@ -2329,6 +2329,15 @@ public struct UnsentQueuedMessageTombstone: Codable, Sendable, Equatable, Identi
         self.createdAt = createdAt
         self.unsentAt = unsentAt
     }
+
+    /// Puts `restored` under what is in the box, without touching it.
+    public static func merge(_ restored: String, intoDraft draft: String) -> String {
+        let words = restored.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { return draft }
+        guard draft.contains(where: { !$0.isWhitespace }) else { return words }
+        let kept = draft.lastIndex { $0 != "\n" }.map { draft[...$0] } ?? ""
+        return "\(kept)\n\(words)"
+    }
 }
 
 /// Unified slot model for rendering end-of-chat UE v3 queued messages alongside in-place
