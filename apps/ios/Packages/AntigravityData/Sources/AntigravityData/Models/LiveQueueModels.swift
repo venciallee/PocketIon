@@ -122,6 +122,20 @@ public struct LiveQueueItem: Codable, Sendable, Equatable, Hashable, Identifiabl
     }
 }
 
+/// What a conversation waits with: a request, a failure or a reply.
+public struct LiveQueueWait: Codable, Sendable, Equatable, Hashable {
+    public var group: LiveQueueGroup
+    public var updatedAt: Date
+    /// The step of the request. `nil` until its number has come.
+    public var requestStepIndex: Int?
+
+    public init(group: LiveQueueGroup, updatedAt: Date, requestStepIndex: Int? = nil) {
+        self.group = group
+        self.updatedAt = updatedAt
+        self.requestStepIndex = requestStepIndex
+    }
+}
+
 /// Persisted Live Queue state shared between the main app and Live Activity extension
 /// so cold-start taps can advance to the next card directly from disk without waiting on the network.
 public struct LiveQueueState: Codable, Sendable, Equatable, Hashable {
@@ -133,14 +147,19 @@ public struct LiveQueueState: Codable, Sendable, Equatable, Hashable {
     /// Goes up by one with every update that brings something new (`LiveQueue.bringsNews`), and never down. The mark in
     /// the Dynamic Island goes round once when it changes.
     public var noticeCount: Int
+    /// What is known to wait, by conversation. More than `items`: also what has no place among them, and the requests of a
+    /// computer that is away. So nothing is new again when it only comes up or comes back.
+    public var waits: [String: LiveQueueWait]
 
+    /// Without `waits` only what `items` shows is known.
     public init(
         items: [LiveQueueItem] = [],
         focusCascadeId: String? = nil,
         lastTapAt: Date? = nil,
         shownAt: Date? = nil,
         updatedAt: Date = Date(timeIntervalSince1970: 0),
-        noticeCount: Int = 0
+        noticeCount: Int = 0,
+        waits: [String: LiveQueueWait]? = nil
     ) {
         self.items = items
         self.focusCascadeId = focusCascadeId
@@ -148,6 +167,7 @@ public struct LiveQueueState: Codable, Sendable, Equatable, Hashable {
         self.shownAt = shownAt
         self.updatedAt = updatedAt
         self.noticeCount = noticeCount
+        self.waits = waits ?? LiveQueue.waits(after: [:], in: items)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -157,6 +177,7 @@ public struct LiveQueueState: Codable, Sendable, Equatable, Hashable {
         case shownAt
         case updatedAt
         case noticeCount
+        case waits
     }
 
     public init(from decoder: Decoder) throws {
@@ -167,6 +188,8 @@ public struct LiveQueueState: Codable, Sendable, Equatable, Hashable {
         self.shownAt = try? c.decodeIfPresent(Date.self, forKey: .shownAt)
         self.updatedAt = (try? c.decodeIfPresent(Date.self, forKey: .updatedAt)) ?? Date(timeIntervalSince1970: 0)
         self.noticeCount = (try? c.decodeIfPresent(Int.self, forKey: .noticeCount)) ?? 0
+        self.waits = (try? c.decodeIfPresent([String: LiveQueueWait].self, forKey: .waits))
+            ?? LiveQueue.waits(after: [:], in: items)
     }
 
     /// The highest-priority item at the head of the queue, or nil if empty.
@@ -284,15 +307,26 @@ public enum LiveQueue {
         now: Date,
         maxItems: Int = LiveQueue.maxItems
     ) -> LiveQueueState {
-        let nextItems = buildItems(
+        // All of them, not only those with a place: what has none is known too.
+        let candidates = buildItems(
             summaries: summaries,
             isHostOnline: isHostOnline,
             now: now,
-            maxItems: maxItems
+            maxItems: .max
         )
+        // A request also waits while its computer is away. What was read or answered is forgotten.
+        let listed = Set(summaries.map(\.cascadeId))
+        let waiting = Set(summaries.lazy.filter {
+            ![nil, .running].contains(classifyGroup(summary: $0, isHostOnline: true, now: now))
+        }.map(\.cascadeId))
+        var known = previous
+        known.waits = previous.waits.filter { cascadeId, wait in
+            waiting.contains(cascadeId)
+                || (!listed.contains(cascadeId) && isWithinFinishedWindow(updatedAt: wait.updatedAt, now: now))
+        }
         return updateFromItems(
-            previous: previous,
-            candidateItems: nextItems,
+            previous: known,
+            candidateItems: candidates,
             now: now,
             maxItems: maxItems
         )
@@ -306,8 +340,8 @@ public enum LiveQueue {
         maxItems: Int = LiveQueue.maxItems
     ) -> LiveQueueState {
         let nextItems = sortAndCap(candidateItems, maxItems: maxItems)
-        let hasNews = bringsNews(previous: previous.items, next: nextItems, maxItems: maxItems)
-        let noticeCount = previous.noticeCount + (hasNews ? 1 : 0)
+        let noticeCount = previous.noticeCount + (bringsNews(known: previous.waits, next: candidateItems) ? 1 : 0)
+        let nextWaits = waits(after: previous.waits, in: candidateItems)
         guard let frontItem = nextItems.first else {
             return LiveQueueState(
                 items: [],
@@ -315,7 +349,8 @@ public enum LiveQueue {
                 lastTapAt: nil,
                 shownAt: nil,
                 updatedAt: now,
-                noticeCount: noticeCount
+                noticeCount: noticeCount,
+                waits: nextWaits
             )
         }
 
@@ -381,36 +416,44 @@ public enum LiveQueue {
             lastTapAt: nextLastTapAt,
             shownAt: nextShownAt,
             updatedAt: now,
-            noticeCount: noticeCount
+            noticeCount: noticeCount,
+            waits: nextWaits
         )
     }
 
-    /// Whether something waits in `next` that didn't in `previous`: a request, a reply or a failure. A step more, a run
-    /// that starts, and whatever leaves the queue or changes its place in it are no news.
-    static func bringsNews(
-        previous: [LiveQueueItem],
-        next: [LiveQueueItem],
-        maxItems: Int = LiveQueue.maxItems
-    ) -> Bool {
-        let before = Dictionary(previous.map { ($0.cascadeId, $0) }, uniquingKeysWith: { first, _ in first })
-        return next.contains { item in
-            guard item.group != .running else { return false }
-            guard let old = before[item.cascadeId] else {
-                return !hadNoRoom(item, in: previous, maxItems: maxItems)
-            }
-            guard old.group == item.group else { return true }
+    /// Whether something waits in `next` that isn't known: a request, a reply or a failure. A step more, a run that starts,
+    /// your own answer, and whatever leaves the queue or changes its place in it are no news.
+    static func bringsNews(known: [String: LiveQueueWait], next: [LiveQueueItem]) -> Bool {
+        next.contains { item in
+            guard item.group != .running, !wasEndedByYou(item) else { return false }
+            guard let old = known[item.cascadeId], old.group == item.group else { return true }
             guard item.group == .needsYou else { return item.updatedAt > old.updatedAt }
             // The number of a request can come after the request, or be missing for a moment. That is still the same one.
-            guard let step = item.pendingApprovalStepIndex, let oldStep = old.pendingApprovalStepIndex else { return false }
+            guard let step = item.pendingApprovalStepIndex, let oldStep = old.requestStepIndex else { return false }
             return step != oldStep
         }
     }
 
-    /// An older conversation that only comes up because a full queue got a free place. Marking as read takes one away
-    /// first, the next refresh fills its place: so one less is full too.
-    private static func hadNoRoom(_ item: LiveQueueItem, in previous: [LiveQueueItem], maxItems: Int) -> Bool {
-        guard previous.count >= maxItems - 1, let last = previous.last, last.group == item.group else { return false }
-        return item.updatedAt <= last.updatedAt
+    /// Denied or stopped: the conversation counts as unread, but it has no reply. When a subagent's request is denied, only
+    /// the line below the title says so.
+    private static func wasEndedByYou(_ item: LiveQueueItem) -> Bool {
+        item.status == .cancelled || (item.group == .unread && item.activeToolAction == CascadeSummary.deniedSubtitle)
+    }
+
+    /// `known`, brought up to date with `items`. What isn't among them stays as it is.
+    static func waits(after known: [String: LiveQueueWait], in items: [LiveQueueItem]) -> [String: LiveQueueWait] {
+        items.reduce(into: known) { waits, item in
+            guard item.group != .running else {
+                waits[item.cascadeId] = nil
+                return
+            }
+            let step = item.pendingApprovalStepIndex ?? waits[item.cascadeId]?.requestStepIndex
+            waits[item.cascadeId] = LiveQueueWait(
+                group: item.group,
+                updatedAt: item.updatedAt,
+                requestStepIndex: item.group == .needsYou ? step : nil
+            )
+        }
     }
 
     /// Advances focus to the following item in the queue, wrapping around to the first item.
@@ -436,7 +479,8 @@ public enum LiveQueue {
             lastTapAt: now,
             shownAt: nextShownAt,
             updatedAt: now,
-            noticeCount: state.noticeCount
+            noticeCount: state.noticeCount,
+            waits: state.waits
         )
     }
 

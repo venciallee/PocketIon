@@ -40,6 +40,9 @@ extension AntigravityActivityAttributes.Phase {
 }
 
 extension CascadeSummary {
+    /// `statusSubtitle` after your Deny, until the computer sends the next state.
+    static let deniedSubtitle = "Denied · Awaiting instructions"
+
     var hasPendingInteraction: Bool {
         !(pendingInteractionTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
