@@ -510,8 +510,8 @@ public struct UserPromptContextBubbleView: View {
             ? lang.t(" (retried \(failedSendAttemptCount)×)", "（已重试 \(failedSendAttemptCount) 次）")
             : ""
         let summaryLabel: String = trimmedReason.isEmpty
-            ? lang.t("Send failed\(retrySuffix)", "发送失败\(retrySuffix)")
-            : lang.t("Send failed · \(trimmedReason)\(retrySuffix)", "发送失败 · \(trimmedReason)\(retrySuffix)")
+            ? lang.t("Couldn’t send\(retrySuffix)", "发送失败\(retrySuffix)")
+            : lang.t("Couldn’t send · \(trimmedReason)\(retrySuffix)", "发送失败 · \(trimmedReason)\(retrySuffix)")
 
         HStack(spacing: PocketIonSpacing.s6) {
             Image(systemName: "exclamationmark.triangle.fill")

@@ -86,6 +86,23 @@ ALL_XCUITESTS: list[str] = [
     "testTableWithOneNameForSeveralRowsNeedsNoSwipe",
     "testWideTableMovesAsOneWithItsNames",
     "testNameOfSeveralRowsHoldsStillWhileItsTableMoves",
+    # ComposerRowUITests.swift, an extension of the same class
+    "testComposerRowNeverMovesOnHome",
+    "testComposerRowNeverMovesInAConversationInWhichNothingRuns",
+    "testComposerRowNeverMovesInAConversation",
+    "testFailedMessageSaysSoUnderItAndNotInTheComposer",
+    "testComposerRowKeepsItsPlaceWithAFileAndAtTheLargestText",
+    # AntigravityMarkUITests.swift, an extension of the same class
+    "testIslandMarkSaysItsStateWithTheDotAlone",
+    "testActivitySheetMarksSayWhichAgentNeedsYou",
+    "testWidgetMarkIsGreyOfflineAndHasTheOneColourOfTheSystem",
+    # NewConversationPageUITests.swift, an extension of the same class
+    "testNewAutomationStandsInTheMiddleWithoutACard",
+    "testNewAutomationFitsAtTheLargestTextWithTheKeyboardUp",
+    "testNewAutomationKeepsTheTextWhileTheComputerIsOffline",
+    "testNewConversationAsksWhatToBuildAndGoesWithTheFirstMessage",
+    "testNewConversationWaitsForItsComputerAndOneComputerIsNotPicked",
+    "testPlusOfAProjectOpensTheNewConversationPage",
     # AntigravityDesignSizeUITests.swift, another one
     "testSettingsRowsAndSectionsFollowTheData",
     "testSettingsSubpagesKeepTheGapBetweenSections",
@@ -105,6 +122,11 @@ ALL_XCUITESTS: list[str] = [
     "testRowThatCannotBePickedDoesNotTakeTheTap",
     "testSmallControlsInArtifactsAreBigEnoughToTouch",
     "testArtifactsSayWhyTheyDidNotLoad",
+    # AntigravityTopOfListUITests.swift, an extension of the same class
+    "testEarlierMessagesTakeTheSameRoomInEveryState",
+    "testEarlierMessagesSayWhatTheyDoAndWhatCanBeDoneIsAButton",
+    "testPullOnHomeSaysOnlyThatItFailed",
+    "testArtifactsCanBePulledAndSayInTheLastRowThatItFailed",
 ]
 
 # Opt-in PR smoke subset (`--ui-smoke`, set by the `ui-smoke` PR label):
@@ -195,7 +217,11 @@ STORE_EXTRA_XCUITESTS: list[tuple[str, list[str]]] = [
         "testSidebarCollapsedProjectShowsStatusSignalsWithoutSummaryBar",
     ]),
     ("Device", ["testTopHostSwitcherMenuHorizontalStability"]),
-    ("Drawer", ["testSidebarPinnedSectionDefaultsExpandedAndSupportsCollapse"]),
+    ("Drawer", ["testSidebarPinnedSectionDefaultsExpandedAndSupportsCollapse", "testPullOnHomeSaysOnlyThatItFailed"]),
+    ("EarlierMessages", [
+        "testEarlierMessagesTakeTheSameRoomInEveryState",
+        "testLongRunningTurnKeepsStatusAtTheTopAndToDoUnderTheSteps",
+    ]),
     ("SharedFile", ["testSharedPictureReachesTheComputerAndABrokenOneIsNamed"]),
 ]
 
@@ -738,6 +764,7 @@ def classify_file(path: str) -> dict[str, Any]:
             "testSidebarCollapsedProjectShowsStatusSignalsWithoutSummaryBar",
             "testTopHostSwitcherMenuHorizontalStability",
             "testHomeHostMenuHidesSyncNowAndPullToRefreshSyncsHome",
+            "testPullOnHomeSaysOnlyThatItFailed",
             "testMissingConversationListIsShownUntilItArrives",
             "testConversationRowShowsATimeOnlyWhenItIsKnown",
             "testAnswerSaysItsAgeAndRunningRowCountsFromTheStartOfItsTurn",
@@ -813,6 +840,20 @@ def classify_file(path: str) -> dict[str, Any]:
         res["esdd_screens"] = ["UE10_STRUCTURED_QUESTION"]
         return res
 
+    if norm == "apps/ios/App/Views/Cascade/NewConversationPage.swift":
+        res = _empty_impact("ui-new-conversation", "The middle of a page that wasn't sent yet changed")
+        res["gate3_ios_build"] = True
+        res["xcuitests"] = [
+            "testAutomationsCreateWithPromptDraftFlow",
+            "testNewAutomationStandsInTheMiddleWithoutACard",
+            "testNewAutomationFitsAtTheLargestTextWithTheKeyboardUp",
+            "testNewAutomationKeepsTheTextWhileTheComputerIsOffline",
+            "testNewConversationAsksWhatToBuildAndGoesWithTheFirstMessage",
+            "testNewConversationWaitsForItsComputerAndOneComputerIsNotPicked",
+            "testPlusOfAProjectOpensTheNewConversationPage",
+        ]
+        return res
+
     if (
         norm.startswith("apps/ios/App/ViewControllers/Cascade/")
         or norm.startswith("apps/ios/App/Views/Cascade/")
@@ -827,6 +868,7 @@ def classify_file(path: str) -> dict[str, Any]:
             "testComposeFABStartCascadeAndStreamedReply",
             "testComposerSlashAndMentionEndToEndOnHomeAndChat",
             "testSingleTapBlankAreaDismissesKeyboardOnHomeAndChat",
+            "testNewAutomationStandsInTheMiddleWithoutACard",
             "testDemoChatOpensWithApprovalButtonsUncovered",
             "testApprovalSettlesByItselfAfterShortHostDrop",
             "testLongRunningTurnKeepsStatusAtTheTopAndToDoUnderTheSteps",
@@ -837,6 +879,9 @@ def classify_file(path: str) -> dict[str, Any]:
             "testTableWithOneNameForSeveralRowsNeedsNoSwipe",
             "testWideTableMovesAsOneWithItsNames",
             "testNameOfSeveralRowsHoldsStillWhileItsTableMoves",
+            "testEarlierMessagesTakeTheSameRoomInEveryState",
+            "testEarlierMessagesSayWhatTheyDoAndWhatCanBeDoneIsAButton",
+            "testArtifactsCanBePulledAndSayInTheLastRowThatItFailed",
         ]
         res["simulator_screens"] = ["UE07_CHAT_AND_COMPOSER"]
         res["esdd_stages"] = [1, 3, 4]
@@ -881,6 +926,11 @@ def classify_file(path: str) -> dict[str, Any]:
             "testInputBoxKeepsPlusAndActionInPlaceWhenItOpensOnHomeAndChat",
             "testLongTextMessageCardOpenCopyAndPreserveScroll",
             "testLongPasteBecomesComposerCardEditRemoveAndSend",
+            "testComposerRowNeverMovesOnHome",
+            "testComposerRowNeverMovesInAConversationInWhichNothingRuns",
+            "testComposerRowNeverMovesInAConversation",
+            "testComposerRowKeepsItsPlaceWithAFileAndAtTheLargestText",
+            "testFailedMessageSaysSoUnderItAndNotInTheComposer",
         ]
         res["simulator_screens"] = ["UE07_CHAT_AND_COMPOSER"]
         res["esdd_stages"] = [1, 3, 4]
@@ -1116,9 +1166,13 @@ def detect_version_bump_in_git_diff(
 UITEST_SUITE_FILES = (
     "tests/ios-ui/AntigravityInteractiveUITests.swift",
     "tests/ios-ui/AntigravityMediaEmbedUITests.swift",
+    "tests/ios-ui/ComposerRowUITests.swift",
+    "tests/ios-ui/AntigravityMarkUITests.swift",
+    "tests/ios-ui/NewConversationPageUITests.swift",
     "tests/ios-ui/AntigravityDesignSizeUITests.swift",
     "tests/ios-ui/AntigravityBrandUITests.swift",
     "tests/ios-ui/PocketIonSheetUITests.swift",
+    "tests/ios-ui/AntigravityTopOfListUITests.swift",
 )
 _SWIFT_MEMBER = re.compile(
     r"^    (?:@\w+(?:\([^)]*\))?\s+)*(?:(?:private|fileprivate|internal|public|static|final|override|lazy)\s+)*"

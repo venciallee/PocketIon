@@ -11,6 +11,7 @@ import dev.antigravity.android.core.platform.AndroidProjectionStorage
 import dev.antigravity.android.core.platform.AndroidSecretStore
 import dev.antigravity.android.core.platform.CloudRelayCookieBridge
 import dev.antigravity.android.core.platform.LiveUpdateDismissTracker
+import dev.antigravity.android.ui.liveprogress.AntigravityAgentsGlanceWidget
 import dev.antigravity.android.ui.pairing.detectAndroidDistributionChannel
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AppDistributionChannel
@@ -19,6 +20,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -100,6 +102,11 @@ object AppGraph {
     @Volatile
     private var coordinatorInstance: AntigravityCoreCoordinator? = null
 
+    private class SavedConversations(val coordinator: AntigravityCoreCoordinator, val loading: Job)
+
+    /** Guarded by [lock]. They are loaded once for each coordinator. */
+    private var savedConversations: SavedConversations? = null
+
     @Volatile
     private var secretStoreInstance: AndroidSecretStore? = null
 
@@ -161,7 +168,10 @@ object AppGraph {
                     onMarkReadNotificationClear = { cascadeId ->
                         dev.antigravity.android.ui.liveprogress.AndroidNotificationDispatcher
                             .clearAlertNotification(ctx, cascadeId)
+                        // The app isn't open then, so nothing else would put out the dot on the widget.
+                        AntigravityAgentsGlanceWidget.updateAllWidgets(ctx)
                     }
+                    onMarkReadRefused = { AntigravityAgentsGlanceWidget.updateAllWidgets(ctx) }
                 }
             }
         }
@@ -199,13 +209,7 @@ object AppGraph {
                     detectAndroidDistributionChannel(ctx) != AppDistributionChannel.ANDROID_GOOGLE_PLAY,
                 )
                 onCoordinatorReady?.invoke(coordinator)
-                try {
-                    coordinator.hydrateOfflineCache()
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (_: Throwable) {
-                    // Best-effort offline cache hydration.
-                }
+                awaitSavedConversations(ctx)
                 try {
                     AndroidLiveUpdateBuilder.ensureChannels(ctx)
                 } catch (ce: CancellationException) {
@@ -238,6 +242,23 @@ object AppGraph {
                 // Best-effort off-main startup prewarm; synchronous fallback remains available.
             }
         }
+    }
+
+    /**
+     * Returns when the conversations saved on the phone are loaded, or could not be. A process that was only started for
+     * the widget or a tap in a notification would otherwise take an empty list for the truth.
+     */
+    suspend fun awaitSavedConversations(context: Context) {
+        val coordinator = coordinator(context)
+        val loading = synchronized(lock) {
+            savedConversations?.takeIf { it.coordinator === coordinator }
+                ?: SavedConversations(
+                    coordinator = coordinator,
+                    // A failure is recorded by the scope, and the app goes on without them.
+                    loading = appScope.launch(Dispatchers.IO) { coordinator.hydrateOfflineCache() },
+                ).also { savedConversations = it }
+        }.loading
+        loading.join()
     }
 
     fun coordinator(context: Context): AntigravityCoreCoordinator {

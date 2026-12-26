@@ -7,10 +7,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -37,7 +34,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -74,7 +70,6 @@ import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Sell
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
@@ -122,7 +117,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -144,7 +138,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
@@ -172,6 +165,7 @@ import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContai
 import dev.antigravity.android.core.ui.components.AntigravityPullToRefreshIndicator
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonBrandTile
+import dev.antigravity.android.core.ui.components.PocketIonComposerChrome
 import dev.antigravity.android.core.ui.components.PocketIonDoneCheckMorph
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
@@ -184,7 +178,6 @@ import dev.antigravity.android.core.ui.components.TimedLine
 import dev.antigravity.android.core.ui.components.antigravityDismissKeyboardOnTap
 import dev.antigravity.android.core.ui.components.ComposedOnItsOwn
 import dev.antigravity.android.core.ui.components.KeyboardFriendlyBox
-import dev.antigravity.android.core.ui.components.animatedRim
 import dev.antigravity.android.core.ui.components.PocketIonHostPill
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
@@ -193,7 +186,19 @@ import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
+import dev.antigravity.android.ui.chat.COMPOSER_MAX_LINES
 import dev.antigravity.android.ui.chat.ChatGlyphs
+import dev.antigravity.android.ui.chat.ComposerActionSlot
+import dev.antigravity.android.ui.chat.ComposerActionState
+import dev.antigravity.android.ui.chat.ComposerFieldFrame
+import dev.antigravity.android.ui.chat.ComposerLeadingSlot
+import dev.antigravity.android.ui.chat.ComposerModelLine
+import dev.antigravity.android.ui.chat.ComposerProjectMark
+import dev.antigravity.android.ui.chat.ComposerRowMiddle
+import dev.antigravity.android.ui.chat.ComposerTargetPill
+import dev.antigravity.android.ui.chat.ComposerTextArea
+import dev.antigravity.android.ui.chat.ComposerVoiceTranscript
+import dev.antigravity.android.ui.chat.rememberDictationHandoff
 import dev.antigravity.android.ui.hostStatusSlot
 import dev.antigravity.android.ui.connectionLostText
 import dev.antigravity.android.ui.hostStatusText
@@ -201,6 +206,7 @@ import dev.antigravity.android.ui.text
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.antigravityColors
+import dev.antigravity.android.core.ui.theme.isAccessibilityTextSize
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.chat.ComposerAttachmentsStrip
 import dev.antigravity.android.ui.chat.SlashCommandHighlightVisualTransformation
@@ -210,11 +216,8 @@ import dev.antigravity.shared.model.PromptCapsuleKind
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import androidx.compose.material.icons.rounded.Public
 import dev.antigravity.android.ui.chat.AddContextSheetScreen
-import dev.antigravity.android.ui.chat.ComposerModelAssistChip
 import dev.antigravity.android.ui.chat.MentionAutocompletePopup
 import dev.antigravity.android.ui.chat.SlashCommandAutocompletePopup
-import dev.antigravity.android.ui.chat.VoiceComposerInputCard
-import dev.antigravity.android.ui.chat.VoiceLanguageDropdownMenu
 import dev.antigravity.shared.model.HomeListActionLabel
 import dev.antigravity.shared.model.ConversationRowActivity
 import dev.antigravity.shared.model.HomeSectionRowBudget
@@ -239,6 +242,7 @@ import dev.antigravity.shared.domain.DeviceSwitchEntryPoint
 import dev.antigravity.shared.domain.HomeRunningRowState
 import dev.antigravity.shared.domain.ApprovalRiskClassifier
 import dev.antigravity.shared.domain.BatchApprovalItemOutcome
+import dev.antigravity.shared.domain.PulledList
 import dev.antigravity.shared.domain.WorkspaceAndAutomationStore
 import dev.antigravity.shared.domain.defaultProject
 import dev.antigravity.shared.domain.homeRunningRowState
@@ -248,7 +252,6 @@ import dev.antigravity.shared.domain.HostShown
 import dev.antigravity.shared.domain.HostStatusReason
 import dev.antigravity.shared.domain.HostStatusShown
 import dev.antigravity.shared.domain.notLiveConversationIds
-import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.SidebarPinnedRows
@@ -540,16 +543,7 @@ fun AgentsHomeScreen(
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             isHomePullRefreshing = true
             try {
-                if (isHostOnline) {
-                    coordinator.refreshAvailableRelayHosts(verifyEndToEnd = true)
-                    coordinator.refreshWorkspacesAndSummaries(skipRelayListRefresh = true, userInitiated = true)
-                } else {
-                    coordinator.reconnectNow()
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                // Connection and sync errors are surfaced via connectionState / syncState.
+                coordinator.refreshFromPull(PulledList.HOME)
             } finally {
                 isHomePullRefreshing = false
             }
@@ -2103,49 +2097,15 @@ fun AgentsHomeScreen(
                                 val menuProjects = remember(projectMenuExpanded, allProjects.isEmpty()) { allProjects }
                                 val isNoProjectActive = isExplicitNoProjectSelected ||
                                     (selectedProject == null && !coordinator.isVerificationMode && !isShowingProjectLoadingPlaceholder)
-                                Surface(
+                                ComposerTargetPill(
+                                    title = selectedProjectName,
                                     onClick = { projectMenuExpanded = true },
-                                    shape = RoundedCornerShape(radii.chip),
-                                    color = Color.Transparent,
-                                    border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
                                     modifier = Modifier.testTag("home-project-picker"),
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .height(style.metrics.filterPillHeight)
-                                            .padding(start = spacing.s8, end = spacing.s12),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(spacing.s6),
-                                    ) {
-                                        Icon(
-                                            imageVector = when {
-                                                selectedProject == null -> Icons.Rounded.FolderOff
-                                                isSelectedProjectCloud -> SolidGlyphs.Cloud
-                                                else -> LineGlyphs.Folder
-                                            },
-                                            contentDescription = when {
-                                                selectedProject == null -> tr("No Project", "无项目")
-                                                isSelectedProjectCloud -> tr("Cloud project", "云端项目")
-                                                else -> tr("Local project", "本地项目")
-                                            },
-                                            tint = if (selectedProject != null && isSelectedProjectCloud) colors.slotIonBlue else colors.inkSecondary,
-                                            modifier = Modifier.size(style.iconSizes.row),
-                                        )
-                                        Text(
-                                            text = selectedProjectName,
-                                            style = style.typography.labelLarge,
-                                            color = colors.inkReading,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false),
-                                        )
-                                        Icon(
-                                            imageVector = LineGlyphs.ChevronDown,
-                                            contentDescription = null,
-                                            tint = colors.inkSecondary,
-                                            modifier = Modifier.size(spacing.s16),
-                                        )
-                                    }
+                                    ComposerProjectMark(
+                                        hasProject = selectedProject != null,
+                                        isCloud = isSelectedProjectCloud,
+                                    )
                                 }
 
                                 DropdownMenu(
@@ -2401,47 +2361,23 @@ fun AgentsHomeScreen(
                                 } else {
                                     baseBranchLabel
                                 }
-                                Surface(
+                                ComposerTargetPill(
+                                    title = localizedBranchLabel,
                                     onClick = { isBranchSheetOpen = true },
-                                    shape = RoundedCornerShape(radii.chip),
-                                    color = Color.Transparent,
-                                    border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
                                     modifier = Modifier.testTag("home-branch-picker"),
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .height(style.metrics.filterPillHeight)
-                                            .padding(start = spacing.s8, end = spacing.s12),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(spacing.s6),
-                                    ) {
-                                        Icon(
-                                            imageVector = ChatGlyphs.Branch,
-                                            contentDescription = null,
-                                            tint = colors.inkSecondary,
-                                            modifier = Modifier.size(style.iconSizes.row),
-                                        )
-                                        Text(
-                                            text = localizedBranchLabel,
-                                            style = style.typography.labelLarge,
-                                            color = colors.inkReading,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false),
-                                        )
-                                        Icon(
-                                            imageVector = LineGlyphs.ChevronDown,
-                                            contentDescription = null,
-                                            tint = colors.inkSecondary,
-                                            modifier = Modifier.size(spacing.s16),
-                                        )
-                                    }
+                                    Icon(
+                                        imageVector = ChatGlyphs.Branch,
+                                        contentDescription = null,
+                                        tint = colors.inkSecondary,
+                                        modifier = Modifier.size(style.iconSizes.row),
+                                    )
                                 }
                             }
                         }
                         }
 
-                        // Two-state Android 16 Material 3 Expressive Home Composer (`v2-ds-composer-budget`)
+                        // The composer: the same box and the same row as in a conversation (`v2-ds-composer-model`)
                         ComposedOnItsOwn {
                         val homeInputFocusRequester = remember { FocusRequester() }
                         var isHomeInputFocused by remember { mutableStateOf(false) }
@@ -2465,45 +2401,16 @@ fun AgentsHomeScreen(
                                 instanceUuidOverride = homePrewarmOriginUuid,
                             )
                         }
-                        var homeEditHandoffHighlight by remember { mutableStateOf(false) }
-                        var homeVoiceMenuExpanded by remember { mutableStateOf(false) }
+                        val homeDictationHandoff = rememberDictationHandoff(homeInputFocusRequester)
+                        val isHomeVoiceActive = voiceController.isVoiceSessionUiActive
                         val hasHomeContent = draftText.isNotBlank() ||
                             workspaceState.attachedComposerChips.isNotEmpty() ||
                             !composerWorkflowCommand.isNullOrBlank()
-                        val isHomeComposerExpanded = isComposerExpandedState(
+                        val isHomeComposerExpanded = isHomeVoiceActive || isComposerExpandedState(
                             isInputFocused = isHomeInputFocused,
                             draftText = draftText,
                             hasAttachments = workspaceState.attachedComposerChips.isNotEmpty(),
                             workflowCommand = composerWorkflowCommand,
-                        )
-                        val isHomeRimElevated = isHomeComposerExpanded || voiceController.isVoiceSessionUiActive
-                        val homeEditHighlightBgState = animateColorAsState(
-                            targetValue = if (homeEditHandoffHighlight) {
-                                colors.inkReading.copy(alpha = 0.12f)
-                            } else {
-                                Color.Transparent
-                            },
-                            animationSpec = tween(durationMillis = if (homeEditHandoffHighlight) 160 else 320),
-                            label = "home-voice-edit-handoff",
-                        )
-                        val homeComposerShape = RoundedCornerShape(radii.xxl28)
-                        val homeBorderColor = animateColorAsState(
-                            targetValue = if (isHomeRimElevated) colors.slotIonBlue else colors.slotIonBlue.copy(alpha = 0f),
-                            animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 160),
-                            label = "home-composer-border",
-                        )
-                        val homeBorderWidth = animateDpAsState(
-                            targetValue = if (isHomeRimElevated) spacing.s2 else style.metrics.dividerThickness,
-                            animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 160),
-                            label = "home-composer-border-width",
-                        )
-                        val homeToolbarAlphaState = animateFloatAsState(
-                            targetValue = if (isHomeComposerExpanded) 1f else 0f,
-                            animationSpec = AntigravityMotion.Composer.toolbarFadeSpec(
-                                expanding = isHomeComposerExpanded,
-                                reducedMotion = style.reducedMotion,
-                            ),
-                            label = "home-composer-toolbar-alpha",
                         )
                         val homeVoiceContextHint = remember(draftText, scopedSummaries) {
                             buildList {
@@ -2515,528 +2422,282 @@ fun AgentsHomeScreen(
                             }.joinToString(" ").ifBlank { null }
                         }
 
-                        if (voiceController.isVoiceSessionUiActive) {
-                            VoiceComposerInputCard(
-                                preDictationPrefix = voiceController.preDictationDraftPrefix,
-                                confirmedTranscript = voiceController.confirmedTranscript,
-                                tentativeTranscript = voiceController.tentativeTranscript,
-                                fallbackDraftText = draftText,
-                                startedElapsedMs = voiceController.recordingStartedElapsedMs,
-                                samples = voiceController.waveformSamples,
-                                feed = voiceController.waveformFeed,
-                                isStarting = voiceController.isStarting,
-                                isRecording = voiceController.isRecording,
-                                isFinishingForSend = voiceController.isFinishingForSend,
-                                onCancel = {
-                                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                    voiceController.cancelRecordingAndRestoreDraft()
-                                },
-                                onStopToEdit = {
-                                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                    voiceController.stopRecordingAndKeepDraft()
-                                    if (draftText.isNotBlank() || voiceController.confirmedTranscript.isNotBlank()) {
-                                        runCatching { homeInputFocusRequester.requestFocus() }
-                                        scope.launch {
-                                            homeEditHandoffHighlight = true
-                                            delay(260L)
-                                            homeEditHandoffHighlight = false
+                        val placeholderCopy = tr(
+                            "Ask anything, @ files, / actions",
+                            "输入任何问题，@ 引用文件，/ 快捷操作",
+                        )
+                        val homeInputSlashPalette = resolvePromptCapsuleColors(PromptCapsuleKind.SLASH_COMMAND, colors)
+                        val homeSlashVisual = remember(homeInputSlashPalette) {
+                            SlashCommandHighlightVisualTransformation(
+                                accentColor = homeInputSlashPalette.foreground,
+                                chipBgColor = homeInputSlashPalette.fill,
+                            )
+                        }
+                        val triggerHomeAddContext: () -> Unit = {
+                            keyboardController?.hide()
+                            if (coordinator.isVerificationMode) {
+                                onOpenAddContext()
+                            } else {
+                                isAddContextOverlayOpen = true
+                            }
+                        }
+                        val triggerHomeVoice: () -> Unit = {
+                            voiceController.toggleRecording(
+                                existingDraft = draftText,
+                                appLanguage = lang,
+                                contextTextHint = homeVoiceContextHint,
+                            ) { updated ->
+                                updateHomeDraft(updated)
+                            }
+                        }
+
+                        val openHomeModel: () -> Unit = {
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                            onOpenModelPicker()
+                        }
+
+                        PocketIonComposerChrome(
+                            isExpanded = isHomeComposerExpanded,
+                            isActive = isHomeComposerExpanded,
+                            onTapEmptySpace = {
+                                if (!isHomeVoiceActive) {
+                                    runCatching { homeInputFocusRequester.requestFocus() }
+                                    keyboardController?.show()
+                                }
+                            },
+                            modifier = Modifier.testTag("home-composer-shell"),
+                            rowModifier = if (isHomeVoiceActive) Modifier.testTag("composer-voice-recording-bar") else Modifier,
+                            leading = {
+                                ComposerLeadingSlot(
+                                    isVoiceActive = isHomeVoiceActive,
+                                    permissionPreset = activePermissionPreset,
+                                    onAddContext = triggerHomeAddContext,
+                                    onCancelVoice = voiceController::cancelRecordingAndRestoreDraft,
+                                    addTestTag = "btn-add-context",
+                                    isHighlighted = highlightAddContextButton,
+                                )
+                            },
+                            middle = {
+                                ComposerRowMiddle(
+                                    isExpanded = isHomeComposerExpanded,
+                                    voiceController = voiceController,
+                                    model = modelPillParts,
+                                    modelTestTag = "btn-model-picker",
+                                    onOpenModel = openHomeModel,
+                                )
+                            },
+                            action = {
+                                ComposerActionSlot(
+                                    state = ComposerActionState(
+                                        hasContent = hasHomeContent,
+                                        isVoiceActive = isHomeVoiceActive,
+                                        isVoiceFinishing = voiceController.isFinishingForSend,
+                                    ),
+                                    dictationLanguage = voiceController.preferredLanguage,
+                                    onSelectDictationLanguage = { chosen ->
+                                        voiceController.selectLanguage(
+                                            language = chosen,
+                                            appLanguage = lang,
+                                            existingDraft = draftText,
+                                            contextTextHint = homeVoiceContextHint,
+                                            onDraftUpdated = { updateHomeDraft(it) },
+                                        )
+                                    },
+                                    onDictate = triggerHomeVoice,
+                                    onStopDictation = {
+                                        voiceController.stopRecordingAndKeepDraft()
+                                        if (draftText.isNotBlank() || voiceController.confirmedTranscript.isNotBlank()) {
+                                            homeDictationHandoff.start()
                                         }
-                                    }
-                                },
-                                modifier = Modifier.testTag("home-composer-shell"),
-                            )
-                        } else {
-                            val homeActionInteraction = remember { MutableInteractionSource() }
-                            val homeActionPressed by homeActionInteraction.collectIsPressedAsState()
-                            val homeActionCornerRadius by animateDpAsState(
-                                targetValue = if (homeActionPressed) {
-                                    AntigravityMotion.Composer.AndroidActionPressedRadius
-                                } else {
-                                    AntigravityMotion.Composer.AndroidActionIdleRadius
-                                },
-                                animationSpec = AntigravityMotion.Composer.shapeMorphSpec(style.reducedMotion),
-                                label = "home-composer-action-radius",
-                            )
-                            val placeholderCopy = tr(
-                                "Ask anything, @ files, / actions",
-                                "输入任何问题，@ 引用文件，/ 快捷操作",
-                            )
-                            val homeInputSlashPalette = resolvePromptCapsuleColors(PromptCapsuleKind.SLASH_COMMAND, colors)
-                            val homeSlashVisual = remember(homeInputSlashPalette) {
-                                SlashCommandHighlightVisualTransformation(
-                                    accentColor = homeInputSlashPalette.foreground,
-                                    chipBgColor = homeInputSlashPalette.fill,
+                                    },
+                                    onSend = {
+                                        submitHomePrompt()
+                                        keyboardController?.hide()
+                                        focusManager.clearFocus()
+                                    },
+                                    dictateTestTag = "btn-voice-mode",
+                                    sendTestTag = "btn-home-send",
+                                )
+                            },
+                        ) {
+                            if (workspaceState.attachedComposerChips.isNotEmpty() && !isHomeVoiceActive) {
+                                ComposerAttachmentsStrip(
+                                    chips = workspaceState.attachedComposerChips,
+                                    onRemoveChip = { coordinator.workspaceStore.removeComposerChip(it) },
+                                    onOpenPastedText = { activeHomePastedTextChip = it },
+                                    modifier = Modifier.padding(horizontal = style.metrics.composerTextInset).padding(top = 10.dp),
                                 )
                             }
-                            val triggerHomeAddContext: () -> Unit = {
-                                keyboardController?.hide()
-                                if (coordinator.isVerificationMode) {
-                                    onOpenAddContext()
-                                } else {
-                                    isAddContextOverlayOpen = true
-                                }
-                            }
-                            val triggerHomeVoice: () -> Unit = {
-                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                voiceController.toggleRecording(
-                                    existingDraft = draftText,
-                                    appLanguage = lang,
-                                    contextTextHint = homeVoiceContextHint,
-                                ) { updated ->
-                                    updateHomeDraft(updated)
-                                }
-                            }
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.Bottom,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Surface(
+                            val cleanHomeWorkflow = composerWorkflowCommand?.trim().orEmpty()
+                            if (cleanHomeWorkflow.isNotEmpty() && !isHomeVoiceActive) {
+                                val workflowName = cleanHomeWorkflow.removePrefix("/")
+                                val workflowDisplay = "/$workflowName"
+                                val homeSlashPalette = resolvePromptCapsuleColors(PromptCapsuleKind.SLASH_COMMAND, colors)
+                                Row(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .pointerInput(Unit) {
-                                            detectTapGestures {
-                                                runCatching { homeInputFocusRequester.requestFocus() }
-                                                keyboardController?.show()
-                                            }
-                                        }
-                                        .animatedRim(homeBorderWidth, homeBorderColor, cornerRadius = radii.xxl28)
-                                        .testTag("home-composer-shell"),
-                                    shape = homeComposerShape,
-                                    color = colors.surfacePopover,
-                                    tonalElevation = 0.dp,
-                                    shadowElevation = 0.dp,
+                                        .fillMaxWidth()
+                                        .padding(horizontal = style.metrics.composerTextInset).padding(top = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .animateContentSize(
-                                                animationSpec = AntigravityMotion.Composer.heightSpec(style.reducedMotion),
-                                            ),
+                                    Surface(
+                                        onClick = { coordinator.chatStore.setComposerWorkflowCommand(null) },
+                                        shape = CircleShape,
+                                        color = homeSlashPalette.fill,
+                                        border = BorderStroke(0.9.dp, homeSlashPalette.border),
+                                        modifier = Modifier.testTag("composer-workflow-chip"),
                                     ) {
-                                        if (workspaceState.attachedComposerChips.isNotEmpty()) {
-                                            ComposerAttachmentsStrip(
-                                                chips = workspaceState.attachedComposerChips,
-                                                onRemoveChip = { coordinator.workspaceStore.removeComposerChip(it) },
-                                                onOpenPastedText = { activeHomePastedTextChip = it },
-                                                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp),
-                                            )
-                                        }
-
-                                        val cleanHomeWorkflow = composerWorkflowCommand?.trim().orEmpty()
-                                        if (cleanHomeWorkflow.isNotEmpty()) {
-                                            val workflowName = cleanHomeWorkflow.removePrefix("/")
-                                            val workflowDisplay = "/$workflowName"
-                                            val homeSlashPalette = resolvePromptCapsuleColors(PromptCapsuleKind.SLASH_COMMAND, colors)
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(start = 12.dp, end = 12.dp, top = 10.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                Surface(
-                                                    onClick = { coordinator.chatStore.setComposerWorkflowCommand(null) },
-                                                    shape = CircleShape,
-                                                    color = homeSlashPalette.fill,
-                                                    border = BorderStroke(0.9.dp, homeSlashPalette.border),
-                                                    modifier = Modifier.testTag("composer-workflow-chip"),
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = when (workflowName.lowercase()) {
-                                                                "automation" -> SolidGlyphs.Clock
-                                                                "browser" -> Icons.Rounded.Public
-                                                                else -> SolidGlyphs.Sparkle
-                                                            },
-                                                            contentDescription = null,
-                                                            tint = homeSlashPalette.iconTint,
-                                                            modifier = Modifier.size(13.dp),
-                                                        )
-                                                        Text(
-                                                            text = workflowDisplay,
-                                                            style = MaterialTheme.typography.labelMedium.copy(
-                                                                fontSize = 13.sp,
-                                                                fontWeight = FontWeight.SemiBold,
-                                                            ),
-                                                            color = homeSlashPalette.foreground,
-                                                        )
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Close,
-                                                            contentDescription = tr("Remove workflow", "移除工作流"),
-                                                            tint = homeSlashPalette.foreground.copy(alpha = 0.75f),
-                                                            modifier = Modifier.size(12.dp),
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        voiceController.errorMessage?.let { voiceErr ->
-                                            Text(
-                                                text = voiceErr,
-                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
-                                                color = colors.statusWaiting,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(start = 16.dp, end = 16.dp, top = 8.dp)
-                                                    .clickable { voiceController.clearError() }
-                                                    .testTag("home-voice-error"),
-                                            )
-                                        }
-
-                                        // Single persistent input row (BasicTextField never unmounts across collapsed <-> expanded)
                                         Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .defaultMinSize(minHeight = if (isHomeComposerExpanded) 32.dp else 56.dp)
-                                                .padding(
-                                                    start = if (isHomeComposerExpanded) 18.dp else 4.dp,
-                                                    end = if (isHomeComposerExpanded) 18.dp else 4.dp,
-                                                    top = if (isHomeComposerExpanded) 12.dp else 0.dp,
-                                                    bottom = if (isHomeComposerExpanded) 4.dp else 0.dp,
-                                                ),
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                             verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                                         ) {
-                                            if (!isHomeComposerExpanded) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(style.metrics.minTouchTarget)
-                                                        .clip(CircleShape)
-                                                        .background(
-                                                            if (highlightAddContextButton) colors.surfaceActiveTab else Color.Transparent,
-                                                        )
-                                                        .clickable(
-                                                            role = Role.Button,
-                                                            onClickLabel = tr("Add context and permissions", "添加上下文与权限"),
-                                                            onClick = triggerHomeAddContext,
-                                                        )
-                                                        .testTag("btn-add-context"),
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    Icon(
-                                                        imageVector = LineGlyphs.Plus,
-                                                        contentDescription = tr("Add context and permissions", "添加上下文与权限"),
-                                                        tint = colors.inkReading,
-                                                        modifier = Modifier.size(style.iconSizes.composer),
-                                                    )
-                                                    if (activePermissionPreset == AgentPermissionPreset.TURBO) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .align(Alignment.TopEnd)
-                                                                .padding(top = 11.dp, end = 11.dp)
-                                                                .size(6.dp)
-                                                                .clip(CircleShape)
-                                                                .background(colors.slotAmber),
-                                                        )
-                                                    }
-                                                }
-                                            }
-
-                                            Box(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .clip(RoundedCornerShape(style.radii.sm8))
-                                                    .drawBehind { drawRect(homeEditHighlightBgState.value) }
-                                                    .padding(vertical = if (isHomeComposerExpanded) 2.dp else 0.dp),
-                                                contentAlignment = if (isHomeComposerExpanded) Alignment.TopStart else Alignment.CenterStart,
-                                            ) {
-                                                val homeInputMinHeight = if (isHomeComposerExpanded) 28.dp else 40.dp
-                                                var homeFieldValue by remember {
-                                                    mutableStateOf(
-                                                        TextFieldValue(
-                                                            text = draftText,
-                                                            selection = TextRange(draftText.length),
-                                                        ),
-                                                        policy = neverEqualPolicy(),
-                                                    )
-                                                }
-                                                val resolvedHomeFieldValue = if (homeFieldValue.text == draftText) {
-                                                    homeFieldValue
-                                                } else {
-                                                    TextFieldValue(
-                                                        text = draftText,
-                                                        selection = TextRange(draftText.length),
-                                                    )
-                                                }
-                                                SideEffect {
-                                                    if (homeFieldValue.text != draftText) {
-                                                        homeFieldValue = resolvedHomeFieldValue
-                                                    }
-                                                }
-                                                BasicTextField(
-                                                    value = resolvedHomeFieldValue,
-                                                    onValueChange = { nextFieldValue ->
-                                                        val updated = nextFieldValue.text
-                                                        if (isHomeAutocompleteOpen &&
-                                                            dev.antigravity.shared.model.MentionContextEngine.isAutocompleteReturnInsertion(
-                                                                previous = draftText,
-                                                                updated = updated,
-                                                            ) &&
-                                                            homeAutocompleteActionHolder.selectHighlighted?.invoke() == true
-                                                        ) {
-                                                            return@BasicTextField
-                                                        }
-                                                        val extraction = dev.antigravity.shared.model.LongText.extractLongPaste(
-                                                            previous = draftText,
-                                                            updated = updated,
-                                                            columns = dev.antigravity.shared.model.LongText.DEFAULT_COLUMNS,
-                                                            limit = homeLongTextLimit,
-                                                        )
-                                                        if (extraction != null) {
-                                                            coordinator.workspaceStore.addComposerChip(
-                                                                ComposerAttachmentChip.pastedText(
-                                                                    id = "pasted-${System.nanoTime()}",
-                                                                    text = extraction.card.text,
-                                                                ),
-                                                            )
-                                                            val clampedCursor = extraction.cursorOffset.coerceIn(0, extraction.remainingText.length)
-                                                            homeFieldValue = TextFieldValue(
-                                                                text = extraction.remainingText,
-                                                                selection = TextRange(clampedCursor),
-                                                            )
-                                                            voiceController.handleUserDraftChanged(extraction.remainingText)
-                                                            updateHomeDraft(extraction.remainingText)
-                                                            return@BasicTextField
-                                                        }
-                                                        homeFieldValue = nextFieldValue
-                                                        voiceController.handleUserDraftChanged(updated)
-                                                        updateHomeDraft(updated)
-                                                        isSlashPopupDismissed = false
-                                                        isSlashPopupForced = false
-                                                        isMentionPopupDismissed = false
-                                                    },
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .defaultMinSize(minHeight = homeInputMinHeight)
-                                                        .focusRequester(homeInputFocusRequester)
-                                                        .onFocusChanged { isHomeInputFocused = it.isFocused }
-                                                        .onPreviewKeyEvent { keyEvent ->
-                                                            if (isHomeAutocompleteOpen &&
-                                                                keyEvent.type == KeyEventType.KeyDown &&
-                                                                (keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter) &&
-                                                                homeAutocompleteActionHolder.selectHighlighted?.invoke() == true
-                                                            ) {
-                                                                true
-                                                            } else {
-                                                                false
-                                                            }
-                                                        }
-                                                        .testTag("home-composer-input"),
-                                                    textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                                        fontSize = 16.sp,
-                                                        lineHeight = 22.sp,
-                                                        color = colors.inkReading,
-                                                    ),
-                                                    visualTransformation = homeSlashVisual,
-                                                    cursorBrush = SolidColor(colors.slotIonBlue),
-                                                    maxLines = 6,
-                                                    decorationBox = { inner ->
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .fillMaxWidth()
-                                                                .defaultMinSize(minHeight = homeInputMinHeight),
-                                                            contentAlignment = if (isHomeComposerExpanded) Alignment.TopStart else Alignment.CenterStart,
-                                                        ) {
-                                                            if (draftText.isEmpty()) {
-                                                                Text(
-                                                                    text = placeholderCopy,
-                                                                    style = MaterialTheme.typography.bodyLarge.copy(
-                                                                        fontSize = 16.sp,
-                                                                        lineHeight = 22.sp,
-                                                                    ),
-                                                                    color = colors.inkMuted,
-                                                                    maxLines = 1,
-                                                                    overflow = TextOverflow.Ellipsis,
-                                                                )
-                                                            }
-                                                            inner()
-                                                        }
-                                                    },
-                                                )
-                                            }
-
-                                            if (!isHomeComposerExpanded && !hasHomeContent) {
-                                                Box {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(style.metrics.minTouchTarget)
-                                                            .clip(CircleShape)
-                                                            .combinedClickable(
-                                                                role = Role.Button,
-                                                                onClickLabel = tr("Dictate message", "语音听写"),
-                                                                onClick = triggerHomeVoice,
-                                                                onLongClick = { homeVoiceMenuExpanded = true },
-                                                            )
-                                                            .testTag("btn-voice-mode"),
-                                                        contentAlignment = Alignment.Center,
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = LineGlyphs.Mic,
-                                                            contentDescription = tr("Dictate message", "语音听写"),
-                                                            tint = colors.inkSecondary,
-                                                            modifier = Modifier.size(style.iconSizes.composer),
-                                                        )
-                                                    }
-                                                    VoiceLanguageDropdownMenu(
-                                                        expanded = homeVoiceMenuExpanded,
-                                                        selectedLanguage = voiceController.preferredLanguage,
-                                                        onDismiss = { homeVoiceMenuExpanded = false },
-                                                        onSelect = { chosen ->
-                                                            homeVoiceMenuExpanded = false
-                                                            voiceController.selectLanguage(
-                                                                language = chosen,
-                                                                appLanguage = lang,
-                                                                existingDraft = draftText,
-                                                                contextTextHint = homeVoiceContextHint,
-                                                                onDraftUpdated = { updateHomeDraft(it) },
-                                                            )
-                                                        },
-                                                    )
-                                                }
-                                            }
-                                        }
-
-                                        // Expanded bottom 48dp toolbar (`+ · ModelChip · Spacer · Mic` when empty)
-                                        if (isHomeComposerExpanded) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(start = 4.dp, end = 4.dp, bottom = 4.dp)
-                                                    .height(style.metrics.minTouchTarget)
-                                                    .graphicsLayer { alpha = homeToolbarAlphaState.value },
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(style.metrics.minTouchTarget)
-                                                        .clip(CircleShape)
-                                                        .background(
-                                                            if (highlightAddContextButton) colors.surfaceActiveTab else Color.Transparent,
-                                                        )
-                                                        .clickable(
-                                                            role = Role.Button,
-                                                            onClickLabel = tr("Add context and permissions", "添加上下文与权限"),
-                                                            onClick = triggerHomeAddContext,
-                                                        )
-                                                        .testTag("btn-add-context"),
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    Icon(
-                                                        imageVector = LineGlyphs.Plus,
-                                                        contentDescription = tr("Add context and permissions", "添加上下文与权限"),
-                                                        tint = colors.inkReading,
-                                                        modifier = Modifier.size(style.iconSizes.composer),
-                                                    )
-                                                    if (activePermissionPreset == AgentPermissionPreset.TURBO) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .align(Alignment.TopEnd)
-                                                                .padding(top = 11.dp, end = 11.dp)
-                                                                .size(6.dp)
-                                                                .clip(CircleShape)
-                                                                .background(colors.slotAmber),
-                                                        )
-                                                    }
-                                                }
-
-                                                Box(
-                                                    modifier = Modifier.weight(1f),
-                                                    contentAlignment = Alignment.CenterStart,
-                                                ) {
-                                                    ComposerModelAssistChip(
-                                                        parts = modelPillParts,
-                                                        onClick = {
-                                                            keyboardController?.hide()
-                                                            focusManager.clearFocus()
-                                                            onOpenModelPicker()
-                                                        },
-                                                        modifier = Modifier.testTag("btn-model-picker"),
-                                                    )
-                                                }
-
-                                                if (!hasHomeContent) {
-                                                    Box {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .size(style.metrics.minTouchTarget)
-                                                                .clip(CircleShape)
-                                                                .combinedClickable(
-                                                                    role = Role.Button,
-                                                                    onClickLabel = tr("Dictate message", "语音听写"),
-                                                                    onClick = triggerHomeVoice,
-                                                                    onLongClick = { homeVoiceMenuExpanded = true },
-                                                                )
-                                                                .testTag("btn-voice-mode"),
-                                                            contentAlignment = Alignment.Center,
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = LineGlyphs.Mic,
-                                                                contentDescription = tr("Dictate message", "语音听写"),
-                                                                tint = colors.inkSecondary,
-                                                                modifier = Modifier.size(style.iconSizes.composer),
-                                                            )
-                                                        }
-                                                        VoiceLanguageDropdownMenu(
-                                                            expanded = homeVoiceMenuExpanded,
-                                                            selectedLanguage = voiceController.preferredLanguage,
-                                                            onDismiss = { homeVoiceMenuExpanded = false },
-                                                            onSelect = { chosen ->
-                                                                homeVoiceMenuExpanded = false
-                                                                voiceController.selectLanguage(
-                                                                    language = chosen,
-                                                                    appLanguage = lang,
-                                                                    existingDraft = draftText,
-                                                                    contextTextHint = homeVoiceContextHint,
-                                                                    onDraftUpdated = { updateHomeDraft(it) },
-                                                                )
-                                                            },
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // External 48×48dp Send button when draft or attachment is present
-                                if (hasHomeContent) {
-                                    val homeActionShape = RoundedCornerShape(homeActionCornerRadius)
-                                    val homeSendCd = tr("Send", "发送")
-                                    Box(
-                                        modifier = Modifier
-                                            .size(style.metrics.minTouchTarget)
-                                            .clip(homeActionShape)
-                                            .background(colors.monochromeCtaBackground)
-                                            .clickable(
-                                                interactionSource = homeActionInteraction,
-                                                indication = null,
-                                                role = Role.Button,
-                                                onClickLabel = homeSendCd,
-                                                onClick = {
-                                                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                    submitHomePrompt()
-                                                    keyboardController?.hide()
-                                                    focusManager.clearFocus()
+                                            Icon(
+                                                imageVector = when (workflowName.lowercase()) {
+                                                    "automation" -> SolidGlyphs.Clock
+                                                    "browser" -> Icons.Rounded.Public
+                                                    else -> SolidGlyphs.Sparkle
                                                 },
+                                                contentDescription = null,
+                                                tint = homeSlashPalette.iconTint,
+                                                modifier = Modifier.size(13.dp),
                                             )
-                                            .semantics { contentDescription = homeSendCd }
-                                            .testTag("btn-home-send"),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.ArrowUpward,
-                                            contentDescription = homeSendCd,
-                                            tint = colors.monochromeCtaForeground,
-                                            modifier = Modifier.size(20.dp),
-                                        )
+                                            Text(
+                                                text = workflowDisplay,
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                ),
+                                                color = homeSlashPalette.foreground,
+                                            )
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = tr("Remove workflow", "移除工作流"),
+                                                tint = homeSlashPalette.foreground.copy(alpha = 0.75f),
+                                                modifier = Modifier.size(12.dp),
+                                            )
+                                        }
                                     }
                                 }
+                            }
+
+                            voiceController.errorMessage?.let { voiceErr ->
+                                Text(
+                                    text = voiceErr,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                                    color = colors.statusWaiting,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 16.dp, top = 8.dp)
+                                        .clickable { voiceController.clearError() }
+                                        .testTag("home-voice-error"),
+                                )
+                            }
+
+                            ComposerTextArea(
+                                isExpanded = isHomeComposerExpanded,
+                                isLit = homeDictationHandoff.isLit,
+                                voiceController = voiceController,
+                                draftText = draftText,
+                            ) { minHeight ->
+                                var homeFieldValue by remember {
+                                    mutableStateOf(
+                                        TextFieldValue(
+                                            text = draftText,
+                                            selection = TextRange(draftText.length),
+                                        ),
+                                        policy = neverEqualPolicy(),
+                                    )
+                                }
+                                val resolvedHomeFieldValue = if (homeFieldValue.text == draftText) {
+                                    homeFieldValue
+                                } else {
+                                    TextFieldValue(
+                                        text = draftText,
+                                        selection = TextRange(draftText.length),
+                                    )
+                                }
+                                SideEffect {
+                                    if (homeFieldValue.text != draftText) {
+                                        homeFieldValue = resolvedHomeFieldValue
+                                    }
+                                }
+                                BasicTextField(
+                                    value = resolvedHomeFieldValue,
+                                    onValueChange = { nextFieldValue ->
+                                        val updated = nextFieldValue.text
+                                        if (isHomeAutocompleteOpen &&
+                                            dev.antigravity.shared.model.MentionContextEngine.isAutocompleteReturnInsertion(
+                                                previous = draftText,
+                                                updated = updated,
+                                            ) &&
+                                            homeAutocompleteActionHolder.selectHighlighted?.invoke() == true
+                                        ) {
+                                            return@BasicTextField
+                                        }
+                                        val extraction = dev.antigravity.shared.model.LongText.extractLongPaste(
+                                            previous = draftText,
+                                            updated = updated,
+                                            columns = dev.antigravity.shared.model.LongText.DEFAULT_COLUMNS,
+                                            limit = homeLongTextLimit,
+                                        )
+                                        if (extraction != null) {
+                                            coordinator.workspaceStore.addComposerChip(
+                                                ComposerAttachmentChip.pastedText(
+                                                    id = "pasted-${System.nanoTime()}",
+                                                    text = extraction.card.text,
+                                                ),
+                                            )
+                                            val clampedCursor = extraction.cursorOffset.coerceIn(0, extraction.remainingText.length)
+                                            homeFieldValue = TextFieldValue(
+                                                text = extraction.remainingText,
+                                                selection = TextRange(clampedCursor),
+                                            )
+                                            voiceController.handleUserDraftChanged(extraction.remainingText)
+                                            updateHomeDraft(extraction.remainingText)
+                                            return@BasicTextField
+                                        }
+                                        homeFieldValue = nextFieldValue
+                                        voiceController.handleUserDraftChanged(updated)
+                                        updateHomeDraft(updated)
+                                        isSlashPopupDismissed = false
+                                        isSlashPopupForced = false
+                                        isMentionPopupDismissed = false
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = minHeight)
+                                        .focusRequester(homeInputFocusRequester)
+                                        .onFocusChanged { isHomeInputFocused = it.isFocused }
+                                        .onPreviewKeyEvent { keyEvent ->
+                                            if (isHomeAutocompleteOpen &&
+                                                keyEvent.type == KeyEventType.KeyDown &&
+                                                (keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter) &&
+                                                homeAutocompleteActionHolder.selectHighlighted?.invoke() == true
+                                            ) {
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        }
+                                        .testTag("home-composer-input"),
+                                    textStyle = style.typography.bodyLarge.copy(color = colors.inkReading),
+                                    visualTransformation = homeSlashVisual,
+                                    cursorBrush = SolidColor(colors.slotIonBlue),
+                                    maxLines = COMPOSER_MAX_LINES,
+                                    decorationBox = { innerTextField ->
+                                        ComposerFieldFrame(
+                                            isExpanded = isHomeComposerExpanded,
+                                            minHeight = minHeight,
+                                            placeholder = placeholderCopy.takeIf { draftText.isEmpty() },
+                                            innerTextField = innerTextField,
+                                        )
+                                    },
+                                )
+                            }
+                            if (isHomeComposerExpanded && !isHomeVoiceActive) {
+                                ComposerModelLine(modelPillParts, modelTestTag = "btn-model-picker", onOpenModel = openHomeModel)
                             }
                         }
                         }
@@ -4333,15 +3994,7 @@ fun AgentsSidebarDrawerContent(
         scope.launch {
             isPullRefreshing = true
             try {
-                if (connectionState.isConnected || connectionState.isCloudOnline) {
-                    coordinator.refreshWorkspacesAndSummaries(skipRelayListRefresh = false, userInitiated = true)
-                } else {
-                    coordinator.reconnectNow()
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                // Errors are surfaced via connectionState / syncState.
+                coordinator.refreshFromPull(PulledList.SIDEBAR)
             } finally {
                 isPullRefreshing = false
             }
@@ -5246,7 +4899,7 @@ fun AgentsSidebarDrawerContent(
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 PocketIonBrandRingSpinner(
-                                    size = style.iconSizes.composer,
+                                    size = style.iconSizes.mark,
                                     animated = !coordinator.isVerificationMode,
                                 )
                                 Text(
@@ -5468,7 +5121,7 @@ private fun DrawerLeadingGlyph(
             imageVector = icon,
             contentDescription = null,
             tint = tint,
-            modifier = modifier.size(style.iconSizes.composer),
+            modifier = modifier.size(style.iconSizes.mark),
         )
     }
 }
@@ -5768,7 +5421,7 @@ private fun DrawerProjectsSectionHeader(
         DrawerTrailingButton(
             icon = Icons.Outlined.CreateNewFolder,
             contentDescription = tr("New project", "新建项目"),
-            glyphSize = style.iconSizes.composer,
+            glyphSize = style.iconSizes.mark,
             onClick = onOpenNewProject,
             modifier = Modifier.testTag(if (isSticky) "sticky-btn-create-project" else "btn-create-project"),
         )
@@ -6160,7 +5813,7 @@ private fun DrawerProjectHeaderRow(
                             count = projectItems.size,
                             style = style.typography.bodyLarge,
                             tag = if (isSticky) "sticky-project-collapsed-count-${project.id}" else "project-collapsed-count-${project.id}",
-                            isAlone = isDrawerTextLarge(),
+                            isAlone = isAccessibilityTextSize(),
                         )
                     }
                 },
@@ -6380,7 +6033,7 @@ private fun DrawerConversationRow(
             )
             // Without a mark it says when it was last heard of. Next to a large name there is no room for that.
             val showsTime = category == null && !isRetryingSend
-            val isTextLarge = isDrawerTextLarge()
+            val isTextLarge = isAccessibilityTextSize()
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = displayTitle,
@@ -6709,7 +6362,7 @@ internal fun allocateBalancedPillWidths(
 }
 
 @Composable
-private fun HomeSelectorPillRow(
+internal fun HomeSelectorPillRow(
     modifier: Modifier = Modifier,
     spacing: Dp = 8.dp,
     content: @Composable () -> Unit,

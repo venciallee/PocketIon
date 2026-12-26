@@ -38,8 +38,6 @@ public final class LiveActivityCoordinator {
 
     /// Freshness horizon while live background updates are actively running (refreshed every 6-10s).
     private static let activeLiveStaleInterval: TimeInterval = 45
-    /// Board 143: Budget-friendly widget timeline reload throttle (<= 1 per minute).
-    private static let widgetReloadMinIntervalSeconds: TimeInterval = 60.0
 
     private struct StaleActivityTarget: Sendable {
         let id: String
@@ -53,8 +51,7 @@ public final class LiveActivityCoordinator {
     private var runStartTimes: [String: Date] = [:]
     private var lastAlertedWaitingKey: String? = nil
     private var lastWidgetSnapshot: PocketIonWidgetSnapshot? = PocketIonWidgetSnapshotStore.load()
-    private var lastWidgetReloadAt: Date? = nil
-    private var lastWidgetUrgencySignature: String? = nil
+    private var widgetReloadPlan = WidgetReloadPlan()
 
     private var lastQueueState: LiveQueueState = LiveQueueSnapshotStore.load() ?? LiveQueueState()
     private var programmaticallyEndedActivityIds: Set<String> = []
@@ -265,7 +262,7 @@ public final class LiveActivityCoordinator {
         guard !store.isVerificationMode else { return }
         attachedStore = store
 
-        // Keep Home/Lock Screen widgets & Share destinations fresh (throttled <= 1/min).
+        // Keep Home/Lock Screen widgets & Share destinations fresh (`WidgetReloadPlan` says when they are drawn again).
         publishWidgetSnapshot(from: store, forceReload: false)
 
         // Fast-path when app is actively in the foreground: skip ActivityKit IPCs on startup/scroll.
@@ -1283,11 +1280,13 @@ public final class LiveActivityCoordinator {
         }
 
         func urgencyRank(_ summary: CascadeSummary) -> Int {
-            if summary.status == .waiting || summary.status == .blocked { return 0 }
-            if summary.isEffectivelyRunning { return 1 }
-            if summary.status == .error { return 2 }
-            if summary.isUnread { return 3 }
-            return 4
+            switch AntigravityActivityAttributes.Phase(of: summary) {
+            case .waitingApproval: return 0
+            case .running: return 1
+            case .failed: return 2
+            case .unread: return 3
+            case .completed: return 4
+            }
         }
 
         let sorted = nonArchived.sorted { lhs, rhs in
@@ -1299,13 +1298,6 @@ public final class LiveActivityCoordinator {
 
         let widgetItems: [PocketIonWidgetConversationItem] = sorted.prefix(3).map { summary in
             let progress = resolveStepProgress(for: summary, in: store)
-            let phase: AntigravityActivityAttributes.Phase = {
-                if summary.status == .waiting || summary.status == .blocked { return .waitingApproval }
-                if summary.isEffectivelyRunning { return .running }
-                if summary.status == .error { return .failed }
-                if summary.isUnread { return .unread }
-                return .completed
-            }()
             let hostLabel = summary.isCloud
                 ? "Cloud"
                 : store.resolvedHostName(forInstanceUuid: summary.originInstanceUuid, fallback: summary.originHostName)
@@ -1313,7 +1305,8 @@ public final class LiveActivityCoordinator {
                 id: summary.cascadeId,
                 title: summary.title,
                 shortTitle: compactShortTitle(summary.title),
-                phase: phase,
+                phase: AntigravityActivityAttributes.Phase(of: summary),
+                hasFailed: summary.status == .error,
                 currentStepIndex: progress.current,
                 totalSteps: progress.total,
                 isCloud: summary.isCloud,
@@ -1358,8 +1351,11 @@ public final class LiveActivityCoordinator {
             return Array(result.prefix(6))
         }()
 
-        let runningCount = nonArchived.filter { $0.isEffectivelyRunning && store.isHostOnline(for: $0) }.count
-        let waitingCount = nonArchived.filter { ($0.status == .waiting || $0.status == .blocked) && store.isHostOnline(for: $0) }.count
+        let livePhases = nonArchived
+            .filter { store.isHostOnline(for: $0) }
+            .map { AntigravityActivityAttributes.Phase(of: $0) }
+        let runningCount = livePhases.filter { $0 == .running }.count
+        let waitingCount = livePhases.filter { $0 == .waitingApproval }.count
 
         let snapshot = PocketIonWidgetSnapshot(
             generatedAt: now,
@@ -1376,13 +1372,21 @@ public final class LiveActivityCoordinator {
         PocketIonWidgetSnapshotStore.save(snapshot)
 
         #if canImport(WidgetKit) && os(iOS)
-        let urgencySignature = "\(isLocalHostOnline)|\(waitingCount)|\(runningCount)|" + widgetItems.map { "\($0.id):\($0.phase.rawValue):\($0.currentStepIndex)/\($0.totalSteps)" }.joined(separator: ",")
-        let isUrgentChange = urgencySignature != lastWidgetUrgencySignature && (waitingCount > 0 || !isLocalHostOnline || lastWidgetUrgencySignature == nil)
-        let elapsedSinceLastReload = lastWidgetReloadAt.map { now.timeIntervalSince($0) } ?? .greatestFiniteMagnitude
-
-        if forceReload || isUrgentChange || elapsedSinceLastReload >= Self.widgetReloadMinIntervalSeconds {
-            lastWidgetUrgencySignature = urgencySignature
-            lastWidgetReloadAt = now
+        let content = WidgetReloadPlan.Content(
+            isHostOnline: isLocalHostOnline,
+            waitingCount: waitingCount,
+            runningCount: runningCount,
+            rows: widgetItems.map {
+                WidgetReloadPlan.Row(
+                    id: $0.id,
+                    phase: $0.phase,
+                    currentStepIndex: $0.currentStepIndex,
+                    totalSteps: $0.totalSteps
+                )
+            }
+        )
+        if forceReload || widgetReloadPlan.isDue(for: content, now: now) {
+            widgetReloadPlan = widgetReloadPlan.showing(content, at: now)
             WidgetCenter.shared.reloadTimelines(ofKind: PocketIonAgentsWidget.kind)
         }
         #endif

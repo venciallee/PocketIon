@@ -1,186 +1,204 @@
+import AntigravityData
 import SwiftUI
 
-// MARK: - 1. 3-Stage Composer Action Mode (Board 002 & Board 158)
+// MARK: - 1. What the Two Buttons Are
 
-/// The single morphing trailing action slot of PocketIon's 3-part composer (`+ │ text │ one action`).
-/// Always occupies one `38–40pt` slot so the bar never grows sideways (Board 158).
+/// The one button at the end of the composer. Always one of these, always in the same place.
 public enum PocketIonComposerActionMode: Sendable, Equatable, Hashable {
-    /// Idle & empty draft → microphone voice trigger.
+    /// Nothing to send → a bare microphone.
     case mic
-    /// Draft text or attachments present → high-contrast monochrome send (`↑`).
+    /// Text or attachments → solid circle with an arrow.
     case send
-    /// Agent actively running & empty draft → neutral well (`#1D1E20`/`#EEF0F3`) + `12×12 r=3` coral stop square.
+    /// The agent runs and there is nothing to send → grey circle with a coral square.
     case stop
-    /// Inline voice recording active → inverted monochrome circle with stop square (returns to editable draft).
+    /// Speaking → solid circle with a square. The text stays in the box.
     case voiceStop
-    /// In-place queued message editing active → high-contrast monochrome confirm (`✓`); empty draft + `✓` unsends.
+    /// A queued message is edited → solid circle with `✓`; with no text left, `✓` unsends it.
     case confirmEdit
 }
 
-// MARK: - 2. 3-Stage Floating Glass Composer Chrome Container (Board 002 & Board 158)
+/// The button at the start of the composer.
+public enum PocketIonComposerLeadingMode: Sendable, Equatable, Hashable {
+    case add
+    /// While speaking.
+    case cancelVoice
 
-/// Floating Liquid Glass shell for the PocketIon v2 3-part composer (`+ │ text │ one action`):
-/// - Collapsed single-line: `50pt` pill (`r=25pt`, `padding: 0 5 0 4`).
-/// - Expanded multi-line or with attachment chips: concentric `r=29pt` (`10pt` inner padding so the
-///   `38pt` trailing action stays optically concentric per Board 158).
-/// - Animates height via `AntigravityMotion.composerHeight` (`spring 0.25 / 1.0`, Reduce Motion safe).
-/// - Zero `GeometryReader`, zero `UIApplication.shared`.
-public struct PocketIonComposerChromeContainer<Attachments: View, Leading: View, Input: View, Trailing: View>: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    public var isExpanded: Bool
-    public var isFocused: Bool
-    private let attachments: Attachments
-    private let leading: Leading
-    private let input: Input
-    private let trailing: Trailing
-
-    public init(
-        isExpanded: Bool,
-        isFocused: Bool = false,
-        @ViewBuilder attachments: () -> Attachments,
-        @ViewBuilder leading: () -> Leading,
-        @ViewBuilder input: () -> Input,
-        @ViewBuilder trailing: () -> Trailing
-    ) {
-        self.isExpanded = isExpanded
-        self.isFocused = isFocused
-        self.attachments = attachments()
-        self.leading = leading()
-        self.input = input()
-        self.trailing = trailing()
-    }
-
-    public var body: some View {
-        let cornerRadius: CGFloat = isExpanded
-            ? PocketIonMetrics.Composer.expandedConcentricCornerRadius
-            : PocketIonMetrics.Composer.pillCornerRadius
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-
-        AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s6) {
-            VStack(alignment: .leading, spacing: isExpanded ? PocketIonSpacing.s8 : 0) {
-                attachments
-
-                if isExpanded {
-                    input
-                        .padding(.horizontal, PocketIonSpacing.s6)
-
-                    HStack(spacing: PocketIonSpacing.s6) {
-                        leading
-                        Spacer(minLength: PocketIonSpacing.s6)
-                        trailing
-                    }
-                } else {
-                    HStack(alignment: .center, spacing: PocketIonSpacing.s2) {
-                        leading
-                        input
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        trailing
-                    }
-                }
-            }
-            .padding(
-                isExpanded
-                    ? EdgeInsets(
-                        top: PocketIonMetrics.Composer.expandedInnerPadding,
-                        leading: PocketIonMetrics.Composer.expandedInnerPadding,
-                        bottom: PocketIonMetrics.Composer.expandedInnerPadding,
-                        trailing: PocketIonMetrics.Composer.expandedInnerPadding
-                    )
-                    : EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 5)
-            )
-            .frame(minHeight: PocketIonMetrics.Composer.pillHeight)
-            .antigravityLiquidGlass(in: shape, isInteractive: false)
-            .overlay {
-                if isFocused {
-                    shape
-                        .strokeBorder(AntigravityTheme.specularRimFocusTop, lineWidth: 1)
-                        .allowsHitTesting(false)
-                }
-            }
-            .animation(AntigravityMotion.composerHeight(reduceMotion: reduceMotion), value: isExpanded)
+    fileprivate var systemImage: String {
+        switch self {
+        case .add: return "plus"
+        case .cancelVoice: return "xmark"
         }
     }
 }
 
-public extension PocketIonComposerChromeContainer where Attachments == EmptyView {
-    init(
-        isExpanded: Bool,
-        isFocused: Bool = false,
-        @ViewBuilder leading: () -> Leading,
-        @ViewBuilder input: () -> Input,
-        @ViewBuilder trailing: () -> Trailing
-    ) {
-        self.init(
-            isExpanded: isExpanded,
-            isFocused: isFocused,
-            attachments: { EmptyView() },
-            leading: leading,
-            input: input,
-            trailing: trailing
-        )
+private extension View {
+    /// Something to touch as large as the platform asks for, without a larger frame that would move the row.
+    func composerTouchTarget(drawn size: CGFloat = PocketIonMetrics.Composer.button) -> some View {
+        let more = (PocketIonMetrics.minTouchTargetPt - size) / 2
+        return padding(more).contentShape(Rectangle()).padding(-more)
     }
 }
 
-// MARK: - 3. Composer `+` Trigger & Morphing Single-Slot Action Button (Board 002 & Board 158)
+// MARK: - 2. The Box and Its Row (`v2-ds-composer-model`)
 
-/// Leading `+` button inside the 3-stage composer (`42×42pt` collapsed / `38×38pt` expanded, `22pt` glyph).
+/// The composer's box: `+ │ text │ one button` in one row that never moves.
+/// With more to say, `content` goes up a line and `middle` takes its place. `leading` and `trailing` hang on the bottom
+/// corners in every state, so nothing that happens above them can shift them.
+/// Whoever uses it says by which spring the box grows, around it and not in it: the box and what is in it must move by the
+/// same spring, or the row jumps.
+public struct PocketIonComposerChromeContainer<Content: View, Leading: View, Middle: View, Trailing: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private let isExpanded: Bool
+    private let isFocused: Bool
+    private let rowAccessibilityIdentifier: String
+    private let onTapEmptySpace: (() -> Void)?
+    private let content: Content
+    private let leading: Leading
+    private let middle: Middle
+    private let trailing: Trailing
+
+    /// - Parameters:
+    ///   - isExpanded: `content` stands above the row instead of in it.
+    ///   - content: brings its own space at the sides: `textInset` above the row, `besideButton` in it.
+    ///   - middle: stands between the two buttons while `isExpanded`.
+    public init(
+        isExpanded: Bool,
+        isFocused: Bool = false,
+        rowAccessibilityIdentifier: String = "",
+        onTapEmptySpace: (() -> Void)? = nil,
+        @ViewBuilder content: () -> Content,
+        @ViewBuilder leading: () -> Leading,
+        @ViewBuilder middle: () -> Middle,
+        @ViewBuilder trailing: () -> Trailing
+    ) {
+        self.isExpanded = isExpanded
+        self.isFocused = isFocused
+        self.rowAccessibilityIdentifier = rowAccessibilityIdentifier
+        self.onTapEmptySpace = onTapEmptySpace
+        self.content = content()
+        self.leading = leading()
+        self.middle = middle()
+        self.trailing = trailing()
+    }
+
+    public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: PocketIonMetrics.Composer.pillCornerRadius, style: .continuous)
+
+        AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s6) {
+            content
+                .padding(.top, isExpanded ? PocketIonMetrics.Composer.topPadding : 0)
+                .padding(.bottom, isExpanded ? PocketIonMetrics.Composer.besideButton : 0)
+                .frame(maxWidth: .infinity, minHeight: PocketIonMetrics.Composer.pillHeight, alignment: .leading)
+                .clipShape(shape)
+                .overlay(alignment: .bottom) { row }
+                .background { emptySpace(in: shape) }
+                .antigravityLiquidGlass(in: shape, isInteractive: false)
+                .overlay {
+                    // Always there: a view that comes in only now would have its last size while the box still grows.
+                    shape
+                        .strokeBorder(AntigravityTheme.specularRimFocusTop, lineWidth: 1)
+                        .opacity(isFocused ? 1 : 0)
+                        .allowsHitTesting(false)
+                }
+                .contentShape(shape)
+        }
+    }
+
+    private var row: some View {
+        HStack(spacing: PocketIonMetrics.Composer.gap) {
+            leading
+            // Not only invisible while closed: glass that was laid out at opacity 0 is not drawn when it should show,
+            // and VoiceOver still finds the button in it.
+            ZStack(alignment: .leading) {
+                if isExpanded { middle.transition(middleTransition) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            trailing
+        }
+        .frame(height: PocketIonMetrics.Composer.button)
+        .padding([.horizontal, .bottom], PocketIonMetrics.Composer.inset)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(rowAccessibilityIdentifier)
+        // The row moves as one thing: a glyph that changes at the same moment doesn't take its own way.
+        .geometryGroup()
+    }
+
+    /// `middle` fades in where the text was, and is gone at once when the text comes back down to that place.
+    private var middleTransition: AnyTransition {
+        .asymmetric(
+            insertion: .opacity.animation(AntigravityMotion.composerToolbarFade(reduceMotion: reduceMotion)),
+            removal: .identity
+        )
+    }
+
+    @ViewBuilder
+    private func emptySpace(in shape: RoundedRectangle) -> some View {
+        if let onTapEmptySpace {
+            Color.clear
+                .contentShape(shape)
+                .onTapGesture(perform: onTapEmptySpace)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+// MARK: - 3. The Two Buttons of the Row
+
+/// The `+` at the start of the composer, `✕` while speaking. One size, one place.
 public struct PocketIonComposerPlusButton: View {
-    public var isExpanded: Bool
-    /// One size for both states; without it the size follows `isExpanded`.
-    public var slotSize: CGFloat?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public var mode: PocketIonComposerLeadingMode
     public var accessibilityLabel: String
     public var accessibilityIdentifier: String
     public var action: () -> Void
 
     public init(
-        isExpanded: Bool = false,
-        slotSize: CGFloat? = nil,
+        mode: PocketIonComposerLeadingMode = .add,
         accessibilityLabel: String = "Add context and permissions",
         accessibilityIdentifier: String = "btn-composer-plus",
         action: @escaping () -> Void
     ) {
-        self.isExpanded = isExpanded
-        self.slotSize = slotSize
+        self.mode = mode
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityIdentifier = accessibilityIdentifier
         self.action = action
     }
 
     public var body: some View {
-        let slotSize: CGFloat = slotSize ?? (isExpanded
-            ? PocketIonMetrics.Composer.actionSlotSize
-            : PocketIonMetrics.Composer.plusSlotWidth)
-
         Button {
-            AntigravityHaptics.selection()
+            switch mode {
+            case .add: AntigravityHaptics.selection()
+            case .cancelVoice: AntigravityHaptics.lightImpact()
+            }
             action()
         } label: {
-            Image(systemName: "plus")
-                .font(.system(size: PocketIonMetrics.IconSize.composer, weight: .medium))
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .frame(width: slotSize, height: slotSize)
-                .contentShape(Circle())
+            ZStack {
+                Image(systemName: mode.systemImage)
+                    .font(.system(size: PocketIonSpec.Icon.bar, weight: .medium))
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .id(mode)
+                    .transition(AntigravityMotion.composerGlyphTransition(reduceMotion: reduceMotion))
+            }
+            .frame(width: PocketIonMetrics.Composer.button, height: PocketIonMetrics.Composer.button)
+            .composerTouchTarget()
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.90, pressedOpacity: 0.78))
+        .animation(AntigravityMotion.composerActionMorph(reduceMotion: reduceMotion), value: mode)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityIdentifier(accessibilityIdentifier)
     }
 }
 
-/// Morphing single trailing action slot (`mic` → `send` → `stop` → `voiceStop` → `confirmEdit`) per Board 002, Board 158 & v3 `queued-edit`:
-/// - Shares one `glassEffectID` inside the composer's `GlassEffectContainer` on iOS 26.
-/// - Animates transitions with `composerActionMorph` (`160ms`, scale `0.7 → 1`) / `composerStopMorph` (`180ms`).
-/// - Degrades to clean opacity cross-fade under Reduce Motion.
-/// - Supports optional `showsLongPressHalo` when a long-press affordance halo is active.
+/// The one button at the end of the composer: microphone, send, stop, stop speaking or `✓`, in one size and one place.
+/// One glyph gives way to the next (`composerActionMorph`), the button itself stays.
+/// `showsLongPressHalo` marks that holding it does something more.
 public struct PocketIonComposerActionButton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var actionMorphNamespace
 
     public var mode: PocketIonComposerActionMode
-    public var isExpanded: Bool
-    /// One size for both states; without it the size follows `isExpanded`.
-    public var slotSize: CGFloat?
     public var isDisabled: Bool
     public var showsLongPressHalo: Bool
     public var accessibilityLabel: String?
@@ -189,8 +207,6 @@ public struct PocketIonComposerActionButton: View {
 
     public init(
         mode: PocketIonComposerActionMode,
-        isExpanded: Bool = false,
-        slotSize: CGFloat? = nil,
         isDisabled: Bool = false,
         showsLongPressHalo: Bool = false,
         accessibilityLabel: String? = nil,
@@ -198,8 +214,6 @@ public struct PocketIonComposerActionButton: View {
         action: @escaping () -> Void
     ) {
         self.mode = mode
-        self.isExpanded = isExpanded
-        self.slotSize = slotSize
         self.isDisabled = isDisabled
         self.showsLongPressHalo = showsLongPressHalo
         self.accessibilityLabel = accessibilityLabel
@@ -208,117 +222,80 @@ public struct PocketIonComposerActionButton: View {
     }
 
     public var body: some View {
-        let slotSize: CGFloat = slotSize ?? (isExpanded
-            ? PocketIonMetrics.Composer.actionSlotSize
-            : PocketIonMetrics.Composer.stopWellSize)
-        let morphTransition: AnyTransition = reduceMotion
-            ? .opacity
-            : .scale(scale: PocketIonMotionSpec.composerActionInitialScale).combined(with: .opacity)
-
         Button {
             guard !isDisabled else { return }
-            switch mode {
-            case .mic:
-                AntigravityHaptics.lightImpact()
-            case .send, .confirmEdit:
-                AntigravityHaptics.lightImpact()
-            case .stop, .voiceStop:
-                AntigravityHaptics.softImpact()
-            }
+            AntigravityHaptics.lightImpact()
             action()
         } label: {
             ZStack {
-                switch mode {
-                case .mic:
-                    Image(systemName: "mic")
-                        .font(.system(size: PocketIonMetrics.IconSize.toolbar, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .transition(morphTransition)
-
-                case .send:
-                    Circle()
-                        .fill(AntigravityTheme.monochromeCTABackground)
-                        .overlay {
-                            Image(systemName: "arrow.up")
-                                .font(.system(size: PocketIonMetrics.IconSize.row, weight: .bold))
-                                .foregroundStyle(AntigravityTheme.monochromeCTAForeground)
-                        }
-                        .overlay {
-                            if showsLongPressHalo {
-                                Circle()
-                                    .stroke(AntigravityTheme.monochromeCTABackground.opacity(0.22), lineWidth: 4)
-                                    .padding(-2)
-                            }
-                        }
-                        .transition(morphTransition)
-
-                case .stop:
-                    Circle()
-                        .fill(AntigravityTheme.composerStopBackground)
-                        .overlay {
-                            RoundedRectangle(
-                                cornerRadius: PocketIonMetrics.Composer.stopSquareCornerRadius,
-                                style: .continuous
-                            )
-                            .fill(AntigravityTheme.composerStopIcon)
-                            .frame(
-                                width: PocketIonMetrics.Composer.stopSquareSize,
-                                height: PocketIonMetrics.Composer.stopSquareSize
-                            )
-                        }
-                        .transition(morphTransition)
-
-                case .voiceStop:
-                    Circle()
-                        .fill(AntigravityTheme.monochromeCTABackground)
-                        .overlay {
-                            RoundedRectangle(
-                                cornerRadius: PocketIonMetrics.Composer.stopSquareCornerRadius,
-                                style: .continuous
-                            )
-                            .fill(AntigravityTheme.monochromeCTAForeground)
-                            .frame(
-                                width: PocketIonMetrics.Composer.stopSquareSize,
-                                height: PocketIonMetrics.Composer.stopSquareSize
-                            )
-                        }
-                        .transition(morphTransition)
-
-                case .confirmEdit:
-                    Circle()
-                        .fill(AntigravityTheme.monochromeCTABackground)
-                        .overlay {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: PocketIonMetrics.IconSize.row, weight: .bold))
-                                .foregroundStyle(AntigravityTheme.monochromeCTAForeground)
-                        }
-                        .transition(morphTransition)
-                }
+                face
+                    .id(mode)
+                    .transition(AntigravityMotion.composerGlyphTransition(reduceMotion: reduceMotion))
             }
-            .frame(width: slotSize, height: slotSize)
+            .frame(width: PocketIonMetrics.Composer.button, height: PocketIonMetrics.Composer.button)
             .antigravityGlassMorphID("composer-trailing-action", in: actionMorphNamespace)
-            .contentShape(Circle())
+            .composerTouchTarget()
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.90, pressedOpacity: 0.82))
         .disabled(isDisabled)
-        .opacity(isDisabled ? 0.42 : 1.0)
-        .animation(
-            mode == .stop
-                ? AntigravityMotion.composerStopMorph(reduceMotion: reduceMotion)
-                : AntigravityMotion.composerActionMorph(reduceMotion: reduceMotion),
-            value: mode
-        )
+        .opacity(isDisabled ? PocketIonSpec.Motion.Composer.blocked : 1)
+        .animation(AntigravityMotion.composerActionMorph(reduceMotion: reduceMotion), value: mode)
         .accessibilityLabel(resolvedAccessibilityLabel)
         .accessibilityIdentifier(accessibilityIdentifier)
+    }
+
+    @ViewBuilder
+    private var face: some View {
+        switch mode {
+        case .mic:
+            Image(systemName: "mic")
+                .font(.system(size: PocketIonSpec.Icon.bar, weight: .medium))
+                .foregroundStyle(AntigravityTheme.inkReading)
+        case .send:
+            solidCircle { glyph("arrow.up") }
+                .overlay {
+                    if showsLongPressHalo {
+                        Circle()
+                            .stroke(AntigravityTheme.monochromeCTABackground.opacity(0.22), lineWidth: 4)
+                            .padding(-2)
+                    }
+                }
+        case .stop:
+            Circle()
+                .fill(AntigravityTheme.composerStopBackground)
+                .overlay { stopSquare(AntigravityTheme.composerStopIcon) }
+        case .voiceStop:
+            solidCircle { stopSquare(AntigravityTheme.monochromeCTAForeground) }
+        case .confirmEdit:
+            solidCircle { glyph("checkmark") }
+        }
+    }
+
+    private func solidCircle<Glyph: View>(@ViewBuilder _ glyph: () -> Glyph) -> some View {
+        Circle()
+            .fill(AntigravityTheme.monochromeCTABackground)
+            .overlay(content: glyph)
+    }
+
+    private func glyph(_ systemImage: String) -> some View {
+        Image(systemName: systemImage)
+            .font(.system(size: PocketIonMetrics.IconSize.row, weight: .bold))
+            .foregroundStyle(AntigravityTheme.monochromeCTAForeground)
+    }
+
+    private func stopSquare(_ color: Color) -> some View {
+        RoundedRectangle(cornerRadius: PocketIonMetrics.Composer.stopSquareCornerRadius, style: .continuous)
+            .fill(color)
+            .frame(width: PocketIonMetrics.Composer.stopSquareSize, height: PocketIonMetrics.Composer.stopSquareSize)
     }
 
     private var resolvedAccessibilityLabel: String {
         if let accessibilityLabel { return accessibilityLabel }
         switch mode {
-        case .mic: return "Voice input"
+        case .mic: return "Dictate message"
         case .send: return "Send message"
-        case .stop: return "Stop agent"
-        case .voiceStop: return "Stop recording"
+        case .stop: return "Stop response"
+        case .voiceStop: return "Stop dictation"
         case .confirmEdit: return "Save"
         }
     }
@@ -370,15 +347,14 @@ public struct PocketIonComposerQueuedEditBar: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .frame(width: 28, height: 28)
-                    .contentShape(Circle())
+                    .frame(width: PocketIonSpacing.s28, height: PocketIonSpacing.s28)
+                    .composerTouchTarget(drawn: PocketIonSpacing.s28)
             }
             .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.88, pressedOpacity: 0.72))
             .accessibilityLabel(cancelAccessibilityLabel)
             .accessibilityIdentifier(cancelAccessibilityIdentifier)
         }
-        .frame(height: 28)
-        .padding(.horizontal, PocketIonSpacing.s6)
+        .frame(height: PocketIonSpacing.s28)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(accessibilityIdentifier)
     }
@@ -434,175 +410,5 @@ public struct PocketIonQueuedBannerPill: View {
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.95, pressedOpacity: 0.86))
         .accessibilityIdentifier(accessibilityIdentifier)
-    }
-}
-
-// MARK: - 5. Inline Voice Dictation Waveform & 2-Row Voice Bar (Board 044 & Board 159)
-
-/// Compact inline RMS audio waveform (`3pt` bars, trailing 7-bar fade per Board 159).
-/// Under Reduce Motion, renders a single horizontal level meter bar instead of scrolling bars.
-/// Zero `GeometryReader`; safe for 30fps live audio level updates in leaf views.
-public struct PocketIonVoiceWaveformStrip: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    /// Normalized RMS bar samples in `[0, 1]` (oldest → newest).
-    public var samples: [CGFloat]
-    public var barHeight: CGFloat
-    public var barColor: Color
-    public var maxVisibleBars: Int
-
-    public init(
-        samples: [CGFloat],
-        barHeight: CGFloat = 28,
-        barColor: Color = AntigravityTheme.inkReading,
-        maxVisibleBars: Int = 24
-    ) {
-        self.samples = samples
-        self.barHeight = barHeight
-        self.barColor = barColor
-        self.maxVisibleBars = max(8, maxVisibleBars)
-    }
-
-    public var body: some View {
-        if reduceMotion {
-            let latestLevel = min(max(samples.last ?? 0.12, 0.08), 1.0)
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(AntigravityTheme.surfaceProgressTrack)
-                    .frame(height: 6)
-                Capsule()
-                    .fill(barColor)
-                    .frame(height: 6)
-                    .scaleEffect(x: latestLevel, y: 1.0, anchor: .leading)
-                    .animation(.easeOut(duration: 0.12), value: latestLevel)
-            }
-            .frame(maxWidth: .infinity, minHeight: barHeight, maxHeight: barHeight)
-            .accessibilityHidden(true)
-        } else {
-            let tailSlice = Array(samples.suffix(maxVisibleBars))
-            let padded: [CGFloat] = tailSlice.count < maxVisibleBars
-                ? Array(repeating: CGFloat(0.10), count: maxVisibleBars - tailSlice.count) + tailSlice
-                : tailSlice
-            let fadeCount = PocketIonMotionSpec.voiceWaveformFadeTailCount
-
-            HStack(alignment: .center, spacing: PocketIonSpacing.s4) {
-                ForEach(padded.indices, id: \.self) { index in
-                    let clamped = min(max(padded[index], 0.10), 1.0)
-                    let height = max(4.0, barHeight * clamped)
-                    let fadeOpacity: Double = {
-                        if index < fadeCount {
-                            return 0.22 + 0.78 * (Double(index + 1) / Double(fadeCount + 1))
-                        }
-                        return 1.0
-                    }()
-
-                    Capsule()
-                        .fill(barColor.opacity(fadeOpacity))
-                        .frame(
-                            width: PocketIonMotionSpec.voiceWaveformBarWidthPt,
-                            height: height
-                        )
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: barHeight, maxHeight: barHeight, alignment: .trailing)
-            .accessibilityHidden(true)
-        }
-    }
-}
-
-/// 2-row inline floating Liquid Glass voice dictation bar matching Board 044 & Board 159:
-/// - Row 1: Streaming transcript (`confirmedText` in primary ink + `tentativeText` in secondary ink).
-/// - Row 2: `40pt ×` cancel circle | `PocketIonVoiceWaveformStrip` | monospaced elapsed time (`0:07`) | `40pt` inverted stop-to-edit circle.
-/// - Voice NEVER auto-sends: stopping returns editable text into the composer (Board 159).
-public struct PocketIonVoiceDictationBar: View {
-    public var confirmedText: String
-    public var tentativeText: String
-    public var placeholderText: String
-    public var samples: [CGFloat]
-    public var elapsedText: String
-    public var cancelAccessibilityLabel: String
-    public var stopAccessibilityLabel: String
-    public var onCancel: () -> Void
-    public var onStopToEdit: () -> Void
-
-    public init(
-        confirmedText: String,
-        tentativeText: String = "",
-        placeholderText: String = "Listening…",
-        samples: [CGFloat],
-        elapsedText: String,
-        cancelAccessibilityLabel: String = "Cancel dictation",
-        stopAccessibilityLabel: String = "Stop recording and edit",
-        onCancel: @escaping () -> Void,
-        onStopToEdit: @escaping () -> Void
-    ) {
-        self.confirmedText = confirmedText
-        self.tentativeText = tentativeText
-        self.placeholderText = placeholderText
-        self.samples = samples
-        self.elapsedText = elapsedText
-        self.cancelAccessibilityLabel = cancelAccessibilityLabel
-        self.stopAccessibilityLabel = stopAccessibilityLabel
-        self.onCancel = onCancel
-        self.onStopToEdit = onStopToEdit
-    }
-
-    public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: PocketIonRadii.floatingTabBar, style: .continuous)
-
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
-            transcriptView
-                .padding(.horizontal, PocketIonSpacing.s6)
-                .lineLimit(3)
-
-            HStack(spacing: PocketIonSpacing.s10) {
-                PocketIonSheetNestedIconButton(
-                    systemImage: "xmark",
-                    diameter: 40,
-                    iconSize: 15,
-                    iconWeight: .bold,
-                    accessibilityLabel: cancelAccessibilityLabel,
-                    accessibilityIdentifier: "btn-voice-cancel",
-                    action: onCancel
-                )
-
-                PocketIonVoiceWaveformStrip(samples: samples, barHeight: 28)
-
-                Text(elapsedText)
-                    .pocketIonFont(.monoSmall, maxPointSize: 14)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .monospacedDigit()
-                    .fixedSize()
-
-                PocketIonComposerActionButton(
-                    mode: .voiceStop,
-                    isExpanded: false,
-                    accessibilityLabel: stopAccessibilityLabel,
-                    accessibilityIdentifier: "btn-voice-stop-to-edit",
-                    action: onStopToEdit
-                )
-            }
-        }
-        .padding(.horizontal, PocketIonSpacing.s10)
-        .padding(.vertical, PocketIonSpacing.s10)
-        .antigravityLiquidGlass(in: shape, isInteractive: false)
-    }
-
-    @ViewBuilder
-    private var transcriptView: some View {
-        if confirmedText.isEmpty && tentativeText.isEmpty {
-            Text(placeholderText)
-                .pocketIonFont(.subhead, maxPointSize: 19)
-                .foregroundStyle(AntigravityTheme.inkMuted)
-        } else {
-            let confirmedSegment = Text(confirmedText)
-                .font(PocketIonTypography.Style.subhead.fixedFont)
-                .foregroundStyle(AntigravityTheme.inkReading)
-            let trailing = confirmedText.isEmpty || tentativeText.isEmpty ? tentativeText : " " + tentativeText
-            let tentativeSegment = Text(trailing)
-                .font(PocketIonTypography.Style.subhead.fixedFont)
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-            Text("\(confirmedSegment)\(tentativeSegment)")
-        }
     }
 }

@@ -93,7 +93,10 @@ public final class WatchAppStore {
 
     // MARK: - Navigation & Sheet State
     public var navigationPath: [WatchNavigationDestination] = [] {
-        didSet { dropClosedTranscripts() }
+        didSet {
+            dropClosedTranscripts()
+            if focusedCascadeId != nil { markOpenConversationRead(isOpening: true) }
+        }
     }
     public var isVoiceSheetPresented: Bool = false
     /// `nil` means creating a brand-new task (`To: New task`), matching the top-right mic CTA on `W01_SESSIONS`.
@@ -115,6 +118,7 @@ public final class WatchAppStore {
     /// Set by the open chat, so that earlier messages wait until it has come to rest.
     @ObservationIgnored var isChatScrolling = false
     @ObservationIgnored var detailStamps: [String: Int] = [:]
+    @ObservationIgnored var readMarks = WatchReadMarks()
     @ObservationIgnored var verificationEarlierFailures = 0
     private static let detailRetryDelays: [Duration] = [.seconds(2), .seconds(5)]
     private static let longestBackgroundDelivery: Duration = .seconds(10)
@@ -136,7 +140,7 @@ public final class WatchAppStore {
     private var refreshRetryTask: Task<Void, Never>?
     private var foregroundRefreshTask: Task<Void, Never>?
     private var snapshotPersistTask: Task<Void, Never>?
-    private var isSceneActive: Bool = false
+    private(set) var isSceneActive: Bool = false
     private var lastAutoRefreshAt: Date = .distantPast
     public private(set) var lastSnapshotAppliedAt: Date = .distantPast
     private var lastRefreshRequestedAt: Date = .distantPast
@@ -352,7 +356,9 @@ public final class WatchAppStore {
 
         switch scene {
         case .sessions:
-            break
+            if CommandLine.arguments.contains("--watch-finished") {
+                snapshot.sessions += WatchVerificationFixtures.makeFinishedSessions()
+            }
         case .devices:
             navigationPath = [.devices]
         case .chatStream:
@@ -1534,6 +1540,7 @@ public final class WatchAppStore {
     public func handleWatchSceneDidBecomeActive() {
         guard !isVerificationMode else { return }
         isSceneActive = true
+        markOpenConversationRead()
         startForegroundRefreshLoopIfNeeded()
         #if canImport(WatchConnectivity) && os(watchOS)
         guard WCSession.isSupported() else { return }
@@ -1779,6 +1786,7 @@ public final class WatchAppStore {
         if canStartVoiceTask {
             syncHomeHostControlState()
         }
+        sendWaitingReadMarks()
     }
 
     public func advertiseHandoff(cascadeId: String, target: WatchPhoneHandoffTarget) {
@@ -2051,21 +2059,33 @@ public final class WatchAppStore {
         scheduleQueueExpiryCheckIfNeeded()
     }
 
-    private func sendCommand(_ command: WatchRemoteCommand) {
-        guard !isVerificationMode else { return }
+    /// Returns whether watchOS has taken the command: it will arrive, or was dropped because it can't wait.
+    @discardableResult
+    func sendCommand(_ command: WatchRemoteCommand) -> Bool {
+        guard !isVerificationMode else { return true }
         // Defense-in-depth: never queue approval-class commands over transferUserInfo.
-        guard !command.kind.requiresLivePathOnly else { return }
+        guard !command.kind.requiresLivePathOnly else { return false }
         #if canImport(WatchConnectivity) && os(watchOS)
-        guard WCSession.isSupported() else { return }
+        guard WCSession.isSupported() else { return false }
         let session = WCSession.default
         guard session.activationState == .activated,
-              let data = WatchConnectivityCodec.encodeCommand(command) else { return }
+              let data = WatchConnectivityCodec.encodeCommand(command) else { return false }
         let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
+        let canWait = command.kind.allowsOfflineQueueing
         if session.isReachable {
-            session.sendMessageNonisolated(payload, replyHandler: nil, errorHandler: nil)
-        } else if command.kind.allowsOfflineQueueing {
+            session.sendMessageNonisolated(
+                payload,
+                replyHandler: nil,
+                errorHandler: { _ in
+                    if canWait { WCSession.default.transferUserInfo([WatchConnectivityCodec.commandKey: data]) }
+                }
+            )
+        } else if canWait {
             session.transferUserInfo(payload)
         }
+        return true
+        #else
+        return false
         #endif
     }
 
@@ -2102,9 +2122,16 @@ public final class WatchAppStore {
             }
         }
 
+        for idx in mergedSnapshot.sessions.indices {
+            (readMarks, mergedSnapshot.sessions[idx]) = readMarks.received(
+                mergedSnapshot.sessions[idx], from: mergedSnapshot.generatedAt
+            )
+        }
+
         self.hasSyncedFromPhone = true
         self.lastSnapshotAppliedAt = Date()
         self.snapshot = mergedSnapshot
+        if isSceneActive { markOpenConversationRead() }
         if mergedSnapshot.showsAllHosts != true,
            mergedSnapshot.activeDeviceKind != .allHosts,
            mergedSnapshot.activeDeviceOnline,

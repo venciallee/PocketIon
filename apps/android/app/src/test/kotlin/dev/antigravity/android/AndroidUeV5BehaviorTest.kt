@@ -182,8 +182,7 @@ class AndroidUeV5BehaviorTest {
     @Test
     fun `everything on the chat page starts at 16`() {
         open(verify = EsddVerifySceneCase.CHAT_AND_COMPOSER)
-        assertDp(PageMargin, bounds("chat-composer-shell").left, "composer left")
-        assertDp(ScreenWidth - PageMargin, bounds("composer-btn-send").right, "send button right")
+        assertPageMargins("chat-composer-shell")
     }
 
     // endregion
