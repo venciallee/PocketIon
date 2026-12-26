@@ -39,11 +39,9 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.shared.model.UeWords
 
-/** Android's largest text before the settings for accessibility. From here a title gets a second line instead of being cut. */
-private const val LARGE_TEXT_FROM = 1.3f
-
+/** From here a title gets a second line instead of being cut. */
 @Composable
-fun isLargeText(): Boolean = LocalDensity.current.fontScale >= LARGE_TEXT_FROM
+fun isLargeText(): Boolean = LocalDensity.current.fontScale >= LocalPocketIonStyle.current.typography.largeTextFrom
 
 /**
  * The first line of a sheet, with the room above it and half of the room under it. The other half is the list's, so that

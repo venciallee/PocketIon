@@ -44,15 +44,16 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.antigravity.android.R
-import dev.antigravity.android.core.ui.components.AntigravityBrandIconBadge
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
+import dev.antigravity.android.core.ui.components.PocketIonBrandTile
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
@@ -67,6 +68,8 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.AppLocalizationFormatter
+import dev.antigravity.shared.model.RemoteControlPairingGuide
+import dev.antigravity.shared.model.UeSpec
 
 /**
  * PocketIon v2 Android Welcome & Onboarding Screen (UE Boards 012, 013, 014, 015):
@@ -187,15 +190,7 @@ fun WelcomeAndPairingScreen(
         ) {
             Spacer(modifier = Modifier.weight(0.86f))
 
-            // PocketIon App Icon Tile (88dp r20, SSOT from assets/brand/)
-            AntigravityBrandIconBadge(
-                iconResId = R.drawable.ic_brand_badge,
-                size = 88.dp,
-                cornerRadius = radii.xl20,
-                surfaceColor = colors.surfaceCard,
-                borderColor = colors.cardBorder,
-                shadowElevation = 0.dp,
-            )
+            PocketIonBrandTile(size = UeSpec.Tile.WELCOME.dp, cornerRadius = radii.xl20)
 
             Spacer(modifier = Modifier.height(spacing.s20))
 
@@ -373,25 +368,25 @@ fun WelcomeAndPairingScreen(
                         textAlign = TextAlign.Center,
                     )
 
+                    val whatToDo = if (resolvedExpired) {
+                        tr(
+                            "Sign in with Google again, or scan a new QR code.",
+                            "请重新登录 Google，或扫描新的配对二维码。",
+                        )
+                    } else {
+                        RemoteControlPairingGuide.welcome(LocalAppLanguage.current)
+                    }
                     Text(
-                        text = if (resolvedExpired) {
-                            tr(
-                                "Sign in with Google again, or scan a new QR code.",
-                                "请重新登录 Google，或扫描新的配对二维码。",
-                            )
-                        } else {
-                            tr(
-                                "Open Antigravity → Remote Control on your computer and scan its QR code.",
-                                "在电脑上打开 Antigravity → 远程控制，扫描配对二维码。",
-                            )
-                        },
+                        text = whatToDo,
                         style = style.typography.bodyMedium.copy(
                             fontSize = 14.5.sp,
                             lineHeight = 21.sp,
                         ),
                         color = colors.inkSecondary,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = spacing.s8),
+                        modifier = Modifier
+                            .padding(horizontal = spacing.s8)
+                            .semantics { contentDescription = RemoteControlPairingGuide.spoken(whatToDo) },
                     )
 
                     // Board 014: Collapsible coral error card inside the sheet for expired or error states
@@ -501,7 +496,7 @@ private fun WelcomeCollapsibleErrorCard(
     )
 
     Surface(
-        shape = RoundedCornerShape(style.radii.lg16),
+        shape = RoundedCornerShape(style.radii.card),
         color = colors.destructiveSurface,
         modifier = modifier.testTag("welcome-error-banner"),
     ) {

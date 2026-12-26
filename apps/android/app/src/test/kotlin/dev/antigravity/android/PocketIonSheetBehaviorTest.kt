@@ -1,6 +1,7 @@
 package dev.antigravity.android
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -9,8 +10,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -28,6 +31,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -41,7 +45,9 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import androidx.test.espresso.Espresso
+import dev.antigravity.android.core.ui.components.PocketIonSkeletonRow
 import dev.antigravity.android.core.ui.components.SheetContentState
 import dev.antigravity.android.core.ui.components.SheetLastRow
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
@@ -211,6 +217,24 @@ class PocketIonSheetBehaviorTest {
     // endregion
 
     // region States
+
+    @Test
+    fun `a grey row is as high as the row that comes`() {
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = true) {
+                Column {
+                    PocketIonSkeletonRow(modifier = Modifier.testTag("grey-two-lines"))
+                    PocketIonSkeletonRow(modifier = Modifier.testTag("grey-one-line"), showsSecondLine = false)
+                }
+                SampleBranchesSheet(onDismiss = close)
+            }
+        }
+        composeRule.waitForIdle()
+        assertDp(72.dp, bounds("grey-two-lines").height, "grey row with two lines")
+        assertDp(56.dp, bounds("grey-one-line").height, "grey row with one line")
+        val row = composeRule.onAllNodesWithTag("sheet-section-box", useUnmergedTree = true).onFirst().getUnclippedBoundsInRoot()
+        assertDp(72.dp, row.height, "real row with two lines")
+    }
 
     @Test
     fun `grey rows that were seen stay for half a second`() {

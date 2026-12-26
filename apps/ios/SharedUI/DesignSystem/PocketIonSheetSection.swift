@@ -80,8 +80,8 @@ public extension PocketIonSheetSection where Trailing == EmptyView {
 }
 
 extension EnvironmentValues {
-    /// Set by `PocketIonSheetSection`. A row in a sheet follows `v2-ds-row-spec` to the point; rows on pages keep their
-    /// own numbers until their page is done.
+    /// Set by `PocketIonSheetSection` and by the grey rows. A row in a sheet follows `v2-ds-standard` and `v2-ds-sheets`
+    /// to the point; rows on pages keep their own numbers until their page is done.
     @Entry var pocketIonIsSheetRow: Bool = false
 }
 
@@ -163,7 +163,6 @@ public struct PocketIonSheetSkeleton: View {
 
     private enum Bar {
         static let tabs: CGFloat = 36
-        static let titleWidth: CGFloat = 92
         static let titleHeight: CGFloat = 11
         static let titleCorner: CGFloat = 5
         /// Shares of the row's text, so that the bars look like text on every width.
@@ -182,7 +181,8 @@ public struct PocketIonSheetSkeleton: View {
                     PocketIonSectionEyebrow(titleText)
                         .frame(minHeight: PocketIonTypography.Style.eyebrow.lineHeight)
                 } else if sectionTitle {
-                    PocketIonSkeletonBar(width: Bar.titleWidth, height: Bar.titleHeight, cornerRadius: Bar.titleCorner)
+                    PocketIonSkeletonBar(width: PocketIonSpec.Sheet.greyTitle, height: Bar.titleHeight, cornerRadius: Bar.titleCorner)
+                        .pocketIonStandsForText(.eyebrow, maxPointSize: PocketIonSectionEyebrowSize.max)
                         .frame(minHeight: PocketIonTypography.Style.eyebrow.lineHeight)
                 }
 
@@ -193,6 +193,7 @@ public struct PocketIonSheetSkeleton: View {
                 }
             }
         }
+        .environment(\.pocketIonIsSheetRow, true)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(PocketIonWords.loading(what, lang).trimmingCharacters(in: .whitespaces))
     }
@@ -237,6 +238,8 @@ struct PocketIonSheetMessage: View {
             .accessibilityIdentifier(message.retry == nil ? identifiers.empty : identifiers.failed)
         }
         .defaultScrollAnchor(.center, for: .alignment)
+        // The middle of the sheet, also when the home indicator is in it.
+        .ignoresSafeArea(.container, edges: .bottom)
     }
 }
 
@@ -294,7 +297,7 @@ struct PocketIonSheetLastRowView: View {
 
 // MARK: - Pinned
 
-/// Holds what is pinned above the home indicator. Nothing pinned takes no room.
+/// Holds what is pinned. The frame sets how far it is from the sheet's edge. Nothing pinned takes no room.
 struct PocketIonSheetPinned<Content: View>: View {
     let identifier: String
     @ViewBuilder let content: Content
@@ -304,7 +307,6 @@ struct PocketIonSheetPinned<Content: View>: View {
             .frame(maxWidth: .infinity)
             .padding(.horizontal, PocketIonPopupSpec.edge)
             .padding(.top, PocketIonPopupSpec.pinnedTop)
-            .padding(.bottom, PocketIonPopupSpec.pinnedBottom)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(identifier)
     }
@@ -400,10 +402,7 @@ struct PocketIonSheetInkButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button {
-            AntigravityHaptics.selection()
-            action()
-        } label: {
+        Button(action: action) {
             HStack(spacing: PocketIonSpec.Distance.inline) {
                 if let systemImage {
                     Image(systemName: systemImage)

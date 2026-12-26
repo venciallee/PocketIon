@@ -59,6 +59,8 @@ import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
+import dev.antigravity.android.ui.time.LocalPageNow
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.FeedbackDeviceFlowCode
 import dev.antigravity.shared.model.FeedbackDraft
 import dev.antigravity.shared.model.FeedbackEnvironmentSnapshot
@@ -67,6 +69,7 @@ import dev.antigravity.shared.model.FeedbackKind
 import dev.antigravity.shared.model.FeedbackMarkdownBuilder
 import dev.antigravity.shared.model.FeedbackSubmissionOutcome
 import dev.antigravity.shared.model.PocketIonAppMetadata
+import dev.antigravity.shared.model.UeTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -85,8 +88,26 @@ private sealed interface FeedbackSheetStep {
 @Composable
 fun FeedbackIssueSheet(
     environment: FeedbackEnvironmentSnapshot,
+    /** When the last error happened. The report is in English, whatever the app's language is. */
+    lastErrorAtMs: Long? = null,
     initialTitle: String? = null,
     onCompleted: (FeedbackSubmissionOutcome) -> Unit = {},
+    onDismiss: () -> Unit,
+) {
+    val lastErrorAge = LocalPageNow.current.ago(lastErrorAtMs, AppLanguage.ENGLISH, UeTime.Style.LINE)
+    FeedbackIssueSheetContent(
+        environment = if (lastErrorAge == null) environment else environment.copy(lastErrorRelativeTime = lastErrorAge),
+        initialTitle = initialTitle,
+        onCompleted = onCompleted,
+        onDismiss = onDismiss,
+    )
+}
+
+@Composable
+private fun FeedbackIssueSheetContent(
+    environment: FeedbackEnvironmentSnapshot,
+    initialTitle: String?,
+    onCompleted: (FeedbackSubmissionOutcome) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
@@ -104,17 +125,16 @@ fun FeedbackIssueSheet(
         GitHubFeedbackClient.refreshConnectionState(context)
     }
 
-    var draft by remember(initialTitle, environment.hasLastError) {
-        mutableStateOf(
-            FeedbackDraft(
-                kind = FeedbackKind.BUG,
-                title = initialTitle?.trim().orEmpty(),
-                details = "",
-                includeVersions = true,
-                includeLastError = environment.hasLastError,
-            ),
+    val firstDraft = remember(initialTitle, environment.hasLastError) {
+        FeedbackDraft(
+            kind = FeedbackKind.BUG,
+            title = initialTitle?.trim().orEmpty(),
+            details = "",
+            includeVersions = true,
+            includeLastError = environment.hasLastError,
         )
     }
+    var draft by remember(firstDraft) { mutableStateOf(firstDraft) }
     var step by remember { mutableStateOf<FeedbackSheetStep>(FeedbackSheetStep.Compose) }
     var isSubmitting by remember { mutableStateOf(false) }
     var activeError by remember { mutableStateOf<FeedbackGitHubError?>(null) }
@@ -231,6 +251,7 @@ fun FeedbackIssueSheet(
             onDismiss()
         },
         sheetModifier = Modifier.testTag("sheet-feedback-github"),
+        isDirty = draft != firstDraft,
     ) {
         Column(
             modifier = Modifier
@@ -710,9 +731,7 @@ fun FeedbackIssueSheet(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             AntigravityThinSpinner(size = 14.dp, tint = colors.slotIonBlue)
-                            val mins = remainingSeconds.coerceAtLeast(0) / 60
-                            val secs = remainingSeconds.coerceAtLeast(0) % 60
-                            val clock = "$mins:${secs.toString().padStart(2, '0')}"
+                            val clock = UeTime.clock(remainingSeconds.toLong())
                             Text(
                                 text = lang.t("Waiting for approval · $clock", "等待授权确认 · $clock"),
                                 style = style.typography.labelSmall,

@@ -45,12 +45,15 @@ struct PocketIonSheetTitleHeader: View {
         }
     }
 
+    /// One line as the boards have it. From the first larger text size on a title may take two.
+    private var lines: Int { dynamicTypeSize > .large ? 2 : 1 }
+
     private var titles: some View {
         VStack(spacing: 0) {
             Text(title)
                 .pocketIonFont(.headline)
                 .foregroundStyle(AntigravityTheme.inkReading)
-                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                .lineLimit(lines)
                 .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 0.6 : 1)
                 .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
@@ -61,7 +64,8 @@ struct PocketIonSheetTitleHeader: View {
                 Text(subtitle)
                     .pocketIonFont(.footnote)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .lineLimit(1)
+                    .lineLimit(lines)
+                    .multilineTextAlignment(.center)
             }
         }
     }
@@ -253,7 +257,6 @@ struct PocketIonSheetSearchHeader: View {
 
     private var clear: some View {
         Button {
-            AntigravityHaptics.selection()
             text.wrappedValue = ""
         } label: {
             Image(systemName: "xmark.circle.fill")

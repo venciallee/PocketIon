@@ -26,6 +26,7 @@ import dev.antigravity.android.core.ui.components.toContentState
 import dev.antigravity.android.core.ui.components.toLastRow
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.model.AgentsHostFilterScope
@@ -39,7 +40,6 @@ import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.UeWords
-import java.util.TimeZone
 
 /**
  * The branch a new conversation starts on (`v2-ds-branch`, `v2-and-branch-picker`). Stored branches show at once and are
@@ -88,7 +88,7 @@ fun HomeBranchPickerSheet(
     val pages = remember(project.id, query) { BranchPages() }
     val sheet = remember(
         project, snapshot, needsNoComputer, query, pages.shown, load.firstLoadEnded, load.isRetrying,
-        load.isAskingFor(query), isOffline, failure, computer, lang,
+        load.isAskingFor(query), isOffline, failure, computer, lang, connection.isDeviceNetworkReachable,
     ) {
         BranchSheet.of(
             project = project,
@@ -103,6 +103,7 @@ fun HomeBranchPickerSheet(
             failure = failure,
             computer = computer,
             language = lang,
+            isPhoneOffline = !connection.isDeviceNetworkReachable,
         )
     }
     BranchLoadEffects(load, query, isOffline, hasRows = sheet.total != null, fitsSomething = sheet.rows.isNotEmpty())
@@ -155,9 +156,6 @@ internal fun BranchPickerSheet(
     val listState = rememberLazyListState()
     BranchPagesEffect(pages, listState, total = sheet.rows.size)
     val shownRows = remember(sheet.rows, pages.shown) { sheet.rows.take(pages.shown) }
-    // The ages were true when the computer sent them.
-    val now = remember(sheet.rows) { System.currentTimeMillis() }
-    val utcOffsetSeconds = remember(now) { TimeZone.getDefault().getOffset(now) / 1_000 }
 
     PocketIonModalSheet(
         kind = SheetKind.List,
@@ -187,8 +185,11 @@ internal fun BranchPickerSheet(
     ) {
         section(title = project.name, key = "branches") {
             items(shownRows, key = { it.name }) { branch ->
+                val page = LocalPageNow.current
+                // The computer may have answered since the page last read the clock.
+                val nowMs = maxOf(page.nowMs, fetchedAtEpochMs)
                 fun time(style: UeTime.Style) =
-                    BranchSheet.time(branch, fetchedAtEpochMs, now, utcOffsetSeconds, lang, style)
+                    BranchSheet.time(branch, fetchedAtEpochMs, nowMs, page.utcOffsetSeconds, lang, style)
                 BranchRow(
                     branch = branch,
                     query = query,

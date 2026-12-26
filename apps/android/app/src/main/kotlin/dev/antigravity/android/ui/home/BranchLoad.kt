@@ -100,7 +100,7 @@ internal class BranchLoad(
             // Somebody else's request that this one waited for was cancelled: that is no answer.
             SheetListFailure(SheetListFailure.Kind.NO_ANSWER)
         } catch (error: Throwable) {
-            SheetListFailure.from(error)
+            SheetListFailure.from(error, coordinator.connectionState.value.activeHost?.channel)
         }
     }
 

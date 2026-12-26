@@ -83,6 +83,7 @@ internal fun NewWorktreeSwitch(isOn: Boolean, onChange: (Boolean) -> Unit) {
     Box(modifier = Modifier.testTag("home-branch-new-worktree-row")) {
         PocketIonListRow(
             title = UeWords.newWorktree(LocalAppLanguage.current),
+            // ui-standard-allow: android-word the words of the design: git's checkout, not the project
             subtitle = tr("Keeps your checkout untouched", "保持当前工作区不变"),
             segmentPosition = PocketIonSegmentedPosition.SINGLE,
             modifier = Modifier

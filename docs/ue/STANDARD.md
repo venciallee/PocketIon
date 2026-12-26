@@ -157,7 +157,7 @@ PocketIon, and the state of a conversation. Ring, prompt, one dot.
 
 - Always blue and gold. The dot says the state
 
-iPhone `AntigravityBrandMark` · Android `PocketIonBrandMark` · Watch WatchPocketIonMark
+iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Android `PocketIonBrandMark, on its tile PocketIonBrandTile` · Watch WatchPocketIonMark
 
 ## Sizes
 
@@ -176,6 +176,13 @@ iPhone `AntigravityBrandMark` · Android `PocketIonBrandMark` · Watch WatchPock
 | Room for a row’s icon | 34 | 40 | `Row.slot` |
 | Row, one line | 52 | 56 | `Row.one` |
 | Row, two lines | 60 | 72 | `Row.two` |
+| A conversation in the sidebar | 44 | 48 | `Row.conversation` |
+| The dot in front of a row’s second line | 7 | 7 | `Row.dot` |
+
+| NameStart | iPhone | Android | Name |
+|---|---|---|---|
+| A name in the sidebar, under a section title | 16 | 28 | `NameStart.section` |
+| A project in the sidebar, and a name under it | 62 | 64 | `NameStart.project` |
 
 | Corner | iPhone | Android | Name |
 |---|---|---|---|
@@ -199,12 +206,35 @@ iPhone `AntigravityBrandMark` · Android `PocketIonBrandMark` · Watch WatchPock
 | In a row | 18 | 20 | `Icon.row` |
 | In a bar, in the composer | 20 | 24 | `Icon.bar` |
 
+| Tile | iPhone | Android | Name |
+|---|---|---|---|
+| The mark on its tile: Home, one list or none | 52 | 52 | `Tile.home` |
+| Home, beside the counts | 40 | 40 | `Tile.homeSmall` |
+| The top of the sidebar | 30 | 30 | `Tile.sidebar` |
+| Welcome | 88 | 88 | `Tile.welcome` |
+| About | 72 | 72 | `Tile.about` |
+
 | Composer | iPhone | Android | Name |
 |---|---|---|---|
 | One line | 50 | 56 | `Composer.height` |
 | Its corner, with one line and with more | 25 | 28 | `Composer.corner` |
 | Room for + and for send, stop and speak. The circle is as big | 36 | 48 | `Composer.button` |
 | From that button to the sides and the bottom | 7 | 4 | `Composer.inset` |
+
+| Scanner | iPhone | Android | Name |
+|---|---|---|---|
+| What the camera sees, how high | 300 | 300 | `Scanner.picture` |
+| The same with text at 200 % | 200 | 200 | `Scanner.pictureLeast` |
+| The finder in it | 200 | 200 | `Scanner.finder` |
+| The finder’s line | 4 | 4 | `Scanner.finderLine` |
+| A row that says where the code is | 44 | 48 | `Scanner.step` |
+
+| Table | iPhone | Android | Name |
+|---|---|---|---|
+| Above and below a cell | 10 | 12 | `Table.row` |
+| Between columns | 16 | 16 | `Table.column` |
+| Above a name that stands for several rows | 14 | 14 | `Table.nameAbove` |
+| From that name to its first row | 2 | 2 | `Table.nameBelow` |
 
 | Sheet | iPhone | Android | Name |
 |---|---|---|---|
@@ -213,11 +243,13 @@ iPhone `AntigravityBrandMark` · Android `PocketIonBrandMark` · Watch WatchPock
 | Above what stays at the bottom | 8 | 8 | `Sheet.pinnedTop` |
 | Under what stays at the bottom | 16 | 24 | `Sheet.pinnedBottom` |
 | The list fades out above it over | 28 | 28 | `Sheet.pinnedFade` |
+| A grey section title while a list comes, its length | 92 | 92 | `Sheet.greyTitle` |
 | A list opens as high as its rows up to here, else half. Android: half, from Material | 440 | the system’s | `Sheet.fittedMax` |
 
 Allowed distances: 2, 4, 6, 8, 12, 16, 20, 24, 32.
 
 Pinned conversations in the sidebar, then “9 more”. One more than this shows all: 5 (`Limit.pinned`).
+Text size in per cent from which a name in the sidebar has two lines, and its time or its number a line of its own. On iPhone the accessibility sizes: 150 (`Limit.largeText`).
 Grey rows while a list comes: 5 (`Limit.skeletonRows`).
 
 ## Colours
@@ -473,16 +505,22 @@ That is iPhone. Android has the ripple.
 | Syncing | 正在同步 | Reached, getting what is new, for more than 2 s | Loading, Refreshing |
 | Delayed | 同步延迟 | Behind for 10 s, and the last check failed | Sync delayed, Degraded, Stale |
 | Reconnecting | 正在重连 | It was there a moment ago, the app tries again | Connecting again |
-| Clear search | 清除搜索 | Under “No matches for …”: empties the field, the list is back | Reset, Clear |
 | No conversations yet | 还没有对话 | A list of conversations that has none | No recent chats |
 | No project | 无项目 | A conversation that belongs to none | No Project, Outside of project |
 | New project | 新建项目 | Makes one, pinned under the list | New Project… |
 | New worktree | 新建 Worktree | The next conversation gets its own checkout | Create worktree |
 | Local | 本地 | What runs on your computers, over their projects | Desktop |
-| Cloud | 云端 | What runs without a computer of yours | Antigravity Cloud |
+| Clear search | 清除搜索 | Empties the search field: the button under “No matches for …”, and read aloud for the one in the field | Reset, Clear |
+| Show them all | 全部显示 | What a tap on “9 more” does, read aloud | Expand, Load more |
+| Cloud | 云端 | The name of the computer in the cloud, and what runs without one of yours | Antigravity Cloud, Remote |
+| The computer | 电脑 | Starts a sentence about a computer without a name | The host |
+| Your Google sign-in has expired. Sign in again, then retry. | Google 登录已过期。请重新登录，然后重试。 | The computer is reached through Google, and the sign-in on this phone ran out | Sign in again on the computer |
+| Not available | 不可用 | Only read aloud, for a row that can’t be picked. Its second line says why | Disabled |
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
 | {what} didn’t answer. | {what} 没有回应。 | The second line when it is there but nothing came back. what: its name | Host didn’t answer, Request timed out |
+| {what} answered with an error. | {what} 返回了错误。 | The second line when something came back that the app can’t use. what: its name | HTTP 500, what the computer wrote |
+| Sign in again on {what}, then retry. | 请在 {what} 上重新登录，然后重试。 | The computer rejected this phone. what: its name | Unauthorized, HTTP 401 |
 | Loading {what} | 正在加载{what} | Only read aloud, while grey bars show. what: artifacts · 产物 | Loading… |
 | No matches for “{what}” | 没有找到“{what}” | A search without results | No results |
 | You can start on {what}. | 可以先从 {what} 开始。 | After why the branches didn’t load. what: the default branch | Use {what} for now |
@@ -496,6 +534,9 @@ That is iPhone. Android has the ripple.
 | Read aloud | just now · 5 minutes ago · 3 hours ago · yesterday · 4 days ago · December 19 | the same |
 | While it runs | 0:42 · 6:12 · 1:04:09 | the same |
 | How long it took | 42s · 6m · 1h 4m | 42 秒 · 6 分钟 · 1 小时 4 分钟 |
+| Both of these, read aloud | 42 seconds · 6 minutes · 1 hour 4 minutes | the same |
 | Counts | 4/7 · 99+ · +128 −14 | the same |
 
 Hours while it is the same day or less than 12 hours ago. Yesterday is the day before today, not 24 hours. From the 7th day on it is a date, with the year if it isn’t this one. Made when it is shown, from the time itself, so it never gets old.
+
+A page that shows times makes them again every minute while it is on the screen, not in the background. A time that is missing, or more than a minute ahead of the phone’s clock, isn’t shown and takes no space.

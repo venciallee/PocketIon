@@ -64,6 +64,7 @@ private actor DedupeTestKmpEngineDouble: AntigravityKmpEnginePort {
     nonisolated let supportsNativeDurableOutbox: Bool
 
     private(set) var sendCalls: [(cascadeId: String, message: String, clientMessageId: String?)] = []
+    private(set) var stepReadCount = 0
     private var forcedRemoteSteps: [CascadeStep]
     private var shouldFailSyncSteps: Bool = false
     private var scriptedOutcomes: [KmpSendMessageResult]
@@ -126,7 +127,6 @@ private actor DedupeTestKmpEngineDouble: AntigravityKmpEnginePort {
                     currentStepIndex: 5,
                     totalSteps: 5,
                     updatedAt: Date(),
-                    relativeTimeLabel: "now",
                     statusSubtitle: "Running",
                     isPinned: false,
                     isArchived: false,
@@ -173,6 +173,7 @@ private actor DedupeTestKmpEngineDouble: AntigravityKmpEnginePort {
     }
 
     func syncSteps(cascadeId: String, knownStepCount: Int, isCloud: Bool, instanceUuidOverride: String?) async throws -> [CascadeStep] {
+        stepReadCount += 1
         if shouldFailSyncSteps {
             throw AntigravityRPCError.httpError(statusCode: 504, body: "GetCascadeTrajectorySteps timed out")
         }
@@ -274,6 +275,10 @@ private actor DedupeTestKmpEngineDouble: AntigravityKmpEnginePort {
 }
 
 final class DuplicateSendPreventionTests: XCTestCase {
+    /// How often a wait looks again, 10 ms apart: up to 10 s. A busy machine needs more than one second,
+    /// and a wait ends as soon as what it waits for is there.
+    private static let waitSteps = 1_000
+
 
     func testCloudRelaySanitizerPreservesClientMessageIdAndDeliveryStrategy() async throws {
         let host = RemoteHostInstance(
@@ -377,7 +382,7 @@ final class DuplicateSendPreventionTests: XCTestCase {
         XCTAssertEqual(targetRecorder.snapshot, [uuidA], "SendUserCascadeMessage must not fail over on 504")
         XCTAssertEqual(innerBodyRecorder.snapshot.count, 1)
         XCTAssertTrue(
-            innerBodyRecorder.snapshot[0].contains("\"clientMessageId\""),
+            innerBodyRecorder.snapshot.first?.contains("\"clientMessageId\"") == true,
             "Cloud Relay SendUserCascadeMessage must emit clientMessageId even for UNSPECIFIED deliveryStrategy"
         )
     }
@@ -418,7 +423,7 @@ final class DuplicateSendPreventionTests: XCTestCase {
         )
         XCTAssertTrue(connected)
         await Task.yield()
-        for _ in 0..<100 where store.isReplayingOutbox {
+        for _ in 0..<Self.waitSteps where store.isReplayingOutbox {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         store.outboxAutoReplayTask?.cancel()
@@ -429,7 +434,7 @@ final class DuplicateSendPreventionTests: XCTestCase {
         store.composerDraftText = "retryable prompt"
         XCTAssertTrue(store.sendCurrentDraft(bypassStreamingQueue: true))
 
-        for _ in 0..<100 where store.lastFailedSendByCascadeId["demo-live-cid"] == nil {
+        for _ in 0..<Self.waitSteps where store.lastFailedSendByCascadeId["demo-live-cid"] == nil {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         let persistedFailed = await projection.loadFailedSends().first(where: { $0.cascadeId == "demo-live-cid" })
@@ -438,7 +443,7 @@ final class DuplicateSendPreventionTests: XCTestCase {
         XCTAssertEqual(persistedFailed?.clientMessageId, firstClientId, "Failed send persistence must keep clientMessageId")
 
         store.retryLastFailedSend(for: "demo-live-cid")
-        for _ in 0..<100 {
+        for _ in 0..<Self.waitSteps {
             let calls = await engine.sendCalls
             if calls.count >= 2 { break }
             try? await Task.sleep(nanoseconds: 10_000_000)
@@ -446,8 +451,156 @@ final class DuplicateSendPreventionTests: XCTestCase {
 
         let calls = await engine.sendCalls
         XCTAssertEqual(calls.count, 2)
-        XCTAssertEqual(calls[0].clientMessageId, firstClientId)
-        XCTAssertEqual(calls[1].clientMessageId, firstClientId, "Manual retry must reuse the exact original clientMessageId")
+        XCTAssertEqual(calls.first?.clientMessageId, firstClientId)
+        XCTAssertEqual(calls.last?.clientMessageId, firstClientId, "Manual retry must reuse the exact original clientMessageId")
+    }
+
+    /// The shared store found the message on the host while checking before the retry, so nothing was sent.
+    @MainActor
+    func testRetryOfMessageFoundOnHostLoadsNothing() async throws {
+        let cid = "demo-live-cid"
+        let engine = DedupeTestKmpEngineDouble(
+            scriptedOutcomes: [
+                KmpSendMessageResult(
+                    resolvedCascadeId: cid,
+                    dispatchedLive: false,
+                    queuedInOutbox: false,
+                    errorMessage: "SendUserCascadeMessage timed out",
+                    deliveryOutcomeUnknown: true
+                ),
+                KmpSendMessageResult(
+                    resolvedCascadeId: cid,
+                    dispatchedLive: true,
+                    queuedInOutbox: false,
+                    endedByDeliveryCheck: true
+                )
+            ]
+        )
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("retry-found-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let projection = LocalProjectionStore(storageDirectory: tempDir)
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: projection,
+            secretStore: InMemorySecretStore(),
+            networkMonitor: NoopNetworkReachabilityMonitor(),
+            powerStateProvider: StaticPowerStateProvider(),
+            preferencesStore: InMemoryPreferencesStore(),
+            kmpEngine: engine
+        )
+        defer { store.suspendNetworkingForBackground() }
+        store.isDeviceNetworkReachable = true
+        let connected = await store.connectDirectLAN(
+            endpointURLString: "http://127.0.0.1:18787",
+            csrfToken: "csrf-verify",
+            hostName: "demo-mac"
+        )
+        XCTAssertTrue(connected)
+        store.activeCascadeId = cid
+        store.composerDraftText = "Run the tests"
+        XCTAssertTrue(store.sendCurrentDraft(bypassStreamingQueue: true))
+        for _ in 0..<200 where !store.hasFailedSend(for: cid) || store.hasInFlightSend(for: cid) {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(store.hasFailedSend(for: cid))
+        let readsBefore = await engine.stepReadCount
+
+        store.retryLastFailedSend(for: cid)
+        for _ in 0..<200 {
+            let sendCount = await engine.sendCalls.count
+            if sendCount == 2, !store.hasInFlightSend(for: cid) { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        let readsAfter = await engine.stepReadCount
+        XCTAssertEqual(readsAfter, readsBefore, "nothing was sent, so there is no answer to load")
+        XCTAssertFalse(store.hasFailedSend(for: cid))
+        XCTAssertFalse(store.hasPendingOptimisticUserTurn(for: cid))
+        XCTAssertNil(store.optimisticActiveUntilByCascadeId[cid])
+        XCTAssertFalse((store.stepsByCascadeId[cid] ?? []).contains(where: \.isOptimisticLocal))
+        XCTAssertNotEqual(store.summaries.first(where: { $0.cascadeId == cid })?.status, .inProgress)
+    }
+
+    /// The check before the retry could not tell. Where the message was first sent must not get lost.
+    @MainActor
+    func testRetryThatStaysUnconfirmedIsStillFoundAtItsOldPlace() async throws {
+        let cid = "demo-live-cid"
+        let unconfirmed = KmpSendMessageResult(
+            resolvedCascadeId: cid,
+            dispatchedLive: false,
+            queuedInOutbox: false,
+            errorMessage: "SendUserCascadeMessage timed out",
+            deliveryOutcomeUnknown: true
+        )
+        let stillUnconfirmed = KmpSendMessageResult(
+            resolvedCascadeId: cid,
+            dispatchedLive: false,
+            queuedInOutbox: false,
+            errorMessage: "Waiting to verify delivery on server before retrying",
+            deliveryOutcomeUnknown: true,
+            endedByDeliveryCheck: true
+        )
+        let engine = DedupeTestKmpEngineDouble(scriptedOutcomes: [unconfirmed, stillUnconfirmed])
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("retry-unclear-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: LocalProjectionStore(storageDirectory: tempDir),
+            secretStore: InMemorySecretStore(),
+            networkMonitor: NoopNetworkReachabilityMonitor(),
+            powerStateProvider: StaticPowerStateProvider(),
+            preferencesStore: InMemoryPreferencesStore(),
+            kmpEngine: engine
+        )
+        defer { store.suspendNetworkingForBackground() }
+        store.isDeviceNetworkReachable = true
+        let connected = await store.connectDirectLAN(
+            endpointURLString: "http://127.0.0.1:18787",
+            csrfToken: "csrf-verify",
+            hostName: "demo-mac"
+        )
+        XCTAssertTrue(connected)
+        func work(_ index: Int) -> CascadeStep {
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: index,
+                type: .plannerResponse,
+                status: .done,
+                plannerResponse: PlannerResponsePayload(response: "Working on step \(index)")
+            )
+        }
+        func receive(_ steps: [CascadeStep]) {
+            store.applyKmpLiveChatUpdate(
+                KmpLiveChatUpdate(cascadeId: cid, steps: steps, totalLength: 10, isSnapshotComplete: true)
+            )
+        }
+        func settle() async throws {
+            for _ in 0..<200 where !store.hasFailedSend(for: cid) || store.hasInFlightSend(for: cid) {
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+        }
+        store.activeCascadeId = cid
+        store.stepsByCascadeId[cid] = (0...4).map(work)
+        store.composerDraftText = "Run the tests"
+        XCTAssertTrue(store.sendCurrentDraft(bypassStreamingQueue: true))
+        try await settle()
+        XCTAssertTrue(store.hasFailedSend(for: cid))
+        XCTAssertFalse(store.isAwaitingUserTurn(for: cid), "a kept failure must not keep the conversation loading")
+        receive((6...9).map(work))
+        XCTAssertTrue(store.hasFailedSend(for: cid), "later steps are no answer")
+        XCTAssertEqual((store.stepsByCascadeId[cid] ?? []).compactMap(\.userInput).filter { !$0.isEmpty }, ["Run the tests"])
+
+        store.retryLastFailedSend(for: cid)
+        try await settle()
+        let sendCount = await engine.sendCalls.count
+        XCTAssertEqual(sendCount, 2)
+        XCTAssertTrue(store.hasFailedSend(for: cid))
+        XCTAssertFalse(store.isAwaitingUserTurn(for: cid))
+        XCTAssertEqual(store.lastFailedSendByCascadeId[cid]?.earliestStepIndex, 5)
+
+        let message = CascadeStep(cascadeId: cid, stepIndex: 5, type: .userInput, status: .done, userInput: "Run the tests")
+        receive((0...4).map(work) + [message] + (6...9).map(work))
+
+        XCTAssertFalse(store.hasFailedSend(for: cid))
+        XCTAssertEqual((store.stepsByCascadeId[cid] ?? []).compactMap(\.userInput).filter { !$0.isEmpty }, ["Run the tests"])
     }
 
     @MainActor
@@ -504,7 +657,7 @@ final class DuplicateSendPreventionTests: XCTestCase {
         )
         XCTAssertTrue(connected)
         await Task.yield()
-        for _ in 0..<100 where store.isReplayingOutbox {
+        for _ in 0..<Self.waitSteps where store.isReplayingOutbox {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         store.outboxAutoReplayTask?.cancel()
@@ -533,11 +686,11 @@ final class DuplicateSendPreventionTests: XCTestCase {
 
         let pendingAfterRetry1 = await projection.loadPendingOutbox()
         XCTAssertEqual(pendingAfterRetry1.count, 1)
-        XCTAssertEqual(pendingAfterRetry1[0].wasDispatchedOnline, true, "Failed replay attempt must set wasDispatchedOnline=true")
-        XCTAssertEqual(pendingAfterRetry1[0].clientMessageId, "msg-stable-559")
+        XCTAssertEqual(pendingAfterRetry1.first?.wasDispatchedOnline, true, "Failed replay attempt must set wasDispatchedOnline=true")
+        XCTAssertEqual(pendingAfterRetry1.first?.clientMessageId, "msg-stable-559")
         let callsAfterRetry1 = await engine.sendCalls
         XCTAssertEqual(callsAfterRetry1.count, 1)
-        XCTAssertEqual(callsAfterRetry1[0].clientMessageId, "msg-stable-559")
+        XCTAssertEqual(callsAfterRetry1.first?.clientMessageId, "msg-stable-559")
 
         await engine.setForcedRemoteSteps([
             deliveredStep,
@@ -645,7 +798,7 @@ final class DuplicateSendPreventionTests: XCTestCase {
         )
         XCTAssertTrue(connected)
         await Task.yield()
-        for _ in 0..<100 where store.isReplayingOutbox {
+        for _ in 0..<Self.waitSteps where store.isReplayingOutbox {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         store.outboxAutoReplayTask?.cancel()
@@ -657,7 +810,7 @@ final class DuplicateSendPreventionTests: XCTestCase {
         store.activeRoute = .cascadeChat("cas-0ff10001")
         store.composerDraftText = "offline draft prompt"
         XCTAssertTrue(store.sendCurrentDraft(bypassStreamingQueue: true))
-        for _ in 0..<100 {
+        for _ in 0..<Self.waitSteps {
             let calls = await engine.sendCalls
             if !calls.isEmpty { break }
             try? await Task.sleep(nanoseconds: 10_000_000)
@@ -755,7 +908,6 @@ final class DuplicateSendPreventionTests: XCTestCase {
                 currentStepIndex: 0,
                 totalSteps: 0,
                 updatedAt: Date(),
-                relativeTimeLabel: "now",
                 statusSubtitle: "Idle",
                 isPinned: false,
                 isArchived: false,
@@ -806,7 +958,7 @@ final class DuplicateSendPreventionTests: XCTestCase {
         )
 
         await engine.releaseGatedSend()
-        for _ in 0..<100 {
+        for _ in 0..<Self.waitSteps {
             let calls = await engine.sendCalls
             if calls.count >= 2 && !store.hasInFlightSend(for: "srv-ios-fifo-1") {
                 break
@@ -816,9 +968,9 @@ final class DuplicateSendPreventionTests: XCTestCase {
 
         let finalCalls = await engine.sendCalls
         XCTAssertEqual(finalCalls.map(\.message), ["first with images", "second without images"])
-        XCTAssertEqual(finalCalls[0].cascadeId, draftCid)
+        XCTAssertEqual(finalCalls.first?.cascadeId, draftCid)
         XCTAssertEqual(
-            finalCalls[1].cascadeId,
+            finalCalls.last?.cascadeId,
             "srv-ios-fifo-1",
             "Message 2 must adopt the server UUID migrated by Message 1"
         )
@@ -898,7 +1050,7 @@ final class DuplicateSendPreventionTests: XCTestCase {
         )
         XCTAssertTrue(connected)
         await Task.yield()
-        for _ in 0..<100 where store.isReplayingOutbox {
+        for _ in 0..<Self.waitSteps where store.isReplayingOutbox {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         store.outboxAutoReplayTask?.cancel()
@@ -1020,7 +1172,7 @@ final class DuplicateSendPreventionTests: XCTestCase {
         )
         XCTAssertTrue(connected)
         await Task.yield()
-        for _ in 0..<100 where store.isReplayingOutbox {
+        for _ in 0..<Self.waitSteps where store.isReplayingOutbox {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         store.outboxAutoReplayTask?.cancel()

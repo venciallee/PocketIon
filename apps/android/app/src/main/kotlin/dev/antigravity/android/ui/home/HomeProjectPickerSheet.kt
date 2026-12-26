@@ -174,7 +174,7 @@ private fun NoRepositoriesRow(noRepositories: NoRepositories) {
     ) {
         Text(
             text = if (noRepositories.isSyncing) {
-                tr("Syncing repositories...", "正在同步仓库…")
+                tr("Syncing repositories…", "正在同步仓库…")
             } else {
                 tr("No repositories on ${noRepositories.computer}", "${noRepositories.computer} 上暂无仓库")
             },

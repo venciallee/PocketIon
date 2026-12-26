@@ -177,10 +177,10 @@ public struct AddContextSheetView: View {
         let toolRows: CGFloat = isCloudSession ? 3 : (isGoogleDriveEnabled ? 6 : 5)
         let sectionTitle: CGFloat = 26
         return PocketIonSpacing.s16
-            + (hasTiles ? 52 + PocketIonSpacing.s16 : 0)
+            + (hasTiles ? 52 + PocketIonSpacing.sectionGap : 0)
             + (isCloudSession ? 0 : sectionTitle)
             + toolRows * (PocketIonSpacing.listRowHeightSubtitle + 1)
-            + PocketIonSpacing.s16 + sectionTitle + PocketIonSpacing.streamCardMinHeight
+            + PocketIonSpacing.sectionGap + sectionTitle + PocketIonSpacing.streamCardMinHeight
             + PocketIonSpacing.s20
     }
 
@@ -512,9 +512,9 @@ public struct AddContextSheetView: View {
 
     public var body: some View {
         if isPresentedAsNativeSheet {
-            modeBody.modifier(sheetPresentation)
+            modeBody.pageNow().modifier(sheetPresentation)
         } else {
-            modeBody
+            modeBody.pageNow()
         }
     }
 
@@ -699,7 +699,7 @@ public struct AddContextSheetView: View {
 
     private var liveMenuRootContent: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.sectionGap) {
                 // 1. Mobile-Native Device Media & File Uploads (available in both Cloud & Remote Control)
                 if onPickPhotos != nil || onPickDeviceFile != nil {
                     HStack(spacing: PocketIonSpacing.s10) {
@@ -1287,7 +1287,6 @@ public struct AddContextSheetView: View {
             PocketIonListRow(
                 leading: .fileIcon(path: item.title, isDirectory: item.category == .folder),
                 title: item.title,
-                subtitle: item.subtitle.isEmpty ? nil : item.subtitle,
                 subtitleIsMonospaced: true,
                 showsChevron: false,
                 minHeight: PocketIonSpacing.listRowHeightSingle
@@ -1307,6 +1306,7 @@ public struct AddContextSheetView: View {
                         .frame(width: 24, height: 24)
                 }
             }
+            .subtitle(item.timedSubtitle(lang))
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("ctx-row-\(item.id)")
@@ -1570,8 +1570,8 @@ public struct AddContextSheetView: View {
                                             }
                                         }
                                     }
-                                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                                    .antigravityGlassSheetCard(cornerRadius: 18)
+                                    .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
+                                    .antigravityGlassSheetCard(cornerRadius: PocketIonRadii.card)
                                 }
                             }
                         }

@@ -367,8 +367,8 @@ private struct LiveActivityElapsedLabel: View {
         Group {
             if state.shouldShowLiveTimer(isStale: isStale), let startedAt = state.startedAt {
                 LiveActivityRunningClock(startedAt: startedAt, alignment: alignment)
-            } else {
-                Text(state.formattedElapsed)
+            } else if let elapsed = state.formattedElapsed {
+                Text(elapsed)
             }
         }
         .font(.system(size: fontSize, weight: .regular, design: .monospaced))
@@ -382,10 +382,12 @@ private struct LiveActivityElapsedLabel: View {
 private struct LiveActivityRelativeAgeText: View {
     let finishedAt: Date
     let fontSize: CGFloat
+    let isZh: Bool
 
-    init(finishedAt: Date, fontSize: CGFloat = 12) {
+    init(finishedAt: Date, fontSize: CGFloat = 12, isZh: Bool) {
         self.finishedAt = finishedAt
         self.fontSize = fontSize
+        self.isZh = isZh
     }
 
     var body: some View {
@@ -394,6 +396,8 @@ private struct LiveActivityRelativeAgeText: View {
             .monospacedDigit()
             .foregroundStyle(LiveActivityStyle.inkSecondary)
             .lineLimit(1)
+            // The system writes this text, in the phone's language unless it is told the app's.
+            .environment(\.locale, Locale(identifier: isZh ? "zh-Hans" : "en"))
     }
 }
 
@@ -712,7 +716,7 @@ public struct AntigravityExpandedIslandBottomView: View {
                                     .font(.system(size: DynamicIslandExpandedLayout.statusFontSize, weight: .medium))
                                     .foregroundStyle(LiveActivityStyle.amber)
                                     .lineLimit(1)
-                                if hasSwitcher {
+                                if hasSwitcher && state.formattedElapsed != nil {
                                     Text("·")
                                         .font(.system(size: DynamicIslandExpandedLayout.statusFontSize))
                                         .foregroundStyle(LiveActivityStyle.inkSecondary)
@@ -791,7 +795,8 @@ public struct AntigravityExpandedIslandBottomView: View {
                                     .foregroundStyle(LiveActivityStyle.inkSecondary)
                                 LiveActivityRelativeAgeText(
                                     finishedAt: finishedAt,
-                                    fontSize: DynamicIslandExpandedLayout.statusFontSize
+                                    fontSize: DynamicIslandExpandedLayout.statusFontSize,
+                                    isZh: isZh
                                 )
                             }
                         }
@@ -853,7 +858,7 @@ public struct AntigravityExpandedIslandBottomView: View {
                                     .foregroundStyle(LiveActivityStyle.inkSecondary)
                                     .lineLimit(1)
                             }
-                            if hasSwitcher {
+                            if hasSwitcher && state.formattedElapsed != nil {
                                 if state.expandedStepCounterLabel(isChinese: isZh) != nil {
                                     Text("·")
                                         .font(.system(size: 12))
@@ -1128,7 +1133,7 @@ public struct AntigravityLiveActivityView: View {
                 if isJustRead {
                     EmptyView()
                 } else if isUnreadOrFailed, let finishedAt = state.finishedAt {
-                    LiveActivityRelativeAgeText(finishedAt: finishedAt, fontSize: 13)
+                    LiveActivityRelativeAgeText(finishedAt: finishedAt, fontSize: 13, isZh: isZh)
                         .frame(maxWidth: 72, alignment: .trailing)
                 } else if state.phase == .running || state.phase == .waitingApproval {
                     LiveActivityElapsedLabel(state: state, isStale: effectiveStale)
@@ -1343,7 +1348,7 @@ public struct AntigravityLiveActivityView: View {
                         Text("·")
                             .font(.system(size: 12))
                             .foregroundStyle(LiveActivityStyle.inkSecondary)
-                        LiveActivityRelativeAgeText(finishedAt: finishedAt, fontSize: 12)
+                        LiveActivityRelativeAgeText(finishedAt: finishedAt, fontSize: 12, isZh: isZh)
                     }
                 } else {
                     Text(state.rowSubtitle(agent, isChinese: isZh))

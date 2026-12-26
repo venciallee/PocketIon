@@ -7,7 +7,7 @@ extension AntigravitySessionStore {
     public static func makeRichMediaStressVerificationStore() -> AntigravitySessionStore {
         let store = makeESDDVerificationStore()
         let cid = "stress-rich-media-cascade"
-        let now = Date()
+        let now = madeUpNow
 
         let sampleMp4Data = Data(base64Encoded: RichMediaStressPayload.tinyValidMp4Base64) ?? Data()
         let sampleJpgData = Data(base64Encoded: RichMediaStressPayload.hdCardJpegBase64) ?? Data()
@@ -157,9 +157,193 @@ extension AntigravitySessionStore {
         store.currentRoute = .chatAndComposer
         return store
     }
+
+    /// Deterministic offline stress fixture for benchmarking Markdown file preview opening & scrolling
+    /// (`pocketion://verify/markdown-preview-stress`): seeds two long technical Markdown files
+    /// (full rich doc with Mermaid diagrams + control doc without Mermaid) into the embed cache and
+    /// presents them as tappable file rows in a chat reply.
+    public static func makeMarkdownPreviewStressVerificationStore() -> AntigravitySessionStore {
+        let store = makeESDDVerificationStore()
+        let cid = "stress-markdown-preview-cascade"
+        let now = madeUpNow
+
+        let fullUri = "file:///Users/dev/.pocketion/stress/architecture-deep-dive.md"
+        let controlUri = "file:///Users/dev/.pocketion/stress/architecture-no-mermaid.md"
+        let fullMarkdown = RichMediaStressPayload.longArchitectureMarkdown(includeMermaid: true)
+        let controlMarkdown = RichMediaStressPayload.longArchitectureMarkdown(includeMermaid: false)
+
+        store.storeResolvedEmbedInCache(
+            ResolvedEmbedResource(
+                uri: fullUri,
+                normalizedPath: "/Users/dev/.pocketion/stress/architecture-deep-dive.md",
+                mimeType: "text/markdown",
+                textContent: fullMarkdown,
+                binaryData: nil,
+                source: .artifactSnapshot
+            )
+        )
+        store.storeResolvedEmbedInCache(
+            ResolvedEmbedResource(
+                uri: controlUri,
+                normalizedPath: "/Users/dev/.pocketion/stress/architecture-no-mermaid.md",
+                mimeType: "text/markdown",
+                textContent: controlMarkdown,
+                binaryData: nil,
+                source: .artifactSnapshot
+            )
+        )
+
+        let steps: [CascadeStep] = [
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 0,
+                type: .userInput,
+                status: .done,
+                createdAt: now.addingTimeInterval(-30),
+                userInput: "Generate the architecture deep dive Markdown report for preview benchmarking."
+            ),
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 1,
+                type: .plannerResponse,
+                status: .done,
+                createdAt: now.addingTimeInterval(-10),
+                plannerResponse: PlannerResponsePayload(
+                    response: """
+                    Generated two long Markdown files for preview benchmarking:
+
+                    <agent-embed src="\(fullUri)" title="architecture-deep-dive.md"></agent-embed>
+                    <agent-embed src="\(controlUri)" title="architecture-no-mermaid.md"></agent-embed>
+                    """
+                )
+            )
+        ]
+
+        let summary = CascadeSummary(
+            cascadeId: cid,
+            title: "Markdown Preview Stress",
+            projectSlug: "ledger-svc",
+            workspaceUri: "file:///Users/dev/code/ledger-svc",
+            status: .done,
+            stepCount: steps.count,
+            currentStepIndex: steps.count,
+            totalSteps: steps.count,
+            updatedAt: now,
+            statusSubtitle: "Done · \(steps.count) steps",
+            isUnread: false,
+            originInstanceUuid: store.activeHost.instanceId,
+            originHostName: store.activeHost.hostname,
+            hasResolvedTitle: true
+        )
+        store.summaries.insert(summary, at: 0)
+        store.stepsByCascadeId[cid] = steps
+        store.confirmedServerStepsByCascadeId[cid] = steps
+        store.activeCascadeId = cid
+        store.activeRoute = .cascadeChat(cid)
+        store.currentRoute = .chatAndComposer
+        return store
+    }
 }
 
 private enum RichMediaStressPayload {
+    static func longArchitectureMarkdown(includeMermaid: Bool) -> String {
+        var sections: [String] = []
+        sections.append("""
+        # Protocol 2024–2026 演进全景与源码级原理深度剖析
+
+        > 调研基准时间：2026 年 12 月 24 日
+        > 源码分析基准：直接基于 `github.com/protocol-spec` 下 7 个官方最新仓库（`core-spec`、`typescript-sdk` v2、`ext-tasks`、`ext-apps` v2.2.0、`ext-events`、`ext-skills`、`ext-server-card`）的真实规范文档、Schema 与生产级源码。
+        """)
+
+        for idx in 1...8 {
+            sections.append("""
+            ## \(idx). 架构演进第 \(idx) 阶段：从「本地有状态管道」到「云原生无状态基础设施」
+
+            短短两年间，开放协议完成了从内部胶水层到分布式标准的蜕变。回看核心模块 `StreamableHTTPTransport`、`SessionStore`、`JSONRPCMessageRouter`、`OAuthTokenVerifier`、`CapabilityNegotiator` 与 `BackpressureQueue` 的演进主线，可以看到清晰的工程分层：无状态路由、可缓存响应、扩展解耦与零信任鉴权。
+
+            > [!NOTE]
+            > 第 \(idx) 节验证要点：检查 `protocolVersion: "2026-07-28"` 握手帧、`Mcp-Session-Id` 响应头、`Last-Event-ID` 断线续传游标，以及 `notifications/progress` 增量流控策略。
+
+            ### \(idx).1 核心链路与状态流转（`2026-07-28` 破立重构）
+
+            1. **传输层解耦**：通过 `POST /rpc` 与按需 `GET /events` SSE 流分离请求与推送，避免长连接绑定单机进程。
+            2. **状态外置**：将 `sessionId`、`cursorToken`、`pendingRequests` 与 `negotiatedCapabilities` 全部下沉至外部存储，支持滚动升级与多活切换。
+            3. **并发背压**：每个 `TaskWorker` 维护独立令牌桶，结合 `retryAfterMs` 与 `maxInFlight` 防止下游雪崩。
+            4. **安全边界**：在 `Authorization: Bearer` 校验之前拒绝未注册的 `Origin` 与 `Host`，严格执行 `PKCE S256` 与受众绑定（`aud`）。
+
+            - 参考实现：`packages/core/src/transport/streamableHttp.ts`（`handlePostRequest`、`attachEventStream`）
+            - 校验逻辑：`packages/auth/src/oauth/tokenValidator.ts`（`verifyAudience`、`enforceScope`）
+            - 回退策略：`packages/client/src/reconnect/backoffPolicy.ts`（`computeJitterDelay`、`resumeFromCursor`）
+            """)
+
+            if includeMermaid {
+                let diagram: String
+                if idx % 2 == 1 {
+                    diagram = """
+                    ```mermaid
+                    flowchart LR
+                      A\(idx)["2024-11-05<br/>初版落地<br/>Stdio + HTTP+SSE<br/>强会话双向流"] --> B\(idx)["2025-03-26<br/>远程化起步<br/>Streamable HTTP<br/>OAuth 2.1 初版"]
+                      B\(idx) --> C\(idx)["2025-11-25<br/>无状态扩展<br/>Tasks + Apps<br/>独立事件游标"]
+                      C\(idx) --> D\(idx)["2026-07-28<br/>云原生重构<br/>Zero-Trust Mesh<br/>分层能力协商"]
+                    ```
+                    """
+                } else {
+                    diagram = """
+                    ```mermaid
+                    sequenceDiagram
+                      participant Client as Client #\(idx)
+                      participant Edge as Edge Gateway
+                      participant Worker as Stateless Worker
+                      participant Store as Session Store
+                      Client->>Edge: POST /rpc (initialize, Bearer JWT)
+                      Edge->>Worker: Forward + Verified Claims
+                      Worker->>Store: Load Capabilities & Cursor
+                      Store-->>Worker: Snapshot v\(idx).4
+                      Worker-->>Client: 200 OK (Mcp-Session-Id, SSE Upgrade)
+                    ```
+                    """
+                }
+                sections.append(diagram)
+            }
+
+            sections.append("""
+            ### \(idx).2 协议版本横向对比（Stage \(idx)）
+
+            | 维度 / Dimension | `2024-11-05` | `2025-03-26` | `2025-11-25` | `2026-07-28` | 目标 SLA |
+            | :--- | :---: | :---: | :---: | :---: | :---: |
+            | 传输模型 (`Transport`) | `Stdio + SSE` | `Streamable HTTP` | `Hybrid SSE` | `Stateless HTTP/2` | `99.99%` |
+            | 冷启动耗时 (`p95`) | `412 ms` | `285 ms` | `164 ms` | `78 ms` | `< 100 ms` |
+            | 断线恢复 (`Last-Event-ID`) | 不支持 | 实验性 | 单机游标 | 全局有序游标 | `0 丢帧` |
+            | 鉴权模型 (`Auth`) | 无内置 | `OAuth 2.1` | `RFC 9728` | `Zero-Trust + PKCE` | `100% 校验` |
+            | 单节点并发 (`Connections`) | `1,200` | `8,500` | `24,000` | `64,000` | `>= 50,000` |
+
+            ### \(idx).3 关键实现片段（Stage \(idx)）
+
+            ```typescript
+            export async function dispatchStage\(idx)Request(
+              ctx: TransportContext,
+              envelope: JsonRpcRequest,
+              cursor: string | null
+            ): Promise<DispatchOutcome> {
+              const claims = await ctx.verifier.verifyBearer(ctx.headers.authorization);
+              if (!claims.scopes.includes("rpc:invoke")) {
+                return { status: 403, retryAfterMs: 0, error: "insufficient_scope" };
+              }
+              const session = await ctx.store.loadOrCreate(claims.subject, cursor);
+              const result = await ctx.router.execute(envelope, {
+                sessionId: session.id,
+                deadlineMs: Math.min(envelope.timeoutMs ?? 15_000, 30_000),
+                traceId: ctx.traceId,
+              });
+              return { status: 200, retryAfterMs: 0, payload: result };
+            }
+            ```
+            """)
+        }
+
+        return sections.joined(separator: "\n\n")
+    }
+
     static func interactiveChartHTML(index: Int) -> String {
         let bars = (0..<8).map { i -> String in
             let h = 28 + ((index * 19 + i * 23) % 72)

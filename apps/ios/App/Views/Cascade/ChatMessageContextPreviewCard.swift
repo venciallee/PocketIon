@@ -55,8 +55,8 @@ internal struct ChatMessageContextPreviewCard: View {
 /// Compact opaque card preview for grouped list rows, section headers, and embed headers
 /// whose in-place background is transparent (provided by a parent card or canvas).
 internal struct CompactContextPreviewCard: View {
-    let title: String
-    var subtitle: String? = nil
+    let title: TimedText
+    var subtitle: TimedText? = nil
     var subtitleIsMonospaced: Bool = false
     var systemImage: String? = nil
     var accentSlot: PocketIonAccentSlot? = nil
@@ -75,14 +75,14 @@ internal struct CompactContextPreviewCard: View {
             }
 
             VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                Text(title)
+                title
                     .pocketIonFont(.calloutSemibold, maxPointSize: 19)
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .lineLimit(2)
                     .truncationMode(.tail)
 
                 if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
+                    subtitle
                         .pocketIonFont(subtitleIsMonospaced ? .monoSmall : .footnote, maxPointSize: 15)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .lineLimit(2)
@@ -95,5 +95,25 @@ internal struct CompactContextPreviewCard: View {
         .padding(.vertical, PocketIonSpacing.s14)
         .frame(width: 312, alignment: .leading)
         .background(AntigravityTheme.surfaceCard)
+        // A preview is outside its page and doesn't get the clock of it.
+        .pageNow()
+    }
+}
+
+extension CompactContextPreviewCard {
+    init(
+        title: String,
+        subtitle: String? = nil,
+        subtitleIsMonospaced: Bool = false,
+        systemImage: String? = nil,
+        accentSlot: PocketIonAccentSlot? = nil
+    ) {
+        self.init(
+            title: TimedText([title], nil, .english),
+            subtitle: subtitle.map { TimedText([$0], nil, .english) },
+            subtitleIsMonospaced: subtitleIsMonospaced,
+            systemImage: systemImage,
+            accentSlot: accentSlot
+        )
     }
 }

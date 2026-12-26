@@ -140,7 +140,7 @@ private struct HomeProjectRow: View {
                 title: title, titleLines: 2, titleWeight: .regular, subtitle: path, isSelected: isChosen
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pocketIonRow)
     }
 }
 

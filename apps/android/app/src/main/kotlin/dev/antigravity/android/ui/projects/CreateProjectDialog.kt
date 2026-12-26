@@ -107,6 +107,7 @@ fun CreateProjectScreen(
         PocketIonModalSheet(
             title = if (folders != null) tr("Choose folder", "选择目录") else UeWords.newProject(LocalAppLanguage.current),
             onDismiss = onDismiss,
+            isDirty = form.isDirty,
             showCloseButton = true,
             onClose = if (folders != null) form::leaveFolders else onDismiss,
             closeTestTag = if (folders != null) "btn-cancel-folder-picker" else "btn-cancel-create-project",

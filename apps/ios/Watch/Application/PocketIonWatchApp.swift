@@ -73,16 +73,19 @@ public struct WatchRootContainerView: View {
             } else {
                 NavigationStack(path: $store.navigationPath) {
                     WatchSessionsListView(store: store)
+                        .watchPageNow()
                         .navigationDestination(for: WatchNavigationDestination.self) { destination in
                             switch destination {
                             case .devices:
                                 WatchDevicesView(store: store) {
                                     popNavigation()
                                 }
+                                .watchPageNow()
                             case .chat(let cascadeId):
                                 WatchChatStreamView(store: store, cascadeId: cascadeId) {
                                     popNavigation()
                                 }
+                                .watchPageNow()
                             case .artifact(let cascadeId):
                                 WatchArtifactSummaryView(store: store, cascadeId: cascadeId) {
                                     popNavigation()

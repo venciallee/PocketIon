@@ -538,7 +538,6 @@ struct ChatScrollAndPagedHistoryTests {
                 currentStepIndex: 419,
                 totalSteps: 419,
                 updatedAt: Date(),
-                relativeTimeLabel: "now",
                 originInstanceUuid: host.instanceId,
                 originHostName: host.hostname
             )
@@ -635,7 +634,6 @@ struct ChatScrollAndPagedHistoryTests {
                 currentStepIndex: 700,
                 totalSteps: 700,
                 updatedAt: Date(),
-                relativeTimeLabel: "now",
                 originInstanceUuid: host.instanceId,
                 originHostName: host.hostname
             )
@@ -723,7 +721,6 @@ struct ChatScrollAndPagedHistoryTests {
                 currentStepIndex: 380,
                 totalSteps: 380,
                 updatedAt: Date(),
-                relativeTimeLabel: "now",
                 originInstanceUuid: host.instanceId,
                 originHostName: host.hostname
             )
@@ -1223,6 +1220,33 @@ struct ChatScrollAndPagedHistoryTests {
         for i in 1...10 {
             #expect(store.cachedEmbedResource(for: "file:///Users/dev/.pocketion/stress/frame-\(i).jpg")?.isImage == true)
         }
+    }
+
+    @Test("Offline markdown preview stress fixture seeds full rich doc and no-mermaid control doc")
+    @MainActor
+    func markdownPreviewStressFixtureSeedsFullAndControlDocs() {
+        let store = AntigravitySessionStore.makeMarkdownPreviewStressVerificationStore()
+        #expect(store.activeCascadeId == "stress-markdown-preview-cascade")
+        let full = store.cachedEmbedResource(for: "file:///Users/dev/.pocketion/stress/architecture-deep-dive.md")
+        let control = store.cachedEmbedResource(for: "file:///Users/dev/.pocketion/stress/architecture-no-mermaid.md")
+        let fullText = full?.textContent ?? ""
+        let controlText = control?.textContent ?? ""
+        #expect(!fullText.isEmpty && !controlText.isEmpty)
+
+        let fullBlocks = AntigravityMarkdownParser.parse(fullText)
+        let controlBlocks = AntigravityMarkdownParser.parse(controlText)
+        let fullMermaidCount = fullBlocks.filter {
+            if case .mermaid = $0 { return true }
+            if case .codeBlock(_, let lang, _) = $0 { return lang?.lowercased() == "mermaid" }
+            return false
+        }.count
+        let controlMermaidCount = controlBlocks.filter {
+            if case .mermaid = $0 { return true }
+            if case .codeBlock(_, let lang, _) = $0 { return lang?.lowercased() == "mermaid" }
+            return false
+        }.count
+        #expect(fullMermaidCount == 8)
+        #expect(controlMermaidCount == 0)
     }
 
     @Test

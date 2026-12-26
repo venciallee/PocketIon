@@ -2,17 +2,6 @@ import SwiftUI
 
 // What a sheet says about itself. `PocketIonModalSheet` draws it.
 
-/// How high a sheet opens.
-public enum PocketIonSheetKind: Sendable, Hashable {
-    /// Something to pick or look up. Opens half, or as high as its rows if they need less, and goes full when the list
-    /// is scrolled, the grabber is pulled or the search field is tapped.
-    case list
-    /// As tall as its content. It doesn't grow, so it has no grabber.
-    case short
-    /// Something to fill in. Full from the start. With something typed, a swipe doesn't close it.
-    case form
-}
-
 /// How to leave a sheet, always at the left. There is no Done: a choice applies when it is tapped.
 public struct PocketIonSheetWayOut {
     enum Kind: Hashable { case close, back, cancel }

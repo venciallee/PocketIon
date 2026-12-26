@@ -605,9 +605,16 @@ final class UnknownTotalAndHostOwnershipTests: XCTestCase {
         XCTAssertTrue(probe.isSelectedHostOnline)
         XCTAssertLessThan(probeElapsed, 1.0, "Active host must NOT block behind slow peer, took \(probeElapsed)s")
 
-        // 2. Bounded history page shares ONE monotonic budget (0.8s total, 0.45s single attempt -> 1 shrink retry within remaining 0.35s, total <= 1.2s!)
+        // 2. Bounded history page shares ONE monotonic budget. The clock jumps to 1.6s before its end once the first
+        // read is out, so a slow machine cannot use up what the shrink retry needs. With a budget of its own that
+        // retry would wait for the 30s answer below.
         box.clear()
-        await client.configureTestBoundedPageBudgets(totalSeconds: 0.8, singleAttemptCapSeconds: 0.45, minShrinkBudgetSeconds: 0.15)
+        await client.configureTestBoundedPageBudgets(totalSeconds: 60, singleAttemptCapSeconds: 1, minShrinkBudgetSeconds: 0.15)
+        let clockStart = await client.monotonicClockMs()
+        await client.configureTestMonotonicClock {
+            let isFirstReadOut = box.snapshot().contains { $0.method == "StreamAgentStateUpdates" }
+            return clockStart + (isFirstReadOut ? 58_400 : 0)
+        }
         UnknownTotalMockURLProtocol.storage.setAsyncHandler { req in
             let url = req.url ?? URL(string: "https://antigravity.google.com")!
             if url.path.hasSuffix("/ListInstances") {
@@ -618,7 +625,7 @@ final class UnknownTotalAndHostOwnershipTests: XCTestCase {
             }
             let call = Self.parseRelayCall(path: url.path, body: req.httpBody ?? Data())
             box.append(call)
-            try await Task.sleep(nanoseconds: 3_000_000_000)
+            try await Task.sleep(nanoseconds: 30_000_000_000)
             return (Self.makeHTTPResponse(url: url, status: 504), Data())
         }
 
@@ -635,7 +642,7 @@ final class UnknownTotalAndHostOwnershipTests: XCTestCase {
             XCTAssertEqual(code, 504)
         }
         let pageElapsed = Date().timeIntervalSince(pageStart)
-        XCTAssertLessThan(pageElapsed, 1.3, "Bounded page must share single monotonic budget, took \(pageElapsed)s")
+        XCTAssertLessThan(pageElapsed, 15, "Bounded page must share single monotonic budget, took \(pageElapsed)s")
         let pageCalls = box.snapshot().filter { $0.method == "StreamAgentStateUpdates" }
         XCTAssertEqual(pageCalls.count, 2, "Expected 1 initial fetch + 1 shrink retry")
         XCTAssertEqual(pageCalls.first?.boundsStart, 100)

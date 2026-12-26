@@ -3,7 +3,7 @@ import SwiftUI
 
 // MARK: - 1. Grouped Content Card & Board 005 Inset Hairline Divider
 
-/// Solid content-layer grouped card container (`18pt` continuous corners, `#131416` dark / `#FFFFFF` light,
+/// Solid content-layer grouped card container (`PocketIonRadii.card`, continuous corners, `#131416` dark / `#FFFFFF` light,
 /// `1pt` hairline border, zero offscreen shadow — Board 002, Board 005 & `v2-ds-standard`).
 public struct PocketIonGroupedCard<Content: View>: View {
     public var cornerRadius: CGFloat
@@ -78,12 +78,19 @@ public extension View {
     }
 }
 
+/// The title of a section grows with the text size up to here.
+enum PocketIonSectionEyebrowSize {
+    static let max: CGFloat = 16
+}
+
 /// Section eyebrow label placed above grouped cards (`footnoteSemibold` `13pt`, secondary ink).
 /// It starts and ends on the card's own edge (`16pt` from the screen, UE `v2-ds-pages`), never `4pt` inside it.
 public struct PocketIonSectionEyebrow<Trailing: View>: View {
     public var title: String
     public var horizontalPadding: CGFloat
     private let trailing: Trailing
+
+    @Environment(\.pocketIonLargestText) private var largestText
 
     public init(
         _ title: String,
@@ -98,9 +105,14 @@ public struct PocketIonSectionEyebrow<Trailing: View>: View {
     public var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s8) {
             Text(title)
-                .pocketIonFont(.eyebrow, maxPointSize: 16)
+                .pocketIonFont(
+                    .eyebrow,
+                    maxPointSize: PocketIonTypography.Style.eyebrow
+                        .largestPointSize(largestText, otherwise: PocketIonSectionEyebrowSize.max)
+                )
                 .foregroundStyle(AntigravityTheme.inkSecondary)
-                .lineLimit(1)
+                .lineLimit(largestText == nil ? 1 : 3)
+                .fixedSize(horizontal: false, vertical: largestText != nil)
 
             Spacer(minLength: PocketIonSpacing.s8)
 
@@ -140,29 +152,35 @@ public enum PocketIonRowLeading {
 /// - Lead slot: `34pt` wide (always)
 /// - Lead → text gap: `12pt` (text starts at `x = 62pt`)
 /// - Text → trailing gap: `12pt`
-/// - Trailing inset: `16pt`, the same as the leading one (UE `v2-ds-pages`); Home and stream cards pass `14pt`
-/// - Height: `54pt` single-line / `60pt` with subtitle
+/// - Trailing inset: `16pt`, the same as the leading one (`v2-ds-standard`)
+/// - Least height: `listRowHeightSingle`, `listRowHeightSubtitle` with subtitle
+///
+/// In a sheet a row that can be tapped is the label of a button with `.buttonStyle(.pocketIonRow)`. When it can't be
+/// picked, disable that button: the row then draws itself so, and nobody can tap it. `isDisabled` is for a row without a
+/// button.
 public struct PocketIonListRow<Trailing: View>: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.pocketIonIsSheetRow) private var isSheetRow
+    @Environment(\.isEnabled) private var isEnabled
 
     public var leading: PocketIonRowLeading?
     public var title: String
     /// The title as it is drawn, in more than one colour or weight. `title` stays what is read aloud.
     public var titleParts: AttributedString?
     public var titleColor: Color
+    /// More than one for names that differ only at their end, or where large text must not be cut off.
     public var titleLines: Int
     /// Regular in a list to pick from: there only the picked one is semibold.
     public var titleWeight: Font.Weight
     public var subtitle: String?
-    /// The same for the second line.
-    public var subtitleParts: AttributedString?
     public var subtitleColor: Color
     public var subtitleIsMonospaced: Bool
     public var subtitleLineLimit: Int
     /// The dot of the state the second line starts with ("Needs review" is amber).
     public var subtitleDot: PocketIonAccentSlot?
+    /// The words of that state, in its colour. `subtitle` is what comes after them.
+    public var subtitleState: String?
     public var trailingValue: String?
     /// How the value is read aloud: "5 hours ago" for "5h".
     public var trailingValueSpoken: String?
@@ -170,11 +188,15 @@ public struct PocketIonListRow<Trailing: View>: View {
     public var showsChevron: Bool
     /// The one that is picked: semibold, with a check at the right.
     public var isSelected: Bool
-    /// Can't be picked. The second line says why, so it stays readable.
+    /// Can't be picked, in a row without a button. The second line says why, so it stays readable.
     public var isDisabled: Bool
     public var minHeight: CGFloat?
     public var trailingInset: CGFloat
+    private var timedTitle: TimedText?
+    private var timedSubtitle: TimedText?
     private let trailing: Trailing
+
+    @Environment(\.pocketIonLargestText) private var largestText
 
     public init(
         leading: PocketIonRowLeading? = nil,
@@ -184,11 +206,11 @@ public struct PocketIonListRow<Trailing: View>: View {
         titleLines: Int = 1,
         titleWeight: Font.Weight = .semibold,
         subtitle: String? = nil,
-        subtitleParts: AttributedString? = nil,
         subtitleColor: Color = AntigravityTheme.inkSecondary,
         subtitleIsMonospaced: Bool = false,
         subtitleLineLimit: Int = 1,
         subtitleDot: PocketIonAccentSlot? = nil,
+        subtitleState: String? = nil,
         trailingValue: String? = nil,
         trailingValueSpoken: String? = nil,
         trailingValueStyle: PocketIonTypography.Style = .subhead,
@@ -206,11 +228,11 @@ public struct PocketIonListRow<Trailing: View>: View {
         self.titleLines = titleLines
         self.titleWeight = titleWeight
         self.subtitle = subtitle
-        self.subtitleParts = subtitleParts
         self.subtitleColor = subtitleColor
         self.subtitleIsMonospaced = subtitleIsMonospaced
         self.subtitleLineLimit = subtitleLineLimit
         self.subtitleDot = subtitleDot
+        self.subtitleState = subtitleState
         self.trailingValue = trailingValue
         self.trailingValueSpoken = trailingValueSpoken
         self.trailingValueStyle = trailingValueStyle
@@ -231,7 +253,12 @@ public struct PocketIonListRow<Trailing: View>: View {
     }
 
     private var hasSubtitle: Bool {
-        subtitle.map { !$0.isEmpty } ?? false
+        if let timedSubtitle { return !timedSubtitle.isEmpty }
+        return !(subtitle ?? "").isEmpty || !(subtitleState ?? "").isEmpty
+    }
+
+    private var cannotBePicked: Bool {
+        isDisabled || (isSheetRow && !isEnabled)
     }
 
     /// In a sheet nothing is cut off at large text sizes: the lines wrap, and what stood at the right goes below.
@@ -272,9 +299,14 @@ public struct PocketIonListRow<Trailing: View>: View {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
                     texts
                     trailingValueText
+                    // A row that opens something has only a label here. A switch stays at the right.
+                    if showsChevron { trailing }
                 }
-                HStack(spacing: PocketIonSpacing.s6) { accessories }
-                    .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
+                HStack(spacing: PocketIonSpacing.s6) {
+                    if !showsChevron { trailing }
+                    accessories
+                }
+                .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
             } else {
                 if valueMayGoBelow {
                     PocketIonRowValueLayout {
@@ -288,6 +320,7 @@ public struct PocketIonListRow<Trailing: View>: View {
                 }
                 HStack(spacing: showsChevron ? PocketIonSpacing.s14 : PocketIonSpacing.s6) {
                     if !valueMayGoBelow { trailingValueText }
+                    trailing
                     accessories
                 }
                 .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
@@ -299,7 +332,7 @@ public struct PocketIonListRow<Trailing: View>: View {
         .frame(minHeight: resolvedMinHeight)
         .contentShape(Rectangle())
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .modifier(PocketIonRowNotAvailable(isDisabled: isDisabled, says: lang.t("Not available", "不可用")))
+        .modifier(PocketIonRowNotAvailable(isDisabled: cannotBePicked, says: PocketIonWords.notAvailable(lang)))
     }
 
     private var texts: some View {
@@ -308,36 +341,54 @@ public struct PocketIonListRow<Trailing: View>: View {
 
     private func texts(titleLimit: Int?) -> some View {
         VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-            text(title, drawn: isDisabled ? titleParts?.withoutColors : titleParts)
-                .pocketIonFont(
-                    isSelected || titleWeight != .regular ? .calloutSemibold : .callout,
-                    maxPointSize: isSheetRow ? nil : 20
-                )
-                .foregroundStyle(isDisabled ? AntigravityTheme.inkMuted : titleColor)
-                .lineLimit(titleLimit)
-                .multilineTextAlignment(.leading)
-                .truncationMode(.tail)
+            let titleStyle: PocketIonTypography.Style = isSelected || titleWeight != .regular ? .calloutSemibold : .callout
+            Group {
+                if let timedTitle {
+                    timedTitle
+                } else {
+                    text(title, drawn: cannotBePicked ? titleParts?.withoutColors : titleParts)
+                }
+            }
+            .pocketIonFont(
+                titleStyle,
+                maxPointSize: isSheetRow ? nil : titleStyle.largestPointSize(largestText, otherwise: 20)
+            )
+            .foregroundStyle(cannotBePicked ? AntigravityTheme.inkMuted : titleColor)
+            .lineLimit(titleLimit)
+            .multilineTextAlignment(.leading)
+            .truncationMode(.tail)
 
-            if let subtitle, !subtitle.isEmpty {
+            if hasSubtitle {
                 HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s6) {
                     if let subtitleDot {
-                        PocketIonStatusDot(slot: subtitleDot, diameter: PocketIonRowDot.diameter)
+                        PocketIonStatusDot(slot: subtitleDot, diameter: PocketIonSpec.Row.dot)
                             .alignmentGuide(.firstTextBaseline) { $0[.bottom] + PocketIonRowDot.aboveBaseline }
                     }
-                    text(subtitle, drawn: subtitleParts)
-                        .pocketIonFont(
-                            subtitleIsMonospaced ? .monoSmall : .footnote,
-                            maxPointSize: isSheetRow ? nil : 16
-                        )
-                        .foregroundStyle(subtitleColor)
-                        .lineSpacing(PocketIonSpacing.s2)
-                        .lineLimit(isStacked ? nil : subtitleLineLimit)
-                        .multilineTextAlignment(.leading)
-                        .truncationMode(.tail)
+                    let subtitleStyle: PocketIonTypography.Style = subtitleIsMonospaced ? .monoSmall : .footnote
+                    Group {
+                        if let timedSubtitle { timedSubtitle } else { secondLine }
+                    }
+                    .pocketIonFont(
+                        subtitleStyle,
+                        maxPointSize: isSheetRow ? nil : subtitleStyle.largestPointSize(largestText, otherwise: 16)
+                    )
+                    .foregroundStyle(subtitleColor)
+                    .lineSpacing(PocketIonSpacing.s2)
+                    .lineLimit(isStacked ? nil : subtitleLineLimit)
+                    .multilineTextAlignment(.leading)
+                    .truncationMode(.tail)
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// One text, so that it is cut off at its end or wraps as a whole.
+    private var secondLine: Text {
+        guard let subtitleState, !subtitleState.isEmpty else { return Text(subtitle ?? "") }
+        let state = Text(subtitleState).foregroundStyle(subtitleDot?.textColor ?? subtitleColor)
+        guard let subtitle, !subtitle.isEmpty else { return state }
+        return Text("\(state) · \(subtitle)")
     }
 
     @ViewBuilder
@@ -358,7 +409,7 @@ public struct PocketIonListRow<Trailing: View>: View {
                     maxPointSize: isSheetRow ? nil : 18
                 )
                 .monospacedDigit()
-                .foregroundStyle(isDisabled ? AntigravityTheme.inkMuted : AntigravityTheme.inkSecondary)
+                .foregroundStyle(cannotBePicked ? AntigravityTheme.inkMuted : AntigravityTheme.inkSecondary)
                 .lineLimit(1)
                 .accessibilityLabel(trailingValueSpoken ?? trailingValue)
         }
@@ -366,8 +417,6 @@ public struct PocketIonListRow<Trailing: View>: View {
 
     @ViewBuilder
     private var accessories: some View {
-        trailing
-
         if isSelected {
             Image(systemName: "checkmark")
                 .font(.system(size: PocketIonMetrics.IconSize.row, weight: .semibold))
@@ -413,9 +462,32 @@ public struct PocketIonListRow<Trailing: View>: View {
     }
 }
 
-/// The dot before a second line: `7` across, on the middle of the small letters.
+public extension PocketIonListRow {
+    /// A title with a time in it, which counts on with the page.
+    func title(_ text: TimedText) -> Self {
+        var row = self
+        row.timedTitle = text
+        return row
+    }
+
+    /// The same for the subtitle.
+    func subtitle(_ text: TimedText) -> Self {
+        var row = self
+        row.timedSubtitle = text
+        return row
+    }
+}
+
+public extension ButtonStyle where Self == AntigravityTactileButtonStyle {
+    /// A row or a box: it stays where it is under a finger. Unlike `.plain` it doesn't fade when it is disabled, so that
+    /// the line that says why stays readable.
+    static var pocketIonRow: AntigravityTactileButtonStyle {
+        .init(pressedScale: PocketIonSpec.Press.rowScale, pressedOpacity: PocketIonSpec.Press.rowOpacity)
+    }
+}
+
+/// The dot before a second line stands on the middle of the small letters.
 private enum PocketIonRowDot {
-    static let diameter: CGFloat = 7
     static let aboveBaseline: CGFloat = 1
 }
 
@@ -446,11 +518,11 @@ public extension PocketIonListRow where Trailing == EmptyView {
         titleLines: Int = 1,
         titleWeight: Font.Weight = .semibold,
         subtitle: String? = nil,
-        subtitleParts: AttributedString? = nil,
         subtitleColor: Color = AntigravityTheme.inkSecondary,
         subtitleIsMonospaced: Bool = false,
         subtitleLineLimit: Int = 1,
         subtitleDot: PocketIonAccentSlot? = nil,
+        subtitleState: String? = nil,
         trailingValue: String? = nil,
         trailingValueSpoken: String? = nil,
         trailingValueStyle: PocketIonTypography.Style = .subhead,
@@ -468,11 +540,11 @@ public extension PocketIonListRow where Trailing == EmptyView {
             titleLines: titleLines,
             titleWeight: titleWeight,
             subtitle: subtitle,
-            subtitleParts: subtitleParts,
             subtitleColor: subtitleColor,
             subtitleIsMonospaced: subtitleIsMonospaced,
             subtitleLineLimit: subtitleLineLimit,
             subtitleDot: subtitleDot,
+            subtitleState: subtitleState,
             trailingValue: trailingValue,
             trailingValueSpoken: trailingValueSpoken,
             trailingValueStyle: trailingValueStyle,
@@ -910,10 +982,10 @@ public struct PocketIonAttachmentChip: View {
 
 /// Reusable collapsible disclosure card matching Board 157 (`157_动效_展开_折叠`):
 /// - Header stays anchored; chevron rotates `180°` (`chevronRotate`: `200ms ease-in-out`).
-/// - Expand springs (`expandHeight`: `0.32 / 0.90`); collapse returns cleanly (`collapseHeight`: `0.24 / 1.0`).
+/// - Expand springs (`expandHeight`); collapse returns cleanly (`collapseHeight`).
 /// - Optional always-visible header strip (e.g., risk token pills `rm -rf`, `sudo` per Board 157)
 ///   and optional collapsed preview fade mask with `"Show all N lines"` pill.
-/// - Reduce Motion snaps height and cross-fades `120ms`.
+/// - Reduce Motion snaps height and takes the one fade.
 public struct PocketIonDisclosureCard<Header: View, ExpandedContent: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -1027,7 +1099,7 @@ public struct PocketIonCollapsedCodeFadePill: View {
 // MARK: - 6. Offline Banner & State Cards (Board 049 & Board 109)
 
 /// Floating Liquid Glass offline / reconnecting banner matching Board 049 (`049_iOS_主机离线`):
-/// `r=20pt`, leading `PocketIonRingSpinner`, `14pt` semibold title + `12pt` secondary subtitle,
+/// `PocketIonRadii.card`, leading `PocketIonRingSpinner`, `14pt` semibold title + `12pt` secondary subtitle,
 /// and compact secondary `Retry` pill.
 public struct PocketIonOfflineBanner: View {
     public var title: String
@@ -1051,7 +1123,7 @@ public struct PocketIonOfflineBanner: View {
     }
 
     public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
         HStack(spacing: PocketIonSpacing.s10) {
             if isReconnecting {
                 AntigravityRunningArcIndicatorView(
@@ -1097,7 +1169,7 @@ public struct PocketIonOfflineBanner: View {
 }
 
 /// Centered error / empty state grouped card matching Board 109 (`109_iOS_Diff_加载_失败_空`):
-/// `18pt` solid card, `34×28pt` semantic badge, `subheadSemibold` title, `footnote` message, and optional CTA.
+/// Solid card, `34×28pt` semantic badge, `subheadSemibold` title, `footnote` message, and optional CTA.
 public struct PocketIonStateCard: View {
     public enum Style: Sendable {
         case card

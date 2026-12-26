@@ -38,6 +38,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,10 +59,12 @@ import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.RemoteFolderPathUtils
+import dev.antigravity.shared.model.UeWords
 
 /**
  * The folders of one computer (`v2-and-folder-picker`): where you are, what is in it, and hidden ones on request. No counts
@@ -265,20 +269,14 @@ private fun TypedPath(picker: FolderPicker) {
 @Composable
 private fun FoldersLoading(modifier: Modifier) {
     val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(spacing.s12),
     ) {
+        val loading = UeWords.loading(tr("folders", "文件夹"), LocalAppLanguage.current)
         PocketIonBrandRingSpinner(
             size = style.metrics.progressRingHeroSize,
-        )
-        Text(
-            text = tr("Loading folders…", "正在读取目录…"),
-            style = style.typography.bodyMedium,
-            color = colors.inkSecondary,
+            modifier = Modifier.semantics { contentDescription = loading },
         )
     }
 }

@@ -26,6 +26,7 @@ public data class BranchSheet(
          * @param isRetrying Retry was tapped and hasn't ended.
          * @param isAskingForQuery the computer was asked because of the query and hasn't answered.
          * @param failure how the last load ended. Keep it until the next one has ended.
+         * @param isPhoneOffline signing in is no way out then, so the sheet says "offline" also after a rejected sign-in.
          */
         public fun of(
             project: ProjectWorkspace,
@@ -40,6 +41,7 @@ public data class BranchSheet(
             failure: SheetListFailure?,
             computer: String,
             language: AppLanguage,
+            isPhoneOffline: Boolean = false,
         ): BranchSheet {
             val stored = stored(project, snapshot)
             // Without an answer there is always one branch to start on. It isn't a list yet.
@@ -55,6 +57,7 @@ public data class BranchSheet(
                 what = what,
                 computer = computer,
                 language = language,
+                isPhoneOffline = isPhoneOffline && !needsNoComputer,
             )
             val total = all.size.takeIf { hasRows }
             val body = base.body

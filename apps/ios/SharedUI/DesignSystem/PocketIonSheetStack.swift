@@ -10,7 +10,8 @@ import SwiftUI
 ///     }
 ///
 /// The first page says how high the sheet opens. The height is set out here, around the stack, because it has to survive
-/// a push: as soon as something opens, the sheet goes full.
+/// a push: as soon as something opens, the sheet goes full. The same goes for what was typed: a swipe doesn't close the
+/// sheet while a page that is still open has something in it, also when another page covers it.
 public struct PocketIonSheetStack<Route: Hashable, Frame: View, Destination: View>: View {
     @Environment(\.isPresented) private var isPresented
 
@@ -37,12 +38,13 @@ public struct PocketIonSheetStack<Route: Hashable, Frame: View, Destination: Vie
                 .environment(\.pocketIonSheetPlace, .first(height, isNativeSheet: isPresented))
                 .navigationDestination(for: Route.self) { route in
                     destination(route)
-                        .environment(\.pocketIonSheetPlace, .deeper(height, isNativeSheet: isPresented))
+                        .environment(\.pocketIonSheetPlace, .deeper(height, route: route, isNativeSheet: isPresented))
                 }
         }
-        .onChange(of: path.isEmpty) { _, isFirstPage in
-            if !isFirstPage { height.openFully() }
+        .onChange(of: path) { _, path in
+            height.keepPages(path.map(AnyHashable.init))
+            if !path.isEmpty { height.openFully() }
         }
-        .modifier(PocketIonSheetPresentation(height: height, kind: height.kind))
+        .modifier(PocketIonSheetPresentation(height: height))
     }
 }

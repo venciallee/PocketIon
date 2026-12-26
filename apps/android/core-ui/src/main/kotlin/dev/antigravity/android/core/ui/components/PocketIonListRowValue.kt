@@ -23,13 +23,12 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-
-private val StateDotSize = 7.dp
+import dev.antigravity.shared.model.UeSpec
 
 /** The dot of a state in a row's second line (`v2-ds-sheets`). The word after it says the same, so it is silent. */
 @Composable
 fun PocketIonStateDot(color: Color, modifier: Modifier = Modifier) {
-    Box(modifier.size(StateDotSize).background(color, CircleShape))
+    Box(modifier.size(UeSpec.Row.DOT.dp).background(color, CircleShape))
 }
 
 /** The row's title, drawn with [parts] when it has some. A screen reader reads [title] either way. */
@@ -44,7 +43,8 @@ internal fun ListRowTitle(title: String, parts: AnnotatedString?, style: TextSty
             color = color,
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.spokenAs(title),
+            // Not a description: the name is found and copied without the places where it may break.
+            modifier = Modifier.semantics { text = AnnotatedString(title) },
         )
     }
 }
@@ -58,13 +58,9 @@ internal fun ListRowValue(value: String, spoken: String?, color: Color, style: T
         color = color,
         maxLines = 1,
         softWrap = false,
-        modifier = modifier.spokenAs(spoken),
+        modifier = modifier.spokenAs(value, spoken),
     )
 }
-
-/** Read as [words], whatever is drawn. */
-internal fun Modifier.spokenAs(words: String?): Modifier =
-    if (words == null) this else semantics { text = AnnotatedString(words) }
 
 /** A name that may take [lines] lines, and the value beside it that must not push it over them. */
 internal class ListRowName(

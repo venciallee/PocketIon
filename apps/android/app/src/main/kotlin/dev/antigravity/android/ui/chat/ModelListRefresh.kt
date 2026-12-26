@@ -47,22 +47,19 @@ internal class ModelListRefresh(private val coordinator: AntigravityCoreCoordina
             when {
                 result == null -> nobodyAsked()
                 result.isFromLiveServer -> null
-                else -> result.error?.let { SheetListFailure.from(it) }
+                else -> result.error?.let { SheetListFailure.from(it, channel) }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            SheetListFailure.from(e)
+            SheetListFailure.from(e, channel)
         }
     }
 
-    private fun nobodyAsked(): SheetListFailure = SheetListFailure(
-        if (coordinator.connectionState.value.requiresCloudSignIn) {
-            SheetListFailure.Kind.SIGN_IN
-        } else {
-            SheetListFailure.Kind.NO_ANSWER
-        },
-    )
+    private val channel get() = coordinator.connectionState.value.activeHost?.channel
+
+    private fun nobodyAsked(): SheetListFailure =
+        coordinator.connectionState.value.failureWithoutClient ?: SheetListFailure(SheetListFailure.Kind.NO_ANSWER)
 }
 
 /** One line over the models: whose list it is, or why it isn't newer. */
@@ -78,7 +75,7 @@ internal fun modelListNote(
 ): ModelListNote? {
     val isOwnList = settings.hasLiveModelCatalog
     if (!isOwnList && (settings.isRefreshingModels || connection.isConnecting)) {
-        return ModelListNote(language.t("Syncing your account's model list...", "正在同步当前账号的模型列表…"), isBusy = true)
+        return ModelListNote(language.t("Syncing your account's model list…", "正在同步当前账号的模型列表…"), isBusy = true)
     }
     if (failure != null) {
         val computer = DeviceGroupingHelper.cleanDeviceLabel(connection.activeHost?.hostname, fallback = "")

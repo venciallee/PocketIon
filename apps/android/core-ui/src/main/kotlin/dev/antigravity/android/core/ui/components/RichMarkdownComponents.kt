@@ -14,11 +14,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PageSize
 import androidx.compose.foundation.pager.PagerState
@@ -29,7 +34,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +54,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -76,6 +84,8 @@ import dev.antigravity.shared.markdown.MarkdownListMarker
 import dev.antigravity.shared.model.EmbedFileCategory
 import dev.antigravity.shared.model.ResolvedEmbedResource
 import kotlin.math.ceil
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /*
  * The agent's reply (`v2-ds-chat-type`, `v2-ds-chat-render`, Android). Words never get a frame: tables, quotes, notes, folds,
@@ -86,18 +96,32 @@ import kotlin.math.ceil
  */
 
 object AndroidMarkdownAstCache {
-    private val cache = android.util.LruCache<String, List<MarkdownBlock>>(256)
+    private const val MAX_ENTRIES = 256
+    private val cache = object : LinkedHashMap<String, List<MarkdownBlock>>(MAX_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<MarkdownBlock>>?): Boolean =
+            size > MAX_ENTRIES
+    }
+
+    fun peek(markdown: String): List<MarkdownBlock>? {
+        if (markdown.isEmpty()) return emptyList()
+        return synchronized(cache) { cache[markdown] }
+    }
+
+    fun put(markdown: String, blocks: List<MarkdownBlock>) {
+        if (markdown.isEmpty()) return
+        synchronized(cache) { cache[markdown] = blocks }
+    }
 
     fun parse(markdown: String): List<MarkdownBlock> {
         if (markdown.isEmpty()) return emptyList()
-        cache.get(markdown)?.let { return it }
+        peek(markdown)?.let { return it }
         val parsed = AntigravityMarkdownParser.parse(markdown)
-        cache.put(markdown, parsed)
+        put(markdown, parsed)
         return parsed
     }
 
     fun clearAll() {
-        cache.evictAll()
+        synchronized(cache) { cache.clear() }
     }
 }
 
@@ -250,6 +274,179 @@ fun PocketIonMarkdownContentView(
         onLinkClick = effectiveLinkClick,
         ink = if (isBlockquote) ReplyInk(text = colors.inkSecondary, strong = colors.inkReading) else replyInk(),
     )
+}
+
+private const val ASYNC_MARKDOWN_PARSE_CHAR_THRESHOLD = 32_768
+
+/**
+ * Virtualized full-document Markdown reader backed by [LazyColumn] so opening and scrolling long
+ * Markdown files (with Mermaid diagrams, wide tables, code blocks, and dense inline code chips)
+ * composes only visible blocks on Frame 0, parses large cold documents off the main thread, and
+ * shares scroll-activity state with inline WebViews to defer cold loads mid-fling.
+ */
+@Composable
+fun PocketIonMarkdownDocumentLazyList(
+    markdown: String,
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(LocalPocketIonStyle.current.spacing.s16),
+    onLinkClick: ((String) -> Unit)? = null,
+    isBlockquote: Boolean = false,
+    header: (LazyListScope.() -> Unit)? = null,
+    footer: (LazyListScope.() -> Unit)? = null,
+) {
+    val style = LocalPocketIonStyle.current
+    val language = LocalAppLanguage.current
+    val uriHandler = LocalUriHandler.current
+    val embedResolver = LocalEmbedResourceResolver.current
+    val openSwarmBoardHandler = LocalOpenSwarmBoardHandler.current
+
+    val initialPlaces = remember(markdown) {
+        val cached = AndroidMarkdownAstCache.peek(markdown)
+        when {
+            cached != null -> replyPlaces(cached)
+            markdown.length <= ASYNC_MARKDOWN_PARSE_CHAR_THRESHOLD ->
+                replyPlaces(AndroidMarkdownAstCache.parse(markdown))
+            else -> null
+        }
+    }
+    var places by remember(markdown) { mutableStateOf(initialPlaces) }
+
+    LaunchedEffect(markdown) {
+        if (places != null) return@LaunchedEffect
+        val parsed = withContext(Dispatchers.Default) {
+            val blocks = AntigravityMarkdownParser.parse(markdown)
+            blocks to replyPlaces(blocks)
+        }
+        AndroidMarkdownAstCache.put(markdown, parsed.first)
+        places = parsed.second
+    }
+
+    var inspectedArtifactUri by remember { mutableStateOf<String?>(null) }
+    var desktopOnlyLinkNotice by remember { mutableStateOf<MarkdownDesktopOnlyLinkKind?>(null) }
+
+    inspectedArtifactUri?.let { uri ->
+        RemoteArtifactPreviewDialog(
+            uri = uri,
+            onDismiss = { inspectedArtifactUri = null },
+        )
+    }
+
+    desktopOnlyLinkNotice?.let { kind ->
+        PocketIonModalDialog(
+            title = kind.alertTitle(language),
+            onDismiss = { desktopOnlyLinkNotice = null },
+            icon = SolidGlyphs.Laptop,
+            iconSlot = PocketIonAccentSlot.ION_BLUE,
+            dialogTestTag = "dialog-desktop-only-link",
+            actions = {
+                PocketIonPrimaryButton(
+                    text = tr("OK", "知道了"),
+                    onClick = { desktopOnlyLinkNotice = null },
+                    size = PocketIonButtonSize.SMALL_40,
+                    modifier = Modifier.testTag("btn-desktop-only-link-ok"),
+                )
+            },
+        ) {
+            Text(
+                text = kind.alertMessage(language),
+                style = style.typography.secondary,
+                color = style.colors.inkSecondary,
+            )
+        }
+    }
+
+    val effectiveLinkClick: (String, String?) -> Unit = remember(onLinkClick, embedResolver, openSwarmBoardHandler, uriHandler) {
+        { target, label ->
+            val trimmed = target.trim()
+            val desktopKind = MarkdownDesktopOnlyLinkKind.detect(trimmed, label)
+            if (desktopKind == MarkdownDesktopOnlyLinkKind.SWARM_UI && openSwarmBoardHandler != null) {
+                openSwarmBoardHandler()
+            } else if (desktopKind != null) {
+                desktopOnlyLinkNotice = desktopKind
+            } else if (embedResolver != null && ResolvedEmbedResource.isPreviewableArtifactPath(trimmed)) {
+                inspectedArtifactUri = trimmed
+            } else if (onLinkClick != null) {
+                onLinkClick(target)
+            } else {
+                val lower = trimmed.lowercase()
+                if (lower.startsWith("https://") || lower.startsWith("http://") || lower.startsWith("mailto:")) {
+                    runCatching { uriHandler.openUri(trimmed) }
+                }
+            }
+        }
+    }
+
+    val activePlaces = places
+    if (activePlaces == null) {
+        Box(
+            modifier = modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+        ) {
+            PocketIonBrandRingSpinner(size = 24.dp)
+        }
+        return
+    }
+
+    val listState = rememberLazyListState()
+    val context = LocalContext.current
+    val hasMermaidBlock = remember(activePlaces) {
+        activePlaces.any { place ->
+            place.block is MarkdownBlock.Mermaid ||
+                (place.block is MarkdownBlock.CodeBlock && place.block.isMermaidDiagram)
+        }
+    }
+    LaunchedEffect(hasMermaidBlock) {
+        if (!hasMermaidBlock) return@LaunchedEffect
+        kotlinx.coroutines.delay(300L)
+        prewarmMermaidRuntimeAssets(context)
+    }
+    val colors = style.colors
+    val type = style.reply
+    val ink = if (isBlockquote) ReplyInk(text = colors.inkSecondary, strong = colors.inkReading) else replyInk()
+
+    CompositionLocalProvider(
+        LocalMarkdownScrollingActive provides { listState.isScrollInProgress },
+    ) {
+        LazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            modifier = modifier.fillMaxSize(),
+        ) {
+            header?.invoke(this)
+            itemsIndexed(
+                items = activePlaces,
+                key = { index, place -> "${place.block.id}#$index" },
+                contentType = { _, place ->
+                    when {
+                        place.files != null -> "files"
+                        place.block is MarkdownBlock.Mermaid -> "mermaid"
+                        place.block is MarkdownBlock.CodeBlock && place.block.isMermaidDiagram -> "mermaid"
+                        place.block is MarkdownBlock.Table -> "table"
+                        place.block is MarkdownBlock.CodeBlock -> "code"
+                        else -> "block"
+                    }
+                },
+            ) { _, place ->
+                val above = when (place.above) {
+                    ReplyGap.NONE -> 0.dp
+                    ReplyGap.BLOCK -> type.blockGap
+                    ReplyGap.ITEM -> type.itemGap
+                    ReplyGap.ABOVE_HEADING -> type.aboveHeading
+                    ReplyGap.BELOW_HEADING -> type.belowHeading
+                }
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (above > 0.dp) Spacer(modifier = Modifier.height(above))
+                    val files = place.files
+                    if (files != null) {
+                        MarkdownEmbedFileRows(files = files)
+                    } else {
+                        PocketIonMarkdownBlockItem(place = place, onLinkClick = effectiveLinkClick, ink = ink)
+                    }
+                }
+            }
+            footer?.invoke(this)
+        }
+    }
 }
 
 /** What the words of a list of blocks are drawn in. Bold, code and keys are in [strong]. */

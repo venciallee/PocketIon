@@ -4,7 +4,9 @@ import AntigravityData
 /// Timing of Home's lists (`v2-ios-home-actions-motion`).
 enum HomeListMotion {
     /// Marks, digits and labels change over.
-    static let change: Animation = .easeOut(duration: 0.16)
+    static func change(reduceMotion: Bool) -> Animation {
+        AntigravityMotion.fade(0.16, reduceMotion: reduceMotion)
+    }
     /// A list that leaves fades first…
     static let leaveDuration: Double = 0.18
     /// …then its room closes and the list below moves up.
@@ -64,7 +66,7 @@ final class HomeApproveProgress {
 struct HomeApprovalPicture {
     let summary: CascadeSummary
     let symbolName: String
-    let subtitle: String
+    let subtitle: TimedText
     let isRisky: Bool
 }
 

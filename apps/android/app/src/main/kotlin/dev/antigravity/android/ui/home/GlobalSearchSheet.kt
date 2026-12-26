@@ -23,7 +23,6 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AntigravityCloudDetector
-import dev.antigravity.shared.model.AppLocalizationFormatter
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.ConversationRowActivity
 import dev.antigravity.shared.model.ProjectWorkspace
@@ -102,7 +101,7 @@ internal fun GlobalSearchSheet(
                         rawSlug = summary.projectSlug,
                         fallback = tr(AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME, "最近"),
                     ),
-                    relativeTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang),
+                    updatedAtMs = summary.updatedAtEpochMs,
                     activity = activityOf(summary),
                     onClick = { onSelectConversation(summary.cascadeId) },
                 )

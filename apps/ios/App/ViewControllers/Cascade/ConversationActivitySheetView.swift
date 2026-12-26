@@ -111,6 +111,7 @@ public struct ConversationActivitySheetView: View {
         }
         .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
         .accessibilityIdentifier(rootAccessibilityId)
+        .pageNow()
         .task(id: store.activeCascadeId) {
             runningTasks = nil
             tasksUnavailable = false
@@ -191,7 +192,7 @@ public struct ConversationActivitySheetView: View {
                 )
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
+                    LazyVStack(alignment: .leading, spacing: PocketIonSpacing.sectionGap) {
                         if effectiveTab == .swarm {
                             swarmTopologySection
                         } else {
@@ -334,10 +335,18 @@ public struct ConversationActivitySheetView: View {
                 .frame(height: 34)
                 .background(AntigravityTheme.monochromeCTABackground, in: Capsule())
         } else if task.isRunning {
-            Text(taskRunningTrailingLabel(for: task))
-                .font(.system(size: 13, weight: .medium).monospacedDigit())
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-                .lineLimit(1)
+            Group {
+                if let start = task.startedAt {
+                    RunningClock(since: start, language: lang)
+                } else {
+                    Text(taskRunningTrailingLabel(for: task))
+                }
+            }
+            .pocketIonFont(.footnote, maxPointSize: 16)
+            .foregroundStyle(AntigravityTheme.inkSecondary)
+            .lineLimit(1)
+            .fixedSize()
+            .layoutPriority(1)
         } else {
             Image(systemName: "chevron.right")
                 .font(.system(size: 12, weight: .semibold))
@@ -353,9 +362,7 @@ public struct ConversationActivitySheetView: View {
     }
 
     private func taskRunningTrailingLabel(for task: ConversationActivityTask) -> String {
-        if let dur = task.durationLabel?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !dur.isEmpty,
-           dur.lowercased() != "running" {
+        if let dur = task.durationText(for: lang), dur.lowercased() != "running" {
             return dur
         }
         return task.kindDisplayTitle(for: lang)
@@ -572,7 +579,7 @@ public struct ConversationActivitySheetView: View {
             )
         }()
 
-        return PocketIonSheetNestedCard(cornerRadius: 20) {
+        return PocketIonSheetNestedCard {
             HStack(spacing: PocketIonSpacing.s12) {
                 AntigravityIconBadge(systemName: "sparkles", slot: .ionBlue)
 
@@ -613,7 +620,7 @@ public struct ConversationActivitySheetView: View {
             AntigravityHaptics.selection()
             navPath.append(.workerDetail(member.name))
         } label: {
-            PocketIonSheetNestedCard(cornerRadius: 20) {
+            PocketIonSheetNestedCard {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
                     AntigravityBrandMonochromeMark(
                         tint: AntigravityTheme.inkReading,
@@ -698,7 +705,7 @@ public struct ConversationActivitySheetView: View {
                 )
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.sectionGap) {
                         VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                             Text(task.title)
                                 .pocketIonFont(.headline, maxPointSize: 20)
@@ -712,7 +719,11 @@ public struct ConversationActivitySheetView: View {
                                 if let model = task.modelLabel, !model.isEmpty {
                                     metadataPill(icon: "sparkles", text: model, monospaced: false)
                                 }
-                                if let dur = task.durationLabel, !dur.isEmpty {
+                                if task.isRunning, let start = task.startedAt {
+                                    metadataPill(icon: "clock", monospaced: true) {
+                                        RunningClock(since: start, language: lang)
+                                    }
+                                } else if let dur = task.durationText(for: lang) {
                                     metadataPill(icon: "clock", text: dur, monospaced: true)
                                 }
                             }
@@ -813,7 +824,7 @@ public struct ConversationActivitySheetView: View {
                 )
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.sectionGap) {
                         VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                             if !member.role.isEmpty {
                                 Text(member.role)
@@ -1003,7 +1014,7 @@ public struct ConversationActivitySheetView: View {
         }()
         let label: String = {
             if task.isWaiting { return lang.t("Waiting", "待审批") }
-            if task.isRunning { return task.durationLabel ?? lang.t("Running", "运行中") }
+            if task.isRunning { return lang.t("Running", "运行中") }
             if let code = task.exitCode { return "exit \(code)" }
             return task.status.localizedTitle(for: lang)
         }()
@@ -1011,10 +1022,14 @@ public struct ConversationActivitySheetView: View {
     }
 
     private func metadataPill(icon: String, text: String, monospaced: Bool) -> some View {
+        metadataPill(icon: icon, monospaced: monospaced) { Text(text) }
+    }
+
+    private func metadataPill(icon: String, monospaced: Bool, @ViewBuilder text: () -> some View) -> some View {
         HStack(spacing: PocketIonSpacing.s4) {
             Image(systemName: icon)
                 .font(.system(size: 11, weight: .semibold))
-            Text(text)
+            text()
                 .font(monospaced ? .system(size: 12, design: .monospaced) : .system(size: 12, weight: .medium))
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -1085,10 +1100,12 @@ public struct ConversationActivitySheetView: View {
                             .lineLimit(1)
                     }
                     Spacer()
-                    if let ts = post.timestampLabel, !ts.isEmpty {
+                    if PocketIonTime.isKnown(post.createdAt) {
+                        RowTime(id: post.id, at: post.createdAt, language: lang)
+                    } else if let ts = post.timestampLabel, !ts.isEmpty {
                         Text(ts)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.inkMuted)
+                            .pocketIonFont(.footnote)
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
                     }
                 }
                 Text(post.bodyMarkdown)

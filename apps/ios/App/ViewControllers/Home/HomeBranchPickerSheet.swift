@@ -80,6 +80,7 @@ struct HomeBranchPickerSheet: View {
         .onChange(of: query) { askForQuery() }
         .onChange(of: createsWorktree) { applySwitchWithoutRows() }
         .onDisappear(perform: close)
+        .pageNow()
     }
 
     // MARK: Parts
@@ -183,7 +184,8 @@ private extension HomeBranchPickerSheet {
             isOffline: isOffline,
             failure: failure,
             computer: store.resolvedHostName(forInstanceUuid: instanceUuid, fallback: project.hostName),
-            language: lang
+            language: lang,
+            isPhoneOffline: !store.isDeviceNetworkReachable
         )
     }
 
@@ -328,23 +330,18 @@ private struct HomeBranchRow: View {
     let onSelect: () -> Void
 
     var body: some View {
-        Group {
-            if isTaken {
-                row.accessibilityAddTraits(.isButton)
-            } else {
-                Button {
-                    AntigravityHaptics.selection()
-                    onSelect()
-                } label: {
-                    row
-                }
-                .buttonStyle(.plain)
-            }
+        Button {
+            AntigravityHaptics.selection()
+            onSelect()
+        } label: {
+            AtPageNow { row(at: $0) }
         }
+        .buttonStyle(.pocketIonRow)
+        .disabled(isTaken)
         .accessibilityIdentifier("home-branch-option-\(branch.name)")
     }
 
-    private var row: some View {
+    private func row(at page: PageNow) -> some View {
         PocketIonListRow(
             title: branch.name,
             titleParts: drawnName,
@@ -352,10 +349,9 @@ private struct HomeBranchRow: View {
             titleWeight: .regular,
             subtitle: worktree,
             subtitleLineLimit: dynamicTypeSize > .xLarge ? 2 : 1,
-            trailingValue: isChosen ? nil : time(.row),
-            trailingValueSpoken: time(.voice),
-            isSelected: isChosen,
-            isDisabled: isTaken
+            trailingValue: isChosen ? nil : time(.row, at: page),
+            trailingValueSpoken: time(.voice, at: page),
+            isSelected: isChosen
         )
     }
 
@@ -365,8 +361,11 @@ private struct HomeBranchRow: View {
         return branch.displayWorktreePath.map { "\(words) · \($0)" } ?? words
     }
 
-    private func time(_ style: PocketIonTime.Style) -> String? {
-        BranchSheet.time(branch, fetchedAt: fetchedAt, style: style, lang)
+    private func time(_ style: PocketIonTime.Style, at page: PageNow) -> String? {
+        // The computer may have answered since the page last read the clock.
+        BranchSheet.time(
+            branch, fetchedAt: fetchedAt, now: max(page.now, fetchedAt), timeZone: page.timeZone, style: style, lang
+        )
     }
 
     private var drawnName: AttributedString {

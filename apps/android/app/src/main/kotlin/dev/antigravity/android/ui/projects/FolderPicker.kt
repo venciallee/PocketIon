@@ -230,12 +230,12 @@ internal class FolderPicker(
 internal fun rememberFolderPicker(coordinator: AntigravityCoreCoordinator, form: NewProjectForm): FolderPicker {
     val scope = rememberCoroutineScope()
     val computer = form.computer
-    val name = computer?.displayName?.ifBlank { null } ?: tr("Desktop", "桌面设备")
+    val name = computer?.displayName?.ifBlank { null } ?: tr("Computer", "电脑")
     val isAFile = tr("A file already exists at ", "该路径已存在同名文件：")
     val words = FolderPickerWords(
         cannotBrowse = tr(
-            "Folder browsing is not supported on this host version. Enter a folder path manually above.",
-            "当前桌面主机版本暂不支持目录浏览，请在上方手动输入目录路径。",
+            "This computer can’t show its folders yet. Enter a folder path above.",
+            "这台电脑暂不支持浏览文件夹，请在上方输入路径。",
         ),
         isAFile = { path -> "$isAFile$path" },
     )

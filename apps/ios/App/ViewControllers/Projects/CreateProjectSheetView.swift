@@ -78,21 +78,21 @@ struct NewProjectPage: View {
         GitHubRepoRowModel(
             id: "demo-org/ledger-svc",
             fullName: "demo-org/ledger-svc",
-            metadata: "Private · Go · updated 2h ago",
+            metadata: "Private · Go",
             defaultSlug: "ledger-svc",
             accessibilityId: "repo-row-ledger-svc"
         ),
         GitHubRepoRowModel(
             id: "demo-org/web-console",
             fullName: "demo-org/web-console",
-            metadata: "Private · TypeScript · updated 1d ago",
+            metadata: "Private · TypeScript",
             defaultSlug: "web-console",
             accessibilityId: "repo-row-web-console"
         ),
         GitHubRepoRowModel(
             id: "demo-org/design-tokens",
             fullName: "demo-org/design-tokens",
-            metadata: "Public · updated 5d ago",
+            metadata: "Public",
             defaultSlug: "design-tokens",
             accessibilityId: "repo-row-design-tokens"
         )
@@ -490,7 +490,7 @@ struct NewProjectPage: View {
                     }
                 }
                 .padding(.horizontal, PocketIonSpacing.s16)
-                .frame(minHeight: 52)
+                .frame(minHeight: PocketIonSpacing.listRowHeightSingle)
             }
         }
     }
@@ -679,7 +679,7 @@ struct NewProjectPage: View {
         }
     }
 
-    // MARK: - 4. Stacked Name Solid Card (Board 024: r=18, 13pt label + 16pt field)
+    // MARK: - 4. Stacked Name Solid Card (Board 024: 13pt label + 16pt field)
 
     private var projectNameStackedCard: some View {
         PocketIonGroupedCard {

@@ -1,4 +1,5 @@
 import Foundation
+import os
 import AntigravityData
 #if canImport(AntigravityShared)
 @preconcurrency import AntigravityShared
@@ -11,6 +12,7 @@ import AntigravityData
 public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Sendable {
 
     #if canImport(AntigravityShared)
+    private static let logger = Logger(subsystem: "com.thousandtimes.pocketion", category: "KmpCoreEngineAdapter")
     private let coordinator: AntigravityShared.AntigravityCoreCoordinator
 
     public init(coordinator: AntigravityShared.AntigravityCoreCoordinator) {
@@ -587,7 +589,9 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                 dispatchedLive: outcome.dispatchedLive,
                 queuedInOutbox: outcome.queuedInOutbox,
                 errorMessage: outcome.errorMessage,
-                hostOfflineDetected: outcome.hostOfflineDetected
+                hostOfflineDetected: outcome.hostOfflineDetected,
+                deliveryOutcomeUnknown: outcome.deliveryOutcomeUnknown,
+                endedByDeliveryCheck: outcome.endedByDeliveryCheck
             )
         } catch {
             throw KmpModelConverters.mapKmpError(error)
@@ -1412,14 +1416,54 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         workspaceUris: [String],
         instanceUuidOverride: String?
     ) async throws -> AntigravityData.CustomizationsCatalog {
+        try await fetchCustomizationsCatalog(
+            workspaceUris: workspaceUris,
+            instanceUuidOverride: instanceUuidOverride,
+            skillRead: .opened,
+            onPartialCatalog: nil
+        )
+    }
+
+    public func fetchCustomizationsCatalog(
+        workspaceUris: [String],
+        instanceUuidOverride: String?,
+        skillRead: AntigravityData.SkillRead,
+        onPartialCatalog: (@Sendable (AntigravityData.CustomizationsCatalog) -> Void)?
+    ) async throws -> AntigravityData.CustomizationsCatalog {
+        let sharedRead: AntigravityShared.SkillRead = switch skillRead {
+        case .savedOnly: .savedOnly
+        case .opened: .opened
+        case .refresh: .refresh
+        }
         do {
             let catalog = try await coordinator.fetchCustomizationsCatalog(
                 workspaceUris: workspaceUris,
-                instanceUuidOverride: instanceUuidOverride
+                instanceUuidOverride: instanceUuidOverride,
+                skillRead: sharedRead,
+                onPartialCatalog: onPartialCatalog.map { callback in
+                    { partial in
+                        callback(KmpModelConverters.toSwiftCustomizationsCatalog(partial))
+                    }
+                }
             )
             return KmpModelConverters.toSwiftCustomizationsCatalog(catalog)
         } catch {
             throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
+    public func savedSlashCommands(
+        workspaceUris: [String],
+        instanceUuidOverride: String?
+    ) async -> [AntigravityData.SlashCommandItem]? {
+        do {
+            return try await coordinator.showSavedSlashCommands(
+                workspaceUris: workspaceUris,
+                instanceUuidOverride: instanceUuidOverride
+            ).map(Self.toSwiftSlashCommands)
+        } catch {
+            Self.logger.error("Reading the saved skill list failed: \(error.localizedDescription, privacy: .public)")
+            return nil
         }
     }
 
@@ -1476,47 +1520,6 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         userInitiated: Bool,
         onPartialCommands: (@Sendable ([AntigravityData.SlashCommandItem]) -> Void)?
     ) async throws -> AntigravityData.AntigravityRPCClient.SlashCommandDiscoveryResult {
-        let knownByLower = Dictionary(
-            uniqueKeysWithValues: AntigravityData.SlashCommandItem.allCommands.map { ($0.command.lowercased(), $0) }
-        )
-        @Sendable func mapItems(_ rawItems: [AntigravityShared.SlashCommandItem]) -> [AntigravityData.SlashCommandItem] {
-            rawItems.map { item in
-                let lower = item.command.lowercased()
-                let known = knownByLower[lower]
-                let category: AntigravityData.SlashCommandCategory = {
-                    switch item.category {
-                    case .featured: return .featured
-                    case .appOnly: return .appOnly
-                    case .customSkill: return .customSkill
-                    case .pocketIon: return .pocketIon
-                    default: return .appAndCLI
-                    }
-                }()
-                let execKind: AntigravityData.SlashCommandExecutionKind = (item.executionKind == .clientAction)
-                    ? .clientAction
-                    : .promptPrefix
-                let icon: AntigravityData.SemanticIcon = known?.icon
-                    ?? (category == .customSkill ? .commandCustomSkill : .commandWorkflow)
-                return AntigravityData.SlashCommandItem(
-                    command: item.command,
-                    title: item.title,
-                    summary: item.summary,
-                    icon: icon,
-                    category: category,
-                    availableInRemoteAgent: item.availableInRemoteAgent,
-                    requiresPaidPlan: item.requiresPaidPlan,
-                    aliases: item.aliases,
-                    executionKind: execKind,
-                    availableInNewConversation: item.availableInNewConversation,
-                    scopeLabel: item.scopeLabel,
-                    isBuiltInSkill: item.isBuiltInSkill,
-                    slashCommandType: item.slashCommandType,
-                    definitionPath: item.definitionPath,
-                    modelFacingText: item.modelFacingText,
-                    wireName: item.wireName
-                )
-            }
-        }
         do {
             let items = try await coordinator.refreshSlashCommandsWithProgress(
                 workspaceUris: workspaceUris,
@@ -1526,7 +1529,7 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                 userInitiated: userInitiated,
                 onPartialCommands: onPartialCommands.map { callback in
                     { partial in
-                        callback(mapItems(partial))
+                        callback(Self.toSwiftSlashCommands(partial))
                     }
                 }
             )
@@ -1535,11 +1538,55 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                 instanceUuidOverride: instanceUuidOverride
             )
             return AntigravityData.AntigravityRPCClient.SlashCommandDiscoveryResult(
-                commands: items.map(mapItems),
+                commands: items.map(Self.toSwiftSlashCommands),
                 hasPartialPrimaryFailure: incomplete
             )
         } catch {
             throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
+    private static func toSwiftSlashCommands(
+        _ rawItems: [AntigravityShared.SlashCommandItem]
+    ) -> [AntigravityData.SlashCommandItem] {
+        let knownByLower = Dictionary(
+            uniqueKeysWithValues: AntigravityData.SlashCommandItem.allCommands.map { ($0.command.lowercased(), $0) }
+        )
+        return rawItems.map { item in
+            let lower = item.command.lowercased()
+            let known = knownByLower[lower]
+            let category: AntigravityData.SlashCommandCategory = {
+                switch item.category {
+                case .featured: return .featured
+                case .appOnly: return .appOnly
+                case .customSkill: return .customSkill
+                case .pocketIon: return .pocketIon
+                default: return .appAndCLI
+                }
+            }()
+            let execKind: AntigravityData.SlashCommandExecutionKind = (item.executionKind == .clientAction)
+                ? .clientAction
+                : .promptPrefix
+            let icon: AntigravityData.SemanticIcon = known?.icon
+                ?? (category == .customSkill ? .commandCustomSkill : .commandWorkflow)
+            return AntigravityData.SlashCommandItem(
+                command: item.command,
+                title: item.title,
+                summary: item.summary,
+                icon: icon,
+                category: category,
+                availableInRemoteAgent: item.availableInRemoteAgent,
+                requiresPaidPlan: item.requiresPaidPlan,
+                aliases: item.aliases,
+                executionKind: execKind,
+                availableInNewConversation: item.availableInNewConversation,
+                scopeLabel: item.scopeLabel,
+                isBuiltInSkill: item.isBuiltInSkill,
+                slashCommandType: item.slashCommandType,
+                definitionPath: item.definitionPath,
+                modelFacingText: item.modelFacingText,
+                wireName: item.wireName
+            )
         }
     }
 
@@ -1792,7 +1839,9 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         case .signIn: .signIn
         default: .other
         }
-        return AntigravityData.SheetListFailure(kind: kind, detail: failure.detail)
+        return AntigravityData.SheetListFailure(
+            kind: kind, detail: failure.detail, isHostRefusal: failure.isHostRefusal
+        )
     }
 
     public func createWorktree(

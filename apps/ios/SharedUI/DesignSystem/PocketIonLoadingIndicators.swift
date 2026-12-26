@@ -409,6 +409,7 @@ public struct PocketIonFloatingProgressStrip: View {
 public struct PocketIonSkeletonBar: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.pocketIonIsSheetRow) private var isOnSheet
 
     public var width: CGFloat?
     public var height: CGFloat
@@ -424,14 +425,36 @@ public struct PocketIonSkeletonBar: View {
         self.cornerRadius = cornerRadius
     }
 
-    public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let baseFill: Color = colorScheme == .dark
+    private var baseFill: Color {
+        if isOnSheet {
+            return AntigravityTheme.inkReading.opacity(
+                colorScheme == .dark
+                    ? PocketIonMotionSpec.skeletonOnSheetDarkOpacity
+                    : PocketIonMotionSpec.skeletonOnSheetLightOpacity
+            )
+        }
+        return colorScheme == .dark
             ? Color.white.opacity(PocketIonMotionSpec.skeletonReduceMotionTintOpacity)
             : AntigravityTheme.surfaceWell
-        let highlightFill: Color = colorScheme == .dark
-            ? Color.white.opacity(PocketIonMotionSpec.skeletonShimmerHighlightOpacity + PocketIonMotionSpec.skeletonReduceMotionTintOpacity)
+    }
+
+    private var highlightFill: Color {
+        let highlight = PocketIonMotionSpec.skeletonShimmerHighlightOpacity
+        if isOnSheet {
+            // Lighter in both: more of a white ink, less of a black one.
+            return AntigravityTheme.inkReading.opacity(
+                colorScheme == .dark
+                    ? PocketIonMotionSpec.skeletonOnSheetDarkOpacity + highlight
+                    : PocketIonMotionSpec.skeletonOnSheetLightOpacity / 2
+            )
+        }
+        return colorScheme == .dark
+            ? Color.white.opacity(highlight + PocketIonMotionSpec.skeletonReduceMotionTintOpacity)
             : Color.white.opacity(0.75)
+    }
+
+    public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
         Group {
             if reduceMotion {
@@ -478,7 +501,6 @@ public struct PocketIonSkeletonRow: View {
         static let titleCorner: CGFloat = 6
         static let subtitle: CGFloat = 10
         static let subtitleCorner: CGFloat = 5
-        static let gap: CGFloat = 9
     }
 
     public init(
@@ -510,19 +532,22 @@ public struct PocketIonSkeletonRow: View {
         HStack(spacing: PocketIonSpec.Distance.iconGap) {
             if showsIcon { icon }
 
-            VStack(alignment: .leading, spacing: SheetBar.gap) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                 ShareOfWidth(share: title) {
                     PocketIonSkeletonBar(height: SheetBar.title, cornerRadius: SheetBar.titleCorner)
                 }
+                .pocketIonStandsForText(.calloutSemibold)
                 if let subtitle {
                     ShareOfWidth(share: subtitle) {
                         PocketIonSkeletonBar(height: SheetBar.subtitle, cornerRadius: SheetBar.subtitleCorner)
                     }
+                    .pocketIonStandsForText(.footnote)
                 }
             }
         }
         .padding(.horizontal, PocketIonSpec.Distance.inset)
-        .frame(height: subtitle == nil ? PocketIonSpec.Row.one : PocketIonSpec.Row.two)
+        .padding(.vertical, PocketIonSpacing.s10)
+        .frame(minHeight: subtitle == nil ? PocketIonSpec.Row.one : PocketIonSpec.Row.two)
         .accessibilityHidden(true)
     }
 
@@ -554,6 +579,17 @@ public struct PocketIonSkeletonRow: View {
                 : PocketIonSpacing.listRowHeightSingle
         )
         .accessibilityHidden(true)
+    }
+}
+
+extension View {
+    /// Gives a grey bar the height of the line it stands for, at every text size, so that nothing jumps when the text comes.
+    func pocketIonStandsForText(_ style: PocketIonTypography.Style, maxPointSize: CGFloat? = nil) -> some View {
+        Text(verbatim: " ")
+            .pocketIonFont(style, maxPointSize: maxPointSize)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .hidden()
+            .overlay(alignment: .leading) { self }
     }
 }
 

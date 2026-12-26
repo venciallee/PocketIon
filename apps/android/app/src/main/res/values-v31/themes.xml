@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.PocketIon.Starting" parent="Base.Theme.PocketIon.Starting">
+        <item name="android:windowSplashScreenBrandingImage">@drawable/launch_wordmark</item>
+    </style>
+</resources>

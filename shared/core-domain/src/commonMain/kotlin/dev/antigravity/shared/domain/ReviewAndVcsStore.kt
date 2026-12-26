@@ -1,5 +1,6 @@
 package dev.antigravity.shared.domain
 
+import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.ArtifactSnapshot
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CortexStepType
@@ -10,6 +11,7 @@ import dev.antigravity.shared.model.GitCommitDraft
 import dev.antigravity.shared.model.GitCommitResult
 import dev.antigravity.shared.model.PlanInlineComment
 import dev.antigravity.shared.model.PlanProposedFileChange
+import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.AntigravityRpcError
@@ -45,12 +47,17 @@ public data class ReviewAndVcsState(
     public val turnDiffLoadFailure: DiffLoadFailure? = null,
     /** Why the last live artifacts load failed, kept until the next one has ended; `artifacts` still holds what was there. */
     public val artifactsLoadFailure: SheetListFailure? = null,
+    /** Whose artifacts and changed files these are. Blank until the first load: nobody has asked yet. */
+    public val cascadeId: String = "",
 ) {
     public val selectedArtifact: ArtifactSnapshot?
         get() = artifacts.firstOrNull { it.artifactPath == selectedArtifactPath } ?: artifacts.firstOrNull()
 
     public val selectedDiffFile: FilePatchDiff?
         get() = diffs.getOrNull(selectedDiffFileIndex) ?: diffs.firstOrNull()
+
+    internal fun belongsTo(cascadeId: String): Boolean =
+        this.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(this.cascadeId, cascadeId)
 }
 
 /**
@@ -60,6 +67,8 @@ public data class ReviewAndVcsState(
 public data class DiffLoadFailure(
     public val kind: Kind,
     public val detail: String,
+    /** The same for a sheet that lists the changed files. `null`: the computer has no such list. */
+    public val listFailure: SheetListFailure? = null,
 ) {
     public enum class Kind {
         /** HTTP 401/403: the host rejected this session. */
@@ -71,21 +80,33 @@ public data class DiffLoadFailure(
     }
 
     public companion object {
-        public fun from(error: Throwable, unsupportedMessage: String): DiffLoadFailure {
-            val isAuth = error is AntigravityRpcError.Unauthorized ||
-                (error is AntigravityRpcError.HttpError && (error.statusCode == 401 || error.statusCode == 403))
+        /** @param channel how the computer is reached. Through the relay a rejected sign-in is the Google one. */
+        public fun from(
+            error: Throwable,
+            unsupportedMessage: String,
+            channel: RemoteConnectionChannel? = null,
+        ): DiffLoadFailure {
+            val listFailure = SheetListFailure.from(error, channel)
+            val said = error.message?.takeIf { it.isNotBlank() }
             return when {
-                isAuth -> DiffLoadFailure(Kind.AUTH, error.message?.takeIf { it.isNotBlank() } ?: "Unauthorized (401/403)")
-                ProtocolCompatibilityEngine.isMethodUnimplementedError(error) ->
-                    DiffLoadFailure(Kind.UNSUPPORTED, unsupportedMessage)
-                else -> DiffLoadFailure(Kind.OTHER, error.message?.takeIf { it.isNotBlank() } ?: "Failed to load turn diff")
+                listFailure == null -> DiffLoadFailure(Kind.UNSUPPORTED, unsupportedMessage)
+                listFailure.kind == SheetListFailure.Kind.SIGN_IN ->
+                    DiffLoadFailure(Kind.AUTH, said ?: "Unauthorized (401/403)", listFailure)
+                else -> DiffLoadFailure(Kind.OTHER, said ?: "Failed to load turn diff", listFailure)
             }
         }
     }
 }
 
-/** `null` when the computer doesn't have this list at all: older ones and Cloud Direct show what the steps hold. */
-public fun SheetListFailure.Companion.from(error: Throwable): SheetListFailure? {
+/**
+ * `null` when the computer doesn't have this list at all: older ones and Cloud Direct show what the steps hold.
+ *
+ * @param channel how the computer is reached. Through the relay a rejected sign-in is the Google one.
+ */
+public fun SheetListFailure.Companion.from(
+    error: Throwable,
+    channel: RemoteConnectionChannel? = null,
+): SheetListFailure? {
     val detail = error.message.orEmpty()
     val code = (error as? AntigravityRpcError.HttpError)?.statusCode
     val kind = when {
@@ -94,7 +115,7 @@ public fun SheetListFailure.Companion.from(error: Throwable): SheetListFailure? 
         error !is AntigravityRpcError || code in noAnswerCodes -> SheetListFailure.Kind.NO_ANSWER
         else -> SheetListFailure.Kind.OTHER
     }
-    return SheetListFailure(kind, detail)
+    return SheetListFailure(kind, detail, isHostRefusal = channel != RemoteConnectionChannel.CLOUD_RELAY)
 }
 
 /** -1: the connection broke. */
@@ -106,6 +127,8 @@ private val noAnswerCodes = setOf(-1, 408, 502, 503, 504)
  */
 public class ReviewAndVcsStore(
     private val onCapabilityError: (String) -> Unit = {},
+    /** Why there is nobody to ask. `null` without a paired computer: then nothing went wrong. */
+    private val failureWithoutClient: () -> SheetListFailure? = { null },
 ) {
     private val _state = MutableStateFlow(ReviewAndVcsState())
     public val state: StateFlow<ReviewAndVcsState> = _state.asStateFlow()
@@ -123,6 +146,7 @@ public class ReviewAndVcsStore(
     ) {
         _state.update {
             it.copy(
+                cascadeId = "",
                 artifacts = artifacts,
                 selectedArtifactPath = selectedArtifactPath,
                 planChanges = planChanges,
@@ -153,19 +177,22 @@ public class ReviewAndVcsStore(
         cascadeId: String,
         fallbackSteps: List<CascadeStep> = emptyList(),
     ): List<ArtifactSnapshot> {
+        startLoadFor(cascadeId)
         var failure: SheetListFailure? = null
         // null: nothing new came, what is there stays.
         val remote = try {
+            if (client == null) failure = failureWithoutClient()
             client?.getArtifactSnapshots(cascadeId)
         } catch (c: CancellationException) {
             throw c
         } catch (e: Throwable) {
             // Cloud Direct and older hosts may not implement GetArtifactSnapshots; fall back to step artifacts.
-            failure = SheetListFailure.from(e)
+            failure = SheetListFailure.from(e, client?.channel)
             if (failure == null) emptyList() else null
         }
-        val merged = ArtifactSnapshot.mergeUserVisible(remote = remote ?: _state.value.artifacts, steps = fallbackSteps)
-        _state.update { prev ->
+        val stored = _state.value.takeIf { it.belongsTo(cascadeId) }?.artifacts.orEmpty()
+        val merged = ArtifactSnapshot.mergeUserVisible(remote = remote ?: stored, steps = fallbackSteps)
+        updateFor(cascadeId) { prev ->
             val nextSelected = when {
                 merged.any { it.artifactPath == prev.selectedArtifactPath } -> prev.selectedArtifactPath
                 merged.isNotEmpty() -> merged.first().artifactPath
@@ -180,6 +207,19 @@ public class ReviewAndVcsStore(
         }
         return merged
     }
+
+    /** What is left of another conversation goes. What nobody has claimed yet stays: it is this one's. */
+    private fun startLoadFor(cascadeId: String) = _state.update { prev ->
+        when {
+            prev.belongsTo(cascadeId) -> prev
+            prev.cascadeId.isBlank() -> prev.copy(cascadeId = cascadeId)
+            else -> prev.withoutConversation().copy(cascadeId = cascadeId)
+        }
+    }
+
+    /** An answer that comes after the user went to another conversation says nothing about that one. */
+    private inline fun updateFor(cascadeId: String, change: (ReviewAndVcsState) -> ReviewAndVcsState) =
+        _state.update { prev -> if (prev.belongsTo(cascadeId)) change(prev) else prev }
 
     public fun addPlanComment(
         targetFilePath: String,
@@ -243,24 +283,26 @@ public class ReviewAndVcsStore(
     }
 
     public fun resetForConversation() {
-        _state.update { prev ->
-            prev.copy(
-                artifacts = emptyList(),
-                selectedArtifactPath = "",
-                planChanges = emptyList(),
-                planComments = emptyList(),
-                planCommentsSentCount = 0,
-                planProceeded = false,
-                diffs = emptyList(),
-                selectedDiffTurn = 0,
-                selectedDiffFileIndex = 0,
-                selectedDiffLineNumber = -1,
-                lastCapabilityError = null,
-                turnDiffLoadFailure = null,
-                artifactsLoadFailure = null,
-            )
-        }
+        _state.update { it.withoutConversation() }
     }
+
+    private fun ReviewAndVcsState.withoutConversation(): ReviewAndVcsState = copy(
+        cascadeId = "",
+        artifacts = emptyList(),
+        selectedArtifactPath = "",
+        planChanges = emptyList(),
+        planComments = emptyList(),
+        planCommentsSentCount = 0,
+        planProceeded = false,
+        diffs = emptyList(),
+        selectedDiffTurn = 0,
+        selectedDiffFileIndex = 0,
+        selectedDiffLineNumber = -1,
+        lastCapabilityError = null,
+        isLoadingTurnDiff = false,
+        turnDiffLoadFailure = null,
+        artifactsLoadFailure = null,
+    )
 
     public fun hydrateFromStepsIfEmpty(steps: List<CascadeStep>) {
         if (_state.value.diffs.isNotEmpty() || steps.isEmpty()) return
@@ -294,6 +336,7 @@ public class ReviewAndVcsStore(
         stepIndex: Int? = null,
         isCloudHint: Boolean = false,
     ): List<FilePatchDiff> {
+        startLoadFor(cascadeId)
         if (client == null) {
             if (_state.value.diffs.isEmpty() && fallbackSteps.isNotEmpty()) {
                 hydrateFromStepsIfEmpty(fallbackSteps)
@@ -305,7 +348,7 @@ public class ReviewAndVcsStore(
         } else {
             null
         }
-        _state.update { it.copy(isLoadingTurnDiff = true, turnDiffLoadFailure = null) }
+        updateFor(cascadeId) { it.copy(isLoadingTurnDiff = true, turnDiffLoadFailure = null) }
         return try {
             val fetched = client.getTurnDiff(
                 cascadeId = cascadeId,
@@ -322,7 +365,7 @@ public class ReviewAndVcsStore(
             } else {
                 emptyList()
             }
-            _state.update { prev ->
+            updateFor(cascadeId) { prev ->
                 val prevPath = prev.selectedDiffFile?.filePath
                 val matchedIdx = prevPath?.let { path ->
                     resolved.indexOfFirst { FilePatchDiff.matchesFilePath(it.filePath, path) }
@@ -344,15 +387,15 @@ public class ReviewAndVcsStore(
             } else {
                 ""
             }
-            val failure = DiffLoadFailure.from(e, unsupportedMessage)
-            _state.update { it.copy(turnDiffLoadFailure = failure) }
+            val failure = DiffLoadFailure.from(e, unsupportedMessage, client.channel)
+            updateFor(cascadeId) { it.copy(turnDiffLoadFailure = failure) }
             val synthesized = if (fallbackSteps.isNotEmpty()) {
                 FilePatchDiff.synthesizeFromSteps(fallbackSteps)
             } else {
                 emptyList()
             }
             if (synthesized.isNotEmpty()) {
-                _state.update { prev ->
+                updateFor(cascadeId) { prev ->
                     val prevPath = prev.selectedDiffFile?.filePath
                     val matchedIdx = prevPath?.let { path ->
                         synthesized.indexOfFirst { FilePatchDiff.matchesFilePath(it.filePath, path) }
@@ -366,10 +409,11 @@ public class ReviewAndVcsStore(
                 }
                 return synthesized
             }
+            if (!_state.value.belongsTo(cascadeId)) return emptyList()
             recordCapabilityError(failure.detail)
             _state.value.diffs
         } finally {
-            _state.update { it.copy(isLoadingTurnDiff = false) }
+            updateFor(cascadeId) { it.copy(isLoadingTurnDiff = false) }
         }
     }
 

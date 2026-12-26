@@ -33,7 +33,7 @@ internal extension String {
 
 /// Files one after another share a surface: the phone's own list. A row opens its file.
 internal struct MarkdownFileGroupView: View {
-    struct File: Equatable {
+    struct File: Equatable, Sendable {
         let src: String
         let title: String?
         let kind: MarkdownEmbedKind
@@ -174,6 +174,13 @@ internal struct MarkdownAgentEmbedCardView: View {
     @State private var didPageFail = false
     @State private var fileDetail: MarkdownFileDetail?
     @State private var showsFullScreen = false
+    @Namespace private var fullScreenZoomNamespace
+
+    private static let fullScreenZoomSourceID = "embed-fullscreen-card"
+
+    private var usesZoomTransition: Bool {
+        presentation != .picture && known?.resource.isImage != true
+    }
 
     enum Presentation {
         case page
@@ -260,7 +267,7 @@ internal struct MarkdownAgentEmbedCardView: View {
     }
 
     /// Rows of the phone's own file list. Known from the name, before anything is loaded.
-    static func isFile(src: String, title: String?, kind: MarkdownEmbedKind) -> Bool {
+    nonisolated static func isFile(src: String, title: String?, kind: MarkdownEmbedKind) -> Bool {
         switch kind {
         case .pdf, .document, .markdown, .generic:
             if src.isDataAddress { return true }
@@ -308,6 +315,10 @@ internal struct MarkdownAgentEmbedCardView: View {
 
     var body: some View {
         content
+            .pocketIonZoomTransitionSource(
+                id: Self.fullScreenZoomSourceID,
+                in: usesZoomTransition ? fullScreenZoomNamespace : nil
+            )
             .contextMenu { pathMenu }
             .onChange(of: src) { _, newSource in
                 known = isStreamingIncomplete ? nil : Self.known(newSource, store: store)
@@ -328,7 +339,15 @@ internal struct MarkdownAgentEmbedCardView: View {
                 await readDetail()
             }
             .fullScreenCover(isPresented: $showsFullScreen) {
-                EmbedFullScreenModalView(title: name, src: src, resolved: known?.resource, store: store)
+                let modal = EmbedFullScreenModalView(title: name, src: src, resolved: known?.resource, store: store)
+                if usesZoomTransition {
+                    modal.pocketIonZoomTransitionDestination(
+                        sourceID: Self.fullScreenZoomSourceID,
+                        in: fullScreenZoomNamespace
+                    )
+                } else {
+                    modal
+                }
             }
     }
 
@@ -956,8 +975,7 @@ internal struct InlineVideoPosterCardView: View {
                 let durSec = (try? await asset.load(.duration)).map { CMTimeGetSeconds($0) }
                 let formattedDur: String? = {
                     guard let s = durSec, s.isFinite && s > 0 else { return nil }
-                    let total = Int(s.rounded())
-                    return String(format: "%d:%02d", total / 60, total % 60)
+                    return PocketIonTime.clock(Int(s.rounded()))
                 }()
                 let generator = AVAssetImageGenerator(asset: asset)
                 generator.appliesPreferredTrackTransform = true
@@ -1005,8 +1023,7 @@ internal struct InlineAudioPlayerCardView: View {
 
     private var displayedTimeText: String {
         let secs = isPlaying || currentTime > 0 ? currentTime : duration
-        let total = max(0, Int(secs.rounded()))
-        return String(format: "%d:%02d", total / 60, total % 60)
+        return PocketIonTime.clock(Int(secs.rounded()))
     }
 
     var body: some View {

@@ -58,8 +58,24 @@ final class ConversationActivityModelsTests: XCTestCase {
         XCTAssertEqual(snapshot.waitingCount, 1)
         XCTAssertEqual(snapshot.tasks.map(\.id), ["sub-sub-wait", "cmd-cmd-running", "cmd-cmd-done"])
         XCTAssertEqual(snapshot.tasks.last?.title, "Fetch product metadata")
-        XCTAssertEqual(snapshot.tasks.last?.durationLabel, "4s")
+        XCTAssertEqual(snapshot.tasks.last?.durationText(for: .english), "4s")
         XCTAssertEqual(snapshot.tasks.first?.canStop, false)
+    }
+
+    func testRunningCommandCountsFromItsStart() {
+        let start = Date(timeIntervalSince1970: 1_773_135_000)
+        func startedAt(_ date: Date, asked: RequestedInteraction? = nil) -> Date? {
+            let step = CascadeStep(
+                cascadeId: "cas-1", stepIndex: 1, type: .runCommand, status: .inProgress, createdAt: date,
+                runCommand: RunCommandPayload(commandId: "c1", commandLine: "swift test", cwd: ".", durationMs: 18_000),
+                requestedInteraction: asked
+            )
+            return ConversationActivitySnapshot.build(steps: [step]).tasks.first?.startedAt
+        }
+        XCTAssertEqual(startedAt(start), start)
+        XCTAssertNil(startedAt(Date(timeIntervalSince1970: 0)))
+        // The step is older than the answer to its ask, so it can't say when the command began.
+        XCTAssertNil(startedAt(start, asked: RequestedInteraction(kind: .runCommand, rawSummary: "swift test")))
     }
 
     func testSwarmAndTasksCoexistenceShowsTabSwitcherAndPrioritizesWaitingSwarm() {
@@ -98,7 +114,7 @@ final class ConversationActivityModelsTests: XCTestCase {
         XCTAssertTrue(snapshot.showsTabSwitcher)
         XCTAssertEqual(snapshot.defaultTab, .swarm)
         XCTAssertEqual(snapshot.waitingSwarmMemberCount, 1)
-        XCTAssertEqual(snapshot.tasks.first?.durationLabel, "1m 5s")
+        XCTAssertEqual(snapshot.tasks.first?.durationText(for: .english), "1m")
         XCTAssertEqual(
             ConversationActivitySnapshot.extractMentions(from: "@ios-dev @android-dev align"),
             ["ios-dev", "android-dev"]

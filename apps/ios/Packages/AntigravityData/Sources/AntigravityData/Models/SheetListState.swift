@@ -5,29 +5,37 @@ public struct SheetListFailure: Sendable, Equatable {
     public enum Kind: Sendable, Equatable {
         /// Timed out, or the connection broke.
         case noAnswer
-        /// HTTP 401/403: the computer rejected this session.
+        /// HTTP 401/403. `isHostRefusal` says whose sign-in it is.
         case signIn
+        /// It answered with an error.
         case other
     }
 
     public var kind: Kind
-    /// What the computer said. Only `.other` shows it.
+    /// What the computer said. For the log: nobody can do anything with "HTTP 500: internal".
     public var detail: String
+    /// For `.signIn`: the computer itself turned this phone down. Otherwise the Google sign-in has expired.
+    public var isHostRefusal: Bool
 
-    public init(kind: Kind, detail: String = "") {
+    public init(kind: Kind, detail: String = "", isHostRefusal: Bool = true) {
         self.kind = kind
         self.detail = detail
+        self.isHostRefusal = isHostRefusal
     }
 
     /// The sentence under the title.
     public func message(computer: String, language: AppLanguage) -> String {
         let name = SheetListState.name(of: computer, language)
         switch kind {
+        case .signIn where !isHostRefusal:
+            return PocketIonWords.googleSignInExpired(language)
         case .signIn:
-            return language.t("Sign in again on \(name), then retry.", "请在 \(name) 上重新登录，然后重试。")
+            // Not at the start of the sentence, so without its capital.
+            let nameless = PocketIonWords.theComputer(language)
+            let inside = name == nameless ? nameless.prefix(1).lowercased() + nameless.dropFirst() : name
+            return PocketIonWords.signInAgain(inside, language)
         case .other:
-            let said = detail.trimmingCharacters(in: .whitespacesAndNewlines)
-            return said.isEmpty ? PocketIonWords.didntAnswer(name, language) : said
+            return PocketIonWords.answeredWithError(name, language)
         case .noAnswer:
             return PocketIonWords.didntAnswer(name, language)
         }
@@ -35,14 +43,16 @@ public struct SheetListFailure: Sendable, Equatable {
 
     /// `nil` for a computer that is too old to have this list. A cancelled request is no failure either: leave what is
     /// shown as it is and don't ask here (`isCancellation`).
-    public static func from(_ error: any Error) -> SheetListFailure? {
+    ///
+    /// `channel`: how the computer is reached. Through the relay a rejected sign-in is the Google one.
+    public static func from(_ error: any Error, channel: RemoteConnectionChannel? = nil) -> SheetListFailure? {
         let detail = error.localizedDescription
         guard let rpcError = error as? AntigravityRPCError else {
             return SheetListFailure(kind: .noAnswer, detail: detail)
         }
         switch rpcError {
         case .unauthorized, .httpError(statusCode: 401, body: _), .httpError(statusCode: 403, body: _):
-            return SheetListFailure(kind: .signIn, detail: detail)
+            return SheetListFailure(kind: .signIn, detail: detail, isHostRefusal: channel != .cloudRelay)
         case _ where ProtocolCompatibilityEngine.isMethodUnimplementedError(rpcError):
             return nil
         case .httpError(let code, _) where Self.noAnswerCodes.contains(code):
@@ -94,8 +104,12 @@ public struct SheetListState: Sendable, Equatable {
     ///   - hasRows: there is something to show, stored or new.
     ///   - isLoading: a load someone waits for: the first one while the computer is there, or the one after Retry.
     ///     Opening the sheet while it is offline isn't one.
+    ///   - isOffline: the computer can't be reached. A rejected sign-in makes it look like that too, and wins: signing in
+    ///     again is what helps.
     ///   - failure: how the last load ended. Keep it until the next one has ended.
     ///   - what: for "Couldn't …": "load artifacts", "加载产物".
+    ///   - computer: its name; `PocketIonWords.cloud` for a conversation in the cloud.
+    ///   - isPhoneOffline: the phone itself has no network, so signing in wouldn't work either.
     public static func of(
         hasRows: Bool,
         isLoading: Bool,
@@ -103,13 +117,16 @@ public struct SheetListState: Sendable, Equatable {
         failure: SheetListFailure?,
         what: String,
         computer: String,
-        language: AppLanguage
+        language: AppLanguage,
+        isPhoneOffline: Bool = false
     ) -> SheetListState {
         let name = name(of: computer, language)
+        let asksForSignIn = failure?.kind == .signIn && !isPhoneOffline
+        let saysOffline = (isOffline || isPhoneOffline) && !asksForSignIn
         guard hasRows else {
             let title = PocketIonWords.couldnt(what, language)
             if isLoading { return SheetListState(body: .loading) }
-            if isOffline {
+            if saysOffline {
                 return SheetListState(body: .failed(title: title, message: PocketIonWords.isOffline(name, language)))
             }
             if let failure {
@@ -122,11 +139,11 @@ public struct SheetListState: Sendable, Equatable {
 
         let lastRow: LastRow? = if failure != nil && isLoading {
             .loading
-        } else if isOffline {
+        } else if saysOffline {
             .note(PocketIonWords.isOffline(name, language))
         } else if let failure {
             .failed(
-                failure.kind == .signIn
+                asksForSignIn
                     ? failure.message(computer: name, language: language)
                     : PocketIonWords.couldnt(what, language)
             )
@@ -138,6 +155,6 @@ public struct SheetListState: Sendable, Equatable {
 
     static func name(of computer: String, _ language: AppLanguage) -> String {
         let name = computer.trimmingCharacters(in: .whitespacesAndNewlines)
-        return name.isEmpty ? language.t("The computer", "电脑") : name
+        return name.isEmpty ? PocketIonWords.theComputer(language) : name
     }
 }

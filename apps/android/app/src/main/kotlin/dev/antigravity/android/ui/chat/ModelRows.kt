@@ -74,7 +74,7 @@ internal fun OrchestratorRow(
         PocketIonListRow(
             title = tr("Orchestrator", "编排器"),
             titleWeight = FontWeight.Medium,
-            subtitle = tr("Splits work across agents", "自动在多个智能体间分工"),
+            subtitle = tr("Splits work across agents", "自动在多个 Agent 间分工"),
             subtitleMaxLines = 1,
             leadingContent = { PocketIonLeadingIconBox(icon = SolidGlyphs.Sparkle, slot = PocketIonAccentSlot.ION_BLUE) },
             trailingContent = { PocketIonSwitch(checked = isOn, onCheckedChange = null) },

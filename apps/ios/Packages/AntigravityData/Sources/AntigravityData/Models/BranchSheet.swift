@@ -36,6 +36,7 @@ public struct BranchSheet: Sendable, Equatable {
     ///   - isRetrying: Retry was tapped and hasn't ended.
     ///   - isAskingForQuery: the computer was asked because of the query and hasn't answered.
     ///   - failure: how the last load ended. Keep it until the next one has ended.
+    ///   - isPhoneOffline: signing in is no way out then, so the sheet says "offline" also after a rejected sign-in.
     public static func of(
         project: ProjectWorkspace,
         snapshot: RepoBranchesSnapshot?,
@@ -48,7 +49,8 @@ public struct BranchSheet: Sendable, Equatable {
         isOffline: Bool,
         failure: SheetListFailure?,
         computer: String,
-        language: AppLanguage
+        language: AppLanguage,
+        isPhoneOffline: Bool = false
     ) -> BranchSheet {
         let stored = stored(project, snapshot)
         // Without an answer there is always one branch to start on. It isn't a list yet.
@@ -62,7 +64,8 @@ public struct BranchSheet: Sendable, Equatable {
             failure: needsNoComputer ? nil : failure,
             what: language.t("load branches", "加载分支"),
             computer: computer,
-            language: language
+            language: language,
+            isPhoneOffline: isPhoneOffline && !needsNoComputer
         )
         let total = hasRows ? all.count : nil
         if case .failed(let title, let why) = base.body {

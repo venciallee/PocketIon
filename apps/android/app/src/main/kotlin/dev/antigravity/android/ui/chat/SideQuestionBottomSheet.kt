@@ -106,6 +106,7 @@ fun SideQuestionBottomSheet(
 
     AntigravityMaterialSheetContainer(
         onDismiss = onDismiss,
+        isDirty = draft.isNotBlank(),
         containerColor = colors.surfaceSheetContainer,
     ) {
         Column(

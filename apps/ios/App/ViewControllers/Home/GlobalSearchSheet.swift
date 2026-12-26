@@ -51,6 +51,7 @@ struct GlobalSearchSheet: View {
             searchTask = nil
         }
         .accessibilityIdentifier("global-search-sheet")
+        .pageNow()
     }
 
     private func state(of results: GlobalSearchResults) -> PocketIonSheetState {
@@ -78,7 +79,7 @@ struct GlobalSearchSheet: View {
                     } label: {
                         PocketIonListRow(title: project.name, subtitle: project.pathDisplay)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pocketIonRow)
                     .accessibilityIdentifier("search-project-\(project.id)")
                     .pocketIonSheetRowFades()
                 }
@@ -99,7 +100,7 @@ struct GlobalSearchSheet: View {
                     } label: {
                         row(summary, project: results.projectNames[summary.cascadeId])
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pocketIonRow)
                     .accessibilityIdentifier("search-result-\(summary.cascadeId)")
                     .pocketIonSheetRowFades()
                     .onAppear {
@@ -125,13 +126,16 @@ struct GlobalSearchSheet: View {
             ),
             language: lang
         )
-        return PocketIonListRow(
-            title: store.displayTitle(for: summary),
-            subtitle: second.text,
-            subtitleParts: second.parts,
-            subtitleDot: second.dot,
-            trailingValue: AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, language: lang)
-        )
+        return AtPageNow { page in
+            PocketIonListRow(
+                title: store.displayTitle(for: summary),
+                subtitle: second.text,
+                subtitleDot: second.dot,
+                subtitleState: second.state,
+                trailingValue: page.ago(summary.updatedAt, .row, lang),
+                trailingValueSpoken: page.ago(summary.updatedAt, .voice, lang)
+            )
+        }
     }
 
     // MARK: Finding
@@ -157,14 +161,15 @@ struct GlobalSearchSheet: View {
 /// `Needs approval · ledger-svc`: what is going on comes first, with its dot. Only what waits for the person or went
 /// wrong is coloured.
 private struct GlobalSearchSecondLine {
+    /// The coloured words. What comes after them is `text`.
+    let state: String?
     let text: String
-    let parts: AttributedString
     let dot: PocketIonAccentSlot?
 
     init(activity: ConversationRowActivity?, project: String, language: AppLanguage) {
         guard let activity else {
+            state = nil
             text = project
-            parts = AttributedString(project)
             dot = nil
             return
         }
@@ -175,10 +180,9 @@ private struct GlobalSearchSecondLine {
         case .retryingSend, .backgroundTask, .running: nil
         }
         let words = activity.localizedLabel(isChinese: language == .zhHans)
-        var state = AttributedString(words)
-        if let slot, activity != .newReply { state.foregroundColor = slot.textColor }
-        text = "\(words) · \(project)"
-        parts = state + AttributedString(" · \(project)")
+        let isColoured = slot != nil && activity != .newReply
+        state = isColoured ? words : nil
+        text = isColoured ? project : "\(words) · \(project)"
         dot = slot
     }
 }

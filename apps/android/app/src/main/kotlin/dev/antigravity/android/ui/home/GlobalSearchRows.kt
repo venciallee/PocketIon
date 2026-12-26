@@ -21,7 +21,10 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.wholeLines
+import dev.antigravity.android.ui.time.LocalPageNow
+import dev.antigravity.android.ui.time.rowTimeTag
 import dev.antigravity.shared.model.ConversationRowActivity
+import dev.antigravity.shared.model.UeTime
 
 /**
  * One conversation in Search: its name, under it what is going on and the project, at the right only the time.
@@ -32,16 +35,20 @@ internal fun SearchConversationRow(
     cascadeId: String,
     title: String,
     project: String,
-    relativeTime: String,
+    updatedAtMs: Long?,
     activity: ConversationRowActivity?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val now = LocalPageNow.current
+    val lang = LocalAppLanguage.current
     PocketIonListRow(
         title = title,
         titleWeight = FontWeight.Normal,
         subtitleContent = { SearchConversationState(cascadeId, activity, project) },
-        trailingValue = relativeTime,
+        trailingValue = now.ago(updatedAtMs, lang),
+        trailingValueSpoken = now.ago(updatedAtMs, lang, UeTime.Style.VOICE),
+        trailingValueTag = rowTimeTag(cascadeId),
         onClick = onClick,
         modifier = modifier.testTag("search-result-$cascadeId"),
     )

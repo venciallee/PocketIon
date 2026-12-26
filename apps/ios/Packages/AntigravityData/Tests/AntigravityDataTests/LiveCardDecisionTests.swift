@@ -207,8 +207,8 @@ struct LiveCardDecisionTests {
     @Test("The confirmed answer replaces the progress text")
     func confirmedAnswerClearsProgress() {
         let sending = decision().applied(to: waitingCard(), isChinese: false, now: now)
-        let allowed = sending.applyingUserAction(.approve, isChinese: false, rpcSucceeded: true, now: now)
-        let denied = sending.applyingUserAction(.deny, isChinese: false, rpcSucceeded: true, now: now)
+        let allowed = sending.applyingUserAction(.approve, isChinese: false, rpcSucceeded: true)
+        let denied = sending.applyingUserAction(.deny, isChinese: false, rpcSucceeded: true)
 
         #expect(allowed.tapStatus(isChinese: false) == .confirmed("Allowed"))
         #expect(denied.tapStatus(isChinese: false) == .confirmed("Denied"))

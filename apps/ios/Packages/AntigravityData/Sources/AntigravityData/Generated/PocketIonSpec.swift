@@ -29,6 +29,17 @@ public enum PocketIonSpec {
         public static let one: CGFloat = 52
         /// Row, two lines
         public static let two: CGFloat = 60
+        /// A conversation in the sidebar
+        public static let conversation: CGFloat = 44
+        /// The dot in front of a row’s second line
+        public static let dot: CGFloat = 7
+    }
+
+    public enum NameStart {
+        /// A name in the sidebar, under a section title
+        public static let section: CGFloat = 16
+        /// A project in the sidebar, and a name under it
+        public static let project: CGFloat = 62
     }
 
     public enum Corner {
@@ -66,6 +77,19 @@ public enum PocketIonSpec {
         public static let bar: CGFloat = 20
     }
 
+    public enum Tile {
+        /// The mark on its tile: Home, one list or none
+        public static let home: CGFloat = 52
+        /// Home, beside the counts
+        public static let homeSmall: CGFloat = 40
+        /// The top of the sidebar
+        public static let sidebar: CGFloat = 30
+        /// Welcome
+        public static let welcome: CGFloat = 88
+        /// About
+        public static let about: CGFloat = 72
+    }
+
     public enum Composer {
         /// One line
         public static let height: CGFloat = 50
@@ -75,6 +99,30 @@ public enum PocketIonSpec {
         public static let button: CGFloat = 36
         /// From that button to the sides and the bottom
         public static let inset: CGFloat = 7
+    }
+
+    public enum Scanner {
+        /// What the camera sees, how high
+        public static let picture: CGFloat = 300
+        /// The same with text at 200 %
+        public static let pictureLeast: CGFloat = 200
+        /// The finder in it
+        public static let finder: CGFloat = 200
+        /// The finder’s line
+        public static let finderLine: CGFloat = 4
+        /// A row that says where the code is
+        public static let step: CGFloat = 44
+    }
+
+    public enum Table {
+        /// Above and below a cell
+        public static let row: CGFloat = 10
+        /// Between columns
+        public static let column: CGFloat = 16
+        /// Above a name that stands for several rows
+        public static let nameAbove: CGFloat = 14
+        /// From that name to its first row
+        public static let nameBelow: CGFloat = 2
     }
 
     public enum Sheet {
@@ -88,6 +136,8 @@ public enum PocketIonSpec {
         public static let pinnedBottom: CGFloat = 16
         /// The list fades out above it over
         public static let pinnedFade: CGFloat = 28
+        /// A grey section title while a list comes, its length
+        public static let greyTitle: CGFloat = 92
         /// A list opens as high as its rows up to here, else half. Android: half, from Material
         public static let fittedMax: CGFloat = 440
     }
@@ -95,10 +145,12 @@ public enum PocketIonSpec {
     /// The only distances there are.
     public static let steps: [CGFloat] = [2, 4, 6, 8, 12, 16, 20, 24, 32]
 
-    /// How many a list shows before the rest
+    /// From here on a list or a row looks different
     public enum Limit {
         /// Pinned conversations in the sidebar, then “9 more”. One more than this shows all
         public static let pinned: Int = 5
+        /// Text size in per cent from which a name in the sidebar has two lines, and its time or its number a line of its own. On iPhone the accessibility sizes
+        public static let largeText: Int = 150
         /// Grey rows while a list comes
         public static let skeletonRows: Int = 5
     }
@@ -462,8 +514,6 @@ public enum PocketIonWords {
     public static func delayed(_ language: AppLanguage) -> String { language.t("Delayed", "同步延迟") }
     /// It was there a moment ago, the app tries again. Not: Connecting again
     public static func reconnecting(_ language: AppLanguage) -> String { language.t("Reconnecting", "正在重连") }
-    /// Under “No matches for …”: empties the field, the list is back. Not: Reset, Clear
-    public static func clearSearch(_ language: AppLanguage) -> String { language.t("Clear search", "清除搜索") }
     /// A list of conversations that has none. Not: No recent chats
     public static func noConversations(_ language: AppLanguage) -> String { language.t("No conversations yet", "还没有对话") }
     /// A conversation that belongs to none. Not: No Project, Outside of project
@@ -474,20 +524,40 @@ public enum PocketIonWords {
     public static func newWorktree(_ language: AppLanguage) -> String { language.t("New worktree", "新建 Worktree") }
     /// What runs on your computers, over their projects. Not: Desktop
     public static func local(_ language: AppLanguage) -> String { language.t("Local", "本地") }
-    /// What runs without a computer of yours. Not: Antigravity Cloud
+    /// Empties the search field: the button under “No matches for …”, and read aloud for the one in the field. Not: Reset, Clear
+    public static func clearSearch(_ language: AppLanguage) -> String { language.t("Clear search", "清除搜索") }
+    /// What a tap on “9 more” does, read aloud. Not: Expand, Load more
+    public static func showAll(_ language: AppLanguage) -> String { language.t("Show them all", "全部显示") }
+    /// The name of the computer in the cloud, and what runs without one of yours. Not: Antigravity Cloud, Remote
     public static func cloud(_ language: AppLanguage) -> String { language.t("Cloud", "云端") }
+    /// Starts a sentence about a computer without a name. Not: The host
+    public static func theComputer(_ language: AppLanguage) -> String { language.t("The computer", "电脑") }
+    /// The computer is reached through Google, and the sign-in on this phone ran out. Not: Sign in again on the computer
+    public static func googleSignInExpired(_ language: AppLanguage) -> String { language.t("Your Google sign-in has expired. Sign in again, then retry.", "Google 登录已过期。请重新登录，然后重试。") }
+    /// Only read aloud, for a row that can’t be picked. Its second line says why. Not: Disabled
+    public static func notAvailable(_ language: AppLanguage) -> String { language.t("Not available", "不可用") }
     public static func needYou(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) needs you" : "\(count) need you", "\(count) 项等你处理") }
     public static func unread(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) unread", "\(count) 项未读") }
     public static func running(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) running", "\(count) 项运行中") }
     public static func searchBranches(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "Search \(count) branch" : "Search \(count) branches", "搜索 \(count) 个分支") }
     public static func searchProjects(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "Search \(count) project" : "Search \(count) projects", "搜索 \(count) 个项目") }
     public static func allBranches(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) branch" : "All \(count) branches", "共 \(count) 个分支") }
+    public static func more(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) more", "还有 \(count) 条") }
+    public static func morePinned(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) more pinned conversation" : "\(count) more pinned conversations", "还有 \(count) 条已置顶对话") }
+    public static func conversationsNeedYou(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) needs you" : "\(count) need you", "\(count) 条等你处理") }
+    public static func conversationsFailed(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) failed", "\(count) 条失败") }
+    public static func conversationsRunning(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) running", "\(count) 条运行中") }
+    public static func conversationsUnread(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) unread", "\(count) 条未读") }
     /// Something failed. what: open the conversation · 打开对话. Not: Failed to, Unable to, Could not
     public static func couldnt(_ what: String, _ language: AppLanguage) -> String { language.t("Couldn’t \(what)", "无法\(what)") }
     /// The computer can’t be reached. what: its name. Not: Host offline
     public static func isOffline(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) is offline", "\(what) 已离线") }
     /// The second line when it is there but nothing came back. what: its name. Not: Host didn’t answer, Request timed out
     public static func didntAnswer(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) didn’t answer.", "\(what) 没有回应。") }
+    /// The second line when something came back that the app can’t use. what: its name. Not: HTTP 500, what the computer wrote
+    public static func answeredWithError(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) answered with an error.", "\(what) 返回了错误。") }
+    /// The computer rejected this phone. what: its name. Not: Unauthorized, HTTP 401
+    public static func signInAgain(_ what: String, _ language: AppLanguage) -> String { language.t("Sign in again on \(what), then retry.", "请在 \(what) 上重新登录，然后重试。") }
     /// Only read aloud, while grey bars show. what: artifacts · 产物. Not: Loading…
     public static func loading(_ what: String, _ language: AppLanguage) -> String { language.t("Loading \(what)", "正在加载\(what)") }
     /// A search without results. Not: No results
@@ -507,6 +577,26 @@ public enum PocketIonTime {
         case line
         /// For VoiceOver: 5 minutes ago
         case voice
+    }
+
+    /// Seconds. A page that shows times makes them again this often while it is on the screen.
+    public static let every: Double = 60
+    /// Seconds. Two clocks are never quite the same: up to this far ahead of the phone’s is now, more isn’t shown.
+    public static let ahead: Int = 60
+
+    /// `ago` for a time that may be missing. nil, so no text and no space for it, when there is none or it is in the future.
+    public static func agoOrNil(
+        _ then: Date?, now: Date = Date(), timeZone: TimeZone = .current, style: Style = .row, _ language: AppLanguage
+    ) -> String? {
+        guard let then, isKnown(then, now: now) else { return nil }
+        return ago(then, now: now, timeZone: timeZone, style: style, language)
+    }
+
+    /// False for a time that is missing (nil, 1970 or before) or in the future.
+    public static func isKnown(_ then: Date?, now: Date = Date()) -> Bool {
+        guard let then else { return false }
+        let at = then.timeIntervalSince1970.rounded(.down)
+        return at > 0 && at <= now.timeIntervalSince1970.rounded(.down) + Double(ahead)
     }
 
     public static func ago(
@@ -555,13 +645,24 @@ public enum PocketIonTime {
         return s >= 3_600 ? "\(s / 3_600):\(two(s / 60 % 60)):\(two(s % 60))" : "\(s / 60):\(two(s % 60))"
     }
 
-    /// How long it took: 42s, 6m, 1h 4m
-    public static func took(_ seconds: Int, _ language: AppLanguage) -> String {
+    /// How long it took: 42s, 6m, 1h 4m. `.voice` says it in full: 1 hour 4 minutes
+    public static func took(_ seconds: Int, style: Style = .row, _ language: AppLanguage) -> String {
+        func unit(_ n: Int, _ short: String, _ long: String, _ han: String) -> String {
+            language.t(style == .voice ? "\(n) \(long)\(n == 1 ? "" : "s")" : "\(n)\(short)", "\(n) \(han)")
+        }
         let s = max(0, seconds)
-        if s < 60 { return language.t("\(s)s", "\(s) 秒") }
-        if s < 3_600 { return language.t("\(s / 60)m", "\(s / 60) 分钟") }
+        if s < 60 { return unit(s, "s", "second", "秒") }
         let h = s / 3_600, m = s / 60 % 60
-        return m == 0 ? language.t("\(h)h", "\(h) 小时") : language.t("\(h)h \(m)m", "\(h) 小时 \(m) 分钟")
+        let minutes = unit(m, "m", "minute", "分钟")
+        if h == 0 { return minutes }
+        let hours = unit(h, "h", "hour", "小时")
+        return m == 0 ? hours : "\(hours) \(minutes)"
+    }
+
+    /// `took` for milliseconds: whole seconds, at least one. nil when nobody measured it.
+    public static func tookOrNil(milliseconds: Int?, style: Style = .row, _ language: AppLanguage) -> String? {
+        guard let milliseconds, milliseconds > 0 else { return nil }
+        return took(max(1, milliseconds / 1_000), style: style, language)
     }
 
     private static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
