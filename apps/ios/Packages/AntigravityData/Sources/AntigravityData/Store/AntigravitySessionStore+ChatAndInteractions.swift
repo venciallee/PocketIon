@@ -4734,16 +4734,15 @@ extension AntigravitySessionStore {
         if (!hadCached || forceRefresh) && !isRefreshingSwarmBoard {
             isRefreshingSwarmBoard = true
         }
-        if lastSwarmBoardError != nil {
-            lastSwarmBoardError = nil
-        }
         defer {
             if isRefreshingSwarmBoard {
                 isRefreshingSwarmBoard = false
             }
         }
         let fetched = await kmpEngine?.refreshSwarmBoard(cascadeId: cid, forceRefresh: forceRefresh)
+        let failure = await kmpEngine?.swarmBoardFailure(cascadeId: cid)
         guard activeCascadeId.trimmingCharacters(in: .whitespacesAndNewlines) == cid else { return }
+        swarmBoardFailure = failure
         if let fetched {
             if liveSwarmBoardByCascadeId[cid] != fetched {
                 liveSwarmBoardByCascadeId[cid] = fetched

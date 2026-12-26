@@ -39,7 +39,7 @@ public struct ConversationActivitySheetView: View {
     @State private var runningTasks: [BackgroundTaskItem]?
     @State private var runningTasksCascadeId: String?
     @State private var taskFailure: SheetListFailure?
-    /// The conversation whose swarm the computer has answered for, with one or with none.
+    /// The conversation whose swarm was asked for: there is one, there is none, or `swarmBoardFailure` says what went wrong.
     @State private var swarmAnsweredFor: String?
     /// What failed before Retry was tapped. Set until the answer is there.
     @State private var retriedBody: SheetListState.Body?
@@ -99,7 +99,11 @@ public struct ConversationActivitySheetView: View {
 
     private var failure: SheetListFailure? {
         if showcase == .failed { return SheetListFailure(kind: .noAnswer) }
-        return store.needsGoogleSignIn ? SheetListFailure(kind: .signIn, isHostRefusal: false) : taskFailure
+        if store.needsGoogleSignIn { return SheetListFailure(kind: .signIn, isHostRefusal: false) }
+        let swarmFailure = swarmAnsweredFor == store.activeCascadeId ? store.swarmBoardFailure : nil
+        if isAboutSwarm { return swarmFailure }
+        // Without a task there may still be a swarm.
+        return taskFailure ?? (snapshot.hasAnyActivity ? nil : swarmFailure)
     }
 
     private var isRetrying: Bool { retriedBody != nil }
@@ -120,7 +124,9 @@ public struct ConversationActivitySheetView: View {
             isLoading: snapshot.hasAnyActivity ? isRetrying : isWaitingForSwarm,
             isOffline: isOffline,
             failure: failure,
-            what: lang.t("load background tasks", "加载后台任务"),
+            what: isAboutSwarm
+                ? lang.t("load the Swarm board", "加载 Swarm 协作看板")
+                : lang.t("load background tasks", "加载后台任务"),
             computer: store.openConversationComputerName(lang),
             language: lang,
             isPhoneOffline: store.hasPairedBackend && !store.isDeviceNetworkReachable
@@ -163,7 +169,7 @@ public struct ConversationActivitySheetView: View {
         retriedBody = listState.body
         Task {
             if store.isOpenConversationOffline { await store.reconnectNow() }
-            if isAboutSwarm { await loadSwarm(forceRefresh: true) }
+            if isAboutSwarm || !snapshot.hasAnyActivity { await loadSwarm(forceRefresh: true) }
             await loadRunningTasks()
             retriedBody = nil
         }
@@ -256,6 +262,7 @@ public struct ConversationActivitySheetView: View {
             // Without a swarm the grey rows say it.
             isWorking: { store.isRefreshingSwarmBoard && snapshot.hasSwarm }
         ) {
+            guard failure == nil else { return retry() }
             Task { await loadSwarm(forceRefresh: true) }
         }
     }

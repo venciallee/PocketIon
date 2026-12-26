@@ -1986,6 +1986,17 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         return KmpModelConverters.convertSwarmBoard(kmp)
     }
 
+    public func swarmBoardFailure(cascadeId: String) async -> AntigravityData.SheetListFailure? {
+        let state = coordinator.orchestrationStore.state.value
+        guard state.swarmBoardCascadeId == cascadeId, let failure = state.swarmBoardFailure else { return nil }
+        let kind: AntigravityData.SheetListFailure.Kind = switch failure.kind {
+        case .noAnswer: .noAnswer
+        case .signIn: .signIn
+        case .other: .other
+        }
+        return .init(kind: kind, detail: failure.detail, isHostRefusal: failure.isHostRefusal)
+    }
+
     public func activateSwarmForConversation(cascadeId: String) async {
         _ = try? await coordinator.activateSwarmForConversation(cascadeId: cascadeId)
     }

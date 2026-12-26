@@ -908,7 +908,8 @@ public final class AntigravitySessionStore {
     public var conversationOverview: ConversationOverviewSnapshot = ConversationOverviewSnapshot()
     public var liveSwarmBoardByCascadeId: [String: SwarmBoardPayload] = [:]
     public var isRefreshingSwarmBoard: Bool = false
-    public var lastSwarmBoardError: String? = nil
+    /// Of the open conversation. It stays until the next answer.
+    public var swarmBoardFailure: SheetListFailure?
     public var resolvedPullRequestsByKey: [String: GitHubPullRequestInfo] = [:]
     internal var externallyOpenedPullRequestKeys: Set<String> = []
     public var latestAppUpdateResult: AppUpdateCheckResult? = nil
