@@ -688,7 +688,32 @@
       "denied": ["Denied", "已拒绝", "The computer has the Deny", "Rejected"],
       "approveOnIPhone": ["Approve it on iPhone", "在 iPhone 上允许", "A command that isn’t wholly readable on the Watch", "Open on iPhone to approve"],
       "unlockWatch": ["Unlock your Watch to allow", "解锁手表后才能允许", "The Watch is locked or not on the wrist", "Wrist not verified"],
-      "nothingToApprove": ["Nothing to approve", "没有需要确认的操作", "The complication opened an approval that is gone", "No pending approvals"]
+      "nothingToApprove": ["Nothing to approve", "没有需要确认的操作", "The complication opened an approval that is gone", "No pending approvals"],
+      "needsYou": ["Needs you", "等你处理", "Something waits that only the computer can answer", "Action required"],
+      "noMessages": ["No messages yet", "还没有消息", "A conversation on the Watch before its first message", "Empty, Nothing here"],
+      "earlierNeedIPhone": ["Earlier ones need iPhone", "更早的消息需要 iPhone", "The Watch has no more and doesn’t reach the iPhone", "Load failed"],
+      "stopped": ["Stopped", "已停止", "A turn that was ended and that nobody timed", "Cancelled, Aborted"],
+      "text": ["Text", "文本", "What a long message of your own is, on its card", "Message"],
+      "htmlPage": ["HTML page", "HTML 网页", "The kind of a file, under its name", "Webpage, .html"],
+      "notebook": ["Notebook", "笔记本", "The same", "Jupyter, .ipynb"],
+      "image": ["Image", "图片", "The same", "Picture, PNG"],
+      "video": ["Video", "视频", "The same", "Movie, MP4"],
+      "audio": ["Audio", "音频", "The same", "Sound, MP3"],
+      "preview": ["Preview", "预览", "A page that runs, with its site under it", "URL, Link"],
+      "planFile": ["Plan", "计划", "The plan of the agent, as a card", "Implementation plan, implementation_plan.md"],
+      "walkthroughFile": ["Walkthrough", "变更说明", "What the agent says it did, as a card", "walkthrough.md"],
+      "tasksFile": ["Tasks", "任务", "The agent’s list, as a card", "task.md, Todo"],
+      "table": ["Table", "表格", "A table in an answer, before it is opened", "Data"],
+      "diagram": ["Diagram", "图表", "A drawing in an answer, before it is opened", "Chart, Mermaid"],
+      "formula": ["Formula", "公式", "A formula on its own line, before it is opened", "Equation, Math"],
+      "slides": ["Slides", "幻灯片", "Pictures to swipe through, before they are opened", "Carousel"],
+      "widget": ["Widget", "组件", "Something to use in an answer, before it is opened", "Embed"],
+      "interactive": ["Interactive", "可交互", "The line under a widget", "HTML"],
+      "pluginCard": ["Plugin", "插件", "A plugin that offers itself and has no name", "Extension"],
+      "signInCard": ["Sign in", "登录", "The agent needs an account for something", "Credentials, Authenticate"],
+      "onYourComputer": ["On your computer", "在电脑上看", "Only the computer can show it", "Not supported"],
+      "newKind": ["New kind of item", "新类型的内容", "The iPhone sent something this Watch doesn’t know", "Unknown, Unsupported"],
+      "updatePocketIon": ["Update PocketIon", "更新 PocketIon", "The line under it", "Please upgrade the app"]
     },
     "counts": {
       "needYou": ["{n} needs you", "{n} need you", "{n} 项等你处理"],
@@ -710,7 +735,17 @@
       "filesChanged": ["{n} file changed", "{n} files changed", "已更改 {n} 个文件"],
       "questions": ["{n} question", "{n} questions", "{n} 个问题"],
       "pickAnyOf": ["Pick any of {n}", "Pick any of {n}", "{n} 项中任选"],
-      "subagentsBlocked": ["{n} subagent blocked", "{n} subagents blocked", "{n} 个子 Agent 受阻"]
+      "subagentsBlocked": ["{n} subagent blocked", "{n} subagents blocked", "{n} 个子 Agent 受阻"],
+      "pickOneOf": ["Pick one of {n}", "Pick one of {n}", "{n} 项中选一项"],
+      "commands": ["{n} command", "{n} commands", "{n} 条命令"],
+      "filesRead": ["{n} file read", "{n} files read", "读取 {n} 个文件"],
+      "searches": ["{n} search", "{n} searches", "{n} 次搜索"],
+      "subagents": ["{n} subagent", "{n} subagents", "{n} 个子 Agent"],
+      "lines": ["{n} line", "{n} lines", "{n} 行"],
+      "columns": ["{n} column", "{n} columns", "{n} 列"],
+      "rows": ["{n} row", "{n} rows", "{n} 行"],
+      "slides": ["{n} slide", "{n} slides", "{n} 张"],
+      "images": ["{n} image", "{n} images", "{n} 张图片"]
     },
     "patterns": {
       "couldnt": ["Couldn’t {what}", "无法{what}", "Something failed. what: open the conversation · 打开对话", "Failed to, Unable to, Could not"],
@@ -741,7 +776,11 @@
       "youDenied": ["You denied {what}", "你拒绝了 {what}", "What you did, in the conversation. what: the command", "Rejected"],
       "runOn": ["Run on {what}?", "在 {what} 上运行？", "The question over a command on the Watch. what: the computer’s name", "Approve command, Allow execution"],
       "outOf": [" of {what}", "/{what}", "Between two numbers, 1 of 3. what: the second", "Step 1 / 3"],
-      "partDone": ["{what} done", "已完成 {what}", "How far the plan is. what: 1 of 3", "Step 1 of 3, Progress"]
+      "partDone": ["{what} done", "已完成 {what}", "How far the plan is. what: 1 of 3", "Step 1 of 3, Progress"],
+      "stoppedAfter": ["Stopped after {what}", "工作 {what} 后停止", "A turn that was ended. what: 12s", "Cancelled, Aborted"],
+      "failedAfter": ["Failed after {what}", "工作 {what} 后失败", "A turn that ended with an error. what: 12s", "Error"],
+      "whatDocument": ["{what} document", "{what} 文档", "The kind of a file, under its name. what: Word", ".docx"],
+      "whatPlugin": ["{what} plugin", "{what} 插件", "A plugin the agent offers, as a card. what: its name", "Extension"]
     },
     "catch": {
       "en": {

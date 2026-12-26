@@ -894,6 +894,56 @@ public enum PocketIonWords {
     public static func unlockWatch(_ language: AppLanguage) -> String { language.t("Unlock your Watch to allow", "解锁手表后才能允许") }
     /// The complication opened an approval that is gone. Not: No pending approvals
     public static func nothingToApprove(_ language: AppLanguage) -> String { language.t("Nothing to approve", "没有需要确认的操作") }
+    /// Something waits that only the computer can answer. Not: Action required
+    public static func needsYou(_ language: AppLanguage) -> String { language.t("Needs you", "等你处理") }
+    /// A conversation on the Watch before its first message. Not: Empty, Nothing here
+    public static func noMessages(_ language: AppLanguage) -> String { language.t("No messages yet", "还没有消息") }
+    /// The Watch has no more and doesn’t reach the iPhone. Not: Load failed
+    public static func earlierNeedIPhone(_ language: AppLanguage) -> String { language.t("Earlier ones need iPhone", "更早的消息需要 iPhone") }
+    /// A turn that was ended and that nobody timed. Not: Cancelled, Aborted
+    public static func stopped(_ language: AppLanguage) -> String { language.t("Stopped", "已停止") }
+    /// What a long message of your own is, on its card. Not: Message
+    public static func text(_ language: AppLanguage) -> String { language.t("Text", "文本") }
+    /// The kind of a file, under its name. Not: Webpage, .html
+    public static func htmlPage(_ language: AppLanguage) -> String { language.t("HTML page", "HTML 网页") }
+    /// The same. Not: Jupyter, .ipynb
+    public static func notebook(_ language: AppLanguage) -> String { language.t("Notebook", "笔记本") }
+    /// The same. Not: Picture, PNG
+    public static func image(_ language: AppLanguage) -> String { language.t("Image", "图片") }
+    /// The same. Not: Movie, MP4
+    public static func video(_ language: AppLanguage) -> String { language.t("Video", "视频") }
+    /// The same. Not: Sound, MP3
+    public static func audio(_ language: AppLanguage) -> String { language.t("Audio", "音频") }
+    /// A page that runs, with its site under it. Not: URL, Link
+    public static func preview(_ language: AppLanguage) -> String { language.t("Preview", "预览") }
+    /// The plan of the agent, as a card. Not: Implementation plan, implementation_plan.md
+    public static func planFile(_ language: AppLanguage) -> String { language.t("Plan", "计划") }
+    /// What the agent says it did, as a card. Not: walkthrough.md
+    public static func walkthroughFile(_ language: AppLanguage) -> String { language.t("Walkthrough", "变更说明") }
+    /// The agent’s list, as a card. Not: task.md, Todo
+    public static func tasksFile(_ language: AppLanguage) -> String { language.t("Tasks", "任务") }
+    /// A table in an answer, before it is opened. Not: Data
+    public static func table(_ language: AppLanguage) -> String { language.t("Table", "表格") }
+    /// A drawing in an answer, before it is opened. Not: Chart, Mermaid
+    public static func diagram(_ language: AppLanguage) -> String { language.t("Diagram", "图表") }
+    /// A formula on its own line, before it is opened. Not: Equation, Math
+    public static func formula(_ language: AppLanguage) -> String { language.t("Formula", "公式") }
+    /// Pictures to swipe through, before they are opened. Not: Carousel
+    public static func slides(_ language: AppLanguage) -> String { language.t("Slides", "幻灯片") }
+    /// Something to use in an answer, before it is opened. Not: Embed
+    public static func widget(_ language: AppLanguage) -> String { language.t("Widget", "组件") }
+    /// The line under a widget. Not: HTML
+    public static func interactive(_ language: AppLanguage) -> String { language.t("Interactive", "可交互") }
+    /// A plugin that offers itself and has no name. Not: Extension
+    public static func pluginCard(_ language: AppLanguage) -> String { language.t("Plugin", "插件") }
+    /// The agent needs an account for something. Not: Credentials, Authenticate
+    public static func signInCard(_ language: AppLanguage) -> String { language.t("Sign in", "登录") }
+    /// Only the computer can show it. Not: Not supported
+    public static func onYourComputer(_ language: AppLanguage) -> String { language.t("On your computer", "在电脑上看") }
+    /// The iPhone sent something this Watch doesn’t know. Not: Unknown, Unsupported
+    public static func newKind(_ language: AppLanguage) -> String { language.t("New kind of item", "新类型的内容") }
+    /// The line under it. Not: Please upgrade the app
+    public static func updatePocketIon(_ language: AppLanguage) -> String { language.t("Update PocketIon", "更新 PocketIon") }
     public static func needYou(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) needs you" : "\(count) need you", "\(count) 项等你处理") }
     public static func unread(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) unread", "\(count) 项未读") }
     public static func running(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) running", "\(count) 项运行中") }
@@ -914,6 +964,16 @@ public enum PocketIonWords {
     public static func questions(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) question" : "\(count) questions", "\(count) 个问题") }
     public static func pickAnyOf(_ count: Int, _ language: AppLanguage) -> String { language.t("Pick any of \(count)", "\(count) 项中任选") }
     public static func subagentsBlocked(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) subagent blocked" : "\(count) subagents blocked", "\(count) 个子 Agent 受阻") }
+    public static func pickOneOf(_ count: Int, _ language: AppLanguage) -> String { language.t("Pick one of \(count)", "\(count) 项中选一项") }
+    public static func commands(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) command" : "\(count) commands", "\(count) 条命令") }
+    public static func filesRead(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) file read" : "\(count) files read", "读取 \(count) 个文件") }
+    public static func searches(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) search" : "\(count) searches", "\(count) 次搜索") }
+    public static func subagents(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) subagent" : "\(count) subagents", "\(count) 个子 Agent") }
+    public static func lines(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) line" : "\(count) lines", "\(count) 行") }
+    public static func columns(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) column" : "\(count) columns", "\(count) 列") }
+    public static func rows(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) row" : "\(count) rows", "\(count) 行") }
+    public static func slides(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) slide" : "\(count) slides", "\(count) 张") }
+    public static func images(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) image" : "\(count) images", "\(count) 张图片") }
     /// Something failed. what: open the conversation · 打开对话. Not: Failed to, Unable to, Could not
     public static func couldnt(_ what: String, _ language: AppLanguage) -> String { language.t("Couldn’t \(what)", "无法\(what)") }
     /// The computer can’t be reached. what: its name. Not: Host offline
@@ -972,6 +1032,14 @@ public enum PocketIonWords {
     public static func outOf(_ what: String, _ language: AppLanguage) -> String { language.t(" of \(what)", "/\(what)") }
     /// How far the plan is. what: 1 of 3. Not: Step 1 of 3, Progress
     public static func partDone(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) done", "已完成 \(what)") }
+    /// A turn that was ended. what: 12s. Not: Cancelled, Aborted
+    public static func stoppedAfter(_ what: String, _ language: AppLanguage) -> String { language.t("Stopped after \(what)", "工作 \(what) 后停止") }
+    /// A turn that ended with an error. what: 12s. Not: Error
+    public static func failedAfter(_ what: String, _ language: AppLanguage) -> String { language.t("Failed after \(what)", "工作 \(what) 后失败") }
+    /// The kind of a file, under its name. what: Word. Not: .docx
+    public static func whatDocument(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) document", "\(what) 文档") }
+    /// A plugin the agent offers, as a card. what: its name. Not: Extension
+    public static func whatPlugin(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) plugin", "\(what) 插件") }
     /// 7, 99+
     public static func short(_ count: Int) -> String { count > 99 ? "99+" : "\(count)" }
 }

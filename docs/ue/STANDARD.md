@@ -718,6 +718,31 @@ That is iPhone. Android has the ripple.
 | Approve it on iPhone | 在 iPhone 上允许 | A command that isn’t wholly readable on the Watch | Open on iPhone to approve |
 | Unlock your Watch to allow | 解锁手表后才能允许 | The Watch is locked or not on the wrist | Wrist not verified |
 | Nothing to approve | 没有需要确认的操作 | The complication opened an approval that is gone | No pending approvals |
+| Needs you | 等你处理 | Something waits that only the computer can answer | Action required |
+| No messages yet | 还没有消息 | A conversation on the Watch before its first message | Empty, Nothing here |
+| Earlier ones need iPhone | 更早的消息需要 iPhone | The Watch has no more and doesn’t reach the iPhone | Load failed |
+| Stopped | 已停止 | A turn that was ended and that nobody timed | Cancelled, Aborted |
+| Text | 文本 | What a long message of your own is, on its card | Message |
+| HTML page | HTML 网页 | The kind of a file, under its name | Webpage, .html |
+| Notebook | 笔记本 | The same | Jupyter, .ipynb |
+| Image | 图片 | The same | Picture, PNG |
+| Video | 视频 | The same | Movie, MP4 |
+| Audio | 音频 | The same | Sound, MP3 |
+| Preview | 预览 | A page that runs, with its site under it | URL, Link |
+| Plan | 计划 | The plan of the agent, as a card | Implementation plan, implementation_plan.md |
+| Walkthrough | 变更说明 | What the agent says it did, as a card | walkthrough.md |
+| Tasks | 任务 | The agent’s list, as a card | task.md, Todo |
+| Table | 表格 | A table in an answer, before it is opened | Data |
+| Diagram | 图表 | A drawing in an answer, before it is opened | Chart, Mermaid |
+| Formula | 公式 | A formula on its own line, before it is opened | Equation, Math |
+| Slides | 幻灯片 | Pictures to swipe through, before they are opened | Carousel |
+| Widget | 组件 | Something to use in an answer, before it is opened | Embed |
+| Interactive | 可交互 | The line under a widget | HTML |
+| Plugin | 插件 | A plugin that offers itself and has no name | Extension |
+| Sign in | 登录 | The agent needs an account for something | Credentials, Authenticate |
+| On your computer | 在电脑上看 | Only the computer can show it | Not supported |
+| New kind of item | 新类型的内容 | The iPhone sent something this Watch doesn’t know | Unknown, Unsupported |
+| Update PocketIon | 更新 PocketIon | The line under it | Please upgrade the app |
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
 | {what} didn’t answer. | {what} 没有回应。 | The second line when it is there but nothing came back. what: its name | Host didn’t answer, Request timed out |
@@ -747,6 +772,10 @@ That is iPhone. Android has the ripple.
 | Run on {what}? | 在 {what} 上运行？ | The question over a command on the Watch. what: the computer’s name | Approve command, Allow execution |
 |  of {what} | /{what} | Between two numbers, 1 of 3. what: the second | Step 1 / 3 |
 | {what} done | 已完成 {what} | How far the plan is. what: 1 of 3 | Step 1 of 3, Progress |
+| Stopped after {what} | 工作 {what} 后停止 | A turn that was ended. what: 12s | Cancelled, Aborted |
+| Failed after {what} | 工作 {what} 后失败 | A turn that ended with an error. what: 12s | Error |
+| {what} document | {what} 文档 | The kind of a file, under its name. what: Word | .docx |
+| {what} plugin | {what} 插件 | A plugin the agent offers, as a card. what: its name | Extension |
 
 ## Time and numbers
 

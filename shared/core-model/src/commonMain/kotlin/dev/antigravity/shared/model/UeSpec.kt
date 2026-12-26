@@ -867,6 +867,56 @@ public object UeWords {
     public fun unlockWatch(language: AppLanguage): String = language.t("Unlock your Watch to allow", "解锁手表后才能允许")
     /** The complication opened an approval that is gone. Not: No pending approvals */
     public fun nothingToApprove(language: AppLanguage): String = language.t("Nothing to approve", "没有需要确认的操作")
+    /** Something waits that only the computer can answer. Not: Action required */
+    public fun needsYou(language: AppLanguage): String = language.t("Needs you", "等你处理")
+    /** A conversation on the Watch before its first message. Not: Empty, Nothing here */
+    public fun noMessages(language: AppLanguage): String = language.t("No messages yet", "还没有消息")
+    /** The Watch has no more and doesn’t reach the iPhone. Not: Load failed */
+    public fun earlierNeedIPhone(language: AppLanguage): String = language.t("Earlier ones need iPhone", "更早的消息需要 iPhone")
+    /** A turn that was ended and that nobody timed. Not: Cancelled, Aborted */
+    public fun stopped(language: AppLanguage): String = language.t("Stopped", "已停止")
+    /** What a long message of your own is, on its card. Not: Message */
+    public fun text(language: AppLanguage): String = language.t("Text", "文本")
+    /** The kind of a file, under its name. Not: Webpage, .html */
+    public fun htmlPage(language: AppLanguage): String = language.t("HTML page", "HTML 网页")
+    /** The same. Not: Jupyter, .ipynb */
+    public fun notebook(language: AppLanguage): String = language.t("Notebook", "笔记本")
+    /** The same. Not: Picture, PNG */
+    public fun image(language: AppLanguage): String = language.t("Image", "图片")
+    /** The same. Not: Movie, MP4 */
+    public fun video(language: AppLanguage): String = language.t("Video", "视频")
+    /** The same. Not: Sound, MP3 */
+    public fun audio(language: AppLanguage): String = language.t("Audio", "音频")
+    /** A page that runs, with its site under it. Not: URL, Link */
+    public fun preview(language: AppLanguage): String = language.t("Preview", "预览")
+    /** The plan of the agent, as a card. Not: Implementation plan, implementation_plan.md */
+    public fun planFile(language: AppLanguage): String = language.t("Plan", "计划")
+    /** What the agent says it did, as a card. Not: walkthrough.md */
+    public fun walkthroughFile(language: AppLanguage): String = language.t("Walkthrough", "变更说明")
+    /** The agent’s list, as a card. Not: task.md, Todo */
+    public fun tasksFile(language: AppLanguage): String = language.t("Tasks", "任务")
+    /** A table in an answer, before it is opened. Not: Data */
+    public fun table(language: AppLanguage): String = language.t("Table", "表格")
+    /** A drawing in an answer, before it is opened. Not: Chart, Mermaid */
+    public fun diagram(language: AppLanguage): String = language.t("Diagram", "图表")
+    /** A formula on its own line, before it is opened. Not: Equation, Math */
+    public fun formula(language: AppLanguage): String = language.t("Formula", "公式")
+    /** Pictures to swipe through, before they are opened. Not: Carousel */
+    public fun slides(language: AppLanguage): String = language.t("Slides", "幻灯片")
+    /** Something to use in an answer, before it is opened. Not: Embed */
+    public fun widget(language: AppLanguage): String = language.t("Widget", "组件")
+    /** The line under a widget. Not: HTML */
+    public fun interactive(language: AppLanguage): String = language.t("Interactive", "可交互")
+    /** A plugin that offers itself and has no name. Not: Extension */
+    public fun pluginCard(language: AppLanguage): String = language.t("Plugin", "插件")
+    /** The agent needs an account for something. Not: Credentials, Authenticate */
+    public fun signInCard(language: AppLanguage): String = language.t("Sign in", "登录")
+    /** Only the computer can show it. Not: Not supported */
+    public fun onYourComputer(language: AppLanguage): String = language.t("On your computer", "在电脑上看")
+    /** The iPhone sent something this Watch doesn’t know. Not: Unknown, Unsupported */
+    public fun newKind(language: AppLanguage): String = language.t("New kind of item", "新类型的内容")
+    /** The line under it. Not: Please upgrade the app */
+    public fun updatePocketIon(language: AppLanguage): String = language.t("Update PocketIon", "更新 PocketIon")
     public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")
     public fun unread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 项未读")
     public fun running(count: Int, language: AppLanguage): String = language.t("$count running", "$count 项运行中")
@@ -887,6 +937,16 @@ public object UeWords {
     public fun questions(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count question" else "$count questions", "$count 个问题")
     public fun pickAnyOf(count: Int, language: AppLanguage): String = language.t("Pick any of $count", "$count 项中任选")
     public fun subagentsBlocked(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count subagent blocked" else "$count subagents blocked", "$count 个子 Agent 受阻")
+    public fun pickOneOf(count: Int, language: AppLanguage): String = language.t("Pick one of $count", "$count 项中选一项")
+    public fun commands(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count command" else "$count commands", "$count 条命令")
+    public fun filesRead(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count file read" else "$count files read", "读取 $count 个文件")
+    public fun searches(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count search" else "$count searches", "$count 次搜索")
+    public fun subagents(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count subagent" else "$count subagents", "$count 个子 Agent")
+    public fun lines(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count line" else "$count lines", "$count 行")
+    public fun columns(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count column" else "$count columns", "$count 列")
+    public fun rows(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count row" else "$count rows", "$count 行")
+    public fun slides(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count slide" else "$count slides", "$count 张")
+    public fun images(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count image" else "$count images", "$count 张图片")
     /** Something failed. what: open the conversation · 打开对话. Not: Failed to, Unable to, Could not */
     public fun couldnt(what: String, language: AppLanguage): String = language.t("Couldn’t ${what}", "无法${what}")
     /** The computer can’t be reached. what: its name. Not: Host offline */
@@ -945,6 +1005,14 @@ public object UeWords {
     public fun outOf(what: String, language: AppLanguage): String = language.t(" of ${what}", "/${what}")
     /** How far the plan is. what: 1 of 3. Not: Step 1 of 3, Progress */
     public fun partDone(what: String, language: AppLanguage): String = language.t("${what} done", "已完成 ${what}")
+    /** A turn that was ended. what: 12s. Not: Cancelled, Aborted */
+    public fun stoppedAfter(what: String, language: AppLanguage): String = language.t("Stopped after ${what}", "工作 ${what} 后停止")
+    /** A turn that ended with an error. what: 12s. Not: Error */
+    public fun failedAfter(what: String, language: AppLanguage): String = language.t("Failed after ${what}", "工作 ${what} 后失败")
+    /** The kind of a file, under its name. what: Word. Not: .docx */
+    public fun whatDocument(what: String, language: AppLanguage): String = language.t("${what} document", "${what} 文档")
+    /** A plugin the agent offers, as a card. what: its name. Not: Extension */
+    public fun whatPlugin(what: String, language: AppLanguage): String = language.t("${what} plugin", "${what} 插件")
     /** 7, 99+ */
     public fun short(count: Int): String = if (count > 99) "99+" else "$count"
 }
