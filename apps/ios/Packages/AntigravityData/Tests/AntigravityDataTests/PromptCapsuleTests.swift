@@ -12,8 +12,8 @@ struct PromptCapsuleTests {
     /// A skill, a workflow and a prompt of a server, as the computer lists them.
     private static let known = KnownCommands([
         item("release-notes", .commandCustomSkill, .customSkill),
-        item("deploy-steps", .commandWorkflow, .appAndCli),
-        item("tracker:triage", .commandPlugin, .appAndCli),
+        item("deploy-steps", .commandWorkflow, .appAndCLI),
+        item("tracker:triage", .commandPlugin, .appAndCLI),
     ])
 
     @Test("Only the glyph says what a chip is")
@@ -246,7 +246,7 @@ struct EditFailedSendTests {
     @Test("A message of chips only leaves the text empty")
     func onlyChips() {
         let file = ComposerAttachmentChip(kind: .fileMention, label: "@main.go", targetUri: "file:///Users/dev/sample/main.go")
-        let store = store(failed: FailedSendSnapshot.filesOnlyPrompt([file]), attachments: [file], in: cascadeId)
+        let store = store(failed: AntigravitySessionStore.FailedSendSnapshot.filesOnlyPrompt([file]), attachments: [file], in: cascadeId)
 
         store.editFailedSend(for: cascadeId)
 

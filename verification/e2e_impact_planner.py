@@ -96,6 +96,11 @@ ALL_XCUITESTS: list[str] = [
     "testOnlyTheCrossOfAChipRemovesIt",
     "testAChipAloneCanBeSentAndItsLineIsAsHighAsTheOthers",
     "testWhatIsTypedAfterASlashIsBlueWithoutABox",
+    "testAChipHasNoBorderAndNoBlueFillAndASentCommandHasNoFillAtAll",
+    "testManyFilesScrollAboveTheTextAndTheNewestIsInView",
+    "testChipsGoOnToTheNextLineWithTheLargestTextAndAreReadInChinese",
+    "testAPickedSkillIsAChipAndAWordOfTheLineOnceItIsSent",
+    "testASentFileIsAWordOfTheMessageAndOpens",
     "testAMessageWithASkillThatIsGoneCanBeEdited",
     # AntigravityMarkUITests.swift, an extension of the same class
     "testIslandMarkSaysItsStateWithTheDotAlone",
@@ -886,6 +891,9 @@ def classify_file(path: str) -> dict[str, Any]:
             "testWideTableMovesAsOneWithItsNames",
             "testNameOfSeveralRowsHoldsStillWhileItsTableMoves",
             "testAChipAloneCanBeSentAndItsLineIsAsHighAsTheOthers",
+            "testAPickedSkillIsAChipAndAWordOfTheLineOnceItIsSent",
+            "testAChipHasNoBorderAndNoBlueFillAndASentCommandHasNoFillAtAll",
+            "testASentFileIsAWordOfTheMessageAndOpens",
             "testAMessageWithASkillThatIsGoneCanBeEdited",
             "testEarlierMessagesTakeTheSameRoomInEveryState",
             "testEarlierMessagesSayWhatTheyDoAndWhatCanBeDoneIsAButton",
@@ -942,6 +950,11 @@ def classify_file(path: str) -> dict[str, Any]:
             "testOnlyTheCrossOfAChipRemovesIt",
             "testAChipAloneCanBeSentAndItsLineIsAsHighAsTheOthers",
             "testWhatIsTypedAfterASlashIsBlueWithoutABox",
+            "testAChipHasNoBorderAndNoBlueFillAndASentCommandHasNoFillAtAll",
+            "testManyFilesScrollAboveTheTextAndTheNewestIsInView",
+            "testChipsGoOnToTheNextLineWithTheLargestTextAndAreReadInChinese",
+            "testAPickedSkillIsAChipAndAWordOfTheLineOnceItIsSent",
+            "testASentFileIsAWordOfTheMessageAndOpens",
             "testAMessageWithASkillThatIsGoneCanBeEdited",
         ]
         res["simulator_screens"] = ["UE07_CHAT_AND_COMPOSER"]

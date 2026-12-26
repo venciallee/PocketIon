@@ -3,7 +3,7 @@ import Foundation
 /// When a failed message counts as settled. The shared Kotlin store follows the same rules.
 extension AntigravitySessionStore {
     /// What the list says about a conversation whose last message wasn't sent.
-    internal static func failedSendSubtitle(for error: String?) -> String {
+    internal nonisolated static func failedSendSubtitle(for error: String?) -> String {
         guard let error, MissingSkill.name(in: error) != nil else { return "Send failed · Tap to retry" }
         return error
     }
