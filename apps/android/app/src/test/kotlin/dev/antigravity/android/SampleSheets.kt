@@ -31,7 +31,7 @@ import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 
 /** Search as it opens over Home, with the made-up conversations and the projects of the pictures. */
 @Composable
-internal fun SampleSearchSheet(onDismiss: () -> Unit, typed: String = "") {
+internal fun SampleSearchSheet(onDismiss: () -> Unit, typed: String = "", hasMany: Boolean = false) {
     val coordinator = remember {
         AntigravityCoreCoordinator.createEsddVerificationCoordinator().also { AndroidShowcaseScene.PICK_HOME.setUpPickSheet(it) }
     }
@@ -40,7 +40,10 @@ internal fun SampleSearchSheet(onDismiss: () -> Unit, typed: String = "") {
         coordinator = coordinator,
         query = query,
         onQueryChange = { query = it },
-        summaries = remember { coordinator.syncState.value.summaries },
+        summaries = remember {
+            val few = coordinator.syncState.value.summaries
+            if (hasMany) few + few.map { it.copy(cascadeId = "${it.cascadeId}-again") } else few
+        },
         projects = PickSheetSamples.projects,
         onSelectConversation = {},
         onSelectProject = {},

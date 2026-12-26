@@ -49,7 +49,7 @@ internal val sheetsUnderTest: List<SheetUnderTest> = listOf(
             onDismiss = onDismiss,
         )
     },
-    SheetUnderTest("search", SheetKind.List) { SampleSearchSheet(onDismiss = it) },
+    SheetUnderTest("search", SheetKind.List) { SampleSearchSheet(onDismiss = it, hasMany = true) },
     SheetUnderTest("branch", SheetKind.List, listTag = "branch-picker-list") { SamplePickSheet(AndroidShowcaseScene.PICK_BRANCH) },
     SheetUnderTest("project", SheetKind.List) { SamplePickSheet(AndroidShowcaseScene.PICK_PROJECT) },
     SheetUnderTest("model", SheetKind.List) { SamplePickSheet(AndroidShowcaseScene.PICK_MODEL) },

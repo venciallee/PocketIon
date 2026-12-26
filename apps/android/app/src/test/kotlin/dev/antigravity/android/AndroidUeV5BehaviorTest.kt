@@ -149,9 +149,11 @@ class AndroidUeV5BehaviorTest {
         val lastProject = composeRule.onAllNodes(hasTagStart("search-project-"), useUnmergedTree = true).fetchSemanticsNodes()
             .maxOf { it.boundsInRoot.bottom }
         // The title is the word alone, without a count.
-        val conversations = composeRule.onNodeWithText("Conversations", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
-        val gap = with(composeRule.density) { (conversations - lastProject).toDp() }
-        assertDp(UeSpec.Distance.SECTION.dp, gap, "projects to conversations")
+        composeRule.onNodeWithText("Conversations", useUnmergedTree = true).assertIsDisplayed()
+        val firstConversation = composeRule.onAllNodes(hasTagStart("search-result-"), useUnmergedTree = true).fetchSemanticsNodes()
+            .minOf { it.boundsInRoot.top }
+        val gap = with(composeRule.density) { (firstConversation - lastProject).toDp() }
+        assertDp(BoxToBox, gap, "projects to conversations")
     }
 
     @Test

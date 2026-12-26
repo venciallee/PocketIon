@@ -5681,11 +5681,12 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("model-row-orchestrator").assertIsDisplayed()
         composeRule.onNodeWithTag("model-row-MODEL_GOOGLE_GEMINI_4_NEON").assertIsDisplayed()
         composeRule.onNodeWithTag("model-row-MODEL_GOOGLE_GEMINI_4_CARBON").assertIsDisplayed()
-        composeRule.onNodeWithTag("model-row-MODEL_CLAUDE_5_5_OPUS_THINKING").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-view-usage").performScrollTo().assertIsDisplayed()
+        composeRule.pullSheetToFull()
+        composeRule.scrollSheetTo("model-row-MODEL_CLAUDE_5_5_OPUS_THINKING").assertIsDisplayed()
+        composeRule.scrollSheetTo("btn-view-usage").assertIsDisplayed()
 
         // 2. Tap View Usage -> drills into spacious in-sheet Usage page with Gemini + Claude & GPT pools & reset countdowns
-        composeRule.onNodeWithTag("btn-view-usage").performScrollTo().performClick()
+        composeRule.scrollSheetTo("btn-view-usage").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("model-usage-page").assertIsDisplayed()
         composeRule.onNodeWithText("Gemini Models", useUnmergedTree = true).assertIsDisplayed()
@@ -5706,13 +5707,13 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("model-picker-sheet").assertIsDisplayed()
 
         // 4. Switch thinking effort on Gemini 4 Neon, then switch to Orchestrator Carbon planner, then Back
-        composeRule.onNodeWithTag("effort-chip-high").performScrollTo().performClick()
+        composeRule.scrollSheetTo("effort-chip-high").performClick()
         composeRule.waitForIdle()
         assertEquals(ThinkingEffortLevel.HIGH, coordinator.settingsStore.state.value.selectedEffort)
 
-        composeRule.onNodeWithTag("model-row-orchestrator").performScrollTo().performClick()
+        composeRule.scrollSheetTo("model-row-orchestrator").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("orchestrator-chip-carbon").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.scrollSheetTo("orchestrator-chip-carbon").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals("MODEL_ORCHESTRATOR_CARBON", coordinator.settingsStore.state.value.selectedModelId)
 
@@ -5738,10 +5739,11 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("composer-btn-model").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("model-picker-sheet").assertIsDisplayed()
-        composeRule.onNodeWithTag("model-row-MODEL_CLAUDE_5_5_OPUS_THINKING").performScrollTo().performClick()
+        composeRule.pullSheetToFull()
+        composeRule.scrollSheetTo("model-row-MODEL_CLAUDE_5_5_OPUS_THINKING").performClick()
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithTag("effort-chip-extra").fetchSemanticsNodes().size)
-        composeRule.onNodeWithTag("effort-chip-medium").performScrollTo().performClick()
+        composeRule.scrollSheetTo("effort-chip-medium").performClick()
         composeRule.waitForIdle()
         val activeChatCascadeId = coordinator.chatState.value.activeCascadeId
         assertTrue(activeChatCascadeId.isNotBlank())
@@ -11614,6 +11616,21 @@ class AndroidInteractiveE2eTest {
             projects = seededProjects,
             summaries = emptyList(),
         )
+        seededProjects.forEach { project ->
+            coordinator.workspaceStore.seedRepoBranchesForFixture(
+                RepoBranchesSnapshot(
+                    repoUri = project.workspaceUri,
+                    repoPath = project.workspaceUri.removePrefix("file://"),
+                    repoName = project.name,
+                    branches = listOf(
+                        RepoBranchInfo(name = project.activeBranch, isCurrentBranch = true),
+                        RepoBranchInfo(name = "feat/webhook-signatures", isCurrentBranch = false),
+                    ),
+                    fetchedAtEpochMs = System.currentTimeMillis(),
+                ),
+                instanceUuid = project.originInstanceUuid,
+            )
+        }
         coordinator.isVerificationMode = false
 
         try {
