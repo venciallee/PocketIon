@@ -1127,7 +1127,7 @@ internal struct MermaidFullScreenModalView: View {
             title: lang.t("Diagram", "图表"),
             subtitle: metadata.compactBadge(isChinese: lang == .zhHans),
             titleTruncationMode: .middle,
-            closeAccessibilityLabel: lang.t("Close", "关闭"),
+            closeAccessibilityLabel: PocketIonWords.close(lang),
             closeAccessibilityIdentifier: "mermaid-fullscreen-done",
             shareAction: drawnDiagram.map { diagram in .action { share(diagram) } } ?? .none,
             shareAccessibilityLabel: lang.t("Share", "分享"),

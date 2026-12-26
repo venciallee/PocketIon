@@ -347,7 +347,7 @@ public struct LongTextViewerView: View {
         PocketIonDocumentViewerFrame(
             title: card.title,
             subtitle: card.size.subtitle(isChinese: isChinese),
-            closeAccessibilityLabel: lang.t("Close", "关闭"),
+            closeAccessibilityLabel: PocketIonWords.close(lang),
             closeAccessibilityIdentifier: "btn-long-text-close",
             onClose: onClose,
             shareText: card.text,
@@ -358,7 +358,7 @@ public struct LongTextViewerView: View {
             copyAccessibilityLabel: didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"),
             copyAccessibilityIdentifier: "btn-long-text-copy",
             onCopy: copyExactText,
-            editAccessibilityLabel: lang.t("Edit", "编辑"),
+            editAccessibilityLabel: PocketIonWords.edit(lang),
             editAccessibilityIdentifier: "btn-long-text-edit",
             onEdit: onEdit,
             containerAccessibilityIdentifier: "sheet-long-text-viewer"

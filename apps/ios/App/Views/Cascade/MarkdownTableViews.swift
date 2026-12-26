@@ -828,7 +828,7 @@ internal struct MarkdownTableFullScreenView: View {
                 "\(table.columnCount) 列，\(table.rows.count) 行"
             ),
             titleTruncationMode: .middle,
-            closeAccessibilityLabel: lang.t("Close", "关闭"),
+            closeAccessibilityLabel: PocketIonWords.close(lang),
             closeAccessibilityIdentifier: "markdown-table-close",
             shareAction: .action { sharedText = written.plainText },
             shareAccessibilityLabel: lang.t("Share", "分享"),

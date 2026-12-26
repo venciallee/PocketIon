@@ -198,7 +198,7 @@ internal struct ProgressiveCodePreviewView: View {
                     }
                 } else if hasMoreRemoteBytes, onLoadMoreRemote != nil {
                     footerButton(
-                        remoteLoadFailed ? lang.t("Retry", "重试") : lang.t("Load more", "加载更多"),
+                        remoteLoadFailed ? PocketIonWords.retry(lang) : lang.t("Load more", "加载更多"),
                         action: loadMoreRemote
                     )
                 }
@@ -340,7 +340,7 @@ internal struct EmbedFullScreenModalView: View {
                 title: title,
                 subtitle: subtitle,
                 titleTruncationMode: .middle,
-                closeAccessibilityLabel: lang.t("Close", "关闭"),
+                closeAccessibilityLabel: PocketIonWords.close(lang),
                 closeAccessibilityIdentifier: "embed-fullscreen-done",
                 shareAction: resource == nil ? .none : .action { share() },
                 shareAccessibilityLabel: lang.t("Share", "分享"),

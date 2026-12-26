@@ -229,7 +229,7 @@ struct InChatAutomationCardView: View {
                     AntigravityHaptics.selection()
                     store.openAutomationEdit(item.id)
                 } label: {
-                    Text(lang.t("Edit", "编辑"))
+                    Text(PocketIonWords.edit(lang))
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .padding(.horizontal, 14)
@@ -340,7 +340,7 @@ struct InChatAutomationCardView: View {
                     AntigravityHaptics.selection()
                     store.openAutomationEdit(item.id)
                 } label: {
-                    Text(lang.t("Edit", "编辑"))
+                    Text(PocketIonWords.edit(lang))
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .padding(.horizontal, 10)

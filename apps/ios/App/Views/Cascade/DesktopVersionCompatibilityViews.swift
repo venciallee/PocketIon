@@ -117,22 +117,25 @@ struct DesktopCompatBannerView: View {
         }
     }
 
+    private func named(_ sentence: String) -> String {
+        PocketIonComputerWords.fill(sentence, hostName, lang)
+    }
+
     private var headlineText: String {
-        let host = PocketIonComputerWords.label(hostName, lang)
         switch assessment.action {
         case .recommendDesktopUpgrade(let ver, _):
             if let ver {
-                return lang.t("\(host) has Antigravity \(ver)", "\(host) 当前为 Antigravity \(ver)")
+                return named(lang.t("{name} has Antigravity \(ver)", "{name} 当前为 Antigravity \(ver)"))
             }
-            return lang.t("\(host) is missing newer features", "\(host) 缺少部分新版能力")
+            return named(lang.t("{name} is missing newer features", "{name} 缺少部分新版能力"))
         case .requireDesktopUpgrade(let ver, let minReq):
             if assessment.activeProtocolError != nil {
-                return lang.t("Request failed · \(host) is on \(ver)", "请求失败 · \(host) 当前版本 \(ver)")
+                return named(lang.t("Request failed · {name} is on \(ver)", "请求失败 · {name} 当前版本 \(ver)"))
             }
-            return lang.t(
-                "\(host) has Antigravity \(ver) (recommended \(minReq) or later)",
-                "\(host) 为 \(ver)（建议更新到 \(minReq) 或更高版本）"
-            )
+            return named(lang.t(
+                "{name} has Antigravity \(ver) (recommended \(minReq) or later)",
+                "{name} 为 \(ver)（建议更新到 \(minReq) 或更高版本）"
+            ))
         case .recommendMobileUpgrade(let ver, _, _):
             if let ver {
                 return lang.t("Request failed on Antigravity \(ver)", "在 Antigravity \(ver) 上请求失败")
@@ -217,7 +220,7 @@ struct DesktopCompatUpdateGuideSheet: View {
         ) {
             PocketIonSheetNestedCard {
                 versionRow(
-                    label: lang.t("\(resolvedHost) now", "\(resolvedHost) 当前版本"),
+                    label: PocketIonComputerWords.fill(lang.t("{name} now", "{name} 当前版本"), hostName, lang),
                     value: assessment.serverVersion ?? lang.t("Unknown", "未知"),
                     valueColor: serverVersionColor
                 )

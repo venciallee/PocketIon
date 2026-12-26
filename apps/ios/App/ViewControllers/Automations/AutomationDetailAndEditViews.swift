@@ -157,7 +157,7 @@ public struct AutomationDetailView: View {
                             Button {
                                 openEdit(for: item)
                             } label: {
-                                Label(lang.t("Edit", "编辑"), systemImage: "pencil")
+                                Label(PocketIonWords.edit(lang), systemImage: "pencil")
                             }
                             .accessibilityIdentifier("toolbar-edit-automation")
                         }
@@ -326,7 +326,7 @@ public struct AutomationDetailView: View {
                         systemImage: "pencil",
                         diameter: PocketIonMetrics.GlassControl.iconButtonSize,
                         iconSize: PocketIonMetrics.IconSize.badge,
-                        accessibilityLabel: lang.t("Edit", "编辑"),
+                        accessibilityLabel: PocketIonWords.edit(lang),
                         accessibilityIdentifier: "btn-edit-automation"
                     ) {
                         openEdit(for: item)
@@ -486,7 +486,7 @@ public struct AutomationDetailView: View {
                 Button {
                     openEdit(for: item)
                 } label: {
-                    Text(lang.t("Edit", "编辑"))
+                    Text(PocketIonWords.edit(lang))
                         .pocketIonFont(.footnote, maxPointSize: 16)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                 }
