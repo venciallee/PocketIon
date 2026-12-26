@@ -8,7 +8,6 @@ import SwiftUI
 struct WaitingAndEmptyShowcase: View {
     @Environment(\.appLanguage) private var lang
 
-    private static let computer = "MacBook Pro"
     private static let sheetHeight: CGFloat = 320
 
     @State private var isWaiting = false
@@ -46,7 +45,7 @@ struct WaitingAndEmptyShowcase: View {
             }
             PocketIonLoadingContent(
                 isLoading: isWaiting,
-                says: PocketIonWords.connectingTo(Self.computer, lang),
+                says: PocketIonWords.connectingTo("MacBook Pro", lang),
                 wayOut: (PocketIonWords.retry(lang), {})
             ) {
                 PocketIonRingSpinner(
@@ -90,7 +89,7 @@ struct WaitingAndEmptyShowcase: View {
             systemImage: "exclamationmark.triangle.fill",
             slot: .coral,
             title: PocketIonWords.couldnt(lang.t("load automations", "加载自动化"), lang),
-            message: PocketIonWords.didntAnswer(Self.computer, lang),
+            message: PocketIonWords.didntAnswer("MacBook Pro", lang),
             actionTitle: PocketIonWords.retry(lang),
             isWorking: isWorking,
             actionIdentifier: isWorking ? "showcase-btn-retrying" : "showcase-btn-retry"
