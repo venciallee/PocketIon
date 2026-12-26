@@ -153,9 +153,17 @@ private fun defaultFailureTitle(failure: DiffLoadFailure, computerName: String?)
 }
 
 @Composable
-private fun failureMessage(failure: DiffLoadFailure): String = when (failure.kind) {
-    DiffLoadFailure.Kind.AUTH -> tr("Sign in again on the computer, then retry.", "请在电脑上重新登录，然后重试。")
-    DiffLoadFailure.Kind.UNSUPPORTED, DiffLoadFailure.Kind.OTHER -> failure.detail
+private fun failureMessage(failure: DiffLoadFailure, computerName: String?): String {
+    val lang = LocalAppLanguage.current
+    return when (failure.kind) {
+        DiffLoadFailure.Kind.AUTH ->
+            if (failure.listFailure?.isHostRefusal == false) {
+                UeWords.googleSignInExpired(lang)
+            } else {
+                ComputerWords.signInAgain(computerName, lang)
+            }
+        DiffLoadFailure.Kind.UNSUPPORTED, DiffLoadFailure.Kind.OTHER -> failure.detail
+    }
 }
 
 /**
@@ -216,7 +224,7 @@ internal fun DiffLoadFailureView(
                     textAlign = TextAlign.Center,
                 )
                 Text(
-                    text = failureMessage(failure),
+                    text = failureMessage(failure, computerName),
                     style = style.typography.secondary,
                     color = colors.inkSecondary,
                     textAlign = TextAlign.Center,

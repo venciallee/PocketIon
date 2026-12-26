@@ -49,6 +49,14 @@ public enum PocketIonComputerWords: Sendable {
         fill(PocketIonWords.didntAnswer(place, language), raw, language)
     }
 
+    public static func answeredWithError(_ raw: String?, _ language: AppLanguage) -> String {
+        fill(PocketIonWords.answeredWithError(place, language), raw, language)
+    }
+
+    public static func signInAgain(_ raw: String?, _ language: AppLanguage) -> String {
+        fill(PocketIonWords.signInAgain(place, language), raw, language)
+    }
+
     public static func refusedAccess(_ raw: String?, _ language: AppLanguage) -> String {
         fill(PocketIonWords.refusedAccess(place, language), raw, language)
     }

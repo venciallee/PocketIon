@@ -650,7 +650,7 @@ internal fun SingleFileDiffContent(
 
                 isLoading -> {
                     DiffLoadingSkeleton(
-                        contentDescription = tr("Loading file changes", "正在加载文件变更"),
+                        contentDescription = UeWords.loading(tr("file changes", "文件变更"), lang),
                         rowCount = 3,
                         modifier = Modifier
                             .fillMaxSize()

@@ -433,7 +433,7 @@ fun SettingsAndCustomizationsScreen(
                     isUnpaired -> tr("Not Connected", "未连接")
                     shownStatus.state == HostShown.TRYING && shownStatus.reason == HostStatusReason.NONE ||
                         isConnectingHero && !connectionState.hasPairedBackend -> tr("Connecting…", "连接中…")
-                    shownStatus.reason == HostStatusReason.NO_NETWORK -> tr("No Internet", "无网络")
+                    shownStatus.reason == HostStatusReason.NO_NETWORK -> UeWords.noNetwork(lang)
                     shownStatus.state == HostShown.OFFLINE && isGoogleAuthExpired -> tr("Sign-in Expired", "登录已过期")
                     else -> "$hostTitle · ${shownStatus.hostStatusWord(lang) ?: UeWords.online(lang)}"
                 }
@@ -1042,7 +1042,7 @@ fun SettingsAndCustomizationsScreen(
                                                 val cloudStatus = shownHostStatus(AgentsHostFilterScope.AntigravityCloud)
                                                 val cloudSubtitle = when {
                                                     cloudStatus.reason == HostStatusReason.NO_NETWORK ->
-                                                        tr("Cloud · No internet", "云端 · 无网络")
+                                                        "${UeWords.cloud(lang)} · ${UeWords.noNetwork(lang)}"
                                                     cloudStatus.reason == HostStatusReason.SIGN_IN ->
                                                         tr("Cloud · Sign-in required", "云端 · 需要登录")
                                                     cloudStatus.state == HostShown.OFFLINE &&
@@ -1235,7 +1235,7 @@ fun SettingsAndCustomizationsScreen(
                                                 )
                                             } else {
                                                 tr(
-                                                    "Removes this offline computer from your account's Remote Control list. It will reappear automatically if you turn Remote Control back on.",
+                                                    "Removes this offline computer from your account’s Remote Control list. It will reappear automatically if you turn Remote Control back on.",
                                                     "将从账号的远程控制列表中移除这台离线电脑。如果之后在该电脑重新开启远程控制，它会自动重新出现。",
                                                 )
                                             },

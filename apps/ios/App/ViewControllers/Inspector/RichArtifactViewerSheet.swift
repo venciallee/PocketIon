@@ -668,7 +668,7 @@ public struct RichArtifactViewerSheet: View {
             if effectiveContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && isLoadingResource {
                 PocketIonRingSpinner(isLoading: true, size: 22, respectsShowDelay: false)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(lang.t("Loading artifact", "正在加载产物"))
+                    .accessibilityLabel(PocketIonWords.loading(lang.t("artifact", "产物"), lang))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if effectiveContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 VStack(spacing: 0) {

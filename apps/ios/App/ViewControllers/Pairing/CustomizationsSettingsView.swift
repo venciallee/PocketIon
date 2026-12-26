@@ -441,7 +441,7 @@ public struct CustomizationsSettingsView: View {
                 .padding(.horizontal, PocketIonSpacing.s16)
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(lang.t("Loading plugins", "正在加载插件"))
+            .accessibilityLabel(PocketIonWords.loading(lang.t("plugins", "插件"), lang))
             .accessibilityIdentifier("customizations-loading-card")
 
         case .disconnected:
@@ -602,8 +602,8 @@ public struct CustomizationsSettingsView: View {
                 tabEmptyCard(
                     icon: "exclamationmark.triangle",
                     message: lang.t(
-                        "Couldn't get the latest skills. Refresh to try again.",
-                        "没能获取最新技能，请刷新重试。"
+                        "Couldn’t get the latest skills. Refresh to retry.",
+                        "无法获取最新技能，请刷新重试。"
                     )
                 )
             } else if catalog.skills.isEmpty && store.isRefreshingCustomizations {
@@ -826,7 +826,7 @@ public struct CustomizationsSettingsView: View {
         case "global": localizedScope = lang.t("Global", "全局")
         case "plugin": localizedScope = lang.t("Plugin", "插件")
         case "built-in", "builtin": localizedScope = lang.t("Built-in", "内置")
-        case "workspace", "project": localizedScope = lang.t(scope, "工作区")
+        case "workspace", "project": localizedScope = lang.t("Project", "项目")
         default: localizedScope = scope
         }
         return Text(localizedScope)

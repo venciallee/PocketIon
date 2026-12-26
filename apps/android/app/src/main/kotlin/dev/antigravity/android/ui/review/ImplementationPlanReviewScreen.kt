@@ -417,7 +417,7 @@ fun ImplementationPlanReviewScreen(
                 if (isLoadingPlan) {
                     PocketIonBrandRingSpinner(
                         size = style.metrics.progressRingHeroSize,
-                        modifier = Modifier.semantics { contentDescription = lang.t("Loading the plan", "正在加载计划") },
+                        modifier = Modifier.semantics { contentDescription = UeWords.loading(lang.t("the plan", "计划"), lang) },
                     )
                 } else {
                     PocketIonStateCard(
@@ -505,7 +505,7 @@ fun ImplementationPlanReviewScreen(
                 if (isLoadingPlan) {
                     PocketIonBrandRingSpinner(
                         size = style.metrics.progressRingInlineSize,
-                        modifier = Modifier.semantics { contentDescription = lang.t("Loading the plan", "正在加载计划") },
+                        modifier = Modifier.semantics { contentDescription = UeWords.loading(lang.t("the plan", "计划"), lang) },
                     )
                 } else {
                     PocketIonStateCard(

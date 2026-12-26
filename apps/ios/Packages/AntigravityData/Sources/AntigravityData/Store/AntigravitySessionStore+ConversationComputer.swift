@@ -9,4 +9,9 @@ extension AntigravitySessionStore {
         let origin = summary.originHostName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return origin.isEmpty ? activeHost.hostname : origin
     }
+
+    /// The same for an answer that may come after another conversation was opened: `nil`, it isn't certain any more.
+    func conversationComputerName(of cascadeId: String) -> String? {
+        cascadeId == activeCascadeId ? conversationComputerName : nil
+    }
 }

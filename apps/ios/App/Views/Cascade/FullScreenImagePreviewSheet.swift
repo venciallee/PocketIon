@@ -1962,7 +1962,7 @@ private struct ZoomableImagePageView: View {
                         .environment(\.colorScheme, .dark)
                         .padding(.bottom, 54)
                         .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(lang.t("Loading full image", "正在加载原图"))
+                        .accessibilityLabel(PocketIonWords.loading(lang.t("full image", "原图"), lang))
                     .accessibilityIdentifier("image-preview-loading")
                 } else if isShowingThumbnailOnly && loadPhase == .failed && hasFetchableSource {
                     HStack(spacing: 10) {
@@ -2012,7 +2012,7 @@ private struct ZoomableImagePageView: View {
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .environment(\.colorScheme, .dark)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(lang.t("Loading image", "正在加载图片"))
+                .accessibilityLabel(PocketIonWords.loading(lang.t("image", "图片"), lang))
             .accessibilityIdentifier("image-preview-loading")
         } else {
             unavailableState

@@ -581,7 +581,7 @@ fun TurnDiffReviewScreen(
                     }
                 } else if (isLoadingDiffs) {
                     DiffLoadingSkeleton(
-                        contentDescription = tr("Loading changed files", "正在加载变更文件"),
+                        contentDescription = UeWords.loading(tr("changed files", "变更文件"), lang),
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
@@ -1146,6 +1146,7 @@ fun RichArtifactViewerSheet(
     val colors = style.colors
     val spacing = style.spacing
     val context = LocalContext.current
+    val lang = LocalAppLanguage.current
     val scope = rememberCoroutineScope()
     val embedResolver = LocalEmbedResourceResolver.current
 
@@ -1619,7 +1620,7 @@ fun RichArtifactViewerSheet(
                     if (effectiveMarkdown.isBlank() && isLoadingResource) {
                         PocketIonBrandRingSpinner(
                             size = style.metrics.progressRingInlineSize,
-                            modifier = Modifier.semantics { contentDescription = lang.t("Loading artifact", "正在加载产物") },
+                            modifier = Modifier.semantics { contentDescription = UeWords.loading(lang.t("artifact", "产物"), lang) },
                         )
                     } else if (effectiveMarkdown.isBlank()) {
                         PocketIonStatusBanner(

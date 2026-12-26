@@ -517,7 +517,7 @@ fun RemoteFolderPickerDialog(
                         size = style.metrics.progressRingHeroSize,
                         modifier = Modifier
                             .align(Alignment.Center)
-                            .semantics { contentDescription = lang.t("Loading folders", "正在读取目录") },
+                            .semantics { contentDescription = UeWords.loading(lang.t("folders", "目录"), lang) },
                     )
                 }
 

@@ -26,6 +26,9 @@ final class PocketIonComputerWordsTests: XCTestCase {
         XCTAssertEqual(PocketIonComputerWords.isOffline("Desktop", en), "Your computer is offline")
         XCTAssertEqual(PocketIonComputerWords.isOffline(nil, zh), "你的电脑已离线")
         XCTAssertEqual(PocketIonComputerWords.didntAnswer("Cloud", zh), "云端没有回应。")
+        XCTAssertEqual(PocketIonComputerWords.answeredWithError("Cloud", zh), "云端返回了错误。")
+        XCTAssertEqual(PocketIonComputerWords.signInAgain(nil, en), "Sign in again on your computer, then retry.")
+        XCTAssertEqual(PocketIonComputerWords.signInAgain("桌面端", zh), "请在你的电脑上重新登录，然后重试。")
         XCTAssertEqual(PocketIonComputerWords.refusedAccess("书房的电脑", zh), "书房的电脑拒绝了访问")
         XCTAssertEqual(PocketIonComputerWords.refusedAccess(nil, en), "Your computer refused access")
     }

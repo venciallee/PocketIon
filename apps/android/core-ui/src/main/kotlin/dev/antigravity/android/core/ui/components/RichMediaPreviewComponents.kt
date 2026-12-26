@@ -1458,7 +1458,7 @@ internal fun ProgressiveCodePreviewBox(
                         Box(modifier = Modifier.heightIn(min = 32.dp), contentAlignment = Alignment.Center) {
                             PocketIonBrandRingSpinner(
                                 size = 16.dp,
-                                modifier = Modifier.semantics { contentDescription = lang.t("Loading more", "正在加载更多") },
+                                modifier = Modifier.semantics { contentDescription = UeWords.loading(lang.t("more", "更多"), lang) },
                             )
                         }
                     } else if (hasMoreRemoteBytes && onLoadMoreRemote != null) {

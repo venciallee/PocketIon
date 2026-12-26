@@ -440,8 +440,8 @@ fun ProjectRulesAndSkillsScreen(
                             if (catalog.hasSkillFailure && !settingsState.isRefreshingCustomizations) {
                                 TabEmptyHint(
                                     tr(
-                                        "Couldn't get the latest skills. Refresh to try again.",
-                                        "没能获取最新技能，请刷新重试。",
+                                        "Couldn’t get the latest skills. Refresh to retry.",
+                                        "无法获取最新技能，请刷新重试。",
                                     ),
                                 )
                             } else if (visibleSkills.isEmpty() && settingsState.isRefreshingCustomizations) {
@@ -651,7 +651,7 @@ internal fun LiveCustomizationsStateCard(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .semantics { contentDescription = lang.t("Loading plugins", "正在加载插件") }
+                    .semantics { contentDescription = UeWords.loading(lang.t("plugins", "插件"), lang) }
                     .testTag("customizations-loading-card"),
                 shape = RoundedCornerShape(style.radii.card),
                 color = colors.surfaceElevated,
@@ -859,7 +859,7 @@ private fun buildPluginComponentSummary(plugin: PluginCatalogItem): String {
             add(tr("${plugin.ruleCount} ${if (plugin.ruleCount == 1) "rule" else "rules"}", "${plugin.ruleCount} 条规则"))
         }
         if (plugin.agentCount > 0) {
-            add(tr("${plugin.agentCount} ${if (plugin.agentCount == 1) "agent" else "agents"}", "${plugin.agentCount} 个智能体"))
+            add(tr("${plugin.agentCount} ${if (plugin.agentCount == 1) "agent" else "agents"}", "${plugin.agentCount} 个 Agent"))
         }
         if (plugin.hasHooks) {
             add(tr("hooks", "钩子"))
@@ -873,7 +873,7 @@ private fun localizedScopeLabel(scope: String): String = when (scope.lowercase()
     "global" -> tr("Global", "全局")
     "plugin" -> tr("Plugin", "插件")
     "built-in", "builtin" -> tr("Built-in", "内置")
-    "workspace", "project" -> tr(scope, "工作区")
+    "workspace", "project" -> tr("Project", "项目")
     else -> scope
 }
 

@@ -168,7 +168,7 @@ public struct ImplementationPlanReviewViewController: View {
                             PocketIonRingSpinner(isLoading: true, size: 16, respectsShowDelay: false)
                                 .padding(.vertical, PocketIonSpacing.s12)
                                 .accessibilityElement(children: .ignore)
-                                .accessibilityLabel(lang.t("Loading the plan", "正在加载计划"))
+                                .accessibilityLabel(PocketIonWords.loading(lang.t("the plan", "计划"), lang))
                         } else {
                             PocketIonStateCard(
                                 systemImage: "doc.text.fill",
@@ -219,7 +219,7 @@ public struct ImplementationPlanReviewViewController: View {
         } else if store.isLoadingTurnDiffs {
             PocketIonRingSpinner(isLoading: true, size: 22, respectsShowDelay: false)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(lang.t("Loading the plan", "正在加载计划"))
+                .accessibilityLabel(PocketIonWords.loading(lang.t("the plan", "计划"), lang))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             VStack(spacing: 0) {

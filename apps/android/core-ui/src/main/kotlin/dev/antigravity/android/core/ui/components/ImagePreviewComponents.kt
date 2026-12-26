@@ -1728,7 +1728,7 @@ private fun ZoomableImagePreviewPage(
                                 size = style.metrics.progressRingInlineSize,
                                 tint = Color.White,
                                 trackColor = Color.White.copy(alpha = 0.22f),
-                                modifier = Modifier.semantics { contentDescription = lang.t("Loading full image", "正在加载原图") },
+                                modifier = Modifier.semantics { contentDescription = UeWords.loading(lang.t("full image", "原图"), lang) },
                             )
                         }
                     }
@@ -1810,7 +1810,7 @@ private fun ZoomableImagePreviewPage(
                             size = style.metrics.progressRingHeroSize,
                             tint = Color.White,
                             trackColor = Color.White.copy(alpha = 0.22f),
-                            modifier = Modifier.semantics { contentDescription = lang.t("Loading image", "正在加载图片") },
+                            modifier = Modifier.semantics { contentDescription = UeWords.loading(lang.t("image", "图片"), lang) },
                         )
                     }
                 }

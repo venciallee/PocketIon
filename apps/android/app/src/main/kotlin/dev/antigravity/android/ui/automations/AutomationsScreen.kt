@@ -677,7 +677,7 @@ internal fun AutomationsEmptyState(
                 }
                 Text(
                     text = tr(
-                        "Run a prompt on a schedule, like a morning summary of yesterday's changes. Runs show up here.",
+                        "Run a prompt on a schedule, like a morning summary of yesterday’s changes. Runs show up here.",
                         "按计划定时执行提示词，例如每天早上汇总昨天的变更。运行记录将显示在此处。",
                     ),
                     style = style.typography.bodyMedium,
@@ -726,12 +726,12 @@ private fun CloudTriggerOAuthConsentBanner(
         val enNames = pendingOptionNames.joinToString(", ")
         val zhNames = pendingOptionNames.joinToString("、")
         tr(
-            "Connect an account for $enNames so the agent can run automations while you're offline.",
+            "Connect an account for $enNames so the agent can run automations while you’re offline.",
             "关联 $zhNames 账号，以便在你离线时运行云端自动化任务。",
         )
     } else {
         tr(
-            "Connect an account so the agent can run automations while you're offline.",
+            "Connect an account so the agent can run automations while you’re offline.",
             "关联账号，以便在你离线时运行云端自动化任务。",
         )
     }
@@ -1409,7 +1409,7 @@ fun AutomationDetailScreen(
                     PocketIonSegmentedGroup {
                         PocketIonListRow(
                             title = tr("No runs yet", "暂无运行记录"),
-                            subtitle = tr("Tap Run now or wait for the next trigger.", "点击“立即运行”或等待下次触发后显示"),
+                            subtitle = tr("Tap Run now or wait for the next trigger.", "点按“立即运行”或等待下次触发后显示"),
                             segmentPosition = PocketIonSegmentedPosition.SINGLE,
                             leadingContent = {
                                 PocketIonLeadingIconBox(

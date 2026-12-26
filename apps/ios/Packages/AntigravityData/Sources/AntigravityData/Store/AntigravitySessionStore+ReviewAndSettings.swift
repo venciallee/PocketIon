@@ -479,10 +479,12 @@ extension AntigravitySessionStore {
                         await storeRef.removeOutboxEntry(id: entry.id)
                         return
                     }
-                    await self?.handleLiveCapabilityWriteError(
+                    guard let self else { return }
+                    await self.handleLiveCapabilityWriteError(
                         error,
                         capability: .turnDiff,
-                        fallbackActionLabel: "Sending plan review comments"
+                        couldnt: self.appearancePreferences.language.t("send your comments", "发送评论"),
+                        computer: self.conversationComputerName(of: cid)
                     )
                 }
             } else {
@@ -571,10 +573,12 @@ extension AntigravitySessionStore {
                             await storeRef.removeOutboxEntry(id: entry.id)
                             return
                         }
-                        await self?.handleLiveCapabilityWriteError(
+                        guard let self else { return }
+                        await self.handleLiveCapabilityWriteError(
                             error,
                             capability: .turnDiff,
-                            fallbackActionLabel: "Sending diff review comment"
+                            couldnt: self.appearancePreferences.language.t("send your comment", "发送评论"),
+                            computer: self.conversationComputerName(of: cid)
                         )
                     }
                 } else {
@@ -626,7 +630,8 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .turnDiff,
-                    fallbackActionLabel: "Reverting diff hunk"
+                    couldnt: self.appearancePreferences.language.t("revert this change", "还原这处更改"),
+                    computer: self.conversationComputerName(of: cid)
                 )
             }
         }
@@ -670,7 +675,8 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .turnDiff,
-                    fallbackActionLabel: "Reverting diff file"
+                    couldnt: self.appearancePreferences.language.t("revert the file", "还原文件"),
+                    computer: self.conversationComputerName(of: cid)
                 )
             }
         }
@@ -1173,7 +1179,7 @@ extension AntigravitySessionStore {
                     await self.handleLiveCapabilityWriteError(
                         error,
                         capability: .permissionPreset,
-                        fallbackActionLabel: "Updating permission preset"
+                        couldnt: self.appearancePreferences.language.t("update this conversation’s permissions", "更新当前对话的权限")
                     )
                 }
             }
@@ -1533,6 +1539,7 @@ extension AntigravitySessionStore {
             turnDiffLoadFailure = DiffLoadFailure.from(
                 error,
                 unsupportedMessage: activeHostCapabilities.userFacingUnsupportedMessage(for: .turnDiff, language: appearancePreferences.language),
+                computer: conversationComputerName,
                 channel: activeHost.channel,
                 language: appearancePreferences.language
             )
@@ -1583,7 +1590,10 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .gitVcs,
-                    fallbackActionLabel: nowStaged ? "Staging file" : "Unstaging file"
+                    couldnt: nowStaged
+                        ? self.appearancePreferences.language.t("stage the file", "暂存文件")
+                        : self.appearancePreferences.language.t("unstage the file", "取消暂存文件"),
+                    computer: self.conversationComputerName(of: cid)
                 )
             }
         }
@@ -1612,7 +1622,8 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .gitVcs,
-                    couldnt: self.appearancePreferences.language.t("discard the changes", "丢弃更改")
+                    couldnt: self.appearancePreferences.language.t("discard the changes", "丢弃更改"),
+                    computer: self.conversationComputerName(of: cid)
                 )
             }
         }
@@ -2437,7 +2448,7 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .customizationsCatalog,
-                    fallbackActionLabel: "Restarting MCP server"
+                    couldnt: self.appearancePreferences.language.t("restart the MCP server", "重启 MCP 服务器")
                 )
             }
         }
@@ -2509,7 +2520,7 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .customizationsCatalog,
-                    fallbackActionLabel: "Installing plugin"
+                    couldnt: self.appearancePreferences.language.t("install the plugin", "安装插件")
                 )
             }
         }

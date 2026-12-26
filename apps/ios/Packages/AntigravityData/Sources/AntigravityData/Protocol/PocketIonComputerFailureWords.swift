@@ -17,7 +17,7 @@ public enum PocketIonComputerFailureWords: Sendable {
         }
         switch rpcError {
         case .unauthorized:
-            return isCloudRelay ? signInExpired(language) : refusedThisDevice(computer, language)
+            return isCloudRelay ? PocketIonWords.googleSignInExpired(language) : refusedThisDevice(computer, language)
         case .invalidEndpoint:
             return cantBeReached(computer, language)
         case .decodingError:
@@ -43,7 +43,10 @@ public enum PocketIonComputerFailureWords: Sendable {
         switch rpcError {
         case .httpError(let statusCode, let body):
             raw = ProtocolCompatibilityEngine.unwrapErrorDetail(from: body, statusCode: statusCode)
-        case .unauthorized(let detail), .interactionRejectedDetail(let detail):
+        case .unauthorized(let detail):
+            let said = detail.replacingOccurrences(of: ownNote, with: "", options: [.regularExpression, .caseInsensitive])
+            raw = ProtocolCompatibilityEngine.unwrapErrorDetail(from: said)
+        case .interactionRejectedDetail(let detail):
             raw = detail
         case .invalidEndpoint, .decodingError, .interactionRejected:
             return nil
@@ -71,7 +74,7 @@ public enum PocketIonComputerFailureWords: Sendable {
             return PocketIonComputerWords.didntAnswer(computer, language)
         }
         if statusCode <= 0 { return cantBeReached(computer, language) }
-        return computersOwnWords(error) ?? PocketIonComputerWords.didntAnswer(computer, language)
+        return computersOwnWords(error) ?? PocketIonComputerWords.answeredWithError(computer, language)
     }
 
     private static func transportSentence(_ error: Error, computer: String?, language: AppLanguage) -> String {
@@ -86,10 +89,6 @@ public enum PocketIonComputerFailureWords: Sendable {
         let message = (error as? LocalizedError)?.errorDescription
             ?? (error as NSError).userInfo[NSLocalizedDescriptionKey] as? String
         return message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    }
-
-    private static func signInExpired(_ language: AppLanguage) -> String {
-        language.t("Your Google sign-in expired. Sign in again.", "Google 登录已过期，请重新登录。")
     }
 
     private static func refusedThisDevice(_ computer: String?, _ language: AppLanguage) -> String {
@@ -119,6 +118,8 @@ public enum PocketIonComputerFailureWords: Sendable {
         text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
+    /// What the app writes in front of a refusal for its log: "HTTP 403 [GetTurnDiff]: ", "ProxyCommand/GetTurnDiff: ".
+    private static let ownNote = #"^(HTTP \d{3} \[[^\]]*\]|ProxyCommand/\w+):?"#
     private static let emptyWords =
         #"(HTTP )?\d{3}|unknown( error)?\.?|unauthorized( \(401/403\))?\.?|forbidden\.?|error\.?"#
     private static let transport =

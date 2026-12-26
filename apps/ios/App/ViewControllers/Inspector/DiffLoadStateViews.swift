@@ -109,7 +109,7 @@ struct DiffLoadingCard: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(lang.t("Loading changed files", "正在加载变更文件"))
+        .accessibilityLabel(PocketIonWords.loading(lang.t("changed files", "变更文件"), lang))
         .accessibilityIdentifier("diff-loading-skeleton")
     }
 }
@@ -201,7 +201,7 @@ struct DiffLoadFailureView: View {
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .multilineTextAlignment(.center)
 
-                    Text(Self.message(for: failure, lang: lang))
+                    Text(Self.message(for: failure, computerName: computerName, lang: lang))
                         .pocketIonFont(.footnote, maxPointSize: 16)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .multilineTextAlignment(.center)
@@ -254,10 +254,14 @@ struct DiffLoadFailureView: View {
         }
     }
 
-    static func message(for failure: DiffLoadFailure, lang: AppLanguage) -> String {
+    static func message(for failure: DiffLoadFailure, computerName: String?, lang: AppLanguage) -> String {
         switch failure.kind {
-        case .auth: return lang.t("Sign in again on the computer, then retry.", "请在电脑上重新登录，然后重试。")
-        case .unsupported, .other: return failure.detail
+        case .auth:
+            return failure.listFailure?.isHostRefusal == false
+                ? PocketIonWords.googleSignInExpired(lang)
+                : PocketIonComputerWords.signInAgain(computerName, lang)
+        case .unsupported, .other:
+            return failure.detail
         }
     }
 }

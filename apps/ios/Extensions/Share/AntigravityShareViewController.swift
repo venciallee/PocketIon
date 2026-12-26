@@ -572,8 +572,8 @@ public final class AntigravityShareExtensionViewController: UIViewController {
             guard isStored, bridge.isSharedWithApp else {
                 self.isSaved = false
                 self.saveFailure = bridge.isSharedWithApp
-                    ? ("Couldn't save \u{00B7} Free up space on this phone and try again", "无法保存 \u{00B7} 请清理手机空间后重试")
-                    : ("Couldn't reach PocketIon \u{00B7} Reinstall the app and try again", "无法传给 PocketIon \u{00B7} 请重新安装后重试")
+                    ? ("Couldn’t save \u{00B7} Free up space on this phone, then retry", "无法保存 \u{00B7} 请清理手机空间后重试")
+                    : ("Couldn’t reach PocketIon \u{00B7} Reinstall the app, then retry", "无法传给 PocketIon \u{00B7} 请重新安装后重试")
                 self.mountSheetView()
                 return
             }

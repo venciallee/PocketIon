@@ -539,7 +539,7 @@ public struct SingleFileDiffSheetView: View {
                 .background(AntigravityTheme.surfaceCode)
                 .clipped()
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(lang.t("Loading file changes", "正在加载文件变更"))
+                .accessibilityLabel(PocketIonWords.loading(lang.t("file changes", "文件变更"), lang))
                 .accessibilityIdentifier("single-file-loading-skeleton")
         } else if let loadFailure {
             DiffLoadFailureView(
