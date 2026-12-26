@@ -224,13 +224,11 @@ public struct RemoteFolderPickerSheetView: View {
                         Text(lang.t("Go", "前往"))
                             .pocketIonFont(.chrome, maxPointSize: 16)
                             .foregroundStyle(AntigravityTheme.inkReading)
-                            .opacity(isResolvingManualPath ? 0 : 1)
-                            .overlay {
-                                if isResolvingManualPath { PocketIonRingSpinner(size: PocketIonSpec.Ring.row) }
-                            }
+                            .pocketIonRingInPlace(isLoading: isResolvingManualPath)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(lang.t("Go", "前往"))
+                    .accessibilityValue(isResolvingManualPath ? PocketIonWords.loading(lang.t("the folder", "文件夹"), lang) : "")
                     .disabled(manualPathInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isResolvingManualPath)
                     .accessibilityIdentifier("btn-folder-picker-go")
 

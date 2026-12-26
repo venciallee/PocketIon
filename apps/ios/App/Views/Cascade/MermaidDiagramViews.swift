@@ -1273,7 +1273,7 @@ internal struct MermaidFullScreenModalView: View {
                     tint: AntigravityTheme.inkSecondary,
                     label: PocketIonWords.loading(lang.t("the diagram", "图表"), lang)
                 )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .task(id: "\(source.hashValue)|\(isDarkMode)") {

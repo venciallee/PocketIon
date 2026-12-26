@@ -115,7 +115,7 @@ public struct AntigravityMarkdownDocumentView<Header: View, Footer: View>: View 
                     tint: AntigravityTheme.inkSecondary,
                     label: PocketIonWords.loading(lang.t("the document", "文档"), lang)
                 )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
             if let copiedRefLabel {

@@ -1951,15 +1951,15 @@ private struct ZoomableImagePageView: View {
                 if isShowingThumbnailOnly && loadPhase == .loading {
                     PocketIonRingSpinner(tint: .white, label: loadingLabel)
                         .accessibilityIdentifier("image-preview-loading")
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
-                    )
-                    .environment(\.colorScheme, .dark)
-                    .padding(.bottom, 54)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
+                        )
+                        .environment(\.colorScheme, .dark)
+                        .padding(.bottom, 54)
                 } else if isShowingThumbnailOnly && loadPhase == .failed && hasFetchableSource {
                     HStack(spacing: 10) {
                         Image(systemName: "exclamationmark.triangle.fill")
