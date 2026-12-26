@@ -3006,11 +3006,17 @@ public class AntigravityCoreCoordinator(
     /** Takes the uncommitted changes in a file back. When the computer doesn't do it, one toast says why, with Retry. */
     public fun revertFileChanges(cascadeId: String, filePath: String) {
         scope.launch {
-            val client = awaitActiveClientIfConnecting()
-            val refusal = if (client == null && !isVerificationMode) {
-                null
-            } else {
-                reviewStore.discardFile(client = client, cascadeId = cascadeId, filePath = filePath) ?: return@launch
+            val refusal = try {
+                val client = awaitActiveClientIfConnecting()
+                if (client == null && !isVerificationMode) {
+                    null
+                } else {
+                    reviewStore.discardFile(client = client, cascadeId = cascadeId, filePath = filePath) ?: return@launch
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                e
             }
             val (reasonEn, reasonZh) = resolveActionFailureReason(refusal, namesTheAnswer = true)
             postActionFeedback(
