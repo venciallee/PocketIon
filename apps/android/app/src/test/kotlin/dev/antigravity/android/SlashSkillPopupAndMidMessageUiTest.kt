@@ -5,8 +5,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -93,7 +93,6 @@ class SlashSkillPopupAndMidMessageUiTest {
             AntigravityTheme(darkTheme = true) {
                 SlashCommandAutocompletePopup(
                     commands = liveSkills,
-                    projectName = "PocketIon",
                     onSelectCommand = { selected ->
                         draft = SlashCommandItem.applySelection(selected, draft)
                     },
@@ -217,7 +216,7 @@ class SlashSkillPopupAndMidMessageUiTest {
             AntigravityTheme(darkTheme = false) {
                 SlashCommandAutocompletePopup(
                     commands = filtered,
-                    hasActiveQuery = true,
+                    query = "mo",
                     isLoading = false,
                     onRetry = { retried = true },
                     onSelectCommand = {},
@@ -235,13 +234,14 @@ class SlashSkillPopupAndMidMessageUiTest {
     }
 
     @Test
-    fun slashPopupShowsALoadingLineOnlyWhileSkillsAreStillLoading() {
+    fun slashPopupSaysWhatItWaitsForAndStaysOpenWhenNothingMatches() {
         var isLoading by mutableStateOf(true)
+        var query by mutableStateOf("zzz")
         composeRule.setContent {
             AntigravityTheme(darkTheme = false) {
                 SlashCommandAutocompletePopup(
                     commands = emptyList(),
-                    hasActiveQuery = true,
+                    query = query,
                     isLoading = isLoading,
                     onSelectCommand = {},
                     onDismiss = {},
@@ -251,9 +251,14 @@ class SlashSkillPopupAndMidMessageUiTest {
 
         composeRule.onNodeWithTag("composer-slash-popup").assertIsDisplayed()
         composeRule.onNodeWithTag("composer-slash-awaiting").assertIsDisplayed()
-        composeRule.onNodeWithText("Loading skills…").assertIsDisplayed()
+        composeRule.onNodeWithText("Looking for skills…").assertIsDisplayed()
+        composeRule.onNodeWithTag("composer-slash-empty").assertDoesNotExist()
 
         composeRule.runOnIdle { isLoading = false }
-        composeRule.onNodeWithTag("composer-slash-popup").assertDoesNotExist()
+        composeRule.onNodeWithTag("composer-slash-awaiting").assertDoesNotExist()
+        composeRule.onNodeWithText("No matches for “zzz”").assertIsDisplayed()
+
+        composeRule.runOnIdle { query = "zzzy" }
+        composeRule.onNodeWithTag("composer-slash-empty").assertIsDisplayed().assertTextContains("No matches for “zzzy”")
     }
 }

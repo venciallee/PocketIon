@@ -98,8 +98,6 @@ public enum PocketIonMotionSpec {
     public static let composerChipSpringDamping: Double = 0.80
     public static let composerSendSpringResponse: Double = 0.35
     public static let composerSendSpringDamping: Double = 0.85
-    public static let composerQueueSpringResponse: Double = 0.30
-    public static let composerQueueSpringDamping: Double = 0.90
 
     // MARK: Motion 07 — Voice Input (Board 159)
     public static let voiceWaveformFPS: Double = 30.0
@@ -474,16 +472,6 @@ public enum AntigravityMotion {
             : .spring(
                 response: PocketIonMotionSpec.composerSendSpringResponse,
                 dampingFraction: PocketIonMotionSpec.composerSendSpringDamping
-            )
-    }
-
-    /// Queued message collapsing into the "Queued · N" pill while agent runs (`spring 0.30 / 0.90`).
-    public static func composerQueuePill(reduceMotion: Bool = false) -> Animation {
-        reduceMotion
-            ? .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
-            : .spring(
-                response: PocketIonMotionSpec.composerQueueSpringResponse,
-                dampingFraction: PocketIonMotionSpec.composerQueueSpringDamping
             )
     }
 

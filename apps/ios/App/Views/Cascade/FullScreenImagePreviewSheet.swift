@@ -1289,17 +1289,14 @@ public struct FullScreenImagePreviewSheet: View {
     public let initialIndex: Int
     public let store: AntigravitySessionStore?
 
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.appLanguage) private var lang
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.pocketIonToastStore) private var toastStore
 
     @State private var currentIndex: Int
-    @State private var dismissDragY: CGFloat = 0
     #if canImport(UIKit)
     @State private var resolvedImages: [String: UIImage] = [:]
     @State private var shareActivityItems: [Any]? = nil
     #endif
-    @State private var transientToast: String? = nil
 
     public init(
         items: [ImagePreviewItem],
@@ -1324,14 +1321,9 @@ public struct FullScreenImagePreviewSheet: View {
     }
     #endif
 
-    private var backdropOpacity: Double {
-        let progress = min(1.0, abs(Double(dismissDragY)) / 240.0)
-        return max(0.35, 1.0 - progress * 0.65)
-    }
-
-    private var chromeOpacity: Double {
-        let progress = min(1.0, abs(Double(dismissDragY)) / 140.0)
-        return max(0.0, 1.0 - progress)
+    private var activeTitle: String {
+        let name = activeItem?.title ?? ""
+        return name.isEmpty ? lang.t("Image preview", "图片预览") : name
     }
 
     private var metadataSubtitle: String {
@@ -1352,20 +1344,6 @@ public struct FullScreenImagePreviewSheet: View {
         return parts.joined(separator: " · ")
     }
 
-    private func showToast(_ message: String) {
-        withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
-            transientToast = message
-        }
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(1.8))
-            withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
-                if transientToast == message {
-                    transientToast = nil
-                }
-            }
-        }
-    }
-
     private func presentShare() {
         #if canImport(UIKit)
         var activityItems: [Any] = []
@@ -1384,178 +1362,17 @@ public struct FullScreenImagePreviewSheet: View {
     }
 
     public var body: some View {
-        ZStack {
-            Color.black
-                .opacity(backdropOpacity)
-                .ignoresSafeArea()
-
-            if items.count > 1 {
-                TabView(selection: $currentIndex) {
-                    ForEach(Array(items.enumerated()), id: \.offset) { idx, item in
-                        ZoomableImagePageView(
-                            item: item,
-                            isActivePage: currentIndex == idx,
-                            isNearbyPage: abs(currentIndex - idx) <= 1,
-                            store: store,
-                            dismissDragY: $dismissDragY,
-                            onImageResolved: { resolved in
-                                #if canImport(UIKit)
-                                resolvedImages[item.id] = resolved
-                                #endif
-                            },
-                            onDismissRequest: { dismiss() }
-                        )
-                        .tag(idx)
-                    }
-                }
-                #if os(iOS)
-                .tabViewStyle(.page(indexDisplayMode: .never))
-                #endif
-                .accessibilityIdentifier("image-preview-pager")
-            } else if let item = items.first {
-                ZoomableImagePageView(
-                    item: item,
-                    isActivePage: true,
-                    isNearbyPage: true,
-                    store: store,
-                    dismissDragY: $dismissDragY,
-                    onImageResolved: { resolved in
-                        #if canImport(UIKit)
-                        resolvedImages[item.id] = resolved
-                        #endif
-                    },
-                    onDismissRequest: { dismiss() }
-                )
-            }
-
-            // Board 048 Floating Top & Bottom Chrome
-            VStack(spacing: 0) {
-                HStack(spacing: PocketIonSpacing.s12) {
-                    AntigravityGlassIconButton(
-                        systemImage: "xmark",
-                        diameter: 44,
-                        iconSize: 16,
-                        iconTint: .white,
-                        accessibilityLabel: lang.t("Close preview", "关闭预览"),
-                        accessibilityIdentifier: "image-preview-close"
-                    ) {
-                        dismiss()
-                    }
-
-                    Spacer(minLength: PocketIonSpacing.s8)
-
-                    AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s8) {
-                        HStack(spacing: PocketIonSpacing.s8) {
-                            AntigravityGlassIconButton(
-                                systemImage: "square.and.arrow.up",
-                                diameter: 44,
-                                iconSize: 16,
-                                iconTint: .white,
-                                accessibilityLabel: lang.t("Share image", "分享图片"),
-                                accessibilityIdentifier: "image-preview-share"
-                            ) {
-                                presentShare()
-                            }
-
-                            Menu {
-                                #if canImport(UIKit)
-                                if let img = activeImage {
-                                    Button {
-                                        UIPasteboard.general.image = img
-                                        AntigravityHaptics.selection()
-                                        showToast(lang.t("Image copied", "已复制图片"))
-                                    } label: {
-                                        Label(lang.t("Copy Image", "复制图片"), systemImage: "doc.on.doc")
-                                    }
-                                }
-                                #endif
-                                if let path = activeItem?.hostResourceURI ?? activeItem?.remoteURL?.absoluteString,
-                                   !path.isEmpty {
-                                    Button {
-                                        MarkdownClipboardHelper.copyText(path)
-                                        AntigravityHaptics.selection()
-                                        showToast(lang.t("Path copied", "已复制路径"))
-                                    } label: {
-                                        Label(lang.t("Copy Path", "复制路径"), systemImage: "link")
-                                    }
-                                } else if let title = activeItem?.title, !title.isEmpty {
-                                    Button {
-                                        MarkdownClipboardHelper.copyText(title)
-                                        AntigravityHaptics.selection()
-                                        showToast(lang.t("Filename copied", "已复制文件名"))
-                                    } label: {
-                                        Label(lang.t("Copy Filename", "复制文件名"), systemImage: "text.cursor")
-                                    }
-                                }
-                                Button {
-                                    presentShare()
-                                } label: {
-                                    Label(lang.t("Share…", "分享…"), systemImage: "square.and.arrow.up")
-                                }
-                            } label: {
-                                Image(systemName: "ellipsis")
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundStyle(Color.white)
-                                    .frame(width: 44, height: 44)
-                                    .antigravityLiquidGlass(in: Circle(), isInteractive: true)
-                                    .contentShape(Circle())
-                            }
-                            .accessibilityLabel(lang.t("More options", "更多操作"))
-                            .accessibilityIdentifier("image-preview-more")
-                        }
-                    }
-                }
-                .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.top, PocketIonSpacing.s12)
-
-                if let toast = transientToast {
-                    Text(toast)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(Color.white)
-                        .padding(.horizontal, PocketIonSpacing.s14)
-                        .padding(.vertical, PocketIonSpacing.s8)
-                        .antigravityLiquidGlass(in: Capsule(), isInteractive: false)
-                        .padding(.top, PocketIonSpacing.s10)
-                        .transition(.opacity)
-                }
-
-                Spacer(minLength: 0)
-
-                // Board 048 Bottom Centered Metadata + 7×7 Page Dots
-                VStack(spacing: PocketIonSpacing.s6) {
-                    Text(activeItem?.title.isEmpty == false ? (activeItem?.title ?? "") : lang.t("Image Preview", "图片预览"))
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Color.white)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .accessibilityIdentifier("image-preview-title")
-
-                    Text(metadataSubtitle)
-                        .font(.system(size: 13))
-                        .foregroundStyle(Color.white.opacity(0.58))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .multilineTextAlignment(.center)
-
-                    if items.count > 1 {
-                        HStack(spacing: PocketIonSpacing.s6) {
-                            ForEach(0..<items.count, id: \.self) { idx in
-                                Circle()
-                                    .fill(idx == currentIndex ? Color.white : Color.white.opacity(0.38))
-                                    .frame(width: 7, height: 7)
-                            }
-                        }
-                        .padding(.top, PocketIonSpacing.s2)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("\(currentIndex + 1) / \(items.count)")
-                        .accessibilityIdentifier("image-preview-counter")
-                    }
-                }
-                .padding(.horizontal, PocketIonSpacing.s20)
-                .padding(.bottom, 36)
-                .allowsHitTesting(false)
-            }
-            .opacity(chromeOpacity)
+        PocketIonFullScreenFrame(
+            title: activeTitle,
+            look: .picture,
+            closeIdentifier: "image-preview-close",
+            shareIdentifier: "image-preview-share",
+            accessibilityIdentifier: "image-preview-lightbox",
+            onShare: presentShare,
+            extra: { moreMenu },
+            bottomBar: { caption }
+        ) {
+            pages
         }
         #if canImport(UIKit)
         .sheet(isPresented: Binding(
@@ -1563,28 +1380,128 @@ public struct FullScreenImagePreviewSheet: View {
             set: { if !$0 { shareActivityItems = nil } }
         )) {
             if let shareActivityItems {
-                ImagePreviewActivityShareSheet(activityItems: shareActivityItems)
-                    .ignoresSafeArea()
+                MarkdownShareSheet(items: shareActivityItems).ignoresSafeArea()
             }
         }
         #endif
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("image-preview-lightbox")
-        .preferredColorScheme(.dark)
-    }
-}
-
-#if canImport(UIKit)
-private struct ImagePreviewActivityShareSheet: UIViewControllerRepresentable {
-    let activityItems: [Any]
-
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
     }
 
-    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+    @ViewBuilder
+    private var pages: some View {
+        if items.count > 1 {
+            TabView(selection: $currentIndex) {
+                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                    page(item, at: index).tag(index)
+                }
+            }
+            #if os(iOS)
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            #endif
+            .accessibilityIdentifier("image-preview-pager")
+        } else if let item = items.first {
+            page(item, at: 0)
+        }
+    }
+
+    private func page(_ item: ImagePreviewItem, at index: Int) -> some View {
+        ZoomableImagePageView(
+            item: item,
+            isActivePage: currentIndex == index || items.count == 1,
+            isNearbyPage: abs(currentIndex - index) <= 1 || items.count == 1,
+            store: store,
+            onImageResolved: { resolved in
+                #if canImport(UIKit)
+                resolvedImages[item.id] = resolved
+                #endif
+            }
+        )
+    }
+
+    /// What copying offers depends on where the picture is from.
+    private var moreMenu: some View {
+        Menu {
+            #if canImport(UIKit)
+            if let image = activeImage {
+                Button {
+                    UIPasteboard.general.image = image
+                    confirmCopy(en: "Image copied", zh: "已复制图片")
+                } label: {
+                    Label(lang.t("Copy image", "复制图片"), systemImage: "doc.on.doc")
+                }
+            }
+            #endif
+            if let path = activeItem?.hostResourceURI ?? activeItem?.remoteURL?.absoluteString, !path.isEmpty {
+                Button {
+                    MarkdownClipboardHelper.copyText(path)
+                    confirmCopy(en: "Path copied", zh: "已复制路径")
+                } label: {
+                    Label(lang.t("Copy path", "复制路径"), systemImage: "link")
+                }
+            } else if let title = activeItem?.title, !title.isEmpty {
+                Button {
+                    MarkdownClipboardHelper.copyText(title)
+                    confirmCopy(en: "Filename copied", zh: "已复制文件名")
+                } label: {
+                    Label(lang.t("Copy file name", "复制文件名"), systemImage: "text.cursor")
+                }
+            }
+            Button(action: presentShare) {
+                Label(lang.t("Share…", "分享…"), systemImage: "square.and.arrow.up")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: PocketIonSpec.Icon.bar, weight: .semibold))
+                .foregroundStyle(Color.white)
+                .frame(width: PocketIonSpec.Button.bar, height: PocketIonSpec.Button.bar)
+                .antigravityLiquidGlass(in: Circle(), isInteractive: true)
+                .contentShape(Circle())
+        }
+        .accessibilityLabel(lang.t("More options", "更多操作"))
+        .accessibilityIdentifier("image-preview-more")
+    }
+
+    private func confirmCopy(en: String, zh: String) {
+        AntigravityHaptics.selection()
+        (toastStore ?? store)?.postActionFeedback(.copied(en: en, zh: zh))
+    }
+
+    /// The name, then its size, where it is from and how to close it, then a dot for every picture.
+    private var caption: some View {
+        VStack(spacing: PocketIonSpacing.s6) {
+            Text(activeTitle)
+                .pocketIonFont(.subheadSemibold)
+                .foregroundStyle(Color.white)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("image-preview-title")
+
+            Text(metadataSubtitle)
+                .pocketIonFont(.footnote)
+                .foregroundStyle(Color.white.opacity(0.58))
+                .fixedSize(horizontal: false, vertical: true)
+                .multilineTextAlignment(.center)
+
+            if items.count > 1 {
+                HStack(spacing: PocketIonSpacing.s6) {
+                    ForEach(items.indices, id: \.self) { index in
+                        Circle()
+                            .fill(index == currentIndex ? Color.white : Color.white.opacity(0.38))
+                            .frame(width: 7, height: 7)
+                    }
+                }
+                .padding(.top, PocketIonSpacing.s2)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(currentIndex + 1) / \(items.count)")
+                .accessibilityIdentifier("image-preview-counter")
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, PocketIonSpacing.s20)
+        .padding(.bottom, 36)
+        .allowsHitTesting(false)
+    }
 }
-#endif
 
 private enum ImagePreviewLoadPhase: Equatable {
     case loading
@@ -1597,13 +1514,11 @@ private struct ZoomableImagePageView: View {
     let isActivePage: Bool
     let isNearbyPage: Bool
     let store: AntigravitySessionStore?
-    @Binding var dismissDragY: CGFloat
     #if canImport(UIKit)
     let onImageResolved: (UIImage) -> Void
     #else
     let onImageResolved: (Any) -> Void
     #endif
-    let onDismissRequest: () -> Void
 
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1636,17 +1551,13 @@ private struct ZoomableImagePageView: View {
         isActivePage: Bool,
         isNearbyPage: Bool,
         store: AntigravitySessionStore?,
-        dismissDragY: Binding<CGFloat>,
-        onImageResolved: @escaping (UIImage) -> Void,
-        onDismissRequest: @escaping () -> Void
+        onImageResolved: @escaping (UIImage) -> Void
     ) {
         self.item = item
         self.isActivePage = isActivePage
         self.isNearbyPage = isNearbyPage
         self.store = store
-        self._dismissDragY = dismissDragY
         self.onImageResolved = onImageResolved
-        self.onDismissRequest = onDismissRequest
 
         let trimmedHostURI = item.hostResourceURI?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let canFetch = item.remoteURL != nil || !trimmedHostURI.isEmpty
@@ -1673,17 +1584,13 @@ private struct ZoomableImagePageView: View {
         isActivePage: Bool,
         isNearbyPage: Bool,
         store: AntigravitySessionStore?,
-        dismissDragY: Binding<CGFloat>,
-        onImageResolved: @escaping (Any) -> Void,
-        onDismissRequest: @escaping () -> Void
+        onImageResolved: @escaping (Any) -> Void
     ) {
         self.item = item
         self.isActivePage = isActivePage
         self.isNearbyPage = isNearbyPage
         self.store = store
-        self._dismissDragY = dismissDragY
         self.onImageResolved = onImageResolved
-        self.onDismissRequest = onDismissRequest
 
         let trimmedHostURI = item.hostResourceURI?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let canFetch = item.remoteURL != nil || !trimmedHostURI.isEmpty
@@ -1931,48 +1838,32 @@ private struct ZoomableImagePageView: View {
                 ZoomableUIKitImageView(
                     image: uiImg,
                     isActivePage: isActivePage,
-                    reduceMotion: reduceMotion,
-                    onDismissDragChanged: { dragY in
-                        dismissDragY = dragY
-                    },
-                    onDismissDragEnded: { shouldDismiss in
-                        if shouldDismiss {
-                            dismissDragY = 0
-                            onDismissRequest()
-                        } else {
-                            withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
-                                dismissDragY = 0
-                            }
-                        }
-                    }
+                    reduceMotion: reduceMotion
                 )
                 .ignoresSafeArea()
 
                 if isShowingThumbnailOnly && loadPhase == .loading {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(.white)
-                        Text(lang.t("Loading full image…", "正在加载原图…"))
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(Color.white.opacity(0.92))
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
-                    )
-                    .environment(\.colorScheme, .dark)
-                    .padding(.bottom, 54)
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
+                        )
+                        .environment(\.colorScheme, .dark)
+                        .padding(.bottom, 54)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(PocketIonWords.loading(lang.t("full image", "原图"), lang))
                     .accessibilityIdentifier("image-preview-loading")
                 } else if isShowingThumbnailOnly && loadPhase == .failed && hasFetchableSource {
                     HStack(spacing: 10) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(Color.orange)
-                        Text(refusalText ?? lang.t("Full image unavailable", "原图加载失败"))
+                        Text(refusalText ?? lang.t("Full image unavailable", "原图无法显示"))
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(Color.white.opacity(0.9))
                         Button {
@@ -1982,7 +1873,7 @@ private struct ZoomableImagePageView: View {
                             HStack(spacing: 4) {
                                 Image(systemName: "arrow.clockwise")
                                     .font(.system(size: 11, weight: .semibold))
-                                Text(lang.t("Retry", "重试"))
+                                Text(PocketIonWords.retry(lang))
                                     .font(.system(size: 12, weight: .semibold))
                             }
                             .foregroundStyle(Color.white)
@@ -2007,19 +1898,15 @@ private struct ZoomableImagePageView: View {
                 }
             }
         } else if loadPhase == .loading {
-            VStack(spacing: 12) {
-                ProgressView()
-                    .controlSize(.regular)
-                    .tint(.white)
-                Text(lang.t("Loading image…", "正在加载图片…"))
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.78))
-            }
-            .padding(.horizontal, 22)
-            .padding(.vertical, 16)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .environment(\.colorScheme, .dark)
-            .accessibilityElement(children: .combine)
+            ProgressView()
+                .controlSize(.regular)
+                .tint(.white)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 16)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .environment(\.colorScheme, .dark)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(PocketIonWords.loading(lang.t("image", "图片"), lang))
             .accessibilityIdentifier("image-preview-loading")
         } else {
             unavailableState
@@ -2038,7 +1925,7 @@ private struct ZoomableImagePageView: View {
             Image(systemName: "photo.badge.exclamationmark")
                 .font(.system(size: 34, weight: .light))
                 .foregroundStyle(Color.white.opacity(0.72))
-            Text(lang.t("Failed to load image", "图片加载失败"))
+            Text(PocketIonWords.couldnt(lang.t("load the image", "加载图片"), lang))
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Color.white.opacity(0.92))
             if !item.title.isEmpty {
@@ -2051,7 +1938,7 @@ private struct ZoomableImagePageView: View {
             }
             Text(
                 refusalText ?? (hasFetchableSource
-                    ? lang.t("Check host or network connection and try again.", "请检查主机或网络连接后重试。")
+                    ? lang.t("Check your computer or the network, then retry.", "请检查电脑或网络连接，然后重试。")
                     : lang.t("Image data is unavailable.", "图片数据不可用。"))
             )
             .font(.system(size: 12.5))
@@ -2067,7 +1954,7 @@ private struct ZoomableImagePageView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.clockwise")
                             .font(.system(size: 13, weight: .semibold))
-                        Text(lang.t("Retry", "重试"))
+                        Text(PocketIonWords.retry(lang))
                             .font(.system(size: 14, weight: .semibold))
                     }
                     .foregroundStyle(Color.white)
@@ -2104,8 +1991,6 @@ private struct ZoomableUIKitImageView: UIViewRepresentable {
     let image: UIImage
     let isActivePage: Bool
     let reduceMotion: Bool
-    let onDismissDragChanged: (CGFloat) -> Void
-    let onDismissDragEnded: (Bool) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -2124,13 +2009,6 @@ private struct ZoomableUIKitImageView: UIViewRepresentable {
         doubleTap.numberOfTapsRequired = 2
         scrollView.addGestureRecognizer(doubleTap)
 
-        let verticalDismissPan = UIPanGestureRecognizer(
-            target: context.coordinator,
-            action: #selector(Coordinator.handleVerticalDismissPan(_:))
-        )
-        verticalDismissPan.delegate = context.coordinator
-        container.addGestureRecognizer(verticalDismissPan)
-
         context.coordinator.containerView = container
         container.setImage(image)
         return container
@@ -2147,7 +2025,7 @@ private struct ZoomableUIKitImageView: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, UIScrollViewDelegate, UIGestureRecognizerDelegate {
+    final class Coordinator: NSObject, UIScrollViewDelegate {
         var parent: ZoomableUIKitImageView
         weak var containerView: ZoomableImageContainerView?
 
@@ -2195,51 +2073,6 @@ private struct ZoomableUIKitImageView: UIViewRepresentable {
                 )
                 scrollView.panGestureRecognizer.isEnabled = true
                 scrollView.zoom(to: zoomRect, animated: animated)
-            }
-        }
-
-        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            guard let pan = gestureRecognizer as? UIPanGestureRecognizer,
-                  let container = containerView else {
-                return false
-            }
-            guard container.scrollView.zoomScale <= 1.01 else { return false }
-            let velocity = pan.velocity(in: container)
-            // Strictly vertical swipes only — never intercept horizontal page swipes.
-            return abs(velocity.y) > abs(velocity.x) * 1.4 && abs(velocity.y) > 40
-        }
-
-        @objc func handleVerticalDismissPan(_ pan: UIPanGestureRecognizer) {
-            guard let container = containerView else { return }
-            let translation = pan.translation(in: container)
-            let velocity = pan.velocity(in: container)
-            switch pan.state {
-            case .began, .changed:
-                container.scrollView.transform = CGAffineTransform(translationX: 0, y: translation.y)
-                parent.onDismissDragChanged(translation.y)
-            case .ended, .cancelled, .failed:
-                let shouldDismiss = pan.state == .ended
-                    && (abs(translation.y) > 110 || abs(velocity.y) > 700)
-                if shouldDismiss {
-                    parent.onDismissDragEnded(true)
-                } else {
-                    if parent.reduceMotion {
-                        container.scrollView.transform = .identity
-                    } else {
-                        UIView.animate(
-                            withDuration: 0.28,
-                            delay: 0,
-                            usingSpringWithDamping: 0.88,
-                            initialSpringVelocity: 0.5,
-                            options: [.allowUserInteraction, .beginFromCurrentState]
-                        ) {
-                            container.scrollView.transform = .identity
-                        }
-                    }
-                    parent.onDismissDragEnded(false)
-                }
-            default:
-                break
             }
         }
     }

@@ -1,17 +1,10 @@
 package dev.antigravity.android.core.ui.components
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -43,37 +36,6 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.UeWords
-
-/** The sheets from before [PocketIonModalSheet] with a [SheetKind], drawn by the same frame. It goes in 21 to 23: don't call it. */
-@Composable
-fun AntigravityMaterialSheetContainer(
-    onDismiss: () -> Unit,
-    /** For the place behind the sheet. What names or sizes the sheet goes into [sheetModifier]. */
-    modifier: Modifier = Modifier,
-    sheetModifier: Modifier = Modifier,
-    /** Off when [content] has a `BackHandler` of its own. */
-    enableBackHandler: Boolean = true,
-    /** Something was typed or changed: a swipe or a tap outside doesn't throw it away. Back and the sheet's own button do. */
-    isDirty: Boolean = false,
-    showDragHandle: Boolean = true,
-    containerColor: Color = LocalAntigravityColors.current.surfaceSheetContainer,
-    scrimColor: Color = LocalPocketIonStyle.current.glass.sheetScrimColor,
-    /** The page behind the sheet, where the caller has none. */
-    backdrop: (@Composable BoxScope.() -> Unit)? = null,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    Box(modifier = modifier.fillMaxSize()) { backdrop?.invoke(this) }
-    PocketIonSheetFrame(
-        onDismiss = onDismiss,
-        showsHandle = showDragHandle,
-        closesByTouch = !isDirty,
-        closesByBack = enableBackHandler,
-        containerColor = containerColor,
-        scrimColor = scrimColor,
-    ) {
-        Column(modifier = sheetModifier.fillMaxWidth().navigationBarsPadding(), content = content)
-    }
-}
 
 /**
  * Material Design 3 Elevated Popup / Menu container (`surfacePopover`, 1dp hairline border,

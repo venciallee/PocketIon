@@ -176,7 +176,7 @@ public sealed interface FeedbackGitHubError {
         is IssuesDisabled -> lang.t("Issues are currently off", "Issues 功能当前已关闭")
         is DeviceCodeExpired -> lang.t("Sign-in code expired", "一次性验证码已过期")
         is AccessDenied -> lang.t("GitHub authorization was canceled", "已取消 GitHub 授权")
-        is Unknown -> lang.t("Couldn’t post the issue", "未能提交 Issue")
+        is Unknown -> lang.t("Couldn’t post the issue", "无法提交 Issue")
     }
 
     public fun localizedDetail(lang: AppLanguage): String = when (this) {
@@ -184,19 +184,13 @@ public sealed interface FeedbackGitHubError {
             "Your report is kept. Use “Open in browser instead” to post it directly on GitHub.",
             "你的反馈草稿已保留，点击「改在浏览器中打开」即可直接前往 GitHub 提交。",
         )
-        is OfflineOrServer -> {
-            val suffix = statusCode?.let { " (HTTP $it)" }.orEmpty()
-            lang.t(
-                "Nothing was posted$suffix. Your report is kept — try again or open it in your browser.",
-                "尚未提交$suffix，你的内容已保留。请稍后重试或在浏览器中打开。",
-            )
-        }
+        is OfflineOrServer -> lang.t("Nothing was posted. Your report is kept.", "尚未提交，你的内容已保留。")
         is TimedOut -> lang.t(
             "It may have posted. Check GitHub before sending again to avoid a duplicate.",
             "该 Issue 可能已经提交成功。请先前往 GitHub 确认，避免重复提交。",
         )
         is Unauthorized -> lang.t(
-            "Nothing was posted. Your report is kept — reconnect GitHub to finish posting.",
+            "Nothing was posted. Your report is kept. Connect GitHub again to post it.",
             "尚未提交，你的内容已保留。重新连接 GitHub 后即可继续提交。",
         )
         is ForbiddenOrRateLimited -> {
@@ -208,8 +202,8 @@ public sealed interface FeedbackGitHubError {
                 )
             } else {
                 lang.t(
-                    "Nothing was posted. Your report is kept — try again shortly or open it in your browser.",
-                    "尚未提交，你的内容已保留。请稍后重试或改在浏览器中打开。",
+                    "Nothing was posted. Your report is kept. Retry later, or open it in your browser.",
+                    "尚未提交，你的内容已保留。请稍后重试，或在浏览器中打开。",
                 )
             }
         }
@@ -262,7 +256,7 @@ public object FeedbackMarkdownBuilder {
         if (draft.includeVersions) {
             envLines.add("- **Device:** ${environment.deviceModel} · ${environment.osVersion}")
             envLines.add("- **PocketIon:** ${environment.appVersion} (${environment.appBuild})")
-            envLines.add("- **Antigravity Desktop:** ${environment.normalizedDesktopVersion} · ${environment.connectionLabel}")
+            envLines.add("- **Antigravity:** ${environment.normalizedDesktopVersion} · ${environment.connectionLabel}")
         }
         if (draft.includeLastError) {
             environment.lastErrorSummaryLine?.let { errorLine ->

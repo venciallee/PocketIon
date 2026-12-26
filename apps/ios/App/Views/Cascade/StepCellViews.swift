@@ -190,27 +190,15 @@ public struct UserPromptContextBubbleView: View {
             base
         } else {
             base
-                .alert(
-                    lang.t("Revert conversation to this message?", "回退对话到此消息？"),
-                    isPresented: $isConfirmingRevert
-                ) {
-                    Button(lang.t("Cancel", "取消"), role: .cancel) {}
-                    Button(lang.t("Revert", "回退"), role: .destructive) {
-                        if let stepIndex {
-                            store?.revertConversationToStep(
-                                stepIndex - 1,
-                                conversationOnly: false,
-                                restoredDraftText: promptText,
-                                restoredUserInputItems: userInputItems,
-                                longTextLimit: LongTextDeviceThreshold.lineLimit
-                            )
-                        }
-                    }
-                } message: {
-                    Text(lang.t(
-                        "This message and subsequent steps will be removed, and its text will return to the composer.",
-                        "此消息及之后的步骤将被移除，原消息会回填到输入框以便重新编辑。"
-                    ))
+                .pocketIonAlert(.revertConversation(lang, files: []), isPresented: $isConfirmingRevert, language: lang) {
+                    guard let stepIndex else { return }
+                    store?.revertConversationToStep(
+                        stepIndex - 1,
+                        conversationOnly: false,
+                        restoredDraftText: promptText,
+                        restoredUserInputItems: userInputItems,
+                        longTextLimit: LongTextDeviceThreshold.lineLimit
+                    )
                 }
                 .background {
                     // Isolate fullScreenCover/image-preview modal host onto a dedicated sibling anchor
@@ -260,16 +248,7 @@ public struct UserPromptContextBubbleView: View {
                         }
                     #endif
                 }
-                .sheet(
-                    isPresented: Binding(
-                        get: { attachedArtifactURI != nil },
-                        set: { if !$0 { attachedArtifactURI = nil } }
-                    )
-                ) {
-                    if let uri = attachedArtifactURI {
-                        RemoteArtifactPreviewSheet(uri: uri, store: store)
-                    }
-                }
+                .remoteArtifactCover(uri: $attachedArtifactURI, store: store)
         }
     }
 
@@ -2356,10 +2335,10 @@ private struct ExecutedCommandExpandableView: View {
     }
 }
 
-/// Read-only full-screen command detail sheet (`v2-ios-command-detail`, UE v3 Simple).
-/// Opened from an expanded ran command's "Full screen" button: step sentence + duration subtitle,
-/// full wrapped command well, scrollable output, and a single full-width tonal `Copy` action.
+/// The whole output of a command (`v2-ios-command-detail`), from "Full screen" under a command that was opened. Nothing is
+/// typed here, so it has Close.
 public struct CommandOutputFullScreenSheetView: View {
+    public let sentence: String
     public let commandLine: String
     public let output: String
     public let exitCode: Int?
@@ -2367,13 +2346,13 @@ public struct CommandOutputFullScreenSheetView: View {
     public let hostLabel: String?
     public let isRunning: Bool
     public let lang: AppLanguage
-    public let stepSentence: String?
     public let onDismiss: () -> Void
 
     @State private var didCopy: Bool = false
     @State private var copyResetTask: Task<Void, Never>? = nil
 
     public init(
+        sentence: String,
         commandLine: String,
         output: String,
         exitCode: Int? = nil,
@@ -2381,9 +2360,9 @@ public struct CommandOutputFullScreenSheetView: View {
         hostLabel: String? = nil,
         isRunning: Bool = false,
         lang: AppLanguage,
-        stepSentence: String? = nil,
         onDismiss: @escaping () -> Void
     ) {
+        self.sentence = sentence
         self.commandLine = commandLine
         self.output = output
         self.exitCode = exitCode
@@ -2391,7 +2370,6 @@ public struct CommandOutputFullScreenSheetView: View {
         self.hostLabel = hostLabel
         self.isRunning = isRunning
         self.lang = lang
-        self.stepSentence = stepSentence
         self.onDismiss = onDismiss
     }
 
@@ -2399,153 +2377,72 @@ public struct CommandOutputFullScreenSheetView: View {
         RunCommandPayload.splitOutputLines(output)
     }
 
-    private var resolvedTitle: String {
-        if let sentence = stepSentence?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !sentence.isEmpty {
-            return sentence
-        }
-        return isRunning
-            ? lang.t("Running command", "正在运行命令")
-            : lang.t("Ran a command", "运行了命令")
-    }
-
-    private var resolvedSubtitle: String? {
-        // The sheet shows the command as it was when it opened, so a clock here would stand still.
-        if isRunning { return lang.t("Running…", "运行中…") }
-        if let durationLabel = PocketIonTime.tookOrNil(milliseconds: durationMs, lang) {
-            if let code = exitCode, code != 0 {
-                return lang.t("Finished in \(durationLabel) · exit \(code)", "用时 \(durationLabel) · 退出码 \(code)")
-            }
-            return lang.t("Finished in \(durationLabel)", "用时 \(durationLabel)")
-        }
-        if let code = exitCode, code != 0 {
-            return lang.t("Exited with code \(code)", "退出码 \(code)")
-        }
-        return lang.t("Finished", "已完成")
-    }
-
     public var body: some View {
-        let allLines = lines
-
-        VStack(alignment: .leading, spacing: 14) {
-            // Header: step sentence (`17pt semibold`), subtitle (`Finished in <dur>`), + close `✕` glass button
-            HStack(alignment: .top, spacing: PocketIonSpacing.s12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(resolvedTitle)
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineSpacing(3)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityAddTraits(.isHeader)
-
-                    if let subtitle = resolvedSubtitle {
-                        Text(subtitle)
-                            .font(.system(size: 13))
-                            .monospacedDigit()
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                PocketIonSheetNestedIconButton(
-                    systemImage: "xmark",
-                    diameter: 36,
-                    iconSize: 14,
-                    iconWeight: .bold,
-                    accessibilityLabel: lang.t("Close", "关闭"),
-                    accessibilityIdentifier: "btn-command-output-close",
-                    action: onDismiss
+        PocketIonModalSheet(
+            .form,
+            header: .title(
+                CommandOutputWords.title(sentence: sentence, commandLine: commandLine, language: lang),
+                subtitle: CommandOutputWords.howItEnded(
+                    exitCode: exitCode, durationMs: durationMs, isRunning: isRunning, language: lang
                 )
+            ),
+            action: .init(
+                didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"),
+                systemImage: didCopy ? "checkmark" : "doc.on.doc",
+                run: copy
+            ),
+            identifiers: .init(close: "btn-command-output-close", action: "btn-command-output-copy"),
+            onClose: onDismiss
+        ) {
+            PocketIonSheetSection(lang.t("Command", "命令")) {
+                Text(commandLine)
+                    .pocketIonFont(.monoRegular)
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .pocketIonSheetRow(lines: 1, hasIcon: false)
             }
-            .padding(.horizontal, 18)
-            .padding(.top, PocketIonSpacing.s14)
 
-            // Scrollable command code well (wrapped, never truncated) + command output below
-            ScrollView(.vertical, showsIndicators: true) {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    Text(commandLine)
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineSpacing(4)
-                        .lineLimit(nil)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(AntigravityTheme.surfaceCodeBlock)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .padding(.bottom, 14)
-
-                    if !allLines.isEmpty {
-                        ForEach(allLines.indices, id: \.self) { idx in
-                            let line = allLines[idx]
-                            Text(line.isEmpty ? " " : line)
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                                .lineSpacing(4)
-                                .lineLimit(nil)
-                                .multilineTextAlignment(.leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .textSelection(.enabled)
-                                .padding(.horizontal, 2)
-                                .padding(.vertical, 1)
-                                .id(idx)
-                        }
-                    }
-                }
-                .padding(.horizontal, 18)
-                .padding(.vertical, PocketIonSpacing.s4)
+            if !lines.isEmpty {
+                PocketIonSheetSection(lang.t("Output", "输出")) { outputLines }
             }
-            .antigravitySoftVerticalScrollEdges()
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            // Single full-width bottom tonal button: `Copy` (`复制`), 50pt height
-            Button {
-                AntigravityHaptics.selection()
-                let textToCopy = output.isEmpty ? commandLine : "\(commandLine)\n\n\(output)"
-                MarkdownClipboardHelper.copyText(textToCopy)
-                didCopy = true
-                copyResetTask?.cancel()
-                copyResetTask = Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 1_500_000_000)
-                    guard !Task.isCancelled else { return }
-                    didCopy = false
-                }
-            } label: {
-                HStack(spacing: PocketIonSpacing.s6) {
-                    if didCopy {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 14, weight: .semibold))
-                    }
-                    Text(didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"))
-                        .font(.system(size: 15, weight: .semibold))
-                }
-                .foregroundStyle(
-                    didCopy
-                        ? PocketIonAccentSlot.emerald.textColor
-                        : AntigravityTheme.inkReading
-                )
-                .frame(maxWidth: .infinity)
-                .frame(height: PocketIonMetrics.Button.largeHeight)
-                .pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())
-                .contentShape(Capsule())
-            }
-            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.97, pressedOpacity: 0.86))
-            .accessibilityLabel(didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"))
-            .accessibilityIdentifier("btn-command-output-copy")
-            .padding(.horizontal, 18)
-            .padding(.bottom, PocketIonSpacing.s16)
         }
-        .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
         .onDisappear {
             copyResetTask?.cancel()
             copyResetTask = nil
         }
         .accessibilityIdentifier("sheet-command-output-fullscreen")
+    }
+
+    /// Lines of one text, so nothing is drawn between them.
+    private var outputLines: some View {
+        let lines = self.lines
+        return ForEach(lines.indices, id: \.self) { index in
+            Text(lines[index].isEmpty ? " " : lines[index])
+                .pocketIonFont(.monoSmall)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, PocketIonSpec.Distance.inset)
+                .padding(.top, index == 0 ? PocketIonSpacing.s10 : PocketIonSpacing.s2)
+                .padding(.bottom, index == lines.count - 1 ? PocketIonSpacing.s10 : 0)
+        }
+    }
+
+    private func copy() {
+        MarkdownClipboardHelper.copyText(output.isEmpty ? commandLine : "\(commandLine)\n\n\(output)")
+        didCopy = true
+        copyResetTask?.cancel()
+        copyResetTask = Task {
+            do {
+                try await Task.sleep(for: .seconds(PocketIonSpec.Wait.say))
+                didCopy = false
+            } catch {
+                return // Copied again, or closed.
+            }
+        }
     }
 }
 
@@ -2985,7 +2882,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
     public let onOpenCodeAction: (CodeActionPayload, Int) -> Void
     public let onOpenViewFile: (ViewFilePayload, Int) -> Void
     public let onToggleTerminalOutput: (String) -> Void
-    public let onOpenFullScreenCommand: ((RunCommandPayload, Bool) -> Void)?
+    public let onOpenFullScreenCommand: ((RunCommandPayload, String, Bool) -> Void)?
     /// Called before the row opens or closes its own detail, so the list can keep the row where it is.
     public let onWillToggleInlineDetail: () -> Void
 
@@ -3020,7 +2917,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
         onOpenCodeAction: @escaping (CodeActionPayload, Int) -> Void,
         onOpenViewFile: @escaping (ViewFilePayload, Int) -> Void,
         onToggleTerminalOutput: @escaping (String) -> Void,
-        onOpenFullScreenCommand: ((RunCommandPayload, Bool) -> Void)? = nil,
+        onOpenFullScreenCommand: ((RunCommandPayload, String, Bool) -> Void)? = nil,
         onWillToggleInlineDetail: @escaping () -> Void = {}
     ) {
         self.groupId = groupId
@@ -3089,7 +2986,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
                 lang: lang,
                 onToggleExpanded: { onToggleTerminalOutput(step.id) },
                 onOpenFullScreen: onOpenFullScreenCommand.map { handler in
-                    { handler(cmd, isCmdRunning) }
+                    { handler(cmd, sentence.text, isCmdRunning) }
                 }
             )
         } else if let ca = step.codeAction {
@@ -3338,16 +3235,7 @@ public struct CascadeStepCellView: View {
             base
         } else {
             base
-                .sheet(
-                    isPresented: Binding(
-                        get: { previewArtifactURI != nil },
-                        set: { if !$0 { previewArtifactURI = nil } }
-                    )
-                ) {
-                    if let uri = previewArtifactURI {
-                        RemoteArtifactPreviewSheet(uri: uri, store: store)
-                    }
-                }
+                .remoteArtifactCover(uri: $previewArtifactURI, store: store)
         }
     }
 
@@ -3553,6 +3441,7 @@ public struct CascadeStepCellView: View {
                         },
                         onOpenFullScreen: {
                             store.presentedSheet = .commandOutput(
+                                sentence: cmdSentence.text,
                                 commandLine: cmd.commandLine,
                                 output: cmd.outputPreview ?? "",
                                 exitCode: cmd.exitCode,

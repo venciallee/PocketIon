@@ -64,7 +64,7 @@ class FeedbackModelsTest {
         assertEquals("[Bug] Scroll jumps during streaming", FeedbackMarkdownBuilder.issueTitle(draft))
         val body = FeedbackMarkdownBuilder.issueBody(draft, env)
         assertTrue(body.contains("### What happened"))
-        assertTrue(body.contains("Antigravity Desktop:** unknown · Cloud relay"))
+        assertTrue(body.contains("Antigravity:** unknown · Cloud relay"))
         assertTrue(body.contains("`PI-STREAM-RESET · 3m ago`"))
         assertTrue(body.contains("<sub>Sent from PocketIon with /feedback</sub>"))
 
@@ -141,5 +141,13 @@ class FeedbackModelsTest {
         val copied = ActionFeedback.feedbackBodyCopied(id = "fb-2")
         assertEquals(ActionFeedbackTone.SUCCESS, copied.tone)
         assertEquals(ActionFeedback.AUTO_DISMISS_NO_ACTION_MS, copied.autoDismissMs)
+    }
+
+    @Test
+    fun aFailedReportSaysWhatHappenedAndNeverACode() {
+        val failed = FeedbackGitHubError.OfflineOrServer(503)
+        assertEquals("Couldn’t reach GitHub", failed.localizedHeadline(AppLanguage.ENGLISH))
+        assertEquals("Nothing was posted. Your report is kept.", failed.localizedDetail(AppLanguage.ENGLISH))
+        assertEquals("尚未提交，你的内容已保留。", failed.localizedDetail(AppLanguage.ZH_HANS))
     }
 }

@@ -85,7 +85,21 @@ final class AntigravityCompatibilityTests: XCTestCase {
         profile.recordMethodUnsupported("GitCommit")
         XCTAssertEqual(profile.supportState(for: .gitVcs), .unsupported)
         XCTAssertTrue(profile.isMethodKnownUnsupported("GitCommit"))
-        XCTAssertTrue(profile.userFacingUnsupportedMessage(for: .gitVcs).contains("v2.31.0"))
+        let title = HostCapability.turnDiff.title(.english)
+        XCTAssertEqual(title, "Changed files")
+        let needed = HostCapability.turnDiff.minimumRecommendedVersion.map { String($0.description.drop { $0 == "v" }) } ?? ""
+        XCTAssertEqual(
+            profile.userFacingUnsupportedMessage(for: .turnDiff, computer: "MacBook Pro"),
+            "\(title) needs Antigravity \(needed) or later. MacBook Pro has 2.31.0."
+        )
+        XCTAssertEqual(
+            profile.userFacingUnsupportedMessage(for: .turnDiff, language: .zhHans),
+            "文件变更需要 Antigravity \(needed) 或更高版本。你的电脑上是 2.31.0。"
+        )
+        XCTAssertEqual(
+            HostCapabilityProfile(hostKey: "host-b", reportedVersion: nil).userFacingUnsupportedMessage(for: .turnDiff),
+            "\(title) needs Antigravity \(needed) or later."
+        )
 
         // Bridge polyfill overrides negative cache cleanly
         profile.recordBridgeCapabilities(["GitCommit", "GetTurnDiff"])
@@ -360,6 +374,50 @@ final class AntigravityCompatibilityTests: XCTestCase {
         let latestReply = store.sideQuestionThread.latestAssistantAnswer ?? ""
         XCTAssertTrue(latestReply.contains("⚠️"))
         XCTAssertFalse(latestReply.contains("Read-only side analysis"))
+    }
+
+    /// Android twin: `aFileThatIsNotRevertedSaysWhyOnceAndRetries`.
+    @MainActor
+    func testAFileThatIsNotRevertedComesBackSaysWhyAndRetryRevertsIt() async throws {
+        let requests = CompatRequestCounter()
+        let session = makeMockSession { req in
+            requests.record(path: req.url!.path)
+            let isFirstTry = req.url!.path.hasSuffix("/GitDiscard") && requests.count(forSuffix: "/GitDiscard") == 1
+            let status = isFirstTry ? 400 : 200
+            let resp = HTTPURLResponse(url: req.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!
+            return (resp, Data("{}".utf8))
+        }
+        let host = RemoteHostInstance(
+            instanceId: "studio-uuid",
+            hostname: "Studio Mac",
+            channel: .directHost,
+            endpointURL: URL(string: "http://127.0.0.1:18790")!,
+            isOnline: true
+        )
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        store.isVerificationMode = false
+        store.actionFeedbackAutoDismissEnabled = false
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.activeHost = host
+        store.rpcClient = AntigravityRPCClient(host: host, csrfToken: "test-csrf", urlSession: session)
+        store.activeTurnDiffs = [
+            FilePatchDiff(turnNumber: 1, filePath: "internal/limiter.go", additions: 3, deletions: 1, isStaged: false, lines: [])
+        ]
+
+        store.discardDiffFile(at: 0)
+        try await waitUntil("a toast says that it failed") { store.currentActionFeedback != nil }
+        let toast = try XCTUnwrap(store.currentActionFeedback)
+        XCTAssertTrue(toast.textEn.hasPrefix("Couldn’t revert limiter.go \u{00B7} "), toast.textEn)
+        XCTAssertTrue(toast.textEn.hasSuffix(" answered with an error."), toast.textEn)
+        XCTAssertTrue(toast.textZh.hasPrefix("无法还原 limiter.go \u{00B7} "), toast.textZh)
+        XCTAssertEqual(toast.action?.labelEn, "Retry")
+        XCTAssertEqual(store.activeTurnDiffs.map(\.filePath), ["internal/limiter.go"], "The file is still changed")
+
+        store.invokeCurrentActionFeedbackAction()
+        try await waitUntil("Retry has asked again") { requests.count(forSuffix: "/GitDiscard") == 2 }
+        XCTAssertTrue(store.activeTurnDiffs.isEmpty)
+        XCTAssertNil(store.currentActionFeedback)
     }
 
     // MARK: - 5. Direction 2: Forward Compatibility (Newer PC -> Older Mobile)
@@ -966,7 +1024,7 @@ final class AntigravityCompatibilityTests: XCTestCase {
         var rolledBack = false
         let offlineRes = await offlineStore.performLiveCapabilityWrite(
             capability: .gitVcs,
-            actionLabel: "Test write",
+            what: ("write", "写入"),
             optimistic: { value = "optimistic" },
             offlineResult: { "offline-ok" },
             remote: { _ in "remote-ok" },
@@ -1000,7 +1058,8 @@ final class AntigravityCompatibilityTests: XCTestCase {
         var stateFlag = false
         let liveRes: Bool? = await liveStore.performLiveCapabilityWrite(
             capability: .gitVcs,
-            actionLabel: "Git push",
+            what: ("push the branch", "推送分支"),
+            computer: "Old Mac",
             optimistic: { stateFlag = true },
             offlineResult: { true },
             remote: { client in
@@ -1010,8 +1069,24 @@ final class AntigravityCompatibilityTests: XCTestCase {
         )
         XCTAssertNil(liveRes)
         XCTAssertFalse(stateFlag, "Failed live capability write must invoke rollback")
-        XCTAssertNotNil(liveStore.compatibilityNoticeText)
+        let needed = HostCapability.gitVcs.minimumRecommendedVersion.map { String($0.description.drop { $0 == "v" }) } ?? ""
+        XCTAssertEqual(
+            liveStore.compatibilityNoticeText,
+            "Couldn’t push the branch · Commit and push needs Antigravity \(needed) or later. Old Mac has 2.31.0."
+        )
         XCTAssertFalse(liveStore.isCapabilitySupportedOnActiveHost(.gitVcs))
+    }
+
+    /// People read these in the version notice, so none is a name from the code or one of an old Antigravity.
+    func testEveryCapabilityHasAShortNameInBothLanguages() {
+        for capability in HostCapability.allCases {
+            for language in [AppLanguage.english, .zhHans] {
+                let title = capability.title(language)
+                XCTAssertFalse(title.isEmpty, capability.rawValue)
+                XCTAssertNotEqual(title, capability.rawValue)
+                XCTAssertFalse(title.lowercased().contains("workspace") || title.contains("工作区"), title)
+            }
+        }
     }
 
     // MARK: - 7. Binary-First Adaptive Trajectory Sync (Zero Hardcoded Thresholds)
@@ -6976,36 +7051,65 @@ final class AntigravityCompatibilityTests: XCTestCase {
     }
 
     @MainActor
-    func testCompatibilityNoticeRevisionIncrementsOnRepeatedErrorsAndGuardsStaleAutoDismiss() {
+    func testTheSameNoticeTwiceIsANewToast() {
         let store = AntigravitySessionStore.makeESDDVerificationStore()
-        XCTAssertNil(store.compatibilityNoticeText)
-        let initialRevision = store.compatibilityNoticeRevision
-
-        // 1. Posting a notice populates text and bumps revision
-        store.presentCompatibilityNotice("Reverting conversation failed: HTTP 500: Unknown Error.")
-        XCTAssertEqual(store.compatibilityNoticeText, "Reverting conversation failed: HTTP 500: Unknown Error.")
-        let rev1 = store.compatibilityNoticeRevision
-        XCTAssertGreaterThan(rev1, initialRevision)
-
-        // 2. Posting the exact same error text again bumps revision so the auto-dismiss timer resets
-        store.presentCompatibilityNotice("Reverting conversation failed: HTTP 500: Unknown Error.")
-        let rev2 = store.compatibilityNoticeRevision
-        XCTAssertGreaterThan(rev2, rev1)
-
-        // 3. Stale auto-dismiss completion for rev1 must NOT dismiss rev2
-        store.dismissCompatibilityNotice(matchingRevision: rev1)
-        XCTAssertEqual(store.compatibilityNoticeText, "Reverting conversation failed: HTTP 500: Unknown Error.")
-
-        // 4. Matching revision auto-dismiss clears the banner
-        store.dismissCompatibilityNotice(matchingRevision: rev2)
-        XCTAssertNil(store.compatibilityNoticeText)
-
-        // 5. Direct assignment also increments revision and unconditional dismiss clears immediately
-        store.compatibilityNoticeText = "Direct notice"
-        let rev3 = store.compatibilityNoticeRevision
-        XCTAssertGreaterThan(rev3, rev2)
+        store.presentCompatibilityNotice("Something went wrong.")
+        let first = store.compatibilityNoticeRevision
+        store.presentCompatibilityNotice("Something went wrong.")
+        XCTAssertGreaterThan(store.compatibilityNoticeRevision, first, "Its time has to start again")
+        XCTAssertEqual(store.compatibilityNoticeText, "Something went wrong.")
         store.dismissCompatibilityNotice()
         XCTAssertNil(store.compatibilityNoticeText)
+    }
+
+    @MainActor
+    func testTheRevertQuestionTakesTheAnswerOfTheComputerButDoesNotWaitForIt() async {
+        let isSlow = LockedFlag()
+        let session = makeMockSession { req in
+            if isSlow.get() { Thread.sleep(forTimeInterval: 1.5) }
+            let payload = """
+            {"codeEditPreviews":[{"fileUri":"file:///Users/dev/app/Service.swift","actionType":"CODE_REVERT_ACTION_TYPE_MODIFY"}]}
+            """
+            let isPreview = req.url?.path.hasSuffix("/GetRevertPreview") == true
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+            return (resp, Data((isPreview ? payload : "{}").utf8))
+        }
+        let host = RemoteHostInstance(
+            instanceId: "revert-question",
+            hostname: "MacBook",
+            version: "v2.31.0",
+            channel: .directHost,
+            endpointURL: URL(string: "http://127.0.0.1:18795")!,
+            isOnline: true
+        )
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        store.isVerificationMode = false
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.activeHost = host
+        store.activeCascadeId = "revert-question"
+        store.rpcClient = AntigravityRPCClient(host: host, csrfToken: "test-csrf", urlSession: session)
+
+        let answered = await store.quickRevertPreview(forUserStepIndex: 2, waitAtMost: 5)
+        XCTAssertEqual(answered.changedFileNames, ["Service.swift"])
+
+        isSlow.set(true)
+        let started = Date()
+        let guessed = await store.quickRevertPreview(forUserStepIndex: 2, waitAtMost: 0.05)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 1)
+        XCTAssertTrue(guessed.isDerivedLocally)
+        XCTAssertEqual(guessed.changedFileNames, [], "Which files change isn't known, so the question says that some may")
+    }
+
+    func testARevertPreviewSaysWhichFilesChangeAndWhetherTheyCanStay() {
+        let file = RevertFilePreview(fileUri: "file:///Users/dev/app/Cart.swift", displayPath: "app/Cart.swift")
+        XCTAssertEqual(RevertPreviewResult(files: [file]).changedFileNames, ["Cart.swift"])
+        XCTAssertTrue(RevertPreviewResult(files: [file]).canKeepFiles)
+        XCTAssertFalse(RevertPreviewResult(files: [file], supportsConversationOnly: false).canKeepFiles)
+        XCTAssertNil(RevertPreviewResult(files: []).changedFileNames, "The computer says that no file changes")
+        XCTAssertFalse(RevertPreviewResult(files: []).canKeepFiles)
+        XCTAssertEqual(RevertPreviewResult(files: [], isDerivedLocally: true).changedFileNames, [])
+        XCTAssertTrue(RevertPreviewResult(files: [], isDerivedLocally: true).canKeepFiles)
     }
 
     @MainActor

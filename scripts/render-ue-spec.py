@@ -151,6 +151,8 @@ def swift(d: dict) -> str:
     o = [f"// {HEAD}", "", "import CoreGraphics", "import Foundation", "", "/// Sizes, colours, waits and motion. One use, one value. Pick by use, not by number.",
          "public enum PocketIonSpec {"]
     for group, items in d["size"].items():
+        if all(ios is None for _, ios, _ in items.values()):
+            continue
         o.append(f"    public enum {cap(group)} {{")
         for k, (use, ios, _) in items.items():
             o += [f"        /// {use}", f"        public static let {k}: CGFloat = {num(ios)}"] if ios is not None else []
@@ -622,7 +624,7 @@ def text(d: dict) -> str:
     o += table(["The mark", "", "Name"], [[use, num(v), f"`Mark.{k}`"] for k, (use, v) in d["mark"].items()])
 
     o += ["## From a tap to its result", ""] + table(["After", "", "What happens"], [[f"{ms} ms", a, b] for ms, _, a, b in d["wait"].values()])
-    o += table(d["result"]["columns"], d["result"]["rows"]) + [f"A toast stays {num(d['toast']['plain'] / 1000)} s, with a button {num(d['toast']['withAction'] / 1000)} s.", "", "### Ask first, or undo", ""]
+    o += table(d["result"]["columns"], d["result"]["rows"]) + [f"A toast stays {num(d['toast']['plain'] / 1000)} s, with a button {num(d['toast']['withAction'] / 1000)} s, one that explains in sentences what went wrong {num(d['toast']['notice'] / 1000)} s. With VoiceOver or TalkBack one with a button stays until it is closed.", "", "### Ask first, or undo", ""]
     o += table(["When", "What", "For example"], d["ask"]) + ["### Under the finger", ""] + table(d["touch"]["columns"], d["touch"]["rows"]) + [d["touch"]["note"], ""]
     o += table(["Press", "Scale", "Opacity"], [[u, num(a), num(b)] for u, a, b in d["press"].values()]) + ["That is iPhone. Android has the ripple.", "", "### Gestures", ""] + table(["", ""], d["gesture"])
     o += ["## For everyone", ""] + table(["", ""], d["access"])

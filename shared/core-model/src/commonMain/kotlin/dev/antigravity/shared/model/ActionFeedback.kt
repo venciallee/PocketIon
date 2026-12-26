@@ -8,6 +8,9 @@ public enum class ActionFeedbackKind {
     MARK_READ,
     SYNC,
     COPY_ID,
+
+    /** Says in sentences what went wrong, or what the computer can't do yet. */
+    NOTICE,
     GENERAL,
 }
 
@@ -36,11 +39,11 @@ public sealed interface HostRemovalFailure {
 
     public data object HostOnline : HostRemovalFailure {
         override val reasonEn: String = "Turn off Remote Control on it first"
-        override val reasonZh: String = "请先在该电脑上关闭远程控制"
+        override val reasonZh: String = "请先在该电脑上关闭 Remote Control"
     }
 
     public data object HostInUse : HostRemovalFailure {
-        override val reasonEn: String = "It's in use. Sign out & disconnect instead"
+        override val reasonEn: String = "It’s in use. Sign out & disconnect instead"
         override val reasonZh: String = "正在使用中，请改用“退出登录并断开连接”"
     }
 
@@ -50,13 +53,13 @@ public sealed interface HostRemovalFailure {
     }
 
     public data class ServerError(public val statusCode: Int) : HostRemovalFailure {
-        override val reasonEn: String get() = "Google returned an error ($statusCode)"
-        override val reasonZh: String get() = "Google 服务返回错误（$statusCode）"
+        override val reasonEn: String get() = "Google had a problem"
+        override val reasonZh: String get() = "Google 服务出错"
         override val canRetry: Boolean get() = true
     }
 
     public data object Unreachable : HostRemovalFailure {
-        override val reasonEn: String = "Couldn't reach Google"
+        override val reasonEn: String = "Couldn’t reach Google"
         override val reasonZh: String = "无法连接 Google"
         override val canRetry: Boolean get() = true
     }
@@ -64,8 +67,8 @@ public sealed interface HostRemovalFailure {
 
 /**
  * App-level transient result toast payload.
- * One toast is displayed at a time; auto-dismiss is 2000ms without an action or 3000ms with an action,
- * so there is time to read the toast and reach its button.
+ * One toast is displayed at a time. How long it stays is in [UeSpec.Toast]: longer with an action, so there is time to
+ * read the toast and reach its button, and longest for a notice.
  * Progress toasts (`tone == ActionFeedbackTone.PROGRESS`) remain until replaced or dismissed.
  */
 public data class ActionFeedback(
@@ -79,10 +82,21 @@ public data class ActionFeedback(
 ) {
     public fun localizedText(isChinese: Boolean): String = if (isChinese) textZh else textEn
 
+    /**
+     * How long it stays, `null` until it is closed. With TalkBack or VoiceOver nobody reaches a button in three seconds,
+     * so a toast that has one waits.
+     */
+    public fun dismissAfterMs(isScreenReaderOn: Boolean): Long? =
+        if (isScreenReaderOn && action != null) null else autoDismissMs
+
     public companion object {
         public const val PENDING_SPINNER_DELAY_MS: Long = 600L
-        public const val AUTO_DISMISS_NO_ACTION_MS: Long = 2000L
-        public const val AUTO_DISMISS_WITH_ACTION_MS: Long = 3000L
+        public const val AUTO_DISMISS_NO_ACTION_MS: Long = UeSpec.Toast.PLAIN
+        public const val AUTO_DISMISS_WITH_ACTION_MS: Long = UeSpec.Toast.WITH_ACTION
+        public const val AUTO_DISMISS_NOTICE_MS: Long = UeSpec.Toast.NOTICE
+
+        /** The reason when nothing better is known. */
+        public val TRY_AGAIN: Pair<String, String> = UeWords.retry(AppLanguage.ENGLISH) to UeWords.retry(AppLanguage.ZH_HANS)
 
         public fun defaultAutoDismissMs(tone: ActionFeedbackTone, hasAction: Boolean): Long? {
             if (tone == ActionFeedbackTone.PROGRESS) return null
@@ -93,19 +107,20 @@ public data class ActionFeedback(
             hostName: String?,
             isHostOffline: Boolean,
             isMethodUnimplemented: Boolean,
+            otherwise: Pair<String, String> = TRY_AGAIN,
         ): Pair<String, String> {
             if (isHostOffline) {
                 val trimmed = hostName?.trim().orEmpty()
                 return if (trimmed.isNotEmpty()) {
                     "$trimmed is offline" to "$trimmed 已离线"
                 } else {
-                    "Host is offline" to "主机已离线"
+                    ComputerWords.isOffline(null, AppLanguage.ENGLISH) to ComputerWords.isOffline(null, AppLanguage.ZH_HANS)
                 }
             }
             if (isMethodUnimplemented) {
                 return "Needs a newer Antigravity" to "需要更新版 Antigravity"
             }
-            return "Try again" to "请重试"
+            return otherwise
         }
 
         public fun pendingPin(id: String, isPinning: Boolean): ActionFeedback = ActionFeedback(
@@ -116,11 +131,16 @@ public data class ActionFeedback(
             tone = ActionFeedbackTone.PROGRESS,
         )
 
-        public fun confirmedPin(id: String, isPinned: Boolean): ActionFeedback = ActionFeedback(
+        public fun confirmedPin(
+            id: String,
+            isPinned: Boolean,
+            undoActionId: String = "undo_pin",
+        ): ActionFeedback = ActionFeedback(
             id = id,
             kind = if (isPinned) ActionFeedbackKind.PIN else ActionFeedbackKind.UNPIN,
             textEn = if (isPinned) "Pinned to the top" else "Unpinned",
             textZh = if (isPinned) "已置顶" else "已取消置顶",
+            action = if (isPinned) undo(undoActionId) else null,
             tone = ActionFeedbackTone.SUCCESS,
         )
 
@@ -133,12 +153,12 @@ public data class ActionFeedback(
         ): ActionFeedback = ActionFeedback(
             id = id,
             kind = if (isPinning) ActionFeedbackKind.PIN else ActionFeedbackKind.UNPIN,
-            textEn = if (isPinning) "Couldn't pin \u00B7 $reasonEn" else "Couldn't unpin \u00B7 $reasonEn",
-            textZh = if (isPinning) "置顶失败 \u00B7 $reasonZh" else "取消置顶失败 \u00B7 $reasonZh",
+            textEn = if (isPinning) "Couldn’t pin \u00B7 $reasonEn" else "Couldn’t unpin \u00B7 $reasonEn",
+            textZh = if (isPinning) "无法置顶 \u00B7 $reasonZh" else "无法取消置顶 \u00B7 $reasonZh",
             action = ActionFeedbackAction(
                 id = retryActionId,
-                labelEn = "Try again",
-                labelZh = "重试",
+                labelEn = UeWords.retry(AppLanguage.ENGLISH),
+                labelZh = UeWords.retry(AppLanguage.ZH_HANS),
             ),
             tone = ActionFeedbackTone.ERROR,
         )
@@ -163,8 +183,8 @@ public data class ActionFeedback(
             action = if (isArchived) {
                 ActionFeedbackAction(
                     id = undoActionId,
-                    labelEn = "Undo",
-                    labelZh = "撤销",
+                    labelEn = UeWords.undo(AppLanguage.ENGLISH),
+                    labelZh = UeWords.undo(AppLanguage.ZH_HANS),
                 )
             } else {
                 null
@@ -181,12 +201,12 @@ public data class ActionFeedback(
         ): ActionFeedback = ActionFeedback(
             id = id,
             kind = if (isArchiving) ActionFeedbackKind.ARCHIVE else ActionFeedbackKind.UNARCHIVE,
-            textEn = if (isArchiving) "Couldn't archive \u00B7 $reasonEn" else "Couldn't unarchive \u00B7 $reasonEn",
-            textZh = if (isArchiving) "归档失败 \u00B7 $reasonZh" else "取消归档失败 \u00B7 $reasonZh",
+            textEn = if (isArchiving) "Couldn’t archive \u00B7 $reasonEn" else "Couldn’t unarchive \u00B7 $reasonEn",
+            textZh = if (isArchiving) "无法归档 \u00B7 $reasonZh" else "无法取消归档 \u00B7 $reasonZh",
             action = ActionFeedbackAction(
                 id = retryActionId,
-                labelEn = "Try again",
-                labelZh = "重试",
+                labelEn = UeWords.retry(AppLanguage.ENGLISH),
+                labelZh = UeWords.retry(AppLanguage.ZH_HANS),
             ),
             tone = ActionFeedbackTone.ERROR,
         )
@@ -215,12 +235,12 @@ public data class ActionFeedback(
         ): ActionFeedback = ActionFeedback(
             id = id,
             kind = ActionFeedbackKind.SYNC,
-            textEn = "Couldn't sync \u00B7 $reasonEn",
-            textZh = "同步失败 \u00B7 $reasonZh",
+            textEn = "Couldn’t sync \u00B7 $reasonEn",
+            textZh = "无法同步 \u00B7 $reasonZh",
             action = ActionFeedbackAction(
                 id = retryActionId,
-                labelEn = "Try again",
-                labelZh = "重试",
+                labelEn = UeWords.retry(AppLanguage.ENGLISH),
+                labelZh = UeWords.retry(AppLanguage.ZH_HANS),
             ),
             tone = ActionFeedbackTone.ERROR,
         )
@@ -250,13 +270,13 @@ public data class ActionFeedback(
         ): ActionFeedback = ActionFeedback(
             id = id,
             kind = ActionFeedbackKind.GENERAL,
-            textEn = "Couldn't remove ${hostName.ifBlank { "this computer" }} \u00B7 ${failure.reasonEn}",
-            textZh = "${if (hostName.isBlank()) "移除这台电脑失败" else "移除 $hostName 失败"} \u00B7 ${failure.reasonZh}",
+            textEn = "Couldn’t remove ${hostName.ifBlank { "this computer" }} \u00B7 ${failure.reasonEn}",
+            textZh = "${if (hostName.isBlank()) "无法移除这台电脑" else "无法移除 $hostName"} \u00B7 ${failure.reasonZh}",
             action = if (failure.canRetry) {
                 ActionFeedbackAction(
                     id = retryActionId,
-                    labelEn = "Try again",
-                    labelZh = "重试",
+                    labelEn = UeWords.retry(AppLanguage.ENGLISH),
+                    labelZh = UeWords.retry(AppLanguage.ZH_HANS),
                 )
             } else {
                 null
@@ -325,10 +345,77 @@ public data class ActionFeedback(
             textZh = "已将 $count 项标为已读",
             action = ActionFeedbackAction(
                 id = undoActionId,
-                labelEn = "Undo",
-                labelZh = "撤销",
+                labelEn = UeWords.undo(AppLanguage.ENGLISH),
+                labelZh = UeWords.undo(AppLanguage.ZH_HANS),
             ),
             tone = ActionFeedbackTone.SUCCESS,
+        )
+
+        public fun markedRead(id: String, undoActionId: String = "undo_mark_read"): ActionFeedback = ActionFeedback(
+            id = id,
+            kind = ActionFeedbackKind.MARK_READ,
+            textEn = "Marked as read",
+            textZh = "已标为已读",
+            action = undo(undoActionId),
+            tone = ActionFeedbackTone.SUCCESS,
+        )
+
+        public fun failedUnread(
+            id: String,
+            isUnread: Boolean,
+            reasonEn: String,
+            reasonZh: String,
+            retryActionId: String = "retry_unread",
+        ): ActionFeedback = ActionFeedback(
+            id = id,
+            kind = ActionFeedbackKind.MARK_READ,
+            textEn = if (isUnread) "Couldn’t mark as unread \u00B7 $reasonEn" else "Couldn’t mark as read \u00B7 $reasonEn",
+            textZh = if (isUnread) "无法标为未读 \u00B7 $reasonZh" else "无法标为已读 \u00B7 $reasonZh",
+            action = ActionFeedbackAction(
+                id = retryActionId,
+                labelEn = UeWords.retry(AppLanguage.ENGLISH),
+                labelZh = UeWords.retry(AppLanguage.ZH_HANS),
+            ),
+            tone = ActionFeedbackTone.ERROR,
+        )
+
+        /** @param filePath only the name of the file is shown, as in the question before it. */
+        public fun failedRevertFile(
+            id: String,
+            filePath: String,
+            reasonEn: String,
+            reasonZh: String,
+            retryActionId: String = "retry_revert_file",
+        ): ActionFeedback {
+            val name = filePath.trim().trimEnd('/').substringAfterLast('/')
+            return ActionFeedback(
+                id = id,
+                kind = ActionFeedbackKind.GENERAL,
+                textEn = UeWords.couldnt("revert ${name.ifEmpty { "this file" }}", AppLanguage.ENGLISH) + " \u00B7 $reasonEn",
+                textZh = UeWords.couldnt("还原 ${name.ifEmpty { "这个文件" }}", AppLanguage.ZH_HANS) + " \u00B7 $reasonZh",
+                action = ActionFeedbackAction(
+                    id = retryActionId,
+                    labelEn = UeWords.retry(AppLanguage.ENGLISH),
+                    labelZh = UeWords.retry(AppLanguage.ZH_HANS),
+                ),
+                tone = ActionFeedbackTone.ERROR,
+            )
+        }
+
+        /** [message] is in the app's language already. */
+        public fun notice(id: String, message: String): ActionFeedback = ActionFeedback(
+            id = id,
+            kind = ActionFeedbackKind.NOTICE,
+            textEn = message,
+            textZh = message,
+            tone = ActionFeedbackTone.ERROR,
+            autoDismissMs = AUTO_DISMISS_NOTICE_MS,
+        )
+
+        private fun undo(actionId: String): ActionFeedbackAction = ActionFeedbackAction(
+            id = actionId,
+            labelEn = UeWords.undo(AppLanguage.ENGLISH),
+            labelZh = UeWords.undo(AppLanguage.ZH_HANS),
         )
     }
 }

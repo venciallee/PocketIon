@@ -1,5 +1,6 @@
 package dev.antigravity.shared.protocol
 
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
@@ -113,7 +114,20 @@ class HostCapabilityRegistryAndCompatTest {
         assertTrue(profile.isMethodKnownUnsupported("GetTurnDiff"))
         assertTrue(profile.shouldPreferBinaryProtobufSteps(605))
         assertFalse(profile.shouldPreferBinaryProtobufSteps(120))
-        assertTrue(profile.userFacingUnsupportedMessage(HostCapability.TURN_DIFF).contains("v2.31.0"))
+        val needed = HostCapability.TURN_DIFF.minimumRecommendedVersion.toString().removePrefix("v")
+        assertEquals(
+            "Changed files needs Antigravity $needed or later. Your computer has 2.31.0.",
+            profile.userFacingUnsupportedMessage(HostCapability.TURN_DIFF),
+        )
+        assertEquals(
+            "文件变更需要 Antigravity $needed 或更高版本。MacBook Pro 上是 2.31.0。",
+            profile.userFacingUnsupportedMessage(HostCapability.TURN_DIFF, AppLanguage.ZH_HANS, computer = "MacBook Pro"),
+        )
+        assertEquals(
+            "后台任务需要更新版本的 Antigravity。",
+            HostCapabilityProfile(hostKey = "mac-2")
+                .userFacingUnsupportedMessage(HostCapability.BACKGROUND_TASK_LIST, AppLanguage.ZH_HANS),
+        )
 
         // Companion Bridge polyfill supersedes negative cache
         val bridged = profile.recordBridgeCapabilities(setOf("GetTurnDiff"))

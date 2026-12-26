@@ -24,7 +24,7 @@ public struct PocketIonSheetWayOut {
 public struct PocketIonSheetHeader {
     enum Place {
         case title(String, subtitle: String?, wayOut: PocketIonSheetWayOut)
-        case search(String, text: Binding<String>)
+        case search(String, text: Binding<String>, wayOut: PocketIonSheetWayOut)
     }
 
     let place: Place
@@ -37,30 +37,48 @@ public struct PocketIonSheetHeader {
         .init(place: .title(title, subtitle: subtitle, wayOut: wayOut))
     }
 
-    public static func search(_ placeholder: String, text: Binding<String>) -> PocketIonSheetHeader {
-        .init(place: .search(placeholder, text: text))
+    /// On a page deeper inside, Back stands at the left of the field.
+    public static func search(
+        _ placeholder: String,
+        text: Binding<String>,
+        wayOut: PocketIonSheetWayOut = .close
+    ) -> PocketIonSheetHeader {
+        .init(place: .search(placeholder, text: text, wayOut: wayOut))
     }
 
     var query: String {
-        if case .search(_, let text) = place { return text.wrappedValue }
+        if case .search(_, let text, _) = place { return text.wrappedValue }
         return ""
     }
 
     var wayOut: PocketIonSheetWayOut {
-        if case .title(_, _, let wayOut) = place { return wayOut }
-        return .close
+        switch place {
+        case .title(_, _, let wayOut), .search(_, _, let wayOut): wayOut
+        }
     }
 }
 
-/// The one thing at the right of the header.
+/// The one thing at the right of the header: a word, or a glyph everyone knows. Also the one button under an empty list.
 public struct PocketIonSheetAction {
     let title: String
+    /// Takes the word's place in the header. The word is still what VoiceOver says.
+    let systemImage: String?
     let isEnabled: Bool
+    /// The ring takes the place of the glyph. Asked by the button itself, so that the rest of the sheet isn't drawn again.
+    let isWorking: () -> Bool
     let run: () -> Void
 
-    public init(_ title: String, isEnabled: Bool = true, run: @escaping () -> Void) {
+    public init(
+        _ title: String,
+        systemImage: String? = nil,
+        isEnabled: Bool = true,
+        isWorking: @escaping () -> Bool = { false },
+        run: @escaping () -> Void
+    ) {
         self.title = title
+        self.systemImage = systemImage
         self.isEnabled = isEnabled
+        self.isWorking = isWorking
         self.run = run
     }
 }
@@ -70,15 +88,17 @@ public enum PocketIonSheetState {
     /// Only for the network, and only when nothing is stored.
     case loading
     case content
-    /// What will be here, in one line.
-    case empty(title: String, message: String)
-    /// What failed, why, and one button.
-    case failed(title: String, message: String, retry: () -> Void)
+    /// What will be here, in one line. A search that found nothing offers to clear it.
+    case empty(title: String, message: String, action: PocketIonSheetAction? = nil)
+    /// What failed, why, and one button. `isRetrying` is for a sheet without grey rows.
+    case failed(title: String, message: String, isRetrying: Bool = false, retry: () -> Void)
 
     struct Message {
         let title: String
         let text: String
-        let retry: (() -> Void)?
+        var isRetrying = false
+        var retry: (() -> Void)?
+        var action: PocketIonSheetAction?
     }
 
     var isLoading: Bool {
@@ -89,8 +109,9 @@ public enum PocketIonSheetState {
     var message: Message? {
         switch self {
         case .loading, .content: nil
-        case .empty(let title, let message): Message(title: title, text: message, retry: nil)
-        case .failed(let title, let message, let retry): Message(title: title, text: message, retry: retry)
+        case .empty(let title, let message, let action): Message(title: title, text: message, action: action)
+        case .failed(let title, let message, let isRetrying, let retry):
+            Message(title: title, text: message, isRetrying: isRetrying, retry: retry)
         }
     }
 }
@@ -101,6 +122,19 @@ public enum PocketIonSheetLastRow {
     case loading
     case note(String)
     case failed(String, retry: () -> Void)
+
+    var isLoading: Bool {
+        if case .loading = self { return true }
+        return false
+    }
+
+    /// What it says.
+    var text: String? {
+        switch self {
+        case .loading: nil
+        case .note(let text), .failed(let text, _): text
+        }
+    }
 }
 
 /// The names the UI tests look for. A sheet that had its own before keeps them here.
@@ -115,6 +149,7 @@ public struct PocketIonSheetIdentifiers: Sendable {
     public var list: String
     public var skeleton: String
     public var empty: String
+    public var emptyAction: String
     public var failed: String
     public var retry: String
     public var lastRow: String
@@ -132,6 +167,7 @@ public struct PocketIonSheetIdentifiers: Sendable {
         list: String = "sheet-list",
         skeleton: String = "sheet-skeleton",
         empty: String = "sheet-empty",
+        emptyAction: String = "btn-sheet-empty-action",
         failed: String = "sheet-failed",
         retry: String = "btn-sheet-retry",
         lastRow: String = "sheet-last-row",
@@ -148,6 +184,7 @@ public struct PocketIonSheetIdentifiers: Sendable {
         self.list = list
         self.skeleton = skeleton
         self.empty = empty
+        self.emptyAction = emptyAction
         self.failed = failed
         self.retry = retry
         self.lastRow = lastRow

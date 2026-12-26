@@ -3,11 +3,6 @@ package dev.antigravity.android.ui.chat
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -32,11 +27,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -44,8 +37,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
@@ -61,18 +52,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.antigravity.android.core.ui.components.LocalPocketIonToast
 import dev.antigravity.android.core.ui.components.MarkdownContentView
+import dev.antigravity.android.core.ui.components.PocketIonFrameButton
+import dev.antigravity.android.core.ui.components.PocketIonFrameCopyButton
+import dev.antigravity.android.core.ui.components.PocketIonFullScreenFrame
+import dev.antigravity.android.core.ui.components.shareText
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.android.core.ui.components.PocketIonDocumentViewerFrame
-import dev.antigravity.android.core.ui.components.PocketIonFullScreenZoomContainer
 import dev.antigravity.shared.model.LongText
 import dev.antigravity.shared.model.LongTextCard
 import dev.antigravity.shared.model.LongTextLayout
+import dev.antigravity.shared.model.UeWords
 import kotlin.math.max
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /**
  * Computes the device's long-text line limit once from portrait full screen height
@@ -109,6 +102,7 @@ object LongTextDeviceThreshold {
 data class LongTextViewerPresentation(
     val sourceId: String,
     val card: LongTextCard,
+    /** Where the tapped card is: the page grows out of it. */
     val sourceBoundsInRoot: Rect? = null,
 )
 
@@ -334,14 +328,7 @@ internal object LongTextViewerChunker {
     }
 }
 
-/**
- * Full-screen reading page overlay for a long user message, sharing [PocketIonDocumentViewerFrame]
- * with [dev.antigravity.android.ui.review.RichArtifactViewerSheet].
- *
- * Uses a container-style scale+fade transition from the tapped card's bounds (or the one fade
- * when Reduce Motion is active), supports predictive back via [BackHandler], and keeps the
- * underlying chat [LazyColumn] mounted so closing returns to the exact scroll position.
- */
+/** A long message to read, full screen. The conversation behind it stays where it was. */
 @Composable
 fun LongTextViewerOverlay(
     presentation: LongTextViewerPresentation,
@@ -353,10 +340,9 @@ fun LongTextViewerOverlay(
     val colors = style.colors
     val lang = LocalAppLanguage.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val toast = LocalPocketIonToast.current
 
     val card = presentation.card
-    var didCopy by remember(presentation.sourceId) { mutableStateOf(false) }
 
     val chunks = remember(card.text, card.layout) {
         when (card.layout) {
@@ -371,90 +357,79 @@ fun LongTextViewerOverlay(
     fun copyExactText() {
         val mgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         mgr?.setPrimaryClip(ClipData.newPlainText(card.title, card.text))
-        didCopy = true
-        scope.launch {
-            delay(1500L)
-            didCopy = false
-        }
     }
 
-    fun shareExactText() {
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, card.title)
-            putExtra(Intent.EXTRA_TEXT, card.text)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        runCatching {
-            context.startActivity(Intent.createChooser(intent, card.title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }
+    fun shareExactText() = toast.attempt(whatEn = "share this text", whatZh = "分享这段文本") {
+        shareText(context, card.text, chooserTitle = card.title, subject = card.title)
     }
 
-    PocketIonFullScreenZoomContainer(
-        transitionKey = presentation.sourceId,
-        onDismiss = onDismiss,
-        modifier = modifier,
+    PocketIonFullScreenFrame(
+        title = card.title,
+        subtitle = subtitle,
+        onClose = onDismiss,
+        closeTag = "btn-long-text-close",
+        containerTag = "sheet-long-text-viewer",
+        onShare = ::shareExactText,
+        shareTag = "btn-long-text-share",
         sourceBoundsInRoot = presentation.sourceBoundsInRoot,
-    ) { dismissWithTransition ->
-        PocketIonDocumentViewerFrame(
-            title = card.title,
-            subtitle = subtitle,
-            onDismiss = dismissWithTransition,
-            didCopy = didCopy,
-            onCopy = ::copyExactText,
-            onShare = ::shareExactText,
-            containerTestTag = "sheet-long-text-viewer",
-            closeTestTag = "btn-long-text-close",
-            copyTestTag = "btn-long-text-copy",
-            shareTestTag = "btn-long-text-share",
-            onEdit = onEdit?.let { editAction ->
-                {
-                    onDismiss()
-                    editAction()
-                }
-            },
-            editTestTag = "btn-long-text-edit",
-        ) { innerPadding ->
-            SelectionContainer {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                        .testTag("long-text-viewer-list"),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(
-                        if (card.layout == LongTextLayout.MARKDOWN) 12.dp else 0.dp,
-                    ),
-                ) {
-                    items(items = chunks, key = { it.id }) { chunk ->
-                        when (card.layout) {
-                            LongTextLayout.MARKDOWN -> {
-                                MarkdownContentView(
-                                    markdown = chunk.text,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
+        modifier = modifier,
+        bottomBar = {
+            if (onEdit != null) {
+                PocketIonFrameButton(
+                    icon = LineGlyphs.Edit,
+                    label = UeWords.edit(lang),
+                    onClick = {
+                        onDismiss()
+                        onEdit()
+                    },
+                    modifier = Modifier.testTag("btn-long-text-edit"),
+                )
+            }
+            PocketIonFrameCopyButton(
+                onCopy = ::copyExactText,
+                modifier = Modifier.testTag("btn-long-text-copy"),
+            )
+        },
+    ) { innerPadding ->
+        SelectionContainer {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .testTag("long-text-viewer-list"),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(
+                    if (card.layout == LongTextLayout.MARKDOWN) 12.dp else 0.dp,
+                ),
+            ) {
+                items(items = chunks, key = { it.id }) { chunk ->
+                    when (card.layout) {
+                        LongTextLayout.MARKDOWN -> {
+                            MarkdownContentView(
+                                markdown = chunk.text,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
 
-                            LongTextLayout.MONO -> {
-                                Text(
-                                    text = chunk.text,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 13.sp,
-                                    lineHeight = 19.5.sp,
-                                    color = colors.inkReading,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
+                        LongTextLayout.MONO -> {
+                            Text(
+                                text = chunk.text,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.sp,
+                                lineHeight = 19.5.sp,
+                                color = colors.inkReading,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
 
-                            LongTextLayout.PROSE -> {
-                                Text(
-                                    text = chunk.text,
-                                    fontSize = 16.sp,
-                                    lineHeight = 24.sp,
-                                    color = colors.inkReading,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
+                        LongTextLayout.PROSE -> {
+                            Text(
+                                text = chunk.text,
+                                fontSize = 16.sp,
+                                lineHeight = 24.sp,
+                                color = colors.inkReading,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                     }
                 }

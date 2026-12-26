@@ -198,7 +198,7 @@ internal struct ProgressiveCodePreviewView: View {
                     }
                 } else if hasMoreRemoteBytes, onLoadMoreRemote != nil {
                     footerButton(
-                        remoteLoadFailed ? lang.t("Retry", "重试") : lang.t("Load more", "加载更多"),
+                        remoteLoadFailed ? PocketIonWords.retry(lang) : lang.t("Load more", "加载更多"),
                         action: loadMoreRemote
                     )
                 }
@@ -221,7 +221,7 @@ internal struct ProgressiveCodePreviewView: View {
 
     private var footerText: String {
         if remoteLoadFailed {
-            return lang.t("Couldn't load the rest", "无法加载其余部分")
+            return PocketIonWords.couldnt(lang.t("load the rest", "加载其余部分"), lang)
         }
         if hasMoreRemoteBytes {
             let size = ByteCountFormatter.string(fromByteCount: max(0, loadedByteCount), countStyle: .file)
@@ -312,6 +312,13 @@ internal struct EmbedFullScreenModalView: View {
         return (resource.isHTML || resource.isSVG) && resource.textContent != nil
     }
 
+    /// A page has things of its own to drag, swipe and draw with one finger.
+    private var isWebPageShown: Bool {
+        guard let resource, !showsSource else { return false }
+        if isPage { return true }
+        return resource.source == .directNetwork && !resource.isVideo && !resource.isAudio
+    }
+
     /// "HTML · MacBook Pro"
     private var subtitle: String {
         if src.isWebAddress { return URL(string: src)?.host() ?? "" }
@@ -336,17 +343,14 @@ internal struct EmbedFullScreenModalView: View {
                 store: store
             )
         } else {
-            PocketIonDocumentViewerFrame(
+            PocketIonFullScreenFrame(
                 title: title,
                 subtitle: subtitle,
-                titleTruncationMode: .middle,
-                closeAccessibilityLabel: lang.t("Close", "关闭"),
-                closeAccessibilityIdentifier: "embed-fullscreen-done",
-                shareAction: resource == nil ? .none : .action { share() },
-                shareAccessibilityLabel: lang.t("Share", "分享"),
-                shareAccessibilityIdentifier: "embed-fullscreen-share",
-                topBarPlacement: .dockedAboveContent,
-                trailingExtra: { if resource != nil { moreMenu } },
+                swipeToClose: isWebPageShown ? .bar : .everywhere,
+                closeIdentifier: "embed-fullscreen-done",
+                shareIdentifier: "embed-fullscreen-share",
+                onShare: resource == nil ? nil : { share() },
+                extra: { if resource != nil { moreMenu } },
                 content: { content }
             )
             .sheet(item: $shared) { file in
@@ -389,9 +393,9 @@ internal struct EmbedFullScreenModalView: View {
             }
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 17, weight: .semibold))
+                .font(.system(size: PocketIonSpec.Icon.bar, weight: .semibold))
                 .foregroundStyle(AntigravityTheme.inkReading)
-                .frame(width: 44, height: 44)
+                .frame(width: PocketIonSpec.Button.bar, height: PocketIonSpec.Button.bar)
                 .antigravityLiquidGlass(in: Circle(), isInteractive: true)
                 .contentShape(Circle())
         }
@@ -503,7 +507,7 @@ internal struct EmbedFullScreenModalView: View {
         } else {
             notice(MarkdownUnavailableRow(
                 name: title,
-                reason: lang.t("This file can't be shown here", "这个文件无法在这里显示"),
+                reason: lang.t("This file can’t be shown here", "这个文件无法在这里显示"),
                 onRetry: nil
             ))
         }
@@ -581,8 +585,29 @@ internal struct EmbedFullScreenModalView: View {
     }
 }
 
+extension View {
+    /// Shows the file that a link in the conversation names. It opens over the whole screen, like everything you look at
+    /// closely, and not in a sheet: a toast waits behind a sheet.
+    func remoteArtifactCover(uri: Binding<String?>, store: AntigravitySessionStore?) -> some View {
+        fullScreenCover(
+            item: Binding(
+                get: { uri.wrappedValue.map(RemoteArtifact.init) },
+                set: { uri.wrappedValue = $0?.id }
+            )
+        ) { artifact in
+            RemoteArtifactView(uri: artifact.id, store: store)
+        }
+        .pocketIonCoverFadesUnderReduceMotion(value: uri.wrappedValue)
+    }
+}
+
+private struct RemoteArtifact: Identifiable {
+    /// Where the file is.
+    let id: String
+}
+
 /// A file named in the conversation, opened from a link.
-internal struct RemoteArtifactPreviewSheet: View {
+private struct RemoteArtifactView: View {
     let uri: String
     let store: AntigravitySessionStore?
 
@@ -854,13 +879,10 @@ internal struct SandboxedVideoPlayerView: View {
             if let player {
                 VideoPlayer(player: player)
             } else {
-                VStack(spacing: 8) {
-                    ProgressView().tint(AntigravityTheme.accentPeriwinkle)
-                    Text(lang.t("Preparing media…", "正在准备媒体…"))
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ProgressView()
+                    .tint(AntigravityTheme.accentPeriwinkle)
+                    .accessibilityLabel(PocketIonWords.loading(fileNameHint, lang))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .task { await open() }
@@ -940,7 +962,7 @@ internal struct QuickLookDocumentLauncher<Label: View>: View {
             }
             .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 1, pressedOpacity: 0.6))
             if didFail {
-                Text(lang.t("Couldn't open the document", "无法打开文档"))
+                Text(PocketIonWords.couldnt(lang.t("open the document", "打开文档"), lang))
                     .markdownText(.footnote)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .padding(.leading, MarkdownSurfaceMetrics.separatorInset)

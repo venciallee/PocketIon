@@ -33,6 +33,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.Role
 import dev.antigravity.android.core.ui.components.PocketIonComposerChrome
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
+import dev.antigravity.android.core.ui.components.toastGround
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
@@ -130,12 +131,9 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.rememberScrollState
 import dev.antigravity.android.core.platform.AndroidPowerStateProvider
@@ -155,11 +153,7 @@ import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
 import dev.antigravity.android.core.ui.components.LocalIsParentListScrolling
 import dev.antigravity.android.core.ui.components.LocalOpenSwarmBoardHandler
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
-import dev.antigravity.android.core.ui.components.PocketIonButtonSize
-import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
 import dev.antigravity.android.core.ui.components.PocketIonModalDialog
-import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
-import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.RemoteArtifactPreviewDialog
 import dev.antigravity.android.core.ui.components.animateScrollToBottom
 import dev.antigravity.android.core.ui.components.antigravityDismissKeyboardOnTap
@@ -182,6 +176,7 @@ import dev.antigravity.shared.domain.OutboxRetryStatus
 import dev.antigravity.shared.domain.conversationComputerName
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
+import dev.antigravity.shared.model.AlertWords
 import dev.antigravity.android.ui.ApprovalCheckButton
 import dev.antigravity.android.ui.connectionLostText
 import dev.antigravity.android.ui.rememberIsHostLossTooShortToShow
@@ -200,7 +195,9 @@ import dev.antigravity.shared.model.ComposerBoxText
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.ForkConversationTarget
+import dev.antigravity.android.core.ui.components.PocketIonConfirmActions
 import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
+import dev.antigravity.android.core.ui.components.PocketIonDialogText
 import dev.antigravity.android.core.ui.components.KeyboardFriendlyBox
 import dev.antigravity.android.core.ui.components.keepsEndInView
 import dev.antigravity.shared.model.ConversationMenuModel
@@ -1583,6 +1580,10 @@ fun CascadeChatScreen(
             }
         }.orEmpty()
     }
+    // The header is a way to Reconnect then.
+    val isHeaderOfflineTappable = !coordinator.isVerificationMode &&
+        connectionState.hasPairedBackend &&
+        !isActiveSessionHostOnline
     val isHeaderHostOffline = !coordinator.isVerificationMode &&
         connectionState.hasPairedBackend &&
         (!connectionState.isDeviceNetworkReachable || !isActiveSessionHostOnline)
@@ -1719,23 +1720,12 @@ fun CascadeChatScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        val isHeaderOfflineTappable = !coordinator.isVerificationMode &&
-                            connectionState.hasPairedBackend &&
-                            !isActiveSessionHostOnline
                         val envBadgeDescription = if (resolvedIsCloud) {
                             tr("Cloud environment", "云端环境")
                         } else {
                             tr("Local environment", "本地环境")
                         }
                         val envBadgeState = if (resolvedIsCloud) "cloud" else "local"
-                        val fullHostNameForPopover = if (resolvedIsCloud) {
-                            tr("Antigravity Cloud", "Antigravity 云端")
-                        } else {
-                            matchedHostForPopover?.hostname?.takeIf { it.isNotBlank() }
-                                ?: cleanHostLabel
-                        }
-                        val popoverYOffsetPx = with(LocalDensity.current) { 28.dp.roundToPx() }
-                        val popoverXOffsetPx = with(LocalDensity.current) { 8.dp.roundToPx() }
                         val chevronRotation by animateFloatAsState(
                             targetValue = if (isHostInfoPopoverVisible) 180f else 0f,
                             animationSpec = AntigravityMotion.Disclosure.chevronSpec(style.reducedMotion),
@@ -1827,61 +1817,12 @@ fun CascadeChatScreen(
 
                                 Icon(
                                     imageVector = ChatGlyphs.ChevronDown,
-                                    contentDescription = tr("Session location details", "会话运行位置详情"),
+                                    contentDescription = tr("Where it runs", "运行位置"),
                                     tint = colors.inkSecondary,
                                     modifier = Modifier
                                         .size(14.dp)
                                         .rotate(chevronRotation),
                                 )
-                            }
-
-                            // Where this conversation runs
-                            if (isHostInfoPopoverVisible) {
-                                Popup(
-                                    alignment = Alignment.TopStart,
-                                    offset = IntOffset(popoverXOffsetPx, popoverYOffsetPx),
-                                    onDismissRequest = { isHostInfoPopoverVisible = false },
-                                    properties = PopupProperties(
-                                        focusable = true,
-                                        dismissOnBackPress = true,
-                                        dismissOnClickOutside = true,
-                                    ),
-                                ) {
-                                    val hostSlot = when {
-                                        isHeaderOfflineTappable -> PocketIonAccentSlot.CORAL
-                                        resolvedIsCloud -> PocketIonAccentSlot.ION_BLUE
-                                        else -> PocketIonAccentSlot.EMERALD
-                                    }
-                                    val statusSubtitle = when {
-                                        isHeaderOfflineTappable -> if (connectionState.isConnecting) {
-                                            tr("Connecting to host…", "正在连接主机…")
-                                        } else {
-                                            tr("Host offline", "主机已离线")
-                                        }
-                                        resolvedIsCloud -> tr("Online · Managed Cloud VM", "在线 · 云端托管环境")
-                                        else -> tr("Online · This computer", "在线 · 此电脑")
-                                    }
-
-                                    ChatLocationPopover(
-                                        location = ChatLocation(
-                                            hostName = fullHostNameForPopover,
-                                            hostStatus = statusSubtitle,
-                                            hostSlot = hostSlot,
-                                            isCloud = resolvedIsCloud,
-                                            projectLabel = displayHeaderProject,
-                                            workspacePath = workspacePathForPopover,
-                                            branchLabel = branchForPopover,
-                                        ),
-                                        onReconnect = if (isHeaderOfflineTappable) {
-                                            {
-                                                isHostInfoPopoverVisible = false
-                                                onRetryLoadSteps()
-                                            }
-                                        } else {
-                                            null
-                                        },
-                                    )
-                                }
                             }
                         }
                         }
@@ -2052,7 +1993,8 @@ fun CascadeChatScreen(
                     .fillMaxWidth()
                     .background(colors.canvasObsidian)
                     .navigationBarsPadding()
-                    .imePadding(),
+                    .imePadding()
+                    .toastGround(),
             ) {
                 val activeFailedSend = chatState.lastFailedSendByCascadeId[activeCascadeId]
                 val lastUserStepIdxForBanner = chatState.activeSteps.lastOrNull {
@@ -2131,7 +2073,6 @@ fun CascadeChatScreen(
                 if (!coordinator.isVerificationMode &&
                     DesktopVersionCompatibilityEvaluator.shouldPresent(compatAssessment, dismissedCompatKeys)
                 ) {
-                    val clipboardManager = LocalClipboardManager.current
                     DesktopCompatBanner(
                         assessment = compatAssessment,
                         hostName = connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() } ?: tr("Desktop", "桌面端"),
@@ -2139,10 +2080,6 @@ fun CascadeChatScreen(
                         onOpenGuide = { showCompatGuideSheet = true },
                         onRetry = {
                             scope.launch { coordinator.reconnectNow() }
-                        },
-                        onCopyDiagnostics = {
-                            val diag = "PocketIon Android ${BuildConfig.VERSION_NAME} | Host ${connectionState.activeHost?.hostname ?: "PC"} (${compatAssessment.serverVersion ?: "unknown"}) | Error: ${compatAssessment.activeProtocolError ?: "none"}"
-                            clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(diag))
                         },
                         onDismiss = {
                             compatAssessment.dismissKey?.let { key ->
@@ -3526,16 +3463,14 @@ fun CascadeChatScreen(
                 }
             }
 
-            // Also stays open, with a loading line, while a typed `/query` waits for skills that are still loading.
-            val isChatSlashPopupOpen = chatSlashMatches.isNotEmpty() || (
-                !isSlashPopupDismissed &&
-                    settingsState.isRefreshingSlashCommands &&
-                    coordinator.isAwaitingSlashMatches(
-                        draft = localDraftText,
-                        hasMatches = false,
-                        isRemoteAgent = resolvedIsCloud,
-                    )
-                )
+            // Stays open while a `/query` is typed on, also when nothing matches it.
+            val chatSlashQuery = if (isSlashPopupForced) {
+                ""
+            } else {
+                SlashCommandItem.activeSlashContext(localDraftText)?.query.orEmpty()
+            }
+            val isChatSlashPopupOpen = !isSlashPopupDismissed &&
+                (chatSlashMatches.isNotEmpty() || chatSlashQuery.isNotEmpty())
 
             val chatMentionContext = remember(localDraftText, isMentionPopupDismissed, isChatSlashPopupOpen) {
                 if (isMentionPopupDismissed || isChatSlashPopupOpen) {
@@ -5697,14 +5632,7 @@ fun CascadeChatScreen(
                                         onRetryLoadSteps()
                                     },
                                     onStopSubagent = { subagentId ->
-                                        scope.launch {
-                                            val client = coordinator.connectionStore.activeClient()
-                                            coordinator.orchestrationStore.stopSubagent(
-                                                client = client,
-                                                cascadeId = activeCascadeId,
-                                                subagentId = subagentId,
-                                            )
-                                        }
+                                        coordinator.stopBackgroundTask(activeCascadeId, backgroundTaskId = null, subagentId = subagentId)
                                     },
                                     isTerminalError = (step.isErrorMessageStep || step.showsStepError) &&
                                         terminalErrorStepIndex == step.stepIndex,
@@ -5742,17 +5670,20 @@ fun CascadeChatScreen(
                                         scope.launch {
                                             val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
                                             coordinator.workspaceStore.resumeAutomation(client = rpc, automationId = autoItem.id)
+                                            coordinator.presentAutomationActionError(autoItem.id)
                                         }
                                     },
                                     onPauseAutomation = { autoItem ->
                                         scope.launch {
                                             val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
                                             coordinator.workspaceStore.pauseAutomation(client = rpc, automationId = autoItem.id)
+                                            coordinator.presentAutomationActionError(autoItem.id)
                                         }
                                     },
                                     onRunAutomationNow = { autoItem ->
                                         scope.launch {
                                             coordinator.runAutomationNow(automationId = autoItem.id)
+                                            coordinator.presentAutomationActionError(autoItem.id)
                                         }
                                     },
                                     onOpenAutomationRun = { autoItem ->
@@ -6416,8 +6347,6 @@ fun CascadeChatScreen(
                 )
 
                 if (isChatSlashPopupOpen) {
-                    val hasActiveChatSlashQuery = !isSlashPopupForced &&
-                        !SlashCommandItem.activeSlashContext(localDraftText)?.query.isNullOrEmpty()
                     val canRetryChatSlash = !resolvedIsCloud &&
                         !coordinator.isVerificationMode &&
                         connectionState.isConnected &&
@@ -6425,9 +6354,8 @@ fun CascadeChatScreen(
                         (settingsState.liveSlashCommands.isNullOrEmpty() || coordinator.isLastSlashCommandsFetchIncomplete())
                     SlashCommandAutocompletePopup(
                         commands = chatSlashMatches,
-                        projectName = displayHeaderProject,
                         maxHeight = chatPopupMaxHeight,
-                        hasActiveQuery = hasActiveChatSlashQuery,
+                        query = chatSlashQuery,
                         isLoading = !resolvedIsCloud && settingsState.isRefreshingSlashCommands,
                         onRetry = if (canRetryChatSlash) {
                             {
@@ -6567,19 +6495,19 @@ fun CascadeChatScreen(
         val supportsConversationOnly = revertPreview?.supportsConversationOnly ?: true
         val effectiveConversationOnly = if (supportsConversationOnly) revertConversationOnlyPref else false
 
+        val revertWords = AlertWords.revertConversation(lang)
         PocketIonModalDialog(
-            title = tr("Confirm Undo", "确认回退"),
+            title = revertWords.title,
             onDismiss = { pendingRevertStepIndex = null },
             dialogTestTag = "dialog-confirm-user-revert",
             actions = {
-                PocketIonTextActionButton(
-                    text = tr("Cancel", "取消"),
-                    onClick = { pendingRevertStepIndex = null },
-                    modifier = Modifier.testTag("btn-cancel-user-revert"),
-                )
-                PocketIonDestructiveButton(
-                    text = tr("Revert", "回退"),
-                    onClick = {
+                PocketIonConfirmActions(
+                    confirmText = revertWords.action,
+                    isDestructive = true,
+                    onDismiss = { pendingRevertStepIndex = null },
+                    cancelTestTag = "btn-cancel-user-revert",
+                    confirmTestTag = "btn-confirm-user-revert",
+                    onConfirm = {
                         pendingRevertStepIndex = null
                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
                             try {
@@ -6598,26 +6526,10 @@ fun CascadeChatScreen(
                             }
                         }
                     },
-                    size = PocketIonButtonSize.SMALL_40,
-                    modifier = Modifier.testTag("btn-confirm-user-revert"),
                 )
             },
         ) {
-            Text(
-                text = if (effectiveConversationOnly) {
-                    tr(
-                        "Rewinds conversation only and keeps workspace files as-is.",
-                        "仅回退对话记录，保留当前工作区文件。",
-                    )
-                } else {
-                    tr(
-                        "Removes this message and later steps, and restores it to the input box.",
-                        "移除此消息及后续步骤，并将原消息回填到输入框。",
-                    )
-                },
-                style = style.typography.bodyMedium,
-                color = colors.inkBody,
-            )
+            PocketIonDialogText(revertWords.message)
 
             Row(
                 modifier = Modifier
@@ -6777,14 +6689,7 @@ fun CascadeChatScreen(
 
     if (isDeleteDialogVisible && activeCascadeId.isNotBlank()) {
         PocketIonConfirmDialog(
-            title = tr("Delete conversation?", "删除此会话？"),
-            message = tr(
-                "This conversation will be permanently deleted.",
-                "此会话将被永久删除，无法恢复。",
-            ),
-            confirmText = tr("Delete", "删除"),
-            cancelText = tr("Cancel", "取消"),
-            isDestructive = true,
+            words = AlertWords.deleteConversation(lang),
             onDismiss = { isDeleteDialogVisible = false },
             onConfirm = {
                 isDeleteDialogVisible = false
@@ -6802,20 +6707,16 @@ fun CascadeChatScreen(
             onDismiss = { isRenameDialogVisible = false },
             dialogTestTag = "dialog-rename-conversation",
             actions = {
-                PocketIonTextActionButton(
-                    text = tr("Cancel", "取消"),
-                    onClick = { isRenameDialogVisible = false },
-                    modifier = Modifier.testTag("chat-rename-dialog-cancel"),
-                )
-                PocketIonPrimaryButton(
-                    text = tr("Save", "保存"),
-                    enabled = trimmedDraft.isNotEmpty(),
-                    size = PocketIonButtonSize.SMALL_40,
-                    onClick = {
+                PocketIonConfirmActions(
+                    confirmText = tr("Save", "保存"),
+                    isConfirmEnabled = trimmedDraft.isNotEmpty(),
+                    onConfirm = {
                         coordinator.renameConversation(activeCascadeId, trimmedDraft)
                         isRenameDialogVisible = false
                     },
-                    modifier = Modifier.testTag("chat-rename-dialog-save"),
+                    onDismiss = { isRenameDialogVisible = false },
+                    cancelTestTag = "chat-rename-dialog-cancel",
+                    confirmTestTag = "chat-rename-dialog-save",
                 )
             },
         ) {
@@ -6844,6 +6745,34 @@ fun CascadeChatScreen(
                 ),
             )
         }
+    }
+
+    // Nothing runs anywhere until it was sent.
+    if (isHostInfoPopoverVisible && unsentPage == null) {
+        val computerId = activeSummary?.originInstanceUuid?.takeIf { it.isNotBlank() }
+            ?: matchedHostForPopover?.takeIf { it.hostname.equals(computerName, ignoreCase = true) }?.instanceId
+        val scopeOfComputer = if (resolvedIsCloud) {
+            AgentsHostFilterScope.AntigravityCloud
+        } else {
+            AgentsHostFilterScope.LocalHost(computerId.orEmpty(), computerName)
+        }
+        ChatLocationSheet(
+            coordinator = coordinator,
+            location = ChatLocation(
+                computer = computerName,
+                computerId = computerId,
+                state = shownHostStatus(scopeOfComputer).place,
+                isCloud = resolvedIsCloud,
+                project = displayHeaderProject,
+                path = workspacePathForPopover,
+                branch = branchForPopover,
+            ),
+            onReconnect = {
+                isHostInfoPopoverVisible = false
+                onRetryLoadSteps()
+            },
+            onDismiss = { isHostInfoPopoverVisible = false },
+        )
     }
 
     approvalCommandDetailPreview?.let { preview ->
