@@ -164,6 +164,12 @@ fun PocketIonBrandMark(
     }
 }
 
+/** The square the mark is drawn in: `mark.viewBox` in `assets/brand/icon-spec.json`. */
+private const val MARK_GRID = 24f
+
+/** How much of the square of the mark its ring is across: a radius of 8.2 and a line of 2.2, in a grid of 24. */
+const val BRAND_MARK_RING_SHARE: Float = (2 * 8.2f + 2.2f) / MARK_GRID
+
 /** How much of its tile the mark fills, as on the app icon. */
 const val BRAND_TILE_MARK_SHARE: Float = 0.75f
 

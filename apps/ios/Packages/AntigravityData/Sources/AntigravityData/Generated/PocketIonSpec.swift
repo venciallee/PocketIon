@@ -101,6 +101,40 @@ public enum PocketIonSpec {
         public static let inset: CGFloat = 7
     }
 
+    public enum SignIn {
+        /// The mark on the cover, its ring across
+        public static let mark: CGFloat = 56
+        /// The mark and its words sit this much above the middle
+        public static let higher: CGFloat = 65
+        /// From the mark to the words, from the words to a button
+        public static let underMark: CGFloat = 20
+        /// Between the two lines
+        public static let words: CGFloat = 4
+        /// Words to the sides of the screen
+        public static let sides: CGFloat = 32
+        /// The note and the code, from the bottom edge
+        public static let bottom: CGFloat = 50
+        /// Continue and Retry: the text and this on each side
+        public static let buttonSides: CGFloat = 28
+        /// The box the triangle is drawn in, when Google can’t be reached
+        public static let warning: CGFloat = 40
+        /// The app’s usual ring, under a mark that stands still
+        public static let ring: CGFloat = 26
+        /// The lock before the address. It grows with the text
+        public static let lock: CGFloat = 11
+        /// How far the page has loaded, under the bar
+        public static let line: CGFloat = 2
+    }
+
+    public enum Computer {
+        /// Its capsule in the bar of Home
+        public static let height: CGFloat = 44
+        /// Room for the dot or the ring
+        public static let mark: CGFloat = 14
+        /// The dot
+        public static let dot: CGFloat = 8
+    }
+
     public enum Scanner {
         /// What the camera sees, how high
         public static let picture: CGFloat = 300
@@ -320,6 +354,8 @@ public enum PocketIonSpec {
         public enum Computer {
             /// The dot from one colour to the next
             public static let colour: Double = 0.3
+            /// The same when the computer is gone
+            public static let colourLost: Double = 0.2
             /// The dot becomes a ring
             public static let dotToRing: Double = 0.2
             /// The arc grows to a full circle and turns green
@@ -344,6 +380,26 @@ public enum PocketIonSpec {
             public static let haloLeast: Int = 1
             /// Breaths, at most. After that only the word stays
             public static let haloMost: Int = 10
+            /// Its size when it comes and when it has closed
+            public static let haloAway: CGFloat = 0.4
+            /// Its light is even up to this part of the way out
+            public static let haloInner: CGFloat = 0.3
+            /// as strong as
+            public static let haloInnerLight: CGFloat = 0.6
+            /// and at this part of the way
+            public static let haloMiddle: CGFloat = 0.55
+            /// as strong as
+            public static let haloMiddleLight: CGFloat = 0.34
+            /// The line of the ring
+            public static let ringLine: CGFloat = 1.8
+            /// How much of it is drawn while it turns
+            public static let ringArc: CGFloat = 0.28
+            /// One round of the ring
+            public static let ringRound: Double = 1
+            /// The dot grows to, as the ring comes
+            public static let dotAway: CGFloat = 1.5
+            /// The dot comes back from, as the ring shrinks
+            public static let dotBack: CGFloat = 1.2
         }
 
         public enum Launch {
@@ -534,8 +590,14 @@ public enum PocketIonWords {
     public static func syncing(_ language: AppLanguage) -> String { language.t("Syncing", "正在同步") }
     /// Behind for 10 s, and the last check failed. Not: Sync delayed, Degraded, Stale
     public static func delayed(_ language: AppLanguage) -> String { language.t("Delayed", "同步延迟") }
+    /// Read aloud while the ring turns for the first time. Not: Loading
+    public static func connecting(_ language: AppLanguage) -> String { language.t("Connecting", "正在连接") }
     /// It was there a moment ago, the app tries again. Not: Connecting again
     public static func reconnecting(_ language: AppLanguage) -> String { language.t("Reconnecting", "正在重连") }
+    /// The phone itself has no network. In place of the name. Not: No internet, Offline
+    public static func noNetwork(_ language: AppLanguage) -> String { language.t("No Network", "无网络") }
+    /// The computer is there, but the sign-in for it has ended. Not: Session expired, Unauthorized
+    public static func signInNeeded(_ language: AppLanguage) -> String { language.t("Sign in needed", "需要重新登录") }
     /// What a tap on “9 more” does, read aloud. Not: Expand, Load more
     public static func showAll(_ language: AppLanguage) -> String { language.t("Show them all", "全部显示") }
     /// The name of the computer in the cloud. Not: Antigravity, Remote
@@ -571,6 +633,8 @@ public enum PocketIonWords {
     public static func loading(_ what: String, _ language: AppLanguage) -> String { language.t("Loading \(what)", "正在加载\(what)") }
     /// A search without results. Not: No results
     public static func noMatches(_ what: String, _ language: AppLanguage) -> String { language.t("No matches for “\(what)”", "没有找到“\(what)”") }
+    /// Under grey bars or a ring, after 2 s. what: the computer’s name. Not: Loading, Please wait
+    public static func connectingTo(_ what: String, _ language: AppLanguage) -> String { language.t("Connecting to \(what)", "正在连接 \(what)") }
     /// 7, 99+
     public static func short(_ count: Int) -> String { count > 99 ? "99+" : "\(count)" }
 }

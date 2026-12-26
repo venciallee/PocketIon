@@ -3,30 +3,33 @@ import Foundation
 extension AntigravitySessionStore {
     /// Match the device actually being displayed. This is presentation only, never a routing or write guard.
     public func displaySyncState(for scope: AgentsHostFilterScope) -> HostBusinessSyncState {
+        displaySyncState(for: scope, isConnectingCounted: true)
+    }
+
+    internal func displaySyncState(for scope: AgentsHostFilterScope, isConnectingCounted: Bool) -> HostBusinessSyncState {
         _ = syncHealthRevision
         if isVerificationMode || !hasPairedBackend { return .fresh }
         guard isDeviceNetworkReachable, activeHost.channel != .cloudRelay || !isCloudReauthRequired else {
             return .unavailable
         }
         if scope == selectedHostScope && (isSwitchingHost || isVerifyingSelectedHost ||
-            (!isLiveBackendConnected && (isConnectingToBackend || connectionLifecyclePhase == .connecting))) {
+            (isConnectingCounted && !isLiveBackendConnected && (isConnectingToBackend || connectionLifecyclePhase == .connecting))) {
             return .syncing
         }
         switch scope {
         case .allHosts:
-            if showsCloudOnly { return displaySyncState(for: .antigravityCloud) }
+            if showsCloudOnly { return displaySyncState(for: .antigravityCloud, isConnectingCounted: isConnectingCounted) }
             let states: [HostBusinessSyncState]
             if !availableRelayInstances.isEmpty && activeHost.channel == .cloudRelay {
                 states = availableRelayInstances.filter { $0.status.isReachable || isHostReconnecting($0.uuid) }.map {
-                    displaySyncState(for: .localHost(id: $0.uuid, name: $0.name))
+                    displaySyncState(for: .localHost(id: $0.uuid, name: $0.name), isConnectingCounted: isConnectingCounted)
                 }
             } else {
                 states = (hosts.isEmpty ? [activeHost] : hosts).filter { $0.isOnline || isHostReconnecting($0.instanceId) }.map {
-                    displaySyncState(for: .localHost(id: $0.instanceId, name: $0.hostname))
+                    displaySyncState(for: .localHost(id: $0.instanceId, name: $0.hostname), isConnectingCounted: isConnectingCounted)
                 }
             }
-            guard let first = states.first else { return .unavailable }
-            return states.allSatisfy { $0 == first } ? first : .degraded
+            return Self.stateOfAll(states)
         case .antigravityCloud:
             let online = activeHost.channel == .cloudRelay ? isCloudOnline : (isLiveBackendConnected && activeHost.isOnline)
             guard online else { return .unavailable }
@@ -52,6 +55,13 @@ extension AntigravitySessionStore {
             let state = hostSyncHealthTracker.displayState(for: snapshot, hasRunning: hasRunning)
             return state == .unknown ? .syncing : state
         }
+    }
+
+    /// Computers that are only at different points of a sync aren't a problem. One that is late or refuses the app is.
+    private static func stateOfAll(_ states: [HostBusinessSyncState]) -> HostBusinessSyncState {
+        guard let first = states.first else { return .unavailable }
+        if states.allSatisfy({ $0 == first }) { return first }
+        return states.contains { [.stale, .degraded, .unavailable].contains($0) } ? .degraded : .syncing
     }
 
     /// Only the cloud is left. A computer that is just reconnecting does not count as gone.

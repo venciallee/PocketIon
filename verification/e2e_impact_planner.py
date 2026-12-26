@@ -66,6 +66,9 @@ ALL_XCUITESTS: list[str] = [
     "testTurnDiffReviewDisablesInlineLineCommentAndSendToAgent",
     "testStepsV4RailRunningDoneOpenAndWaiting",
     "testTopHostSwitcherMenuHorizontalStability",
+    "testCapsuleStaysCalmForAMinuteWhileAConversationRuns",
+    "testDelayedComputerOffersRetryInItsMenu",
+    "testCapsuleKeepsItsHeightAndIsAsWideForSyncingAsForDelayed",
     "testHomeHostMenuHidesSyncNowAndPullToRefreshSyncsHome",
     "testLongRunningTurnKeepsStatusAtTheTopAndToDoUnderTheSteps",
     "testMissingConversationListIsShownUntilItArrives",
@@ -173,6 +176,7 @@ APP_CORE_PATTERNS: list[tuple[str, str, list[str]]] = [
     ("apps/ios/SharedUI/DesignSystem/*", "Shared Design System affects every screen", [
         "testAppearanceModeSwitchingLightAndDarkInSettingsAndChat",
         "testTopHostSwitcherMenuHorizontalStability",
+        "testCapsuleKeepsItsHeightAndIsAsWideForSyncingAsForDelayed",
     ]),
     ("apps/ios/SharedUI/Brand/*", "Shared Brand primitives affect the app, its extensions and the Watch", [
         "testWelcomeDrawsTheMarkInItsColours",
@@ -188,7 +192,12 @@ STORE_EXTRA_XCUITESTS: list[tuple[str, list[str]]] = [
     ("TurnFold", ["testStepsV4RailRunningDoneOpenAndWaiting"]),
     ("Chat", ["testLongTextMessageCardOpenCopyAndPreserveScroll", "testLongRunningTurnKeepsStatusAtTheTopAndToDoUnderTheSteps"]),
     ("StepHistory", ["testLongTextMessageCardOpenCopyAndPreserveScroll", "testStepsV4RailRunningDoneOpenAndWaiting"]),
-    ("Host", ["testTopHostSwitcherMenuHorizontalStability", "testSidebarCollapsedProjectShowsStatusSignalsWithoutSummaryBar"]),
+    ("Host", [
+        "testTopHostSwitcherMenuHorizontalStability",
+        "testCapsuleStaysCalmForAMinuteWhileAConversationRuns",
+        "testDelayedComputerOffersRetryInItsMenu",
+        "testSidebarCollapsedProjectShowsStatusSignalsWithoutSummaryBar",
+    ]),
     ("Device", ["testTopHostSwitcherMenuHorizontalStability"]),
     ("Drawer", ["testSidebarPinnedSectionDefaultsExpandedAndSupportsCollapse"]),
     ("SharedFile", ["testSharedPictureReachesTheComputerAndABrokenOneIsNamed"]),
