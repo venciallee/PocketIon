@@ -64,7 +64,7 @@ class FeedbackModelsTest {
         assertEquals("[Bug] Scroll jumps during streaming", FeedbackMarkdownBuilder.issueTitle(draft))
         val body = FeedbackMarkdownBuilder.issueBody(draft, env)
         assertTrue(body.contains("### What happened"))
-        assertTrue(body.contains("Antigravity Desktop:** unknown · Cloud relay"))
+        assertTrue(body.contains("Antigravity:** unknown · Cloud relay"))
         assertTrue(body.contains("`PI-STREAM-RESET · 3m ago`"))
         assertTrue(body.contains("<sub>Sent from PocketIon with /feedback</sub>"))
 

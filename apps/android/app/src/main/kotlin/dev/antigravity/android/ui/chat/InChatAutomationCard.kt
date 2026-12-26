@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -208,8 +208,6 @@ fun InChatAutomationCard(
                     text = item.lastError ?: tr("Last run failed", "上次运行失败"),
                     color = AutoCoral,
                     fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
@@ -223,7 +221,7 @@ fun InChatAutomationCard(
                         Button(
                             onClick = onTurnOn,
                             shape = RoundedCornerShape(18.dp),
-                            modifier = Modifier.height(36.dp),
+                            modifier = Modifier.heightIn(min = 36.dp),
                         ) {
                             Text(tr("Turn on", "开启"), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                         }
@@ -231,7 +229,7 @@ fun InChatAutomationCard(
                             shape = RoundedCornerShape(18.dp),
                             color = colors.surfaceElevated,
                             modifier = Modifier
-                                .height(36.dp)
+                                .heightIn(min = 36.dp)
                                 .clickable(onClick = onEdit),
                         ) {
                             Box(
@@ -247,7 +245,7 @@ fun InChatAutomationCard(
                             shape = RoundedCornerShape(18.dp),
                             color = colors.surfaceElevated,
                             modifier = Modifier
-                                .height(36.dp)
+                                .heightIn(min = 36.dp)
                                 .clickable {
                                     isStartingLocally = true
                                     onRunNow()
@@ -259,7 +257,7 @@ fun InChatAutomationCard(
                             ) {
                                 Icon(LineGlyphs.Play, contentDescription = null, tint = colors.inkReading, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text(tr("Run now", "立即运行"), color = colors.inkReading, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text(UeWords.runNow(lang), color = colors.inkReading, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                         Spacer(modifier = Modifier.weight(1f))
@@ -297,7 +295,7 @@ fun InChatAutomationCard(
                             shape = RoundedCornerShape(18.dp),
                             color = colors.surfaceElevated,
                             modifier = Modifier
-                                .height(36.dp)
+                                .heightIn(min = 36.dp)
                                 .clickable {
                                     isStartingLocally = true
                                     onRunNow()

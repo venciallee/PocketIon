@@ -66,7 +66,7 @@ class AutomationSignInRoundTripTest {
                 signIn.isNotEmpty() || banner.isNotEmpty()
             }
             if (composeRule.onAllNodes(hasTestTag("cloud-relay-signin-screen")).fetchSemanticsNodes().isEmpty()) {
-                composeRule.onNode(hasText("Sign In")).performClick()
+                composeRule.onNode(hasText("Sign in")).performClick()
             }
             waitFor("cloud-relay-signin-screen")
             waitUntilGone("input-new-automation-prompt")

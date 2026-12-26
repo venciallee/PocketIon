@@ -1,5 +1,6 @@
 package dev.antigravity.shared.domain
 
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.ConversationOverviewSnapshot
 import dev.antigravity.shared.model.CortexStepStatus

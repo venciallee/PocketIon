@@ -554,7 +554,7 @@ fun ProjectRulesAndSkillsScreen(
                 activeHostLabel,
                 LocalAppLanguage.current,
             ),
-            confirmText = tr("Enable Plugin", "启用插件"),
+            confirmText = tr("Enable plugin", "启用插件"),
             cancelText = UeWords.cancel(LocalAppLanguage.current),
             icon = SolidGlyphs.Puzzle,
             isDestructive = false,

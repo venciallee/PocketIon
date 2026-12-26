@@ -22,8 +22,10 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.automations.AutomationActionFeedback
+import dev.antigravity.android.ui.automations.AutomationsEmptyState
 import dev.antigravity.android.ui.automations.automationHostLabel
 import dev.antigravity.android.ui.chat.DesktopCompatBanner
+import dev.antigravity.android.ui.chat.PermissionsPresetOverlayScreen
 import dev.antigravity.android.ui.pairing.SettingsAndCustomizationsScreen
 import dev.antigravity.android.ui.projects.LiveCustomizationsStateCard
 import dev.antigravity.android.ui.projects.ProjectRulesAndSkillsScreen
@@ -45,6 +47,7 @@ import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.AntigravityRpcError
 import dev.antigravity.shared.protocol.DesktopCompatibilityAction
 import dev.antigravity.shared.protocol.DesktopCompatibilityAssessment
+import dev.antigravity.shared.protocol.HostCapability
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -252,6 +255,11 @@ class ComputerWordsUiTest {
             sentence(AntigravityRpcError.HttpError(500, "HTTP 500"), AppLanguage.ENGLISH),
         )
         assertEquals("无法批准计划 · Mac Studio 拒绝了访问", sentence(AntigravityRpcError.HttpError(403, "HTTP 403"), AppLanguage.ZH_HANS))
+        val tooOld = AntigravityRpcError.HttpError(501, "unimplemented")
+        assertEquals(
+            "Couldn’t approve the plan · Mac Studio needs a newer Antigravity for this.",
+            sentence(tooOld, AppLanguage.ENGLISH),
+        )
     }
 
     @Test
@@ -269,17 +277,139 @@ class ComputerWordsUiTest {
 
     @Test
     fun `failed changes are readable in full with the largest text and a long name`() {
-        val name = "Alex’s MacBook Pro 16-inch"
         val refused = DiffLoadFailure(DiffLoadFailure.Kind.AUTH, "")
         show(fontScale = 2f) {
             Column {
-                DiffRefreshFailedBanner(refused, name, onRetry = {})
-                Box(Modifier.height(560.dp)) { DiffLoadFailureView(refused, name, onRetry = {}) }
+                DiffRefreshFailedBanner(refused, LONG_NAME, onRetry = {})
+                Box(Modifier.height(560.dp)) { DiffLoadFailureView(refused, LONG_NAME, onRetry = {}) }
             }
         }
-        assertNotCut("$name refused access · these may not be the latest changes")
-        assertNotCut("$name refused access")
-        assertNotCut("Sign in again on $name, then retry.")
+        assertNotCut("$LONG_NAME refused access · these may not be the latest changes")
+        assertNotCut("$LONG_NAME refused access")
+        assertNotCut("Sign in again on $LONG_NAME, then retry.")
+    }
+
+    private fun showGoogleSignInNeeded(language: AppLanguage) {
+        val signedOut = DiffLoadFailure.from(
+            AntigravityRpcError.Unauthorized("expired"),
+            unsupportedMessage = "",
+            channel = RemoteConnectionChannel.CLOUD_RELAY,
+            computer = "Mac Studio",
+            language = language,
+        )
+        show(language, fontScale = 2f) {
+            Column {
+                DiffRefreshFailedBanner(signedOut, "Mac Studio", onRetry = {})
+                Box(Modifier.height(560.dp)) { DiffLoadFailureView(signedOut, "Mac Studio", onRetry = {}) }
+            }
+        }
+        assertNowhere("Mac Studio")
+    }
+
+    @Test
+    fun `changes behind an expired Google sign-in ask for it and blame no computer`() {
+        showGoogleSignInNeeded(AppLanguage.ENGLISH)
+        assertNotCut("Couldn’t refresh · Your Google sign-in has expired. Sign in again, then retry.")
+        assertNotCut("Couldn’t load changes")
+        assertNotCut("Your Google sign-in has expired. Sign in again, then retry.")
+    }
+
+    @Test
+    fun `the same in Chinese`() {
+        showGoogleSignInNeeded(AppLanguage.ZH_HANS)
+        assertNotCut("无法加载变更")
+        assertNotCut("Google 登录已过期。请重新登录，然后重试。")
+    }
+
+    @Composable
+    private fun OldAntigravityNotice(language: AppLanguage) = DesktopCompatBanner(
+        assessment = DesktopCompatibilityAssessment(
+            action = DesktopCompatibilityAction.RecommendDesktopUpgrade(
+                "2.30.0",
+                listOf(HostCapability.CONVERSATION_OVERVIEW, HostCapability.BACKGROUND_TASK_LIST),
+            ),
+            serverVersion = "2.30.0",
+        ),
+        hostName = LONG_NAME,
+        lang = language,
+        onOpenGuide = {},
+        onRetry = {},
+        onCopyDiagnostics = {},
+        onDismiss = {},
+    )
+
+    @Test
+    fun `the version notice names what is missing and is readable in full with the largest text`() {
+        show(fontScale = 2f) {
+            Column {
+                OldAntigravityNotice(AppLanguage.ENGLISH)
+                OldAntigravityNotice(AppLanguage.ZH_HANS)
+            }
+        }
+        assertNotCut("$LONG_NAME has Antigravity 2.30.0")
+        assertNotCut("Conversation overview · Background tasks needs a newer Antigravity")
+        assertNotCut("$LONG_NAME 当前为 Antigravity 2.30.0")
+        assertNotCut("对话概览 · 后台任务 需要更新版本的 Antigravity")
+    }
+
+    private fun showCloudPermissions(language: AppLanguage) {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator().also { opened = it }
+        show(language, fontScale = 2f) {
+            PermissionsPresetOverlayScreen(coordinator, onDismiss = {}, isRemote = true, showHomeBackdrop = false)
+        }
+        assertNowhere("Remote permissions")
+    }
+
+    @Test
+    fun `the permissions of Cloud are readable in full with the largest text`() {
+        showCloudPermissions(AppLanguage.ENGLISH)
+        assertShown("Cloud permissions")
+        assertNotCut("Every command requires approval")
+        assertNotCut(
+            "Default for new Cloud conversations. Syncs with Settings › Permissions. " +
+                "Auto runs only on your own computer. Cloud offers Request Review or Turbo.",
+        )
+    }
+
+    @Test
+    fun `the permissions of Cloud have the names of the list in Chinese too`() {
+        showCloudPermissions(AppLanguage.ZH_HANS)
+        assertShown("云端权限")
+        assertNotCut("每条命令都需要你的审批")
+        assertNotCut("新云端对话的默认权限，与“设置 › 权限”同步。“自动”仅在你自己的电脑上运行。云端提供“请求审核”或“极速”。")
+    }
+
+    @Test
+    fun `automations that could not be read name every computer`() {
+        show {
+            AutomationsEmptyState(
+                hasLoaded = true,
+                isComplete = false,
+                offlineHosts = listOf("Mac Studio", "Antigravity Desktop"),
+                offersRetry = true,
+                onRetry = {},
+                hostAccessory = {},
+                onCreateWithPrompt = {},
+            )
+        }
+        assertShown("Can’t read automations on Mac Studio, another computer while offline.")
+    }
+
+    private fun showSettingsOffline(language: AppLanguage) {
+        val coordinator = offlineCoordinator(LONG_NAME)
+        show(language, fontScale = 2f) { SettingsAndCustomizationsScreen(coordinator = coordinator, onOpenPairing = {}) }
+    }
+
+    @Test
+    fun `the row with the computers is readable in full with the largest text`() {
+        showSettingsOffline(AppLanguage.ENGLISH)
+        assertNotCut("$LONG_NAME is offline · Tap to retry or switch computer")
+    }
+
+    @Test
+    fun `the row with the computers is readable in full in Chinese`() {
+        showSettingsOffline(AppLanguage.ZH_HANS)
+        assertNotCut("$LONG_NAME 已离线 · 点按重试或切换电脑")
     }
 
     @Test
@@ -307,6 +437,7 @@ class ComputerWordsUiTest {
 
     private companion object {
         const val CONVERSATION = "words-review"
+        const val LONG_NAME = "Alex’s MacBook Pro 16-inch"
         const val WAIT_MS = 5_000L
     }
 }

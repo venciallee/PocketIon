@@ -34,7 +34,6 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
@@ -55,6 +54,7 @@ import dev.antigravity.android.ui.home.AgentsHomeScreen
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.localizedSummaryDescription
 import dev.antigravity.shared.model.localizedTitle
 import kotlinx.coroutines.CancellationException
@@ -132,7 +132,7 @@ fun PermissionsPresetOverlayScreen(
 
     PocketIonModalSheet(
         title = if (isRemote) {
-            tr("Remote permissions", "远程权限")
+            UeWords.cloudPermissions(lang)
         } else {
             tr("Permissions", "权限")
         },
@@ -239,15 +239,11 @@ fun PermissionsPresetOverlayScreen(
                                 text = preset.localizedTitle(lang),
                                 style = style.typography.titleMedium,
                                 color = colors.inkReading,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = permissionPresetSubtitle(preset, lang),
                                 style = style.typography.bodyMedium,
                                 color = colors.inkSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                         }
 
@@ -285,24 +281,20 @@ fun PermissionsPresetOverlayScreen(
 
         // Scope & Settings guidance footer
         Text(
-            text = if (resolvedIsGlobalSettings) {
-                if (isRemote) {
-                    tr(
-                        "Default for new Cloud conversations. Syncs with Settings › Permissions. Auto is local-only — Cloud offers Request Review or Turbo.",
-                        "新云端对话的默认权限，将与「设置 › 权限」同步。Auto 仅限你自己的电脑，云端对话提供「每次审批」与「Turbo」。",
-                    )
-                } else {
-                    tr(
-                        "Default for new conversations. Syncs with Settings › Permissions. Auto is local-only — Cloud offers Request Review or Turbo.",
-                        "新对话的默认权限，将与「设置 › 权限」同步。Auto 仅限你自己的电脑，云端对话提供「每次审批」与「Turbo」。",
-                    )
-                }
-            } else {
-                tr(
-                    "This conversation only. Default for new conversations: Settings › Permissions. Auto is local-only — Cloud offers Request Review or Turbo.",
-                    "仅作用于当前对话。新对话默认策略：设置 › 权限。Auto 仅限你自己的电脑，云端对话提供「每次审批」与「Turbo」。",
+            text = when {
+                !resolvedIsGlobalSettings -> tr(
+                    "This conversation only. Default for new conversations: Settings › Permissions.",
+                    "仅作用于当前对话。新对话的默认权限在“设置 › 权限”中。",
                 )
-            },
+                isRemote -> tr(
+                    "Default for new Cloud conversations. Syncs with Settings › Permissions.",
+                    "新云端对话的默认权限，与“设置 › 权限”同步。",
+                )
+                else -> tr(
+                    "Default for new conversations. Syncs with Settings › Permissions.",
+                    "新对话的默认权限，与“设置 › 权限”同步。",
+                )
+            } + tr(" ", "") + whereAutoRuns(lang) + tr(" ", "") + whatCloudOffers(lang),
             style = style.typography.bodyMedium,
             color = colors.inkSecondary,
             modifier = Modifier
@@ -316,6 +308,18 @@ fun PermissionsPresetOverlayScreen(
                 .testTag("preset-settings-footer"),
         )
     }
+}
+
+/** Auto is missing in Cloud. The names are the ones the list shows. */
+internal fun whereAutoRuns(lang: AppLanguage): String {
+    val auto = AgentPermissionPreset.AUTO.localizedTitle(lang)
+    return lang.t("$auto runs only on your own computer.", "“$auto”仅在你自己的电脑上运行。")
+}
+
+private fun whatCloudOffers(lang: AppLanguage): String {
+    val review = AgentPermissionPreset.REQUEST_REVIEW.localizedTitle(lang)
+    val turbo = AgentPermissionPreset.TURBO.localizedTitle(lang)
+    return lang.t("Cloud offers $review or $turbo.", "云端提供“$review”或“$turbo”。")
 }
 
 private fun permissionPresetSubtitle(preset: AgentPermissionPreset, lang: AppLanguage): String = when (preset) {

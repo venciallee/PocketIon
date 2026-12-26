@@ -5,14 +5,16 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.runtime.Composable
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AutomationSetupIssue
+import dev.antigravity.shared.model.ComputerWords
 
 /** Says what a new automation is still missing. It stays until that is settled or the user closes it. */
 @Composable
-internal fun AutomationSetupNotice(issue: AutomationSetupIssue, onDismiss: () -> Unit) {
+internal fun AutomationSetupNotice(issue: AutomationSetupIssue, computerName: String?, onDismiss: () -> Unit) {
     val colors = LocalPocketIonStyle.current.colors
     DismissibleNotice(
-        text = automationSetupMessage(issue, LocalAppLanguage.current::t),
+        text = automationSetupMessage(issue, computerName, LocalAppLanguage.current),
         icon = Icons.Rounded.WarningAmber,
         accent = colors.slotCoral,
         accentText = colors.slotCoralText,
@@ -21,24 +23,28 @@ internal fun AutomationSetupNotice(issue: AutomationSetupIssue, onDismiss: () ->
     )
 }
 
-/** What is missing and how to get it, then the computer's own words. */
-internal fun automationSetupMessage(issue: AutomationSetupIssue, t: (String, String) -> String): String {
-    val title = issue.title
-    val project = issue.missingProject?.let { if (AutomationProjectSlug.isAll(it)) t("all projects", "所有项目") else it }
-    val message = when {
-        project != null && issue.isNotEnabled -> t(
-            "“$title” was created, but your computer couldn’t link it to $project or turn it on. " +
+/** What is missing and how to get it, then why. Parity with `AutomationSetupIssue.message` on iPhone. */
+internal fun automationSetupMessage(issue: AutomationSetupIssue, computerName: String?, lang: AppLanguage): String {
+    val project = issue.missingProject?.let { if (AutomationProjectSlug.isAll(it)) lang.t("all projects", "所有项目") else it }
+    val summary = when {
+        project != null && issue.isNotEnabled -> lang.t(
+            "“{title}” was created, but {name} couldn’t link it to {project} or turn it on. " +
                 "Edit it to pick the project again, then tap Resume.",
-            "“$title”已创建，但你的电脑没能把它关联到“$project”，也没能启用它。请编辑它、重新选择项目，再点“恢复”。",
+            "“{title}”已创建，但 {name} 无法把它关联到“{project}”，也无法启用它。请编辑它、重新选择项目，再点“恢复”。",
         )
-        project != null -> t(
-            "“$title” was created, but your computer couldn’t link it to $project. Edit it to pick the project again.",
-            "“$title”已创建，但你的电脑没能把它关联到“$project”。请编辑它，重新选择项目。",
+        project != null -> lang.t(
+            "“{title}” was created, but {name} couldn’t link it to {project}. Edit it to pick the project again.",
+            "“{title}”已创建，但 {name} 无法把它关联到“{project}”。请编辑它，重新选择项目。",
         )
-        else -> t(
-            "“$title” was created, but your computer couldn’t turn it on, so it won’t run yet. Tap Resume to retry.",
-            "“$title”已创建，但你的电脑没能启用它，所以它还不会运行。点“恢复”重试。",
+        else -> lang.t(
+            "“{title}” was created, but {name} couldn’t turn it on, so it won’t run yet. Tap Resume to retry.",
+            "“{title}”已创建，但 {name} 无法启用它，所以它还不会运行。点“恢复”重试。",
         )
     }
-    return listOf(message, issue.detail).filter { it.isNotBlank() }.joinToString("\n")
+    // The computer first: a title may say "{name}" too.
+    val said = ComputerWords.fill(summary, computerName, lang)
+        .replace("{project}", project.orEmpty())
+        .replace("{title}", issue.title)
+    val why = ComputerWords.fill(lang.t(issue.detail, issue.detailZh), computerName, lang)
+    return listOf(said, why).filter { it.isNotBlank() }.joinToString("\n")
 }

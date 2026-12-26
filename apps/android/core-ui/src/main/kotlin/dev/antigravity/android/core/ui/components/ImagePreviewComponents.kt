@@ -1223,7 +1223,7 @@ fun FullScreenImagePreviewDialog(
                     )
 
                     Text(
-                        text = activeItem.title.ifBlank { tr("Image Preview", "图片预览") },
+                        text = activeItem.title.ifBlank { tr("Image preview", "图片预览") },
                         style = style.typography.titleLarge.copy(
                             fontSize = style.typography.headline.fontSize,
                             fontWeight = FontWeight.Normal,
@@ -1300,7 +1300,7 @@ fun FullScreenImagePreviewDialog(
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        text = tr("Copy filename", "复制文件名"),
+                                        text = tr("Copy file name", "复制文件名"),
                                         style = style.typography.bodyMedium,
                                         color = colors.inkReading,
                                     )
@@ -1359,7 +1359,7 @@ fun FullScreenImagePreviewDialog(
                     verticalArrangement = Arrangement.spacedBy(spacing.s6),
                 ) {
                     Text(
-                        text = activeItem.title.ifBlank { tr("Image Preview", "图片预览") },
+                        text = activeItem.title.ifBlank { tr("Image preview", "图片预览") },
                         style = style.typography.bodyEmphasis,
                         color = lightboxInk,
                         maxLines = 1,

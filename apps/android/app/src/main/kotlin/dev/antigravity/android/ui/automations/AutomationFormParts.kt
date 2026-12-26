@@ -559,7 +559,7 @@ internal fun AutomationSaveErrorBanner(message: String, onSignIn: (() -> Unit)?)
             )
             if (onSignIn != null) {
                 PocketIonSecondaryButton(
-                    text = tr("Sign In", "重新登录"),
+                    text = tr("Sign in", "重新登录"),
                     onClick = onSignIn,
                     size = PocketIonButtonSize.SMALL_40,
                 )

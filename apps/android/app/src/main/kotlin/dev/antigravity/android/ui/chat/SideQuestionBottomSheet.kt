@@ -180,16 +180,6 @@ fun SideQuestionBottomSheet(
                         color = colors.inkSecondary,
                     )
                 } else {
-                    if (isLiveDesktopUnsupported) {
-                        Text(
-                            text = tr(
-                                "Read-only preview · not available on this computer yet",
-                                "只读预览 · 这台电脑暂不支持",
-                            ),
-                            style = style.typography.bodySmall,
-                            color = colors.inkMuted,
-                        )
-                    }
                     thread.messages.forEachIndexed { idx, msg ->
                         if (msg.isUser) {
                             Row(
@@ -302,14 +292,12 @@ fun SideQuestionBottomSheet(
                             if (draft.isEmpty()) {
                                 Text(
                                     text = if (isLiveDesktopUnsupported) {
-                                        tr("Unavailable on this computer", "这台电脑暂不支持")
+                                        ComputerWords.fill(tr("Not available on {name} yet", "{name} 暂不支持"), computerName, lang)
                                     } else {
                                         tr("Ask without stopping the agent", "不中断当前任务直接提问")
                                     },
                                     style = style.typography.bodyLarge,
                                     color = colors.inkMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             inner()

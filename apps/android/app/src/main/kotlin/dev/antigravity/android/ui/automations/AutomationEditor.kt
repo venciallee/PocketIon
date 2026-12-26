@@ -244,7 +244,7 @@ fun AutomationEditScreen(
 
     Box(modifier = modifier.fillMaxSize()) {
         AutomationFormSheet(
-            title = tr("Edit Automation", "编辑自动化"),
+            title = UeWords.editAutomation(lang),
             submitLabel = tr("Save", "保存"),
             submitTestTag = "btn-save-automation",
             canSubmit = original != null && !isStartedByEvents && prompt.isNotBlank(),
@@ -506,6 +506,10 @@ private fun automationScope(automation: AutomationItem?, state: ConnectionState)
     return AgentsHostFilterScope.LocalHost(id = origin, name = name.orEmpty())
 }
 
+/** The name of the place [automation] runs in, `null` when it isn't known. */
+internal fun automationComputerName(automation: AutomationItem, state: ConnectionState): String? =
+    automationScope(automation, state).computerName()
+
 /** The name of that computer, `null` when it isn't known. */
 private fun AgentsHostFilterScope?.computerName(): String? = when (this) {
     AgentsHostFilterScope.AntigravityCloud -> "Cloud"
@@ -557,7 +561,7 @@ private suspend fun createAutomation(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Throwable) {
-        automationSaveError(coordinator, e, runsIn.computerName(), lang)
+        automationSaveError(coordinator, e, lang.t("create the automation", "创建自动化"), runsIn.computerName(), lang)
     }
 }
 
@@ -572,6 +576,7 @@ private fun notConnectedError(computerName: String?, lang: AppLanguage) = Automa
 private suspend fun automationSaveError(
     coordinator: AntigravityCoreCoordinator,
     error: Throwable,
+    whatFailed: String,
     computerName: String?,
     lang: AppLanguage,
 ): AutomationSaveError {
@@ -584,11 +589,13 @@ private suspend fun automationSaveError(
     }
     val unsupported = if (ProtocolCompatibilityEngine.isMethodUnimplementedError(error)) {
         coordinator.connectionStore.activeClient()?.capabilityProfile()
-            ?.userFacingUnsupportedMessage(HostCapability.SIDECAR_AUTOMATIONS, lang)
+            ?.userFacingUnsupportedMessage(HostCapability.SIDECAR_AUTOMATIONS, lang, computerName)
     } else {
         null
     }
-    return AutomationSaveError(unsupported ?: ComputerFailureWords.sentence(error, computerName, lang, isCloudRelay = isRelay))
+    return AutomationSaveError(
+        unsupported ?: ComputerFailureWords.couldnt(whatFailed, error, computerName, lang, isCloudRelay = isRelay),
+    )
 }
 
 /**
@@ -623,7 +630,8 @@ private suspend fun updateAutomation(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            return automationSaveError(coordinator, e, computerName, lang)
+            val whatFailed = lang.t("save the automation", "保存自动化")
+            return automationSaveError(coordinator, e, whatFailed, computerName, lang)
         }
     }
     writeAutomation(coordinator, original, draft, cron)

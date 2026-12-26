@@ -1358,20 +1358,15 @@ internal fun ProgressiveCodePreviewBox(
         modifier = modifier.background(colors.surfaceCodeBlock),
     ) {
         if (isPreparingChunks && blocks.isEmpty()) {
-            Row(
+            val loading = UeWords.loading(tr("the file", "文件"), LocalAppLanguage.current)
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(14.dp),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(14.dp)
+                    .semantics { contentDescription = loading },
             ) {
                 PocketIonBrandRingSpinner(size = 16.dp)
-                Text(
-                    text = tr("Preparing code preview…", "正在准备代码预览…"),
-                    style = style.typography.secondary,
-                    color = colors.inkSecondary,
-                )
             }
         } else {
             val visibleBlocks = remember(blocks, visibleBlockCount) {

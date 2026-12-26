@@ -11,8 +11,10 @@ import dev.antigravity.shared.domain.conversationComputerName
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeSummary
+import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.protocol.ComputerFailureWords
+import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -50,4 +52,9 @@ internal fun couldntBecause(
     computerName: String?,
     isCloudRelay: Boolean,
     lang: AppLanguage,
-): String = "${UeWords.couldnt(what, lang)} · ${ComputerFailureWords.sentence(error, computerName, lang, isCloudRelay)}"
+): String = if (ProtocolCompatibilityEngine.isMethodUnimplementedError(error)) {
+    val needsNewer = lang.t("{name} needs a newer Antigravity for this.", "{name} 需要更新版本的 Antigravity。")
+    "${UeWords.couldnt(what, lang)} · ${ComputerWords.fill(needsNewer, computerName, lang)}"
+} else {
+    ComputerFailureWords.couldnt(what, error, computerName, lang, isCloudRelay)
+}

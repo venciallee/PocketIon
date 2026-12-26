@@ -42,7 +42,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** What Edit Automation lets you save, and what it says when the save did not work. */
+/** What Edit automation lets you save, and what it says when the save did not work. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w412dp-h915dp-xhdpi")
 class AutomationEditSaveTest {
@@ -322,13 +322,13 @@ class AutomationEditSaveTest {
     // region Failed saves
 
     @Test
-    fun `an expired sign-in over the relay offers Sign In and keeps the form`() {
+    fun `an expired sign-in over the relay offers Sign in and keeps the form`() {
         val relay = AutomationLiveHost()
         try {
             relay.failsWith = HttpStatusCode.Unauthorized
             saveOn(relay)
             composeRule.onNodeWithText("Your Google sign-in has expired. Sign in again to save.").assertIsDisplayed()
-            composeRule.onNode(hasText("Sign In") and hasAnyAncestor(hasTestTag("banner-automation-save-error")))
+            composeRule.onNode(hasText("Sign in") and hasAnyAncestor(hasTestTag("banner-automation-save-error")))
                 .performClick()
             assertEquals(1, signInRequests)
             assertNotSaved(relay)
@@ -338,12 +338,13 @@ class AutomationEditSaveTest {
     }
 
     @Test
-    fun `another failure over the relay has no Sign In`() {
+    fun `another failure over the relay has no Sign in`() {
         val relay = AutomationLiveHost()
         try {
             relay.failsWith = HttpStatusCode.InternalServerError
             saveOn(relay)
-            composeRule.onNodeWithText("Sign In").assertDoesNotExist()
+            composeRule.onNodeWithText("Couldn’t save the automation · ", substring = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Sign in").assertDoesNotExist()
             assertNotSaved(relay)
         } finally {
             relay.close()

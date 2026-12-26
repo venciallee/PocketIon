@@ -43,6 +43,7 @@ import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.protocol.AntigravityRpcError
 import dev.antigravity.shared.protocol.DesktopCompatibilityAction
 import dev.antigravity.shared.protocol.DesktopCompatibilityAssessment
+import dev.antigravity.shared.protocol.HostCapability
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -107,17 +108,22 @@ class WordStatesScreenshotTest(private val case: String) {
 
     @Test
     fun changes() {
-        val refused = DiffLoadFailure(DiffLoadFailure.Kind.AUTH, "")
-        val old = DiffLoadFailure(DiffLoadFailure.Kind.OTHER, UeWords.didntAnswer(named, lang))
+        fun failure(error: AntigravityRpcError, channel: RemoteConnectionChannel) =
+            DiffLoadFailure.from(error, unsupportedMessage = "", channel = channel, computer = named, language = lang)
+        val refused = failure(AntigravityRpcError.HttpError(403, ""), RemoteConnectionChannel.DIRECT_HOST)
+        val signedOut = failure(AntigravityRpcError.HttpError(401, ""), RemoteConnectionChannel.CLOUD_RELAY)
+        val old = failure(AntigravityRpcError.HttpError(504, ""), RemoteConnectionChannel.CLOUD_RELAY)
         val part = if ("large" in case) 420.dp else 250.dp
         show {
             Column {
                 DiffSyncStrip(named)
                 DiffRefreshFailedBanner(refused, "Alex’s MacBook Pro 16-inch", onRetry = {})
+                DiffRefreshFailedBanner(signedOut, named, onRetry = {})
                 DiffRefreshFailedBanner(old, named, onRetry = {})
                 DiffRefreshFailedBanner(DiffLoadFailure(DiffLoadFailure.Kind.UNSUPPORTED, ""), named, onRetry = {})
                 DiffLoadingSkeleton(contentDescription = "Loading")
                 Box(Modifier.height(part)) { DiffLoadFailureView(refused, null, onRetry = {}) }
+                Box(Modifier.height(part)) { DiffLoadFailureView(signedOut, named, onRetry = {}) }
                 Box(Modifier.height(part)) { DiffLoadFailureView(old, named, onRetry = {}) }
                 Box(Modifier.height(part)) { DiffEmptyStateView() }
             }
@@ -136,7 +142,7 @@ class WordStatesScreenshotTest(private val case: String) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 listOf(
                     DesktopCompatibilityAction.RecommendDesktopUpgrade("2.30.0", emptyList()),
-                    DesktopCompatibilityAction.RecommendDesktopUpgrade("2.30.0", listOf("Plugins", "Side questions")),
+                    DesktopCompatibilityAction.RecommendDesktopUpgrade("2.30.0", listOf(HostCapability.CUSTOMIZATIONS_CATALOG, HostCapability.SIDE_QUESTION)),
                     DesktopCompatibilityAction.RequireDesktopUpgrade("2.30.0", "2.33.0"),
                     DesktopCompatibilityAction.RecommendMobileUpgrade("9.0.0", "0.2.0", "unknown field in response"),
                     DesktopCompatibilityAction.VerifyBothSides(null, UeWords.didntAnswer(named, lang)),

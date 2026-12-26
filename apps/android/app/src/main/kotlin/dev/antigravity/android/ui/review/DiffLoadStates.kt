@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -102,6 +103,19 @@ internal fun DiffSkeletonRows(
     }
 }
 
+/** The lines of one file are on their way: bars where they will be, and a word only for TalkBack. */
+@Composable
+internal fun DiffLinesLoadingRows(modifier: Modifier = Modifier) {
+    val what = UeWords.loading(tr("the changes of this file", "此文件的变更"), LocalAppLanguage.current)
+    Box(
+        modifier = modifier
+            .testTag("diff-file-lines-loading")
+            .semantics { contentDescription = what },
+    ) {
+        DiffSkeletonRows(rowCount = 4, seed = 2)
+    }
+}
+
 /**
  * Board 116 `LOADING` card (`PocketIonSkeletonListCard` with shimmering file rows). It shows no word;
  * TalkBack says [contentDescription].
@@ -141,14 +155,18 @@ internal fun DiffSyncStrip(computerName: String?, modifier: Modifier = Modifier)
     )
 }
 
+/** The Google sign-in has run out, so no computer was asked and none refused anything. */
+private val DiffLoadFailure.needsGoogleSignIn: Boolean
+    get() = kind == DiffLoadFailure.Kind.AUTH && listFailure?.isHostRefusal == false
+
 @Composable
 private fun defaultFailureTitle(failure: DiffLoadFailure, computerName: String?): String {
     val lang = LocalAppLanguage.current
-    return when (failure.kind) {
-        DiffLoadFailure.Kind.AUTH -> ComputerWords.refusedAccess(computerName, lang)
-        DiffLoadFailure.Kind.UNSUPPORTED ->
+    return when {
+        failure.kind == DiffLoadFailure.Kind.UNSUPPORTED ->
             ComputerWords.fill(tr("{name} can’t load changes", "{name} 无法加载变更"), computerName, lang)
-        DiffLoadFailure.Kind.OTHER -> UeWords.couldnt(tr("load changes", "加载变更"), lang)
+        failure.kind == DiffLoadFailure.Kind.AUTH && !failure.needsGoogleSignIn -> ComputerWords.refusedAccess(computerName, lang)
+        else -> UeWords.couldnt(tr("load changes", "加载变更"), lang)
     }
 }
 
@@ -157,7 +175,7 @@ private fun failureMessage(failure: DiffLoadFailure, computerName: String?): Str
     val lang = LocalAppLanguage.current
     return when (failure.kind) {
         DiffLoadFailure.Kind.AUTH ->
-            if (failure.listFailure?.isHostRefusal == false) {
+            if (failure.needsGoogleSignIn) {
                 UeWords.googleSignInExpired(lang)
             } else {
                 ComputerWords.signInAgain(computerName, lang)
@@ -228,8 +246,6 @@ internal fun DiffLoadFailureView(
                     style = style.typography.secondary,
                     color = colors.inkSecondary,
                     textAlign = TextAlign.Center,
-                    maxLines = 4,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 if (failure.kind == DiffLoadFailure.Kind.AUTH && failure.detail.isNotBlank()) {
                     Text(
@@ -237,8 +253,6 @@ internal fun DiffLoadFailureView(
                         style = style.typography.monoCompact,
                         color = colors.inkMuted,
                         textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 if (failure.kind != DiffLoadFailure.Kind.UNSUPPORTED) {
@@ -272,16 +286,20 @@ internal fun DiffRefreshFailedBanner(
     val colors = style.colors
     val spacing = style.spacing
     val isFallback = failure.kind == DiffLoadFailure.Kind.UNSUPPORTED
+    val lang = LocalAppLanguage.current
     val text = when (failure.kind) {
-        DiffLoadFailure.Kind.AUTH ->
+        DiffLoadFailure.Kind.AUTH -> if (failure.needsGoogleSignIn) {
+            "${UeWords.couldntRefresh(lang)} · ${UeWords.googleSignInExpired(lang)}"
+        } else {
             ComputerWords.fill(
                 tr(
                     "{name} refused access · these may not be the latest changes",
                     "{name} 拒绝了访问，当前显示的可能不是最新变更",
                 ),
                 computerName,
-                LocalAppLanguage.current,
+                lang,
             )
+        }
         DiffLoadFailure.Kind.UNSUPPORTED ->
             tr("Full diff unavailable · showing edits recorded in this conversation", "无法显示完整对比，以下是对话中记录的编辑")
         DiffLoadFailure.Kind.OTHER ->
@@ -393,7 +411,7 @@ internal fun DiffHunkGapRow(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(spacing.s28 + spacing.s2)
+                    .heightIn(min = spacing.s28 + spacing.s2)
                     .then(
                         if (onExpandUnchanged != null) {
                             Modifier.clickable(onClick = onExpandUnchanged)

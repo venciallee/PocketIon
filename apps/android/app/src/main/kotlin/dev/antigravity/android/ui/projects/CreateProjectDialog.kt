@@ -44,7 +44,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonGroupCaption
@@ -257,7 +256,7 @@ fun CreateProjectScreen(
                 .background(colors.canvasObsidian),
             footer = {
                 PocketIonPrimaryButton(
-                    text = tr("Create Project", "创建项目"),
+                    text = tr("Create project", "创建项目"),
                     onClick = submitProject,
                     size = PocketIonButtonSize.MEDIUM_56,
                     enabled = canSubmit,
@@ -366,8 +365,8 @@ fun CreateProjectScreen(
                                         PocketIonListRow(
                                             title = ComputerWords.label(hostName, lang),
                                             subtitle = tr(
-                                                "${targetResolution.onlineHosts.size} online devices",
-                                                "${targetResolution.onlineHosts.size} 台在线设备",
+                                                "${targetResolution.onlineHosts.size} computers online",
+                                                "${targetResolution.onlineHosts.size} 台电脑在线",
                                             ),
                                             rhythm = PocketIonRowRhythm.ANDROID_M3,
                                             segmentPosition = PocketIonSegmentedPosition.SINGLE,
@@ -385,7 +384,7 @@ fun CreateProjectScreen(
                                             trailingContent = {
                                                 Icon(
                                                     imageVector = LineGlyphs.ChevronDown,
-                                                    contentDescription = tr("Switch online device", "切换在线设备"),
+                                                    contentDescription = UeWords.pickAnotherComputer(lang),
                                                     tint = colors.inkSecondary,
                                                     modifier = Modifier.size(style.iconSizes.toolbar),
                                                 )
@@ -409,11 +408,9 @@ fun CreateProjectScreen(
                                                     },
                                                     text = {
                                                         Text(
-                                                            text = host.displayName,
+                                                            text = ComputerWords.label(host.displayName, lang),
                                                             style = style.typography.bodyLarge,
                                                             color = colors.inkReading,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
                                                         )
                                                     },
                                                     trailingIcon = if (isChosen) {
@@ -463,7 +460,7 @@ fun CreateProjectScreen(
                                                 RemoteFolderPathUtils.basename(trimmedFolder)
                                             },
                                             subtitle = if (trimmedFolder.isEmpty()) {
-                                                tr("Browse directories", "浏览远程目录")
+                                                tr("Browse folders", "浏览文件夹")
                                             } else {
                                                 trimmedFolder
                                             },
@@ -486,7 +483,7 @@ fun CreateProjectScreen(
                                         onValueChange = { localFolderPath = it },
                                         label = tr("Folder path (optional)", "文件夹路径（可选）"),
                                         placeholder = ComputerWords.fill(
-                                            tr("/path/to/folder on {name}", "{name} 上的目录绝对路径"),
+                                            tr("/path/to/folder on {name}", "{name} 上的文件夹完整路径"),
                                             hostName,
                                             lang,
                                         ),
@@ -498,7 +495,7 @@ fun CreateProjectScreen(
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Rounded.Close,
-                                                        contentDescription = tr("Clear folder path", "清除目录路径"),
+                                                        contentDescription = tr("Clear folder path", "清除文件夹路径"),
                                                         tint = colors.inkSecondary,
                                                         modifier = Modifier.size(style.iconSizes.row),
                                                     )
@@ -586,7 +583,7 @@ fun CreateProjectScreen(
                                         PocketIonListRow(
                                             title = tr("Google Drive folder", "Google Drive 文件夹"),
                                             subtitle = driveFolderUrl.trim().ifEmpty {
-                                                tr("Mount a Drive folder in Cloud", "挂载云端目录")
+                                                tr("Mount a Drive folder in Cloud", "挂载到云端的 Drive 文件夹")
                                             },
                                             rhythm = PocketIonRowRhythm.ANDROID_M3,
                                             segmentPosition = PocketIonSegmentedPosition.BOTTOM,

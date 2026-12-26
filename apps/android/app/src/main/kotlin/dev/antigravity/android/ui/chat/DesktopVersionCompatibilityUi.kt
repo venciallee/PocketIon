@@ -32,7 +32,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
@@ -118,7 +117,7 @@ fun DesktopCompatBanner(
 
     val subtitle = when (val action = assessment.action) {
         is DesktopCompatibilityAction.RecommendDesktopUpgrade -> {
-            val names = action.missingCapabilities.take(2).joinToString(" · ")
+            val names = action.missingCapabilities.take(2).joinToString(" · ") { it.title(lang) }
             if (names.isBlank()) {
                 tr(
                     "Update it for the newest features. Conversations keep working.",
@@ -167,8 +166,6 @@ fun DesktopCompatBanner(
                     color = colors.inkReading,
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 if (!subtitle.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(3.dp))
@@ -176,8 +173,6 @@ fun DesktopCompatBanner(
                         text = subtitle,
                         color = colors.inkSecondary,
                         fontSize = 12.5.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Spacer(modifier = Modifier.height(6.dp))
@@ -466,7 +461,7 @@ fun DesktopCompatUpdateGuideSheet(
                             border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
                         ) {
                             Text(
-                                text = capability,
+                                text = capability.title(lang),
                                 color = colors.inkReading,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Medium,

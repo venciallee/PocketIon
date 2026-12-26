@@ -217,7 +217,7 @@ fun ImplementationPlanReviewScreen(
         if (effectiveMarkdown.isNotBlank()) {
             shareArtifactPlainText(
                 context = context,
-                subject = livePlanArtifact?.title ?: lang.t("Implementation Plan", "实施计划"),
+                subject = livePlanArtifact?.title ?: lang.t("Implementation plan", "实施计划"),
                 body = effectiveMarkdown,
             )
         }
@@ -225,7 +225,7 @@ fun ImplementationPlanReviewScreen(
 
     val copyPlanText: (String, String) -> Unit = { text, notice ->
         val mgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        mgr?.setPrimaryClip(ClipData.newPlainText("Implementation Plan", text))
+        mgr?.setPrimaryClip(ClipData.newPlainText("Implementation plan", text))
         copiedNotice = notice
     }
 
@@ -236,7 +236,7 @@ fun ImplementationPlanReviewScreen(
         containerColor = colors.canvasObsidian,
         topBar = {
             PocketIonTopAppBar(
-                title = tr("Implementation Plan", "实施计划"),
+                title = tr("Implementation plan", "实施计划"),
                 modifier = Modifier.statusBarsPadding(),
                 navigationIcon = {
                     PocketIonTopBarIconButton(

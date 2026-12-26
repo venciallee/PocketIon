@@ -462,30 +462,12 @@ fun TurnDiffReviewScreen(
                                     key = listItem.key,
                                     contentType = "loading",
                                 ) {
-                                    Column(
+                                    DiffLinesLoadingRows(
                                         modifier = Modifier
-                                            .fillMaxWidth()
                                             .padding(horizontal = spacing.s12)
                                             .background(colors.surfaceCodeBlock)
                                             .padding(vertical = spacing.s10),
-                                        verticalArrangement = Arrangement.spacedBy(spacing.s8),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .padding(horizontal = spacing.s14)
-                                                .testTag("diff-file-lines-loading"),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(spacing.s8),
-                                        ) {
-                                            PocketIonBrandRingSpinner(size = style.iconSizes.inline)
-                                            Text(
-                                                text = tr("Fetching line changes…", "正在获取逐行变更…"),
-                                                style = style.typography.bodySmall,
-                                                color = colors.inkSecondary,
-                                            )
-                                        }
-                                        DiffSkeletonRows(rowCount = 4, seed = 2)
-                                    }
+                                    )
                                 }
 
                                 is DiffListItem.LinesMissing -> item(
@@ -641,12 +623,13 @@ fun TurnDiffReviewScreen(
                             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                 try {
                                     val client = coordinator.connectionStore.activeClient()
-                                    coordinator.reviewStore.discardFile(
+                                    val isReverted = coordinator.reviewStore.discardFile(
                                         client = client,
                                         cascadeId = activeCascadeId,
                                         filePath = target.filePath,
                                     )
-                                    feedbackBanner = lang.t("Reverted $cleanPath", "已还原 $cleanPath")
+                                    // If the computer didn't do it, the notice of the app says why.
+                                    if (isReverted) feedbackBanner = lang.t("Reverted $cleanPath", "已还原 $cleanPath")
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (t: Throwable) {

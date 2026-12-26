@@ -42,6 +42,7 @@ import dev.antigravity.android.core.ui.components.PocketIonChoiceMenuItem
 import dev.antigravity.android.core.ui.components.PocketIonDropdownMenu
 import dev.antigravity.android.core.ui.components.PocketIonPageSection
 import dev.antigravity.android.ui.chat.DesktopCompatUpdateGuideSheet
+import dev.antigravity.android.ui.chat.whereAutoRuns
 import dev.antigravity.shared.protocol.DesktopVersionCompatibilityEvaluator
 import dev.antigravity.shared.protocol.DesktopVersionSettingsStatus
 import androidx.compose.material.icons.rounded.Language
@@ -423,18 +424,18 @@ fun SettingsAndCustomizationsScreen(
 
             AndroidSettingsSubpage.NONE -> {
                 val hostDisplayName = when (val scope = connectionState.selectedHostScope) {
-                    is AgentsHostFilterScope.AntigravityCloud -> "Antigravity Cloud"
+                    is AgentsHostFilterScope.AntigravityCloud -> UeWords.cloud(lang)
                     is AgentsHostFilterScope.LocalHost -> ComputerWords.label(scope.name.ifBlank { activeHost?.hostname.orEmpty() }, lang)
                     AgentsHostFilterScope.AllHosts -> if (displayHosts.size > 1) UeWords.allComputers(lang) else ComputerWords.label(activeHost?.hostname, lang)
                 }
-                val hostTitle = if (isCloudOnlyOnline) "Antigravity Cloud" else hostDisplayName
+                val hostTitle = if (isCloudOnlyOnline) UeWords.cloud(lang) else hostDisplayName
                 val hostSubtitleText = when {
-                    isDemoMode -> tr("Offline Demo", "离线演示")
-                    isUnpaired -> tr("Not Connected", "未连接")
+                    isDemoMode -> tr("Offline demo", "离线演示")
+                    isUnpaired -> tr("Not connected", "未连接")
                     shownStatus.state == HostShown.TRYING && shownStatus.reason == HostStatusReason.NONE ||
-                        isConnectingHero && !connectionState.hasPairedBackend -> tr("Connecting…", "连接中…")
+                        isConnectingHero && !connectionState.hasPairedBackend -> "${UeWords.connecting(lang)}…"
                     shownStatus.reason == HostStatusReason.NO_NETWORK -> UeWords.noNetwork(lang)
-                    shownStatus.state == HostShown.OFFLINE && isGoogleAuthExpired -> tr("Sign-in Expired", "登录已过期")
+                    shownStatus.state == HostShown.OFFLINE && isGoogleAuthExpired -> UeWords.signInNeeded(lang)
                     else -> "$hostTitle · ${shownStatus.hostStatusWord(lang) ?: UeWords.online(lang)}"
                 }
                 // The word waits, what is read aloud doesn't. The capsule does the same.
@@ -496,7 +497,7 @@ fun SettingsAndCustomizationsScreen(
                                 else -> PocketIonBannerTone.ERROR
                             }
                             val bannerTitle = when {
-                                connectionState.isCloudOnlyOnline -> tr("Connected to Antigravity Cloud", "已连接 Antigravity Cloud")
+                                connectionState.isCloudOnlyOnline -> tr("Connected to Cloud", "已连接云端")
                                 isGoogleAuthExpired -> tr(
                                     "Google sign-in expired · Tap to sign in again",
                                     "Google 登录已过期 · 点按重新登录",
@@ -871,13 +872,13 @@ fun SettingsAndCustomizationsScreen(
                             // Contextual recovery banner when offline / expired / demo / unpaired
                             if (isDemoMode) {
                                 PocketIonStatusBanner(
-                                    title = tr("Offline Demo Mode", "离线演示模式"),
+                                    title = tr("Offline demo mode", "离线演示模式"),
                                     subtitle = tr(
                                         "Sample project · Zero network activity",
                                         "本地示例项目 · 零网络请求",
                                     ),
                                     tone = PocketIonBannerTone.INFO,
-                                    actionText = tr("Exit Demo", "退出演示"),
+                                    actionText = tr("Exit demo", "退出演示"),
                                     onActionClick = onExitDemoMode,
                                     modifier = Modifier.padding(bottom = untilNextSection).testTag("btn-settings-exit-demo"),
                                 )
@@ -903,13 +904,11 @@ fun SettingsAndCustomizationsScreen(
                                     }
                                 }
                                 val statusReason = when {
-                                    isConnectingHero -> connectionState.statusText.ifBlank {
-                                        ComputerWords.fill(
-                                            tr("Checking whether {name} can be reached…", "正在检查能否连接 {name}…"),
-                                            offlineComputerName,
-                                            lang,
-                                        )
-                                    }
+                                    isConnectingHero -> ComputerWords.fill(
+                                        tr("Checking whether {name} can be reached…", "正在检查能否连接 {name}…"),
+                                        offlineComputerName,
+                                        lang,
+                                    )
                                     isNoInternet -> tr(
                                         "Paused while offline · Auto-resumes when network returns",
                                         "离线时已暂停 · 网络恢复后自动继续",
@@ -938,10 +937,10 @@ fun SettingsAndCustomizationsScreen(
                                 }
                                 PocketIonStatusBanner(
                                     title = when {
-                                        isConnectingHero -> tr("Connecting…", "正在连接…")
+                                        isConnectingHero -> "${UeWords.connecting(lang)}…"
                                         isNoInternet -> UeWords.noInternet(lang)
-                                        isGoogleAuthExpired -> tr("Google Sign-In Expired", "Google 登录已过期")
-                                        connectionState.isCloudOnlyOnline -> tr("Connected to Antigravity Cloud", "已连接 Antigravity Cloud")
+                                        isGoogleAuthExpired -> UeWords.signInNeeded(lang)
+                                        connectionState.isCloudOnlyOnline -> tr("Connected to Cloud", "已连接云端")
                                         else -> ComputerWords.isOffline(offlineComputerName, lang)
                                     },
                                     subtitle = statusReason,
@@ -952,7 +951,7 @@ fun SettingsAndCustomizationsScreen(
                                         else -> PocketIonBannerTone.OFFLINE
                                     },
                                     actionText = if (!isConnectingHero && !isNoInternet) {
-                                        if (connectionState.isCloudOnlyOnline) tr("Reconnect Local", "重连本地") else tr("Reconnect", "重连")
+                                        if (connectionState.isCloudOnlyOnline) tr("Reconnect computer", "重连电脑") else tr("Reconnect", "重连")
                                     } else null,
                                     onActionClick = if (!isConnectingHero && !isNoInternet) {
                                         {
@@ -1032,16 +1031,16 @@ fun SettingsAndCustomizationsScreen(
                                                 val cloudStatus = shownHostStatus(AgentsHostFilterScope.AntigravityCloud)
                                                 val cloudSubtitle = when {
                                                     cloudStatus.reason == HostStatusReason.NO_NETWORK ->
-                                                        "${UeWords.cloud(lang)} · ${UeWords.noNetwork(lang)}"
+                                                        UeWords.noNetwork(lang)
                                                     cloudStatus.reason == HostStatusReason.SIGN_IN ->
-                                                        tr("Cloud · Sign-in required", "云端 · 需要登录")
+                                                        UeWords.signInNeeded(lang)
                                                     cloudStatus.state == HostShown.OFFLINE &&
                                                         connectionState.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY ->
-                                                        "${UeWords.cloud(lang)} · ${UeWords.offline(lang)}"
-                                                    else -> cloudStatus.hostStatusWord(lang) ?: "${UeWords.cloud(lang)} · ${UeWords.online(lang)}"
+                                                        UeWords.offline(lang)
+                                                    else -> cloudStatus.hostStatusWord(lang) ?: UeWords.online(lang)
                                                 }
                                                 PocketIonListRow(
-                                                    title = "Antigravity Cloud",
+                                                    title = UeWords.cloud(lang),
                                                     subtitle = cloudSubtitle,
                                                     segmentPosition = pos,
                                                     selected = isCloudSelected,
@@ -1082,18 +1081,13 @@ fun SettingsAndCustomizationsScreen(
                                                 } else if (hostOnline && statusWord != null) {
                                                     statusWord
                                                 } else if (hostOnline) {
-                                                    val base = if (isSelected) {
-                                                        tr("This computer · Connected", "这台电脑 · 已连接")
-                                                    } else {
-                                                        tr("This computer · Online", "这台电脑 · 在线")
-                                                    }
-                                                    if (versionBadge != null) "$base · $versionBadge" else base
+                                                    listOfNotNull(UeWords.online(lang), versionBadge).joinToString(" · ")
                                                 } else {
                                                     tr("Paired · Connect to sync", "已配对 · 连接后同步")
                                                 }
 
                                                 PocketIonListRow(
-                                                    title = host.hostname,
+                                                    title = ComputerWords.label(host.hostname, lang),
                                                     subtitle = subtitle,
                                                     subtitleMaxLines = 3,
                                                     segmentPosition = pos,
@@ -1211,7 +1205,7 @@ fun SettingsAndCustomizationsScreen(
                                     onDismissRequest = { pendingDeleteHost = null },
                                     title = {
                                         Text(
-                                            text = tr("Remove \"${target.hostname}\"?", "移除「${target.hostname}」？"),
+                                            text = ComputerWords.label(target.hostname, lang).let { tr("Remove “$it”?", "移除“$it”？") },
                                             style = style.typography.titleMedium,
                                             color = colors.inkReading,
                                         )
@@ -1226,7 +1220,7 @@ fun SettingsAndCustomizationsScreen(
                                             } else {
                                                 tr(
                                                     "Removes this offline computer from your account’s Remote Control list. It will reappear automatically if you turn Remote Control back on.",
-                                                    "将从账号的远程控制列表中移除这台离线电脑。如果之后在该电脑重新开启远程控制，它会自动重新出现。",
+                                                    "将从账号的 Remote Control 列表中移除这台离线电脑。如果之后在该电脑上重新打开 Remote Control，它会自动重新出现。",
                                                 )
                                             },
                                             style = style.typography.bodyMedium,
@@ -1289,7 +1283,7 @@ fun SettingsAndCustomizationsScreen(
                                     .testTag("card-connection-diagnostics"),
                             ) {
                                 PocketIonListRow(
-                                    title = tr("Scan New QR", "扫描新二维码"),
+                                    title = tr("Scan new QR", "扫描新二维码"),
                                     subtitle = tr("Pair another computer", "配对另一台电脑"),
                                     segmentPosition = PocketIonSegmentedPosition.TOP,
                                     showChevron = true,
@@ -1303,7 +1297,7 @@ fun SettingsAndCustomizationsScreen(
                                     modifier = Modifier.testTag("btn-scan-new-qr"),
                                 )
                                 PocketIonListRow(
-                                    title = tr("Connection Diagnostics", "连接诊断"),
+                                    title = tr("Connection diagnostics", "连接诊断"),
                                     subtitle = diagnosticsSubtitle,
                                     segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                                     leadingContent = {
@@ -1380,7 +1374,7 @@ fun SettingsAndCustomizationsScreen(
                                             horizontalArrangement = Arrangement.End,
                                         ) {
                                             PocketIonSecondaryButton(
-                                                text = if (didCopyDiagnostics) tr("Copied", "已复制") else tr("Copy Report", "复制诊断报告"),
+                                                text = if (didCopyDiagnostics) tr("Copied", "已复制") else tr("Copy report", "复制诊断报告"),
                                                 leadingIcon = if (didCopyDiagnostics) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                                                 size = PocketIonButtonSize.SMALL_40,
                                                 onClick = {
@@ -1406,9 +1400,9 @@ fun SettingsAndCustomizationsScreen(
                             if (showDisconnectAction) {
                                 PocketIonDestructiveButton(
                                     text = if (isDemoMode) {
-                                        tr("Exit Offline Demo Mode", "退出离线演示模式")
+                                        tr("Exit offline demo mode", "退出离线演示模式")
                                     } else {
-                                        tr("Sign Out & Disconnect", "退出登录并断开连接")
+                                        tr("Sign out & disconnect", "退出登录并断开连接")
                                     },
                                     size = PocketIonButtonSize.REGULAR_48,
                                     onClick = {
@@ -1444,7 +1438,7 @@ fun SettingsAndCustomizationsScreen(
             )
             DesktopCompatUpdateGuideSheet(
                 assessment = modalAssessment,
-                hostName = ComputerWords.label(activeHost?.hostname, lang),
+                hostName = activeHost?.hostname.orEmpty(),
                 appVersion = BuildConfig.VERSION_NAME,
                 lang = lang,
                 onRetryCheck = {
@@ -1622,8 +1616,6 @@ private fun SettingsHostsSummaryRow(
                     text = subtitle,
                     style = style.typography.rowSubtitle,
                     color = style.colors.inkSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                     modifier = if (spokenSubtitle == null) Modifier else Modifier.semantics { contentDescription = spokenSubtitle },
                 )
             }
@@ -2138,13 +2130,13 @@ private fun SettingsPermissionsSubpage(
                 lang,
             )
             isRemoteScope -> tr(
-                "Cloud conversations run in an isolated VM. Auto runs only on your own computer.",
-                "云端对话运行在隔离虚拟机中；Auto 仅适用于你自己的电脑。",
+                "Cloud conversations run in an isolated VM. ${whereAutoRuns(lang)}",
+                "云端对话运行在隔离虚拟机中。${whereAutoRuns(lang)}",
             )
             else -> ComputerWords.fill(
                 tr(
-                    "Auto runs only on your own computer. Changing this here also changes Antigravity on {name}.",
-                    "Auto 仅在你自己的电脑上运行。在此更改会同步更新 {name} 上的 Antigravity 设置。",
+                    "${whereAutoRuns(lang)} Changing this here also changes Antigravity on {name}.",
+                    "${whereAutoRuns(lang)}在此更改会同步更新 {name} 上的 Antigravity 设置。",
                 ),
                 rawSyncedHostName,
                 lang,

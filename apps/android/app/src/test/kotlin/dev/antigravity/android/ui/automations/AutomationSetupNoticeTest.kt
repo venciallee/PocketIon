@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AutomationSectionKind
 import dev.antigravity.shared.model.AutomationSetupIssue
 import kotlinx.coroutines.runBlocking
@@ -99,26 +100,31 @@ class AutomationSetupNoticeTest {
 
     @Test
     fun `the notice names what is missing and how to get it`() {
-        fun english(issue: AutomationSetupIssue) = automationSetupMessage(issue) { en, _ -> en }
-        fun chinese(issue: AutomationSetupIssue) = automationSetupMessage(issue) { _, zh -> zh }
+        fun english(issue: AutomationSetupIssue, on: String? = "Mac Studio") = automationSetupMessage(issue, on, AppLanguage.ENGLISH)
+        fun chinese(issue: AutomationSetupIssue, on: String? = "Mac Studio") = automationSetupMessage(issue, on, AppLanguage.ZH_HANS)
         val base = AutomationSetupIssue(automationId = "a", title = "Drink Water")
 
-        val notOn = base.copy(isNotEnabled = true, detail = "HTTP 500: busy")
+        val notOn = base.copy(isNotEnabled = true, detail = "{name} is busy.", detailZh = "{name} 正忙。")
         assertEquals(
-            "“Drink Water” was created, but your computer couldn’t turn it on, so it won’t run yet. " +
-                "Tap Resume to retry.\nHTTP 500: busy",
+            "“Drink Water” was created, but Mac Studio couldn’t turn it on, so it won’t run yet. " +
+                "Tap Resume to retry.\nMac Studio is busy.",
             english(notOn),
         )
-        assertEquals("“Drink Water”已创建，但你的电脑没能启用它，所以它还不会运行。点“恢复”重试。\nHTTP 500: busy", chinese(notOn))
+        assertEquals(
+            "“Drink Water”已创建，但 Mac Studio 无法启用它，所以它还不会运行。点“恢复”重试。\nMac Studio 正忙。",
+            chinese(notOn),
+        )
+        assertTrue(english(notOn, on = null), "but your computer couldn’t" in english(notOn, on = null))
+        assertTrue(chinese(notOn, on = "Cloud"), "但云端无法启用它" in chinese(notOn, on = "Cloud"))
 
         val noProject = base.copy(missingProject = "ledger-svc")
         assertEquals(
-            "“Drink Water” was created, but your computer couldn’t link it to ledger-svc. Edit it to pick the project again.",
+            "“Drink Water” was created, but Mac Studio couldn’t link it to ledger-svc. Edit it to pick the project again.",
             english(noProject),
         )
         val neither = base.copy(missingProject = "All projects", isNotEnabled = true)
         assertTrue(english(neither), "link it to all projects or turn it on" in english(neither))
-        assertTrue(chinese(neither), "关联到“所有项目”，也没能启用它" in chinese(neither))
+        assertTrue(chinese(neither), "关联到“所有项目”，也无法启用它" in chinese(neither))
     }
 
     private companion object {

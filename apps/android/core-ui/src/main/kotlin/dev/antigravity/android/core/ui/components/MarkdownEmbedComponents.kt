@@ -402,6 +402,7 @@ private fun EmbedFileRow(src: String, explicitTitle: String?) {
             ReplyRow(
                 name = name,
                 detail = embedHostReason(load.refusal),
+                wrapsDetail = true,
                 modifier = Modifier.testTag("embed-file-row"),
                 trailing = if (LocalEmbedResourceResolver.current != null) {
                     {
@@ -486,7 +487,7 @@ internal data class EmbedShareWords(val title: String, val failed: String)
 @Composable
 private fun embedShareWords() = EmbedShareWords(
     title = tr("Share", "分享"),
-    failed = tr("Couldn't share this file", "无法分享这个文件"),
+    failed = tr("Couldn’t share this file", "无法分享这个文件"),
 )
 
 /** `Load test` as a file: data has no name of its own, and other apps go by the ending. */
@@ -698,7 +699,7 @@ private fun EmbedPage(src: String, name: String, resource: ResolvedEmbedResource
     if (didFail) {
         ReplyFailedRow(
             name = name,
-            reason = tr("Couldn't load this page", "无法加载这个页面"),
+            reason = tr("Couldn’t load this page", "无法加载这个页面"),
             actionLabel = tr("Retry", "重试"),
             onAction = {
                 isReady = false
@@ -1133,7 +1134,7 @@ private fun EmbedFullScreenContent(
                 else -> ReplyFailedRow(
                     name = name,
                     reason = tr(
-                        "This kind of file can't be shown here. Open it on your computer.",
+                        "This kind of file can’t be shown here. Open it on your computer.",
                         "这里不能显示这种文件，请在电脑上打开。",
                     ),
                 )
