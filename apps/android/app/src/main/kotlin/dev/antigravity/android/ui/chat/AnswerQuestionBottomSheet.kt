@@ -47,7 +47,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
 import dev.antigravity.android.core.ui.components.AntigravityThinSpinner
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -193,39 +192,6 @@ internal fun DockedAgentQuestionPanel(
             isSubmitting = isSubmitting,
             failureMessage = failureMessage,
         )
-    }
-}
-
-/**
- * Simplified compatibility wrapper for callers still presenting a sheet-based question prompt.
- * Renders the exact same v3 Simple question body without `"Question pending"` header, icon badge,
- * close button, or `"Something else…"` input row. Default chat flows should dock
- * [DockedAgentQuestionPanel] directly above the live composer instead of opening a modal sheet.
- */
-@Composable
-internal fun AnswerQuestionBottomSheet(
-    step: CascadeStep,
-    requested: RequestedInteraction,
-    structuredSteps: List<StructuredQuestionStepItem>,
-    onSubmit: (InteractionDecision.AnswerQuestion) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AntigravityMaterialSheetContainer(
-        onDismiss = onDismiss,
-        containerColor = dockedQuestionSurfaceColor(),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("answer-question-modal-sheet"),
-        ) {
-            AgentQuestionPanelContent(
-                step = step,
-                requested = requested,
-                structuredSteps = structuredSteps,
-                onSubmit = onSubmit,
-            )
-        }
     }
 }
 

@@ -32,13 +32,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,7 +45,6 @@ import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DeviceHub
@@ -70,7 +64,6 @@ import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material.icons.rounded.WrapText
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -118,16 +111,13 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTag as semanticsTestTag
 import androidx.compose.ui.semantics.text as semanticsText
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -140,8 +130,6 @@ import dev.antigravity.shared.model.PromptCapsuleKind
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
 import kotlin.math.roundToInt
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import dev.antigravity.android.core.ui.components.AntigravityFileIcon
 import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
 import dev.antigravity.android.core.ui.components.FullScreenImagePreviewDialog
@@ -2173,321 +2161,6 @@ private fun ExpandableCommandRowContent(
                 animated = animated,
                 labelTestTag = "command-label-${command.commandId}",
             )
-        }
-    }
-}
-
-/**
- * Full-screen dialog displaying complete command output with line numbers, virtualized scrolling
- * starting at the end, Wrap toggle, and Copy output (`v2-ds-turn-expanded` Panel 4).
- */
-@Composable
-internal fun CommandOutputFullScreenDialog(
-    preview: CommandOutputFullScreenPreview,
-    onDismiss: () -> Unit,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val clipboard = LocalClipboardManager.current
-    val lines = remember(preview.output) { RunCommandPayload.splitOutputLines(preview.output) }
-    // The page shows the command as it was when it opened, so a length would stand still while it runs.
-    val durationLabel = if (preview.isRunning) null else UeTime.tookOrNull(preview.durationMs?.toLong(), LocalAppLanguage.current)
-    val lineCountLabel = when (lines.size) {
-        1 -> tr("1 line", "1 行")
-        else -> tr("${lines.size} lines", "${lines.size} 行")
-    }
-    var isWrapped by remember(preview.commandLine, preview.output) { mutableStateOf(true) }
-    var didCopyOutput by remember(preview.commandLine, preview.output) { mutableStateOf(false) }
-
-    LaunchedEffect(didCopyOutput) {
-        if (didCopyOutput) {
-            delay(1_500L)
-            didCopyOutput = false
-        }
-    }
-
-    val listState = rememberLazyListState()
-    LaunchedEffect(lines.size) {
-        if (lines.isNotEmpty()) {
-            listState.scrollToItem(lines.lastIndex)
-        }
-    }
-
-    val gutterWidthDp = remember(lines.size) {
-        val digits = lines.size.coerceAtLeast(1).toString().length.coerceAtLeast(2)
-        (digits * 8 + 8).dp
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-        ),
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("dialog-command-output-fullscreen"),
-            color = colors.surfaceSheetContainer,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                // Header row: centered title + circular close button
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Spacer(modifier = Modifier.size(36.dp))
-                    Text(
-                        text = tr("Command output", "命令输出"),
-                        style = style.typography.titleSmall.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
-                        color = colors.inkReading,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Surface(
-                        shape = CircleShape,
-                        color = colors.surfaceWell,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                        shadowElevation = 0.dp,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("btn-command-output-close")
-                            .clickable(role = Role.Button, onClick = onDismiss),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = tr("Close", "关闭"),
-                                tint = colors.inkReading,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                }
-
-                // Top command + metadata summary box
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    color = colors.surfaceCodeBlock,
-                    border = BorderStroke(1.dp, colors.cardBorder),
-                    shadowElevation = 0.dp,
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = "$ ${preview.commandLine}",
-                            style = style.typography.mono.copy(fontSize = 12.sp, lineHeight = 18.sp),
-                            color = colors.inkReading,
-                        )
-                        val trimmedHost = preview.hostLabel?.trim()?.takeIf { it.isNotEmpty() }
-                        val runningLabel = tr("running", "运行中")
-                        val metadataAnnotated = buildAnnotatedString {
-                            var needsDot = false
-                            if (trimmedHost != null) {
-                                withStyle(SpanStyle(color = colors.inkSecondary)) { append(trimmedHost) }
-                                needsDot = true
-                            }
-                            if (preview.exitCode != null) {
-                                if (needsDot) withStyle(SpanStyle(color = colors.inkMuted)) { append(" · ") }
-                                withStyle(
-                                    SpanStyle(
-                                        color = if (preview.exitCode == 0) colors.statusDone else colors.statusError,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontFamily = FontFamily.Monospace,
-                                    ),
-                                ) {
-                                    append("exit ${preview.exitCode}")
-                                }
-                                needsDot = true
-                            } else if (preview.isRunning) {
-                                if (needsDot) withStyle(SpanStyle(color = colors.inkMuted)) { append(" · ") }
-                                withStyle(
-                                    SpanStyle(
-                                        color = colors.inkSecondary,
-                                        fontFamily = FontFamily.Monospace,
-                                    ),
-                                ) {
-                                    append(runningLabel)
-                                }
-                                needsDot = true
-                            }
-                            if (durationLabel != null) {
-                                if (needsDot) withStyle(SpanStyle(color = colors.inkMuted)) { append(" · ") }
-                                withStyle(SpanStyle(color = colors.inkSecondary)) { append(durationLabel) }
-                                needsDot = true
-                            }
-                            if (needsDot) withStyle(SpanStyle(color = colors.inkMuted)) { append(" · ") }
-                            withStyle(SpanStyle(color = colors.inkSecondary)) { append(lineCountLabel) }
-                        }
-                        Text(
-                            text = metadataAnnotated,
-                            style = style.typography.bodySmall.copy(
-                                fontSize = 11.5.sp,
-                                fontFeatureSettings = "tnum",
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-
-                // Virtualized output lines with line numbers, scrolled to end by default
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                ) {
-                    if (lines.isEmpty()) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = tr("No command output", "无命令输出"),
-                                style = style.typography.secondary,
-                                color = colors.inkMuted,
-                            )
-                        }
-                    } else {
-                        val horizontalScroll = rememberScrollState()
-                        val listModifier = if (isWrapped) {
-                            Modifier.fillMaxSize()
-                        } else {
-                            Modifier
-                                .fillMaxSize()
-                                .horizontalScroll(horizontalScroll)
-                        }
-                        LazyColumn(
-                            state = listState,
-                            modifier = listModifier,
-                            contentPadding = PaddingValues(vertical = 4.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            itemsIndexed(
-                                items = lines,
-                                key = { index, _ -> index },
-                            ) { index, line ->
-                                Row(
-                                    modifier = if (isWrapped) Modifier.fillMaxWidth() else Modifier,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.Top,
-                                ) {
-                                    Text(
-                                        text = "${index + 1}",
-                                        style = style.typography.mono.copy(
-                                            fontSize = 11.sp,
-                                            lineHeight = 16.sp,
-                                            fontFeatureSettings = "tnum",
-                                        ),
-                                        color = colors.inkMuted,
-                                        textAlign = TextAlign.End,
-                                        modifier = Modifier.width(gutterWidthDp),
-                                    )
-                                    Text(
-                                        text = line.ifEmpty { " " },
-                                        style = style.typography.mono.copy(
-                                            fontSize = 11.5.sp,
-                                            lineHeight = 16.sp,
-                                        ),
-                                        color = colors.inkBody,
-                                        softWrap = isWrapped,
-                                        maxLines = if (isWrapped) Int.MAX_VALUE else 1,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Bottom action bar: Wrap toggle + Copy output only
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = if (isWrapped) colors.surfaceWell else colors.surfaceCard,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                        shadowElevation = 0.dp,
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 40.dp)
-                            .testTag("btn-command-output-wrap")
-                            .clickable(role = Role.Button) { isWrapped = !isWrapped },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.WrapText,
-                                contentDescription = null,
-                                tint = if (isWrapped) colors.inkReading else colors.inkSecondary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = tr("Wrap", "自动换行"),
-                                style = style.typography.bodySmall.copy(
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = if (isWrapped) colors.inkReading else colors.inkSecondary,
-                            )
-                        }
-                    }
-
-                    Surface(
-                        shape = CircleShape,
-                        color = colors.surfaceWell,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                        shadowElevation = 0.dp,
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 40.dp)
-                            .testTag("btn-command-output-copy")
-                            .clickable(role = Role.Button) {
-                                clipboard.setText(AnnotatedString(preview.output.ifEmpty { preview.commandLine }))
-                                didCopyOutput = true
-                            },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (didCopyOutput) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                                contentDescription = null,
-                                tint = if (didCopyOutput) colors.statusDone else colors.inkReading,
-                                modifier = Modifier.size(15.dp),
-                            )
-                            Text(
-                                text = if (didCopyOutput) tr("Copied", "已复制") else tr("Copy output", "复制输出"),
-                                style = style.typography.bodySmall.copy(
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = if (didCopyOutput) colors.statusDone else colors.inkReading,
-                            )
-                        }
-                    }
-                }
-            }
         }
     }
 }

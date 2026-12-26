@@ -1,50 +1,31 @@
 package dev.antigravity.android.ui.chat
 
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
-import dev.antigravity.android.core.ui.components.PocketIonButtonSize
-import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
+import dev.antigravity.android.core.ui.components.PocketIonModalSheet
+import dev.antigravity.android.core.ui.components.SheetAction
+import dev.antigravity.android.core.ui.components.SheetHeader
+import dev.antigravity.android.core.ui.components.SheetKind
+import dev.antigravity.android.core.ui.components.SheetTags
+import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
-import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.RunCommandPayload
 import dev.antigravity.shared.model.UeTime
-import kotlinx.coroutines.delay
 
 internal data class CommandRiskFinding(
     val token: String,
@@ -252,197 +233,89 @@ internal data class ApprovalCommandDetailPreview(
 }
 
 /**
- * PocketIon UE v3 Simple — Read-Only Full-Screen Command Detail Sheet (`v2-and-command-detail.png`):
- * Opened from an expanded ran command's "Full screen" button.
- * - Header: step sentence (20sp), subtitle `"Finished in <dur>"` / `"用时 <dur>"`, close `✕` button.
- * - Whole command wrapped in a rounded code well (12sp mono, wrapped, never truncated).
- * - Command output below (11sp mono, scrollable).
- * - Single full-width bottom `Copy` (`复制`) 48dp tonal pill button.
- *
- * Approval never happens here: no host/workspace cards, no risk reason cards, no Deny/Allow bar,
- * and no biometric icons.
+ * A command that ran, in full (`v2-and-command-detail`): how it ended under its title, every line of it and of its output,
+ * and Copy beside the title. Nothing is approved here.
  */
 @Composable
 internal fun ApprovalCommandDetailBottomSheet(
     preview: ApprovalCommandDetailPreview,
     onDismiss: () -> Unit,
 ) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val clipboard = LocalClipboardManager.current
+    val language = LocalAppLanguage.current
+    val copied = rememberCopiedMark()
+    val command = preview.detail.trimEnd('\n', '\r')
+    val output = preview.output.orEmpty().trimEnd('\n', '\r')
+    val lines = remember(output) { RunCommandPayload.splitOutputLines(output) }
+    val everything = listOf(command, output).filter { it.isNotEmpty() }.joinToString("\n\n")
+    val isCopied = copied.key == everything
 
-    var didCopy by remember(preview.detail, preview.output) { mutableStateOf(false) }
-
-    LaunchedEffect(didCopy) {
-        if (didCopy) {
-            delay(1_500L)
-            didCopy = false
+    PocketIonModalSheet(
+        kind = SheetKind.Form,
+        header = SheetHeader.Title(
+            title = preview.title.ifBlank { language.t("Command", "命令") },
+            subtitle = preview.howItEnded(language),
+        ),
+        onDismiss = onDismiss,
+        modifier = Modifier.testTag("approval-command-detail-sheet"),
+        action = SheetAction(
+            text = if (isCopied) language.t("Copied", "已复制") else language.t("Copy", "复制"),
+            enabled = everything.isNotEmpty(),
+            icon = if (isCopied) LineGlyphs.Tick else LineGlyphs.Copy,
+            onClick = { copied.copy(everything, everything) },
+        ),
+        tags = SheetTags(action = "btn-command-detail-copy"),
+    ) {
+        section(title = language.t("Command", "命令")) {
+            item(key = "command") { CommandText(preview.detail, Modifier.testTag("command-detail-code-well")) }
+        }
+        section(title = language.t("Output", "输出"), isOneText = true) {
+            items(lines.withIndex().toList(), key = { it.index }) { (index, line) ->
+                OutputLine(line, isFirst = index == 0, isLast = index == lines.lastIndex)
+            }
         }
     }
+}
 
-    // The computer's own text comes first.
-    val resolvedDuration = preview.durationLabel?.trim()?.takeIf { it.isNotEmpty() }
-        ?: UeTime.tookOrNull(preview.durationMs?.toLong(), LocalAppLanguage.current)
-
-    val subtitleText: String? = when {
-        preview.isRunning -> tr("Running…", "运行中…")
-        resolvedDuration != null && preview.exitCode != null && preview.exitCode != 0 ->
-            tr(
-                "Finished in $resolvedDuration · exit ${preview.exitCode}",
-                "用时 $resolvedDuration · 退出码 ${preview.exitCode}",
-            )
-        resolvedDuration != null ->
-            tr("Finished in $resolvedDuration", "用时 $resolvedDuration")
-        preview.exitCode != null && preview.exitCode != 0 ->
-            tr("Exit ${preview.exitCode}", "退出码 ${preview.exitCode}")
+/** The computer's own text comes first. */
+private fun ApprovalCommandDetailPreview.howItEnded(language: AppLanguage): String? {
+    val duration = durationLabel?.trim()?.takeIf { it.isNotEmpty() } ?: UeTime.tookOrNull(durationMs?.toLong(), language)
+    val failed = exitCode?.takeIf { it != 0 }
+    return when {
+        isRunning -> language.t("Running…", "运行中…")
+        duration != null && failed != null -> language.t("Finished in $duration · exit $failed", "用时 $duration · 退出码 $failed")
+        duration != null -> language.t("Finished in $duration", "用时 $duration")
+        failed != null -> language.t("Exit $failed", "退出码 $failed")
         else -> null
     }
+}
 
-    val trimmedOutput = remember(preview.output) {
-        preview.output?.trimEnd('\n', '\r')?.takeIf { it.isNotEmpty() }
+@Composable
+private fun CommandText(command: String, modifier: Modifier) {
+    val style = LocalPocketIonStyle.current
+    SelectionContainer {
+        Text(
+            text = command,
+            style = style.typography.mono,
+            color = style.colors.inkReading,
+            modifier = modifier.fillMaxWidth().padding(style.spacing.s16),
+        )
     }
+}
 
-    val copyPayload = remember(preview.detail, trimmedOutput) {
-        val cmd = preview.detail.trimEnd('\n', '\r')
-        when {
-            cmd.isNotEmpty() && !trimmedOutput.isNullOrEmpty() -> "$cmd\n\n$trimmedOutput"
-            cmd.isNotEmpty() -> cmd
-            else -> trimmedOutput.orEmpty()
-        }
-    }
-
-    AntigravityMaterialSheetContainer(
-        onDismiss = onDismiss,
-        sheetModifier = Modifier
-            .fillMaxWidth()
-            .fillMaxHeight(0.94f),
-        showDragHandle = true,
-        containerColor = colors.surfaceSheetContainer,
-    ) {
-        Column(
+@Composable
+private fun OutputLine(line: String, isFirst: Boolean, isLast: Boolean) {
+    val style = LocalPocketIonStyle.current
+    val spacing = style.spacing
+    SelectionContainer {
+        Text(
+            text = line.ifEmpty { " " },
+            style = style.typography.mono12,
+            color = style.colors.inkSecondary,
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
-                .testTag("approval-command-detail-sheet"),
-        ) {
-            // Header: step sentence (20sp), subtitle ("Finished in <dur>"), and close button
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 14.dp),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(top = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = preview.title.ifBlank { tr("Command", "命令") },
-                        style = style.typography.titleLarge.copy(
-                            fontSize = 20.sp,
-                            lineHeight = 26.sp,
-                            fontWeight = FontWeight.Normal,
-                        ),
-                        color = colors.inkReading,
-                        softWrap = true,
-                    )
-                    if (!subtitleText.isNullOrBlank()) {
-                        Text(
-                            text = subtitleText,
-                            style = style.typography.secondary.copy(fontSize = 13.sp),
-                            color = colors.inkSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("btn-command-detail-close"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = tr("Close", "关闭"),
-                        tint = colors.inkReading,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-            }
-
-            // Scrollable Body: wrapped command well (12sp mono) + scrollable command output (11sp mono)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("command-detail-code-well"),
-                    shape = RoundedCornerShape(14.dp),
-                    color = colors.surfaceCodeBlock,
-                    shadowElevation = 0.dp,
-                ) {
-                    SelectionContainer {
-                        Text(
-                            text = preview.detail,
-                            style = style.typography.mono12.copy(
-                                fontSize = 12.sp,
-                                lineHeight = 18.5.sp,
-                            ),
-                            color = colors.inkReading,
-                            softWrap = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                        )
-                    }
-                }
-
-                if (trimmedOutput != null) {
-                    SelectionContainer {
-                        Text(
-                            text = trimmedOutput,
-                            style = style.typography.mono.copy(
-                                fontSize = 11.sp,
-                                lineHeight = 17.5.sp,
-                            ),
-                            color = colors.inkSecondary,
-                            softWrap = false,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 2.dp)
-                                .testTag("command-detail-output"),
-                        )
-                    }
-                }
-            }
-
-            // Single full-width 48dp tonal Copy pill pinned at bottom
-            PocketIonSecondaryButton(
-                text = if (didCopy) tr("Copied", "已复制") else tr("Copy", "复制"),
-                onClick = {
-                    if (copyPayload.isNotEmpty()) {
-                        clipboard.setText(AnnotatedString(copyPayload))
-                        didCopy = true
-                    }
-                },
-                enabled = copyPayload.isNotEmpty(),
-                size = PocketIonButtonSize.REGULAR_48,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 16.dp)
-                    .testTag("btn-command-detail-copy"),
-            )
-        }
+                .testTag("command-detail-output")
+                .padding(horizontal = spacing.s16)
+                .padding(top = if (isFirst) spacing.s16 else spacing.s2, bottom = if (isLast) spacing.s16 else 0.dp),
+        )
     }
 }
