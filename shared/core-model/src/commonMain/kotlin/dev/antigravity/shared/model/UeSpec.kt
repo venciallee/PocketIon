@@ -578,6 +578,22 @@ public object UeWords {
     public fun notAvailable(language: AppLanguage): String = language.t("Not available", "不可用")
     /** Only read aloud, for the button that empties a search field. Not: Reset */
     public fun clearSearch(language: AppLanguage): String = language.t("Clear search", "清除搜索内容")
+    /** On top of a conversation, the button that gets more. Not: Load earlier messages */
+    public fun earlierMessages(language: AppLanguage): String = language.t("Earlier messages", "更早消息")
+    /** On top of a conversation, while they come, for more than 2 s. Not: Loading earlier messages */
+    public fun gettingEarlier(language: AppLanguage): String = language.t("Getting earlier messages", "正在获取更早消息")
+    /** On top of a conversation, while they come, for more than 10 s. Not: Slow network */
+    public fun slowConnection(language: AppLanguage): String = language.t("Slow connection", "网络较慢")
+    /** On top of a conversation, when they didn’t come. With Retry. Not: Retry loading earlier messages */
+    public fun couldntLoadEarlier(language: AppLanguage): String = language.t("Couldn’t load earlier messages", "无法加载更早消息")
+    /** On top of a conversation, between two lines, when nothing is older. Not: Reached earliest message */
+    public fun beginning(language: AppLanguage): String = language.t("Beginning", "最早的消息")
+    /** Only read aloud, for the ring of a list that was pulled. Not: Loading */
+    public fun refreshing(language: AppLanguage): String = language.t("Refreshing", "正在刷新")
+    /** Only read aloud, for the ring of a list while the finger pulls it. Not: Release to refresh */
+    public fun pullToRefresh(language: AppLanguage): String = language.t("Pull to refresh", "下拉刷新")
+    /** A list that was pulled got nothing. With Retry. Not: Refresh failed */
+    public fun couldntRefresh(language: AppLanguage): String = language.t("Couldn’t refresh", "无法刷新")
     public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")
     public fun unread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 项未读")
     public fun running(count: Int, language: AppLanguage): String = language.t("$count running", "$count 项运行中")

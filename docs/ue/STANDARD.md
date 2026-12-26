@@ -227,6 +227,8 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | What it says there about earlier messages | 30 | 34 | `Top.capsule` |
 | The ring there, alone or before the words | 14 | 14 | `Top.ring` |
 | The ring of a list that is pulled, with what is around it | 40 | 44 | `Top.refresh` |
+| That ring without what is around it, its line included. Android: Material’s | 22 | the system’s | `Top.arc` |
+| Its line, while it is pulled and while it turns | 2.2 | the system’s | `Top.line` |
 | The page rests this much lower while it refreshes | 60 | 0 | `Top.room` |
 
 | SignIn | iPhone | Android | Name |
@@ -384,7 +386,7 @@ That is iPhone. Android has the ripple.
 | Large text | Every page works at 200 %: rows grow, two columns become one, nothing is cut off that isn’t cut off at 100 % |
 | Read aloud | Say the thing, its state, then what a tap does. A picture without meaning is silent. Times are said in full: 5 minutes ago |
 | Colour | Never alone: a word, a glyph or a number says the same. Text 4.5 : 1 |
-| Reduce Motion | Fades of 200 ms, or nothing. Nothing turns, nothing flies |
+| Reduce Motion | Fades of 200 ms, or nothing. Nothing turns, nothing flies. One exception: the ring on top of a list goes on, it says that something works |
 | Touch | 44 on iPhone and Watch, 48 on Android, also when the picture is smaller |
 
 ## Motion
@@ -553,6 +555,14 @@ That is iPhone. Android has the ripple.
 | Your Google sign-in has expired. Sign in again, then retry. | Google 登录已过期。请重新登录，然后重试。 | The computer is reached through Google, and the sign-in on this phone ran out | Sign in again on the computer |
 | Not available | 不可用 | Only read aloud, for a row that can’t be picked. Its second line says why | Disabled |
 | Clear search | 清除搜索内容 | Only read aloud, for the button that empties a search field | Reset |
+| Earlier messages | 更早消息 | On top of a conversation, the button that gets more | Load earlier messages |
+| Getting earlier messages | 正在获取更早消息 | On top of a conversation, while they come, for more than 2 s | Loading earlier messages |
+| Slow connection | 网络较慢 | On top of a conversation, while they come, for more than 10 s | Slow network |
+| Couldn’t load earlier messages | 无法加载更早消息 | On top of a conversation, when they didn’t come. With Retry | Retry loading earlier messages |
+| Beginning | 最早的消息 | On top of a conversation, between two lines, when nothing is older | Reached earliest message |
+| Refreshing | 正在刷新 | Only read aloud, for the ring of a list that was pulled | Loading |
+| Pull to refresh | 下拉刷新 | Only read aloud, for the ring of a list while the finger pulls it | Release to refresh |
+| Couldn’t refresh | 无法刷新 | A list that was pulled got nothing. With Retry | Refresh failed |
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
 | {what} didn’t answer. | {what} 没有回应。 | The second line when it is there but nothing came back. what: its name | Host didn’t answer, Request timed out |
