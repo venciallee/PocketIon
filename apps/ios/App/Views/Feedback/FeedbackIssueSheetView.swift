@@ -121,6 +121,7 @@ public struct FeedbackIssueSheetView: View {
                 )
                 .pocketIonFont(.callout)
                 .foregroundStyle(AntigravityTheme.inkReading)
+                .tint(AntigravityTheme.accentPeriwinkle)
                 .pocketIonSheetRow(lines: 1, hasIcon: false)
                 .accessibilityIdentifier("input-feedback-title")
             }
@@ -129,6 +130,7 @@ public struct FeedbackIssueSheetView: View {
                 TextEditor(text: $draft.details)
                     .pocketIonFont(.callout)
                     .foregroundStyle(AntigravityTheme.inkReading)
+                    .tint(AntigravityTheme.accentPeriwinkle)
                     .scrollContentBackground(.hidden)
                     .frame(minHeight: 96, maxHeight: 160)
                     // The editor has a margin of its own inside.
@@ -162,7 +164,6 @@ public struct FeedbackIssueSheetView: View {
                     } label: {
                         PocketIonListRow(
                             title: language.t("Preview", "预览正文"),
-                            titleWeight: .regular,
                             showsChevron: true
                         )
                     }
@@ -174,7 +175,7 @@ public struct FeedbackIssueSheetView: View {
                 HStack(alignment: .top, spacing: PocketIonSpacing.s8) {
                     Image(systemName: "lock.fill")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(PocketIonAccentSlot.emerald.glyphColor)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
                         .padding(.top, 2)
                     Text(language.t(
                         "Never included: conversations, prompts, code, file paths, computer names, or screenshots.",
@@ -283,7 +284,7 @@ public struct FeedbackIssueSheetView: View {
     private func included(_ title: String, _ summary: String, isMonospaced: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
             Text(title)
-                .pocketIonFont(.callout)
+                .pocketIonFont(.calloutSemibold)
                 .foregroundStyle(AntigravityTheme.inkReading)
             Text(summary)
                 .pocketIonFont(isMonospaced ? .monoRegular : .footnote)
@@ -388,13 +389,11 @@ public struct FeedbackIssueSheetView: View {
             ))
             .pocketIonFont(.caption1, maxPointSize: 13)
             .foregroundStyle(AntigravityTheme.inkMuted)
-
-            PocketIonCapsuleButton(
+        } pinned: {
+            PocketIonSheetPinnedButton(
                 primaryCtaTitle,
                 systemImage: primaryCtaSystemImage,
-                role: .prominent,
-                size: .large,
-                isFullWidth: true,
+                isFilled: true,
                 isLoading: isSubmitting,
                 workingLabel: language.t("Posting…", "正在提交…"),
                 accessibilityIdentifier: "btn-feedback-preview-submit"
