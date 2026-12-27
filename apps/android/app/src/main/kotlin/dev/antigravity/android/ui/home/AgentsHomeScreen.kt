@@ -326,11 +326,6 @@ fun AgentsHomeScreen(
     val lang = LocalAppLanguage.current
     val connectionState by coordinator.connectionState.collectAsStateWithLifecycle()
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
-    val homeDraftInputText by remember(coordinator) {
-        coordinator.chatState.map { it.homeDraftInputText }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(
-        initialValue = remember(coordinator) { coordinator.chatState.value.homeDraftInputText },
-    )
     val composerWorkflowCommand by remember(coordinator) {
         coordinator.chatState.map { it.composerWorkflowCommand }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(
@@ -402,18 +397,22 @@ fun AgentsHomeScreen(
     var overrideDraftText by rememberSaveable(composerDraftOverride) {
         mutableStateOf(composerDraftOverride ?: "")
     }
-    val draftText = if (composerDraftOverride != null) overrideDraftText else homeDraftInputText
-    fun updateHomeDraft(updated: String) {
-        if (composerDraftOverride != null) {
-            overrideDraftText = updated
-        } else {
-            coordinator.chatStore.setHomeDraftInputText(updated)
-        }
+    val homeDraft = rememberHomeDraft(coordinator.chatStore)
+    // The page doesn't read the text and what follows from it here, only where it is shown: a letter composes the input
+    // box again and not all of Home.
+    val draftText by remember(homeDraft, composerDraftOverride) {
+        derivedStateOf { if (composerDraftOverride != null) overrideDraftText else homeDraft.text }
     }
-    val box = remember(draftText, pickedCommands) { ComposerBoxText.of(draftText, pickedCommands) }
+    val box by remember(homeDraft, composerDraftOverride) {
+        derivedStateOf { ComposerBoxText.of(draftText, pickedCommands) }
+    }
+    fun updateHomeDraft(updated: String) {
+        if (composerDraftOverride != null) overrideDraftText = updated else homeDraft.put(updated)
+    }
     fun updateHomeText(typed: String) {
+        val updated = box.draft(typed)
         coordinator.chatStore.setPickedCommands(HOME_BOX, box.picked)
-        updateHomeDraft(box.draft(typed))
+        if (composerDraftOverride != null) overrideDraftText = updated else homeDraft.type(updated)
     }
     fun pickHomeCommand(command: SlashCommandItem) {
         val picked = box.picking(command)
@@ -712,8 +711,8 @@ fun AgentsHomeScreen(
         dev.antigravity.shared.model.MentionContextEngine.hasGoogleDrivePluginEnabled(settingsState.customizations.plugins)
     }
 
-    val homeSlashMatches = remember(
-        draftText,
+    val homeSlashMatches by remember(
+        homeDraft,
         composerDraftOverride,
         isSlashPopupDismissed,
         isSlashPopupForced,
@@ -724,25 +723,25 @@ fun AgentsHomeScreen(
         connectionState.hasPairedBackend,
         connectionState.isConnected,
     ) {
-        if (composerDraftOverride != null || isSlashPopupDismissed) {
-            emptyList()
-        } else if (isSlashPopupForced) {
-            coordinator.filteredSlashCommands(
-                draft = "/",
-                isRemoteAgent = isSelectedProjectCloud,
-                isNewConversation = true,
-            )
-        } else {
-            coordinator.filteredSlashCommands(
-                draft = draftText,
-                isRemoteAgent = isSelectedProjectCloud,
-                isNewConversation = true,
-            )
+        derivedStateOf {
+            if (composerDraftOverride != null || isSlashPopupDismissed) {
+                emptyList<SlashCommandItem>()
+            } else {
+                coordinator.filteredSlashCommands(
+                    draft = if (isSlashPopupForced) "/" else draftText,
+                    isRemoteAgent = isSelectedProjectCloud,
+                    isNewConversation = true,
+                )
+            }
         }
     }
 
     // Stays open while a `/query` is typed on, also when nothing matches it.
-    val homeSlashQuery = if (isSlashPopupForced) "" else SlashCommandItem.activeSlashContext(draftText)?.query.orEmpty()
+    val homeSlashQuery by remember(homeDraft, composerDraftOverride) {
+        derivedStateOf {
+            if (isSlashPopupForced) "" else SlashCommandItem.activeSlashContext(draftText)?.query.orEmpty()
+        }
+    }
     val isHomeSlashPopupOpen = composerDraftOverride == null &&
         !isSlashPopupDismissed &&
         (homeSlashMatches.isNotEmpty() || homeSlashQuery.isNotEmpty())
@@ -779,11 +778,13 @@ fun AgentsHomeScreen(
         }
     }
 
-    val homeMentionContext = remember(draftText, composerDraftOverride, isMentionPopupDismissed, isHomeSlashPopupOpen) {
-        if (composerDraftOverride != null || isMentionPopupDismissed || isHomeSlashPopupOpen) {
-            null
-        } else {
-            dev.antigravity.shared.model.MentionContextEngine.activeMentionContext(draftText)
+    val homeMentionContext by remember(homeDraft, composerDraftOverride, isMentionPopupDismissed, isHomeSlashPopupOpen) {
+        derivedStateOf {
+            if (composerDraftOverride != null || isMentionPopupDismissed || isHomeSlashPopupOpen) {
+                null
+            } else {
+                dev.antigravity.shared.model.MentionContextEngine.activeMentionContext(draftText)
+            }
         }
     }
     val isHomeAutocompleteOpen = isHomeSlashPopupOpen || homeMentionContext != null
@@ -815,13 +816,8 @@ fun AgentsHomeScreen(
 
     fun submitHomePrompt() {
         voiceController.stopRecording()
-        val latestDraft = if (composerDraftOverride != null) {
-            overrideDraftText
-        } else {
-            coordinator.chatState.value.homeDraftInputText
-        }
         val workflowCommand = coordinator.chatState.value.composerWorkflowCommand
-        val text = PromptCapsule.messageOf(workflowCommand, latestDraft.trim())
+        val text = PromptCapsule.messageOf(workflowCommand, draftText.trim())
         val attachments = workspaceState.attachedComposerChips
         if (text.isEmpty() && attachments.isEmpty()) return
         if (workflowCommand == null) {
@@ -2498,6 +2494,7 @@ fun AgentsHomeScreen(
 
                     // Floating `/` Slash Command & Skill or `@` Mention Autocomplete anchored 8dp above the composer
                     if (isHomeAutocompleteOpen) {
+                        val shownMention = homeMentionContext
                         val composerOffsetDp = with(density) { homeComposerHeightPx.toDp() }.coerceAtLeast(100.dp)
                         val homeOverlayCanvasHeight = with(density) { homeOverlayCanvasHeightPx.intValue.toDp() }
                         val homePopupMaxHeight = (homeOverlayCanvasHeight - composerOffsetDp - 16.dp).coerceAtLeast(120.dp)
@@ -2582,9 +2579,9 @@ fun AgentsHomeScreen(
                                         bottom = composerOffsetDp + 8.dp,
                                     ),
                             )
-                        } else if (homeMentionContext != null) {
+                        } else if (shownMention != null) {
                             MentionAutocompletePopup(
-                                query = homeMentionContext.query,
+                                query = shownMention.query,
                                 candidates = homeMentionCandidates,
                                 isCloudSession = isSelectedProjectCloud,
                                 isSearchingHostFiles = isSearchingMentionHostFiles,

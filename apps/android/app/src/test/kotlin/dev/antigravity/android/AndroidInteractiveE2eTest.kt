@@ -9947,6 +9947,7 @@ class AndroidInteractiveE2eTest {
 
             // Typing on Home updates persisted Home draft
             composeRule.onNodeWithTag("home-composer-input").performTextReplacement("Updated home draft")
+            composeRule.mainClock.advanceTimeBy(200)
             composeRule.waitForIdle()
             assertEquals("Updated home draft", restartedSession.chatState.value.homeDraftInputText)
 
