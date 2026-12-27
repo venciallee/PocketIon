@@ -1,7 +1,10 @@
 package dev.antigravity.android
 
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -17,6 +20,8 @@ import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.RequestedInteraction
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -35,7 +40,7 @@ class StructuredQuestionAnswerUiTest {
     private val cascadeId = "demo-chat"
     private var backCount = 0
 
-    private fun showQuestion(isStillWaiting: Boolean) {
+    private fun showQuestion(isStillWaiting: Boolean, sendScope: CoroutineScope? = null) {
         val coordinator = AntigravityCoreCoordinator(
             autoPreloadConversations = false,
             enableForegroundHeartbeatLoop = false,
@@ -67,7 +72,7 @@ class StructuredQuestionAnswerUiTest {
         coordinator.chatStore.applyLiveSteps(cascadeId, listOf(question))
         composeRule.setContent {
             AntigravityTheme {
-                StructuredQuestionScreen(coordinator = coordinator, onBack = { backCount++ })
+                StructuredQuestionScreen(coordinator = coordinator, onBack = { backCount++ }, sendScope = sendScope)
             }
         }
     }
@@ -104,4 +109,28 @@ class StructuredQuestionAnswerUiTest {
         composeRule.onNodeWithTag("question-freeform-input").assertTextContains("Use Postgres")
         assertEquals(0, backCount)
     }
+
+    @Test
+    fun `the ring is in Submit when Submit sends the answer`() {
+        showQuestion(isStillWaiting = true, sendScope = neverSends())
+
+        // The page opens at the second of three questions: this is Next, then Submit.
+        repeat(2) { composeRule.onNodeWithTag("btn-question-next").performClick() }
+
+        assertEquals(1, backCount)
+        composeRule.onNodeWithTag("btn-question-next").assertIsNotEnabled().assert(hasStateDescription("Working"))
+    }
+
+    @Test
+    fun `a reply from the field turns Submit off and leaves the ring out of it`() {
+        showQuestion(isStillWaiting = true, sendScope = neverSends())
+
+        composeRule.onNodeWithTag("question-freeform-input").performTextInput("Use Postgres")
+        composeRule.onNodeWithTag("btn-question-send").performClick()
+
+        composeRule.onNodeWithTag("btn-question-next").assertIsNotEnabled().assert(!hasStateDescription("Working"))
+    }
+
+    /** Its clock stands still, so an answer stays on its way. */
+    private fun neverSends() = CoroutineScope(StandardTestDispatcher())
 }

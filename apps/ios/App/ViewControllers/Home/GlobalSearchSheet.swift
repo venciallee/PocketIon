@@ -62,7 +62,10 @@ struct GlobalSearchSheet: View {
     private func state(of results: GlobalSearchResults) -> PocketIonSheetState {
         guard results.conversations.isEmpty, results.projects.isEmpty else { return .content }
         guard !results.query.isEmpty else {
-            return .empty(title: PocketIonWords.noConversations(lang), message: "")
+            return .empty(
+                title: PocketIonWords.noConversations(lang),
+                message: PocketIonWords.newConversationsShowHere(lang)
+            )
         }
         return .empty(
             title: PocketIonWords.noMatches(results.query, lang),

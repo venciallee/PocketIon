@@ -172,23 +172,6 @@ public struct AntigravityFloatingTabBar: View {
     }
 }
 
-/// Full-bleed card row `ButtonStyle` ensuring 100% solid pixel hit-testing across
-/// text, spacers, and padding on both iOS Simulator (`DeviceHub` mouse clicks) and physical touch,
-/// with instant tactile press feedback and zero `PlainButtonStyle` transparent dead zones.
-public struct AntigravityInteractiveRowButtonStyle: ButtonStyle {
-    public init() {}
-
-    public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                AntigravityTheme.surfaceCard
-                    .overlay(AntigravityTheme.inkReading.opacity(configuration.isPressed ? 0.09 : 0.0))
-            )
-            .contentShape(Rectangle())
-    }
-}
-
 /// Adaptive shell container (`AntigravityShellController`) routing all 20 UE v2.1 flows
 /// via Sidebar-First IA or rendering deterministic isolated ESDD verification scenes (`UE01`..`UE15`).
 public struct AntigravityRootContainerView: View {
@@ -493,6 +476,8 @@ public struct AntigravityRootContainerView: View {
                         }
                     ) { isPanelVisible in
                         sidebarPanelView(isDocked: false, isVisible: isPanelVisible)
+                            // The panel lives in its own `UIHostingController`, so it is told the language.
+                            .environment(\.appLanguage, lang)
                     }
                     .ignoresSafeArea()
                     .zIndex(50)
@@ -1617,6 +1602,10 @@ public struct AntigravityRootContainerView: View {
             ModelAndModeSheetView(store: store, initialShowUsagePage: true)
         case .liveActivityLive:
             LiveActivityShowcaseScene(store: store)
+        case .partsButtons:
+            // The fixture store is always English, so the gallery takes the language of the device.
+            PartsButtonsShowcaseView()
+                .environment(\.appLanguage, Locale.preferredLanguages.first?.hasPrefix("zh") == true ? .zhHans : .english)
         case .widgets:
             PocketIonWidgetSpecShowcaseView()
         case .islandNotice:
@@ -1636,6 +1625,12 @@ public struct AntigravityRootContainerView: View {
             PopupShowcaseScene(store: store)
         case .topOfList:
             EarlierMessagesShowcase(language: store.appearancePreferences.language)
+        case .topBar:
+            TopBarShowcaseView(store: store)
+        case .artifactPage:
+            RichArtifactViewerSheet(store: store, artifactPath: ShowcaseSceneCase.webPage.artifactPath)
+        case .waitingAndEmpty:
+            WaitingAndEmptyShowcase()
         }
     }
 }

@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -29,6 +30,7 @@ import dev.antigravity.shared.domain.from
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.DeviceGroupingHelper
 import dev.antigravity.shared.model.SheetListFailure
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.protocol.HostBusinessSyncState
 import dev.antigravity.shared.protocol.HostSyncHealth
@@ -105,7 +107,7 @@ internal fun ModelListNoteRow(note: ModelListNote) {
         horizontalArrangement = Arrangement.spacedBy(spacing.s10),
     ) {
         if (note.isBusy) {
-            PocketIonBrandRingSpinner(size = spacing.s16, tint = style.colors.slotIonBlue)
+            PocketIonBrandRingSpinner(size = UeSpec.Ring.ROW.dp, tint = style.colors.slotIonBlue)
         } else {
             Icon(
                 imageVector = SolidGlyphs.Info,

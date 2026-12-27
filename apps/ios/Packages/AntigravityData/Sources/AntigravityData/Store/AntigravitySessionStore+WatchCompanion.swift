@@ -251,6 +251,7 @@ extension AntigravitySessionStore {
         let openCascadeId = activeCascadeId
         let route = activeRoute
         let errorText = stepLoadErrorText
+        let loadFailure = stepLoadFailure
         let isLoading = isLoadingSteps
         let isSyncing = isSyncingLatestSteps
         let isPinnedToBottom = isAutoScrollPinnedToBottom
@@ -263,6 +264,7 @@ extension AntigravitySessionStore {
         activeCascadeId = openCascadeId
         activeRoute = route
         stepLoadErrorText = errorText
+        stepLoadFailure = loadFailure
         isLoadingSteps = isLoading
         isSyncingLatestSteps = isSyncing
         isAutoScrollPinnedToBottom = isPinnedToBottom

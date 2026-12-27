@@ -63,11 +63,13 @@ public struct WorkspaceFileSearchItem: Codable, Sendable, Equatable, Identifiabl
 
 /// Result of querying the paired host's workspace file search (`SearchWorkspaceFiles`),
 /// distinguishing empty matches from an unsupported Desktop host so the UI never fails silently.
-public struct WorkspaceFileSearchResult: Codable, Sendable, Equatable {
+public struct WorkspaceFileSearchResult: Sendable, Equatable {
     public let files: [WorkspaceFileSearchItem]
     public let isHostUnsupported: Bool
     public let unsupportedMessage: String?
     public let errorMessage: String?
+    /// Why, whenever there is an `errorMessage`.
+    public let failure: SheetListFailure?
 
     public static let empty = WorkspaceFileSearchResult()
 
@@ -75,12 +77,14 @@ public struct WorkspaceFileSearchResult: Codable, Sendable, Equatable {
         files: [WorkspaceFileSearchItem] = [],
         isHostUnsupported: Bool = false,
         unsupportedMessage: String? = nil,
-        errorMessage: String? = nil
+        errorMessage: String? = nil,
+        failure: SheetListFailure? = nil
     ) {
         self.files = files
         self.isHostUnsupported = isHostUnsupported
         self.unsupportedMessage = unsupportedMessage
         self.errorMessage = errorMessage
+        self.failure = failure ?? .from(message: errorMessage)
     }
 }
 

@@ -331,9 +331,13 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case tableGroups = "UE07I_TABLE_GROUPS"
     case tableWide = "UE07J_TABLE_WIDE"
     case tableNames = "UE07K_TABLE_NAMES"
+    case partsButtons = "UE18_PARTS_BUTTONS"
     case wordStates = "UE16_WORD_STATES"
     case topOfList = "UE07L_TOP_OF_LIST"
     case activitySwarm = "UE07M_ACTIVITY_SWARM"
+    case topBar = "UE18_TOP_BAR"
+    case artifactPage = "UE18B_ARTIFACT_PAGE"
+    case waitingAndEmpty = "UE18_WAITING_AND_EMPTY"
 
     public static func resolve(_ raw: String) -> ShowcaseSceneCase? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -491,12 +495,20 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .tableWide
         case "ue07k", "table-names":
             return .tableNames
+        case "parts-buttons":
+            return .partsButtons
         case "ue16", "word-states":
             return .wordStates
         case "ue07l", "top-of-list":
             return .topOfList
         case "ue07m", "activity-swarm":
             return .activitySwarm
+        case "ue18", "top-bar":
+            return .topBar
+        case "ue18b", "artifact-page":
+            return .artifactPage
+        case "waiting-and-empty":
+            return .waitingAndEmpty
         default:
             return nil
         }

@@ -54,6 +54,7 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.googleSignInFor
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ComputerWords
@@ -90,6 +91,7 @@ internal fun RemoteFolderPickerPage(
         isPhoneOffline = !coordinator.isVerificationMode && !connection.isDeviceNetworkReachable,
     )
     val retry: () -> Unit = { scope.launch { browser.retry() } }
+    val signIn = googleSignInFor(browser.failure)
     PocketIonSheetPage(
         header = SheetHeader.Title(title = language.t("Choose folder", "选择文件夹"), onBack = onBack),
         modifier = Modifier.testTag("remote-folder-picker-dialog"),
@@ -102,10 +104,11 @@ internal fun RemoteFolderPickerPage(
                 emptyTitle = language.t("No folders here", "这里没有文件夹"),
                 emptyMessage = language.t("You can still use this folder.", "你仍可以使用此文件夹。"),
                 onRetry = retry,
+                signIn = signIn,
             )
         },
         skeleton = SheetSkeleton(showsSecondLine = false, what = language.t("folders", "文件夹")),
-        lastRow = browser.note(language) ?: list.toLastRow(retry),
+        lastRow = browser.note(language) ?: list.toLastRow(retry, signIn),
         listKey = browser.path,
         tags = SheetTags(
             action = "btn-manual-path-toggle",
@@ -118,6 +121,7 @@ internal fun RemoteFolderPickerPage(
                 place = "${ComputerWords.label(hostName, language)} · ${browser.chosenPath}",
                 problem = browser.problem,
                 enabled = browser.canChoose,
+                isWorking = browser.pathCheck == PathCheck.USE_THIS_FOLDER,
                 onChoose = { scope.launch { browser.choose()?.let(onSelectFolder) } },
             )
             browser.missingPath?.let { missing ->
@@ -265,6 +269,7 @@ private fun TypedPathRow(browser: RemoteFolderBrowser, onGo: () -> Unit) {
             text = tr("Go", "前往"),
             onClick = onGo,
             enabled = browser.typedPath.isNotBlank() && !browser.isWorking,
+            isLoading = browser.pathCheck == PathCheck.GO,
             modifier = Modifier.testTag("btn-folder-picker-go"),
         )
     }
@@ -286,7 +291,7 @@ private fun folderFieldColors() = LocalPocketIonStyle.current.colors.let { color
 }
 
 @Composable
-private fun ChooseFolderBar(place: String, problem: String?, enabled: Boolean, onChoose: () -> Unit) {
+private fun ChooseFolderBar(place: String, problem: String?, enabled: Boolean, isWorking: Boolean, onChoose: () -> Unit) {
     val style = LocalPocketIonStyle.current
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(style.spacing.s10)) {
         Text(
@@ -311,6 +316,7 @@ private fun ChooseFolderBar(place: String, problem: String?, enabled: Boolean, o
             text = tr("Use this folder", "使用此文件夹"),
             onClick = onChoose,
             enabled = enabled,
+            isLoading = isWorking,
             modifier = Modifier.fillMaxWidth().testTag("btn-confirm-select-folder"),
         )
     }

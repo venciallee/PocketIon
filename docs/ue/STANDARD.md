@@ -68,6 +68,10 @@ iPhone `NavigationStack with PocketIonPageBar` · Android `Scaffold with PocketI
 Where you are, and the way back. Left: back, or the sidebar on Home. Title. Right: at most two, the last one is ••• if there is more.
 
 - The title is in the bar, one line, 28 bold on iPhone, 22 on Android
+- Without room the title gets smaller, down to 80%, then it is cut. With very large text it goes under the bar and has up to 3 lines, a conversation’s name up to 2: the messages need the room
+- The first thing on the page starts 16 under its buttons
+- It is the same bar on Home and in a conversation: the computer’s capsule or the two lines take the title’s place. Two lines don’t get smaller. The capsule stays in the bar
+- An automation’s name can be long: it stands below the bar, 16 from the edge
 - Never a word that says Back or Close
 - A state of the page belongs in a banner, not in the bar. The computer’s capsule is the one exception
 
@@ -125,7 +129,7 @@ iPhone `PocketIonListRow in PocketIonGroupedCard` · Android `PocketIonListRow i
 Doing something. One or two words that say what happens, or a glyph everyone knows.
 
 - One solid button per page, never for something that deletes
-- Works on it: the ring takes the place of the glyph, the button keeps its size
+- Works on it: the ring takes the place of the words or the glyph, the button keeps its size
 - Can’t be used now: say why beside it, don’t only grey it out
 
 iPhone `PocketIonCapsuleButton, AntigravityGlassIconButton` · Android `PocketIonPrimaryButton, PocketIonSecondaryButton, PocketIonTextActionButton, PocketIonTopBarIconButton` · Watch WatchTheme’s shapes
@@ -147,9 +151,10 @@ It isn’t here yet. Grey bars, a ring, or a bar with a share. One of them.
 - Nothing stored, from the network: grey bars in the shape of what comes
 - One thing works: a ring in its place
 - A share is known: a bar with the number
-- Never two at once, never over the whole screen, never the word Loading
+- Never two at once, never over the whole screen, never the word Loading. VoiceOver and TalkBack keep one
+- Under 300 ms nothing shows. After 2 s it says Connecting to MacBook Pro, after 10 s there is a way out
 
-iPhone `PocketIonSkeletonRow, PocketIonRingSpinner` · Android `PocketIonSkeletonListCard, PocketIonBrandRingSpinner` · Watch The text itself says it
+iPhone `PocketIonSkeletonRow in PocketIonLoadingContent, PocketIonRingSpinner` · Android `PocketIonSkeletonListCard in PocketIonLoadingContent, PocketIonBrandRingSpinner` · Watch The text itself says it
 
 ### Nothing here, or it failed
 
@@ -159,6 +164,8 @@ A page or a box with nothing to show. Icon, one line that says it, one line that
 - Search: No matches for “…”, and the way back to everything
 - Failed: what, why, and Retry. Next to what failed, not in an alert
 - If a part is there, show the part and one line about the rest
+- The computer refused access: say that, with Retry. Never an empty page
+- On a page with its icon and in a box. In a sheet without both, in the middle of the free room
 
 iPhone `PocketIonStateCard` · Android `PocketIonStateCard` · Watch Two lines and one button
 
@@ -212,12 +219,30 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | In a row or a card | 36 | 40 | `Button.row` |
 | Next to a list’s title, chips | 32 | 32 | `Button.chip` |
 
+| Bar | iPhone | Android | Name |
+|---|---|---|---|
+| The bar with its buttons is at least as high as | 56 | 64 | `Bar.height` |
+| From a button to the title | 12 | 4 | `Bar.gap` |
+| From its buttons to the first thing on the page | 16 | 16 | `Bar.under` |
+| Its title gets smaller, down to this many % of its size, before it is cut | 80 | 80 | `Bar.titleLeast` |
+| From a text size of this many % on, its title goes under it. On iPhone these are the accessibility sizes | 165 | 150 | `Bar.titleUnder` |
+| Under the bar its title has at most this many lines | 3 | 3 | `Bar.titleLines` |
+| Under the bar a conversation’s name has at most this many lines | 2 | 2 | `Bar.nameLines` |
+| Under the bar the second line has at most this many lines. On iPhone its size is limited instead | 1 | 2 | `Bar.subtitleLines` |
+
 | Icon | iPhone | Android | Name |
 |---|---|---|---|
 | In a line of text | 13 | 16 | `Icon.inline` |
 | In a tinted badge | 15 | 20 | `Icon.badge` |
 | In a row | 18 | 20 | `Icon.row` |
 | In a bar, in the composer | 20 | 24 | `Icon.bar` |
+| The badge on a page with nothing to show, how high | 28 | 28 | `Icon.state` |
+
+| Ring | iPhone | Android | Name |
+|---|---|---|---|
+| In a line of text | 14 | 14 | `Ring.inline` |
+| In a button, in a row, at the end of a list | 16 | 16 | `Ring.row` |
+| Alone on a page or in a box | 22 | 22 | `Ring.alone` |
 
 | Tile | iPhone | Android | Name |
 |---|---|---|---|
@@ -326,11 +351,22 @@ Allowed distances: 2, 4, 6, 8, 12, 16, 20, 24, 32.
 
 Pinned conversations in the sidebar, then “9 more”. One more than this shows all: 5 (`Limit.pinned`).
 Text size in per cent from which a name in the sidebar has two lines, its time or its number a line of its own, and the model a line of its own in the composer. On iPhone the accessibility sizes: 150 (`Limit.largeText`).
-Grey rows while a list comes: 5 (`Limit.skeletonRows`).
+Grey rows while a list comes, each as high as the one it stands for: 5 (`Limit.skeletonRows`).
 Lines of a toast: 2 (`Limit.toastLines`).
 Lines of a toast in the accessibility text sizes, on Android from 150 %: 3 (`Limit.toastLinesLargeText`).
 A long name on a chip is shortened in the middle and keeps at least this many characters: 12 (`Limit.chipName`).
 Lines of chips above the text, and half of the next one, which shows that there are more. The rest scrolls: 3 (`Limit.chipLines`).
+
+| Grey bars |  | Name |
+|---|---|---|
+| The bar for a title, how high | 12 | `Bars.title` |
+| The bar for a second line, how high | 10 | `Bars.line` |
+| Between the two | 8 | `Bars.gap` |
+| Ink at, in light | 8 % | `Bars.light` |
+| Ink at, in dark | 10 % | `Bars.dark` |
+| Rows with one line: how wide, of the room for the text | 24 %, 46 %, 58 %, 40 %, 66 % | `Bars.oneWidths` |
+| Rows with two lines: the title. Then from the first again | 62 %, 48 %, 70 % | `Bars.titleWidths` |
+| and its second line | 38 %, 52 %, 30 % | `Bars.lineWidths` |
 
 ## Colours
 
@@ -453,7 +489,7 @@ That is iPhone. Android has the ripple.
 | Large text | Every page works at 200 %: rows grow, two columns become one, nothing is cut off that isn’t cut off at 100 % |
 | Read aloud | Say the thing, its state, then what a tap does. A picture without meaning is silent. Times are said in full: 5 minutes ago |
 | Colour | Never alone: a word, a glyph or a number says the same. Text 4.5 : 1 |
-| Reduce Motion | Fades of 200 ms, or nothing. Nothing turns, nothing flies. One exception: the ring on top of a list goes on, it says that something works |
+| Reduce Motion | Fades of 200 ms, or nothing. Nothing flies. Only a ring that says something works goes on turning |
 | Touch | 44 on iPhone and Watch, 48 on Android, also when the picture is smaller |
 
 ## Motion
@@ -464,7 +500,7 @@ That is iPhone. Android has the ripple.
 | What moves | Position, size and opacity. No blur, no shadow, no colour that runs |
 | How long | 500 ms at most. Launch is the one exception: 1 s, once |
 | Nothing waits for it | What moves can be tapped, and the next change starts from where it is |
-| Reduce Motion | On iPhone and Watch, and with animations off on Android: a fade of 200 ms, or nothing. Nothing turns, nothing flies, no halo. One exception: the ring on top of a list goes on, it says that something works |
+| Reduce Motion | On iPhone and Watch, and with animations off on Android: a fade of 200 ms, or nothing. Nothing flies, no halo, grey bars stand still. A ring that says something works goes on turning |
 
 | Spring | Response | Damping | Android | Name |
 |---|---|---|---|---|
@@ -488,6 +524,10 @@ That is iPhone. Android has the ripple.
 |---|---|---|
 | What was grey bars becomes content. Also everything under Reduce Motion | 200 ms | `Motion.Base.fade` |
 | A toast and suggestions come up by | 8 | `Motion.Base.rise` |
+
+| Ring |  | Name |
+|---|---|---|
+| The ring of something that works goes round once, at an even pace | 1000 ms | `Motion.Ring.turn` |
 
 | Word |  | Name |
 |---|---|---|
@@ -674,8 +714,10 @@ That is iPhone. Android has the ripple.
 | This version of Antigravity can’t browse folders. Enter a path above. | 这个版本的 Antigravity 暂不支持浏览文件夹，请在上方输入路径。 | Under the path in Choose folder, when the Antigravity on the computer is too old to list folders | This computer can’t show its folders yet |
 | Needs an update | 需要更新 | The Antigravity on the computer is too old for it | Needs PC update |
 | Update | 更新 | Shows how to update Antigravity or this app. In the title it stands before the name of what is behind: Update Antigravity, and under it the computer; Update PocketIon | Update PC, Upgrade · 更新电脑端 |
+| Sign in to Google | 重新登录 Google | The one button under that sentence | Retry, Sign in with Google Again |
 | Not available | 不可用 | Only read aloud, for a row that can’t be picked. Its second line says why | Disabled |
 | Edit | 编辑 | Puts a message back into the box | Modify, Re-edit |
+| Working | 正在处理 | Only read aloud: the button you tapped is at it, the ring says it to the eye | Loading, Processing, Please wait |
 | Earlier messages | 更早消息 | On top of a conversation, the button that gets more | Load earlier messages |
 | Getting earlier messages | 正在获取更早消息 | On top of a conversation, while they come, for more than 2 s | Loading earlier messages |
 | Slow connection | 网络较慢 | On top of a conversation, while they come, for more than 10 s | Slow network |
@@ -816,6 +858,9 @@ That is iPhone. Android has the ripple.
 | On your computer | 在电脑上看 | Only the computer can show it | Not supported |
 | New kind of item | 新类型的内容 | The iPhone sent something this Watch doesn’t know | Unknown, Unsupported |
 | Update PocketIon | 更新 PocketIon | The line under it | Please upgrade the app |
+| Retrying | 正在重试 | Only read aloud, for Retry while it works | Loading Retry |
+| New conversations show up here. | 新对话会显示在这里。 | The line under No conversations yet, in Search | The title alone |
+| Pick another folder above. | 可以在上方换一个文件夹。 | The line under This folder is empty | The title alone |
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
 | No matches for “{what}” | 没有找到“{what}” | A search without results | No results |
@@ -823,11 +868,12 @@ That is iPhone. Android has the ripple.
 | {what} answered with an error. | {what} 返回了错误。 | The second line when something came back that the app can’t use. what: its name | HTTP 500, what the computer wrote |
 | {what} refused access | {what} 拒绝了访问 | The title when the computer said no to this phone. what: its name | Host rejected access, 401, 403 |
 | Sign in again on {what}, then retry. | 请在 {what} 上重新登录，然后重试。 | The computer rejected this phone. what: its name | Unauthorized, HTTP 401 |
-| Loading {what} | 正在加载{what} | Only read aloud, while grey bars show. what: artifacts · 产物 | Loading… |
+| Loading {what} | 正在加载{what} | Only read aloud, for grey bars and for a ring that stands alone. what: artifacts · 产物 | Loading… |
 | You can start on {what}. | 可以先从 {what} 开始。 | After why the branches didn’t load. what: the default branch | Use {what} for now |
 | Last seen {what} | {what}在线 | After Offline, when we know it. what: a time in a line with other words, 2h ago · 2 小时前 | Last online, Last active |
 | {what} copied | 已复制{what} | The toast after a tap that copies. what: Path · 路径 | Copied to clipboard |
 | Connecting to {what} | 正在连接 {what} | Under grey bars or a ring, after 2 s. what: the computer’s name | Loading, Please wait |
+| No {what} yet | 还没有{what} | The title where a list will be. what: automations · 自动化 | Nothing here · 暂无 |
 | Couldn’t find {what} | 没有找到 {what} | The computer doesn’t know a skill any more, under the message that asked for it. what: its name | Unknown skill, Skill not found |
 | Remove {what} | 移除 {what} | The ✕ of a chip, only read aloud. what: /automation | Remove workflow, Tap to remove |
 | {what}, command | {what}，命令 | A chip, only read aloud. what: /automation | Workflow |
@@ -855,6 +901,7 @@ That is iPhone. Android has the ripple.
 | Failed after {what} | 工作 {what} 后失败 | A turn that ended with an error. what: 12s | Error |
 | {what} document | {what} 文档 | The kind of a file, under its name. what: Word | .docx |
 | {what} plugin | {what} 插件 | A plugin the agent offers, as a card. what: its name | Extension |
+| Add them in Antigravity on {what}. | 请在 {what} 的 Antigravity 中添加。 | The line under No plugins yet, No skills yet, No rules yet, No custom agents yet. what: the computer’s name | The title alone |
 
 ## Time and numbers
 

@@ -72,6 +72,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -83,6 +84,7 @@ import dev.antigravity.shared.markdown.MarkdownBlock
 import dev.antigravity.shared.markdown.MarkdownInline
 import dev.antigravity.shared.markdown.MarkdownTableAlignment
 import dev.antigravity.shared.markdown.MarkdownTableLayoutPolicy
+import dev.antigravity.shared.model.TopBarPolicy
 import dev.antigravity.shared.model.UeSpec
 import kotlin.math.max
 import kotlin.math.min
@@ -839,6 +841,7 @@ internal fun ReplyTableFullScreen(
     PocketIonFullScreenFrame(
         title = title,
         subtitle = tr("$columns columns, $rows ${if (rows == 1) "row" else "rows"}", "$columns 列，$rows 行"),
+        titleOverflow = TextOverflow.MiddleEllipsis,
         onClose = onDismiss,
         closeTag = "markdown-table-close",
         containerTag = "markdown-table-full-screen",
@@ -852,7 +855,7 @@ internal fun ReplyTableFullScreen(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = innerPadding.calculateTopPadding() + LocalPocketIonStyle.current.spacing.s12),
+                .padding(top = innerPadding.calculateTopPadding() + TopBarPolicy.contentTop().dp),
         ) {
             WideTable(model, maxWidth, onLinkClick)
         }

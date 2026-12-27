@@ -8,6 +8,7 @@ import dev.antigravity.shared.model.GitHubPullRequestInfo
 import dev.antigravity.shared.model.QueuedMessageEditOutcome
 import dev.antigravity.shared.model.QueuedMessageItem
 import dev.antigravity.shared.model.QueuedMessageSlot
+import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.SideQuestionMessage
 import dev.antigravity.shared.model.SideQuestionThread
@@ -152,8 +153,9 @@ public data class OrchestrationState(
     public val swarmBoard: SwarmBoardPayload? = null,
     public val swarmBoardCascadeId: String? = null,
     public val isLoadingSwarmBoard: Boolean = false,
-    /** Why the last refresh brought nothing. What was there stays in [swarmBoard]. */
+    /** Why the last read of the board failed, kept until the next one has ended; [swarmBoard] is still the one before. */
     public val swarmBoardFailure: SheetListFailure? = null,
+    /** When the computer last said what is on the board, or that there is none. `null`: nobody knows yet. */
     public val swarmBoardUpdatedAtEpochMs: Long? = null,
     public val swarmMemberFilter: String? = null,
     public val queuedMessages: List<QueuedMessageItem> = emptyList(),
@@ -994,12 +996,15 @@ public class OrchestrationAndSideChannelStore(
      * 2. SWR instant projection of stale cached boards (silent background refresh without clearing UI).
      * 3. Per-`cascadeId` in-flight coalescing so rapid re-opens share one single RPC.
      * 4. Bounded LRU eviction (`maxEntries = 12` by default).
+     *
+     * @param channel how the computer is reached: it says whose sign-in a refused read is about
      */
     public suspend fun refreshSwarmBoard(
         cascadeId: String,
         isConversationRunning: Boolean = false,
         forceRefresh: Boolean = false,
         protectedCascadeIds: Set<String> = emptySet(),
+        channel: RemoteConnectionChannel? = null,
         fetcher: suspend () -> SwarmBoardPayload?,
     ): SwarmBoardPayload? {
         val cleanId = cascadeId.trim()
@@ -1134,17 +1139,25 @@ public class OrchestrationAndSideChannelStore(
                 }
             }
             deferred.completeExceptionally(e)
-            _state.update { prev ->
-                if (prev.swarmBoardCascadeId != null && prev.swarmBoardCascadeId != cleanId) {
-                    prev
-                } else {
-                    prev.copy(
-                        isLoadingSwarmBoard = false,
-                        swarmBoardFailure = SheetListFailure.from(e),
-                    )
-                }
-            }
+            recordSwarmBoardFailure(cleanId, SheetListFailure.from(e, channel))
             staleBoard
+        }
+    }
+
+    /** @param failure `null`: the computer has no such list, so there is none to wait for */
+    internal fun recordSwarmBoardFailure(cascadeId: String, failure: SheetListFailure?) {
+        _state.update { prev ->
+            if (prev.swarmBoardCascadeId != null && prev.swarmBoardCascadeId != cascadeId) {
+                prev
+            } else {
+                prev.copy(
+                    swarmBoardCascadeId = cascadeId,
+                    isLoadingSwarmBoard = false,
+                    swarmBoardFailure = failure,
+                    swarmBoardUpdatedAtEpochMs =
+                        if (failure == null) currentTimeMillis() else prev.swarmBoardUpdatedAtEpochMs,
+                )
+            }
         }
     }
 

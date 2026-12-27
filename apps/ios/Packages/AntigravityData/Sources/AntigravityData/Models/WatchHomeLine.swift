@@ -108,10 +108,10 @@ public extension WatchHomeLine {
             return WatchHomeLine(words, tone: .amber, rest: host)
         case .running:
             guard let host else {
-                return WatchHomeLine(session.plan?.words(language) ?? PocketIonWords.working(language))
+                return WatchHomeLine(session.plan?.words(language) ?? PocketIonWords.agentWorking(language))
             }
             let part = session.plan.map { "\($0.done)" + PocketIonWords.outOf("\($0.total)", language) }
-            return WatchHomeLine(host, rest: part ?? PocketIonWords.working(language))
+            return WatchHomeLine(host, rest: part ?? PocketIonWords.agentWorking(language))
         case .done:
             return ended(PocketIonWords.done(language), session, host, tone: .soft)
         case .idle:

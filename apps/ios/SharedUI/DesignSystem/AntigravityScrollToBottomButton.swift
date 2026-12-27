@@ -283,7 +283,7 @@ public struct AntigravityScrollToBottomButton: View {
             .animation(morphAnimation, value: isExpandedBadge)
             .animation(morphAnimation, value: unreadCount)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AntigravityLiquidGlassPressButtonStyle())
         .accessibilityLabel(resolvedAccessibilityLabel)
         .accessibilityIdentifier(accessibilityIdentifier)
     }

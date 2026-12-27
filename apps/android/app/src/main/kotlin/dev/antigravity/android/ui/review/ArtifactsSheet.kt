@@ -26,6 +26,7 @@ import dev.antigravity.android.core.ui.components.toContentState
 import dev.antigravity.android.core.ui.components.toLastRow
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.googleSignInFor
 import dev.antigravity.android.ui.links.rememberLinkOpener
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.ConversationSyncState
@@ -44,6 +45,7 @@ import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.GitHubPullRequestInfo
 import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.SheetListState
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.codeChangesTitle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -175,12 +177,13 @@ fun ArtifactsSheet(
         onDismiss = onDismiss,
         modifier = modifier.testTag("sheet-conversation-overview"),
         state = load.state.toContentState(
-            emptyTitle = tr("No artifacts yet", "暂无产物"),
+            emptyTitle = UeWords.noneYet(tr("artifacts", "产物"), lang),
             emptyMessage = tr("Plans, files and recordings show up here.", "计划、文件和录屏会出现在这里。"),
             onRetry = load.retry,
+            signIn = load.signIn,
         ),
         skeleton = SheetSkeleton(tabs = true, sectionTitle = true, what = tr("artifacts", "产物")),
-        lastRow = links.lastRow(lang) ?: load.state.toLastRow(load.retry),
+        lastRow = links.lastRow(lang) ?: load.state.toLastRow(load.retry, load.signIn),
         tags = SheetTags(refresh = "artifacts-pull-refresh", empty = "overview-empty-state", failed = "artifacts-failed"),
         onRefresh = load.pull,
         page = (drilldownTarget as? ArtifactsSheetDrilldown.FileDiff)?.let { target ->
@@ -257,6 +260,7 @@ fun ArtifactsSheet(
     // A window of its own, over the sheet's.
     (drilldownTarget as? ArtifactsSheetDrilldown.Artifact)?.let { target ->
         RichArtifactViewerSheet(
+            coordinator = coordinator,
             artifact = target.artifact,
             conversationTitle = conversationTitle.takeIf { it.isNotBlank() },
             onDismiss = { drilldownTarget = null },
@@ -293,7 +297,7 @@ private fun SheetListScope.changedFiles(
 }
 
 @Composable
-private fun rememberSummary(coordinator: AntigravityCoreCoordinator, cascadeId: String): State<CascadeSummary?> {
+internal fun rememberSummary(coordinator: AntigravityCoreCoordinator, cascadeId: String): State<CascadeSummary?> {
     fun find(sync: ConversationSyncState): CascadeSummary? = sync.summaries.firstOrNull {
         it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
     }
@@ -304,8 +308,16 @@ private fun rememberSummary(coordinator: AntigravityCoreCoordinator, cascadeId: 
     )
 }
 
-/** @param pull null where the list can't be pulled. */
-private class ArtifactsLoad(val state: SheetListState, val retry: () -> Unit, val pull: (suspend () -> Unit)?)
+/**
+ * @param signIn when only a new Google sign-in helps.
+ * @param pull null where the list can't be pulled.
+ */
+private class ArtifactsLoad(
+    val state: SheetListState,
+    val retry: () -> Unit,
+    val signIn: (() -> Unit)?,
+    val pull: (suspend () -> Unit)?,
+)
 
 /**
  * Asks the computer for the list when the sheet opens, after Retry, and when the computer comes back. Someone waits for
@@ -406,6 +418,7 @@ private fun rememberArtifactsLoad(
             isPhoneOffline = !coordinator.isVerificationMode && !connection.isDeviceNetworkReachable,
         ),
         retry = ::load,
+        signIn = googleSignInFor(failure),
         pull = pull.takeIf { !coordinator.isVerificationMode && connection.hasPairedBackend },
     )
 }

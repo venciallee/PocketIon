@@ -1,9 +1,7 @@
 package dev.antigravity.android.ui.review
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -12,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -19,7 +18,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -28,6 +26,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -36,22 +35,24 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.antigravity.android.core.ui.components.AntigravityFileIcon
-import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceMoreLoader
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
 import dev.antigravity.android.core.ui.components.MarkdownAgentEmbedCard
-import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonLoadingState
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
-import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSheetPage
+import dev.antigravity.android.core.ui.components.PocketIonStateCard
+import dev.antigravity.android.core.ui.components.PocketIonStateCardPlace
+import dev.antigravity.android.core.ui.components.PocketIonWaitingRoom
+import dev.antigravity.android.core.ui.components.PocketIonWayOut
 import dev.antigravity.android.core.ui.components.SheetAction
 import dev.antigravity.android.core.ui.components.SheetHeader
 import dev.antigravity.android.core.ui.components.SheetKind
 import dev.antigravity.android.core.ui.components.SheetListScope
 import dev.antigravity.android.core.ui.components.SheetTab
 import dev.antigravity.android.core.ui.components.SheetTags
+import dev.antigravity.android.core.ui.components.rememberPocketIonLoadingState
 import dev.antigravity.android.core.ui.components.tabs
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
@@ -60,21 +61,27 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.chat.CopiedMark
 import dev.antigravity.android.ui.chat.rememberCopiedMark
+import dev.antigravity.android.ui.conversationPageContent
+import dev.antigravity.android.ui.isFailure
+import dev.antigravity.android.ui.rememberConversationComputer
+import dev.antigravity.android.ui.rememberPageRetry
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.DiffLoadFailure
 import dev.antigravity.shared.markdown.MarkdownEmbedKind
+import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CodeActionPayload
 import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.DiffLine
 import dev.antigravity.shared.model.EmbedResourceSource
 import dev.antigravity.shared.model.FilePatchDiff
+import dev.antigravity.shared.model.PageContent
 import dev.antigravity.shared.model.ResolvedEmbedResource
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
 
 private enum class SingleFileDisplayMode {
     DIFF,
@@ -107,7 +114,7 @@ fun SingleFileDiffSheet(
         action = file.copyAction(copied, language),
         tags = SingleFileTags,
         pinned = openReview?.takeIf { file.changedFiles > 1 }?.let { open -> { ReviewAllFilesButton(file.changedFiles, open) } },
-    ) { openedFile(coordinator, file, copied, language, openReview) }
+    ) { openedFile(coordinator, file, language, openReview) }
 }
 
 /** The same as a page of the sheet it was opened from. */
@@ -128,7 +135,7 @@ internal fun SingleFileDiffPage(
         action = file.copyAction(copied, language),
         tags = SingleFileTags,
         pinned = openReview?.takeIf { file.changedFiles > 1 }?.let { open -> { ReviewAllFilesButton(file.changedFiles, open) } },
-    ) { openedFile(coordinator, file, copied, language, openReview) }
+    ) { openedFile(coordinator, file, language, openReview) }
 }
 
 private val SingleFileTags = SheetTags(action = "btn-single-file-copy", title = "single-file-diff-title")
@@ -153,12 +160,14 @@ private class OpenedFile(
     /** "L1–120", when only a part of the file was read. */
     val readLines: String?,
     val hasPreview: Boolean,
-    val description: String,
     val changedFiles: Int,
-    val isLoading: Boolean,
+    val content: PageContent,
+    val loading: PocketIonLoadingState,
+    /** Why the last read failed. It stays while it is tried again. */
     val failure: DiffLoadFailure?,
-    /** Which computer was asked, `null` when it isn't known. */
-    val computerName: String?,
+    val isTryingAgain: Boolean,
+    /** Which computer was asked, empty when it isn't known. */
+    val computerName: String,
     val toCopy: String,
     val onShow: (SingleFileDisplayMode) -> Unit,
     val onRetry: () -> Unit,
@@ -185,11 +194,9 @@ private fun OpenedFile.copyAction(copied: CopiedMark, language: AppLanguage): Sh
 }
 
 private const val COPIED_FILE = "file"
-private const val COPIED_PATH = "path"
 
 @Composable
 private fun rememberOpenedFile(coordinator: AntigravityCoreCoordinator, filePath: String, stepIndex: Int?): OpenedFile {
-    val scope = rememberCoroutineScope()
     val chatSlice by remember(coordinator) {
         coordinator.chatState
             .map { it.activeCascadeId to it.activeSteps }
@@ -201,7 +208,6 @@ private fun rememberOpenedFile(coordinator: AntigravityCoreCoordinator, filePath
     )
     val activeCascadeId = chatSlice.first
     val activeSteps = chatSlice.second
-    val computerName = rememberConversationComputerName(coordinator, activeCascadeId)
     val reviewState by coordinator.reviewStore.state.collectAsStateWithLifecycle()
 
     val matchedStep = remember(activeSteps, filePath, stepIndex) {
@@ -304,8 +310,8 @@ private fun rememberOpenedFile(coordinator: AntigravityCoreCoordinator, filePath
     }
     var displayMode by remember(filePath) { mutableStateOf(SingleFileDisplayMode.DIFF) }
     var remoteResource by remember(filePath) { mutableStateOf<ResolvedEmbedResource?>(null) }
-    var isLoadingRemote by remember(filePath) { mutableStateOf(false) }
-    var hasFinishedInitialLoad by remember(filePath) { mutableStateOf(false) }
+    /** The computer was asked and said what it has of this file. */
+    var hasAnswer by remember(filePath) { mutableStateOf(false) }
     var loadFailure by remember(filePath) { mutableStateOf<DiffLoadFailure?>(null) }
 
     val resolvedTextContent = remember(matchedCodeAction, matchedViewFile, remoteResource) {
@@ -357,13 +363,13 @@ private fun rememberOpenedFile(coordinator: AntigravityCoreCoordinator, filePath
     val latestIsBinaryMediaFile by rememberUpdatedState(isBinaryMediaFile)
     val loadIfNeeded: suspend (Boolean) -> Unit = { forceTurnDiffReload ->
         val cascadeId = activeCascadeId
+        // Without a computer to ask the read ends at once and says nothing: that is no answer.
+        val asksComputer = coordinator.connectionStore.activeClient() != null
         try {
             if (!coordinator.isVerificationMode && cascadeId.isNotBlank()) {
-                loadFailure = null
                 val needsStepRepair = !latestHasValidFilePath ||
                     (latestResolvedDiffLines.isEmpty() && latestResolvedTextContent == null && latestResolvedRichResource == null)
                 if (stepIndex != null && needsStepRepair) {
-                    isLoadingRemote = true
                     try {
                         coordinator.repairStepDetailIfNeeded(stepIndex = stepIndex, cascadeId = cascadeId)
                     } catch (e: CancellationException) {
@@ -373,23 +379,16 @@ private fun rememberOpenedFile(coordinator: AntigravityCoreCoordinator, filePath
                     }
                 }
                 if (latestIsBinaryMediaFile) {
+                    var failure: SheetListFailure? = null
                     if (latestHasValidFilePath && (forceTurnDiffReload || latestResolvedRichResource == null)) {
-                        isLoadingRemote = true
-                        val fetched = try {
-                            coordinator.resolveEmbedResource(uri = latestEffectiveFilePath, cascadeId = cascadeId)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Throwable) {
-                            null
-                        }
-                        if (fetched != null) {
-                            remoteResource = fetched
-                        }
+                        val file = coordinator.readConversationFile(latestEffectiveFilePath, cascadeId)
+                        file.resource?.let { remoteResource = it }
+                        failure = file.failure
                     }
+                    loadFailure = failure?.asDiffFailure()
                 } else {
                     val hasNoDiffs = coordinator.reviewStore.state.value.diffs.isEmpty()
                     if (latestResolvedDiffLines.isEmpty() && (forceTurnDiffReload || hasNoDiffs)) {
-                        isLoadingRemote = true
                         val matchedSummary = coordinator.conversationSyncStore.state.value.summaries.firstOrNull {
                             it.cascadeId == cascadeId ||
                                 dev.antigravity.shared.model.AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
@@ -402,49 +401,65 @@ private fun rememberOpenedFile(coordinator: AntigravityCoreCoordinator, filePath
                             isCloudHint = matchedSummary?.isCloud == true,
                         )
                     }
+                    var signInFailure: SheetListFailure? = null
                     if (latestResolvedDiffLines.isEmpty() &&
                         latestResolvedTextContent == null &&
                         latestResolvedRichResource == null &&
                         latestHasValidFilePath
                     ) {
-                        isLoadingRemote = true
-                        val fetched = try {
-                            coordinator.resolveEmbedResource(uri = latestEffectiveFilePath, cascadeId = cascadeId)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Throwable) {
-                            null
-                        }
-                        if (fetched != null) {
-                            remoteResource = fetched
-                        }
+                        val file = coordinator.readConversationFile(latestEffectiveFilePath, cascadeId)
+                        file.resource?.let { remoteResource = it }
+                        // A file that is gone is no failure: the computer has said what changed in it, or that nothing did.
+                        signInFailure = file.failure?.takeIf { it.kind == SheetListFailure.Kind.SIGN_IN }
                     }
-                    if (latestResolvedDiffLines.isEmpty() &&
+                    val hasNothing = latestResolvedDiffLines.isEmpty() &&
                         latestResolvedTextContent == null &&
                         latestResolvedRichResource == null &&
                         remoteResource == null
-                    ) {
-                        loadFailure = coordinator.reviewStore.state.value.turnDiffLoadFailure
-                    }
+                    // Until here the last failure stays: its card is what is tried again.
+                    loadFailure = (coordinator.reviewStore.state.value.turnDiffLoadFailure ?: signInFailure?.asDiffFailure())
+                        .takeIf { hasNothing }
                 }
+                hasAnswer = hasAnswer || (asksComputer && loadFailure == null)
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Throwable) {
-            if (!latestIsBinaryMediaFile) {
-                loadFailure = coordinator.reviewStore.state.value.turnDiffLoadFailure
-            }
-        } finally {
-            isLoadingRemote = false
-            hasFinishedInitialLoad = true
+        } catch (e: Exception) {
+            coordinator.connectionStore.recordDiagnosticEvent("FileDiff.failed", e.message.orEmpty())
+            loadFailure = coordinator.reviewStore.state.value.turnDiffLoadFailure
+                ?: SheetListFailure(SheetListFailure.Kind.OTHER, e.message.orEmpty()).asDiffFailure()
         }
     }
 
-    LaunchedEffect(filePath, stepIndex, activeCascadeId) {
+    val activeSummary by remember(coordinator, activeCascadeId) {
+        coordinator.syncState
+            .map { sync ->
+                sync.summaries.firstOrNull {
+                    it.cascadeId == activeCascadeId ||
+                        AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, activeCascadeId)
+                }
+            }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val computer = rememberConversationComputer(coordinator, activeSummary, activeCascadeId)
+    // Without a computer to ask the read ends at once and says nothing: it runs again when there is one.
+    LaunchedEffect(filePath, stepIndex, activeCascadeId, computer.canAnswer) {
         loadIfNeeded(false)
     }
-    val isLoading = isLoadingRemote || reviewState.isLoadingTurnDiff ||
-        (!hasFinishedInitialLoad && !coordinator.isVerificationMode)
+    val retry = rememberPageRetry(coordinator, filePath)
+    val loadAgain: () -> Unit = { retry.run(computer) { loadIfNeeded(true) } }
+    val hasNothingToShow = resolvedDiffLines.isEmpty() && resolvedTextContent.isNullOrEmpty() &&
+        (resolvedRichResource == null || !hasValidFilePath)
+    val pageContent = retry.shown(
+        now = conversationPageContent(
+            hasContent = !hasNothingToShow,
+            hasRead = hasAnswer || coordinator.isVerificationMode || activeCascadeId.isBlank(),
+            failure = loadFailure?.reason,
+            computer = computer,
+        ),
+        computer = computer,
+    )
+    val loading = rememberPocketIonLoadingState(isLoading = pageContent == PageContent.BARS, atOnce = true)
 
     val copyablePayload = remember(effectiveMode, resolvedDiffLines, resolvedTextContent, displayPath) {
         when {
@@ -481,21 +496,21 @@ private fun rememberOpenedFile(coordinator: AntigravityCoreCoordinator, filePath
         deletions = deletionsCount,
         readLines = matchedViewFile?.takeIf { !isBinaryMediaFile }?.let { "L${it.startLine}–${it.endLine}" },
         hasPreview = resolvedRichResource != null && hasValidFilePath,
-        description = matchedCodeAction?.takeIf { it.hasMeaningfulDescription }?.description.orEmpty(),
         changedFiles = effectiveDiffs.size,
-        isLoading = isLoading,
+        content = pageContent,
+        loading = loading,
         failure = loadFailure,
-        computerName = computerName,
+        isTryingAgain = retry.isRunning,
+        computerName = computer.name,
         toCopy = copyablePayload,
         onShow = { displayMode = it },
-        onRetry = { scope.launch { loadIfNeeded(true) } },
+        onRetry = loadAgain,
     )
 }
 
 private fun SheetListScope.openedFile(
     coordinator: AntigravityCoreCoordinator,
     file: OpenedFile,
-    copied: CopiedMark,
     language: AppLanguage,
     onOpenReview: (() -> Unit)?,
 ) {
@@ -511,30 +526,40 @@ private fun SheetListScope.openedFile(
         )
     }
     when {
+        file.loading.isWaiting -> section(isOneText = true) {
+            item(key = "loading") {
+                PocketIonWaitingRoom(
+                    loading = file.loading,
+                    says = ComputerWords.connectingTo(file.computerName, language),
+                    wayOut = PocketIonWayOut(UeWords.retry(language), file.onRetry),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    DiffSkeletonRows(
+                        label = tr("the changes of this file", "此文件的变更"),
+                        modifier = Modifier
+                            .background(LocalPocketIonStyle.current.colors.surfaceCodeBlock)
+                            .padding(vertical = LocalPocketIonStyle.current.spacing.s8)
+                            .testTag("single-file-loading-skeleton"),
+                    )
+                }
+            }
+        }
         file.mode == SingleFileDisplayMode.DIFF && file.diffLines.isNotEmpty() -> changes(file, language)
         file.mode == SingleFileDisplayMode.CONTENT && file.textLines.isNotEmpty() -> wholeFile(file, language)
         file.hasPreview -> item(key = "preview") { FilePreview(coordinator, file) }
-        file.isLoading -> item(key = "loading") {
-            DiffLoadingSkeleton(
-                contentDescription = UeWords.loading(language.t("file changes", "文件变更"), language),
-                rowCount = 3,
-                modifier = Modifier.testTag("single-file-loading-skeleton"),
-            )
-        }
-        file.failure != null -> item(key = "failure") {
-            DiffLoadFailureView(
+        file.content.isFailure -> item(key = "failure") {
+            DiffNothingCard(
+                content = file.content,
                 failure = file.failure,
                 computerName = file.computerName,
-                title = if (file.failure.kind == DiffLoadFailure.Kind.OTHER) {
-                    UeWords.couldnt(language.t("load this file’s changes", "加载这个文件的变更"), language)
-                } else {
-                    null
-                },
+                what = tr("load this file’s changes", "加载这个文件的变更"),
+                place = PocketIonStateCardPlace.SHEET,
+                isTryingAgain = file.isTryingAgain,
                 onRetry = file.onRetry,
             )
         }
         else -> item(key = "nothing") {
-            NothingToShow(file, copied, canRetry = !coordinator.isVerificationMode, onOpenReview = onOpenReview)
+            NothingToShow(file, canRetry = !coordinator.isVerificationMode, onOpenReview = onOpenReview)
         }
     }
 }
@@ -600,56 +625,34 @@ private fun FilePreview(coordinator: AntigravityCoreCoordinator, file: OpenedFil
     }
 }
 
+/** The computer answered and gave no lines for this file. Its path is copied with the button in the header. */
 @Composable
-private fun NothingToShow(file: OpenedFile, copied: CopiedMark, canRetry: Boolean, onOpenReview: (() -> Unit)?) {
-    val style = LocalPocketIonStyle.current
-    val language = LocalAppLanguage.current
+private fun NothingToShow(file: OpenedFile, canRetry: Boolean, onOpenReview: (() -> Unit)?) {
     val isMedia = file.embedKind.isBinaryRichPreview
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(vertical = style.spacing.s28),
-        verticalArrangement = Arrangement.spacedBy(style.spacing.s12),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        AntigravityFileIcon(path = file.path, container = AntigravityFileIconContainer.ANDROID_ROW_BOX)
-        if (file.description.isNotBlank()) {
-            Text(
-                text = file.description,
-                style = style.typography.bodyMedium,
-                color = style.colors.inkReading,
-                textAlign = TextAlign.Center,
-            )
-        }
-        Text(
-            text = ComputerWords.fill(
-                if (isMedia) {
-                    tr("{name} didn’t send a preview of this file.", "{name} 没有返回此文件的预览。")
-                } else {
-                    tr("{name} didn’t send the line changes for this step.", "{name} 没有返回此步骤的逐行变更。")
-                },
-                file.computerName,
-                language,
-            ),
-            style = style.typography.bodyMedium,
-            color = style.colors.inkSecondary,
-            textAlign = TextAlign.Center,
-        )
-        if (isMedia && file.hasPath && canRetry) {
-            PocketIonPrimaryButton(text = UeWords.retry(language), onClick = file.onRetry, size = PocketIonButtonSize.SMALL_40)
-        }
-        if (file.hasPath) {
-            PocketIonSecondaryButton(
-                text = if (copied.key == COPIED_PATH) tr("Copied path", "已复制路径") else tr("Copy file path", "复制文件路径"),
-                onClick = { copied.copy(COPIED_PATH, FilePatchDiff.cleanDisplayFilePath(file.path)) },
-                size = PocketIonButtonSize.SMALL_40,
-            )
-        } else if (onOpenReview != null && file.changedFiles == 1) {
-            PocketIonSecondaryButton(
-                text = tr("Review changed files", "查看变更文件"),
-                onClick = onOpenReview,
-                size = PocketIonButtonSize.SMALL_40,
-            )
-        }
+    val action: Pair<String, () -> Unit>? = when {
+        isMedia && file.hasPath && canRetry -> UeWords.retry(LocalAppLanguage.current) to file.onRetry
+        !file.hasPath && file.changedFiles == 1 && onOpenReview != null ->
+            tr("Review changed files", "查看变更文件") to onOpenReview
+        else -> null
     }
+    PocketIonStateCard(
+        title = file.name,
+        subtitle = ComputerWords.fill(
+            if (isMedia) {
+                tr("{name} didn’t send a preview of this file.", "{name} 没有返回此文件的预览。")
+            } else {
+                tr("{name} didn’t send the line changes for this step.", "{name} 没有返回此步骤的逐行变更。")
+            },
+            file.computerName,
+            LocalAppLanguage.current,
+        ),
+        place = PocketIonStateCardPlace.SHEET,
+        isWorking = file.isTryingAgain,
+        actionText = action?.first,
+        actionTestTag = "btn-single-file-no-lines",
+        onActionClick = action?.second,
+        modifier = Modifier.testTag("single-file-no-lines"),
+    )
 }
 
 @Composable

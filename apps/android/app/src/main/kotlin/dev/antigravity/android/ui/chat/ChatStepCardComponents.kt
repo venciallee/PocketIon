@@ -21,7 +21,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -71,7 +70,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -122,77 +120,83 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.antigravity.android.core.ui.icons.LineGlyphs
-import dev.antigravity.android.core.ui.icons.SolidGlyphs
-import dev.antigravity.shared.model.MissingSkill
-import dev.antigravity.shared.model.PromptCapsule
-import dev.antigravity.shared.model.PromptCapsuleKind
-import dev.antigravity.shared.model.UeWords
-import kotlin.math.roundToInt
 import dev.antigravity.android.core.ui.components.AntigravityFileIcon
 import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
 import dev.antigravity.android.core.ui.components.FullScreenImagePreviewDialog
 import dev.antigravity.android.core.ui.components.ImagePreviewItem
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonMarkdownContentView
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
+import dev.antigravity.android.core.ui.components.PocketIonWorkingContent
 import dev.antigravity.android.core.ui.components.RemoteArtifactPreviewDialog
 import dev.antigravity.android.core.ui.components.SevenSegmentProgressBar
 import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.components.StepMediaThumbnailTile
 import dev.antigravity.android.core.ui.components.TimedLine
+import dev.antigravity.android.core.ui.components.pocketIonWorking
+import dev.antigravity.android.core.ui.components.rememberWorkingRing
 import dev.antigravity.android.core.ui.components.spokenAs
 import dev.antigravity.android.core.ui.components.statusColorFor
-import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
+import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.android.core.ui.theme.PocketIonStyleConfig
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
+import dev.antigravity.android.core.ui.theme.PocketIonStyleConfig
 import dev.antigravity.android.core.ui.theme.tr
-import dev.antigravity.shared.domain.FailedSendRequest
-import dev.antigravity.shared.domain.OutboxRetryStatus
-import dev.antigravity.shared.markdown.AntigravityMarkdownParser
-import dev.antigravity.shared.model.ApprovalCodeWellMetrics
-import dev.antigravity.shared.model.ApprovalDisplayFormatter
-import dev.antigravity.shared.markdown.MarkdownEmbedKind
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.android.ui.time.TimeText
 import dev.antigravity.android.ui.time.rememberPageSeconds
+import dev.antigravity.shared.domain.FailedSendRequest
+import dev.antigravity.shared.domain.OutboxRetryStatus
+import dev.antigravity.shared.markdown.AntigravityMarkdownParser
+import dev.antigravity.shared.markdown.MarkdownEmbedKind
+import dev.antigravity.shared.model.ApprovalCodeWellMetrics
+import dev.antigravity.shared.model.ApprovalDisplayFormatter
+import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeTimelineRow
-import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.DynamicWorkflowPayload
 import dev.antigravity.shared.model.EvidenceRowPosition
 import dev.antigravity.shared.model.ForkConversationTarget
-import dev.antigravity.shared.model.LongText
-import dev.antigravity.shared.model.UserPromptCapsuleParser
-import dev.antigravity.shared.model.canRevertUserStep
 import dev.antigravity.shared.model.GitHubPullRequestInfo
 import dev.antigravity.shared.model.InteractionDecision
+import dev.antigravity.shared.model.LongText
 import dev.antigravity.shared.model.McpToolCallPayload
 import dev.antigravity.shared.model.MessageDeliveryStrategy
 import dev.antigravity.shared.model.MessageFeedbackKind
+import dev.antigravity.shared.model.MissingSkill
 import dev.antigravity.shared.model.PersistSuggestionType
+import dev.antigravity.shared.model.PromptCapsule
+import dev.antigravity.shared.model.PromptCapsuleKind
 import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.RunCommandPayload
 import dev.antigravity.shared.model.StepDisplayPathFormatter
 import dev.antigravity.shared.model.StepPlanPayload
 import dev.antigravity.shared.model.StepPlanStatus
 import dev.antigravity.shared.model.StepSentence
-import dev.antigravity.shared.model.stepSentence
 import dev.antigravity.shared.model.SubagentPayload
 import dev.antigravity.shared.model.SwarmBoardPayload
 import dev.antigravity.shared.model.TaskBoundaryPayload
 import dev.antigravity.shared.model.TaskChecklistStatus
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeTime
+import dev.antigravity.shared.model.UeWords
+import dev.antigravity.shared.model.UserPromptCapsuleParser
 import dev.antigravity.shared.model.VoiceCallTranscriptSummary
+import dev.antigravity.shared.model.WorkingButton
+import dev.antigravity.shared.model.canRevertUserStep
+import dev.antigravity.shared.model.stepSentence
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -974,7 +978,7 @@ internal fun UserInputStepView(
                                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                                 ) {
                                     if (retryingStatus?.isRetryingNow == true) {
-                                        PocketIonBrandRingSpinner(size = 11.dp)
+                                        PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
                                     } else {
                                         Icon(
                                             imageVector = SolidGlyphs.Clock,
@@ -1151,50 +1155,20 @@ internal fun UserInputStepView(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    TextButton(
+                    PocketIonDestructiveButton(
+                        text = tr("Delete", "删除"),
                         onClick = onDismissFailedSend,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 32.dp)
-                            .testTag("btn-user-failed-dismiss"),
-                    ) {
-                        Text(
-                            text = tr("Delete", "删除"),
-                            style = style.typography.labelMedium,
-                            color = colors.inkSecondary,
-                        )
-                    }
-                    Surface(
+                        size = PocketIonButtonSize.SMALL_40,
+                        textOnly = true,
+                        modifier = Modifier.testTag("btn-user-failed-dismiss"),
+                    )
+                    PocketIonSecondaryButton(
+                        text = if (missingSkill != null) UeWords.edit(LocalAppLanguage.current) else tr("Retry", "重试"),
                         onClick = if (missingSkill != null) onEditFailedSend else onRetryFailedSend,
-                        shape = CircleShape,
-                        color = colors.statusError,
-                        shadowElevation = 0.dp,
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 32.dp)
-                            .testTag(if (missingSkill != null) "btn-user-failed-edit" else "btn-user-failed-retry"),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (missingSkill != null) LineGlyphs.Edit else Icons.Rounded.Refresh,
-                                contentDescription = null,
-                                tint = colors.canvasObsidian,
-                                modifier = Modifier.size(13.dp),
-                            )
-                            Text(
-                                text = if (missingSkill != null) {
-                                    UeWords.edit(LocalAppLanguage.current)
-                                } else {
-                                    tr("Retry", "重试发送")
-                                },
-                                style = style.typography.labelMedium,
-                                color = colors.canvasObsidian,
-                            )
-                        }
-                    }
+                        size = PocketIonButtonSize.SMALL_40,
+                        leadingIcon = if (missingSkill != null) LineGlyphs.Edit else Icons.Rounded.Refresh,
+                        modifier = Modifier.testTag(if (missingSkill != null) "btn-user-failed-edit" else "btn-user-failed-retry"),
+                    )
                 }
             }
         }
@@ -1221,7 +1195,7 @@ private val StepsRailDoneDotSize = 6.dp
 private val StepsRailStatusDotSize = 7.dp
 private val StepsRailFoldRingSize = 8.dp
 private val StepsRailSkipRingSize = 9.dp
-private val StepsRailSpinnerSize = 14.dp
+private val StepsRailSpinnerSize = UeSpec.Ring.INLINE.dp
 private val StepsRailSpinnerStroke = 1.8.dp
 private val StepsRailRingStroke = 1.5.dp
 private val StepsRailLiveMetaGap = 8.dp
@@ -1235,7 +1209,7 @@ private val StepsRailStandaloneTopSpacing = 10.dp
 private val StepsRailStandaloneBottomSpacing = 2.dp
 
 /** The live line and the background tasks: the ring, then the words. */
-private val StepsRailLineSpinnerSize = 13.dp
+private val StepsRailLineSpinnerSize = UeSpec.Ring.INLINE.dp
 private val StepsRailLineSpinnerGap = 8.dp
 
 /**
@@ -1401,10 +1375,7 @@ private fun StepsRailRowContainer(
                 PocketIonBrandRingSpinner(
                     modifier = if (spinnerTestTag != null) Modifier.testTag(spinnerTestTag) else Modifier,
                     size = StepsRailSpinnerSize,
-                    strokeWidth = StepsRailSpinnerStroke,
                     tint = secColor,
-                    trackColor = secColor.copy(alpha = 0.16f),
-                    animated = true,
                 )
             }
         }
@@ -1820,9 +1791,7 @@ private fun StepsRailLineSpinner(animated: Boolean) {
     val ink = LocalPocketIonStyle.current.colors.inkSecondary
     PocketIonBrandRingSpinner(
         size = StepsRailLineSpinnerSize,
-        strokeWidth = StepsRailSpinnerStroke,
         tint = ink,
-        trackColor = ink.copy(alpha = 0.16f),
         animated = animated,
     )
 }
@@ -2784,13 +2753,15 @@ private fun StepPlanList(
             ) {
                 val isCurrent = isRunning && stepItem.status == StepPlanStatus.IN_PROGRESS
                 if (isCurrent) {
-                    PocketIonBrandRingSpinner(
-                        size = StepPlanMarkSize,
-                        strokeWidth = 1.8.dp,
-                        tint = colors.inkReading,
-                        trackColor = colors.inkMuted.copy(alpha = 0.28f),
-                        animated = isAnimated,
-                    )
+                    // As wide as the other marks, so that the steps stay in one line.
+                    Box(modifier = Modifier.size(StepPlanMarkSize), contentAlignment = Alignment.Center) {
+                        PocketIonBrandRingSpinner(
+                            size = UeSpec.Ring.INLINE.dp,
+                            tint = colors.inkReading,
+                            trackColor = colors.inkMuted.copy(alpha = 0.28f),
+                            animated = isAnimated,
+                        )
+                    }
                 } else {
                     StepPlanMark(status = stepItem.status)
                 }
@@ -3073,6 +3044,8 @@ internal fun GenericFallbackInteractionCard(
     step: CascadeStep,
     requested: RequestedInteraction,
     isSubmitting: Boolean = false,
+    /** The answer that is on its way is Deny. */
+    isDenying: Boolean = false,
     failureMessage: String? = null,
     onResolve: (InteractionDecision) -> Unit,
     onRejectWithFeedback: (String) -> Unit = { onResolve(InteractionDecision.Reject) },
@@ -3317,7 +3290,7 @@ internal fun GenericFallbackInteractionCard(
 
             ChatApprovalActionRow(
                 denyText = tr("Deny", "拒绝"),
-                allowText = if (isSubmitting) tr("Allowing…", "允许中…") else tr("Allow", "允许"),
+                allowText = tr("Allow", "允许"),
                 onDeny = { onResolve(InteractionDecision.Reject) },
                 onAllow = { onResolve(InteractionDecision.AllowOnce) },
                 onAllowInConversation = if (supportsScopedAllow) {
@@ -3331,7 +3304,8 @@ internal fun GenericFallbackInteractionCard(
                     null
                 },
                 enabled = !isSubmitting,
-                isAllowLoading = isSubmitting,
+                isDenyLoading = isSubmitting && isDenying,
+                isAllowLoading = isSubmitting && !isDenying,
                 denyTestTag = "btn-generic-gate-deny-${step.stepIndex}",
                 allowTestTag = "btn-generic-gate-allow-${step.stepIndex}",
             )
@@ -3546,7 +3520,7 @@ private fun PlannerResponseStepView(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (isStreamingThought) {
-                        PocketIonBrandRingSpinner(size = 13.dp)
+                        PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
                         Text(
                             text = if (thinkingElapsedSec != null) {
                                 UeTime.clock(thinkingElapsedSec.toLong()).let { tr("Thinking · $it…", "思考中 · $it…") }
@@ -3777,7 +3751,9 @@ private fun PlannerResponseStepView(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     if (isForkingConversation) {
-                                        PocketIonBrandRingSpinner(size = 14.dp)
+                                        PocketIonBrandRingSpinner(
+                                            label = tr("Creating the forked conversation", "正在创建分叉对话"),
+                                        )
                                     } else {
                                         Icon(
                                             imageVector = ChatGlyphs.Branch,
@@ -4937,6 +4913,7 @@ private fun ChatApprovalActionRow(
     onAllowInConversation: (() -> Unit)? = null,
     onAlwaysAllow: (() -> Unit)? = null,
     enabled: Boolean = true,
+    isDenyLoading: Boolean = false,
     isAllowLoading: Boolean = false,
     denyTestTag: String? = null,
     allowTestTag: String? = null,
@@ -4946,8 +4923,13 @@ private fun ChatApprovalActionRow(
     val haptics = LocalHapticFeedback.current
     val pillShape = RoundedCornerShape(24.dp)
     val denyBorderColor = if (colors.isDark) Color.White.copy(alpha = 0.16f) else colors.cardBorder
-    val allowContainerColor = if (enabled) colors.monochromeCtaBackground else colors.surfaceWell
-    val allowContentColor = if (enabled) colors.monochromeCtaForeground else colors.inkMuted
+    val showsDenyRing = rememberWorkingRing(isDenyLoading)
+    val isDenyGrey = WorkingButton.looksDisabled(enabled, isDenyLoading || showsDenyRing)
+    val denyContentColor = if (isDenyGrey) colors.inkMuted else colors.inkReading
+    val showsAllowRing = rememberWorkingRing(isAllowLoading)
+    val isAllowGrey = WorkingButton.looksDisabled(enabled, isAllowLoading || showsAllowRing)
+    val allowContainerColor = if (isAllowGrey) colors.surfaceWell else colors.monochromeCtaBackground
+    val allowContentColor = if (isAllowGrey) colors.inkMuted else colors.monochromeCtaForeground
     val hasScopedAllowMenu = onAllowInConversation != null || onAlwaysAllow != null
     val allowMoreOptionsLabel = tr("More allow options", "更多允许选项")
     val allowAccessibilityDesc = if (hasScopedAllowMenu) {
@@ -4974,8 +4956,9 @@ private fun ChatApprovalActionRow(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .pocketIonWorking(isDenyLoading, tr("Denying…", "拒绝中…"))
                     .clickable(
-                        enabled = enabled && !isAllowLoading,
+                        enabled = WorkingButton.takesTaps(enabled, isDenyLoading),
                         role = Role.Button,
                         onClickLabel = denyText,
                         onClick = onDeny,
@@ -4983,17 +4966,20 @@ private fun ChatApprovalActionRow(
                     .then(if (denyTestTag != null) Modifier.testTag(denyTestTag) else Modifier),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = denyText,
-                    style = style.typography.labelLarge.copy(
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
-                    color = if (enabled && !isAllowLoading) colors.inkReading else colors.inkMuted,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                PocketIonWorkingContent(showsRing = showsDenyRing, color = denyContentColor) { contentModifier ->
+                    Text(
+                        text = denyText,
+                        style = style.typography.labelLarge.copy(
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        color = denyContentColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = contentModifier,
+                    )
+                }
             }
         }
 
@@ -5010,8 +4996,9 @@ private fun ChatApprovalActionRow(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .pocketIonWorking(isAllowLoading, tr("Allowing…", "允许中…"))
                         .combinedClickable(
-                            enabled = enabled && !isAllowLoading,
+                            enabled = WorkingButton.takesTaps(enabled, isAllowLoading),
                             role = Role.Button,
                             onClickLabel = allowText,
                             onLongClickLabel = if (hasScopedAllowMenu) allowMoreOptionsLabel else null,
@@ -5025,28 +5012,13 @@ private fun ChatApprovalActionRow(
                                 null
                             },
                         )
-                        .then(
-                            if (allowAccessibilityDesc != null) {
-                                Modifier.semantics { contentDescription = allowAccessibilityDesc }
-                            } else {
-                                Modifier
-                            },
-                        )
+                        .semantics {
+                            allowAccessibilityDesc?.let { contentDescription = it }
+                        }
                         .then(if (allowTestTag != null) Modifier.testTag(allowTestTag) else Modifier),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    ) {
-                        if (isAllowLoading) {
-                            PocketIonBrandRingSpinner(
-                                size = style.metrics.progressRingInlineSize,
-                                strokeWidth = style.metrics.progressRingStrokeWidth,
-                                tint = allowContentColor,
-                                trackColor = allowContentColor.copy(alpha = 0.22f),
-                            )
-                        }
+                    PocketIonWorkingContent(showsRing = showsAllowRing, color = allowContentColor) { contentModifier ->
                         Text(
                             text = allowText,
                             style = style.typography.labelLarge.copy(
@@ -5057,6 +5029,7 @@ private fun ChatApprovalActionRow(
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = contentModifier,
                         )
                     }
                 }
@@ -5064,7 +5037,7 @@ private fun ChatApprovalActionRow(
 
             if (hasScopedAllowMenu) {
                 DropdownMenu(
-                    expanded = allowMenuExpanded && enabled && !isAllowLoading,
+                    expanded = allowMenuExpanded && WorkingButton.takesTaps(enabled, isAllowLoading),
                     onDismissRequest = { allowMenuExpanded = false },
                     containerColor = colors.surfaceMenu,
                     shape = RoundedCornerShape(style.radii.card),

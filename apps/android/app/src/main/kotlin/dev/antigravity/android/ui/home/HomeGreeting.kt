@@ -31,6 +31,7 @@ import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.withUnscaledMotion
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.ui.launch.LocalLaunchMotion
+import dev.antigravity.shared.model.TopBarPolicy
 import dev.antigravity.shared.model.UeSpec
 import kotlin.math.ln
 import kotlin.math.max
@@ -51,7 +52,8 @@ internal object HomeGreetingMetrics {
     val LargeAir = 16.dp
     val LargeListsBottom = 24.dp
 
-    val SmallTop = 8.dp
+    /** From the bar to what stands first, a banner or the small greeting, and from a banner to that greeting. */
+    val Top = TopBarPolicy.contentTop().dp
     val SmallIconToText = 14.dp
     val SmallToLists = 10.dp
     val SmallListsBottom = 8.dp
@@ -235,7 +237,9 @@ internal fun HomeCanvas(
         val headline = headlineSlot.one(width - edge * 2)
         val list = listsSlot.one(width)
 
-        val top = banner?.height ?: 0
+        val bannerTop = metrics.Top.roundToPx()
+        val bannerHeight = banner?.height ?: 0
+        val top = if (bannerHeight > 0) bannerTop + bannerHeight else 0
         val listHeight = list?.height ?: 0
         val textHeight = (hello?.height ?: 0) + (counts?.height ?: 0)
         val largeIcon = icon?.height ?: 0
@@ -256,7 +260,7 @@ internal fun HomeCanvas(
 
         // Small
         val smallHeight = max(smallIcon, textHeight)
-        val smallTop = top + metrics.SmallTop.roundToPx()
+        val smallTop = top + metrics.Top.roundToPx()
         val smallListsTop = if (icon != null) smallTop + smallHeight + metrics.SmallToLists.roundToPx() else largeListsTop
         val smallTotal = max(
             constraints.minHeight,
@@ -283,7 +287,7 @@ internal fun HomeCanvas(
 
         layout(width, if (isSmall) smallTotal else largeTotal) {
             hero.place(0, if (isSmall) smallTop else largeTop)
-            banner?.place(0, 0)
+            banner?.place(0, bannerTop)
             headline?.placeWithLayer(edge, largeTop + headlineInLarge) {
                 alpha = HomeGreetingPath.headlineAlpha(progress.value) * progress.alpha
             }

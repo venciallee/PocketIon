@@ -57,7 +57,7 @@ struct ApprovalCheckButton: View {
             Task { await store.requestApprovalCheck(cascadeId) }
         } label: {
             HStack(spacing: PocketIonSpacing.s8) {
-                if isChecking { AntigravityRunningArcIndicatorView(isAnimated: true, size: 14) }
+                if isChecking { PocketIonRingSpinner(size: PocketIonSpec.Ring.row) }
                 Text(title(connectionLost: connectionLost, progress: progress))
                     .pocketIonFont(.footnoteSemibold, maxPointSize: 18)
                     .multilineTextAlignment(.center)
@@ -67,7 +67,7 @@ struct ApprovalCheckButton: View {
             .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedOpacity: 0.6))
+        .buttonStyle(AntigravityTactileButtonStyle())
         .disabled(!canCheck)
         .accessibilityIdentifier("btn-chat-check-approval")
     }

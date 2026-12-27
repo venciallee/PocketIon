@@ -11,8 +11,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -47,10 +47,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -71,17 +75,16 @@ import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonMenuDivider
 import dev.antigravity.android.core.ui.components.PocketIonMenuItem
 import dev.antigravity.android.core.ui.components.PocketIonPageSection
-import dev.antigravity.android.core.ui.components.PocketIonPageSectionHeader
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
-import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.StatusDot
+import dev.antigravity.android.core.ui.components.rememberPocketIonLoadingState
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -89,6 +92,10 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.core.ui.theme.wholeLines
+import dev.antigravity.android.ui.awaitedComputer
+import dev.antigravity.android.ui.googleSignInFor
+import dev.antigravity.android.ui.isFailure
+import dev.antigravity.android.ui.rememberPageRetry
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.DeviceSwitchEntryPoint
@@ -100,6 +107,8 @@ import dev.antigravity.shared.model.AutomationRunStatus
 import dev.antigravity.shared.model.AutomationSectionKind
 import dev.antigravity.shared.model.CloudTriggerAuthState
 import dev.antigravity.shared.model.ComputerWords
+import dev.antigravity.shared.model.PageContent
+import dev.antigravity.shared.model.TopBarPolicy
 import dev.antigravity.shared.model.TriggerCredentialExpiryStatus
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeTime
@@ -207,6 +216,21 @@ fun AutomationsScreen(
     }
     val selectedHostScope = connectionState.selectedHostScope
     val hostLabel = automationHostLabel(connectionState, pairedLocalHosts, coordinator.isVerificationMode, lang)
+    val computers = connectionState.automationComputers(pairedLocalHosts, lang)
+    val computer = connectionState.awaitedComputer(
+        name = ComputerWords.joined(computers, lang),
+        isOnline = hostLabel.isOnline,
+        isVerification = coordinator.isVerificationMode,
+    )
+    val retry = rememberPageRetry(coordinator, selectedHostScope)
+    val loadFailure = workspaceState.whyAutomationsAreMissing(connectionState.needsGoogleSignIn)
+    val pageContent = retry.shown(
+        automationsPageContent(workspaceState, automations.isNotEmpty(), computer, loadFailure),
+        computer,
+    )
+    val loading = rememberPocketIonLoadingState(
+        isLoading = pageContent == PageContent.BARS && !isPullRefreshing && !coordinator.isVerificationMode,
+    )
     val canSwitchHost = !coordinator.isVerificationMode && pairedLocalHosts.size > 1
     val hostAccessory: @Composable () -> Unit = {
         AutomationHostAccessory(
@@ -236,7 +260,10 @@ fun AutomationsScreen(
     ).filter { (_, items) -> items.isNotEmpty() }
     val showsFilters = AutomationListPresentation.showsFilters(scheduledItems.size, alwaysOnItems.size, pausedItems.size)
     val activeFilter = sectionFilter?.takeIf { kind -> showsFilters && presentKinds.any { it.first == kind } }
-    val visibleSections = presentKinds.filter { (kind, _) -> activeFilter == null || activeFilter == kind }
+    val visibleSections = presentKinds
+        .filter { (kind, _) -> activeFilter == null || activeFilter == kind }
+        // Bars that have just come stay for a moment, or they would flicker.
+        .takeUnless { loading.isWaiting }.orEmpty()
 
     val cloudHostLabel = UeWords.cloud(lang)
     val hasMultiOriginAutomations = remember(automations, selectedHostScope, pairedLocalHosts) {
@@ -352,10 +379,10 @@ fun AutomationsScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
-                        .padding(start = spacing.s16, end = spacing.s16, top = spacing.s8, bottom = spacing.s32),
+                        .padding(start = spacing.s16, end = spacing.s16, top = TopBarPolicy.contentTop().dp, bottom = spacing.s32),
                     verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
                 ) {
-                    if (showsFilters) {
+                    if (showsFilters && visibleSections.isNotEmpty()) {
                         AutomationFilterStrip(
                             selected = activeFilter,
                             present = presentKinds.map { it.first },
@@ -364,20 +391,28 @@ fun AutomationsScreen(
                         )
                     }
 
-                    // An empty list has one way to start, its own card (atc60).
-                    if (coordinator.isVerificationMode || automations.isNotEmpty()) {
+                    // An empty list has one way to start, its own card. A card that says what failed only offers Retry,
+                    // and an automation can also be written while the computer is offline (atc60). Who has begun to
+                    // write keeps the field, whatever the list does.
+                    val hasFailureCard = pageContent.isFailure && !loading.isWaiting
+                    var isPromptFocused by remember { mutableStateOf(false) }
+                    val isWritingPrompt = isPromptFocused || promptInput.isNotEmpty()
+                    if (coordinator.isVerificationMode || visibleSections.isNotEmpty() || hasFailureCard || isWritingPrompt) {
                         AutomationPromptField(
                             text = promptInput,
                             onTextChange = { promptInput = it },
                             onSubmit = ::submitQuickCreate,
+                            modifier = Modifier.onFocusChanged { isPromptFocused = it.isFocused },
                         )
                     }
 
                     // Load error + Cloud Trigger OAuth / credential expiry / auth notice banners (live mode)
                     if (!coordinator.isVerificationMode) {
-                        val unavailableHosts = workspaceState.unavailableAutomationHostNames
-                        val signInHosts = workspaceState.signInRequiredAutomationHostNames
-                        val loadErr = workspaceState.automationsLoadError
+                        // The card in the place of the list says already why it could not be read.
+                        val saysTheCard = pageContent.isFailure
+                        val unavailableHosts = workspaceState.unavailableAutomationHostNames.takeUnless { saysTheCard }.orEmpty()
+                        val signInHosts = workspaceState.signInRequiredAutomationHostNames.takeUnless { saysTheCard }.orEmpty()
+                        val loadErr = workspaceState.automationsLoadError.takeUnless { saysTheCard }
                             ?: workspaceState.anyAutomationActionError
                             ?: signInHosts.takeIf { it.isNotEmpty() }?.let { hosts ->
                                 ComputerWords.fillAll(
@@ -400,15 +435,20 @@ fun AutomationsScreen(
                                 )
                             }
                         if (!loadErr.isNullOrBlank()) {
+                            val signIn = googleSignInFor(loadFailure)
                             PocketIonStatusBanner(
                                 title = loadErr,
                                 tone = PocketIonBannerTone.ERROR,
-                                actionText = UeWords.retry(lang),
+                                actionText = if (signIn != null) UeWords.signInToGoogle(lang) else UeWords.retry(lang),
                                 actionTestTag = "btn-retry-automations",
                                 isActionWorking = workspaceState.isLoadingAutomations,
                                 onActionClick = {
-                                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                        coordinator.refreshAutomations(silent = false)
+                                    if (signIn != null) {
+                                        signIn()
+                                    } else {
+                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                            coordinator.refreshAutomations(silent = false)
+                                        }
                                     }
                                 },
                                 modifier = Modifier.testTag("automations-error-banner"),
@@ -486,49 +526,20 @@ fun AutomationsScreen(
                         }
                     }
 
-                    // Non-blocking background sync indicator
-                    if (!coordinator.isVerificationMode && workspaceState.isLoadingAutomations && !isPullRefreshing) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("automations-syncing-indicator"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(spacing.s8),
-                        ) {
-                            PocketIonBrandRingSpinner(
-                                size = style.iconSizes.badge,
-                                animated = true,
-                            )
-                            Text(
-                                text = tr("Syncing automations…", "正在同步自动化…"),
-                                style = style.typography.labelMedium,
-                                color = colors.inkMuted,
-                                modifier = Modifier.weight(1f),
-                            )
-                            // With nothing listed yet there is no section to carry it, and a slow computer needs a way out.
-                            if (visibleSections.isEmpty()) hostAccessory()
-                        }
-                    }
-
-                    if (!coordinator.isVerificationMode && automations.isEmpty() && !workspaceState.isLoadingAutomations) {
-                        AutomationsEmptyState(
-                            hasLoaded = workspaceState.hasLoadedAutomations,
-                            isComplete = workspaceState.hasCompleteAutomationList,
-                            offlineHosts = workspaceState.offlineAutomationHostNames,
-                            // With an error, the banner above already offers a retry.
-                            offersRetry = !workspaceState.hasLoadedAutomations &&
-                                workspaceState.automationsLoadError == null && workspaceState.anyAutomationActionError == null,
-                            onRetry = {
-                                scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                    coordinator.refreshAutomations(silent = false)
-                                }
-                            },
-                            hostAccessory = hostAccessory,
-                            onCreateWithPrompt = {
+                    if (!coordinator.isVerificationMode && visibleSections.isEmpty()) {
+                        AutomationsNothing(
+                            content = pageContent,
+                            computers = workspaceState.computersBehind(pageContent, awaited = computers),
+                            loading = loading,
+                            isTryingAgain = retry.isRunning,
+                            onRetry = { retry.run(computer) { coordinator.refreshAutomations(silent = false) } },
+                            onNewAutomation = {
                                 val seed = promptInput.trim()
                                 promptInput = ""
                                 onCreateWithPrompt(seed)
                             },
+                            hostAccessory = hostAccessory,
+                            failure = loadFailure,
                         )
                     }
 
@@ -536,6 +547,7 @@ fun AutomationsScreen(
                         PocketIonPageSection(
                             title = automationSectionTitle(kind, items.size),
                             trailing = if (sectionIndex == 0) hostAccessory else null,
+                            modifier = Modifier.graphicsLayer { alpha = loading.contentAlpha },
                         ) {
                             PocketIonSegmentedGroup {
                                 items.forEachIndexed { index, item ->
@@ -584,89 +596,6 @@ private fun automationSectionTitle(kind: AutomationSectionKind, count: Int): Str
     AutomationSectionKind.SCHEDULED -> tr("Scheduled · $count", "定时运行 · $count")
     AutomationSectionKind.ALWAYS_ON -> "${UeWords.alwaysOn(LocalAppLanguage.current)} · $count"
     AutomationSectionKind.PAUSED -> tr("Paused · $count", "已暂停 · $count")
-}
-
-/** Nothing to list: why that is, what an automation is, and the one way to make the first. */
-@Composable
-internal fun AutomationsEmptyState(
-    hasLoaded: Boolean,
-    isComplete: Boolean,
-    offlineHosts: List<String>,
-    offersRetry: Boolean,
-    onRetry: () -> Unit,
-    hostAccessory: @Composable () -> Unit,
-    onCreateWithPrompt: () -> Unit,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-    Column(verticalArrangement = Arrangement.spacedBy(spacing.s8)) {
-        PocketIonPageSectionHeader(title = tr("Scheduled", "定时运行"), trailing = hostAccessory)
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("automations-empty-card"),
-            shape = RoundedCornerShape(style.radii.card),
-            color = colors.surfaceElevated,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(spacing.s16),
-                verticalArrangement = Arrangement.spacedBy(spacing.s12),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(spacing.s16),
-                ) {
-                    PocketIonLeadingIconBox(icon = SolidGlyphs.Clock, slot = PocketIonAccentSlot.VIOLET)
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(spacing.s2)) {
-                        Text(
-                            text = when {
-                                isComplete -> tr("No automations yet", "暂无自动化")
-                                hasLoaded -> tr("No automations to show", "暂无可显示的自动化")
-                                else -> tr("Automations haven’t loaded yet", "自动化尚未加载")
-                            },
-                            style = style.typography.titleMedium,
-                            color = colors.inkReading,
-                            modifier = Modifier.testTag("automations-empty-title"),
-                        )
-                        if (offlineHosts.isNotEmpty()) {
-                            Text(
-                                text = ComputerWords.fillAll(
-                                    tr("Can’t read automations on {name} while offline.", "{name} 离线，无法读取其自动化。"),
-                                    offlineHosts,
-                                    LocalAppLanguage.current,
-                                ),
-                                style = style.typography.bodyMedium,
-                                color = colors.slotAmberText,
-                            )
-                        }
-                    }
-                    if (offersRetry) {
-                        PocketIonTextActionButton(text = UeWords.retry(LocalAppLanguage.current), onClick = onRetry)
-                    }
-                }
-                Text(
-                    text = tr(
-                        "Run a prompt on a schedule, like a morning summary of yesterday’s changes. Runs show up here.",
-                        "按计划定时执行提示词，例如每天早上汇总昨天的变更。运行记录将显示在此处。",
-                    ),
-                    style = style.typography.bodyMedium,
-                    color = colors.inkSecondary,
-                )
-                PocketIonPrimaryButton(
-                    text = tr("Create with a prompt", "用提示词创建"),
-                    leadingIcon = SolidGlyphs.Sparkle,
-                    size = PocketIonButtonSize.REGULAR_48,
-                    onClick = onCreateWithPrompt,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("btn-empty-agent-automation"),
-                )
-            }
-        }
-    }
 }
 
 /** What the store says when it worked. That is a toast; only what didn't work stays in the page. */
@@ -969,13 +898,9 @@ fun AutomationDetailScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = spacing.s32),
-            verticalArrangement = Arrangement.spacedBy(spacing.s4),
+                .statusBarsPadding(),
         ) {
-            // 1. Minimal Top App Bar (Board 131: Back | Edit + Overflow)
+            // 1. The name can be long, so it stands on the page and not in the bar
             PocketIonTopAppBar(
                 title = "",
                 navigationIcon = {
@@ -1040,8 +965,16 @@ fun AutomationDetailScreen(
             val untilNextSection = spacing.sectionGap - spacing.s12
             Column(
                 modifier = Modifier
+                    .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = spacing.s12),
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(
+                        start = spacing.s12,
+                        end = spacing.s12,
+                        top = TopBarPolicy.contentTop().dp,
+                        bottom = spacing.s32,
+                    ),
                 verticalArrangement = Arrangement.spacedBy(spacing.s12),
             ) {
                 // 2. Large Display Title (Board 131)
@@ -1049,7 +982,10 @@ fun AutomationDetailScreen(
                     text = automation.title,
                     style = style.typography.headlineMedium.copy(lineHeight = 40.sp).wholeLines(),
                     color = colors.inkReading,
-                    modifier = Modifier.padding(horizontal = spacing.s16),
+                    modifier = Modifier
+                        .padding(horizontal = UeSpec.Distance.EDGE.dp - spacing.s12)
+                        .semantics { heading() }
+                        .testTag("automation-detail-title"),
                 )
 
                 // 3. Control Row: Emerald Switch + Active/Paused left | Run Now pill right
@@ -1087,13 +1023,10 @@ fun AutomationDetailScreen(
 
                     val isStarting = automation.recentRuns.firstOrNull()?.status == AutomationRunStatus.STARTING
                     PocketIonPrimaryButton(
-                        text = when {
-                            automation.isRunningNow && isStarting -> tr("Starting…", "正在启动…")
-                            automation.isRunningNow -> tr("Running…", "运行中…")
-                            else -> UeWords.runNow(lang)
-                        },
-                        leadingIcon = if (automation.isRunningNow) null else LineGlyphs.Play,
+                        text = UeWords.runNow(lang),
+                        leadingIcon = LineGlyphs.Play,
                         isLoading = automation.isRunningNow,
+                        workingLabel = if (isStarting) tr("Starting…", "正在启动…") else tr("Running…", "运行中…"),
                         size = PocketIonButtonSize.SMALL_40,
                         onClick = {
                             scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -1240,7 +1173,7 @@ fun AutomationDetailScreen(
                 if (automation.recentRuns.isEmpty()) {
                     PocketIonSegmentedGroup {
                         PocketIonListRow(
-                            title = tr("No runs yet", "暂无运行记录"),
+                            title = UeWords.noneYet(tr("runs", "运行记录"), lang),
                             subtitle = tr("Tap Run now or wait for the next trigger.", "点按“立即运行”或等待下次触发后显示"),
                             segmentPosition = PocketIonSegmentedPosition.SINGLE,
                             leadingContent = {
@@ -1315,7 +1248,7 @@ fun AutomationDetailScreen(
                                                 modifier = Modifier.size(style.iconSizes.row),
                                             )
                                             AutomationRunStatus.STARTING -> PocketIonBrandRingSpinner(
-                                                size = style.iconSizes.badge,
+                                                size = UeSpec.Ring.INLINE.dp,
                                                 animated = !coordinator.isVerificationMode,
                                             )
                                             AutomationRunStatus.RUNNING -> StatusDot(

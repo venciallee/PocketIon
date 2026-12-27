@@ -11,6 +11,20 @@ extension AntigravitySessionStore {
         return isLiveBackendConnected && activeHost.isOnline
     }
 
+    /// A computer that failed twice isn't asked for a while. Whoever taps Retry wants it asked now.
+    /// Without `instanceId` that goes for every computer.
+    public func askAgainNow(instanceId: String? = nil) {
+        kmpEngine?.notifyExplicitUserReconnect(hostId: instanceId)
+        guard let target = instanceId ?? activeLocalOriginInstanceUuid else { return }
+        adaptiveNetworkTracker.setTargetTemporarilyUnreachable(targetId: target, unreachable: false)
+    }
+
+    /// How a computer is reached, for `SheetListFailure.from`. Without `instanceId` it is the connected one.
+    public func connectionChannel(of instanceId: String?) -> RemoteConnectionChannel {
+        guard let instanceId, instanceId != activeHost.instanceId else { return activeHost.channel }
+        return hosts.first { $0.instanceId == instanceId }?.channel ?? activeHost.channel
+    }
+
     /// Whether the computer (or Cloud) that owns `project` can take work right now.
     public func isProjectHostReachable(_ project: ProjectWorkspace) -> Bool {
         guard hasPairedBackend else { return true }

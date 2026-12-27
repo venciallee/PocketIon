@@ -3782,8 +3782,8 @@ extension AntigravitySessionStore {
         )
         guard let payload else { return false }
         let approvalKey = Self.approvalStateKey(cascadeId: resolvedCid, step: step)
-        guard !approvalNeedsCheck(resolvedCid), !submittingApprovalKeys.contains(approvalKey) else { return false }
-        submittingApprovalKeys.insert(approvalKey)
+        guard !approvalNeedsCheck(resolvedCid), submittingApprovals[approvalKey] == nil else { return false }
+        submittingApprovals[approvalKey] = decision
         approvalFailureByKey.removeValue(forKey: approvalKey)
         lastDispatchedInteraction = payload
 
@@ -3818,7 +3818,7 @@ extension AntigravitySessionStore {
             } else if let clientRef = rpcClient {
                 try await clientRef.handleCascadeUserInteraction(payload, instanceUuidOverride: originUuid)
             }
-            submittingApprovalKeys.remove(approvalKey)
+            submittingApprovals[approvalKey] = nil
             approvalFailureByKey.removeValue(forKey: approvalKey)
             stepConfirmedWaitingCascadeIds.remove(resolvedCid)
             approvalSyncCoordinator.markSubmissionConfirmed(identity: approvalIdentity)
@@ -3868,7 +3868,7 @@ extension AntigravitySessionStore {
             onWatchCompanionStateDidChange?(true)
             return true
         } catch {
-            submittingApprovalKeys.remove(approvalKey)
+            submittingApprovals[approvalKey] = nil
             if ProtocolCompatibilityEngine.isInteractionInputNotRegisteredError(error) {
                 approvalFailureByKey.removeValue(forKey: approvalKey)
                 stepConfirmedWaitingCascadeIds.remove(resolvedCid)
@@ -4077,9 +4077,14 @@ extension AntigravitySessionStore {
         "\(cascadeId)|\(step.waitingInteractionKey)"
     }
 
-    public func isSubmittingApproval(for step: CascadeStep, cascadeId: String? = nil) -> Bool {
+    /// The answer to this request that is on its way to the computer. Nil: none is.
+    public func submittingApproval(for step: CascadeStep, cascadeId: String? = nil) -> InteractionDecision? {
         let cid = (cascadeId?.isEmpty == false ? cascadeId! : (step.cascadeId.isEmpty ? activeCascadeId : step.cascadeId))
-        return submittingApprovalKeys.contains(Self.approvalStateKey(cascadeId: cid, step: step))
+        return submittingApprovals[Self.approvalStateKey(cascadeId: cid, step: step)]
+    }
+
+    public func isSubmittingApproval(for step: CascadeStep, cascadeId: String? = nil) -> Bool {
+        submittingApproval(for: step, cascadeId: cascadeId) != nil
     }
 
     public func approvalFailureMessage(for step: CascadeStep, cascadeId: String? = nil) -> String? {
@@ -4265,7 +4270,7 @@ extension AntigravitySessionStore {
         }
 
         let approvalKey = Self.approvalStateKey(cascadeId: cid, step: targetStep)
-        guard !submittingApprovalKeys.contains(approvalKey) else { return }
+        guard submittingApprovals[approvalKey] == nil else { return }
         guard !allowsUnreadRequest(decision, step: targetStep, cascadeId: cid) else {
             approvalFailureByKey[approvalKey] = "The request has just changed. Read it, then tap Allow again."
             return
@@ -4299,7 +4304,7 @@ extension AntigravitySessionStore {
             // in place with a loading indicator instead of dismissing prematurely or falling into
             // the conversation stream. If the user navigates away, the RPC completes quietly and
             // any failure stays scoped to this approval card for retry on return.
-            submittingApprovalKeys.insert(approvalKey)
+            submittingApprovals[approvalKey] = decision
             presentedSheet = nil
 
             let storeRef = projectionStore
@@ -4362,7 +4367,7 @@ extension AntigravitySessionStore {
                     await storeRef.removeOutboxEntry(id: entry.id)
                 }
                 guard let self else { return }
-                self.submittingApprovalKeys.remove(approvalKey)
+                self.submittingApprovals[approvalKey] = nil
 
                 if uncertain {
                     self.approvalSyncCoordinator.markSubmissionResultUnknown(identity: approvalIdentity, reason: "unconfirmed")

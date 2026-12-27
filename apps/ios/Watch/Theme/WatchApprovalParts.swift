@@ -10,12 +10,10 @@ struct WatchSendingLabel<Words: View>: View {
     @ViewBuilder let words: Words
     @State private var showsRing = false
 
-    private static var ring: CGFloat { 16 }
-
     var body: some View {
         words
             .opacity(showsRing ? 0 : 1)
-            .overlay { if showsRing { WatchProgressRing(size: Self.ring, tint: tint) } }
+            .overlay { if showsRing { WatchProgressRing(size: PocketIonSpec.Ring.row, tint: tint) } }
             .task(id: isSending) {
                 guard isSending else { return showsRing = false }
                 do { try await Task.sleep(for: .seconds(PocketIonSpec.Wait.show)) } catch { return }

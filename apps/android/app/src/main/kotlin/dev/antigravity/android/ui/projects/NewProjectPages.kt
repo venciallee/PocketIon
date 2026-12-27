@@ -52,8 +52,8 @@ internal fun NewProjectPages(
 internal fun NewProjectFolderPage(coordinator: AntigravityCoreCoordinator, form: NewProjectForm) {
     RemoteFolderPickerPage(
         coordinator = coordinator,
-        hostId = form.host?.instanceId,
-        hostName = form.host?.displayName.orEmpty(),
+        hostId = form.folderHost?.instanceId,
+        hostName = form.folderHost?.displayName.orEmpty(),
         initialPath = form.folder,
         onSelectFolder = form::take,
         onBack = form::leaveFolders,

@@ -26,6 +26,9 @@ struct AddContextBrowsePage: View {
     @State private var isLoading = true
     /// Grey rows only when the answer takes a moment: a folder that was open before is there at once.
     @State private var showsGrey = false
+    /// From the tap on Retry until the answer is there.
+    @State private var isRetrying = false
+    @State private var isShowingSignIn = false
     @State private var retries = 0
     @State private var answeredRetries = 0
 
@@ -62,7 +65,7 @@ struct AddContextBrowsePage: View {
             header: .search(placeholder, text: $query, wayOut: canGoUp ? .back(goUp) : .back),
             state: state(list.body, hasCurrentFolder: here != nil),
             skeleton: .init(what, showsSecondLine: false),
-            lastRow: PocketIonSheetLastRow(list.lastRow, retry: retry),
+            lastRow: PocketIonSheetLastRow(list.lastRow, signIn: signIn, retry: retry),
             identifiers: .init(
                 back: AddContextSheetView.backIdentifier,
                 searchField: "context-search-input",
@@ -88,6 +91,7 @@ struct AddContextBrowsePage: View {
         }
         .accessibilityIdentifier("add-context-workspace-picker")
         .task(id: LoadKey(root: pickedRootUri, path: currentPath, query: query, retries: retries)) { await load() }
+        .googleSignInSheet(isPresented: $isShowingSignIn, store: store, onSignedIn: retry)
     }
 
     // MARK: - Words
@@ -116,7 +120,12 @@ struct AddContextBrowsePage: View {
             return (PocketIonWords.noMatches(typed, lang), lang.t("Try another word.", "换个词试试。"))
         }
         return kind == .files
-            ? (lang.t("This folder is empty", "此文件夹为空"), lang.t("Files in it show up here.", "其中的文件会出现在这里。"))
+            ? (
+                lang.t("This folder is empty", "此文件夹为空"),
+                crumbs.isEmpty
+                    ? lang.t("Files in it show up here.", "其中的文件会出现在这里。")
+                    : PocketIonWords.pickAnotherFolderAbove(lang)
+            )
             : (lang.t("No folders here", "这里没有文件夹"), lang.t("Folders of the project show up here.", "项目中的文件夹会出现在这里。"))
     }
 
@@ -125,9 +134,9 @@ struct AddContextBrowsePage: View {
     private func listState(hasRows: Bool) -> SheetListState {
         .of(
             hasRows: hasRows,
-            isLoading: isLoading,
+            isLoading: isLoading || isRetrying,
             isOffline: isOffline && !store.isVerificationMode,
-            failure: .from(message: found.errorMessage, needsGoogleSignIn: store.needsGoogleSignIn),
+            failure: failure,
             what: kind == .files ? lang.t("load files", "加载文件") : lang.t("load folders", "加载文件夹"),
             computer: computer,
             language: lang,
@@ -135,15 +144,30 @@ struct AddContextBrowsePage: View {
         )
     }
 
+    private var failure: SheetListFailure? {
+        // An expired Google sign-in makes the computer look offline, and nobody is asked then.
+        store.needsGoogleSignIn ? store.failureWithoutClient : found.failure
+    }
+
+    private var signIn: (() -> Void)? {
+        store.asksForGoogleSignIn(failure) ? { isShowingSignIn = true } : nil
+    }
+
     private func state(_ body: SheetListState.Body, hasCurrentFolder: Bool) -> PocketIonSheetState {
         // The folder itself can still be attached.
         if body == .empty && hasCurrentFolder { return .content }
-        if body == .loading && !showsGrey { return .content }
-        return PocketIonSheetState(body, empty: emptyWords, retry: retry)
+        if body == .loading && !showsGrey && !isRetrying { return .content }
+        return PocketIonSheetState(body, empty: emptyWords, signIn: signIn, retry: retry)
     }
 
     private func retry() {
-        retries += 1
+        guard !isRetrying else { return }
+        isRetrying = true
+        Task {
+            store.askAgainNow(instanceId: instanceUuidOverride)
+            if isOffline && !store.isVerificationMode { await store.reconnectNow(userInitiated: true) }
+            retries += 1
+        }
     }
 
     // MARK: - Rows
@@ -306,6 +330,8 @@ struct AddContextBrowsePage: View {
 
     private func load() async {
         isLoading = true
+        let asked = retries
+        let isRetry = asked != answeredRetries
         let grey = Task {
             do {
                 try await Task.sleep(for: .seconds(PocketIonSpec.Wait.show))
@@ -319,10 +345,13 @@ struct AddContextBrowsePage: View {
             if !Task.isCancelled {
                 isLoading = false
                 showsGrey = false
+                // Typing cuts a read short, and then the next one is the answer to Retry.
+                if isRetry {
+                    answeredRetries = asked
+                    isRetrying = false
+                }
             }
         }
-        let isRetry = retries != answeredRetries
-        answeredRetries = retries
         if isSearching {
             let shown = found.files
             show(

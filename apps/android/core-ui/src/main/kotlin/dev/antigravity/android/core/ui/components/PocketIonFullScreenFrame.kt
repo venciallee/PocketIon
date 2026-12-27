@@ -7,12 +7,10 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -22,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -50,8 +47,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -87,7 +82,10 @@ private val PullToCloseVelocity = 600.dp
  * or a diagram, has only the bar. The toast shows in here, because this is a window of its own that covers the app's. It
  * grows out of what was tapped and shrinks back, see [PocketIonFullScreenZoomContainer].
  *
+ * Its bar is the one of every page, [PocketIonTopAppBar], so what it shows first starts `TopBarPolicy.contentTop` below it.
+ *
  * @param sourceBoundsInRoot where the tapped card is, if that is known; otherwise it grows out of the middle.
+ * @param titleOverflow in the middle for a file's name, whose end says what it is.
  * @param dark white on black in either theme, for pictures.
  * @param content gets the room the bars take, so it can scroll or zoom beneath them.
  */
@@ -98,7 +96,8 @@ fun PocketIonFullScreenFrame(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     closeTag: String = "reply-full-screen-close",
-    titleTag: String? = null,
+    titleTag: String = PAGE_BAR_TITLE_TAG,
+    titleOverflow: TextOverflow = TextOverflow.Ellipsis,
     containerTag: String? = null,
     onShare: (() -> Unit)? = null,
     shareTag: String? = null,
@@ -106,8 +105,8 @@ fun PocketIonFullScreenFrame(
     sourceBoundsInRoot: Rect? = null,
     dark: Boolean = false,
     containerColor: Color = if (dark) Color.Black else LocalPocketIonStyle.current.colors.canvasObsidian,
-    actions: @Composable RowScope.() -> Unit = {},
-    menu: @Composable () -> Unit = {},
+    actions: (@Composable RowScope.() -> Unit)? = null,
+    menu: (@Composable () -> Unit)? = null,
     bottomBar: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) {
@@ -133,13 +132,15 @@ fun PocketIonFullScreenFrame(
                 contentColor = if (dark) Color.White else style.colors.inkReading,
                 contentWindowInsets = WindowInsets.navigationBars,
                 topBar = {
-                    FrameBar(
+                    PocketIonTopAppBar(
                         title = title,
                         subtitle = subtitle,
                         titleTag = titleTag,
+                        titleOverflow = titleOverflow,
+                        titleColor = if (dark) Color.White else style.colors.inkReading,
                         subtitleColor = if (dark) Color.White.copy(alpha = 0.62f) else style.colors.inkSecondary,
-                        modifier = Modifier.pullDown(pull),
-                        close = {
+                        modifier = Modifier.pullDown(pull).statusBarsPadding(),
+                        navigationIcon = {
                             PocketIonFrameButton(
                                 icon = ReplyGlyphs.Close,
                                 label = UeWords.close(LocalAppLanguage.current),
@@ -147,18 +148,22 @@ fun PocketIonFullScreenFrame(
                                 modifier = Modifier.testTag(closeTag),
                             )
                         },
-                        actions = {
-                            actions()
-                            if (onShare != null) {
-                                PocketIonFrameButton(
-                                    icon = ReplyGlyphs.Share,
-                                    label = tr("Share", "分享"),
-                                    onClick = onShare,
-                                    enabled = isShareEnabled,
-                                    modifier = Modifier.testTagIfAny(shareTag),
-                                )
+                        actions = if (actions == null && onShare == null && menu == null) {
+                            null
+                        } else {
+                            {
+                                actions?.invoke(this)
+                                if (onShare != null) {
+                                    PocketIonFrameButton(
+                                        icon = ReplyGlyphs.Share,
+                                        label = tr("Share", "分享"),
+                                        onClick = onShare,
+                                        enabled = isShareEnabled,
+                                        modifier = Modifier.testTagIfAny(shareTag),
+                                    )
+                                }
+                                menu?.invoke()
                             }
-                            menu()
                         },
                     )
                 },
@@ -186,7 +191,6 @@ fun PocketIonFrameButton(
     modifier = modifier,
     enabled = enabled,
     tint = tint,
-    iconSize = UeSpec.Icon.BAR.dp,
 )
 
 /** Copy, and for as long as a toast would stay a tick. */
@@ -210,52 +214,6 @@ fun PocketIonFrameCopyButton(onCopy: () -> Unit, modifier: Modifier = Modifier) 
         },
         modifier = modifier,
     )
-}
-
-@Composable
-private fun FrameBar(
-    title: String,
-    subtitle: String?,
-    titleTag: String?,
-    subtitleColor: Color,
-    modifier: Modifier,
-    close: @Composable () -> Unit,
-    actions: @Composable RowScope.() -> Unit,
-) {
-    val style = LocalPocketIonStyle.current
-    val type = style.reply
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .defaultMinSize(minHeight = BarHeight)
-            .padding(horizontal = style.spacing.s4),
-        horizontalArrangement = Arrangement.spacedBy(style.spacing.s4),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        close()
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = type.barTitle,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .semantics { heading() }
-                    .testTagIfAny(titleTag),
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    style = type.barSubtitle,
-                    color = subtitleColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        actions()
-    }
 }
 
 @Composable

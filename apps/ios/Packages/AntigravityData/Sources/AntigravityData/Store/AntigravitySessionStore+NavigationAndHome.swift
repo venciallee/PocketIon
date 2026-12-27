@@ -4064,6 +4064,7 @@ extension AntigravitySessionStore {
             activeTurnDiffs = []
             turnDiffLoadFailure = nil
             artifactsLoadFailure = nil
+            hasReadArtifacts = false
             selectedDiffFileIndex = 0
             selectedDiffTurn = 0
             pendingSelectedDiffFilePath = nil
@@ -4814,7 +4815,8 @@ extension AntigravitySessionStore {
                     files: shownFiles,
                     isHostUnsupported: false,
                     unsupportedMessage: nil,
-                    errorMessage: ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+                    errorMessage: ProtocolCompatibilityEngine.formatUserFacingRpcError(error),
+                    failure: SheetListFailure.from(error, channel: connectionChannel(of: instanceUuidOverride))
                 )
             }
         }
@@ -4838,7 +4840,8 @@ extension AntigravitySessionStore {
             files: shownFiles,
             isHostUnsupported: result.isHostUnsupported,
             unsupportedMessage: result.unsupportedMessage,
-            errorMessage: result.errorMessage
+            errorMessage: result.errorMessage,
+            failure: result.failure
         )
     }
 
@@ -4910,7 +4913,8 @@ extension AntigravitySessionStore {
                     files: shownFiles,
                     isHostUnsupported: false,
                     unsupportedMessage: nil,
-                    errorMessage: ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+                    errorMessage: ProtocolCompatibilityEngine.formatUserFacingRpcError(error),
+                    failure: SheetListFailure.from(error, channel: connectionChannel(of: instanceUuidOverride))
                 )
             }
         } else {
@@ -4947,7 +4951,8 @@ extension AntigravitySessionStore {
                 ),
                 isHostUnsupported: found.isHostUnsupported,
                 unsupportedMessage: found.unsupportedMessage,
-                errorMessage: found.errorMessage
+                errorMessage: found.errorMessage,
+                failure: found.failure
             )
         }
 
@@ -4959,7 +4964,8 @@ extension AntigravitySessionStore {
             files: MentionAutocompleteEngine.mergeSearchFiles(shown: leadingFolders, incoming: result.files),
             isHostUnsupported: result.isHostUnsupported,
             unsupportedMessage: result.unsupportedMessage,
-            errorMessage: result.errorMessage
+            errorMessage: result.errorMessage,
+            failure: result.failure
         )
     }
 

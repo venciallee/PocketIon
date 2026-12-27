@@ -1212,7 +1212,7 @@ internal struct MermaidFullScreenModalView: View {
             AntigravityGlassIconButton(
                 systemImage: showCode ? "eye" : "chevron.left.forwardslash.chevron.right",
                 diameter: PocketIonSpec.Button.bar,
-                iconSize: PocketIonSpec.Icon.bar,
+                iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
                 accessibilityLabel: showCode ? lang.t("View diagram", "查看图表") : lang.t("View source", "查看源码"),
                 accessibilityIdentifier: "mermaid-fullscreen-code-toggle"
             ) {
@@ -1225,7 +1225,7 @@ internal struct MermaidFullScreenModalView: View {
             AntigravityGlassIconButton(
                 systemImage: didCopy ? "checkmark" : "doc.on.doc",
                 diameter: PocketIonSpec.Button.bar,
-                iconSize: PocketIonSpec.Icon.bar,
+                iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
                 accessibilityLabel: lang.t("Copy source", "拷贝源码"),
                 accessibilityIdentifier: "mermaid-fullscreen-copy"
             ) {
@@ -1251,7 +1251,7 @@ internal struct MermaidFullScreenModalView: View {
                 .fixedSize()
                 .textSelection(.enabled)
                 .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.top, PocketIonSpacing.s12)
+                .padding(.top, TopBarPolicy.contentTop())
                 .padding(.bottom, PocketIonSpacing.s24)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -1282,8 +1282,12 @@ internal struct MermaidFullScreenModalView: View {
                     }
                 )
             } else {
-                PocketIonRingSpinner(size: 20, tint: AntigravityTheme.inkSecondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                PocketIonRingSpinner(
+                    size: PocketIonSpec.Ring.alone,
+                    tint: AntigravityTheme.inkSecondary,
+                    label: PocketIonWords.loading(lang.t("the diagram", "图表"), lang)
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .task(id: "\(source.hashValue)|\(isDarkMode)") {

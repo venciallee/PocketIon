@@ -33,6 +33,10 @@ class ComputerWordsTest {
         assertEquals("请在你的电脑上重新登录，然后重试。", ComputerWords.signInAgain("桌面端", zh))
         assertEquals("书房的电脑拒绝了访问", ComputerWords.refusedAccess("书房的电脑", zh))
         assertEquals("Your computer refused access", ComputerWords.refusedAccess(null, en))
+        assertEquals("Connecting to MacBook Pro", ComputerWords.connectingTo("MacBook Pro", en))
+        assertEquals("正在连接你的电脑", ComputerWords.connectingTo("Desktop", zh))
+        assertEquals("Add them in Antigravity on your computer.", ComputerWords.addInAntigravity(null, en))
+        assertEquals("请在你的电脑的 Antigravity 中添加。", ComputerWords.addInAntigravity(null, zh))
     }
 
     @Test

@@ -247,16 +247,12 @@ public struct PocketIonSheetSkeleton: View {
     private enum Bar {
         static let tabs = PocketIonSpec.Sheet.tabs
         static let titleHeight: CGFloat = 11
-        static let titleCorner: CGFloat = 5
-        /// Shares of the row's text, so that the bars look like text on every width.
-        static let twoLines: [(CGFloat, CGFloat)] = [(0.62, 0.38), (0.48, 0.52), (0.70, 0.30)]
-        static let oneLine: [CGFloat] = [0.24, 0.46, 0.58, 0.40, 0.66]
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: PocketIonPopupSpec.section) {
             if tabs {
-                PocketIonSkeletonBar(height: Bar.tabs, cornerRadius: Bar.tabs / 2)
+                PocketIonSkeletonBar(height: Bar.tabs)
             }
 
             VStack(alignment: .leading, spacing: PocketIonPopupSpec.underTitle) {
@@ -264,14 +260,15 @@ public struct PocketIonSheetSkeleton: View {
                     PocketIonSectionEyebrow(titleText)
                         .frame(minHeight: PocketIonTypography.Style.eyebrow.lineHeight)
                 } else if sectionTitle {
-                    PocketIonSkeletonBar(width: PocketIonSpec.Sheet.greyTitle, height: Bar.titleHeight, cornerRadius: Bar.titleCorner)
+                    PocketIonSkeletonBar(width: PocketIonSpec.Sheet.greyTitle, height: Bar.titleHeight)
                         .pocketIonStandsForText(.eyebrow, maxPointSize: PocketIonSectionEyebrowSize.max)
                         .frame(minHeight: PocketIonTypography.Style.eyebrow.lineHeight)
                 }
 
                 PocketIonGroupedCard(cornerRadius: PocketIonRadii.groupInSheet) {
                     ForEach(0..<PocketIonPopupSpec.skeletonRows, id: \.self) { index in
-                        row(index).pocketIonSheetRowLine(hasIcon: showsIcon)
+                        PocketIonSkeletonRow(index: index, lines: showsSecondLine ? 2 : 1, hasLead: showsIcon)
+                            .pocketIonSheetRowLine(hasIcon: showsIcon)
                     }
                 }
             }
@@ -279,16 +276,6 @@ public struct PocketIonSheetSkeleton: View {
         .environment(\.pocketIonIsSheetRow, true)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(PocketIonWords.loading(what, lang).trimmingCharacters(in: .whitespaces))
-    }
-
-    @ViewBuilder
-    private func row(_ index: Int) -> some View {
-        if showsSecondLine {
-            let shares = Bar.twoLines[index % Bar.twoLines.count]
-            PocketIonSkeletonRow(titleShare: shares.0, subtitleShare: shares.1, showsIcon: showsIcon)
-        } else {
-            PocketIonSkeletonRow(titleShare: Bar.oneLine[index % Bar.oneLine.count], showsIcon: showsIcon)
-        }
     }
 }
 
@@ -300,7 +287,7 @@ struct PocketIonSheetMessage: View {
 
     let message: PocketIonSheetState.Message
     let identifiers: PocketIonSheetIdentifiers
-    let retry: (@escaping () -> Void) -> Void
+    let retry: (() -> Void) -> Void
 
     /// Lifts the text a little above the middle, where the eye looks for it.
     private static var underText: CGFloat { 60 }
@@ -308,15 +295,14 @@ struct PocketIonSheetMessage: View {
     var body: some View {
         ScrollView(.vertical) {
             PocketIonStateCard(
-                style: .plain,
                 title: message.title,
                 message: message.text,
-                actionTitle: message.retry == nil ? message.action?.title : PocketIonWords.retry(lang),
+                actionTitle: actionTitle,
+                place: .sheet,
                 isWorking: message.isRetrying,
                 actionIdentifier: message.retry == nil ? identifiers.emptyAction : identifiers.retry,
-                onAction: message.retry.map { action in { retry(action) } } ?? message.action?.run
+                onAction: message.signIn ?? message.retry.map { action in { retry(action) } } ?? message.action?.run
             )
-            .padding(.horizontal, PocketIonPopupSpec.edge)
             .padding(.bottom, Self.underText)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(message.retry == nil ? identifiers.empty : identifiers.failed)
@@ -324,6 +310,11 @@ struct PocketIonSheetMessage: View {
         .defaultScrollAnchor(.center, for: .alignment)
         // The middle of the sheet, also when the home indicator is in it.
         .ignoresSafeArea(.container, edges: .bottom)
+    }
+
+    private var actionTitle: String? {
+        if message.signIn != nil { return PocketIonWords.signInToGoogle(lang) }
+        return message.retry == nil ? message.action?.title : PocketIonWords.retry(lang)
     }
 }
 
@@ -343,8 +334,6 @@ struct PocketIonSheetLastRowView: View {
         let text: String?
         let isLoading: Bool
     }
-
-    private static var ring: CGFloat { 16 }
 
     private var isLoading: Bool { row?.isLoading == true }
 
@@ -372,7 +361,7 @@ struct PocketIonSheetLastRowView: View {
             }
             turnRing(on: true)
         } else if !isLoading, let ringSince {
-            let left = PocketIonSpec.Wait.hold - Date.now.timeIntervalSince(ringSince)
+            let left = LoadingPhase.hold(shown: Date.now.timeIntervalSince(ringSince))
             if left > 0 {
                 do { try await Task.sleep(for: .seconds(left)) } catch { return }
             }
@@ -388,22 +377,20 @@ struct PocketIonSheetLastRowView: View {
         Group {
             switch row {
             case .loading:
-                AntigravityRunningArcIndicatorView(
-                    isAnimated: true,
-                    size: Self.ring,
-                    tint: AntigravityTheme.inkSecondary
+                PocketIonRingSpinner(
+                    size: PocketIonSpec.Ring.row,
+                    tint: AntigravityTheme.inkSecondary,
+                    label: PocketIonWords.loading("", lang).trimmingCharacters(in: .whitespaces)
                 )
                 .frame(maxWidth: .infinity)
-                .accessibilityElement()
-                .accessibilityLabel(PocketIonWords.loading("", lang).trimmingCharacters(in: .whitespaces))
             case .note(let text):
                 Text(text)
                     .pocketIonFont(.footnote)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
-            case .failed(let text, let retry):
-                PocketIonSheetFailedLine(text, identifier: identifiers.lastRowRetry, retry: retry)
+            case .failed(let text, let signIn, let retry):
+                PocketIonSheetFailedLine(text, signIn: signIn, identifier: identifiers.lastRowRetry, retry: retry)
             }
         }
         .padding(.horizontal, PocketIonSpec.Distance.inset)
@@ -413,18 +400,26 @@ struct PocketIonSheetLastRowView: View {
     }
 }
 
-/// What went wrong while the rows stay, and Retry at the right.
+/// What went wrong while the rows stay, and at the right Retry, or the Google sign-in if only that helps.
 struct PocketIonSheetFailedLine: View {
     @Environment(\.appLanguage) private var lang
 
     private let text: String
     private let isRetrying: Bool
+    private let signIn: (() -> Void)?
     private let identifier: String
     private let retry: () -> Void
 
-    init(_ text: String, isRetrying: Bool = false, identifier: String, retry: @escaping () -> Void) {
+    init(
+        _ text: String,
+        isRetrying: Bool = false,
+        signIn: (() -> Void)? = nil,
+        identifier: String,
+        retry: @escaping () -> Void
+    ) {
         self.text = text
         self.isRetrying = isRetrying
+        self.signIn = signIn
         self.identifier = identifier
         self.retry = retry
     }
@@ -436,11 +431,11 @@ struct PocketIonSheetFailedLine: View {
                 .foregroundStyle(AntigravityTheme.inkSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
             PocketIonSheetInkButton(
-                title: PocketIonWords.retry(lang),
+                title: signIn == nil ? PocketIonWords.retry(lang) : PocketIonWords.signInToGoogle(lang),
                 size: .row,
                 isLoading: isRetrying,
                 identifier: identifier,
-                action: retry
+                action: signIn ?? retry
             )
         }
     }
@@ -470,6 +465,8 @@ public struct PocketIonSheetPinnedButton: View {
     private let title: String
     private let systemImage: String?
     private let isFilled: Bool
+    private let isLoading: Bool
+    private let workingLabel: String?
     private let accessibilityIdentifier: String?
     private let action: () -> Void
 
@@ -477,12 +474,16 @@ public struct PocketIonSheetPinnedButton: View {
         _ title: String,
         systemImage: String? = nil,
         isFilled: Bool = false,
+        isLoading: Bool = false,
+        workingLabel: String? = nil,
         accessibilityIdentifier: String? = nil,
         action: @escaping () -> Void
     ) {
         self.title = title
         self.systemImage = systemImage
         self.isFilled = isFilled
+        self.isLoading = isLoading
+        self.workingLabel = workingLabel
         self.accessibilityIdentifier = accessibilityIdentifier
         self.action = action
     }
@@ -493,6 +494,8 @@ public struct PocketIonSheetPinnedButton: View {
             systemImage: systemImage,
             size: .full,
             isFilled: isFilled,
+            isLoading: isLoading,
+            workingLabel: workingLabel,
             identifier: accessibilityIdentifier,
             action: action
         )
@@ -552,33 +555,63 @@ struct PocketIonSheetInkButton: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.appLanguage) private var lang
 
     let title: String
-    var systemImage: String?
+    let systemImage: String?
     let size: Size
-    var isFilled = false
+    let isFilled: Bool
     /// As wide as the box above it. A `full` one always is.
-    var isWide = false
+    let isWide: Bool
     /// It works on it: the ring takes the place of the words, and the button keeps its size.
-    var isLoading = false
-    var identifier: String?
+    let isLoading: Bool
+    let workingLabel: String?
+    let identifier: String?
     let action: () -> Void
 
+    @State private var showsRing = false
+
+    init(
+        title: String,
+        systemImage: String? = nil,
+        size: Size,
+        isFilled: Bool = false,
+        isWide: Bool = false,
+        isLoading: Bool = false,
+        workingLabel: String? = nil,
+        identifier: String? = nil,
+        action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.systemImage = systemImage
+        self.size = size
+        self.isFilled = isFilled
+        self.isWide = isWide
+        self.isLoading = isLoading
+        self.workingLabel = workingLabel
+        self.identifier = identifier
+        self.action = action
+    }
+
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: PocketIonSpec.Distance.inline) {
-                if let systemImage {
-                    Image(systemName: systemImage)
-                        .font(.system(size: PocketIonSpec.Icon.bar, weight: .semibold))
-                        .accessibilityHidden(true)
+        Button {
+            guard !isLoading else { return }
+            action()
+        } label: {
+            PocketIonWorkingLabel(showsRing: showsRing, tint: ink) {
+                HStack(spacing: PocketIonSpec.Distance.inline) {
+                    if let systemImage {
+                        Image(systemName: systemImage)
+                            .font(.system(size: PocketIonSpec.Icon.bar, weight: .semibold))
+                            .accessibilityHidden(true)
+                    }
+                    Text(title)
+                        .pocketIonFont(size.style)
+                        .fontWeight(size == .row ? .medium : nil)
+                        .multilineTextAlignment(.center)
                 }
-                Text(title)
-                    .pocketIonFont(size.style)
-                    .fontWeight(size == .row ? .medium : nil)
-                    .multilineTextAlignment(.center)
+                .foregroundStyle(ink)
             }
-            .foregroundStyle(ink)
-            .pocketIonRingInPlace(isLoading: isLoading)
             .padding(.horizontal, size.sides)
             .frame(maxWidth: size == .full || isWide ? .infinity : nil, minHeight: size.height)
             .background(fill, in: shape)
@@ -586,7 +619,8 @@ struct PocketIonSheetInkButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(AntigravityTactileButtonStyle())
-        .disabled(isLoading)
+        .pocketIonWorking(isLoading, showsRing: $showsRing, saying: workingLabel ?? PocketIonWords.whileItWorks(title, lang))
+        // The title is transparent under the ring, and VoiceOver leaves out what is transparent.
         .accessibilityLabel(title)
         .modifier(OptionalAccessibilityIdentifierModifier(identifier: identifier))
     }

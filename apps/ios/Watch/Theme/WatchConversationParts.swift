@@ -380,7 +380,7 @@ struct WatchLiveLine: View {
     private var words: String {
         switch live {
         case .step(let words): return words
-        case .working: return PocketIonWords.working(language)
+        case .working: return PocketIonWords.agentWorking(language)
         case .sending: return PocketIonWords.sending(language) + "…"
         }
     }

@@ -13,6 +13,7 @@ import dev.antigravity.shared.model.ModelUsageQuota
 import dev.antigravity.shared.model.PermissionPresetWriteResult
 import dev.antigravity.shared.model.PermissionRuleEntry
 import dev.antigravity.shared.model.PluginWords
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.SyncedPermissionSettingsSnapshot
 import dev.antigravity.shared.model.ThinkingEffortLevel
@@ -80,6 +81,8 @@ public data class SettingsState(
     public val customizations: CustomizationsCatalog = CustomizationsCatalog.empty,
     public val customizationsLoadPhase: CustomizationsLoadPhase = CustomizationsLoadPhase.IDLE,
     public val customizationsErrorMessage: String? = null,
+    /** For [CustomizationsLoadPhase.ERROR]: whether the computer said nothing, refused, or answered with an error. */
+    public val customizationsFailure: SheetListFailure? = null,
     public val customizationsHostName: String? = null,
     public val customizationsScopeKey: String? = null,
     public val isRefreshingCustomizations: Boolean = false,
@@ -980,6 +983,7 @@ public class SettingsAndCustomizationStore(
                 customizations = CustomizationsCatalog.empty,
                 customizationsLoadPhase = CustomizationsLoadPhase.IDLE,
                 customizationsErrorMessage = null,
+                customizationsFailure = null,
                 customizationsHostName = null,
                 customizationsScopeKey = null,
                 isRefreshingCustomizations = false,
@@ -1105,6 +1109,7 @@ public class SettingsAndCustomizationStore(
                     customizations = catalog,
                     customizationsLoadPhase = CustomizationsLoadPhase.LOADED,
                     customizationsErrorMessage = null,
+                    customizationsFailure = null,
                     customizationsHostName = effectiveHostName,
                     customizationsScopeKey = scopeKey,
                     isRefreshingCustomizations = false,
@@ -1139,6 +1144,7 @@ public class SettingsAndCustomizationStore(
                         CustomizationsLoadPhase.ERROR
                     },
                     customizationsErrorMessage = msg,
+                    customizationsFailure = SheetListFailure.from(e, client.channel),
                     customizationsHostName = effectiveHostName,
                     customizationsScopeKey = scopeKey,
                     isRefreshingCustomizations = false,

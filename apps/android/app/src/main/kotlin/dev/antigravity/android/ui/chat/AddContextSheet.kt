@@ -7,7 +7,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,8 +55,6 @@ import dev.antigravity.android.core.ui.components.isLargeText
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.icons.toAccentSlot
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
-import dev.antigravity.android.core.ui.motion.AntigravityMotion
-import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
@@ -65,6 +62,7 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.android.ui.home.AgentsHomeScreen
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.from
 import dev.antigravity.shared.model.ActionFeedback
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
@@ -82,6 +80,7 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -273,7 +272,7 @@ private fun rememberAddContextPlace(
 /** The project's first folder is on its way before anybody taps Project files. */
 private class FirstFolder(val failure: Exception?, val retry: () -> Unit) {
     fun lastRow(language: AppLanguage): SheetLastRow? = failure?.let {
-        SheetLastRow.Failed(UeWords.couldnt(language.t("load project files", "加载项目文件"), language), retry)
+        SheetLastRow.Failed(UeWords.couldnt(language.t("load project files", "加载项目文件"), language), onRetry = retry)
     }
 }
 
@@ -603,18 +602,12 @@ private fun PhoneTile(
     val style = LocalPocketIonStyle.current
     val spacing = style.spacing
     val lines = if (isLargeText()) Int.MAX_VALUE else 1
-    val interactionSource = remember { MutableInteractionSource() }
     Surface(
         onClick = onClick,
-        interactionSource = interactionSource,
         shape = RoundedCornerShape(style.radii.card),
         color = style.colors.surfacePopover,
         modifier = modifier
-            .heightIn(min = TileHeight)
-            .antigravityTactilePress(
-                interactionSource = interactionSource,
-                pressedScale = AntigravityMotion.ModelSwitch.PRESS_SCALE,
-            ),
+            .heightIn(min = TileHeight),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = spacing.s12, vertical = spacing.s8),

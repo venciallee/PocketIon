@@ -22,6 +22,7 @@ struct HomeBranchPickerSheet: View {
     @State private var shown = RepoBranchesSnapshot.clientPageSize
     @State private var firstLoadEnded = false
     @State private var isRetrying = false
+    @State private var isShowingSignIn = false
     @State private var isAskingForQuery = false
     @State private var queryTask: Task<Void, Never>?
     /// The list was pulled and nothing came. Its last row is far away then, so the top says why.
@@ -84,6 +85,7 @@ struct HomeBranchPickerSheet: View {
         .onChange(of: failure == nil) { _, isFine in
             if isFine { saysWhyAtTop = false }
         }
+        .googleSignInSheet(isPresented: $isShowingSignIn, store: store, onSignedIn: retry)
         .onDisappear(perform: close)
         .pageNow()
     }
@@ -116,12 +118,17 @@ struct HomeBranchPickerSheet: View {
             sheet.list.body,
             empty: (title: PocketIonWords.noMatches(trimmedQuery, lang), message: ""),
             emptyAction: PocketIonSheetAction(PocketIonWords.clearSearch(lang)) { query = "" },
+            signIn: signIn,
             retry: retry
         )
     }
 
     private func lastRow(of sheet: BranchSheet) -> PocketIonSheetLastRow? {
-        saysWhyAtTop && failure != nil ? nil : PocketIonSheetLastRow(sheet.list.lastRow, retry: retry)
+        saysWhyAtTop && failure != nil ? nil : PocketIonSheetLastRow(sheet.list.lastRow, signIn: signIn, retry: retry)
+    }
+
+    private var signIn: (() -> Void)? {
+        store.asksForGoogleSignIn(failure) ? { isShowingSignIn = true } : nil
     }
 
     private var whyNotRefreshed: String? {
@@ -142,7 +149,8 @@ struct HomeBranchPickerSheet: View {
         if !sheet.rows.isEmpty {
             if saysWhyAtTop, let whyNotRefreshed {
                 PocketIonSheetFailedLine(
-                    whyNotRefreshed, isRetrying: isRetrying, identifier: "branch-picker-refresh-retry", retry: retry
+                    whyNotRefreshed, isRetrying: isRetrying, signIn: signIn, identifier: "branch-picker-refresh-retry",
+                    retry: retry
                 )
                 .padding(.horizontal, PocketIonSpec.Distance.inset)
                 .accessibilityElement(children: .contain)
@@ -292,6 +300,7 @@ private extension HomeBranchPickerSheet {
         guard !isRetrying else { return }
         isRetrying = true
         Task {
+            store.askAgainNow(instanceId: instanceUuid)
             if isOffline { await store.reconnectNow() }
             await refresh(force: true)
             isRetrying = false

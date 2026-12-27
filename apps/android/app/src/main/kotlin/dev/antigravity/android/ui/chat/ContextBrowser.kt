@@ -7,6 +7,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.ConnectionState
+import dev.antigravity.shared.domain.from
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ContextCandidateCategory
 import dev.antigravity.shared.model.ContextCandidateItem
@@ -254,10 +256,20 @@ internal class ContextBrowser(
     } catch (error: CancellationException) {
         throw error
     } catch (error: Exception) {
-        WorkspaceFileSearchResult(files = before, errorMessage = ProtocolCompatibilityEngine.formatUserFacingRpcError(error))
+        coordinator.connectionStore.recordDiagnosticEvent("AddContext.failed", error.message.orEmpty())
+        WorkspaceFileSearchResult(
+            files = before,
+            errorMessage = ProtocolCompatibilityEngine.formatUserFacingRpcError(error),
+            failure = SheetListFailure.from(error, coordinator.connectionState.value.activeHost?.channel),
+        )
     }
 
-    fun failure(needsGoogleSignIn: Boolean): SheetListFailure? = SheetListFailure.from(found.errorMessage, needsGoogleSignIn)
+    /** Why the list isn't all there is. An expired Google sign-in makes the computer look offline, and nobody is asked then. */
+    fun failure(connection: ConnectionState): SheetListFailure? = when {
+        !asksComputer -> null
+        connection.needsGoogleSignIn -> connection.failureWithoutClient
+        else -> found.failure ?: SheetListFailure.from(found.errorMessage)
+    }
 
     // endregion
 

@@ -70,6 +70,11 @@ class SheetListStateTest {
         assertEquals(SheetListState(Body.Failed("Couldn’t load artifacts", said)), state(failure = googleSignIn))
         assertEquals(LastRow.Failed(said), state(hasRows = true, failure = googleSignIn).lastRow)
         assertEquals("Google 登录已过期。请重新登录，然后重试。", googleSignIn.message("MacBook Pro", AppLanguage.ZH_HANS))
+        assertEquals(true, googleSignIn.isGoogleSignIn)
+        assertEquals(false, googleSignIn.isRefusal, "The Google sign-in ran out: the computer refused nothing")
+        assertEquals(true, signIn.isRefusal)
+        assertEquals(false, signIn.isGoogleSignIn, "Signing in to Google changes nothing there")
+        assertEquals(false, noAnswer.isRefusal || noAnswer.copy(isHostRefusal = false).isGoogleSignIn)
     }
 
     @Test

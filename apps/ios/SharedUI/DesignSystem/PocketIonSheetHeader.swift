@@ -91,6 +91,7 @@ private struct PocketIonSheetActionButton: View {
                     iconWeight: HeaderGlyph.weight,
                     iconTint: ink,
                     isLoading: isWorking,
+                    workingLabel: action.workingLabel,
                     accessibilityLabel: action.title,
                     accessibilityIdentifier: identifier,
                     action: action.run
@@ -102,12 +103,14 @@ private struct PocketIonSheetActionButton: View {
                     textStyle: .calloutSemibold,
                     maxPointSize: headerButtonMaxPointSize,
                     height: PocketIonPopupSpec.headerHeight,
+                    isLoading: isWorking,
+                    workingLabel: action.workingLabel,
                     accessibilityIdentifier: identifier,
                     action: action.run
                 )
             }
         }
-        .disabled(!action.isEnabled || isWorking)
+        .disabled(!action.isEnabled)
         .accessibilityShowsLargeContentViewer()
     }
 }

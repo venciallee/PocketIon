@@ -1225,7 +1225,8 @@ public struct WatchProgressRing: View {
                     .animation(WatchMotion.adaptive(WatchMotion.fade, reduceMotion: reduceMotion), value: clamped)
             }
             .frame(width: size, height: size)
-        } else if isAnimated && !reduceMotion && !isLuminanceReduced && scenePhase == .active {
+        } else if isAnimated && !isLuminanceReduced && scenePhase == .active {
+            // With Reduce Motion too: it says that something works.
             TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: false)) { context in
                 let t = context.date.timeIntervalSinceReferenceDate
                 let angle = (t / WatchMotion.ringSpinDuration * 360.0)

@@ -144,12 +144,12 @@ public struct AutomationDetailView: View {
                         recentRunsSection(for: item)
                     }
                     .padding(.horizontal, PocketIonSpacing.s16)
-                    .padding(.top, PocketIonSpacing.s4)
+                    .padding(.top, TopBarPolicy.contentTop())
                     .padding(.bottom, PocketIonSpacing.s28)
                 }
                 .antigravitySoftTopScrollEdge()
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    topNavBar(for: item)
+                    automationBar(for: item)
                 }
                 .toolbar {
                     if duoLayout.usesVerticalSystemBar {
@@ -240,14 +240,7 @@ public struct AutomationDetailView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    AntigravityFloatingBackBar(
-                        backAccessibilityLabel: lang.t("Back", "返回"),
-                        backAccessibilityIdentifier: "btn-back-automations",
-                        horizontalPadding: PocketIonSpacing.s16,
-                        onBack: navigateBack
-                    ) {
-                        EmptyView()
-                    }
+                    PocketIonPageBar(title: "") { backButton }
                 }
             }
         }
@@ -303,41 +296,38 @@ public struct AutomationDetailView: View {
         }
     }
 
-    private func topNavBar(for item: AutomationItem) -> some View {
-        AntigravityFloatingBackBar(
-            backAccessibilityLabel: lang.t("Back", "返回"),
-            backAccessibilityIdentifier: "btn-back-automations",
-            horizontalPadding: PocketIonSpacing.s16,
-            onBack: navigateBack
-        ) {
-            AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s8) {
-                HStack(spacing: PocketIonSpacing.s8) {
-                    AntigravityGlassIconButton(
-                        systemImage: "pencil",
-                        diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                        iconSize: PocketIonMetrics.IconSize.badge,
-                        accessibilityLabel: PocketIonWords.edit(lang),
-                        accessibilityIdentifier: "btn-edit-automation"
-                    ) {
-                        openEdit(for: item)
-                    }
+    private var backButton: some View {
+        AntigravityBackButton(
+            diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+            accessibilityLabel: lang.t("Back", "返回"),
+            accessibilityIdentifier: "btn-back-automations",
+            action: navigateBack
+        )
+    }
 
-                    Menu {
-                        automationOverflowMenuActions(for: item)
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .frame(
-                                width: PocketIonMetrics.GlassControl.iconButtonSize,
-                                height: PocketIonMetrics.GlassControl.iconButtonSize
-                            )
-                            .antigravityLiquidGlass(in: Circle(), isInteractive: true)
-                            .contentShape(Circle())
-                    }
-                    .accessibilityLabel(lang.t("More", "更多操作"))
-                    .accessibilityIdentifier("btn-detail-overflow-automation")
+    /// The name can be long, so it stands below the bar with as many lines as it needs.
+    private func automationBar(for item: AutomationItem) -> some View {
+        PocketIonPageBar(title: "") {
+            backButton
+        } trailing: {
+            HStack(spacing: PocketIonSpec.Distance.inline) {
+                AntigravityGlassIconButton(
+                    systemImage: "pencil",
+                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                    iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
+                    accessibilityLabel: PocketIonWords.edit(lang),
+                    accessibilityIdentifier: "btn-edit-automation"
+                ) {
+                    openEdit(for: item)
                 }
+
+                Menu {
+                    automationOverflowMenuActions(for: item)
+                } label: {
+                    PocketIonPageBarButtonFace(systemImage: "ellipsis")
+                }
+                .accessibilityLabel(lang.t("More", "更多"))
+                .accessibilityIdentifier("btn-detail-overflow-automation")
             }
         }
     }
@@ -376,18 +366,16 @@ public struct AutomationDetailView: View {
             Spacer(minLength: PocketIonSpacing.s8)
 
             PocketIonCapsuleButton(
-                item.isRunningNow
-                    ? (isStarting ? lang.t("Starting…", "正在启动…") : lang.t("Running…", "运行中…"))
-                    : PocketIonWords.runNow(lang),
+                PocketIonWords.runNow(lang),
                 systemImage: "play",
                 role: .prominent,
                 size: .regular,
                 isLoading: item.isRunningNow,
+                workingLabel: isStarting ? lang.t("Starting…", "正在启动…") : lang.t("Running…", "运行中…"),
                 accessibilityIdentifier: "btn-automation-run-now"
             ) {
                 store.triggerAutomationNow(item.id)
             }
-            .disabled(item.isRunningNow)
         }
     }
 
@@ -525,7 +513,7 @@ public struct AutomationDetailView: View {
                 if runs.isEmpty {
                     PocketIonListRow(
                         leading: .bareSymbol(systemName: "clock", color: AntigravityTheme.inkMuted),
-                        title: lang.t("No runs yet", "暂无运行记录"),
+                        title: PocketIonWords.noneYet(lang.t("runs", "运行记录"), lang),
                         subtitle: lang.t("Tap Run now or wait for the next trigger.", "点击“立即运行”或等待下次触发")
                     )
                     .accessibilityElement(children: .combine)
@@ -713,9 +701,11 @@ public struct AutomationEditSheetView: View {
 
     private var runsIn: AgentsHostFilterScope { store.automationScope(of: original) }
 
-    private var canSave: Bool {
-        !isSaving && !isEventAutomation && !promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    private var isFormComplete: Bool {
+        !isEventAutomation && !promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
+
+    private var canSave: Bool { !isSaving && isFormComplete }
 
     /// Something typed would be lost.
     private var isDirty: Bool {
@@ -757,7 +747,12 @@ public struct AutomationEditSheetView: View {
         PocketIonModalSheet(
             .form,
             header: .title(PocketIonWords.editAutomation(lang), wayOut: .cancel),
-            action: .init(isSaving ? lang.t("Saving…", "保存中…") : lang.t("Save", "保存"), isEnabled: canSave) {
+            action: .init(
+                lang.t("Save", "保存"),
+                isEnabled: isFormComplete,
+                isWorking: { isSaving },
+                workingLabel: lang.t("Saving…", "保存中…")
+            ) {
                 Task { await saveChanges() }
             },
             isDirty: isDirty,
@@ -839,7 +834,7 @@ public struct AutomationEditSheetView: View {
                 closeSheet()
             }
         }
-        .automationSignInSheet(isPresented: $isShowingSignIn, store: store) { saveError = nil }
+        .googleSignInSheet(isPresented: $isShowingSignIn, store: store) { saveError = nil }
     }
 
     /// An automation started by events has no time to pick.

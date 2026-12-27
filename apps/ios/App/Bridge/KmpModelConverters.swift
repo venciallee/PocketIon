@@ -79,6 +79,17 @@ enum KmpModelConverters {
         return nil
     }
 
+    /// Why a list didn't come, as the shared store wrote it down.
+    static func toSwiftListFailure(_ kmp: AntigravityShared.SheetListFailure) -> AntigravityData.SheetListFailure {
+        let kind: AntigravityData.SheetListFailure.Kind
+        switch kmp.kind {
+        case .noAnswer: kind = .noAnswer
+        case .signIn: kind = .signIn
+        default: kind = .other
+        }
+        return AntigravityData.SheetListFailure(kind: kind, detail: kmp.detail, isHostRefusal: kmp.isHostRefusal)
+    }
+
     // MARK: - Credentials
 
     static func toSwiftCredentials(
@@ -1017,7 +1028,7 @@ enum KmpModelConverters {
             hooks: hooks,
             loadedTokensLabel: kmp.loadedTokensLabel,
             supportsPluginToggle: kmp.supportsPluginToggle,
-            hasSkillFailure: kmp.hasSkillFailure
+            skillFailure: kmp.skillFailure.map(toSwiftListFailure)
         )
     }
 

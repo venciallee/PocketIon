@@ -127,7 +127,7 @@ struct WatchRunsText: View {
         runs.map { run in
             switch run.sign {
             case .done?: return run.text + PocketIonWords.done(language) + ","
-            case .inProgress?: return run.text + PocketIonWords.working(language)
+            case .inProgress?: return run.text + PocketIonWords.agentWorking(language)
             default: return run.text
             }
         }

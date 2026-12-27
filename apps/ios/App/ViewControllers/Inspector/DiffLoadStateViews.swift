@@ -75,66 +75,39 @@ private struct DiffRatioBarLayout: Layout {
     }
 }
 
-// MARK: - 1. Loading Card & Code Skeleton Rows (Board 109 & Board 154 — Zero GeometryReader)
+// MARK: - 1. Grey rows of code
 
-/// Board 109 **LOADING** card: solid card (`PocketIonRadii.card`) with brand open-ring spinner and shimmering
-/// file-card placeholder rows (Board 154, zero `GeometryReader`). It shows no word; VoiceOver says one.
+/// Grey rows where the changed files will be. It shows no word; VoiceOver says one.
 struct DiffLoadingCard: View {
     let lang: AppLanguage
-    var rowCount: Int = 3
-
-    private static let titleWidths: [CGFloat] = [184, 148, 168]
-    private static let subtitleWidths: [CGFloat] = [118, 86, 102]
 
     var body: some View {
-        PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
-            HStack(spacing: PocketIonSpacing.s8) {
-                PocketIonRingSpinner(
-                    isLoading: true,
-                    size: 13,
-                    respectsShowDelay: false
-                )
-                Spacer(minLength: 0)
-            }
-            .padding(.top, PocketIonSpacing.s10)
-            .padding(.horizontal, PocketIonSpacing.s14)
-            .padding(.bottom, PocketIonSpacing.s4)
-
-            ForEach(0..<max(1, rowCount), id: \.self) { idx in
-                PocketIonSkeletonRow(
-                    showsSubtitle: true,
-                    titleWidth: Self.titleWidths[idx % Self.titleWidths.count],
-                    subtitleWidth: Self.subtitleWidths[idx % Self.subtitleWidths.count]
-                )
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(PocketIonWords.loading(lang.t("changed files", "变更文件"), lang))
-        .accessibilityIdentifier("diff-loading-skeleton")
+        PocketIonSkeletonListCard(
+            label: lang.t("changed files", "变更文件"),
+            lines: 2,
+            hasLead: true,
+            fixedHeight: PocketIonSpacing.listRowHeightSingle,
+            identifier: "diff-loading-skeleton"
+        )
     }
 }
 
-/// Zero-`GeometryReader` shimmering code-row placeholders for inline file diff loading
-/// (`SingleFileDiffSheetView` & expanded per-file loading in `TurnDiffReviewViewController`).
+/// Grey bars where the lines of one file will be (`SingleFileDiffSheetView`, and an open file in
+/// `TurnDiffReviewViewController`).
 struct DiffSkeletonRows: View {
-    var rowCount: Int = 12
-    var seed: Int = 0
-
-    private static let lineWidths: [CGFloat] = [210, 128, 250, 184, 268, 152, 232, 114, 258, 196, 166, 240]
+    @ScaledMetric(relativeTo: .footnote) private var textScale: CGFloat = 1
 
     var body: some View {
+        let height = PocketIonSpec.Bars.line * max(1, textScale)
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(0..<rowCount, id: \.self) { idx in
+            ForEach(0..<PocketIonSpec.Limit.skeletonRows, id: \.self) { index in
                 HStack(spacing: PocketIonSpacing.s12) {
-                    PocketIonSkeletonBar(width: 18, height: 9, cornerRadius: 4.5)
-                    PocketIonSkeletonBar(
-                        width: Self.lineWidths[(idx + seed) % Self.lineWidths.count],
-                        height: 9,
-                        cornerRadius: 4.5
-                    )
-                    Spacer(minLength: 0)
+                    PocketIonSkeletonBar(width: 18, height: height)
+                    WidthShareLayout(share: PocketIonSpec.Bars.oneWidths[index % PocketIonSpec.Bars.oneWidths.count]) {
+                        PocketIonSkeletonBar(height: height)
+                    }
                 }
-                .frame(height: 24)
+                .frame(minHeight: 24 * max(1, textScale))
                 .padding(.leading, PocketIonSpacing.s16)
                 .padding(.trailing, PocketIonSpacing.s14)
             }
@@ -143,18 +116,30 @@ struct DiffSkeletonRows: View {
     }
 }
 
-/// The lines of one file are on their way: bars where they will be, and a word only for VoiceOver.
+/// Grey bars while the lines of one open file are fetched. The lines are rows of their own and wait for `isShowing`.
 struct DiffLinesLoadingRows: View {
+    let isLoading: Bool
+    let computer: String?
     let lang: AppLanguage
+    @Binding var isShowing: Bool
+    let onRetry: () -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            DiffSkeletonRows(rowCount: 4, seed: 2)
+        PocketIonLoadingContent(
+            isLoading: isLoading,
+            says: PocketIonComputerWords.connectingTo(computer, lang),
+            wayOut: (PocketIonWords.retry(lang), onRetry),
+            isShowing: $isShowing
+        ) {
+            DiffSkeletonRows()
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(PocketIonWords.loading(lang.t("the changes of this file", "此文件的变更"), lang))
+                .accessibilityAddTraits(.updatesFrequently)
+                .accessibilityIdentifier("diff-file-lines-loading")
+        } content: {
+            EmptyView()
         }
-        .padding(.vertical, PocketIonSpacing.s4)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(PocketIonWords.loading(lang.t("the changes of this file", "此文件的变更"), lang))
-        .accessibilityIdentifier("diff-file-lines-loading")
+        .padding(.vertical, PocketIonSpacing.s8)
     }
 }
 
@@ -162,20 +147,16 @@ struct DiffLinesLoadingRows: View {
 
 /// Solid card shown while fresher changes sync behind visible content (`PocketIonRingSpinner`).
 struct DiffSyncStrip: View {
-    let computerName: String?
+    let computer: String?
     let lang: AppLanguage
 
     var body: some View {
         PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
             HStack(spacing: PocketIonSpacing.s10) {
-                PocketIonRingSpinner(
-                    isLoading: true,
-                    size: 14,
-                    respectsShowDelay: false
-                )
+                PocketIonRingSpinner(size: PocketIonSpec.Ring.inline)
                 Text(PocketIonComputerWords.fill(
                     lang.t("Syncing changes from {name}", "正在从 {name} 同步变更"),
-                    computerName,
+                    computer,
                     lang
                 ))
                     .pocketIonFont(.footnote, maxPointSize: 16)
@@ -191,98 +172,55 @@ struct DiffSyncStrip: View {
     }
 }
 
-// MARK: - 3. Failure State Card (Board 109 — ERROR 401/403 & OTHER)
+// MARK: - 3. They could not be loaded
 
-/// Solid failure state card with Coral `34×28pt` capsule badge (`lock.fill` for 401/403)
-/// and monochrome `.prominent` Retry CTA with refresh glyph.
+/// Why the changes are not here. A host that can't do it at all gets no Retry: it would fail the same way again.
 struct DiffLoadFailureView: View {
-    let failure: DiffLoadFailure
-    let computerName: String?
+    let store: AntigravitySessionStore
+    /// `nil`: the computer can't be reached.
+    let failure: DiffLoadFailure?
+    let computer: String?
     let lang: AppLanguage
-    var title: String? = nil
+    /// “load this file’s changes”
+    var what: String? = nil
+    var place: PocketIonStateCardPlace = .page
+    var isWorking: Bool = false
     let onRetry: () -> Void
 
     var body: some View {
-        VStack(spacing: PocketIonSpacing.s10) {
-            PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
-                VStack(spacing: PocketIonSpacing.s8) {
-                    AntigravityIconBadge(
-                        systemName: failure.kind == .auth ? "lock.fill" : "exclamationmark.triangle.fill",
-                        slot: .coral
-                    )
-
-                    Text(title ?? Self.defaultTitle(for: failure, computerName: computerName, lang: lang))
-                        .pocketIonFont(.calloutSemibold, maxPointSize: 20)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .multilineTextAlignment(.center)
-
-                    Text(Self.message(for: failure, computerName: computerName, lang: lang))
-                        .pocketIonFont(.footnote, maxPointSize: 16)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(4)
-
-                    if failure.kind == .auth, !failure.detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Text(failure.detail)
-                            .pocketIonFont(.monoSmall, maxPointSize: 14)
-                            .foregroundStyle(AntigravityTheme.inkMuted)
-                            .multilineTextAlignment(.center)
-                            .lineLimit(2)
-                    }
-
-                    if failure.kind != .unsupported {
-                        PocketIonCapsuleButton(
-                            PocketIonWords.retry(lang),
-                            systemImage: "arrow.clockwise",
-                            role: .prominent,
-                            size: .regular,
-                            accessibilityIdentifier: "btn-diff-retry",
-                            action: onRetry
-                        )
-                        .padding(.top, PocketIonSpacing.s4)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 18)
-                .padding(.horizontal, PocketIonSpacing.s16)
+        Group {
+            if let failure, failure.kind == .unsupported {
+                PocketIonStateCard(
+                    systemImage: "exclamationmark.triangle.fill",
+                    slot: .neutral,
+                    title: PocketIonComputerWords.fill(
+                        lang.t("{name} can’t load changes", "{name} 无法加载变更"),
+                        computer,
+                        lang
+                    ),
+                    message: failure.detail,
+                    place: place
+                )
+            } else {
+                LoadFailedCard(
+                    store: store,
+                    content: content,
+                    computer: computer,
+                    what: what ?? lang.t("load changes", "加载变更"),
+                    failure: failure?.listFailure,
+                    place: place,
+                    isWorking: isWorking,
+                    retryIdentifier: "btn-diff-retry",
+                    onRetry: onRetry
+                )
             }
         }
-        .padding(.horizontal, PocketIonSpacing.s12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .padding(.top, PocketIonSpacing.s16)
-        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("diff-load-failed")
     }
 
-    static func defaultTitle(for failure: DiffLoadFailure, computerName: String?, lang: AppLanguage) -> String {
-        switch failure.kind {
-        case .auth where !needsGoogleSignIn(failure):
-            return PocketIonComputerWords.refusedAccess(computerName, lang)
-        case .unsupported:
-            return PocketIonComputerWords.fill(
-                lang.t("{name} can’t load changes", "{name} 无法加载变更"),
-                computerName,
-                lang
-            )
-        case .auth, .other:
-            return PocketIonWords.couldnt(lang.t("load changes", "加载变更"), lang)
-        }
-    }
-
-    /// The Google sign-in has run out, so no computer was asked and none refused anything.
-    static func needsGoogleSignIn(_ failure: DiffLoadFailure) -> Bool {
-        failure.kind == .auth && failure.listFailure?.isHostRefusal == false
-    }
-
-    static func message(for failure: DiffLoadFailure, computerName: String?, lang: AppLanguage) -> String {
-        switch failure.kind {
-        case .auth:
-            return needsGoogleSignIn(failure)
-                ? PocketIonWords.googleSignInExpired(lang)
-                : PocketIonComputerWords.signInAgain(computerName, lang)
-        case .unsupported, .other:
-            return failure.detail
-        }
+    private var content: PageContent {
+        guard let failure else { return .offline }
+        return failure.isRefusal ? .refused : .failed
     }
 }
 
@@ -291,13 +229,15 @@ struct DiffLoadFailureView: View {
 /// Above changes that are still on the screen: the refresh failed, or the computer can't compare at all.
 struct DiffRefreshFailedBanner: View {
     let failure: DiffLoadFailure
-    let computerName: String?
+    let store: AntigravitySessionStore
+    let computer: String?
     let lang: AppLanguage
+    var isWorking = false
     let onRetry: () -> Void
 
     private var text: String {
         switch failure.kind {
-        case .auth where DiffLoadFailureView.needsGoogleSignIn(failure):
+        case .auth where !failure.isRefusal:
             return "\(PocketIonWords.couldntRefresh(lang)) · \(PocketIonWords.googleSignInExpired(lang))"
         case .auth:
             return PocketIonComputerWords.fill(
@@ -305,7 +245,7 @@ struct DiffRefreshFailedBanner: View {
                     "{name} refused access · these may not be the latest changes",
                     "{name} 拒绝了访问，当前显示的可能不是最新变更"
                 ),
-                computerName,
+                computer,
                 lang
             )
         case .unsupported:
@@ -322,42 +262,42 @@ struct DiffRefreshFailedBanner: View {
     }
 
     var body: some View {
-        // A computer that can't do it won't be able to a second later.
-        let canRetry = failure.kind != .unsupported
-        PocketIonStatusBanner(
-            title: text,
-            tone: canRetry ? .warning : .info,
-            language: lang,
-            accessibilityIdentifier: "diff-refresh-failed-banner",
-            actionTitle: canRetry ? PocketIonWords.retry(lang) : nil,
-            actionIdentifier: "btn-diff-banner-retry",
-            onAction: canRetry ? onRetry : nil
-        )
+        Group {
+            if failure.kind == .unsupported {
+                // It won't be able to a second later, so there is no Retry.
+                PocketIonStatusBanner(
+                    title: text,
+                    tone: .info,
+                    language: lang,
+                    accessibilityIdentifier: "diff-refresh-failed-banner"
+                )
+            } else {
+                LoadFailedLine(
+                    store: store,
+                    text: text,
+                    failure: failure.listFailure,
+                    isWorking: isWorking,
+                    identifier: "diff-refresh-failed-banner",
+                    retryIdentifier: "btn-diff-banner-retry",
+                    onRetry: onRetry
+                )
+            }
+        }
         .transition(.opacity.animation(PocketIonRise.animation))
     }
 }
 
 // MARK: - 5. Empty State Card (Board 109 — EMPTY)
 
-/// Board 109 **EMPTY** state card (`34×28pt` neutral doc capsule badge inside a solid card).
-struct DiffEmptyStateCard: View {
-    let lang: AppLanguage
-
-    var body: some View {
-        VStack(spacing: 0) {
-            PocketIonStateCard(
-                systemImage: "doc.text.fill",
-                slot: .neutral,
-                title: lang.t("No changed files yet", "暂无变更文件"),
-                message: lang.t(
-                    "Edits show up here as the agent makes them.",
-                    "Agent 修改文件后会显示在这里。"
-                )
-            )
-            .padding(.horizontal, PocketIonSpacing.s12)
-            .padding(.top, PocketIonSpacing.s16)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+extension PocketIonStateCard {
+    /// The computer answered, and nothing was changed yet.
+    static func noChangedFiles(_ lang: AppLanguage) -> some View {
+        PocketIonStateCard(
+            systemImage: "doc.text.fill",
+            slot: .neutral,
+            title: PocketIonWords.noneYet(lang.t("changed files", "变更文件"), lang),
+            message: lang.t("Edits show up here as the agent makes them.", "Agent 修改文件后会显示在这里。")
+        )
         .accessibilityIdentifier("diff-empty-state")
     }
 }
@@ -407,7 +347,7 @@ struct DiffHunkGapRow: View {
 
         let rowLabel = HStack(spacing: PocketIonSpacing.s6) {
             if isExpanding {
-                PocketIonRingSpinner(isLoading: true, size: 12, respectsShowDelay: false)
+                PocketIonRingSpinner(size: PocketIonSpec.Ring.inline)
             } else {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 11, weight: .bold))

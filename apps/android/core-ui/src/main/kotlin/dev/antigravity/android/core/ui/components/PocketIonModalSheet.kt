@@ -67,6 +67,8 @@ data class SheetAction(
     val icon: ImageVector? = null,
     /** A ring takes its place until it is done, and the button waits. */
     val isLoading: Boolean = false,
+    /** Read aloud while it works. Null: "Working". */
+    val workingLabel: String? = null,
     val onClick: () -> Unit,
 )
 
@@ -80,13 +82,17 @@ sealed interface SheetContentState {
     @Immutable
     data class Empty(val title: String, val message: String? = null, val action: SheetAction? = null) : SheetContentState
 
-    /** @param isRetrying a ring in the button. Only for a sheet without grey rows, which say it otherwise. */
+    /**
+     * @param isRetrying a ring in the button. Only for a list that never turns [Loading]; for the others the sheet does it.
+     * @param signIn opens the Google sign-in, which takes the place of Retry: only that helps when it ran out.
+     */
     @Immutable
     data class Failed(
         val title: String,
         val message: String?,
         val onRetry: () -> Unit,
         val isRetrying: Boolean = false,
+        val signIn: (() -> Unit)? = null,
     ) : SheetContentState
 }
 
@@ -111,7 +117,12 @@ sealed interface SheetLastRow {
     data class Note(val text: String) : SheetLastRow
 
     @Immutable
-    data class Failed(val text: String, val onRetry: () -> Unit) : SheetLastRow
+    data class Failed(
+        val text: String,
+        /** As in [SheetContentState.Failed]. */
+        val signIn: (() -> Unit)? = null,
+        val onRetry: () -> Unit,
+    ) : SheetLastRow
 }
 
 /** Names for tests. A sheet that had its own passes them. */

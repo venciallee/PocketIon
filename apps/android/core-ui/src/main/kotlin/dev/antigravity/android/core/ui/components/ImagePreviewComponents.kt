@@ -18,7 +18,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +26,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -37,7 +37,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Refresh
@@ -47,6 +46,7 @@ import androidx.compose.material.icons.rounded.ZoomOutMap
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -74,8 +74,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -86,7 +88,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import dev.antigravity.android.core.ui.icons.ReplyGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
-import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
@@ -100,6 +101,7 @@ import dev.antigravity.shared.model.EmbedSignInException
 import dev.antigravity.shared.model.InlineMediaBudget
 import dev.antigravity.shared.model.ResolvedEmbedResource
 import dev.antigravity.shared.model.StepMediaAttachment
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
@@ -839,14 +841,11 @@ fun StepMediaThumbnailTile(
         }
     }
 
-    val interactionSource = remember { MutableInteractionSource() }
     Surface(
         onClick = onClick,
-        interactionSource = interactionSource,
         modifier = modifier
             .width(width)
             .height(height)
-            .antigravityTactilePress(interactionSource = interactionSource, pressedScale = 0.96f)
             .testTag("step-media-thumb-${media.id}"),
         shape = RoundedCornerShape(cornerRadius),
         color = colors.surfaceElevated,
@@ -865,7 +864,10 @@ fun StepMediaThumbnailTile(
                     modifier = Modifier.fillMaxSize(),
                 )
             } else if (isLoading) {
-                PocketIonBrandRingSpinner(size = style.iconSizes.row)
+                PocketIonBrandRingSpinner(
+                    size = UeSpec.Ring.ROW.dp,
+                    label = UeWords.loading(media.label, LocalAppLanguage.current),
+                )
             } else {
                 Column(
                     modifier = Modifier.padding(horizontal = spacing.s8),
@@ -979,7 +981,6 @@ internal fun MarkdownInlineImageCard(
     val bitmap = picture
     when {
         bitmap != null -> {
-            val interactionSource = remember { MutableInteractionSource() }
             val description = tr("Preview image $caption", "预览图片 $caption")
             var showsMenu by remember { mutableStateOf(false) }
             val toast = LocalPocketIonToast.current
@@ -1016,11 +1017,10 @@ internal fun MarkdownInlineImageCard(
                         contentDescription = description,
                         contentScale = if (stripHeight != null) ContentScale.Crop else ContentScale.Fit,
                         modifier = size
-                            .antigravityTactilePress(interactionSource = interactionSource, pressedScale = 0.98f)
                             .clip(PICTURE_SHAPE)
                             .combinedClickable(
-                                interactionSource = interactionSource,
-                                indication = null,
+                                interactionSource = null,
+                                indication = ripple(),
                                 role = Role.Button,
                                 onLongClickLabel = tr("Copy or share", "复制或分享"),
                                 onLongClick = { showsMenu = true },
@@ -1620,18 +1620,12 @@ private fun ZoomableImagePreviewPage(
                             .padding(bottom = 112.dp)
                             .testTag("image-preview-loading"),
                     ) {
-                        Row(
+                        PocketIonBrandRingSpinner(
+                            size = UeSpec.Ring.ROW.dp,
+                            tint = Color.White,
+                            label = UeWords.loading(tr("the full image", "原图"), LocalAppLanguage.current),
                             modifier = Modifier.padding(horizontal = spacing.s14, vertical = spacing.s8),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(spacing.s8),
-                        ) {
-                            PocketIonBrandRingSpinner(
-                                size = style.metrics.progressRingInlineSize,
-                                tint = Color.White,
-                                trackColor = Color.White.copy(alpha = 0.22f),
-                                modifier = Modifier.semantics { contentDescription = UeWords.loading(lang.t("full image", "原图"), lang) },
-                            )
-                        }
+                        )
                     }
                 } else if (isShowingThumbnailOnly && loadPhase == ImagePreviewLoadPhase.FAILED && hasFetchableSource) {
                     Surface(
@@ -1659,7 +1653,7 @@ private fun ZoomableImagePreviewPage(
                                 text = if (refusal != null) {
                                     embedHostReason(refusal)
                                 } else {
-                                    tr("Full image unavailable", "原图无法显示")
+                                    UeWords.couldnt(tr("load the full image", "加载原图"), LocalAppLanguage.current)
                                 },
                                 style = style.typography.labelMedium,
                                 color = Color.White.copy(alpha = 0.9f),
@@ -1702,95 +1696,82 @@ private fun ZoomableImagePreviewPage(
                     border = BorderStroke(style.metrics.dividerThickness, overlayBorder),
                     modifier = Modifier.testTag("image-preview-loading"),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = spacing.s24, vertical = spacing.s16),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(spacing.s10),
-                    ) {
-                        PocketIonBrandRingSpinner(
-                            size = style.metrics.progressRingHeroSize,
-                            tint = Color.White,
-                            trackColor = Color.White.copy(alpha = 0.22f),
-                            modifier = Modifier.semantics { contentDescription = UeWords.loading(lang.t("image", "图片"), lang) },
-                        )
-                    }
+                    PocketIonBrandRingSpinner(
+                        size = UeSpec.Ring.ALONE.dp,
+                        tint = Color.White,
+                        label = UeWords.loading(tr("the image", "图片"), LocalAppLanguage.current),
+                        modifier = Modifier.padding(spacing.s16),
+                    )
                 }
             }
-            else -> {
-                Column(
+            else -> ImageNotLoaded(
+                reason = when {
+                    refusal != null -> embedHostReason(refusal)
+                    hasFetchableSource -> tr("Check your computer or the network, then retry.", "请检查电脑或网络连接，然后重试。")
+                    else -> tr("The image isn’t available.", "图片不可用。")
+                },
+                onRetry = if (hasFetchableSource) {
+                    {
+                        loadPhase = ImagePreviewLoadPhase.LOADING
+                        reloadNonce += 1
+                    }
+                } else {
+                    null
+                },
+            )
+        }
+    }
+}
+
+/** What `PocketIonStateCard` says on a page, in white on the dark ground of a picture. */
+@Composable
+private fun ImageNotLoaded(reason: String, onRetry: (() -> Unit)?) {
+    val style = LocalPocketIonStyle.current
+    val spacing = style.spacing
+    Column(
+        modifier = Modifier
+            .padding(horizontal = spacing.s24)
+            .testTag("image-preview-error"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Column(
+            modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(spacing.s8),
+        ) {
+            Text(
+                text = UeWords.couldnt(tr("load the image", "加载图片"), LocalAppLanguage.current),
+                style = style.typography.titleMedium,
+                color = Color.White,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = reason,
+                style = style.typography.bodyMedium,
+                color = Color.White.copy(alpha = 0.72f),
+                textAlign = TextAlign.Center,
+            )
+        }
+        if (onRetry != null) {
+            Surface(
+                onClick = onRetry,
+                shape = RoundedCornerShape(style.radii.capsule),
+                color = Color.White.copy(alpha = 0.16f),
+                modifier = Modifier
+                    .padding(top = spacing.s16)
+                    .testTag("image-preview-retry"),
+            ) {
+                Box(
                     modifier = Modifier
-                        .padding(horizontal = spacing.s24)
-                        .testTag("image-preview-error"),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(spacing.s10),
+                        .heightIn(min = style.metrics.ctaHeight)
+                        .padding(horizontal = style.metrics.ctaHorizontalPadding),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.BrokenImage,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.72f),
-                        modifier = Modifier.size(style.spacing.s32),
-                    )
                     Text(
-                        text = UeWords.couldnt(tr("load the image", "加载图片"), lang),
-                        style = style.typography.bodyEmphasis,
-                        color = Color.White.copy(alpha = 0.92f),
-                        textAlign = TextAlign.Center,
+                        text = UeWords.retry(LocalAppLanguage.current),
+                        style = style.typography.labelLarge,
+                        color = Color.White,
                     )
-                    if (item.title.isNotBlank()) {
-                        Text(
-                            text = item.title,
-                            style = style.typography.mono12,
-                            color = Color.White.copy(alpha = 0.6f),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                    Text(
-                        text = when {
-                            refusal != null -> embedHostReason(refusal)
-                            hasFetchableSource -> tr("Check your computer or the network, then retry.", "请检查电脑或网络连接，然后重试。")
-                            else -> tr("Image data is unavailable.", "图片数据不可用。")
-                        },
-                        style = style.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.58f),
-                        textAlign = TextAlign.Center,
-                    )
-                    if (hasFetchableSource) {
-                        val retryInteraction = remember { MutableInteractionSource() }
-                        Surface(
-                            onClick = {
-                                loadPhase = ImagePreviewLoadPhase.LOADING
-                                reloadNonce += 1
-                            },
-                            interactionSource = retryInteraction,
-                            shape = RoundedCornerShape(style.radii.capsule),
-                            color = Color.White.copy(alpha = 0.16f),
-                            border = BorderStroke(style.metrics.dividerThickness, Color.White.copy(alpha = 0.24f)),
-                            modifier = Modifier
-                                .padding(top = spacing.s4)
-                                .antigravityTactilePress(interactionSource = retryInteraction, pressedScale = 0.94f)
-                                .testTag("image-preview-retry"),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = spacing.s16, vertical = spacing.s10),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(spacing.s6),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(style.iconSizes.row),
-                                )
-                                Text(
-                                    text = UeWords.retry(lang),
-                                    style = style.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                    color = Color.White,
-                                )
-                            }
-                        }
-                    }
                 }
             }
         }

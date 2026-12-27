@@ -48,15 +48,15 @@ public struct SlashCommandAutocompletePopupView: View {
     }
 
     private var trailing: PocketIonSuggestionTrailing {
-        if isLoading { return .working(identifier: "composer-slash-loading") }
+        if isLoading { return .working(on: language.t("skills", "技能"), identifier: "composer-slash-loading") }
         if let onRetry { return .retry(identifier: "composer-slash-retry", action: onRetry) }
         return .nothing
     }
 
     private var emptyLine: PocketIonSuggestionEmptyLine {
         isLoading
-            ? .init(text: language.t("Looking for skills…", "正在查找技能…"), identifier: "composer-slash-awaiting")
-            : .init(text: PocketIonWords.noMatches(query, language), identifier: "composer-slash-empty")
+            ? .waiting(for: language.t("skills", "技能"), identifier: "composer-slash-awaiting")
+            : .says(PocketIonWords.noMatches(query, language), identifier: "composer-slash-empty")
     }
 
     public var body: some View {

@@ -10,22 +10,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
+import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.StatusDot
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AgentsHostFilterScope
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
 
 internal suspend fun AntigravityCoreCoordinator.reloadMissingConversationList(scope: AgentsHostFilterScope) {
@@ -48,7 +48,7 @@ internal fun MissingConversationListNotice(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
-    val loadingLabel = tr("Loading conversations", "正在加载会话")
+    val language = LocalAppLanguage.current
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -66,32 +66,19 @@ internal fun MissingConversationListNotice(
         ) {
             StatusDot(color = colors.statusError, size = 7.dp, glow = false)
             Text(
-                text = tr("Couldn't load conversations", "会话列表加载失败"),
+                text = UeWords.couldnt(tr("load conversations", "加载对话"), language),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.inkReading,
                 modifier = Modifier
                     .weight(1f)
                     .semantics { liveRegion = LiveRegionMode.Polite },
             )
-            if (isReloading) {
-                PocketIonBrandRingSpinner(
-                    size = 18.dp,
-                    modifier = Modifier
-                        .padding(horizontal = spacing.s12)
-                        .semantics { contentDescription = loadingLabel },
-                )
-            } else {
-                TextButton(
-                    onClick = onRetry,
-                    modifier = Modifier.testTag("btn-missing-conversation-list-retry"),
-                ) {
-                    Text(
-                        text = tr("Retry", "重试"),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.accentPeriwinkle,
-                    )
-                }
-            }
+            PocketIonTextActionButton(
+                text = UeWords.retry(language),
+                onClick = onRetry,
+                isLoading = isReloading,
+                modifier = Modifier.testTag("btn-missing-conversation-list-retry"),
+            )
         }
     }
 }

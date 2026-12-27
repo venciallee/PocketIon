@@ -92,8 +92,10 @@ struct AutomationEditorSheetView: View {
             .form,
             header: .title(PocketIonWords.newAutomation(lang), wayOut: .cancel),
             action: .init(
-                isSubmitting ? lang.t("Saving…", "保存中…") : lang.t("Create", "创建"),
-                isEnabled: canSubmit
+                lang.t("Create", "创建"),
+                isEnabled: hasValidPrompt,
+                isWorking: { isSubmitting },
+                workingLabel: lang.t("Saving…", "保存中…")
             ) {
                 Task { await submit() }
             },
@@ -141,7 +143,7 @@ struct AutomationEditorSheetView: View {
             // The one field that is needed has the cursor; a prompt that came along is left alone to read.
             if promptText.isEmpty { isInstructionsFocused = true }
         }
-        .automationSignInSheet(isPresented: $isShowingSignIn, store: store) { submitError = nil }
+        .googleSignInSheet(isPresented: $isShowingSignIn, store: store) { submitError = nil }
     }
 
     private var modelMenu: some View {

@@ -4,8 +4,7 @@ import AntigravityData
 /// State `UE11_PLAN_REVIEW`: Native v2 Implementation Plan Review (`106_iOS_计划审阅`).
 ///
 /// Aligned 1:1 with Board 106 & upstream RPC capabilities ("Make Things Simple and Safe"):
-/// - Floating glass top bar (`44pt` Close/Back circle + centered `Implementation Plan` & conversation subtitle
-///   + `44pt` Share circle) over a soft top scroll fade gradient
+/// - The page's bar: Back or Close, the plan's title over its conversation, Share
 /// - Clean scrollable Markdown body (`v2 · 3m ago` + `AntigravityMarkdownView`) — no fake inline
 ///   selection comments (`SendPlanReviewComments` has no verified mobile RPC)
 /// - Floating bottom dock: `"Want changes? Reply in the conversation."` + full-width `50pt` monochrome
@@ -16,8 +15,15 @@ public struct ImplementationPlanReviewViewController: View {
     private let isEmbeddedInNavigationStack: Bool
 
     @Environment(\.dismiss) private var dismiss
-    @State private var resolvedLiveContent: String? = nil
-    @State private var isLoadingLiveContent: Bool = false
+    /// What the buttons below cover of the plan.
+    private static let reviewBarRoom: CGFloat = 140
+
+    /// The words of a plan can take a read of their own. They stay on the page until there is another plan or version.
+    @State private var readText: (planKey: String, text: String)? = nil
+    /// How that read ended. `nil` while it runs, and as long as there was no computer to ask.
+    @State private var readFailure: SheetListFailure? = nil
+    /// The card whose Retry runs.
+    @State private var retriedContent: PageContent? = nil
 
     public init(
         store: AntigravitySessionStore,
@@ -87,9 +93,7 @@ public struct ImplementationPlanReviewViewController: View {
         if store.isVerificationMode {
             return Self.verificationPlanMarkdown
         }
-        guard let livePlan = livePlanArtifact else { return "" }
-        let trimmed = livePlan.content.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? (resolvedLiveContent ?? "") : livePlan.content
+        return planMarkdown
     }
 
     public var body: some View {
@@ -97,8 +101,9 @@ public struct ImplementationPlanReviewViewController: View {
             AntigravityTheme.canvasObsidian.ignoresSafeArea()
 
             mainContent
-
-            floatingTopBar
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            planBar
         }
         .overlay(alignment: .bottom) {
             if isAwaitingLiveReview && (store.isVerificationMode || livePlanArtifact != nil) {
@@ -109,17 +114,94 @@ public struct ImplementationPlanReviewViewController: View {
         .toolbar(.hidden, for: .navigationBar)
         #endif
         .pageNow()
-        .task(id: store.activeCascadeId) {
+        // Without a computer to ask the read ends at once and says nothing: it runs again when there is one.
+        .task(id: "\(store.activeCascadeId)#\(store.canAskConversationComputer)") {
             guard !store.isVerificationMode else { return }
-            resolvedLiveContent = nil
             await store.loadLiveArtifactsAndDiffs()
-            if let plan = livePlanArtifact,
-               plan.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                isLoadingLiveContent = true
-                defer { isLoadingLiveContent = false }
-                let resolved = await store.resolveEmbedResource(uri: plan.artifactPath)
-                resolvedLiveContent = resolved?.textContent
-            }
+        }
+        .task(id: "\(planKey ?? "")#\(store.canAskConversationComputer)") {
+            await readPlanText()
+        }
+    }
+
+    private var planKey: String? {
+        livePlanArtifact.map { "\(store.activeCascadeId)#\($0.artifactPath)#\($0.version)" }
+    }
+
+    private func readPlanText() async {
+        guard let plan = livePlanArtifact, let key = planKey,
+              plan.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        // Without a computer to ask, what the phone has stored can still come. That nothing came then says nothing.
+        let asksComputer = store.canAskConversationComputer
+        readFailure = nil
+        let (file, failure) = await store.readFile(plan.artifactPath)
+        guard !Task.isCancelled else { return }
+        if let text = file?.textContent, !text.isEmpty {
+            readText = (key, text)
+        } else if asksComputer || failure?.isGoogleSignIn == true {
+            readFailure = failure ?? SheetListFailure(kind: .noAnswer)
+        }
+    }
+
+    private func retryLoad() {
+        retriedContent = pageContent == .bars ? nil : pageContent
+        Task {
+            await store.reachConversationComputer()
+            await store.loadLiveArtifactsAndDiffs()
+            await readPlanText()
+            retriedContent = nil
+        }
+    }
+
+    private var computer: String { store.openConversationComputerName(lang) }
+
+    private var planMarkdown: String {
+        guard let plan = livePlanArtifact else { return "" }
+        guard plan.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return plan.content }
+        return readText?.planKey == planKey ? (readText?.text ?? "") : ""
+    }
+
+    private var pageContent: PageContent {
+        guard livePlanArtifact != nil else {
+            return store.artifactsPageContent(hasContent: false).orStays(retriedContent)
+        }
+        // The plan is known, so an answer without its words is a failure, never "no plan yet".
+        return PageContent.of(
+            hasContent: !planMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            answered: false,
+            offline: store.isConversationComputerOffline,
+            failure: readFailure
+        ).orStays(retriedContent)
+    }
+
+    /// The plan can't be read: why, or that there is none yet.
+    @ViewBuilder
+    private func stateCard(_ content: PageContent) -> some View {
+        switch content {
+        case .refused, .offline, .failed:
+            LoadFailedCard(
+                store: store,
+                content: content,
+                computer: computer,
+                what: lang.t("load the plan", "加载计划"),
+                failure: livePlanArtifact == nil ? store.artifactsLoadFailure : readFailure,
+                place: isEmbeddedInNavigationStack ? .sheet : .page,
+                isWorking: retriedContent != nil,
+                retryIdentifier: "btn-plan-retry",
+                onRetry: retryLoad
+            )
+            .accessibilityIdentifier("plan-load-failed")
+        case .empty:
+            PocketIonStateCard(
+                systemImage: "doc.text.fill",
+                slot: .violet,
+                title: PocketIonWords.noneYet(lang.t("plan", "计划"), lang),
+                message: lang.t("When the agent writes one, it shows up here.", "Agent 写好计划后会显示在这里。"),
+                place: isEmbeddedInNavigationStack ? .sheet : .page
+            )
+            .accessibilityIdentifier("plan-empty-state")
+        case .content, .noMatches, .bars:
+            EmptyView()
         }
     }
 
@@ -145,8 +227,8 @@ public struct ImplementationPlanReviewViewController: View {
                 variant: .assistant,
                 store: store,
                 horizontalPadding: PocketIonSpacing.s20,
-                topInset: 70,
-                bottomInset: 140,
+                topInset: TopBarPolicy.contentTop(),
+                bottomInset: Self.reviewBarRoom,
                 headerFooterFingerprint: versionFingerprint(of: plan)
             ) {
                 if let plan {
@@ -154,90 +236,77 @@ public struct ImplementationPlanReviewViewController: View {
                         .padding(.bottom, PocketIonSpacing.s14)
                 }
             }
-        } else if let livePlan = livePlanArtifact {
-            let effectiveMarkdown = livePlan.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? (resolvedLiveContent ?? "")
-                : livePlan.content
-
-            if effectiveMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
-                        versionLine(for: livePlan)
-
-                        if isLoadingLiveContent {
-                            PocketIonRingSpinner(isLoading: true, size: 16, respectsShowDelay: false)
-                                .padding(.vertical, PocketIonSpacing.s12)
-                                .accessibilityElement(children: .ignore)
-                                .accessibilityLabel(PocketIonWords.loading(lang.t("the plan", "计划"), lang))
-                        } else {
-                            PocketIonStateCard(
-                                systemImage: "doc.text.fill",
-                                slot: .neutral,
-                                title: lang.t("Plan content unavailable", "暂无法加载计划内容"),
-                                message: PocketIonComputerWords.fill(
-                                    lang.t("{name} didn’t send this plan’s text.", "{name} 没有返回这份计划的内容。"),
-                                    store.openConversationComputerName(lang),
-                                    lang
-                                )
-                            )
-                            .padding(.top, PocketIonSpacing.s8)
-                        }
-
-                        if !store.planComments.isEmpty {
-                            planCommentsSection
-                        }
-                    }
-                    .padding(.horizontal, PocketIonSpacing.s20)
-                    .padding(.top, 70)
-                    .padding(.bottom, isAwaitingLiveReview ? 140 : PocketIonSpacing.s32)
-                }
-            } else {
-                let hasComments = !store.planComments.isEmpty
-                let fingerprint = versionFingerprint(of: livePlan) ^ (store.planComments.count &* 31) ^ (store.planComments.last?.id.hashValue ?? 0)
-                AntigravityMarkdownDocumentView(
-                    markdown: effectiveMarkdown,
-                    variant: .assistant,
-                    store: store,
-                    horizontalPadding: PocketIonSpacing.s20,
-                    topInset: 70,
-                    bottomInset: isAwaitingLiveReview ? 140 : PocketIonSpacing.s32,
-                    showsHeader: true,
-                    showsFooter: hasComments,
-                    headerFooterFingerprint: fingerprint,
-                    header: {
-                        versionLine(for: livePlan)
-                            .padding(.bottom, PocketIonSpacing.s14)
-                    },
-                    footer: {
-                        if hasComments {
-                            planCommentsSection
-                                .padding(.top, PocketIonSpacing.s14)
-                        }
-                    }
-                )
-            }
-        } else if store.isLoadingTurnDiffs {
-            PocketIonRingSpinner(isLoading: true, size: 22, respectsShowDelay: false)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(PocketIonWords.loading(lang.t("the plan", "计划"), lang))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            VStack(spacing: 0) {
-                PocketIonStateCard(
-                    systemImage: "doc.text.fill",
-                    slot: .violet,
-                    title: lang.t("No implementation plan yet", "当前对话暂无实施计划"),
-                    message: lang.t(
-                        "When the agent writes a plan for this conversation, it shows up here.",
-                        "Agent 为这个对话写好实施计划后会显示在这里。"
-                    )
+            let content = pageContent
+            PocketIonLoadingContent(
+                isLoading: content == .bars,
+                atOnce: isEmbeddedInNavigationStack,
+                says: PocketIonComputerWords.connectingTo(computer, lang),
+                wayOut: (PocketIonWords.retry(lang), retryLoad)
+            ) {
+                PocketIonRingSpinner(
+                    size: PocketIonSpec.Ring.alone,
+                    label: PocketIonWords.loading(lang.t("the plan", "计划"), lang)
                 )
-                .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.top, 76)
+            } content: {
+                if content == .content, let livePlan = livePlanArtifact {
+                    planDocument(livePlan)
+                } else if let livePlan = livePlanArtifact {
+                    planWithoutText(livePlan, content)
+                } else {
+                    stateCard(content)
+                        .padding(.horizontal, isEmbeddedInNavigationStack ? 0 : PocketIonSpacing.s16)
+                        .padding(.top, isEmbeddedInNavigationStack ? 0 : TopBarPolicy.contentTop())
+                        .frame(maxHeight: .infinity, alignment: .top)
+                }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .accessibilityIdentifier("plan-empty-state")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    /// What is known of the plan stays readable around the card that says why its words aren't here.
+    private func planWithoutText(_ livePlan: ArtifactSnapshot, _ content: PageContent) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
+                versionLine(for: livePlan)
+                    .padding(.horizontal, PocketIonSpacing.s20)
+                stateCard(content)
+                    .padding(.horizontal, isEmbeddedInNavigationStack ? 0 : PocketIonSpacing.s16)
+                if !store.planComments.isEmpty {
+                    planCommentsSection
+                        .padding(.horizontal, PocketIonSpacing.s20)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, TopBarPolicy.contentTop())
+            .padding(.bottom, isAwaitingLiveReview ? Self.reviewBarRoom : PocketIonSpacing.s32)
+        }
+    }
+
+    private func planDocument(_ livePlan: ArtifactSnapshot) -> some View {
+        let hasComments = !store.planComments.isEmpty
+        let fingerprint = versionFingerprint(of: livePlan) ^ (store.planComments.count &* 31) ^ (store.planComments.last?.id.hashValue ?? 0)
+        return AntigravityMarkdownDocumentView(
+            markdown: planMarkdown,
+            variant: .assistant,
+            store: store,
+            horizontalPadding: PocketIonSpacing.s20,
+            topInset: TopBarPolicy.contentTop(),
+            bottomInset: isAwaitingLiveReview ? Self.reviewBarRoom : PocketIonSpacing.s32,
+            showsHeader: true,
+            showsFooter: hasComments,
+            headerFooterFingerprint: fingerprint,
+            header: {
+                versionLine(for: livePlan)
+                    .padding(.bottom, PocketIonSpacing.s14)
+            },
+            footer: {
+                if hasComments {
+                    planCommentsSection
+                        .padding(.top, PocketIonSpacing.s14)
+                }
+            }
+        )
     }
 
     private var planCommentsSection: some View {
@@ -274,71 +343,42 @@ public struct ImplementationPlanReviewViewController: View {
         }
     }
 
-    // MARK: - 1. Floating Top Bar (Board 106)
+    // MARK: - 1. Page Bar (Board 106)
 
-    private var floatingTopBar: some View {
-        AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s8) {
-            HStack(spacing: PocketIonSpacing.s8) {
-                AntigravityGlassIconButton(
-                    systemImage: isEmbeddedInNavigationStack ? "chevron.left" : "xmark",
+    /// Also shown in the inspector's column, which has no system bar.
+    private var planBar: some View {
+        PocketIonPageBar(title: headerTitle, subtitle: headerSubtitle, keepsButtonsBesideSystemBar: true) {
+            if isEmbeddedInNavigationStack {
+                AntigravityBackButton(
                     diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    iconSize: isEmbeddedInNavigationStack ? 18 : 16,
-                    iconWeight: .semibold,
-                    accessibilityLabel: isEmbeddedInNavigationStack ? lang.t("Back", "返回") : PocketIonWords.close(lang),
+                    accessibilityLabel: lang.t("Back", "返回"),
                     accessibilityIdentifier: "btn-back-from-plan"
                 ) {
                     AntigravityHaptics.selection()
-                    if isEmbeddedInNavigationStack {
-                        dismiss()
-                    } else {
-                        store.currentRoute = .chatAndComposer
-                    }
+                    dismiss()
                 }
-
-                VStack(spacing: PocketIonSpacing.s2) {
-                    Text(headerTitle)
-                        .pocketIonFont(.calloutSemibold, maxPointSize: 19)
-                        .fontWeight(.bold)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(1)
-
-                    if !headerSubtitle.isEmpty {
-                        Text(headerSubtitle)
-                            .pocketIonFont(.caption1, maxPointSize: 15)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .multilineTextAlignment(.center)
-
-                if !shareableMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    ShareLink(item: shareableMarkdown) {
-                        Image(systemName: "square.and.arrow.up")
-                            .font(.system(size: 17, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .frame(
-                                width: PocketIonMetrics.GlassControl.iconButtonSize,
-                                height: PocketIonMetrics.GlassControl.iconButtonSize
-                            )
-                            .antigravityLiquidGlass(in: Circle(), isInteractive: true)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(lang.t("Share", "分享"))
-                    .accessibilityIdentifier("btn-plan-share")
-                } else {
-                    Color.clear
-                        .frame(
-                            width: PocketIonMetrics.GlassControl.iconButtonSize,
-                            height: PocketIonMetrics.GlassControl.iconButtonSize
-                        )
+            } else {
+                AntigravityGlassIconButton(
+                    systemImage: "xmark",
+                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                    iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
+                    accessibilityLabel: PocketIonWords.close(lang),
+                    accessibilityIdentifier: "btn-back-from-plan"
+                ) {
+                    AntigravityHaptics.selection()
+                    store.currentRoute = .chatAndComposer
                 }
             }
-            .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s10)
-            .padding(.bottom, PocketIonSpacing.s4)
+        } trailing: {
+            if !shareableMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ShareLink(item: shareableMarkdown) {
+                    PocketIonPageBarButtonFace(systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(lang.t("Share", "分享"))
+                .accessibilityIdentifier("btn-plan-share")
+            }
         }
-        .antigravityTopChromeBackdrop(fadeHeight: 14)
     }
 
     // MARK: - 2. Floating Bottom Approve Dock (Board 106)

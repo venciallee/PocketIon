@@ -22,17 +22,18 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import dev.antigravity.android.core.ui.components.rememberPocketIonLoadingState
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.automations.AutomationActionFeedback
-import dev.antigravity.android.ui.automations.AutomationsEmptyState
+import dev.antigravity.android.ui.automations.AutomationsNothing
 import dev.antigravity.android.ui.automations.automationHostLabel
 import dev.antigravity.android.ui.chat.DesktopCompatBanner
 import dev.antigravity.android.ui.chat.PermissionsPresetOverlayScreen
 import dev.antigravity.android.ui.pairing.SettingsAndCustomizationsScreen
-import dev.antigravity.android.ui.projects.LiveCustomizationsStateCard
+import dev.antigravity.android.ui.projects.LiveCustomizations
 import dev.antigravity.android.ui.projects.ProjectRulesAndSkillsScreen
-import dev.antigravity.android.ui.review.DiffLoadFailureView
 import dev.antigravity.android.ui.review.DiffLoadingSkeleton
+import dev.antigravity.android.ui.review.DiffNothingToReview
 import dev.antigravity.android.ui.review.DiffRefreshFailedBanner
 import dev.antigravity.android.ui.review.TurnDiffReviewScreen
 import dev.antigravity.android.ui.review.couldntBecause
@@ -44,6 +45,7 @@ import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CustomizationsLoadPhase
+import dev.antigravity.shared.model.PageContent
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
@@ -200,10 +202,11 @@ class ComputerWordsUiTest {
     fun `waiting shows no word, and TalkBack still says what for`() {
         show {
             Column {
-                LiveCustomizationsStateCard(CustomizationsLoadPhase.LOADING, "Mac Studio", null, isGlobalMode = true, onRetry = {})
-                DiffLoadingSkeleton(contentDescription = "Loading changed files")
+                LiveCustomizations(CustomizationsLoadPhase.LOADING, "Mac Studio", null, null, isRetrying = false, onRetry = {}) {}
+                DiffLoadingSkeleton()
             }
         }
+        composeRule.mainClock.advanceTimeBy(500)
         composeRule.onNodeWithContentDescription("Loading plugins").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Loading changed files").assertIsDisplayed()
         assertNowhere("Loading")
@@ -286,7 +289,7 @@ class ComputerWordsUiTest {
         show(fontScale = 2f) {
             Column {
                 DiffRefreshFailedBanner(refused, LONG_NAME, onRetry = {})
-                Box(Modifier.height(560.dp)) { DiffLoadFailureView(refused, LONG_NAME, onRetry = {}) }
+                Box(Modifier.height(560.dp)) { DiffNothingToReview(PageContent.REFUSED, refused, LONG_NAME, onRetry = {}) }
             }
         }
         assertNotCut("$LONG_NAME refused access · these may not be the latest changes")
@@ -305,7 +308,7 @@ class ComputerWordsUiTest {
         show(language, fontScale = 2f) {
             Column {
                 DiffRefreshFailedBanner(signedOut, "Mac Studio", onRetry = {})
-                Box(Modifier.height(560.dp)) { DiffLoadFailureView(signedOut, "Mac Studio", onRetry = {}) }
+                Box(Modifier.height(560.dp)) { DiffNothingToReview(PageContent.FAILED, signedOut, "Mac Studio", onRetry = {}) }
             }
         }
         assertNowhere("Mac Studio")
@@ -399,17 +402,17 @@ class ComputerWordsUiTest {
     @Test
     fun `automations that could not be read name every computer`() {
         show {
-            AutomationsEmptyState(
-                hasLoaded = true,
-                isComplete = false,
-                offlineHosts = listOf("Mac Studio", "Antigravity Desktop"),
-                offersRetry = true,
+            AutomationsNothing(
+                content = PageContent.OFFLINE,
+                computers = listOf("Mac Studio", "Antigravity Desktop"),
+                loading = rememberPocketIonLoadingState(isLoading = false),
                 onRetry = {},
+                onNewAutomation = {},
                 hostAccessory = {},
-                onCreateWithPrompt = {},
             )
         }
-        assertShown("Can’t read automations on Mac Studio, another computer while offline.")
+        assertShown("Couldn’t load automations")
+        assertShown("Mac Studio, another computer are offline.")
     }
 
     private fun showSettingsOffline(language: AppLanguage) {

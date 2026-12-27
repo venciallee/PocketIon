@@ -23,8 +23,14 @@ public struct SheetListFailure: Sendable, Equatable {
         self.isHostRefusal = isHostRefusal
     }
 
+    /// The computer itself turned this phone down. An expired Google sign-in is something else: `message` says so.
+    public var isRefusal: Bool { kind == .signIn && isHostRefusal }
+
+    /// This phone's own Google sign-in ran out, so the way back is here and not on the computer.
+    public var isGoogleSignIn: Bool { kind == .signIn && !isHostRefusal }
+
     /// The sentence under the title.
-    public func message(computer: String, language: AppLanguage) -> String {
+    public func message(computer: String?, language: AppLanguage) -> String {
         switch kind {
         case .signIn where !isHostRefusal:
             return PocketIonWords.googleSignInExpired(language)
@@ -39,7 +45,7 @@ public struct SheetListFailure: Sendable, Equatable {
 
     /// The reason in a line that has said what went wrong. That the computer is offline says more than that it didn't
     /// answer.
-    public func why(computer: String, isOffline: Bool, language: AppLanguage) -> String {
+    public func why(computer: String?, isOffline: Bool, language: AppLanguage) -> String {
         guard isOffline, kind != .signIn else { return message(computer: computer, language: language) }
         return PocketIonComputerWords.isOffline(computer, language)
     }
@@ -63,6 +69,11 @@ public struct SheetListFailure: Sendable, Equatable {
         default:
             return SheetListFailure(kind: .other, detail: detail)
         }
+    }
+
+    /// For a list every computer should have: one without this request has answered, too, with an error.
+    public static func toShow(_ error: any Error, channel: RemoteConnectionChannel? = nil) -> SheetListFailure {
+        from(error, channel: channel) ?? SheetListFailure(kind: .other, detail: error.localizedDescription)
     }
 
     /// Where only the words of an error came through (`WorkspaceFileSearchResult.errorMessage`). `nil`: none came.

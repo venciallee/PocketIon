@@ -1,6 +1,7 @@
 package dev.antigravity.shared.model
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 /**
  * Active trailing `@mention` token parsed from the composer draft.
@@ -58,6 +59,9 @@ public data class WorkspaceFileSearchResult(
     public val isHostUnsupported: Boolean = false,
     public val unsupportedMessage: String? = null,
     public val errorMessage: String? = null,
+    /** Why there is an [errorMessage]. */
+    @Transient
+    public val failure: SheetListFailure? = null,
 ) {
     public companion object {
         public val empty: WorkspaceFileSearchResult = WorkspaceFileSearchResult()

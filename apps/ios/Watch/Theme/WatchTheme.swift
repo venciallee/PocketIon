@@ -281,7 +281,7 @@ public enum WatchMotion {
     public static let fade = Animation.easeOut(duration: 0.20)
 
     public static let pressScale: CGFloat = 0.965
-    public static let ringSpinDuration: Double = 1.0
+    public static let ringSpinDuration: Double = PocketIonSpec.Motion.Ring.turn
     public static let waveformFPS: Double = 30.0
     public static let holdToAllowDuration: TimeInterval = 0.85
 

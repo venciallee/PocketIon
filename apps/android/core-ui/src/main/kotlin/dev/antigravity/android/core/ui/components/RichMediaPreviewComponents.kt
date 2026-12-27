@@ -98,6 +98,7 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.markdown.InlineEmbedSizingPolicy
 import dev.antigravity.shared.model.CloudRelayWebNavigationPolicy
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.UeWords
 import java.io.ByteArrayInputStream
@@ -897,7 +898,11 @@ fun SandboxedVideoPreviewPlayer(
             modifier = modifier.background(Color.Black),
             contentAlignment = Alignment.Center,
         ) {
-            PocketIonBrandRingSpinner(size = 24.dp)
+            PocketIonBrandRingSpinner(
+                size = UeSpec.Ring.ALONE.dp,
+                tint = Color.White,
+                label = UeWords.loading(tr("the video", "视频"), LocalAppLanguage.current),
+            )
         }
     } else {
         AndroidView(
@@ -1156,7 +1161,10 @@ fun SandboxedPdfPreviewView(
                 modifier = modifier.fillMaxWidth().height(200.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                PocketIonBrandRingSpinner(size = 24.dp)
+                PocketIonBrandRingSpinner(
+                    size = UeSpec.Ring.ALONE.dp,
+                    label = UeWords.loading(tr("the document", "文档"), LocalAppLanguage.current),
+                )
             }
         }
         renderedPages.isEmpty() -> {
@@ -1373,7 +1381,7 @@ internal fun ProgressiveCodePreviewBox(
                     .padding(14.dp)
                     .semantics { contentDescription = loading },
             ) {
-                PocketIonBrandRingSpinner(size = 16.dp)
+                PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
             }
         } else {
             val visibleBlocks = remember(blocks, visibleBlockCount) {
@@ -1454,18 +1462,10 @@ internal fun ProgressiveCodePreviewBox(
                                 modifier = Modifier.testTag("button-code-show-all"),
                             )
                         }
-                    } else if (isLoadingRemoteMore) {
-                        val lang = LocalAppLanguage.current
-                        // As high as the button it stands for, so the lines above don't move.
-                        Box(modifier = Modifier.heightIn(min = 32.dp), contentAlignment = Alignment.Center) {
-                            PocketIonBrandRingSpinner(
-                                size = 16.dp,
-                                modifier = Modifier.semantics { contentDescription = UeWords.loading(lang.t("more", "更多"), lang) },
-                            )
-                        }
                     } else if (hasMoreRemoteBytes && onLoadMoreRemote != null) {
                         ReplyRowButton(
                             text = tr("Load more (+2 MB)", "加载更多 (+2 MB)"),
+                            isWorking = isLoadingRemoteMore,
                             onClick = {
                                 isLoadingRemoteMore = true
                                 remoteLoadFailed = false
