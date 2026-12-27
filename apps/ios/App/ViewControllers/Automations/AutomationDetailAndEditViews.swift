@@ -703,6 +703,7 @@ public struct AutomationEditSheetView: View {
     }
 
     private var canSave: Bool { !isSaving && isFormComplete }
+
     /// Something typed would be lost.
     private var isDirty: Bool {
         nameText != (original?.title ?? "") || promptText != (original?.prompt ?? "")
