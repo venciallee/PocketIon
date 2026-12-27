@@ -49,7 +49,7 @@ public struct AutomationDetailView: View {
         let base = item.repeatsLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         let time = item.timeLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         if base.isEmpty {
-            return time.isEmpty ? lang.t("Scheduled", "定时触发") : time
+            return time.isEmpty ? lang.t("Scheduled", "定时") : time
         }
         let lower = base.lowercased()
         let alreadyHasTimeOrCadence = base.contains("·")
@@ -105,9 +105,9 @@ public struct AutomationDetailView: View {
             || trimmed.contains("PDT")
             || trimmed.contains("UTC")
         if hasTz {
-            return lang.t("Next run \(trimmed)", "下次运行：\(trimmed)")
+            return lang.t("Next run \(trimmed)", "下次运行 \(trimmed)")
         }
-        return lang.t("Next run \(trimmed) \(tz)", "下次运行：\(trimmed) \(tz)")
+        return lang.t("Next run \(trimmed) \(tz)", "下次运行 \(trimmed) \(tz)")
     }
 
     private func openEdit(for item: AutomationItem) {
@@ -357,7 +357,7 @@ public struct AutomationDetailView: View {
                 .accessibilityLabel(paused ? lang.t("Resume automation", "恢复自动化") : lang.t("Pause automation", "暂停自动化"))
                 .accessibilityIdentifier("btn-automation-pause-toggle")
 
-                Text(paused ? lang.t("Paused", "已暂停") : lang.t("Active", "运行中"))
+                Text(paused ? lang.t("Paused", "已暂停") : lang.t("Active", "已启用"))
                     .pocketIonFont(.subheadSemibold, maxPointSize: 18)
                     .foregroundStyle(paused ? AntigravityTheme.inkSecondary : AntigravityTheme.inkReading)
                     .accessibilityIdentifier("automation-detail-status-badge")

@@ -151,7 +151,7 @@ private struct SignInHeader: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(lang.t("More options", "更多选项"))
+        .accessibilityLabel(PocketIonWords.moreOptions(lang))
         .accessibilityIdentifier("btn-signin-more")
     }
 }

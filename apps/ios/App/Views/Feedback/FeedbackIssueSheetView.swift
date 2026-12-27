@@ -141,7 +141,7 @@ public struct FeedbackIssueSheetView: View {
             VStack(alignment: .leading, spacing: PocketIonPopupSpec.underTitle) {
                 PocketIonSheetSection(language.t("Also included", "同时附带")) {
                     Toggle(isOn: $draft.includeVersions) {
-                        included(language.t("Versions", "版本信息"), environment.versionsSummaryLine)
+                        included(PocketIonWords.versions(language), environment.versionsSummaryLine)
                     }
                     .pocketIonSheetRow(hasIcon: false)
                     .accessibilityIdentifier("switch-feedback-versions")

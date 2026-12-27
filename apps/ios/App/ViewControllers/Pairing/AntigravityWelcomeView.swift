@@ -78,18 +78,11 @@ public struct AntigravityWelcomeView: View {
                 || (store.connectionErrorText?.lowercased().contains("expired") ?? false))
     }
 
-    private var expiredHostDisplayName: String {
-        let activeName = store.activeHost.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !activeName.isEmpty && activeName.lowercased() != "desktop" {
-            return activeName
-        }
-        if let parsed = RemoteHostInstance.parseRemoteControlTarget(store.lastScannedRelayURL) {
-            return RemoteHostInstance.friendlyPlaceholderHostName(
-                from: parsed.instanceId,
-                channel: .cloudRelay
-            )
-        }
-        return lang.t("your remote host", "远程主机")
+    /// The computer whose sign-in is meant, when it has a name.
+    private var expiredComputerName: String? {
+        PocketIonComputerWords.name(store.activeHost.hostname)
+            ?? RemoteHostInstance.parseRemoteControlTarget(store.lastScannedRelayURL)
+                .flatMap { CloudRelaySignInWords.computerName($0.instanceId) }
     }
 
     private var hasErrorDetailForConnectSheet: Bool {
@@ -201,10 +194,7 @@ public struct AntigravityWelcomeView: View {
                         .lineSpacing(PocketIonSpacing.s4)
                         .frame(maxWidth: 320)
 
-                        Text(lang.t(
-                            "Connect to Antigravity on your Mac or PC to continue your sessions.",
-                            "连接电脑端的 Antigravity，随时继续你的会话。"
-                        ))
+                        Text(PocketIonWords.welcomeLine(lang))
                         .pocketIonFont(.subhead, maxPointSize: 18)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .multilineTextAlignment(.center)
@@ -247,7 +237,7 @@ public struct AntigravityWelcomeView: View {
             .opacity(backgroundContentOpacity)
             .animation(AntigravityMotion.sheetScrimFade(reduceMotion: reduceMotion), value: isShowingConnectSheet)
 
-            // Floating "Connect to Remote Host" Liquid Glass Overlay Card (Boards 007 & 008)
+            // Floating "Connect to a computer" Liquid Glass Overlay Card (Boards 007 & 008)
             if isShowingConnectSheet {
                 AntigravityTheme.sheetScrimOverlay
                     .ignoresSafeArea()
@@ -416,7 +406,7 @@ public struct AntigravityWelcomeView: View {
                         HStack(spacing: PocketIonSpacing.s6) {
                             Image(systemName: "exclamationmark.circle.fill")
                                 .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
-                            Text(lang.t("Session expired", "登录已过期"))
+                            Text(PocketIonWords.signInNeeded(lang))
                                 .pocketIonFont(.chrome, maxPointSize: 16)
                                 .lineLimit(1)
                         }
@@ -434,8 +424,7 @@ public struct AntigravityWelcomeView: View {
                           let errorText = store.connectionErrorText,
                           !errorText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     welcomeErrorBannerCard(
-                        title: errorText,
-                        detailText: nil,
+                        title: store.connectionErrorReason(lang),
                         showsRetryButton: CloudRelaySignInUXPolicy.shouldShowDirectRetryOnWelcome(
                             hasLastScannedRelayURL: !store.lastScannedRelayURL.isEmpty,
                             isSessionExpired: isSessionExpired,
@@ -448,7 +437,7 @@ public struct AntigravityWelcomeView: View {
                 // Hide the background Get Started pill while the expired Connect sheet is covering the screen (Board 008)
                 if !(isSessionExpired && isShowingConnectSheet) {
                     PocketIonCapsuleButton(
-                        lang.t("Get Started", "开始使用"),
+                        lang.t("Get started", "开始使用"),
                         role: .prominent,
                         size: .large,
                         accessibilityIdentifier: "btn-welcome-get-started"
@@ -465,11 +454,9 @@ public struct AntigravityWelcomeView: View {
 
     private func welcomeErrorBannerCard(
         title: String,
-        detailText: String?,
         showsRetryButton: Bool
     ) -> some View {
-        let hasDetail = detailText.map { !$0.isEmpty } ?? false
-        return VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
             Button {
                 AntigravityHaptics.selection()
                 withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
@@ -503,17 +490,9 @@ public struct AntigravityWelcomeView: View {
             .buttonStyle(.plain)
 
             if isErrorBannerExpanded {
-                if hasDetail, let detailText {
-                    Text(detailText)
-                        .pocketIonFont(.monoSmall, maxPointSize: 14)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
                 if showsRetryButton {
                     PocketIonCapsuleButton(
-                        lang.t("Retry Connection", "重试连接"),
+                        PocketIonWords.retry(lang),
                         systemImage: "arrow.clockwise",
                         role: .secondary,
                         size: .compact,
@@ -539,27 +518,18 @@ public struct AntigravityWelcomeView: View {
         .accessibilityIdentifier("welcome-error-banner")
     }
 
-    // MARK: - Floating "Connect to Remote Host" Liquid Glass Card (Boards 007 & 008)
+    // MARK: - Floating "Connect to a computer" Liquid Glass Card (Boards 007 & 008)
 
     private var connectRemoteHostCard: some View {
         let showGoogleSignInFirst = isSessionExpired || hasRelayRetryAction
         let cardShape = RoundedRectangle(cornerRadius: PocketIonSpec.Corner.box, style: .continuous)
-        let errorCardTitle: String = isSessionExpired
-            ? lang.t(
-                "Google sign-in for \(expiredHostDisplayName) expired",
-                "\(expiredHostDisplayName) 的 Google 登录已过期"
-            )
-            : (store.connectionErrorText ?? lang.t("Connection failed", "连接失败"))
-        let errorCardDetail: String? = {
-            if isSessionExpired {
-                let raw = store.connectionErrorText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                if !raw.isEmpty {
-                    return raw
-                }
-                return lang.t("relay 401 · Google session expired", "relay 401 · Google 会话已过期")
-            }
-            return nil
-        }()
+        let errorCardTitle: String = if isSessionExpired {
+            expiredComputerName.map {
+                lang.t("Google sign-in for \($0) expired", "\($0) 的 Google 登录已过期")
+            } ?? lang.t("Google sign-in expired", "Google 登录已过期")
+        } else {
+            store.connectionErrorReason(lang)
+        }
 
         return VStack(spacing: PocketIonSpacing.s14) {
             // Grabber handle (36x5pt per Board 007/008)
@@ -569,7 +539,7 @@ public struct AntigravityWelcomeView: View {
                 .accessibilityHidden(true)
 
             VStack(spacing: PocketIonSpacing.s10) {
-                Text(lang.t("Connect to Remote Host", "连接远程主机"))
+                Text(PocketIonWords.connectComputer(lang))
                     .pocketIonFont(.title2, maxPointSize: 25)
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .multilineTextAlignment(.center)
@@ -594,7 +564,6 @@ public struct AntigravityWelcomeView: View {
             if hasErrorDetailForConnectSheet {
                 welcomeErrorBannerCard(
                     title: errorCardTitle,
-                    detailText: errorCardDetail,
                     showsRetryButton: !store.lastScannedRelayURL.isEmpty
                 )
             }
@@ -603,7 +572,7 @@ public struct AntigravityWelcomeView: View {
                 // Board 008 action stack: Monochrome Primary Google Sign-In + Well Secondary QR Code
                 VStack(spacing: PocketIonSpacing.s10) {
                     PocketIonCapsuleButton(
-                        lang.t("Sign in with Google", "使用 Google 登录"),
+                        PocketIonWords.signInToGoogle(lang),
                         role: .prominent,
                         size: .large,
                         isFullWidth: true,
@@ -616,7 +585,7 @@ public struct AntigravityWelcomeView: View {
                     }
 
                     PocketIonCapsuleButton(
-                        lang.t("Pair via QR Code", "扫描二维码配对"),
+                        lang.t("Pair via QR code", "扫描二维码配对"),
                         systemImage: "qrcode",
                         role: .secondary,
                         size: .large,
@@ -631,7 +600,7 @@ public struct AntigravityWelcomeView: View {
                 // Board 007 action stack: Monochrome Primary QR Code + bright inkReading Offline Demo
                 VStack(spacing: PocketIonSpacing.s6) {
                     PocketIonCapsuleButton(
-                        lang.t("Pair via QR Code", "扫描二维码配对"),
+                        lang.t("Pair via QR code", "扫描二维码配对"),
                         systemImage: "qrcode",
                         role: .prominent,
                         size: .large,
@@ -648,7 +617,7 @@ public struct AntigravityWelcomeView: View {
                         store.enterInteractiveDemoMode()
                         onConnected?()
                     } label: {
-                        Text(lang.t("Try Offline Demo", "体验离线演示模式"))
+                        Text(lang.t("Try offline demo", "体验离线演示"))
                             .pocketIonFont(.subheadSemibold, maxPointSize: 18)
                             .foregroundStyle(AntigravityTheme.inkReading)
                             .frame(maxWidth: .infinity, minHeight: PocketIonMetrics.Button.regularHeight)

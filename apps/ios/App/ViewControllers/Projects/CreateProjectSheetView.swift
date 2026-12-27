@@ -645,7 +645,7 @@ struct NewProjectPage: View {
     private var cloudDriveURLField: some View {
         PocketIonSheetSection {
             TextField(
-                lang.t("Google Drive folder link", "粘贴 Google Drive 文件夹链接"),
+                lang.t("Google Drive folder link", "Google Drive 文件夹链接"),
                 text: $driveFolderURL
             )
             .pocketIonFont(.subhead, maxPointSize: 18)
@@ -669,7 +669,7 @@ struct NewProjectPage: View {
 
                 TextField(
                     derivedNameFromFolderPath.isEmpty
-                        ? lang.t("Project name", "输入项目名称")
+                        ? lang.t("Project name", "项目名称")
                         : derivedNameFromFolderPath,
                     text: $projectName
                 )

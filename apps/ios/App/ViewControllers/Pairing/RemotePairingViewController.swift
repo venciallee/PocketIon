@@ -216,25 +216,25 @@ public struct RemotePairingViewController: View {
     public var body: some View {
         let conn = currentConnectionSnapshot
         let shown = store.shownHostStatus(for: store.selectedHostScope)
-        let hostTitle = conn.isCloudOnlyOnline ? "Antigravity Cloud" : store.selectedDeviceTitle(lang)
+        let hostTitle = conn.isCloudOnlyOnline ? PocketIonWords.cloud(lang) : store.selectedDeviceTitle(lang)
         let hostSubtitleValue: String = {
             if shown.state == .trying, shown.reason == .none {
-                return store.isSwitchingHost ? lang.t("Switching…", "切换中…") : lang.t("Connecting…", "连接中…")
+                return "\(PocketIonWords.connecting(lang))…"
             }
             if store.isConnectingToBackend, !store.hasPairedBackend {
-                return lang.t("Connecting…", "连接中…")
+                return "\(PocketIonWords.connecting(lang))…"
             }
             if conn.isDemoMode {
-                return lang.t("Offline Demo", "离线演示")
+                return lang.t("Offline demo", "离线演示")
             }
             if conn.isUnpaired {
-                return lang.t("Not Connected", "未连接")
+                return lang.t("Not connected", "未连接")
             }
             if shown.reason == .noNetwork {
-                return lang.t("No Internet", "无网络")
+                return PocketIonWords.noNetwork(lang)
             }
             if shown.state == .offline, conn.isGoogleAuthExpired {
-                return lang.t("Sign-in expired", "登录已过期")
+                return PocketIonWords.signInNeeded(lang)
             }
             return "\(hostTitle) · \(shown.hostStatusWord(lang) ?? PocketIonWords.online(lang))"
         }()
@@ -302,10 +302,10 @@ public struct RemotePairingViewController: View {
                 }
 
                 // 2. Agent (`Permissions`, `Mid-turn messages` — UE v2-ds-settings-3)
-                PocketIonPageSection(lang.t("Agent", "代理")) {
+                PocketIonPageSection(lang.t("Agent", "Agent")) {
                     PocketIonGroupedCard {
                         settingsNavigationRow(
-                            title: lang.t("Permissions", "权限策略"),
+                            title: lang.t("Permissions", "权限"),
                             value: activePermissionSummary,
                             leading: .badge(systemName: "checkmark.shield.fill", slot: .ionBlue),
                             accessibilityId: "row-settings-permissions"
@@ -578,7 +578,7 @@ public struct RemotePairingViewController: View {
                 .padding(.trailing, PocketIonSpacing.rowLeadToTextGap)
 
             VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                Text(lang.t("Hosts & Connection", "主机与连接"))
+                Text(lang.t("Computers", "电脑"))
                     .pocketIonFont(.calloutSemibold, maxPointSize: 20)
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .lineLimit(1)
@@ -646,8 +646,12 @@ public struct RemotePairingViewController: View {
                         : (conn.isNoInternet
                             ? lang.t("No internet connection · Tap to inspect diagnostics", "无网络连接 · 点击查看诊断")
                             : (conn.isUnpaired
-                                ? lang.t("Not paired yet · Tap to scan desktop QR code", "尚未配对主机 · 点击扫码配对")
-                                : lang.t("Host offline · Tap to retry or switch host", "主机当前离线 · 点击重试或切换主机")))
+                                ? lang.t("Not paired yet · Tap to scan the QR code on your computer", "尚未配对电脑 · 点击扫描电脑上的二维码")
+                                : PocketIonComputerWords.fill(
+                                    lang.t("{name} is offline · Tap to retry or switch computer", "{name} 已离线 · 点击重试或切换电脑"),
+                                    store.selectedComputerName,
+                                    lang
+                                )))
                 )
                 .pocketIonFont(.footnote, maxPointSize: 16)
                 .foregroundStyle(slot.textColor)
@@ -735,10 +739,10 @@ public struct RemotePairingViewController: View {
     private func settingsSubpageView(for subpage: SettingsSubpage) -> some View {
         let title: String = {
             switch subpage {
-            case .hosts: return lang.t("Hosts & Connection", "主机与连接")
+            case .hosts: return lang.t("Computers", "电脑")
             case .appearance: return lang.t("Appearance", "外观")
             case .language: return lang.t("Language", "语言")
-            case .permissions: return lang.t("Permissions", "权限策略")
+            case .permissions: return lang.t("Permissions", "权限")
             case .notifications: return lang.t("Notifications", "通知与实时进度")
             case .midTurn: return lang.t("Mid-turn messages", "运行中消息")
             }
@@ -853,7 +857,7 @@ public struct RemotePairingViewController: View {
         }
 
         // 1. Hosts Section Eyebrow
-        PocketIonSectionEyebrow(lang.t("Hosts", "主机")) {
+        PocketIonSectionEyebrow(lang.t("Computers", "电脑")) {
             HostsRefreshButton(store: store, lang: lang)
         }
 
@@ -862,12 +866,12 @@ public struct RemotePairingViewController: View {
             if displayedHosts.isEmpty && !store.isCloudOnlyConnected && !store.isVerificationMode {
                 PocketIonListRow(
                     leading: .badge(systemName: "qrcode", slot: .neutral),
-                    title: lang.t("Not Connected", "未连接"),
+                    title: lang.t("Not connected", "未连接"),
                     subtitle: RemoteControlPairingGuide.fullPath
                 )
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(
-                    "\(lang.t("Not Connected", "未连接")), \(RemoteControlPairingGuide.spoken(RemoteControlPairingGuide.fullPath))"
+                    "\(lang.t("Not connected", "未连接")), \(RemoteControlPairingGuide.spoken(RemoteControlPairingGuide.fullPath))"
                 )
             } else {
                 let allSortedHosts = displayedHosts
@@ -903,7 +907,7 @@ public struct RemotePairingViewController: View {
                         HStack(spacing: PocketIonSpacing.s6) {
                             Text(
                                 showAllHosts
-                                    ? lang.t("Show less", "收起离线主机")
+                                    ? lang.t("Show less", "收起离线电脑")
                                     : lang.t("Show all (\(hostSlice.totalCount))", "显示全部 (\(hostSlice.totalCount))")
                             )
                             .pocketIonFont(.footnote, maxPointSize: 15)
@@ -932,18 +936,18 @@ public struct RemotePairingViewController: View {
                     let cloudStatus = store.shownHostStatus(for: .antigravityCloud)
                     let cloudSubtitle: String = {
                         switch cloudStatus.reason {
-                        case .noNetwork: return lang.t("Remote · No internet", "云端 · 无网络")
-                        case .signIn: return lang.t("Remote · Sign-in required", "云端 · 需要登录")
+                        case .noNetwork: return PocketIonWords.noNetwork(lang)
+                        case .signIn: return PocketIonWords.signInNeeded(lang)
                         case .none, .reconnecting: break
                         }
                         if cloudStatus.state == .offline, store.activeHost.channel == .cloudRelay {
-                            return lang.t("Remote · Offline", "云端 · 离线")
+                            return PocketIonWords.offline(lang)
                         }
-                        return cloudStatus.hostStatusWord(lang) ?? lang.t("Remote · Online", "云端 · 在线")
+                        return cloudStatus.hostStatusWord(lang) ?? PocketIonWords.online(lang)
                     }()
                     PocketIonListRow(
                         leading: .badge(systemName: "cloud.fill", slot: cloudStatus.hostStatusSlot(cloud: true)),
-                        title: "Antigravity Cloud",
+                        title: PocketIonWords.cloud(lang),
                         subtitle: cloudSubtitle
                     ) {
                         if isCloudSelected {
@@ -989,8 +993,8 @@ public struct RemotePairingViewController: View {
             } label: {
                 PocketIonListRow(
                     leading: .badge(systemName: "qrcode", slot: .neutral),
-                    title: lang.t("Scan New QR", "扫描新二维码"),
-                    subtitle: lang.t("Pair another Mac or PC", "配对另一台 Mac 或 PC"),
+                    title: lang.t("Scan new QR", "扫描新二维码"),
+                    subtitle: lang.t("Pair another computer", "配对另一台电脑"),
                     showsChevron: true
                 )
             }
@@ -1007,7 +1011,7 @@ public struct RemotePairingViewController: View {
             } label: {
                 let diagnosticsSubtitle: String = {
                     if store.isUsingShortPollingFallback {
-                        return lang.t("HTTP polling fallback active", "当前使用 HTTP 短链轮询兜底")
+                        return lang.t("Using a slower connection · Tap to inspect", "正在使用较慢的连接 · 点击查看")
                     }
                     let report = store.connectionDiagnosticsReport().trimmingCharacters(in: .whitespacesAndNewlines)
                     return report.isEmpty
@@ -1016,7 +1020,7 @@ public struct RemotePairingViewController: View {
                 }()
                 PocketIonListRow(
                     leading: .badge(systemName: "info.circle.fill", slot: .neutral),
-                    title: lang.t("Connection Diagnostics", "连接诊断"),
+                    title: lang.t("Connection diagnostics", "连接诊断"),
                     subtitle: diagnosticsSubtitle,
                     showsChevron: !isDiagnosticsExpanded
                 ) {
@@ -1048,7 +1052,7 @@ public struct RemotePairingViewController: View {
                     HStack {
                         if isOfflinePaired && !isGoogleAuthExpired {
                             PocketIonCapsuleButton(
-                                lang.t("Reconnect", "立即重连"),
+                                PocketIonWords.reconnect(lang),
                                 systemImage: "arrow.clockwise",
                                 role: .secondary,
                                 size: .compact,
@@ -1059,7 +1063,7 @@ public struct RemotePairingViewController: View {
                         }
                         Spacer(minLength: 0)
                         PocketIonCapsuleButton(
-                            didCopyDiagnostics ? lang.t("Copied", "已复制") : lang.t("Copy Report", "复制诊断报告"),
+                            didCopyDiagnostics ? lang.t("Copied", "已复制") : lang.t("Copy report", "复制诊断报告"),
                             systemImage: didCopyDiagnostics ? "checkmark" : "doc.on.doc",
                             role: .secondary,
                             size: .compact,
@@ -1087,8 +1091,8 @@ public struct RemotePairingViewController: View {
         if store.hasPairedBackend || store.isLiveBackendConnected || store.isVerificationMode {
             PocketIonCapsuleButton(
                 store.isInteractiveDemoMode
-                    ? lang.t("Exit Offline Demo Mode", "退出离线演示模式")
-                    : lang.t("Sign Out & Disconnect", "退出登录并断开连接"),
+                    ? lang.t("Exit offline demo mode", "退出离线演示模式")
+                    : lang.t("Sign out & disconnect", "退出登录并断开连接"),
                 role: .destructive,
                 size: .large,
                 isFullWidth: true,
@@ -1134,10 +1138,8 @@ public struct RemotePairingViewController: View {
         let subtitle: String = isDeletingThisHost
             ? lang.t("Removing…", "正在移除…")
             : (isInstOnline
-                ? statusWord ?? (isSelected
-                    ? lang.t("This Computer · Connected", "本机电脑 · 已连接")
-                    : lang.t("This Computer · Online", "本机电脑 · 在线"))
-                : lang.t("Paired Mac/PC offline · Connect to sync", "配对电脑离线 · 连接后可同步"))
+                ? statusWord ?? PocketIonWords.online(lang)
+                : lang.t("Paired · Connect to sync", "已配对 · 连接后同步"))
 
         HStack(spacing: 0) {
             Button {
@@ -1176,7 +1178,7 @@ public struct RemotePairingViewController: View {
                             .font(.system(size: PocketIonMetrics.IconSize.inline + 1, weight: .semibold))
                             .foregroundStyle(AntigravityTheme.inkReading)
                     } else if !isInstOnline {
-                        PocketIonStatusChip(lang.t("Offline", "离线"), slot: .neutral)
+                        PocketIonStatusChip(PocketIonWords.offline(lang), slot: .neutral)
                     }
                 }
             }
@@ -1198,7 +1200,7 @@ public struct RemotePairingViewController: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.trailing, PocketIonSpacing.s6)
-                .accessibilityLabel(lang.t("Remove \(inst.name)", "移除 \(inst.name)"))
+                .accessibilityLabel(PocketIonWords.removeWhat(PocketIonComputerWords.label(inst.name, lang), lang))
                 .accessibilityIdentifier("btn-delete-host-\(inst.uuid)")
             }
         }
@@ -1212,7 +1214,7 @@ public struct RemotePairingViewController: View {
                 Button(role: .destructive) {
                     pendingDeleteHost = inst
                 } label: {
-                    Label(lang.t("Remove Offline Host", "移除离线主机"), systemImage: "trash")
+                    Label(lang.t("Remove computer", "移除电脑"), systemImage: "trash")
                 }
             }
         } preview: {
@@ -1223,6 +1225,28 @@ public struct RemotePairingViewController: View {
                 accentSlot: shown.hostStatusSlot()
             )
         }
+    }
+
+    /// What the banner says, and why where that adds something.
+    private func bannerWords(
+        isDemoMode: Bool,
+        isGoogleAuthExpired: Bool,
+        isOfflinePaired: Bool
+    ) -> (title: String, detail: String?) {
+        let computer = store.selectedComputerName
+        if store.isSwitchingHost { return (lang.t("Switching computer…", "正在切换电脑…"), nil) }
+        if store.isConnectingToBackend { return (PocketIonComputerWords.connectingTo(computer, lang), nil) }
+        if isDemoMode { return (lang.t("Offline demo mode", "离线演示模式"), nil) }
+        if isGoogleAuthExpired {
+            return (
+                lang.t("Google sign-in expired", "Google 登录已过期"),
+                lang.t("Sign in with Google again to restore sync", "请重新登录 Google 以恢复同步")
+            )
+        }
+        let reason = store.connectionErrorReason(lang)
+        guard isOfflinePaired, store.isDeviceNetworkReachable else { return (reason, nil) }
+        let saysTheSame = reason == PocketIonComputerWords.isOffline(nil, lang)
+        return (PocketIonComputerWords.isOffline(computer, lang), saysTheSame ? nil : reason)
     }
 
     @ViewBuilder
@@ -1239,6 +1263,11 @@ public struct RemotePairingViewController: View {
         )
     ) -> some View {
         let slot: PocketIonAccentSlot = (conn.isGoogleAuthExpired || store.connectionErrorText != nil) ? .coral : .ionBlue
+        let words = bannerWords(
+            isDemoMode: conn.isDemoMode,
+            isGoogleAuthExpired: conn.isGoogleAuthExpired,
+            isOfflinePaired: conn.isOfflinePaired
+        )
         VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
             HStack(spacing: PocketIonSpacing.s10) {
                 if store.isConnectingToBackend || store.isSwitchingHost {
@@ -1254,29 +1283,15 @@ public struct RemotePairingViewController: View {
                 }
 
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                    Text(
-                        store.isSwitchingHost
-                            ? lang.t("Switching host…", "正在切换主机…")
-                            : (store.isConnectingToBackend
-                                ? lang.t("Connecting to Antigravity…", "正在连接 Antigravity…")
-                                : (conn.isDemoMode
-                                    ? lang.t("Offline Demo Mode", "离线演示模式")
-                                    : (conn.isGoogleAuthExpired
-                                        ? lang.t("Google sign-in expired", "Google 登录已过期")
-                                        : lang.t("Connection issue", "连接异常"))))
-                    )
-                    .pocketIonFont(.subheadSemibold, maxPointSize: 17)
-                    .foregroundStyle(AntigravityTheme.inkReading)
+                    Text(words.title)
+                        .pocketIonFont(.subheadSemibold, maxPointSize: 17)
+                        .foregroundStyle(AntigravityTheme.inkReading)
 
-                    if let errorText = store.connectionErrorText, !errorText.isEmpty {
-                        Text(errorText)
+                    if let detail = words.detail {
+                        Text(detail)
                             .pocketIonFont(.footnote, maxPointSize: 15)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                             .fixedSize(horizontal: false, vertical: true)
-                    } else if store.isConnectingToBackend || store.isSwitchingHost {
-                        Text(AppLocalizationFormatter.localizeConnectionStatus(store.connectionStatusText, language: lang))
-                            .pocketIonFont(.footnote, maxPointSize: 15)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
                     }
                 }
                 Spacer(minLength: 0)
@@ -1284,7 +1299,7 @@ public struct RemotePairingViewController: View {
 
             if store.isConnectingToBackend || store.isSwitchingHost {
                 PocketIonCapsuleButton(
-                    lang.t("Cancel", "取消"),
+                    PocketIonWords.cancel(lang),
                     role: .secondary,
                     size: .compact,
                     isFullWidth: true,
@@ -1294,7 +1309,7 @@ public struct RemotePairingViewController: View {
                 }
             } else if conn.isGoogleAuthExpired {
                 PocketIonCapsuleButton(
-                    lang.t("Sign in with Google", "使用 Google 登录"),
+                    PocketIonWords.signInToGoogle(lang),
                     role: .prominent,
                     size: .regular,
                     isFullWidth: true,
@@ -1308,7 +1323,7 @@ public struct RemotePairingViewController: View {
                 }
             } else if conn.isDemoMode {
                 PocketIonCapsuleButton(
-                    lang.t("Exit Demo & Pair", "退出演示并配对"),
+                    lang.t("Exit demo & pair", "退出演示并配对"),
                     role: .prominent,
                     size: .regular,
                     isFullWidth: true,
@@ -1345,13 +1360,17 @@ public struct RemotePairingViewController: View {
 
         let topSubtitle: String = {
             if isLivePaired && !isHostOnlineForSync {
-                return lang.t("Paired computer offline · Connect to sync", "配对电脑离线 · 连接后可同步")
+                return PocketIonComputerWords.fill(
+                    lang.t("{name} is offline · Connect to sync", "{name} 已离线 · 连接后同步"),
+                    syncedHostName,
+                    lang
+                )
             }
             if isUpdating {
                 return PocketIonComputerWords.fill(lang.t("Syncing with {name}…", "正在与 {name} 同步…"), syncedHostName, lang)
             }
             return PocketIonComputerWords.fill(
-                lang.t("Synced with {name} · default for new conversations", "已与 {name} 同步 · 新对话的默认权限策略"),
+                lang.t("Synced with {name} · default for new conversations", "已与 {name} 同步 · 新对话默认策略"),
                 syncedHostName,
                 lang
             )
@@ -1368,8 +1387,8 @@ public struct RemotePairingViewController: View {
             cornerRadius: 19,
             label: { tab in
                 tab == .local
-                    ? lang.t("This computer", "这台电脑")
-                    : lang.t("Cloud", "云端")
+                    ? PocketIonWords.thisComputer(lang)
+                    : PocketIonWords.cloud(lang)
             },
             accessibilityId: { tab in
                 tab == .local ? "settings-permissions-scope-local" : "settings-permissions-scope-remote"
@@ -1418,7 +1437,7 @@ public struct RemotePairingViewController: View {
                     Button {
                         Task { await store.refreshPermissionSettings() }
                     } label: {
-                        Text(lang.t("Retry", "重试"))
+                        Text(PocketIonWords.retry(lang))
                             .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
                             .foregroundStyle(PocketIonAccentSlot.ionBlue.textColor)
                     }
@@ -1438,7 +1457,7 @@ public struct RemotePairingViewController: View {
             PocketIonComputerWords.fill(
                 lang.t(
                     "Auto runs only on your own computer. Changing this here also changes Antigravity on {name}.",
-                    "Auto 仅在你自己的电脑上可用。在此修改将同步更新 {name} 上的 Antigravity 权限设置。"
+                    "Auto 仅在你自己的电脑上可用。在此更改会同步更新 {name} 上的 Antigravity 设置。"
                 ),
                 syncedHostName,
                 lang
@@ -1602,7 +1621,7 @@ public struct RemotePairingViewController: View {
                 PocketIonListRow(
                     leading: .badge(systemName: "bell.fill", slot: .coral),
                     title: lang.t("Approvals & results", "审批与完成提醒"),
-                    subtitle: lang.t("Needs you, finished, or failed", "等待审批、运行完成或出错时提醒")
+                    subtitle: lang.t("Needs you, finished, or failed", "需要确认、运行完成或失败时提醒")
                 ) {
                     Toggle("", isOn: $store.appearancePreferences.notificationsEnabled)
                         .labelsHidden()
@@ -1619,14 +1638,14 @@ public struct RemotePairingViewController: View {
 
                 PocketIonListRow(
                     leading: .badge(systemName: "bell.fill", slot: .neutral),
-                    title: lang.t("Quiet on manual stop", "手动停止时静默"),
-                    subtitle: lang.t("Skip alert when you stop a run yourself", "主动停止运行时跳过通知")
+                    title: lang.t("Quiet on manual stop", "手动停止时不提醒"),
+                    subtitle: lang.t("Skip alert when you stop a run yourself", "由你主动停止运行时不发送提醒")
                 ) {
                     Toggle("", isOn: $store.appearancePreferences.suppressManualStopNotification)
                         .labelsHidden()
                         .tint(AntigravityTheme.switchOn)
                         .disabled(!alertsEnabled)
-                        .accessibilityLabel(lang.t("Quiet on manual stop", "手动停止时静默"))
+                        .accessibilityLabel(lang.t("Quiet on manual stop", "手动停止时不提醒"))
                         .accessibilityIdentifier("toggle-notifications-suppress-manual-stop")
                         .onChange(of: store.appearancePreferences.suppressManualStopNotification) { _, _ in
                             store.saveAppearancePreferences()
@@ -1719,7 +1738,7 @@ public struct RemotePairingViewController: View {
             Text(
                 lang.t(
                     "Default when you send while the agent is running. Long-press Send to pick the other one for a single message.",
-                    "代理运行时发送消息的默认行为。长按发送按钮可为单条消息临时切换另一种方式。"
+                    "Agent 运行时发送追问的默认方式；长按发送按钮可为单条消息切换另一种方式。"
                 )
             )
             .pocketIonFont(.footnote, maxPointSize: 16)
@@ -1770,12 +1789,12 @@ public struct RemotePairingViewController: View {
         let assessment = store.desktopVersionCompatibility
         // Which version it needs is in the sheet; the app's own is in About.
         let subtitle = assessment.serverVersion.map { "Antigravity \($0)" }
-            ?? lang.t("Antigravity version unknown", "桌面端版本未知")
+            ?? lang.t("Antigravity version unknown", "Antigravity 版本未知")
         let statusLabel: String = {
             switch assessment.settingsStatus {
             case .compatible: return lang.t("Compatible", "兼容")
-            case .updatePC: return lang.t("Update PC", "升级电脑端")
-            case .updateApp: return lang.t("Update app", "更新手机端")
+            case .updatePC: return PocketIonWords.update(lang)
+            case .updateApp: return lang.t("Update app", "更新 App")
             case .checkVersions: return lang.t("Check versions", "检查版本")
             }
         }()
@@ -1794,7 +1813,7 @@ public struct RemotePairingViewController: View {
         } label: {
             PocketIonListRow(
                 leading: .badge(systemName: "info.circle.fill", slot: .neutral),
-                title: lang.t("Versions", "版本兼容"),
+                title: PocketIonWords.versions(lang),
                 subtitle: subtitle,
                 showsChevron: true
             ) {
@@ -1972,7 +1991,7 @@ public struct RemotePairingViewController: View {
                 }
             } label: {
                 Label(
-                    lang.t("Copy Diagnostics", "复制诊断报告"),
+                    lang.t("Copy diagnostics", "复制诊断信息"),
                     systemImage: "doc.on.doc"
                 )
             }
@@ -1991,8 +2010,8 @@ public struct RemotePairingViewController: View {
         } label: {
             Label(
                 store.isInteractiveDemoMode
-                    ? lang.t("Exit Demo Mode", "退出演示模式")
-                    : lang.t("Sign Out & Disconnect", "退出登录并断开"),
+                    ? lang.t("Exit offline demo mode", "退出离线演示模式")
+                    : lang.t("Sign out & disconnect", "退出登录并断开连接"),
                 systemImage: "rectangle.portrait.and.arrow.right"
             )
         }
@@ -2107,7 +2126,7 @@ private struct HostsRefreshButton: View {
 
     var body: some View {
         let isWorking = store.isRefreshingRelayHosts
-        let title = lang.t("Pull to refresh", "下拉刷新")
+        let title = PocketIonWords.pullToRefresh(lang)
         let touchShape = Rectangle().pocketIonTouchTarget(height: PocketIonTypography.Style.footnote.lineHeight)
         Button {
             guard WorkingButton.takesTaps(isEnabled: true, isWorking: isWorking) else { return }

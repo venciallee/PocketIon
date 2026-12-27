@@ -195,7 +195,7 @@ public struct AboutPocketIonView: View {
                 #if canImport(UIKit)
                 UIPasteboard.general.string = fullVersion
                 #endif
-                store.postActionFeedback(.copied(en: "Copied \(fullVersion)", zh: "已复制：\(fullVersion)"))
+                store.postActionFeedback(.copied(en: PocketIonWords.copied(fullVersion, .english), zh: PocketIonWords.copied(fullVersion, .zhHans)))
             } label: {
                 Text("Version \(appShortVersion) (\(appBuildNumber))")
                     .pocketIonFont(.subhead, maxPointSize: 18)
@@ -352,7 +352,7 @@ public struct AboutPocketIonView: View {
                     .pocketIonFont(.footnote, maxPointSize: 15)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
             case .failed where didPerformManualCheck:
-                Text(lang.t("Failed", "检查失败") + " · " + PocketIonWords.retry(lang))
+                Text(PocketIonWords.couldnt(lang.t("check", "检查"), lang) + " · " + PocketIonWords.retry(lang))
                     .pocketIonFont(.footnote, maxPointSize: 15)
                     .foregroundStyle(PocketIonAccentSlot.coral.textColor)
             default:
