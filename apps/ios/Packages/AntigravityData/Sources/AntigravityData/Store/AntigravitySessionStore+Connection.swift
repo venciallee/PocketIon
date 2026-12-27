@@ -1789,13 +1789,13 @@ extension AntigravitySessionStore {
         selectedProjectId = demo.projects.first?.id ?? ""
         summaries = demo.summaries
         automations = demo.automations
-        contextCandidates = demo.contextCandidates
+        contextCandidates = OfflineDemo.contextCandidates(demo.contextCandidates)
         questionSteps = demo.questionSteps
         activeQuestionStepIndex = demo.activeQuestionStepIndex
         planChanges = demo.planChanges
         planComments = demo.planComments
         activeCascadeId = demo.activeCascadeId
-        stepsByCascadeId = demo.stepsByCascadeId
+        stepsByCascadeId = OfflineDemo.steps(written: demo.stepsByCascadeId, summaries: demo.summaries)
         activeArtifacts = demo.activeArtifacts
         activeTurnDiffs = demo.activeTurnDiffs
         selectedDiffTurn = demo.selectedDiffTurn

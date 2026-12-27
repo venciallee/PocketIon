@@ -244,7 +244,7 @@ public enum StepDisplayPathFormatter {
             return isChinese ? "调用 MCP 工具" : "Run an MCP tool"
         case .askQuestion, .elicitation:
             return isChinese ? "回答问题" : "Answer a question"
-        case .executeUrl, .downloadUrl:
+        case .executeUrl, .downloadUrl, .openBrowserUrl, .readUrlContent:
             return isChinese ? "打开网页" : "Open a URL"
         case .browserUpload:
             return isChinese ? "上传文件" : "Upload a file"

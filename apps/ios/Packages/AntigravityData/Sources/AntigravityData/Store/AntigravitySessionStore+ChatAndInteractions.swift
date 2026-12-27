@@ -440,7 +440,7 @@ extension AntigravitySessionStore {
             StepMediaAttachment.fromComposerChip(chip, index: idx)
         }
         let sendModelConfig = effectiveModelConfig(for: activeCascadeId)
-        let isLiveOptimistic = (hasPairedBackend || isLiveBackendConnected) && !activeCascadeId.isEmpty
+        let isLiveOptimistic = hasComputerToAsk && !activeCascadeId.isEmpty
         let userStep = CascadeStep(
             cascadeId: activeCascadeId,
             stepIndex: nextIndex,
@@ -513,7 +513,9 @@ extension AntigravitySessionStore {
         }
 
         // Only synthesize ESDD offline mock response when NO backend is paired (`!hasPairedBackend && !isLiveBackendConnected`)
-        var optimisticAssistantStep: CascadeStep? = nil
+        let demoReply = demoReply(to: userStep, after: Array(currentSteps.dropLast()))
+        var optimisticAssistantStep: CascadeStep? = demoReply
+        if let demoReply { currentSteps.append(demoReply) }
         if !hasPairedBackend && !isLiveBackendConnected {
             let assistantStep = CascadeStep(
                 cascadeId: activeCascadeId,
@@ -598,8 +600,8 @@ extension AntigravitySessionStore {
             if !hasPairedBackend && !isLiveBackendConnected {
                 summaries[sumIdx].stepCount = max(summaries[sumIdx].stepCount, max(currentSteps.count, nextIndex + 1))
             }
-            summaries[sumIdx].status = .inProgress
-            summaries[sumIdx].lastMessagePreview = messageBody
+            summaries[sumIdx].status = demoReply == nil ? .inProgress : .done
+            summaries[sumIdx].lastMessagePreview = demoReply?.plannerResponse?.response ?? messageBody
             summaries[sumIdx].updatedAt = now
             if summaries[sumIdx].needsTitleHydration {
                 if let clean = CascadeSummaryTitleResolver.cleanSingleLine(messageBody) {
@@ -646,7 +648,7 @@ extension AntigravitySessionStore {
         let storeRef = projectionStore
         let clientRef = rpcClient
         let engineRef = kmpEngine
-        let shouldSendLive = (hasPairedBackend || isLiveBackendConnected)
+        let shouldSendLive = hasComputerToAsk
         let isUnassignedSession = (currentProj?.isNoProject == true)
             || (currentSummary.map {
                 AntigravityCloudDetector.isNoProjectSlug($0.projectSlug) && ($0.cloudProjectId ?? "").isEmpty
@@ -4357,7 +4359,7 @@ extension AntigravitySessionStore {
             stepLoadErrorText = nil
         }
 
-        let shouldSyncLive = (hasPairedBackend || isLiveBackendConnected)
+        let shouldSyncLive = hasComputerToAsk
         let hasLiveTransport = (kmpEngine != nil || rpcClient != nil)
 
         if let payload, shouldSyncLive, hasLiveTransport {
@@ -4509,7 +4511,7 @@ extension AntigravitySessionStore {
             targetStep: targetStep,
             decision: decision,
             isSubagentTarget: isSubagentTarget,
-            isLive: shouldSyncLive
+            isLive: shouldSyncLive || isInteractiveDemoMode
         )
         presentedSheet = nil
         if decision == .reject && !trimmedFeedback.isEmpty {
