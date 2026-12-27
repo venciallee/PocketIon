@@ -167,4 +167,16 @@ final class FileTypeIconTests: XCTestCase {
         let l2 = relativeLuminance(rgb2)
         return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
     }
+
+    /// One drawn icon serves every file that looks the same, not only the same path.
+    func testFilesWithTheSameIconShareOneDrawing() {
+        let key = { (path: String) in FileTypeIconResolver.drawingKey(for: path) }
+        XCTAssertEqual(key("app/Home.swift"), key("/Users/dev/other/Chat.swift"))
+        XCTAssertNotEqual(key("app/Home.swift"), key("app/Home.kt"))
+        // They are Go files with an icon of their own.
+        XCTAssertNotEqual(key("svc/go.mod"), key("svc/main.go"))
+        XCTAssertEqual(key("svc/go.mod"), key("@other\\GO.SUM#L3"))
+        XCTAssertNotEqual(FileTypeIconResolver.drawingKey(for: "svc/go.mod", isDirectory: true), key("svc/go.mod"))
+        XCTAssertEqual(FileTypeIconResolver.drawingKey(for: "a", isDirectory: true), FileTypeIconResolver.drawingKey(for: "b.go", isDirectory: true))
+    }
 }

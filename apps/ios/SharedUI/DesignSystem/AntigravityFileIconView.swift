@@ -47,7 +47,7 @@ public struct AntigravityFileIconView: View {
         self.kind = FileTypeIconResolver.resolve(path, isDirectory: isDirectory)
         self.size = size
         self.style = style
-        self.isGoModuleManifest = !isDirectory && Self.matchesGoModuleFile(path)
+        self.isGoModuleManifest = FileTypeIconResolver.isGoModuleFile(path, isDirectory: isDirectory)
     }
 
     public var body: some View {
@@ -169,26 +169,6 @@ public struct AntigravityFileIconView: View {
         case .pdf: return "doc.richtext.fill"
         default: return nil
         }
-    }
-
-    /// Detects Go module manifest files (`go.mod`, `go.sum`, `go.work`, `go.work.sum`) for Board 004's `#EC407A` icon.
-    public static func matchesGoModuleFile(_ rawPath: String) -> Bool {
-        var cleaned = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        if cleaned.hasPrefix("@") {
-            cleaned = String(cleaned.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        if let hash = cleaned.firstIndex(of: "#") {
-            cleaned = String(cleaned[..<hash])
-        }
-        if let query = cleaned.firstIndex(of: "?") {
-            cleaned = String(cleaned[..<query])
-        }
-        let fileName = cleaned
-            .replacingOccurrences(of: "\\", with: "/")
-            .split(separator: "/")
-            .last
-            .map { String($0).lowercased() } ?? cleaned.lowercased()
-        return fileName == "go.mod" || fileName == "go.sum" || fileName == "go.work" || fileName == "go.work.sum"
     }
 }
 

@@ -37,6 +37,16 @@ enum WatchTranscriptProjector {
         var queuedReason = "No network"
     }
 
+    /// The last `count` steps that `make` turns into something, in their order. It reads from the end and stops there.
+    static func newest<T>(_ count: Int, of steps: [CascadeStep], _ make: (CascadeStep) -> T?) -> [T] {
+        var newestFirst: [T] = []
+        for step in CascadeStep.canonicalizeSteps(steps).reversed() {
+            guard newestFirst.count < count else { break }
+            if let made = make(step) { newestFirst.append(made) }
+        }
+        return newestFirst.reversed()
+    }
+
     /// Reads back from `before` (or the end) while steps are consecutive, up to `limit` messages.
     /// Returns `nil` when the step right before the cursor is not here.
     static func page(

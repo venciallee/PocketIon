@@ -150,4 +150,34 @@ struct WatchTranscriptTests {
         let legacy = Data(#"{"id":"1","kind":"fetchSessionDetail","cascadeId":"c","createdAt":"2026-12-01T00:00:00Z"}"#.utf8)
         #expect(WatchConnectivityCodec.decodeCommand(from: legacy)?.beforeStepIndex == nil)
     }
+
+    @Test("The preview of a long conversation reads only the last messages, in their order")
+    func previewReadsFromTheEnd() {
+        let steps = (0..<500).map { index in
+            CascadeStep(
+                cascadeId: "c", stepIndex: index, type: index.isMultiple(of: 2) ? .userInput : .runCommand, status: .done,
+                userInput: index.isMultiple(of: 2) ? "m\(index)" : nil
+            )
+        }
+        var read = 0
+        let newest = WatchTranscriptProjector.newest(8, of: steps) { step in
+            read += 1
+            return WatchTranscriptProjector.bubble(for: step, limit: .preview, delivery: .init())
+        }
+        #expect(newest.compactMap(\.stepIndex) == Array(stride(from: 484, through: 498, by: 2)))
+        #expect(read == 16)
+    }
+
+    @Test("The preview takes the last version of a step that came twice, wherever it stands")
+    func previewMergesSteps() {
+        func reply(_ index: Int, _ text: String) -> CascadeStep {
+            CascadeStep(
+                cascadeId: "c", stepIndex: index, type: .plannerResponse, status: .done,
+                plannerResponse: PlannerResponsePayload(response: text)
+            )
+        }
+        let steps = [reply(2, "two"), reply(1, "one"), reply(2, "two, longer"), reply(0, "zero")]
+        let texts = WatchTranscriptProjector.newest(2, of: steps) { $0.plannerResponse?.response }
+        #expect(texts == ["one", "two, longer"])
+    }
 }

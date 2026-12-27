@@ -3182,13 +3182,13 @@ public enum WatchCompanionProjector {
         fallbackPreview: String?,
         delivery: WatchTranscriptProjector.Delivery
     ) -> [WatchChatBubbleItem] {
-        let bubbles = CascadeStep.canonicalizeSteps(steps).compactMap {
+        let bubbles = WatchTranscriptProjector.newest(previewMessageCount, of: steps) {
             WatchTranscriptProjector.bubble(for: $0, limit: .preview, delivery: delivery)
         }
         if bubbles.isEmpty, let preview = fallbackPreview?.trimmingCharacters(in: .whitespacesAndNewlines), !preview.isEmpty {
             return [WatchChatBubbleItem(id: "preview", isUser: false, text: String(preview.prefix(160)))]
         }
-        return Array(bubbles.suffix(previewMessageCount))
+        return bubbles
     }
 
     private static let previewMessageCount = 8
