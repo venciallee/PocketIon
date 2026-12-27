@@ -3086,49 +3086,53 @@ public class AntigravityCoreCoordinator(
 
     public fun syncLatestMessagesWithFeedback(cascadeId: String) {
         if (cascadeId.isBlank()) return
-        val beforeSteps = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
-        val beforeCount = beforeSteps.size
-        val beforeLastIndex = beforeSteps.lastOrNull()?.stepIndex ?: -1
-        val syncingId = nextActionFeedbackId("sync")
-        postActionFeedback(ActionFeedback.syncing(id = syncingId))
+        val before = lastStepOf(cascadeId)
+        val ring = ActionFeedback.syncing(id = nextActionFeedbackId("sync"))
+        val operationKey = "sync:$cascadeId"
+        schedulePendingActionFeedback(operationKey, ring)
         scope.launch {
+            var failure: Throwable? = null
             try {
                 refreshLatestSteps(cascadeId = cascadeId)
-                val errorText = chatStore.state.value.stepLoadErrorText
-                if (!errorText.isNullOrBlank()) {
-                    val (reasonEn, reasonZh) = resolveActionFailureReason(null)
-                    postActionFeedback(
-                        ActionFeedback.failedSync(
-                            id = nextActionFeedbackId("sync-fail"),
-                            reasonEn = reasonEn,
-                            reasonZh = reasonZh,
-                        ),
-                        onAction = { syncLatestMessagesWithFeedback(cascadeId) },
-                    )
-                    return@launch
-                }
-                val afterSteps = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
-                val afterCount = afterSteps.size
-                val afterLastIndex = afterSteps.lastOrNull()?.stepIndex ?: -1
-                if (afterCount > beforeCount || afterLastIndex > beforeLastIndex) {
-                    dismissActionFeedback(id = syncingId)
-                } else {
-                    postActionFeedback(ActionFeedback.upToDate(id = nextActionFeedbackId("sync-ok")))
-                }
             } catch (e: CancellationException) {
+                dismissActionFeedback(id = ring.id)
                 throw e
             } catch (e: Throwable) {
-                val (reasonEn, reasonZh) = resolveActionFailureReason(e)
-                postActionFeedback(
-                    ActionFeedback.failedSync(
-                        id = nextActionFeedbackId("sync-fail"),
-                        reasonEn = reasonEn,
-                        reasonZh = reasonZh,
-                    ),
-                    onAction = { syncLatestMessagesWithFeedback(cascadeId) },
-                )
+                failure = e
+            } finally {
+                cancelPendingActionFeedback(operationKey)
+            }
+            if (failure != null || !chatStore.state.value.stepLoadErrorText.isNullOrBlank()) {
+                postSyncFailure(cascadeId, failure)
+                return@launch
+            }
+            val after = lastStepOf(cascadeId)
+            if (after.first > before.first || after.second > before.second) {
+                // The new messages say it themselves.
+                if (_currentActionFeedback.value?.id == ring.id) pendingActionFeedbackHold?.join()
+                dismissActionFeedback(id = ring.id)
+            } else {
+                postActionResult(ActionFeedback.upToDate(id = nextActionFeedbackId("sync-ok")))
             }
         }
+    }
+
+    /** How many steps are here, and the index of the last one. */
+    private fun lastStepOf(cascadeId: String): Pair<Int, Int> {
+        val steps = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
+        return steps.size to (steps.lastOrNull()?.stepIndex ?: -1)
+    }
+
+    private suspend fun postSyncFailure(cascadeId: String, error: Throwable?) {
+        val (reasonEn, reasonZh) = resolveActionFailureReason(error)
+        postActionResult(
+            ActionFeedback.failedSync(
+                id = nextActionFeedbackId("sync-fail"),
+                reasonEn = reasonEn,
+                reasonZh = reasonZh,
+            ),
+            onAction = { syncLatestMessagesWithFeedback(cascadeId) },
+        )
     }
 
     @Throws(Throwable::class)

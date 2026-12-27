@@ -611,6 +611,54 @@ class ActionFeedbackCoordinatorTest {
         assertEquals("done", coordinator.currentActionFeedback.value?.id)
     }
 
+    @Test
+    fun aSyncThatIsOverAtOnceShowsNoRing() = runTest {
+        withContext(Dispatchers.Default) {
+            val coordinator = verificationCoordinator()
+            val cascadeId = coordinator.chatState.value.stepsByCascadeId.entries.first { it.value.isNotEmpty() }.key
+
+            coordinator.syncLatestMessagesWithFeedback(cascadeId)
+
+            assertNotEquals(ActionFeedbackTone.PROGRESS, coordinator.currentActionFeedback.value?.tone)
+            assertTrue(waitUntil { coordinator.currentActionFeedback.value?.textEn == "Up to date" })
+        }
+    }
+
+    @Test
+    fun aSyncThatTakesLongerShowsItsRingAndThenWhatCameOfIt() = runTest {
+        withContext(Dispatchers.Default) {
+            val answer = CompletableDeferred<Unit>()
+            var isSlow = false
+            val json = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                if (isSlow) answer.await()
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["uuid-online",["demo-mac","2.42.0",1],1,[1794406100,0]]],5]""",
+                        status = HttpStatusCode.OK,
+                        headers = json,
+                    )
+                    path.endsWith("/ProxyCommand") ->
+                        respond(content = """["e30=",[["content-type","application/json"]]]""", status = HttpStatusCode.OK, headers = json)
+                    else -> respond(content = "{}", status = HttpStatusCode.OK)
+                }
+            }
+            val coordinator = createLiveCoordinatorWithMockEngine(engine = engine, cascadeId = "cas-sync-slow")
+            isSlow = true
+
+            coordinator.syncLatestMessagesWithFeedback("cas-sync-slow")
+            assertNull(coordinator.currentActionFeedback.value, "A ring at once")
+            assertTrue(waitUntil { coordinator.currentActionFeedback.value?.textEn == "Syncing\u2026" }, "No ring after 300 ms")
+
+            answer.complete(Unit)
+            assertTrue(
+                waitUntil(timeoutMs = 10_000L) { coordinator.currentActionFeedback.value?.tone != ActionFeedbackTone.PROGRESS },
+                "The ring stayed",
+            )
+        }
+    }
+
     private companion object {
         const val CHANGED_FILE = "/work/pocketion/internal/limiter.go"
     }
