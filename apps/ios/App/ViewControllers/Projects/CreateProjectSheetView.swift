@@ -442,13 +442,15 @@ struct NewProjectPage: View {
                 .accessibilityIdentifier("btn-browse-folder")
 
                 HStack(spacing: PocketIonSpacing.s8) {
+                    let placeholder = PocketIonComputerWords.fill(
+                        lang.t("/path/to/folder on {name}", "{name} 上的文件夹完整路径"),
+                        hostName,
+                        lang
+                    )
                     TextField(
-                        PocketIonComputerWords.fill(
-                            lang.t("/path/to/folder on {name}", "{name} 上的文件夹完整路径"),
-                            hostName,
-                            lang
-                        ),
-                        text: $localFolderPath
+                        placeholder,
+                        text: $localFolderPath,
+                        prompt: Text(placeholder).foregroundStyle(AntigravityTheme.inkMuted)
                     )
                     .pocketIonFont(.subhead, maxPointSize: 18)
                     .monospaced()
@@ -576,7 +578,12 @@ struct NewProjectPage: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: PocketIonMetrics.IconSize.inline + 1, weight: .medium))
                         .foregroundStyle(AntigravityTheme.inkMuted)
-                    TextField(lang.t("Search repositories", "搜索仓库"), text: $repoSearchQuery)
+                    let placeholder = lang.t("Search repositories", "搜索仓库")
+                    TextField(
+                        placeholder,
+                        text: $repoSearchQuery,
+                        prompt: Text(placeholder).foregroundStyle(AntigravityTheme.inkMuted)
+                    )
                         .pocketIonFont(.subhead, maxPointSize: 18)
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .tint(AntigravityTheme.inkReading)
@@ -640,10 +647,12 @@ struct NewProjectPage: View {
     }
 
     private var cloudDriveURLField: some View {
-        PocketIonSheetSection {
+        let placeholder = lang.t("Google Drive folder link", "Google Drive 文件夹链接")
+        return PocketIonSheetSection {
             TextField(
-                lang.t("Google Drive folder link", "Google Drive 文件夹链接"),
-                text: $driveFolderURL
+                placeholder,
+                text: $driveFolderURL,
+                prompt: Text(placeholder).foregroundStyle(AntigravityTheme.inkMuted)
             )
             .pocketIonFont(.subhead, maxPointSize: 18)
             .foregroundStyle(AntigravityTheme.inkReading)
@@ -664,11 +673,13 @@ struct NewProjectPage: View {
                     .pocketIonFont(.footnote, maxPointSize: 16)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
 
+                let placeholder = derivedNameFromFolderPath.isEmpty
+                    ? lang.t("Project name", "项目名称")
+                    : derivedNameFromFolderPath
                 TextField(
-                    derivedNameFromFolderPath.isEmpty
-                        ? lang.t("Project name", "项目名称")
-                        : derivedNameFromFolderPath,
-                    text: $projectName
+                    placeholder,
+                    text: $projectName,
+                    prompt: Text(placeholder).foregroundStyle(AntigravityTheme.inkMuted)
                 )
                 .pocketIonFont(.callout, maxPointSize: 20)
                 .foregroundStyle(AntigravityTheme.inkReading)
