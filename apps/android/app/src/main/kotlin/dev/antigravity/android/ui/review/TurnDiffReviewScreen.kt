@@ -492,7 +492,7 @@ fun TurnDiffReviewScreen(
                                     key = listItem.key,
                                     contentType = "gap",
                                 ) {
-                                    Box(modifier = Modifier.padding(horizontal = spacing.s12)) {
+                                    Box(modifier = Modifier.padding(horizontal = spacing.screenHorizontal)) {
                                         DiffHunkGapRow(
                                             header = listItem.header,
                                             hiddenLineCount = listItem.hiddenLineCount,
@@ -507,7 +507,7 @@ fun TurnDiffReviewScreen(
                                     DiffSkeletonRows(
                                         label = tr("the changes of this file", "此文件的变更"),
                                         modifier = Modifier
-                                            .padding(horizontal = spacing.s12)
+                                            .padding(horizontal = spacing.screenHorizontal)
                                             .background(colors.surfaceCodeBlock)
                                             .padding(vertical = spacing.s10)
                                             .testTag("diff-file-lines-loading"),
@@ -521,7 +521,7 @@ fun TurnDiffReviewScreen(
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = spacing.s12)
+                                            .padding(horizontal = spacing.screenHorizontal)
                                             .background(colors.surfaceCodeBlock)
                                             .padding(horizontal = spacing.s16, vertical = spacing.s14),
                                     ) {
@@ -553,7 +553,7 @@ fun TurnDiffReviewScreen(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = spacing.s12)
+                                            .padding(horizontal = spacing.screenHorizontal)
                                             .background(colors.surfaceCodeBlock),
                                     ) {
                                         UnifiedDiffCodeRow(
@@ -574,7 +574,7 @@ fun TurnDiffReviewScreen(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = spacing.s12)
+                                            .padding(horizontal = spacing.screenHorizontal)
                                             .height(spacing.s6)
                                             .clip(
                                                 RoundedCornerShape(
@@ -751,7 +751,12 @@ private fun DiffSummaryProportionalHeader(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = spacing.s12, end = spacing.s12, top = TopBarPolicy.contentTop().dp, bottom = spacing.s6),
+            .padding(
+                start = spacing.screenHorizontal,
+                end = spacing.screenHorizontal,
+                top = TopBarPolicy.contentTop().dp,
+                bottom = spacing.s6,
+            ),
         verticalArrangement = Arrangement.spacedBy(spacing.s10),
     ) {
         Text(
@@ -848,7 +853,7 @@ private fun DiffCollapsibleFileHeader(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = spacing.s12)
+            .padding(horizontal = spacing.screenHorizontal)
             .clip(cardShape)
             .background(colors.surfaceElevated)
             .testTag("diff-file-header-$index"),
@@ -908,53 +913,53 @@ private fun DiffCollapsibleFileHeader(
                 }
             }
 
-            if (canRevert) {
-                Box {
-                    IconButton(
-                        onClick = { showMenu = true },
-                        modifier = Modifier
-                            .size(spacing.s40)
-                            .testTag("btn-file-menu-$index"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreHoriz,
-                            contentDescription = tr("More actions for $fileName", "$fileName 的更多操作"),
-                            tint = colors.inkSecondary,
-                            modifier = Modifier.size(style.iconSizes.row),
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = showMenu,
-                        onDismissRequest = { showMenu = false },
-                        containerColor = colors.surfaceMenu,
-                    ) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = tr("Open file", "打开文件"),
-                                    style = style.typography.bodyMedium,
-                                    color = colors.inkReading,
-                                )
-                            },
-                            onClick = {
-                                showMenu = false
-                                onOpenFile()
-                            },
-                            modifier = Modifier.testTag("btn-open-file-$index"),
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = tr("Copy path", "复制路径"),
-                                    style = style.typography.bodyMedium,
-                                    color = colors.inkReading,
-                                )
-                            },
-                            onClick = {
-                                showMenu = false
-                                onCopyPath()
-                            },
-                        )
+            Box {
+                IconButton(
+                    onClick = { showMenu = true },
+                    modifier = Modifier
+                        .size(spacing.s40)
+                        .testTag("btn-file-menu-$index"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreHoriz,
+                        contentDescription = tr("More actions for $fileName", "$fileName 的更多操作"),
+                        tint = colors.inkSecondary,
+                        modifier = Modifier.size(style.iconSizes.row),
+                    )
+                }
+                DropdownMenu(
+                    expanded = showMenu,
+                    onDismissRequest = { showMenu = false },
+                    containerColor = colors.surfaceMenu,
+                ) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = tr("Open file", "打开文件"),
+                                style = style.typography.bodyMedium,
+                                color = colors.inkReading,
+                            )
+                        },
+                        onClick = {
+                            showMenu = false
+                            onOpenFile()
+                        },
+                        modifier = Modifier.testTag("btn-open-file-$index"),
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = tr("Copy path", "复制路径"),
+                                style = style.typography.bodyMedium,
+                                color = colors.inkReading,
+                            )
+                        },
+                        onClick = {
+                            showMenu = false
+                            onCopyPath()
+                        },
+                    )
+                    if (canRevert) {
                         DropdownMenuItem(
                             text = {
                                 Text(
@@ -969,20 +974,6 @@ private fun DiffCollapsibleFileHeader(
                             },
                         )
                     }
-                }
-            } else {
-                IconButton(
-                    onClick = onOpenFile,
-                    modifier = Modifier
-                        .size(spacing.s40)
-                        .testTag("btn-open-file-$index"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreHoriz,
-                        contentDescription = tr("Open $fileName", "打开 $fileName"),
-                        tint = colors.inkSecondary,
-                        modifier = Modifier.size(style.iconSizes.row),
-                    )
                 }
             }
 

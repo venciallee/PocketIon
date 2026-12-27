@@ -315,4 +315,14 @@ class MentionContextEngineTest {
         )
         assertEquals(merged, MentionContextEngine.rankSearchFiles(" ", merged))
     }
+
+    @Test
+    fun lettersSpreadOverANameCountOnlyWhereNothingHasTheWord() {
+        fun found(query: String, vararg paths: String) = MentionContextEngine.rankSearchFiles(
+            query,
+            paths.map { WorkspaceFileSearchItem(path = it, displayName = it.substringAfterLast('/'), uri = "") },
+        ).map { it.path }
+        assertEquals(listOf("src/ratelimit.go"), found("rate", "Terminal last test run", "src/ratelimit.go"))
+        assertEquals(listOf("src/ratelimit.go"), found("rlgo", "README.md", "src/ratelimit.go"))
+    }
 }

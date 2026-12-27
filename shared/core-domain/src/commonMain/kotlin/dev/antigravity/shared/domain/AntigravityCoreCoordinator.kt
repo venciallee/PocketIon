@@ -17,6 +17,7 @@ import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationListResult
 import dev.antigravity.shared.model.CascadeExecutionMode
 import dev.antigravity.shared.model.CascadeStep
+import dev.antigravity.shared.model.PairingLinkQuestion
 import dev.antigravity.shared.model.PluginWords
 import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.CascadeSummary
@@ -82,6 +83,7 @@ import dev.antigravity.shared.model.ThinkingEffortLevel
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.UnsentQueuedTombstone
 import dev.antigravity.shared.model.WaitingInteractionPreviewFormatter
+import dev.antigravity.shared.model.automationOn
 import dev.antigravity.shared.platform.InMemoryPreferencesStore
 import dev.antigravity.shared.platform.InMemorySecretStore
 import dev.antigravity.shared.platform.KeyValuePreferencesStore
@@ -92,6 +94,7 @@ import dev.antigravity.shared.platform.PowerStateProviding
 import dev.antigravity.shared.platform.SecretStore
 import dev.antigravity.shared.platform.SilentCookieRenewalResult
 import dev.antigravity.shared.platform.StaticPowerStateProvider
+import dev.antigravity.shared.protocol.ConnectionErrorWords
 import dev.antigravity.shared.protocol.OperationDeadlineBudget
 import dev.antigravity.shared.protocol.HostCircuitState
 import dev.antigravity.shared.protocol.OperationDeadlineKind
@@ -373,7 +376,8 @@ public class AntigravityCoreCoordinator(
         _userTaskDispatchEvents.tryEmit(Unit)
     }
     private val isAppInForegroundState = MutableStateFlow(true)
-    private val manuallyCancelledCascadeIds = MutableStateFlow<Set<String>>(emptySet())
+    /** Conversations the person stopped, with the number of the last message then, if it was known. */
+    private val manualStops = MutableStateFlow<Map<String, Int?>>(emptyMap())
     private val lastNotifiedSignatureByCascadeId = MutableStateFlow<Map<String, String>>(emptyMap())
     private val notificationEventSeq = MutableStateFlow(0L)
     private var liveChatStreamJob: Job? = null
@@ -1037,6 +1041,13 @@ public class AntigravityCoreCoordinator(
         get() = connectionStore.state.value.isDemoMode
 
     /**
+     * Made-up data for pictures and tests, which has to look the same every time: the clock stands and nothing moves. The
+     * offline demo asks no computer either ([isVerificationMode]), but it moves and goes on like the real app.
+     */
+    public val isPictureMode: Boolean
+        get() = isVerificationMode && !isInteractiveDemoMode
+
+    /**
      * Enters Offline Interactive Demo Mode seeded with rich sample projects, conversations,
      * structured questions, implementation plan, and turn diffs — zero network activity required.
      * Ideal for first-time exploration and App Store / Google Play review without a paired PC.
@@ -1047,6 +1058,97 @@ public class AntigravityCoreCoordinator(
         chatStore.setHomeDraftInputText("")
         chatStore.setDraftInputText("")
         workspaceStore.clearComposerChips()
+    }
+
+    /**
+     * A new conversation of the offline demo, for a message written on Home: in [project], or in none, on this computer or in
+     * the cloud. Returns its id; the message itself goes the usual way, through [sendMessage].
+     */
+    public fun startDemoConversation(title: String, project: ProjectWorkspace?, isCloud: Boolean): String {
+        val now = currentTimeMillis()
+        val cascadeId = "demo-$now"
+        val noProject = AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME
+        conversationSyncStore.upsertSummary(
+            CascadeSummary(
+                cascadeId = cascadeId,
+                title = title,
+                projectSlug = project?.id ?: if (isCloud) "cloud:$noProject" else noProject,
+                workspaceUri = project?.workspaceUri.orEmpty(),
+                branchName = project?.activeBranch.orEmpty(),
+                status = CortexStepStatus.DONE,
+                stepCount = 0,
+                updatedAtEpochMs = now,
+                isCloud = isCloud,
+                originInstanceUuid = project?.originInstanceUuid
+                    ?: connectionStore.state.value.activeHost?.instanceId?.takeUnless { isCloud },
+                originHostName = project?.hostName
+                    ?: connectionStore.state.value.activeHost?.hostname?.takeUnless { isCloud },
+            ),
+        )
+        return cascadeId
+    }
+
+    /** Where nothing is at work, a message to the demo gets the one answer there is: that nobody reads it. */
+    private fun answerInDemo(cascadeId: String) {
+        val now = currentTimeMillis()
+        val summary = conversationSyncStore.state.value.summaries.firstOrNull { it.cascadeId == cascadeId } ?: return
+        if (summary.isEffectivelyRunning || approvalSyncCoordinator.isSummaryWaitingForApproval(summary)) return
+        val words = OfflineDemo.replyWords(appLanguage())
+        val stepCount = chatStore.appendLocally(cascadeId) { index -> OfflineDemo.reply(cascadeId, index, words, atEpochMs = now) }
+        conversationSyncStore.upsertSummary(
+            summary.copy(
+                status = CortexStepStatus.DONE,
+                stepCount = stepCount,
+                lastMessagePreview = words,
+                updatedAtEpochMs = now,
+            ),
+        )
+    }
+
+    /**
+     * An answer to a request where no computer is there to say what became of it. The conversation gets it, and so does its
+     * row: Home would go on asking otherwise.
+     */
+    public fun answerRequestLocally(
+        cascadeId: String,
+        stepIndex: Int,
+        approved: Boolean,
+        waitingInteractionKey: String? = null,
+    ) {
+        chatStore.resolveWaitingInteractionLocally(cascadeId, stepIndex, approved, waitingInteractionKey)
+        val chat = chatStore.state.value
+        val waitsForMore = chat.stepsByCascadeId[cascadeId].orEmpty().any { it.isWaitingForUser } ||
+            !chat.pendingSubagentWaitingStepsByCascadeId[cascadeId].isNullOrEmpty()
+        if (!waitsForMore) settleRequestInList(cascadeId, approved)
+    }
+
+    private fun settleRequestInList(cascadeId: String, approved: Boolean) = settleInList(
+        cascadeId = cascadeId,
+        status = if (approved) CortexStepStatus.IN_PROGRESS else CortexStepStatus.CANCELLED,
+        subtitle = if (approved) "Running" else "Denied · Awaiting instructions",
+    )
+
+    private fun settleInList(cascadeId: String, status: CortexStepStatus, subtitle: String) {
+        val summary = conversationSyncStore.state.value.summaries.firstOrNull {
+            it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
+        } ?: return
+        conversationSyncStore.upsertSummary(
+            summary.copy(
+                status = status,
+                statusSubtitle = subtitle,
+                pendingInteractionTitle = null,
+                pendingWaitingSteps = emptyList(),
+                blockedSubagentCount = 0,
+                updatedAtEpochMs = currentTimeMillis(),
+            ),
+        )
+    }
+
+    /** The demo's lists are as new as they get. The ring turns for a moment, as with a computer that answers at once. */
+    private suspend fun isPulledWithoutComputer(): Boolean {
+        if (!isVerificationMode) return false
+        delay(DEMO_PULL_MS)
+        return true
     }
 
     /**
@@ -3330,6 +3432,111 @@ public class AntigravityCoreCoordinator(
         handshake
     }
 
+    /** A pairing link that was scanned, typed or opened outside the app. False when it didn't connect, which is said then. */
+    @Throws(Throwable::class)
+    public suspend fun openPairingLink(rawUri: String): Boolean = try {
+        connectWithPairingUri(rawUri)
+        true
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Throwable) {
+        sayPairingLinkFailed(error, addressOf(rawUri)) { openPairingLink(rawUri) }
+        false
+    }
+
+    private val _pairingLinkQuestion = MutableStateFlow<PairingLinkQuestion?>(null)
+
+    /** A link from outside the app that waits for a yes. */
+    public val pairingLinkQuestion: StateFlow<PairingLinkQuestion?> = _pairingLinkQuestion.asStateFlow()
+
+    /**
+     * A pairing link came from another app or a web page. Anybody can make one, so it asks first, and until
+     * [connectAskedLink] nothing is sent and nothing changes. A computer of the relay that is paired already opens at once.
+     */
+    @Throws(Throwable::class)
+    public suspend fun receivePairingLink(rawUri: String) {
+        val question = PairingLinkQuestion.of(rawUri)
+        when {
+            question == null -> sayPairingLinkFailed(connectionStore.refuseLink(rawUri)) {}
+            connectionStore.isLinkToPairedComputer(rawUri) -> connectOpenedLink(rawUri)
+            else -> _pairingLinkQuestion.value = question
+        }
+    }
+
+    /** No to [pairingLinkQuestion]. */
+    public fun forgetAskedLink() {
+        _pairingLinkQuestion.value = null
+    }
+
+    /** Yes to [pairingLinkQuestion]. It goes on when the page that asked is gone. */
+    public fun connectAskedLink() {
+        val link = _pairingLinkQuestion.getAndUpdate { null }?.link ?: return
+        scope.launch { connectOpenedLink(link) }
+    }
+
+    private suspend fun connectOpenedLink(rawUri: String) {
+        try {
+            withContext(workDispatcher) {
+                clearInteractiveDemoStateBeforeLiveConnect()
+                onHandshakeSucceeded(connectionStore.connectWithOpenedLink(rawUri), startSummaryStream = true)
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            sayPairingLinkFailed(error, addressOf(rawUri)) { connectOpenedLink(rawUri) }
+            goOnWithTheComputerBefore()
+        }
+    }
+
+    /** It was not connected when the link came, so nothing else tries it now. */
+    private suspend fun goOnWithTheComputerBefore() {
+        val connection = connectionStore.state.value
+        if (!connection.hasPairedBackend || connection.isConnected || connection.isConnecting) return
+        try {
+            restoreSavedSession()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Throwable) {
+            // The connection says itself that the computer is offline, and tries again.
+        }
+    }
+
+    /**
+     * Why a link didn't connect, in the words of the page to pair on: by that page while nothing is paired, else in a toast.
+     * Its Retry does [again].
+     *
+     * @param address where the link leads. Without one it says "your computer".
+     */
+    public fun sayPairingLinkFailed(error: Throwable, address: String? = null, again: suspend () -> Unit) {
+        if (error is CancellationException) return
+        val note = ConnectionErrorWords.note(error)
+        val connection = connectionStore.state.value
+        if (!connection.hasPairedBackend && !connection.errorText.isNullOrBlank()) return
+        fun words(language: AppLanguage) =
+            ConnectionErrorWords.pairingInToast(note, address, connection.isDeviceNetworkReachable, language)
+        postActionFeedback(
+            ActionFeedback.failedPairingLink(
+                id = nextActionFeedbackId("pairing-link"),
+                textEn = words(AppLanguage.ENGLISH),
+                textZh = words(AppLanguage.ZH_HANS),
+                canRetry = !ConnectionErrorWords.isForeignCode(note) && !ConnectionErrorWords.isSignInMissing(note),
+            ),
+            onAction = {
+                scope.launch {
+                    try {
+                        again()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Throwable) {
+                        sayPairingLinkFailed(failure, address, again)
+                    }
+                }
+            },
+        )
+    }
+
+    private fun addressOf(pairingLink: String): String? = PairingLinkQuestion.of(pairingLink)?.address
+
     private val restoreCoalesceMutex = Mutex()
     private var inFlightRestoreDeferred: kotlinx.coroutines.Deferred<BackendHandshakeResult?>? = null
     private val foregroundRecoveryMutex = Mutex()
@@ -4792,6 +4999,7 @@ public class AntigravityCoreCoordinator(
     }
 
     private suspend fun refreshFromPull(list: PulledList, isAgain: Boolean) {
+        if (isPulledWithoutComputer()) return
         val scopeAtStart = connectionStore.state.value.selectedHostScope
         val isOnline = when (list) {
             PulledList.HOME -> true
@@ -4825,6 +5033,7 @@ public class AntigravityCoreCoordinator(
     }
 
     private suspend fun refreshAutomationsFromPull(isAgain: Boolean) {
+        if (isPulledWithoutComputer()) return
         val connection = connectionStore.state.value
         if (!connection.hasPairedBackend && !connection.isConnected) return
         val scopeAtStart = connection.selectedHostScope
@@ -4889,6 +5098,7 @@ public class AntigravityCoreCoordinator(
      */
     @Throws(Throwable::class)
     public suspend fun refreshConversationFromPull(cascadeId: String) {
+        if (isPulledWithoutComputer()) return
         if (chatStore.state.value.lastFailedSendByCascadeId[cascadeId] == null) chatStore.clearStepLoadError()
         if (isPulledConversationOnline(cascadeId)) {
             readPulledConversation(cascadeId)
@@ -9036,7 +9246,7 @@ public class AntigravityCoreCoordinator(
         val conn = connectionStore.state.value
         val isLiveRuntime = !isVerificationMode && (conn.hasPairedBackend || conn.isConnected || conn.isCloudOnline)
         if (!isLiveRuntime && !enableStreamingHysteresisInVerificationMode) return false
-        if (cascadeId in manuallyCancelledCascadeIds.value) return false
+        if (isTurnManuallyCancelled(cascadeId)) return false
         val summary = conversationSyncStore.state.value.summaries.firstOrNull { it.cascadeId == cascadeId }
         if (summary != null) {
             if (summary.status == CortexStepStatus.ERROR ||
@@ -9703,6 +9913,7 @@ public class AntigravityCoreCoordinator(
             )
         }
         if (!preserveDraftInput && outcome.wasRefused) refusedInComposer.putBack(outcome.resolvedCascadeId)
+        if (isInteractiveDemoMode) answerInDemo(outcome.resolvedCascadeId)
         return outcome
     }
 
@@ -10912,7 +11123,12 @@ public class AntigravityCoreCoordinator(
         }
         val client = connectionStore.activeClient()
         if (client == null && !isVerificationMode && connectionStore.state.value.hasPairedBackend) {
-            throw AntigravityRpcError.InteractionRejected(AppNotes.RECONNECT_TO_ANSWER)
+            val refusal = AntigravityRpcError.InteractionRejected(AppNotes.RECONNECT_TO_ANSWER)
+            // Refused before the request was claimed, so nobody else says on its card why the tap did nothing.
+            (resolvedStepOverride ?: waitingStepForConversation(targetCid, resolvedStepIndex))?.let { step ->
+                chatStore.showApprovalFailure(targetCid, CascadeChatState.approvalStateKey(targetCid, step), refusal)
+            }
+            throw refusal
         }
         if (requiresExactStep) {
             resolvedStepOverride = requireOnlyWaitingStepAt(targetCid, stepIndex)
@@ -11430,6 +11646,7 @@ public class AntigravityCoreCoordinator(
                     riskReason = riskReason,
                     isPreselected = !isQuestionOnly && classification.level != ApprovalRiskLevel.HIGH,
                     updatedAtEpochMs = summary.updatedAtEpochMs,
+                    opensPage = step?.effectiveRequestedInteraction?.opensPage == true,
                 )
             }
     }
@@ -11465,18 +11682,7 @@ public class AntigravityCoreCoordinator(
         if (isVerificationMode) {
             val stepIdx = existingStep?.stepIndex ?: preferredStepIndex ?: (summary?.currentStepIndex ?: 0)
             chatStore.resolveWaitingInteractionLocally(resolvedCid, stepIndex = stepIdx, approved = allow)
-            if (summary != null) {
-                conversationSyncStore.upsertSummary(
-                    summary.copy(
-                        status = if (allow) CortexStepStatus.IN_PROGRESS else CortexStepStatus.CANCELLED,
-                        statusSubtitle = if (allow) "Running · Approved action" else "Denied · Awaiting instructions",
-                        pendingInteractionTitle = null,
-                        pendingWaitingSteps = emptyList(),
-                        blockedSubagentCount = 0,
-                        updatedAtEpochMs = currentTimeMillis(),
-                    ),
-                )
-            }
+            settleRequestInList(resolvedCid, approved = allow)
             return true
         }
         val resolvedStep = existingStep ?: run {
@@ -11659,6 +11865,39 @@ public class AntigravityCoreCoordinator(
         }
     }
 
+    /**
+     * The person stopped this turn. What it had asked for may still stand there until its computer answers. A message
+     * since then begins another turn, also when it was written on the computer.
+     */
+    public fun isTurnManuallyCancelled(cascadeId: String): Boolean {
+        val stop = manualStops.value.entries.firstOrNull {
+            it.key == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.key, cascadeId)
+        } ?: return false
+        val before = stop.value ?: return true
+        val now = lastMessageIndex(cascadeId) ?: return true
+        return now <= before
+    }
+
+    private fun lastMessageIndex(cascadeId: String): Int? =
+        chatStore.state.value.stepsByCascadeId[cascadeId]?.lastOrNull { it.type == CortexStepType.USER_INPUT }?.stepIndex
+
+    private fun forgetManualStop(cascadeId: String) = manualStops.update { prev ->
+        prev.filterKeys { it != cascadeId && !AntigravityCloudDetector.matchesCascadeIdentifier(it, cascadeId) }
+    }
+
+    /** Stop, for whoever looks at the screen. When the computer doesn't take it, a notice says so and the turn goes on. */
+    @Throws(CancellationException::class)
+    public suspend fun stopConversation(cascadeId: String, instanceUuidOverride: String? = null) {
+        try {
+            cancelActiveTurn(cascadeId, instanceUuidOverride)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            forgetManualStop(cascadeId)
+            reportFailedWrite(cascadeId, "stop the conversation", "停止对话", e)
+        }
+    }
+
     @Throws(Throwable::class)
     public suspend fun cancelActiveTurn(
         cascadeId: String,
@@ -11666,7 +11905,9 @@ public class AntigravityCoreCoordinator(
     ) {
         if (cascadeId.isNotBlank()) {
             clearStreamingIdleGrace(cascadeId)
-            manuallyCancelledCascadeIds.update { it + cascadeId }
+            // One the computer hasn't confirmed can still get another number: it would look like a newer message.
+            val last = lastMessageIndex(cascadeId)?.takeUnless { chatStore.state.value.isPendingOptimisticStep(cascadeId, it) }
+            manualStops.update { it + (cascadeId to last) }
             lastNotifiedSignatureByCascadeId.update { prev ->
                 prev.filterKeys { k -> k != cascadeId && !AntigravityCloudDetector.matchesCascadeIdentifier(k, cascadeId) }
             }
@@ -11692,6 +11933,8 @@ public class AntigravityCoreCoordinator(
                 instanceUuidOverride = resolvedCancelOrigin,
             )
         }
+        // Otherwise the computer says that the turn has ended.
+        if (isVerificationMode) settleInList(cascadeId, CortexStepStatus.CANCELLED, STOPPED_SUBTITLE)
     }
 
     public fun setAppForeground(isForeground: Boolean) {
@@ -11700,9 +11943,7 @@ public class AntigravityCoreCoordinator(
 
     public fun clearNotificationStateForCascade(cascadeId: String) {
         if (cascadeId.isBlank()) return
-        manuallyCancelledCascadeIds.update { prev ->
-            prev.filterNot { it == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it, cascadeId) }.toSet()
-        }
+        forgetManualStop(cascadeId)
         lastNotifiedSignatureByCascadeId.update { prev ->
             prev.filterKeys { k -> k != cascadeId && !AntigravityCloudDetector.matchesCascadeIdentifier(k, cascadeId) }
         }
@@ -11776,18 +12017,14 @@ public class AntigravityCoreCoordinator(
                 continue
             }
 
-            val wasManual = manuallyCancelledCascadeIds.value.any {
-                it == cid || AntigravityCloudDetector.matchesCascadeIdentifier(it, cid)
-            }
+            val wasManual = isTurnManuallyCancelled(cid)
             if (wasManual && (
                 updated.status == CortexStepStatus.CANCELLED ||
                     updated.status == CortexStepStatus.DONE ||
                     updated.status == CortexStepStatus.UNSPECIFIED
                 )
             ) {
-                manuallyCancelledCascadeIds.update { prev ->
-                    prev.filterNot { it == cid || AntigravityCloudDetector.matchesCascadeIdentifier(it, cid) }.toSet()
-                }
+                forgetManualStop(cid)
             }
 
             val prevWaitingKeys = previous?.pendingWaitingSteps?.map { it.waitingInteractionKey }.orEmpty()
@@ -12413,6 +12650,7 @@ public class AntigravityCoreCoordinator(
     public suspend fun runAutomationNow(
         automationId: String,
         followUpPollDelaysMs: List<Long> = WorkspaceAndAutomationStore.DEFAULT_RUN_NOW_POLL_DELAYS_MS,
+        originInstanceUuid: String? = null,
     ) {
         notifyUserTaskDispatched()
         val rpc = if (isVerificationMode) null else connectionStore.activeClient()
@@ -12420,6 +12658,7 @@ public class AntigravityCoreCoordinator(
             client = rpc,
             automationId = automationId,
             followUpPollDelaysMs = followUpPollDelaysMs,
+            originInstanceUuid = originInstanceUuid,
             onRunDetected = {
                 try {
                     refreshWorkspacesAndSummaries(skipRelayListRefresh = true)
@@ -12437,6 +12676,7 @@ public class AntigravityCoreCoordinator(
         automationId: String,
         runId: String,
         followUpPollDelaysMs: List<Long> = WorkspaceAndAutomationStore.DEFAULT_RUN_NOW_POLL_DELAYS_MS,
+        originInstanceUuid: String? = null,
     ) {
         notifyUserTaskDispatched()
         val rpc = if (isVerificationMode) null else connectionStore.activeClient()
@@ -12445,6 +12685,7 @@ public class AntigravityCoreCoordinator(
             automationId = automationId,
             runId = runId,
             followUpPollDelaysMs = followUpPollDelaysMs,
+            originInstanceUuid = originInstanceUuid,
             onRunDetected = {
                 try {
                     refreshWorkspacesAndSummaries(skipRelayListRefresh = true)
@@ -12483,6 +12724,80 @@ public class AntigravityCoreCoordinator(
             includeAllOnlineLocalHosts = effectiveAllHosts,
             targetInstanceUuid = scopedInstanceUuid,
             onFailureBesideList = onFailureBesideList,
+        )
+    }
+
+    private val namedAutomations = NamedAutomationsReader(
+        known = { workspaceStore.state.value.automations },
+        readAtMs = { workspaceStore.automationsReadAtMs(it) },
+        ask = { readAutomationsOf(it, isUserWaiting = false) },
+        lookedAt = workspaceStore.repliesLookedAt,
+    )
+
+    /**
+     * The computer whose automations the replies of a conversation speak of: the one the conversation runs on, the active
+     * one when it doesn't say. Null while none is known.
+     */
+    public fun automationsComputerOf(
+        cascadeId: String,
+        summary: CascadeSummary? = routingSummary(cascadeId),
+    ): String? = if (isSummaryCloudRuntime(cascadeId, summary)) {
+        DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID
+    } else {
+        summary?.originInstanceUuid?.trim()?.ifEmpty { null } ?: connectionStore.state.value.activeHost?.instanceId
+    }
+
+    /**
+     * For a conversation whose turn has ended, or whose computer is back: asks that computer for its automations when a
+     * reply names one that isn't known here ([NamedAutomationsReader]).
+     */
+    @Throws(CancellationException::class)
+    public suspend fun readAutomationsNamedInReplies(cascadeId: String) {
+        val connection = connectionStore.state.value
+        val summary = routingSummary(cascadeId)
+        val isReachable = connection.hasPairedBackend && !isVerificationMode && !connection.isNetworkingSuspended &&
+            isHostOnlineForSummary(summary)
+        if (!isReachable || isCascadeActivelyStreaming(cascadeId)) return
+        val computer = automationsComputerOf(cascadeId, summary) ?: return
+        val steps = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
+        // A question to the user is in the middle of a turn, not at its end.
+        if (steps.any { it.isWaitingForUser }) return
+        // On its own: leaving the conversation doesn't take the question back.
+        scope.launch {
+            try {
+                namedAutomations.look(steps, computer)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                postFailedAutomations(computer)
+            }
+        }.join()
+    }
+
+    /** Said once. Only who taps Retry asks again. */
+    private fun postFailedAutomations(computer: String, isAgain: Boolean = false) {
+        postActionFeedback(ActionFeedback.failedAutomations(id = nextActionFeedbackId("automations")).copy(isAgain = isAgain)) {
+            scope.launch {
+                try {
+                    if (!readAutomationsOf(computer, isUserWaiting = true)) postFailedAutomations(computer, isAgain = true)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    postFailedAutomations(computer, isAgain = true)
+                }
+            }
+        }
+    }
+
+    private suspend fun readAutomationsOf(computer: String, isUserWaiting: Boolean): Boolean = withContext(workDispatcher) {
+        val connection = connectionStore.state.value
+        if (connection.isNetworkingSuspended || !connection.isDeviceNetworkReachable) return@withContext false
+        val client = awaitActiveClientIfConnecting() ?: return@withContext false
+        workspaceStore.readAutomationsOf(
+            client = client,
+            computer = computer,
+            isActiveComputer = computer == connection.activeHost?.instanceId,
+            isUserWaiting = isUserWaiting,
         )
     }
 
@@ -14148,6 +14463,7 @@ public class AntigravityCoreCoordinator(
             try {
                 if (isVerificationMode || !canDispatch) {
                     chatStore.cancelActiveTurn(client = null, cascadeId = cascadeId)
+                    if (isVerificationMode) settleInList(cascadeId, CortexStepStatus.CANCELLED, STOPPED_SUBTITLE)
                     return@launch
                 }
                 val client = awaitActiveClientIfConnecting()
@@ -14379,13 +14695,14 @@ public class AntigravityCoreCoordinator(
      * evicted from search/home instead of lingering in cache.
      */
     @Throws(Throwable::class)
-    public suspend fun deleteAutomation(automationId: String) {
-        val target = workspaceStore.state.value.automations.firstOrNull { it.id == automationId }
+    public suspend fun deleteAutomation(automationId: String, originInstanceUuid: String? = null) {
+        val target = workspaceStore.state.value.automations.automationOn(originInstanceUuid, automationId)
+        val origin = originInstanceUuid ?: target?.originInstanceUuid.orEmpty()
         val rpc = if (isVerificationMode) null else connectionStore.activeClient()
-        workspaceStore.deleteAutomation(client = rpc, automationId = automationId)
+        workspaceStore.deleteAutomation(client = rpc, automationId = automationId, originInstanceUuid = origin)
         if (isVerificationMode || rpc == null) return
         // If `workspaceStore.deleteAutomation` rolled back on RPC failure, skip post-delete sync.
-        if (workspaceStore.state.value.automations.any { it.id == automationId }) return
+        if (workspaceStore.state.value.automations.automationOn(origin, automationId) != null) return
         val isCloudTrigger = target != null && DirectOnePlatformCodec.isCloudTriggerAutomationId(
             automationId = target.id,
             originInstanceUuid = target.originInstanceUuid,
@@ -17895,6 +18212,9 @@ public class AntigravityCoreCoordinator(
         public const val DEFAULT_PROACTIVE_COOKIE_RENEWAL_INTERVAL_MS: Long = 12L * 60L * 1_000L
         public const val DEFAULT_COOKIE_EXPIRY_LEAD_TIME_MS: Long = 60L * 60L * 1_000L
         public const val DEFAULT_EXPIRY_RETRY_COOLDOWN_MS: Long = 5L * 60L * 1_000L
+
+        private const val DEMO_PULL_MS = 600L
+        private const val STOPPED_SUBTITLE = "Stopped"
 
         public fun createEsddVerificationCoordinator(): AntigravityCoreCoordinator =
             EsddVerificationFixtures.createVerificationCoordinator()

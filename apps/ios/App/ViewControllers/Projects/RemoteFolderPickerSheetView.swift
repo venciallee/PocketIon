@@ -227,9 +227,11 @@ struct RemoteFolderPickerPage: View {
         VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
             if isEditingPathManually {
                 HStack(spacing: PocketIonSpacing.s8) {
+                    let placeholder = lang.t("/path/to/folder", "输入文件夹的完整路径")
                     TextField(
-                        lang.t("/path/to/folder", "输入文件夹的完整路径"),
-                        text: $manualPathInput
+                        placeholder,
+                        text: $manualPathInput,
+                        prompt: Text(placeholder).foregroundStyle(AntigravityTheme.inkMuted)
                     )
                     .pocketIonFont(.monoRegular, maxPointSize: 16)
                     .foregroundStyle(AntigravityTheme.inkReading)
@@ -315,7 +317,7 @@ struct RemoteFolderPickerPage: View {
                             manualPathInput = currentPath.isEmpty ? wantedPath : currentPath
                             isEditingPathManually = true
                         } label: {
-                            roundGlyph("pencil", size: 13.5, tint: AntigravityTheme.inkSecondary)
+                            roundGlyph("pencil", size: 13.5, tint: AntigravityTheme.inkReading)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(lang.t("Enter path manually", "手动输入路径"))
@@ -327,7 +329,7 @@ struct RemoteFolderPickerPage: View {
 
             if let createFolderError {
                 Text(createFolderError)
-                    .pocketIonFont(.caption1, maxPointSize: 15)
+                    .pocketIonFont(.caption1, maxPointSize: PocketIonRowText.caption)
                     .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("folder-picker-inline-error")
@@ -335,7 +337,7 @@ struct RemoteFolderPickerPage: View {
         }
     }
 
-    private static let round: CGFloat = 34
+    private static let round = PocketIonSpec.Button.row
     private static var roundMargin: CGFloat { (PocketIonMetrics.minTouchTargetPt - round) / 2 }
 
     private func roundGlyph(_ systemName: String, size: CGFloat, tint: Color) -> some View {

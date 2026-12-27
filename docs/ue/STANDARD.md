@@ -350,7 +350,7 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 Allowed distances: 2, 4, 6, 8, 12, 16, 20, 24, 32.
 
 Pinned conversations in the sidebar, then “9 more”. One more than this shows all: 5 (`Limit.pinned`).
-Text size in per cent from which a name in the sidebar has two lines, its time or its number a line of its own, and the model a line of its own in the composer. On iPhone the accessibility sizes: 150 (`Limit.largeText`).
+Text size in per cent from which a name in the sidebar has two lines, its time or its number a line of its own, and the model a line of its own in the composer. With larger text than usual the model has it as soon as it would be cut. On iPhone the accessibility sizes: 150 (`Limit.largeText`).
 Grey rows while a list comes, each as high as the one it stands for: 5 (`Limit.skeletonRows`).
 Lines of a toast: 2 (`Limit.toastLines`).
 Lines of a toast in the accessibility text sizes, on Android from 150 %: 3 (`Limit.toastLinesLargeText`).
@@ -868,6 +868,8 @@ That is iPhone. Android has the ripple.
 | Switch computer | 切换电脑 | Shows your computers, to work on another one | Switch host · 切换主机 |
 | Pair a computer | 配对电脑 | Adds a computer to this phone | Pair host, Connect to Remote Host |
 | Connect to a computer | 连接电脑 | The title while no computer is connected | Connect to Remote Host, Connect host |
+| Connect | 连接 | Connects to the computer that the page or the question names | Pair, OK |
+| A link you opened asks for this. Your messages and files will go to that address. | 你打开的链接要求连接。连接后，你的消息和文件会发到这个地址。 | Under that question, when the link says no name | Untrusted link |
 | Connect to Antigravity on your computer to go on with your conversations. | 连接电脑上的 Antigravity，继续你的对话。 | The line under it on the first page | Desktop, session |
 | Working… | 正在处理… | Under the last message while the agent is at it and nothing better is known | Processing, Running… · 处理中, 执行中 |
 | Thinking… | 正在思考… | The same while it thinks | 思考中 |
@@ -923,6 +925,8 @@ That is iPhone. Android has the ripple.
 | Last seen {what} | {what}在线 | After Offline, when we know it. what: a time in a line with other words, 2h ago · 2 小时前 | Last online, Last active |
 | {what} copied | 已复制{what} | The toast after a tap that copies. what: Path · 路径 | Copied to clipboard |
 | Connecting to {what} | 正在连接 {what} | Under grey bars or a ring, after 2 s. what: the computer’s name | Loading, Please wait |
+| Connect to {what}? | 连接 {what}？ | The question before a pairing link that was opened outside the app connects. what: the real address in the link, never the name it gives itself | Pair with this host? |
+| A link you opened asks for this and calls the computer “{what}”. Your messages and files will go to that address. | 你打开的链接要求连接，并把这台电脑叫作“{what}”。连接后，你的消息和文件会发到这个地址。 | The same with the name from the link, which anybody can write. what: that name | Connect to {what}? |
 | No {what} yet | 还没有{what} | The title where a list will be. what: automations · 自动化 | Nothing here · 暂无 |
 | Couldn’t find {what} | 没有找到 {what} | The computer doesn’t know a skill any more, under the message that asked for it. what: its name | Unknown skill, Skill not found |
 | Remove {what} | 移除 {what} | The ✕ of a chip, only read aloud. what: /automation | Remove workflow, Tap to remove |

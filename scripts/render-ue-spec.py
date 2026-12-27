@@ -523,13 +523,13 @@ public object UeTime {
     public fun tookOrNull(milliseconds: Long?, language: AppLanguage, style: Style = Style.ROW): String? =
         milliseconds?.takeIf { it > 0L }?.let { took((it / 1_000L).coerceAtLeast(1L), language, style) }
 
-    private val months = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+    internal val months: List<String> = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
     private val monthsFull = listOf(
         "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
     )
 
     /** Year, month and day of a day counted from 1970-01-01. */
-    private fun civil(days: Long): Triple<Int, Int, Int> {
+    internal fun civil(days: Long): Triple<Int, Int, Int> {
         val z = days + 719_468L
         val era = z.floorDiv(146_097L)
         val doe = z - era * 146_097L

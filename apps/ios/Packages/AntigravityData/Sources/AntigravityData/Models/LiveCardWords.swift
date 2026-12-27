@@ -25,4 +25,13 @@ extension AntigravityActivityAttributes.AgentSummaryItem {
         case .failed, .unread, .completed: "\(name) · \(phase.word(language))"
         }
     }
+
+    /// The line of a finished conversation in two parts: where it is too narrow, the name gets shorter and the state stays.
+    public func nameAndState(_ language: AppLanguage) -> (name: String?, state: String) {
+        let separator = " · "
+        guard let ending = subtitle.range(
+            of: separator + phase.word(language), options: [.anchored, .backwards, .caseInsensitive]
+        ), ending.lowerBound > subtitle.startIndex else { return (nil, subtitle) }
+        return (String(subtitle[..<ending.lowerBound]), String(subtitle[ending].dropFirst(separator.count)))
+    }
 }

@@ -107,7 +107,14 @@ class MermaidFullScreenShareUiTest {
         composeRule.onNodeWithText("Couldn’t share the diagram").assertIsDisplayed()
     }
 
-    private fun openFullScreen() {
+    /** On a phone a web view whose height wraps its content lays its page out 0 high, and the diagram's page is cut there. */
+    @Test
+    fun theDiagramInAReplyAndTheFullScreenOneHaveAPageAsHighAsTheirView() {
+        openFullScreen { assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, webView().layoutParams.height) }
+        assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, webView().layoutParams.height)
+    }
+
+    private fun openFullScreen(whileInReply: () -> Unit = {}) {
         composeRule.setContent {
             AntigravityTheme(darkTheme = true) {
                 AppToastTestHost(coordinator) { PocketIonMarkdownContentView(markdown = "```mermaid\n$source\n```") }
@@ -123,6 +130,7 @@ class MermaidFullScreenShareUiTest {
             .put("svg", "<svg viewBox=\"0 0 900 90\"></svg>")
         webView().send("onEvent", ready.toString())
         composeRule.waitForIdle()
+        whileInReply()
         composeRule.onNodeWithTag("mermaid-expand-fullscreen-pill").performClick()
         composeRule.waitForIdle()
     }

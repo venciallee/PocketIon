@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -32,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -40,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
@@ -119,6 +120,7 @@ fun StructuredQuestionScreen(
     var isSubmittingChoices by remember { mutableStateOf(false) }
     val voiceController = rememberVoiceDictationController()
     val haptics = rememberAntigravityHaptics()
+    val topBarHeight = remember { mutableIntStateOf(0) }
 
     /** Says that the answer was sent only once it was. Returns false when there was nothing to answer. */
     fun sendAnswer(
@@ -133,6 +135,11 @@ fun StructuredQuestionScreen(
             haptics.sent()
             submittedBanner = sentText
             onSent()
+            if (coordinator.isInteractiveDemoMode) {
+                chatState.activePendingWaitingStep?.let {
+                    coordinator.answerRequestLocally(chatState.activeCascadeId, it.stepIndex, approved = true, it.waitingInteractionKey)
+                }
+            }
             return true
         }
         val waiting = chatState.activePendingWaitingStep
@@ -181,7 +188,9 @@ fun StructuredQuestionScreen(
             PocketIonTopAppBar(
                 title = headerTitle,
                 subtitle = headerSubtitle,
-                modifier = Modifier.statusBarsPadding(),
+                modifier = Modifier
+                    .onSizeChanged { topBarHeight.intValue = it.height }
+                    .statusBarsPadding(),
                 navigationIcon = {
                     AntigravityBackButton(
                         onClick = onBack,
@@ -193,6 +202,7 @@ fun StructuredQuestionScreen(
         bottomBar = {
             Column(
                 modifier = Modifier
+                    .endBelow { topBarHeight.intValue }
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .imePadding()
@@ -202,6 +212,7 @@ fun StructuredQuestionScreen(
                 // UE v3 Simple Docked Question Panel directly above the composer
                 Surface(
                     modifier = Modifier
+                        .weight(1f, fill = false)
                         .fillMaxWidth()
                         .testTag("structured-question-card"),
                     shape = DockedQuestionPanelShape,
@@ -214,40 +225,38 @@ fun StructuredQuestionScreen(
                             .padding(vertical = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        AgentQuestionTitleRow(
-                            title = activeQuestion.questionTitle,
-                            counterText = if (questions.size > 1) {
-                                tr("${activeIdx + 1} of ${questions.size}", "${activeIdx + 1} / ${questions.size}")
-                            } else {
-                                null
-                            },
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                        )
-
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 280.dp)
-                                .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            orderedOptions.forEachIndexed { optIdx, parsed ->
-                                val isSelected = parsed.rawOption in activeQuestion.selectedOptions
-                                AgentQuestionOptionRow(
-                                    parsed = parsed,
-                                    isSelected = isSelected,
-                                    isMultiSelect = activeQuestion.isMultiSelect,
-                                    onClick = {
-                                        coordinator.chatStore.toggleQuestionOption(
-                                            option = parsed.rawOption,
-                                            stepIndex = activeIdx,
-                                        )
+                        QuestionOverOptions(
+                            questionKey = activeIdx,
+                            optionsHeight = 280.dp,
+                            question = {
+                                AgentQuestionTitleRow(
+                                    title = activeQuestion.questionTitle,
+                                    counterText = if (questions.size > 1) {
+                                        tr("${activeIdx + 1} of ${questions.size}", "${activeIdx + 1} / ${questions.size}")
+                                    } else {
+                                        null
                                     },
-                                    modifier = Modifier.testTag("question-option-$optIdx"),
+                                    modifier = Modifier.padding(horizontal = 16.dp),
                                 )
-                            }
-                        }
+                            },
+                            options = {
+                                orderedOptions.forEachIndexed { optIdx, parsed ->
+                                    val isSelected = parsed.rawOption in activeQuestion.selectedOptions
+                                    AgentQuestionOptionRow(
+                                        parsed = parsed,
+                                        isSelected = isSelected,
+                                        isMultiSelect = activeQuestion.isMultiSelect,
+                                        onClick = {
+                                            coordinator.chatStore.toggleQuestionOption(
+                                                option = parsed.rawOption,
+                                                stepIndex = activeIdx,
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("question-option-$optIdx"),
+                                    )
+                                }
+                            },
+                        )
 
                         Row(
                             modifier = Modifier
@@ -349,7 +358,7 @@ fun StructuredQuestionScreen(
                                 .testTag("question-freeform-input"),
                             singleLine = true,
                             textStyle = style.typography.body.copy(color = colors.inkReading),
-                            cursorBrush = SolidColor(colors.inkReading),
+                            cursorBrush = SolidColor(colors.slotIonBlue),
                             decorationBox = { inner ->
                                 if (freeformReply.isEmpty()) {
                                     Text(

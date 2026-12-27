@@ -31,6 +31,19 @@ public struct RequestedInteraction: Codable, Sendable, Equatable {
         public static var unknownFallback: MemberKind { .approvalInteraction }
     }
 
+    /// Opens a web page. Its words may name one as well when it is something else.
+    public var opensPage: Bool {
+        switch kind {
+        case .openBrowserUrl, .readUrlContent, .browserAction, .executeUrl, .downloadUrl:
+            return true
+        case .permission:
+            let action = permission?.action.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+            return ["read_url", "execute_url", "read_url_content"].contains(action)
+        default:
+            return false
+        }
+    }
+
     public var kind: MemberKind
     public var permission: PermissionInteractionSpec?
     public var filePermission: FilePermissionInteractionSpec?

@@ -416,13 +416,18 @@ final class AutomationFailureReportingTests: XCTestCase {
     }
 }
 
-private final class AutomationEngineDouble: AntigravityKmpEnginePort, @unchecked Sendable {
+final class AutomationEngineDouble: AntigravityKmpEnginePort, @unchecked Sendable {
     private let lock = NSLock()
     private var listOutcomes: [Result<AutomationListResult, Error>]
     private let triggerError: Error?
     private var recordedTargets: [String?] = []
     private var recordedWaits: [Bool] = []
+    private var recordedTriggers: [String?] = []
     var beforeAnswer: (@Sendable () async -> Void)?
+    /// What the computer does with a Stop.
+    var onCancel: (@Sendable () async throws -> Void)?
+    /// Which computer was told to run an automation.
+    var triggerTargets: [String?] { lock.withLock { recordedTriggers } }
     var loadTargets: [String?] { lock.withLock { recordedTargets } }
     /// Whether someone waited, for every time the list was asked for.
     var userWaits: [Bool] { lock.withLock { recordedWaits } }
@@ -450,6 +455,7 @@ private final class AutomationEngineDouble: AntigravityKmpEnginePort, @unchecked
     }
 
     func triggerAutomationNow(automationId: String, instanceUuidOverride: String?) async throws -> Bool {
+        lock.withLock { recordedTriggers.append(instanceUuidOverride) }
         if let triggerError { throw triggerError }
         return true
     }
@@ -471,7 +477,7 @@ private final class AutomationEngineDouble: AntigravityKmpEnginePort, @unchecked
         KmpSendMessageResult(resolvedCascadeId: cascadeId, dispatchedLive: true, queuedInOutbox: false)
     }
     func resolveWaitingInteraction(step: CascadeStep, decision: InteractionDecision, workspaceUri: String?, instanceUuidOverride: String?) async throws -> CascadeUserInteractionPayload { throw AntigravityRPCError.interactionRejected }
-    func cancelActiveTurn(cascadeId: String, instanceUuidOverride: String?) async throws {}
+    func cancelActiveTurn(cascadeId: String, instanceUuidOverride: String?) async throws { try await onCancel?() }
     func replayPendingOutbox(modelId: String, effort: ThinkingEffortLevel, mode: CascadeExecutionMode) async -> Int { 0 }
     func switchToRelayInstance(_ instance: RelayInstanceInfo) async {}
     func syncSelectedHostScope(_ scope: AgentsHostFilterScope) {}

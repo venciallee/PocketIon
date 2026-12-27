@@ -59,7 +59,9 @@ import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.AntigravityAppRoot
 import dev.antigravity.android.ui.chat.ComposerModelAssistChip
 import dev.antigravity.android.ui.chat.ComposerModelPillParts
+import dev.antigravity.android.ui.time.ProvidePageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.EsddVerificationFixtures
 import dev.antigravity.shared.domain.HostShown
 import dev.antigravity.shared.model.AgentDisplayOptions
 import dev.antigravity.shared.model.AgentPermissionPreset
@@ -644,13 +646,11 @@ class AndroidInteractiveE2eTest {
 
         composeRule.onNodeWithTag("diff-summary-pill").assertIsDisplayed()
         composeRule.onNodeWithTag("diff-file-header-0").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-open-file-0").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-file-menu-0").assertIsDisplayed()
         composeRule.onNodeWithTag("diff-line-29").assertIsDisplayed()
         // The Go-to-file list stays closed until the summary pill is tapped.
         composeRule.onNodeWithTag("diff-file-switcher").assertDoesNotExist()
         composeRule.onNodeWithTag("diff-file-chip-0").assertDoesNotExist()
-        // Verification mode has no live host, so there is no revert menu.
-        composeRule.onNodeWithTag("btn-file-menu-0").assertDoesNotExist()
 
         // Non-protocol clutter & inline diff send-to-agent controls must NOT exist
         composeRule.onNodeWithTag("btn-accept-all-diffs").assertDoesNotExist()
@@ -684,7 +684,11 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("diff-file-switcher").assertDoesNotExist()
         composeRule.onNodeWithTag("diff-file-header-1").assertIsDisplayed()
 
-        // The header's open button shows that file alone, without offering the full review again.
+        // The header's menu shows that file alone, without offering the full review again.
+        composeRule.onNodeWithTag("btn-file-menu-1").performClick()
+        composeRule.onNodeWithText("Copy path").assertIsDisplayed()
+        // Verification mode has no live host, so nothing can be reverted.
+        composeRule.onNodeWithText("Revert file").assertDoesNotExist()
         composeRule.onNodeWithTag("btn-open-file-1").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sheet-single-file-diff").assertIsDisplayed()
@@ -937,18 +941,20 @@ class AndroidInteractiveE2eTest {
 
         composeRule.setContent {
             dev.antigravity.android.core.ui.theme.AntigravityTheme {
-                dev.antigravity.android.ui.automations.AutomationDetailScreen(
-                    coordinator = coordinator,
-                    automationId = "auto-weekly-flaky",
-                    onBack = {},
-                    onEdit = {},
-                )
+                ProvidePageNow(clock = { EsddVerificationFixtures.BASE_NOW_EPOCH_MS }) {
+                    dev.antigravity.android.ui.automations.AutomationDetailScreen(
+                        coordinator = coordinator,
+                        automationId = "auto-weekly-flaky",
+                        onBack = {},
+                        onEdit = {},
+                    )
+                }
             }
         }
 
         composeRule.onNodeWithTag("automation-recent-runs-empty").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("No runs yet").assertIsDisplayed()
-        composeRule.onNodeWithText("Mon, 09:00 (GMT+8:00)").assertIsDisplayed()
+        composeRule.onNodeWithText("Next run Mon, 9:00 AM (GMT+8)").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithText("Google sign-in", substring = true).fetchSemanticsNodes().size)
     }
 
@@ -1211,8 +1217,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("settings-subpage-hosts").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-scan-new-qr").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("settings-host-macbook-pro-local").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("settings-host-version-macbook-pro-local").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Ver 2.33.1").assertIsDisplayed()
+            .assertTextContains("Ver 2.33.1", substring = true)
         composeRule.onNodeWithTag("btn-settings-subpage-back").performClick()
 
         composeRule.onNodeWithTag("row-settings-appearance").performClick()
@@ -1230,7 +1235,7 @@ class AndroidInteractiveE2eTest {
 
         // Verify localized version badge inside Hosts & Diagnostics subpage
         composeRule.onNodeWithTag("row-settings-hosts").performClick()
-        composeRule.onNodeWithText("版本 2.33.1").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings-host-macbook-pro-local").performScrollTo().assertTextContains("版本 2.33.1", substring = true)
         composeRule.onNodeWithTag("btn-settings-subpage-back").performClick()
 
         // Open Notifications & Live Progress subpage — verify no duplicate Mid-turn messages section
@@ -4652,14 +4657,21 @@ class AndroidInteractiveE2eTest {
         }
         composeRule.waitForIdle()
 
-        // Corrupted legacy cached MCP step self-heals into clean BrowserActivityStepCard
-        composeRule.onNodeWithTag("card-browser-step-0").assertIsDisplayed()
-        composeRule.onNodeWithText("execute_url · github.com", useUnmergedTree = true).assertIsDisplayed()
+        // Both are lines of the work under its one line, not cards in the conversation.
+        coordinator.chatStore.toggleEvidenceGroupExpanded("$cid-group-0")
+        composeRule.waitForIdle()
+
+        // Corrupted legacy cached MCP step self-heals into a clean line
+        composeRule.onNodeWithTag("row-tool-0").assertIsDisplayed()
+        composeRule.onNodeWithText("execute_url · github.com", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("github.com*execute_url2", substring = true, useUnmergedTree = true).assertDoesNotExist()
 
-        // Genuine MCP tool step renders cleanly with plugin badge and hides meaningless `{}` args
-        composeRule.onNodeWithText("github · list_pull_requests", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("GitHub", useUnmergedTree = true).assertIsDisplayed()
+        // A tool call says what ran and where; its line opens the rest, without meaningless `{}` arguments
+        composeRule.onNodeWithText("Ran list_pull_requests · github").assertIsDisplayed()
+        composeRule.onNodeWithTag("row-tool-1").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet-tool-details").assertExists()
+        composeRule.onNodeWithText("GitHub · github · list_pull_requests", useUnmergedTree = true).assertExists()
         composeRule.onNodeWithText("{}", useUnmergedTree = true).assertDoesNotExist()
     }
 
@@ -5491,7 +5503,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onAllNodesWithText("offline", substring = true, ignoreCase = true, useUnmergedTree = true)
             .onFirst()
             .assertIsDisplayed()
-        composeRule.onNodeWithText("Ver 2.36.0", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Offline · Connect to sync", useUnmergedTree = true).assertIsDisplayed()
 
         kotlinx.coroutines.runBlocking { coordinator.close() }
     }
@@ -5959,6 +5971,14 @@ class AndroidInteractiveE2eTest {
         // UE v3 Simple: offline state renders as the quiet live line ("Reconnecting…") with no top banner or Retry button
         composeRule.onNodeWithTag("chat-offline-live-line", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Retry", useUnmergedTree = true).assertDoesNotExist()
+
+        // 4. The line says it, so no strip on the composer says it again. What was refused is more than that.
+        coordinator.chatStore.setStepLoadError("devstation-mac-mini-long-relay-slug is offline")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat-step-load-error-banner").assertDoesNotExist()
+        coordinator.chatStore.setStepLoadError("Approval failed: devstation-mac-mini-long-relay-slug is offline")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat-step-load-error-banner").assertIsDisplayed()
 
         kotlinx.coroutines.runBlocking { coordinator.close() }
     }
@@ -9333,7 +9353,14 @@ class AndroidInteractiveE2eTest {
             composeRule.waitForIdle()
 
             // UE v3 Simple: full subject renders inline (no divider, no badge, no host/mode line, no Details/Edit)
-            composeRule.onNodeWithText("gh pr create", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("gh pr create -R", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            // The computer gives a reason, so this is asked about every time.
+            composeRule.onNodeWithText("Creates a non-draft pull request on GitHub.", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("menu-approval-always-allow").assertDoesNotExist()
+            // "Allow in this conversation" covers more than this command, and says what.
+            composeRule.onNodeWithTag("menu-approval-allow-chat").assertIsDisplayed()
+            composeRule.onNodeWithTag("approval-remembers").assertIsDisplayed()
+            composeRule.onNodeWithText("gh pr create", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithTag("approval-command-detail-sheet").assertDoesNotExist()
             composeRule.onNodeWithText("Waiting for your approval below", substring = true, useUnmergedTree = true).assertDoesNotExist()
             composeRule.onNodeWithText("Auto mode", substring = true, useUnmergedTree = true).assertDoesNotExist()
@@ -12699,7 +12726,6 @@ class AndroidInteractiveE2eTest {
                     dev.antigravity.android.ui.chat.AddContextSheetScreen(
                         coordinator = coordinator,
                         onDismiss = { dismissed = true },
-                        showHomeBackdrop = false,
                         isCloudSessionOverride = false,
                         workspaceUriOverride = "file:///Users/dev/sample-repo",
                     )
@@ -13095,11 +13121,7 @@ class AndroidInteractiveE2eTest {
             // 2. Composer placeholder invites typing an alternative while waiting
             composeRule.onNodeWithText("Or tell the agent what to do instead…", useUnmergedTree = true).assertIsDisplayed()
 
-            // 3. Long-pressing Allow opens the scoped menu ("Allow in this conversation" / "Always allow")
-            composeRule.onNodeWithTag("btn-generic-gate-allow-20", useUnmergedTree = true).performTouchInput {
-                longClick()
-            }
-            composeRule.waitForIdle()
+            // 3. The answers that last longer are one tap each, under Deny and Allow
             composeRule.onNodeWithTag("menu-approval-allow-chat", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithText("Allow in this conversation", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithText("Always allow", useUnmergedTree = true).assertIsDisplayed()

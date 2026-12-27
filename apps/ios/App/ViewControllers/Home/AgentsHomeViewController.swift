@@ -13,9 +13,14 @@ extension AntigravitySessionStore {
             return resolvedHostName(forInstanceUuid: id, fallback: fallback)
         case .allHosts:
             if showsCloudOnly { return PocketIonWords.cloud(lang) }
-            if hasPairedBackend && pairedLocalHosts.count > 1 { return PocketIonWords.allComputers(lang) }
+            if showsAllComputers { return PocketIonWords.allComputers(lang) }
             return PocketIonComputerWords.label(activeHost.hostname, lang)
         }
+    }
+
+    /// The capsule says All computers. With one paired computer the scope is `.allHosts` too, and the capsule says its name.
+    var showsAllComputers: Bool {
+        selectedHostScope == .allHosts && !showsCloudOnly && hasPairedBackend && pairedLocalHosts.count > 1
     }
 
     /// The one computer a sentence like "… is offline" is about, also while all computers are shown.
@@ -49,7 +54,7 @@ extension AntigravitySessionStore {
     }
 
     var selectedDeviceStatusSlot: PocketIonAccentSlot {
-        shownHostStatus(for: selectedHostScope).hostStatusSlot(cloud: isSelectedDeviceCloud)
+        shownHostStatus(for: selectedHostScope).hostStatusSlot()
     }
 }
 
@@ -187,20 +192,37 @@ public struct AgentsHomeViewController: View {
         return lang.t("Welcome back", "欢迎回来")
     }
 
-    private func approvalBadgeSymbol(for summary: CascadeSummary) -> String {
-        if store.isWaitingConversationQuestionOnly(summary) {
-            return "bubble.left.fill"
+    /// What a waiting conversation asks for. Its mark and its words both come from here.
+    private enum HomeAsk {
+        case question
+        case command
+        case page
+        case other
+
+        var symbolName: String {
+            switch self {
+            case .question: "bubble.left.fill"
+            case .command: "terminal.fill"
+            case .page: "globe"
+            case .other: "checkmark.shield.fill"
+            }
         }
-        let hint = (
-            (summary.pendingInteractionTitle ?? "") + " " + (store.waitingApprovalPreview(for: summary) ?? "")
-        ).lowercased()
-        if hint.contains("browser") || hint.contains("url") || hint.contains("http") || hint.contains("page") {
-            return "globe"
+
+        func words(_ lang: AppLanguage) -> String {
+            switch self {
+            case .question: lang.t("Answer a question", "回答问题")
+            case .command: lang.t("Run a command", "运行命令")
+            case .page: lang.t("Open a page", "打开页面")
+            case .other: lang.t("Review request", "查看请求")
+            }
         }
-        if hint.contains("command") || hint.contains("run") || hint.contains("shell") || hint.contains("test") || hint.contains("git") {
-            return "terminal.fill"
-        }
-        return "checkmark.shield.fill"
+    }
+
+    private func ask(of item: BatchApprovalItem?) -> HomeAsk {
+        guard let item else { return .other }
+        if item.isQuestionOnly { return .question }
+        if item.isCommandPreview { return .command }
+        return item.opensPage ? .page : .other
     }
 
     private var isCurrentHostOnline: Bool {
@@ -223,19 +245,8 @@ public struct AgentsHomeViewController: View {
     }
 
     private func approvalActionPreviewText(for summary: CascadeSummary, item: BatchApprovalItem?) -> String {
-        guard let item else {
-            return lang.t("Review request", "查看请求")
-        }
-        if item.isQuestionOnly { return lang.t("Answer a question", "回答问题") }
-        let action: String
-        if item.isCommandPreview {
-            action = lang.t("Run a command", "运行命令")
-        } else if approvalBadgeSymbol(for: summary) == "globe" {
-            action = lang.t("Open a page", "打开页面")
-        } else {
-            action = lang.t("Review request", "查看请求")
-        }
-        return item.riskLevel == .high ? action + lang.t(" · risky", " · 高风险") : action
+        let action = ask(of: item).words(lang)
+        return item?.isQuestionOnly == false && item?.riskLevel == .high ? action + lang.t(" · risky", " · 高风险") : action
     }
 
     private func approvalSubtitle(
@@ -270,7 +281,7 @@ public struct AgentsHomeViewController: View {
         let item = store.buildBatchApprovalItems(for: [summary]).first
         return HomeApprovalPicture(
             summary: summary,
-            symbolName: approvalBadgeSymbol(for: summary),
+            symbolName: ask(of: item).symbolName,
             subtitle: approvalSubtitle(for: summary, item: item, failureReason: failureReason),
             isRisky: item?.riskLevel == .high
                 && item?.isQuestionOnly == false
@@ -1065,6 +1076,12 @@ public struct AgentsHomeViewController: View {
         return PocketIonComputerWords.label(summary.originHostName, lang)
     }
 
+    /// The same for a row's second line. Nil where the capsule says it already.
+    private func homeRowPlace(for summary: CascadeSummary) -> String? {
+        let isElsewhere = selectedHost == .allHosts && !store.isSelectedDeviceCloud && store.isSummaryCloudRuntime(summary)
+        return store.showsAllComputers || isElsewhere ? homePlaceLabel(for: summary) : nil
+    }
+
     private func triggerOneTapApproveAll(_ summaries: [CascadeSummary]) {
         guard !presentation.isBatchInFlight, !presentation.isBatchOnScreen, isCurrentHostOnline else { return }
         let items = store.buildBatchApprovalItems(for: summaries).filter { !$0.isQuestionOnly && !store.approvalNeedsCheck($0.cascadeId) }
@@ -1242,27 +1259,12 @@ public struct AgentsHomeViewController: View {
     ) -> some View {
         let isError = summary.status == .error
         let dotColor = (isError ? PocketIonAccentSlot.coral : .emerald).swatchColor
-        let envLabel = homePlaceLabel(for: summary)
-        let previewText: String = {
-            if let preview = summary.lastMessagePreview?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !preview.isEmpty {
-                return selectedHost == .allHosts ? "\(envLabel) · \(preview)" : preview
-            }
-            let fallback: String
-            if isError {
-                fallback = PocketIonConversationState.failed.word(lang) ?? ""
-            } else {
-                let rawSub = summary.statusSubtitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                fallback = rawSub.isEmpty ? PocketIonWords.finished(lang) : rawSub
-            }
-            return selectedHost == .allHosts ? "\(envLabel) · \(fallback)" : fallback
-        }()
         return Button {
             triggerOpenConversation(summary.cascadeId)
         } label: {
             HomeListRow(
                 title: store.displayTitle(for: summary),
-                subtitle: TimedText([previewText], nil, lang),
+                subtitle: TimedText([HomeRowLine.unread(summary, place: homeRowPlace(for: summary), lang)], nil, lang),
                 subtitleColor: isError ? PocketIonAccentSlot.coral.textColor : AntigravityTheme.inkSecondary,
                 time: RowTime(id: summary.cascadeId, at: summary.updatedAt, language: lang, leading: PocketIonSpacing.s12)
             ) {
@@ -1271,7 +1273,7 @@ public struct AgentsHomeViewController: View {
             }
         }
         .buttonStyle(.pocketIonRow)
-        .modifier(HomeConversationRowMenu(store: store, summary: summary, placeLabel: envLabel, dialog: $conversationDialog))
+        .modifier(HomeConversationRowMenu(store: store, summary: summary, placeLabel: homePlaceLabel(for: summary), dialog: $conversationDialog))
         .accessibilityIdentifier(inSheet ? "sheet-unread-\(summary.cascadeId)" : "home-unread-\(summary.cascadeId)")
     }
 
@@ -1321,7 +1323,6 @@ public struct AgentsHomeViewController: View {
     }
 
     private func homeRunningRow(_ summary: CascadeSummary, isAnimated: Bool) -> some View {
-        let envLabel = homePlaceLabel(for: summary)
         let rowState = store.homeRunningRowState(for: summary)
         let work: String = {
             if summary.isBackgroundWorking {
@@ -1329,18 +1330,16 @@ public struct AgentsHomeViewController: View {
                 let bgLabel = bgCount == 1
                     ? lang.t("1 task running", "1 个后台任务运行中")
                     : lang.t("\(bgCount) tasks running", "\(bgCount) 个后台任务运行中")
-                return selectedHost == .allHosts ? "\(envLabel) · \(bgLabel)" : bgLabel
+                return bgLabel
             }
             let focus = store.stepsByCascadeId[summary.cascadeId]?.reversed()
                 .prefix(while: { $0.type != .userInput }).compactMap(\.focusUpdate).first
-            let raw = (focus ?? summary.statusSubtitle).trimmingCharacters(in: .whitespacesAndNewlines)
-            let action = raw.isEmpty || ["running", "运行中"].contains(raw.lowercased()) || raw.lowercased().hasPrefix("step ") || raw.lowercased().contains(" · step ")
-                ? PocketIonWords.nowWorking(lang) : raw
-            return selectedHost == .allHosts ? "\(envLabel) · \(action)" : action
+            return CascadeSummary.work(in: focus ?? summary.statusSubtitle, lang)
         }()
+        let place = homeRowPlace(for: summary)
 
         let subtitle = TimedText(summary.updatedAt, lang) { ago in
-            rowState.subtitle(relativeTime: ago ?? "", language: lang) ?? work
+            rowState.subtitle(relativeTime: ago ?? "", language: lang) ?? HomeRowLine.running(work, place: place)
         }
 
         let start = rowState.showsElapsedTime ? store.turnStartedAt(forCascadeId: summary.cascadeId) : nil
@@ -1357,7 +1356,7 @@ public struct AgentsHomeViewController: View {
             }
         }
         .buttonStyle(.pocketIonRow)
-        .modifier(HomeConversationRowMenu(store: store, summary: summary, placeLabel: envLabel, dialog: $conversationDialog))
+        .modifier(HomeConversationRowMenu(store: store, summary: summary, placeLabel: homePlaceLabel(for: summary), dialog: $conversationDialog))
         .accessibilityIdentifier("home-running-\(summary.cascadeId)")
     }
 
@@ -1932,7 +1931,6 @@ private struct HomeHostSwitcherMenuView: View {
             PocketIonGlassHostPillLabel(
                 name: selectedHostDisplayName,
                 shown: shownStatus,
-                isCloud: store.isSelectedDeviceCloud,
                 isInteractive: false,
                 lang: lang
             )
@@ -3698,17 +3696,24 @@ public struct AgentsSidebarDrawerPanelView: View {
                 HStack(spacing: PocketIonSpacing.s12) {
                     AntigravityIconBadge(systemName: "gearshape.fill", slot: .neutral)
 
-                    Text(lang.t("Settings", "设置"))
-                        .pocketIonFont(.callout)
-                        .fontWeight(.medium)
+                    let title = Text(lang.t("Settings", "设置"))
+                        .pocketIonFont(.calloutSemibold)
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .lineLimit(1)
+
+                    if isLargeText {
+                        // Next to a large word there is no room for the computer's name.
+                        VStack(alignment: .leading, spacing: PocketIonSpec.Distance.lines) {
+                            title
+                            DrawerFooterHostStatusView(store: store)
+                        }
+                        Spacer(minLength: 0)
+                    } else {
                         // The computer's name gets shorter first.
-                        .layoutPriority(1)
-
-                    Spacer(minLength: PocketIonSpacing.s8)
-
-                    DrawerFooterHostStatusView(store: store)
+                        title.layoutPriority(1)
+                        Spacer(minLength: PocketIonSpacing.s8)
+                        DrawerFooterHostStatusView(store: store)
+                    }
                 }
                 .padding(.horizontal, PocketIonSpacing.s16)
                 .padding(.vertical, PocketIonSpacing.s6)
@@ -3718,6 +3723,8 @@ public struct AgentsSidebarDrawerPanelView: View {
             .buttonStyle(.pocketIonRow)
             .accessibilityIdentifier(PocketIonAccessibilityID.Home.drawerNavSettings)
         }
+        // 200 %, as on every page (`STANDARD.md`, Large text).
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         .background(AntigravityTheme.surfaceSheet.ignoresSafeArea())
         .overlay(alignment: .trailing) {
             Rectangle()
@@ -4138,8 +4145,7 @@ public struct AgentsSidebarDrawerPanelView: View {
         topPadding: CGFloat
     ) -> some View {
         let shown = store.shownHostStatus(for: scope)
-        let iconTint = shown.hostStatusSlot(cloud: isCloud).swatchColor
-        let textTint = isCloud ? AntigravityTheme.accentPeriwinkle.opacity(0.92) : AntigravityTheme.textSecondary
+        let iconTint = shown.hostStatusSlot().swatchColor
         return HStack(spacing: 6) {
             Image(systemName: isCloud ? "cloud.fill" : "laptopcomputer")
                 .font(.system(size: 11.5, weight: .semibold))
@@ -4147,7 +4153,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                 .frame(width: 16)
             Text(title)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(textTint)
+                .foregroundStyle(AntigravityTheme.textSecondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
             if let word = shown.hostStatusWord(lang) {
@@ -4399,9 +4405,6 @@ public struct AgentsSidebarDrawerPanelView: View {
             }
             return group.isCloud ? "cloud" : "folder"
         }()
-        let leadingIconTint: Color = group.isCloud
-            ? PocketIonAccentSlot.ionBlue.textColor
-            : AntigravityTheme.inkSecondary
         let showSublineHost = !nestedUnderRuntime && !group.isCloud && group.showHostDisambiguation
         let cleanHostSubline = showSublineHost
             ? DeviceGroupingHelper.cleanDeviceLabel(group.hostName, fallback: "")
@@ -4420,7 +4423,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                 HStack(spacing: nestedUnderRuntime ? PocketIonSpacing.s8 : PocketIonSpacing.s12) {
                     Image(systemName: leadingIconName)
                         .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .medium))
-                        .foregroundStyle(leadingIconTint)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
                         .frame(width: nestedUnderRuntime ? 20 : PocketIonMetrics.IconBadge.width)
                     HStack(spacing: 0) {
                         VStack(alignment: .leading, spacing: 1) {
@@ -4576,8 +4579,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                 badge
 
                 Text(title)
-                    .pocketIonFont(.callout)
-                    .fontWeight(.medium)
+                    .pocketIonFont(.calloutSemibold)
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .lineLimit(nameLineLimit)
                     .multilineTextAlignment(.leading)
@@ -4617,7 +4619,7 @@ public struct AgentsSidebarDrawerPanelView: View {
         if row.isNotLive {
             metaParts.append(contentsOf: [PocketIonConversationState.notConnected.word(lang)].compactMap { $0 })
         } else if row.hasPendingInteraction || row.status == .waiting || row.status == .blocked {
-            metaParts.append(PocketIonWords.needsYou(lang))
+            metaParts.append(PocketIonConversationState.needsYou.word(lang) ?? "")
         } else if row.isBackgroundWorking {
             let bgCount = max(row.backgroundTaskCount, 1)
             metaParts.append(
@@ -4631,14 +4633,8 @@ public struct AgentsSidebarDrawerPanelView: View {
             metaParts.append(model)
         }
         let excerpt: String? = {
-            if let preview = summary?.lastMessagePreview?.trimmingCharacters(in: .whitespacesAndNewlines), !preview.isEmpty {
-                return preview
-            }
-            if let pending = summary?.pendingInteractionTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !pending.isEmpty {
-                return pending
-            }
-            let subtitle = summary?.statusSubtitle.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return subtitle.isEmpty ? nil : subtitle
+            guard let summary else { return nil }
+            return ConversationContextPreviewCardView.excerpt(for: summary, lang)
         }()
         return ConversationContextPreviewCardView(
             title: row.title,
@@ -4885,7 +4881,7 @@ private struct DrawerWithoutRowsView<StateCard: View>: View {
                 minHeight: PocketIonSpec.Row.conversation,
                 identifier: "sidebar-loading-state"
             )
-            // The titles of the sidebar grow without a limit.
+            // The sidebar has one limit for all its text.
             .environment(\.pocketIonLargestText, .infinity)
         } content: {
             stateCard()

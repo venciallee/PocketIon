@@ -103,6 +103,7 @@ import dev.antigravity.android.ui.rememberPageRetry
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.DeviceSwitchEntryPoint
+import dev.antigravity.shared.domain.WorkspaceAndAutomationStore
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AlertWords
 import dev.antigravity.shared.model.AutomationItem
@@ -117,6 +118,8 @@ import dev.antigravity.shared.model.TriggerCredentialExpiryStatus
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.UeWords
+import dev.antigravity.shared.model.automationOn
+import dev.antigravity.shared.model.scheduleText
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.currentTimeMillis
 import kotlinx.coroutines.CancellationException
@@ -135,7 +138,7 @@ import kotlinx.coroutines.launch
 fun AutomationsScreen(
     coordinator: AntigravityCoreCoordinator,
     onOpenSidebar: () -> Unit = {},
-    onOpenAutomationDetail: (String) -> Unit = {},
+    onOpenAutomationDetail: (AutomationItem) -> Unit = {},
     onNewAutomation: () -> Unit = {},
     onCreateWithPrompt: (String) -> Unit = {},
     initialExpandedMenuAutomationId: String? = null,
@@ -284,23 +287,27 @@ fun AutomationsScreen(
         if (activeHost?.instanceId == origin && !activeHostName.isNullOrBlank()) return activeHostName
         return null
     }
-    fun mutate(item: AutomationItem, action: suspend (AntigravityKmpRpcClient?) -> Unit) {
+    fun mutate(
+        item: AutomationItem,
+        action: suspend WorkspaceAndAutomationStore.(client: AntigravityKmpRpcClient?, id: String, computer: String) -> Unit,
+    ) {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            action(if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient())
+            val client = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
+            coordinator.workspaceStore.action(client, item.id, item.originInstanceUuid.orEmpty())
             haptics.failedIfRefused(item.id, coordinator)
         }
     }
     fun actionsFor(item: AutomationItem) = AutomationRowActions(
-        onOpen = { onOpenAutomationDetail(item.id) },
+        onOpen = { onOpenAutomationDetail(item) },
         onRunNow = {
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                coordinator.runAutomationNow(automationId = item.id)
+                coordinator.runAutomationNow(automationId = item.id, originInstanceUuid = item.originInstanceUuid.orEmpty())
                 haptics.failedIfRefused(item.id, coordinator)
             }
         },
-        onPause = { mutate(item) { rpc -> coordinator.workspaceStore.pauseAutomation(client = rpc, automationId = item.id) } },
-        onResume = { mutate(item) { rpc -> coordinator.workspaceStore.resumeAutomation(client = rpc, automationId = item.id) } },
-        onRestart = { mutate(item) { rpc -> coordinator.workspaceStore.restartAutomation(client = rpc, automationId = item.id) } },
+        onPause = { mutate(item) { client, id, computer -> pauseAutomation(client, id, computer) } },
+        onResume = { mutate(item) { client, id, computer -> resumeAutomation(client, id, computer) } },
+        onRestart = { mutate(item) { client, id, computer -> restartAutomation(client, id, computer) } },
         onDelete = { deletingAutomation = item },
     )
 
@@ -323,7 +330,7 @@ fun AutomationsScreen(
     }
 
     fun triggerPullRefresh() {
-        if (isPullRefreshing || coordinator.isVerificationMode) return
+        if (isPullRefreshing || coordinator.isPictureMode) return
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             isPullRefreshing = true
             try {
@@ -351,7 +358,7 @@ fun AutomationsScreen(
                 AntigravityPullToRefreshIndicator(
                     state = pullRefreshState,
                     isRefreshing = isPullRefreshing,
-                    animated = !coordinator.isVerificationMode,
+                    animated = !coordinator.isPictureMode,
                     modifier = Modifier.align(Alignment.TopCenter),
                 )
             },
@@ -572,7 +579,7 @@ fun AutomationsScreen(
                                         segmentPosition = PocketIonSegmentedPosition.forIndex(index, items.size),
                                         isMenuExpanded = expandedMenuAutomationId == item.id,
                                         onMenuExpandedChange = { expandedMenuAutomationId = if (it) item.id else null },
-                                        animated = !coordinator.isVerificationMode,
+                                        animated = !coordinator.isPictureMode,
                                         actions = actionsFor(item),
                                     )
                                 }
@@ -593,7 +600,7 @@ fun AutomationsScreen(
                     deletingAutomation = null
                     scope.launch(start = CoroutineStart.UNDISPATCHED) {
                         try {
-                            coordinator.deleteAutomation(automationId = targetId)
+                            coordinator.deleteAutomation(targetId, pendingDelete.originInstanceUuid.orEmpty())
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Throwable) {
@@ -821,13 +828,15 @@ internal fun AutomationActionFeedback(error: String?, isAwaitingRunReport: Boole
  * - Minimal TopAppBar (`Back` left, `Edit` + `MoreVert` right) + large display title
  * - Status + Action row: Emerald M3 Switch (`Active`/`Paused`) left + `Run Now` primary pill right
  * - 2-row Metadata `PocketIonSegmentedGroup` (`Schedule`, `Agent`) + Next Run caption
- * - `Instructions` surface (`r=20dp`, `surfaceElevated`) with `Edit` action
+ * - `Instructions` surface (`r=20dp`, `surfaceRowBox`) with `Edit` action
  * - `Runs · N` `PocketIonSegmentedGroup` with status indicators, optional `Retry` pill, and empty state.
  */
 @Composable
 fun AutomationDetailScreen(
     coordinator: AntigravityCoreCoordinator,
     automationId: String = "auto-nightly-audit",
+    /** The computer it runs on, empty for the active one. Null: the first one with this id. */
+    originInstanceUuid: String? = null,
     onBack: () -> Unit,
     onEdit: (String) -> Unit,
     onOpenConversation: (String) -> Unit = {},
@@ -844,8 +853,9 @@ fun AutomationDetailScreen(
     val scope = rememberCoroutineScope()
 
     // Never fall back to a different automation: "Run Now" and "Delete" act on what is shown here.
-    val automation = remember(workspaceState.automations, automationId) {
-        workspaceState.automations.firstOrNull { it.id == automationId }
+    val activeComputerId = connectionState.activeHost?.instanceId
+    val automation = remember(workspaceState.automations, automationId, originInstanceUuid, activeComputerId) {
+        workspaceState.automations.automationOn(originInstanceUuid, automationId, activeComputerId)
     }
     var isLeavingAfterDelete by remember { mutableStateOf(false) }
     if (automation == null) {
@@ -857,6 +867,7 @@ fun AutomationDetailScreen(
         return
     }
 
+    val computer = automation.originInstanceUuid.orEmpty()
     val isPaused = automation.section == AutomationSectionKind.PAUSED
     var detailMenuExpanded by remember { mutableStateOf(false) }
     var showDetailDeleteConfirm by remember { mutableStateOf(false) }
@@ -876,39 +887,14 @@ fun AutomationDetailScreen(
     }
     val lang = LocalAppLanguage.current
 
-    val nextRunDisplay = when {
-        isPaused || automation.nextRunText == "Paused" -> tr("Paused", "已暂停")
-        automation.nextRunText == "Tonight, 02:00" -> tr(
-            "Tonight, ${automation.timeLabel} (${automation.timezoneLabel})",
-            "今晚 ${automation.timeLabel}（${automation.timezoneLabel}）",
-        )
-        automation.nextRunText.isNotBlank() -> {
-            val tz = automation.timezoneLabel.trim()
-            if (tz.isNotEmpty()
-                && !automation.nextRunText.contains("(")
-                && !automation.nextRunText.contains("GMT")
-                && !automation.nextRunText.contains("UTC")
-            ) {
-                "${automation.nextRunText} ($tz)"
-            } else {
-                automation.nextRunText
-            }
-        }
-        automation.timeLabel.isNotBlank() -> {
-            val tz = automation.timezoneLabel.trim()
-            if (tz.isNotEmpty()) "${automation.timeLabel} ($tz)" else automation.timeLabel
-        }
-        else -> tr("Scheduled", "定时")
-    }
-
     val haptics = rememberAntigravityHaptics()
     val togglePaused: () -> Unit = {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
             if (isPaused) {
-                coordinator.workspaceStore.resumeAutomation(client = rpc, automationId = automation.id)
+                coordinator.workspaceStore.resumeAutomation(rpc, automation.id, computer)
             } else {
-                coordinator.workspaceStore.pauseAutomation(client = rpc, automationId = automation.id)
+                coordinator.workspaceStore.pauseAutomation(rpc, automation.id, computer)
             }
             haptics.failedIfRefused(automation.id, coordinator)
         }
@@ -963,7 +949,7 @@ fun AutomationDetailScreen(
                                         detailMenuExpanded = false
                                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                             val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
-                                            coordinator.workspaceStore.restartAutomation(client = rpc, automationId = automation.id)
+                                            coordinator.workspaceStore.restartAutomation(rpc, automation.id, computer)
                                         }
                                     },
                                     modifier = Modifier.testTag("menu-detail-restart-automation"),
@@ -994,8 +980,8 @@ fun AutomationDetailScreen(
                     .verticalScroll(rememberScrollState())
                     .navigationBarsPadding()
                     .padding(
-                        start = spacing.s12,
-                        end = spacing.s12,
+                        start = spacing.s16,
+                        end = spacing.s16,
                         top = TopBarPolicy.contentTop().dp,
                         bottom = spacing.s32,
                     ),
@@ -1007,7 +993,6 @@ fun AutomationDetailScreen(
                     style = style.typography.headlineMedium.copy(lineHeight = 40.sp).wholeLines(),
                     color = colors.inkReading,
                     modifier = Modifier
-                        .padding(horizontal = UeSpec.Distance.EDGE.dp - spacing.s12)
                         .semantics { heading() }
                         .testTag("automation-detail-title"),
                 )
@@ -1057,7 +1042,7 @@ fun AutomationDetailScreen(
                         size = PocketIonButtonSize.SMALL_40,
                         onClick = {
                             scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                coordinator.runAutomationNow(automationId = automation.id)
+                                coordinator.runAutomationNow(automationId = automation.id, originInstanceUuid = computer)
                                 haptics.failedIfRefused(automation.id, coordinator)
                             }
                         },
@@ -1074,7 +1059,7 @@ fun AutomationDetailScreen(
                 // 4. Metadata 2-Row Segmented Card (Board 131: Schedule + Agent)
                 PocketIonSegmentedGroup {
                     PocketIonListRow(
-                        title = automation.repeatsLabel.ifBlank { automation.scheduleSummary },
+                        title = automation.scheduleText(lang),
                         subtitle = UeWords.schedule(lang),
                         segmentPosition = PocketIonSegmentedPosition.TOP,
                         showChevron = true,
@@ -1105,37 +1090,19 @@ fun AutomationDetailScreen(
                     )
                 }
 
-                // 5. Next Run Caption (keeps exact standalone nextRunDisplay node for atc20b)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = spacing.s16),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(spacing.s4),
-                ) {
-                    Text(
-                        text = tr("Next run", "下次运行"),
-                        style = style.typography.bodyMedium.wholeLines(),
-                        color = colors.inkSecondary,
-                    )
-                    Text(
-                        text = "·",
-                        style = style.typography.bodyMedium.wholeLines(),
-                        color = colors.inkSecondary,
-                    )
-                    Text(
-                        text = nextRunDisplay,
-                        style = style.typography.bodyMedium.wholeLines(),
-                        color = colors.inkSecondary,
-                    )
-                }
+                // 5. Next Run Caption
+                Text(
+                    text = automationNextRunLine(automation, runsOnHostName, LocalPageNow.current.nowMs, lang),
+                    style = style.typography.bodyMedium.wholeLines(),
+                    color = colors.inkSecondary,
+                    modifier = Modifier.testTag("automation-next-run"),
+                )
 
                 // 6. Instructions Section (Board 131)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = untilNextSection)
-                        .padding(horizontal = spacing.s16),
+                        .padding(top = untilNextSection),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -1160,13 +1127,13 @@ fun AutomationDetailScreen(
                         .fillMaxWidth()
                         .testTag("automation-prompt-card"),
                     shape = RoundedCornerShape(radii.card),
-                    color = colors.surfaceElevated,
+                    color = colors.surfaceRowBox,
                 ) {
                     Text(
                         text = automation.prompt,
                         style = style.typography.bodyLarge,
                         color = colors.inkBody,
-                        modifier = Modifier.padding(horizontal = spacing.s20, vertical = spacing.s14),
+                        modifier = Modifier.padding(spacing.s16),
                     )
                 }
 
@@ -1175,8 +1142,7 @@ fun AutomationDetailScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = untilNextSection)
-                        .padding(horizontal = spacing.s16),
+                        .padding(top = untilNextSection),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -1241,6 +1207,11 @@ fun AutomationDetailScreen(
 
                             PocketIonListRow(
                                 title = automationRunTitle(run, LocalPageNow.current, LocalAppLanguage.current),
+                                // What asks for you or went wrong says so in the colour of its mark.
+                                titleWordsColor = when (run.status) {
+                                    AutomationRunStatus.NEEDS_REVIEW, AutomationRunStatus.FAILED -> statusSlot.textColor(colors)
+                                    else -> null
+                                },
                                 titleSpoken = if (LocalPageNow.current.isKnown(run.atEpochMs)) {
                                     automationRunTitle(run, LocalPageNow.current, LocalAppLanguage.current, UeTime.Style.VOICE)
                                 } else {
@@ -1277,7 +1248,7 @@ fun AutomationDetailScreen(
                                             )
                                             AutomationRunStatus.STARTING -> PocketIonBrandRingSpinner(
                                                 size = UeSpec.Ring.INLINE.dp,
-                                                animated = !coordinator.isVerificationMode,
+                                                animated = !coordinator.isPictureMode,
                                             )
                                             AutomationRunStatus.RUNNING -> StatusDot(
                                                 color = colors.statusRunning,
@@ -1297,6 +1268,7 @@ fun AutomationDetailScreen(
                                                     coordinator.retryAutomationRun(
                                                         automationId = automation.id,
                                                         runId = run.id,
+                                                        originInstanceUuid = computer,
                                                     )
                                                     haptics.failedIfRefused(automation.id, coordinator)
                                                 }
@@ -1325,7 +1297,7 @@ fun AutomationDetailScreen(
                     isLeavingAfterDelete = true
                     deleteScope.launch(start = CoroutineStart.UNDISPATCHED) {
                         try {
-                            coordinator.deleteAutomation(automationId = automation.id)
+                            coordinator.deleteAutomation(automation.id, computer)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Throwable) {

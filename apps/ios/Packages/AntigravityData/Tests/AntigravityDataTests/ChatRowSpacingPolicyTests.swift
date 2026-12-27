@@ -34,6 +34,13 @@ struct ChatRowSpacingPolicyTests {
         return rows.map { policy.gap(above: $0) }
     }
 
+    @Test func aToolOrPageThatIsAskedForIsOnlyInItsRequest() {
+        for type in [CortexStepType.mcpToolCall, .readUrlContent, .browserSubagent] {
+            #expect(ChatRowSpacingPolicy.isDrawnElsewhere(step(1, type, status: .waiting)))
+            #expect(!ChatRowSpacingPolicy.isDrawnElsewhere(step(1, type)))
+        }
+    }
+
     @Test func messagesAndTurns() {
         #expect(gaps([
             message(0, .userInput), message(1, .plannerResponse), message(2, .plannerResponse),

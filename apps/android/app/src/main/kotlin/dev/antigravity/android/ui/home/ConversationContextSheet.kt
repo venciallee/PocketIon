@@ -327,7 +327,7 @@ private fun ContextMenuRow(row: ContextMenuActionItem) {
         leadingContent = {
             if (row.icon == null) {
                 PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
-                    StatusDot(color = style.colors.slotIonBlue, size = style.metrics.statusDotSize, glow = false)
+                    StatusDot(color = style.colors.slotEmerald, size = style.metrics.statusDotSize, glow = false)
                 }
             } else {
                 PocketIonLeadingIconBox(icon = row.icon, slot = row.slot)
@@ -400,7 +400,7 @@ private data class ContextMenuActionItem(
     val key: String,
     val label: String,
     val testTag: String,
-    /** Without one it has the blue dot of an unread conversation. */
+    /** Without one it has the green dot of an unread conversation. */
     val icon: ImageVector? = null,
     val slot: PocketIonAccentSlot = PocketIonAccentSlot.NEUTRAL,
     val isDestructive: Boolean = false,

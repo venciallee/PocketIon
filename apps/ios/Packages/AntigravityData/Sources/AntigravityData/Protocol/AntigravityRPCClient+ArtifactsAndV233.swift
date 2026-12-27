@@ -3069,12 +3069,13 @@ extension AntigravityRPCClient {
                 return nil
             }
             return (rank, item)
-        }.sorted { lhs, rhs in
+        }
+        let sorted = MentionAutocompleteEngine.withoutGuesses(ranked, rank: \.0).sorted { lhs, rhs in
             if lhs.0 != rhs.0 { return lhs.0 < rhs.0 }
             if lhs.1.path.count != rhs.1.path.count { return lhs.1.path.count < rhs.1.path.count }
             return lhs.1.path.localizedCaseInsensitiveCompare(rhs.1.path) == .orderedAscending
         }
-        return Array(ranked.prefix(limit).map(\.1))
+        return Array(sorted.prefix(limit).map(\.1))
     }
 
     private func fetchReadDirMentionEntries(

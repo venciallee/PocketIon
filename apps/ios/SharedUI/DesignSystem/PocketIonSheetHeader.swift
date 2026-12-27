@@ -22,6 +22,8 @@ struct PocketIonSheetTitleHeader: View {
     let subtitle: String?
     let wayOut: PocketIonSheetWayOut
     let action: PocketIonSheetAction?
+    /// Its action is the one thing the sheet is for (Save, Create).
+    let isForm: Bool
     let identifiers: PocketIonSheetIdentifiers
     let leave: () -> Void
 
@@ -34,7 +36,7 @@ struct PocketIonSheetTitleHeader: View {
             titles
 
             if let action {
-                PocketIonSheetActionButton(action: action, identifier: identifiers.action)
+                PocketIonSheetActionButton(action: action, isMain: isForm, identifier: identifiers.action)
             }
         }
         .frame(minHeight: PocketIonPopupSpec.headerHeight)
@@ -74,11 +76,15 @@ struct PocketIonSheetTitleHeader: View {
 /// Words in a capsule, or a glyph in a circle.
 private struct PocketIonSheetActionButton: View {
     let action: PocketIonSheetAction
+    /// Save and Create, the one thing a form is for: solid once it can run, quiet before.
+    let isMain: Bool
     let identifier: String
 
     private var ink: Color {
         action.isEnabled ? AntigravityTheme.inkReading : AntigravityTheme.inkMuted
     }
+
+    private var isSolid: Bool { isMain && action.isEnabled }
 
     var body: some View {
         let isWorking = action.isWorking()
@@ -99,7 +105,8 @@ private struct PocketIonSheetActionButton: View {
             } else {
                 PocketIonSheetNestedPillButton(
                     action.title,
-                    foregroundColor: ink,
+                    foregroundColor: isSolid ? AntigravityTheme.monochromeCTAForeground : ink,
+                    isProminent: isSolid,
                     textStyle: .calloutSemibold,
                     maxPointSize: headerButtonMaxPointSize,
                     height: PocketIonPopupSpec.headerHeight,
@@ -245,6 +252,7 @@ struct PocketIonSheetSearchHeader: View {
             )
             .pocketIonFont(.body)
             .foregroundStyle(AntigravityTheme.inkReading)
+            .tint(AntigravityTheme.accentPeriwinkle)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled(true)
             .submitLabel(.search)

@@ -49,6 +49,8 @@ import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.UeWords
+import dev.antigravity.shared.model.automationOn
+import dev.antigravity.shared.model.scheduleText
 import dev.antigravity.shared.protocol.AntigravityRpcError
 import dev.antigravity.shared.protocol.ComputerFailureWords
 import dev.antigravity.shared.protocol.DirectOnePlatformCodec
@@ -194,6 +196,8 @@ fun AutomationNewScreen(
 fun AutomationEditScreen(
     coordinator: AntigravityCoreCoordinator,
     automationId: String = "auto-nightly-audit",
+    /** The computer it runs on, empty for the active one. Null: the first one with this id. */
+    originInstanceUuid: String? = null,
     onDismiss: () -> Unit,
     onDeleted: () -> Unit = onDismiss,
     onRequestSignIn: () -> Unit = {},
@@ -211,7 +215,8 @@ fun AutomationEditScreen(
 
     // What the form was opened with: a background refresh of the list must not change it under the user's fingers.
     val original by rememberSaveable(automationId, stateSaver = AutomationItemSaver) {
-        mutableStateOf(coordinator.workspaceStore.state.value.automations.firstOrNull { it.id == automationId })
+        val shown = coordinator.workspaceStore.state.value.automations
+        mutableStateOf(shown.automationOn(originInstanceUuid, automationId, connectionState.activeHost?.instanceId))
     }
     val isStartedByEvents = original?.isStartedByEvents == true
     val originalSchedule = remember(original) {
@@ -273,7 +278,10 @@ fun AutomationEditScreen(
                             showDeleteConfirm = false
                             saveScope.launch(start = CoroutineStart.UNDISPATCHED) {
                                 try {
-                                    coordinator.deleteAutomation(automationId = automationId)
+                                    coordinator.deleteAutomation(
+                                        automationId = automationId,
+                                        originInstanceUuid = original?.originInstanceUuid ?: originInstanceUuid,
+                                    )
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (_: Throwable) {
@@ -302,7 +310,7 @@ fun AutomationEditScreen(
             } else {
                 AutomationScheduleSection(
                     schedule = schedule,
-                    customLabel = original?.repeatsLabel?.takeIf { it.isNotBlank() } ?: tr("Custom", "自定义"),
+                    customLabel = original?.scheduleText(LocalAppLanguage.current)?.takeIf { it.isNotBlank() } ?: tr("Custom", "自定义"),
                     zoneLabel = editZoneLabel(original, schedule),
                     onScheduleChange = { schedule = it },
                 )
@@ -328,7 +336,7 @@ fun AutomationEditScreen(
             )
             PocketIonDestructiveButton(
                 text = tr("Delete automation", "删除自动化"),
-                size = PocketIonButtonSize.REGULAR_48,
+                size = PocketIonButtonSize.MEDIUM_56,
                 onClick = { showDeleteConfirm = true },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -658,7 +666,8 @@ private suspend fun updateAutomation(
 
 /** It may have been paused or resumed on the computer since the form was opened; saving must not undo that. */
 private fun AntigravityCoreCoordinator.currentSection(automation: AutomationItem): AutomationSectionKind =
-    workspaceStore.state.value.automations.firstOrNull { it.id == automation.id }?.section ?: automation.section
+    workspaceStore.state.value.automations.automationOn(automation.originInstanceUuid.orEmpty(), automation.id)?.section
+        ?: automation.section
 
 private fun localProjectId(projects: List<ProjectWorkspace>, slug: String): String? =
     projects.firstOrNull { it.name == slug }?.localProjectId
@@ -697,5 +706,6 @@ private suspend fun writeAutomation(
         modelLabel = draft.model.label,
         modelArg = draft.model.arg,
         cronExpression = cron,
+        originInstanceUuid = target.originInstanceUuid.orEmpty(),
     )
 }

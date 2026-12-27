@@ -11,6 +11,8 @@ import dev.antigravity.shared.model.InteractionDecision
 import dev.antigravity.shared.model.LiveProgressSnapshot
 import dev.antigravity.shared.model.McpToolCallPayload
 import dev.antigravity.shared.model.PermissionInteractionSpec
+import dev.antigravity.shared.model.RemoteConnectionChannel
+import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.RunCommandInteractionSpec
 import dev.antigravity.shared.model.RunCommandPayload
@@ -643,6 +645,46 @@ class ApprovalStepIdentityTest {
             val state = coordinator.chatState.value
             assertNotNull(state.approvalFailureMessage(CASCADE_ID, shown))
             assertFalse(state.isSubmittingApproval(CASCADE_ID, shown))
+        }
+    }
+
+    /** The computer is away and there is no link at all: the card says so, whichever of the answers was tapped. */
+    @Test
+    fun anAnswerWithoutALinkSaysWhy() = runTest {
+        withContext(Dispatchers.Default) {
+            val shown = mcpStep("""{"table":"drafts"}""")
+            val computer = RemoteHostInstance(
+                instanceId = HOST_ID,
+                hostname = "Studio Mac",
+                channel = RemoteConnectionChannel.CLOUD_RELAY,
+                endpointUrl = "https://antigravity.google.com/r/$HOST_ID",
+                isOnline = false,
+            )
+            listOf(InteractionDecision.AllowInConversation, InteractionDecision.Reject).forEach { decision ->
+                val coordinator = AntigravityCoreCoordinator(
+                    autoPreloadConversations = false,
+                    enableForegroundHeartbeatLoop = false,
+                )
+                try {
+                    coordinator.isVerificationMode = false
+                    coordinator.connectionStore.seedVerificationConnection(
+                        activeHost = computer,
+                        knownHosts = listOf(computer),
+                        statusText = "Offline",
+                    )
+                    seedStaleCopy(coordinator, stale = shown, listed = shown)
+
+                    assertFailsWith<AntigravityRpcError> {
+                        coordinator.resolveWaitingInteraction(CASCADE_ID, shown.stepIndex, decision, stepOverride = shown)
+                    }
+
+                    val state = coordinator.chatState.value
+                    assertNotNull(state.approvalFailureMessage(CASCADE_ID, shown), "$decision")
+                    assertFalse(state.isSubmittingApproval(CASCADE_ID, shown))
+                } finally {
+                    coordinator.close()
+                }
+            }
         }
     }
 

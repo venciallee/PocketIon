@@ -68,7 +68,7 @@ fun PocketIonStateCard(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(style.radii.card),
-        color = style.colors.surfaceElevated,
+        color = style.colors.surfaceRowBox,
     ) {
         Column(
             modifier = Modifier

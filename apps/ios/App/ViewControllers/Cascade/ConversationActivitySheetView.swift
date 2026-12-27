@@ -837,151 +837,22 @@ public struct ConversationActivitySheetView: View {
 
 }
 
-// MARK: - Chat Top-Bar Right Liquid Glass Activity Cluster (Isolated Leaf Views)
+// MARK: - Button in the chat's top bar
 
-/// Isolated leaf view rendering the top-right Liquid Glass capsule unifying
-/// the circular Activity progress/count badge and the `•••` overflow menu on iOS.
-/// Auto-collapses to the clean `•••` button when the conversation has no tasks or Swarm.
-internal struct ChatHeaderActivityMenuCluster<MenuContent: View>: View {
-    @Bindable var store: AntigravitySessionStore
-    let hasPersistedConversation: Bool
-    let showActivityRing: Bool
-    @ViewBuilder let menuContent: () -> MenuContent
-
-    private var lang: AppLanguage { store.appearancePreferences.language }
-
-    private var snapshot: ConversationActivitySnapshot {
-        guard showActivityRing else { return .empty }
-        return store.currentConversationActivitySnapshot()
-    }
-
-    var body: some View {
-        let activity = snapshot
-        if activity.hasAnyActivity {
-            AntigravityGlassEffectGroup(spacing: 0) {
-                HStack(spacing: 0) {
-                    Button {
-                        store.presentedSheet = .activityCenter(initialTab: nil, initialTaskId: nil)
-                    } label: {
-                        ChatActivityCircularRingBadge(
-                            count: activity.badgeCount,
-                            progress: activity.completionFraction,
-                            hasWaiting: activity.waitingCount > 0,
-                            isRunning: activity.activeCount > 0
-                        )
-                        .padding(.leading, 7)
-                        .padding(.trailing, 5)
-                        .frame(minHeight: 36)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(AntigravityTactileButtonStyle())
-                    .accessibilityLabel(
-                        lang.t(
-                            "Background tasks and Swarm (\(activity.badgeCount))",
-                            "后台任务与协作 (\(activity.badgeCount))"
-                        )
-                    )
-                    .accessibilityIdentifier("btn-chat-activity")
-
-                    Rectangle()
-                        .fill(AntigravityTheme.glassHairline)
-                        .frame(width: 1, height: 16)
-
-                    Menu {
-                        menuContent()
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .frame(width: 38, height: 36)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel(PocketIonWords.moreOptions(lang))
-                    .accessibilityIdentifier("btn-chat-more")
-                }
-                .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
-                .frame(minHeight: AntigravityTheme.minTouchTargetPt)
-            }
-            .fixedSize()
-        } else {
-            Menu {
-                menuContent()
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .frame(width: 38, height: 38)
-                    .antigravityLiquidGlass(in: Circle(), isInteractive: true)
-                    .frame(
-                        minWidth: AntigravityTheme.minTouchTargetPt,
-                        minHeight: AntigravityTheme.minTouchTargetPt
-                    )
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel(PocketIonWords.moreOptions(lang))
-            .accessibilityIdentifier("btn-chat-more")
-        }
-    }
-}
-
-/// Compact circular progress/count ring matching the top-right badge with PocketIon v2 semantic tokens.
-internal struct ChatActivityCircularRingBadge: View {
-    let count: Int
-    let progress: Double
-    let hasWaiting: Bool
-    let isRunning: Bool
-
-    private var ringColor: Color {
-        if hasWaiting { return AntigravityTheme.statusWaiting }
-        if isRunning { return AntigravityTheme.accentPeriwinkle }
-        return AntigravityTheme.inkSecondary
-    }
-
-    var body: some View {
-        ZStack(alignment: .topTrailing) {
-            ZStack {
-                Circle()
-                    .stroke(AntigravityTheme.glassHairline, lineWidth: 2.2)
-                    .frame(width: 24, height: 24)
-
-                Circle()
-                    .trim(from: 0, to: CGFloat(min(1.0, max(0.08, progress))))
-                    .stroke(ringColor, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                    .frame(width: 24, height: 24)
-
-                Text(count > 99 ? "99+" : "\(count)")
-                    .font(.system(size: count > 99 ? 8 : 10, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-            }
-            if hasWaiting {
-                Circle()
-                    .fill(AntigravityTheme.statusWaiting)
-                    .frame(width: 7, height: 7)
-                    .offset(x: 2, y: -1)
-            }
-        }
-    }
-}
-
-/// Vertical-bar toolbar item variant for iPhone Duo / iPad layouts.
+/// Opens the tasks and the swarm of the open conversation. It is not there when it has neither.
 internal struct ChatHeaderActivityToolbarButton: View {
     @Bindable var store: AntigravitySessionStore
 
     private var lang: AppLanguage { store.appearancePreferences.language }
 
     var body: some View {
-        let activity = store.currentConversationActivitySnapshot()
-        if activity.hasAnyActivity {
+        if let activity = store.chatActivityButton {
             Button {
                 store.presentedSheet = .activityCenter(initialTab: nil, initialTaskId: nil)
             } label: {
                 Label(
-                    lang.t("Tasks \(activity.badgeCount)", "任务 \(activity.badgeCount)"),
-                    systemImage: activity.hasSwarm && !activity.hasTasks ? "hexagon.fill" : "terminal"
+                    lang.t("Tasks \(activity.count)", "任务 \(activity.count)"),
+                    systemImage: activity.isSwarmOnly ? "hexagon.fill" : "terminal"
                 )
             }
             .accessibilityIdentifier("toolbar-chat-activity")

@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.components.PocketIonBrandTile
+import dev.antigravity.android.core.ui.components.isLargeText
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.withUnscaledMotion
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -373,7 +374,7 @@ private fun HomeGreetingCounts(text: String, isShown: Boolean) {
             fontFeatureSettings = "tnum",
             lineHeightStyle = WholeLines,
         ),
-        maxLines = 1,
+        maxLines = if (isLargeText()) 3 else 1,
         overflow = TextOverflow.Ellipsis,
         autoSize = TextAutoSize.StepBased(minFontSize = 17.sp, maxFontSize = 22.sp, stepSize = 0.5.sp),
         modifier = Modifier.subtitleSemantics(isShown),

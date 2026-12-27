@@ -1,6 +1,5 @@
 package dev.antigravity.android.ui.chat
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,7 +58,6 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
-import dev.antigravity.android.ui.home.AgentsHomeScreen
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AppLanguage
@@ -110,17 +108,16 @@ fun SlashMenuOverlayScreen(
     onSelectCommand: (String) -> Unit,
     onDismiss: () -> Unit,
     includeSideQuestionPreview: Boolean = false,
-    showHomeBackdrop: Boolean = true,
+    /** Over Home, else over a conversation. */
+    isNewConversation: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
     val lang = LocalAppLanguage.current
     val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
     val chatState by coordinator.chatState.collectAsStateWithLifecycle()
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
     val connectionState by coordinator.connectionState.collectAsStateWithLifecycle()
-    val isRemoteSession = if (showHomeBackdrop) {
+    val isRemoteSession = if (isNewConversation) {
         connectionState.selectedHostScope is dev.antigravity.shared.model.AgentsHostFilterScope.AntigravityCloud
     } else {
         val activeSummary = syncState.summaries.firstOrNull { it.cascadeId == chatState.activeCascadeId }
@@ -151,7 +148,7 @@ fun SlashMenuOverlayScreen(
         SlashCommandItem.commands(
             isRemoteAgent = isRemoteSession,
             customSkills = coordinator.effectiveCustomSkillsForSlashMenu(),
-            isNewConversation = showHomeBackdrop,
+            isNewConversation = isNewConversation,
             liveCommands = liveCommands,
         ).filterNot { it.isSkillSection }.map { it.command to localizedSlashSummary(it, lang) }
     }
@@ -164,30 +161,12 @@ fun SlashMenuOverlayScreen(
         SlashCommandItem.commands(
             isRemoteAgent = isRemoteSession,
             customSkills = coordinator.effectiveCustomSkillsForSlashMenu(),
-            isNewConversation = showHomeBackdrop,
+            isNewConversation = isNewConversation,
             liveCommands = liveCommands,
         ).filter { it.isSkillSection }.map { it.command to localizedSlashSummary(it, lang) }
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(if (showHomeBackdrop) colors.canvasObsidian else Color.Transparent),
-    ) {
-        if (showHomeBackdrop) {
-            AgentsHomeScreen(
-                coordinator = coordinator,
-                onOpenSidebar = {},
-                onOpenConversation = {},
-                composerDraftOverride = "/",
-                showGreeting = false,
-                showNeedsApprovalBanner = false,
-                showSearchAction = false,
-                showHostChevron = false,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-
+    Box(modifier = modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -345,7 +324,7 @@ private fun SlashSuggestionRow(
             imageVector = icon,
             contentDescription = null,
             tint = slot.textColor(colors),
-            modifier = Modifier.size(UeSpec.Icon.INLINE.dp),
+            modifier = Modifier.size(UeSpec.Icon.BADGE.dp),
         )
     }
 }
@@ -570,7 +549,7 @@ private fun MentionCandidateRow(
                 imageVector = icon,
                 contentDescription = null,
                 tint = tint,
-                modifier = Modifier.size(UeSpec.Icon.INLINE.dp),
+                modifier = Modifier.size(UeSpec.Icon.BADGE.dp),
             )
         }
     }
@@ -602,7 +581,7 @@ private fun MentionGoogleDriveRow(isHighlighted: Boolean, onClick: () -> Unit) {
             imageVector = Icons.Rounded.CloudQueue,
             contentDescription = null,
             tint = LocalPocketIonStyle.current.colors.slotIonBlue,
-            modifier = Modifier.size(UeSpec.Icon.INLINE.dp),
+            modifier = Modifier.size(UeSpec.Icon.BADGE.dp),
         )
     }
 }
@@ -618,7 +597,7 @@ private fun MentionGoogleDriveRow(isHighlighted: Boolean, onClick: () -> Unit) {
  *
  * Resolution precedence:
  * 1. [isEditingQueuedMessage] -> `"Edit message (empty to unsend)…"` / `"编辑消息（清空即撤回）…"`
- * 2. [isHostOffline] -> `"Queue a message for when it’s back"` / `"离线排队，恢复连接后自动发送"`
+ * 2. [canWaitForComputer] -> `"Queue a message for when it’s back"` / `"离线排队，恢复连接后自动发送"`
  * 3. [isWaitingForQuestion] -> `"Or type your own answer…"` / `"或输入你的回答…"`
  * 4. [isWaitingForApproval] -> `"Or tell the agent what to do instead…"` / `"或者告诉 Agent 改做什么…"`
  * 5. [isRunning] -> `"Queue for after this turn…"` / `"本轮结束后发送…"`
@@ -630,14 +609,15 @@ fun resolveComposerPlaceholderText(
     isWaitingForApproval: Boolean = false,
     isWaitingForQuestion: Boolean = false,
     isExistingChat: Boolean = true,
-    isHostOffline: Boolean = false,
+    /** The computer is away, and a message can wait for it. The first one of a new conversation can't: its Send is off. */
+    canWaitForComputer: Boolean = false,
     isEditingQueuedMessage: Boolean = false,
     language: AppLanguage = AppLanguage.ENGLISH,
 ): String {
     val zh = language.isChinese
     return when {
         isEditingQueuedMessage -> if (zh) "编辑消息（清空即撤回）…" else "Edit message (empty to unsend)…"
-        isHostOffline -> if (zh) "离线排队，恢复连接后自动发送" else "Queue a message for when it’s back"
+        canWaitForComputer -> if (zh) "离线排队，恢复连接后自动发送" else "Queue a message for when it’s back"
         isWaitingForQuestion -> if (zh) "或输入你的回答…" else "Or type your own answer…"
         isWaitingForApproval -> if (zh) "或者告诉 Agent 改做什么…" else "Or tell the agent what to do instead…"
         isRunning -> if (zh) "本轮结束后发送…" else "Queue for after this turn…"
@@ -663,14 +643,14 @@ fun resolveComposerPlaceholder(
     isWaitingForApproval: Boolean = false,
     isWaitingForQuestion: Boolean = false,
     isExistingChat: Boolean = true,
-    isHostOffline: Boolean = false,
+    canWaitForComputer: Boolean = false,
     isEditingQueuedMessage: Boolean = false,
 ): String = resolveComposerPlaceholderText(
     isRunning = isRunning,
     isWaitingForApproval = isWaitingForApproval,
     isWaitingForQuestion = isWaitingForQuestion,
     isExistingChat = isExistingChat,
-    isHostOffline = isHostOffline,
+    canWaitForComputer = canWaitForComputer,
     isEditingQueuedMessage = isEditingQueuedMessage,
     language = LocalAppLanguage.current,
 )

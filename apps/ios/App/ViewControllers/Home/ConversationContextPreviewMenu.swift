@@ -84,6 +84,7 @@ public struct ConversationContextPreviewMenu: View {
             if let targetSummary {
                 ConversationContextPreviewCardView(
                     summary: targetSummary,
+                    needsYou: store.approvalSyncCoordinator.isSummaryWaitingForApproval(targetSummary),
                     title: targetTitle,
                     placeLabel: placeLabel,
                     isAnimated: !store.isVerificationMode,

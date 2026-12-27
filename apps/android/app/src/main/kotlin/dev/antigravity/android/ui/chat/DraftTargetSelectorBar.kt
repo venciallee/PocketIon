@@ -61,7 +61,6 @@ internal fun DraftTargetSelectorBar(
             DraftComputerPill(
                 name = hostName,
                 status = pickedHostStatus,
-                isCloud = draft.isCloud,
                 computers = pairedLocalHosts,
                 isPicked = { host ->
                     !draft.isCloud && (
@@ -133,7 +132,6 @@ private fun DraftProjectPill(
 private fun DraftComputerPill(
     name: String,
     status: HostStatusShown,
-    isCloud: Boolean,
     computers: List<RemoteHostInstance>,
     isPicked: (RemoteHostInstance) -> Boolean,
     hostStatus: (RemoteHostInstance) -> HostStatusShown,
@@ -159,7 +157,7 @@ private fun DraftComputerPill(
             Box(
                 modifier = Modifier
                     .size(UeSpec.Computer.DOT.dp)
-                    .background(status.hostStatusSlot(cloud = isCloud).fillColor(colors), CircleShape),
+                    .background(status.hostStatusSlot().fillColor(colors), CircleShape),
             )
         }
         DropdownMenu(expanded = isOpen, onDismissRequest = { isOpen = false }, containerColor = colors.surfaceMenu) {

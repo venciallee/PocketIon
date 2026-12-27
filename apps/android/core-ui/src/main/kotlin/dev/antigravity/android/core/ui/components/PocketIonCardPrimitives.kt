@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.disabled
@@ -49,6 +51,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
@@ -315,6 +318,8 @@ fun PocketIonListRow(
     /** For a title or a subtitle with a time in it, what TalkBack says: `5 minutes ago` for `5m ago`. See [TimedLine]. */
     titleSpoken: String? = null,
     subtitleSpoken: String? = null,
+    /** The colour of a state in the title, `Failed · 3h ago`. The time after it stays as it is. */
+    titleWordsColor: Color? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -354,8 +359,8 @@ fun PocketIonListRow(
     val resolvedBg by animateColorAsState(
         targetValue = when {
             containerColor != null -> containerColor
-            selected -> if (isOnSheet) colors.surfaceRowSelected else colors.surfaceSelectionTint
-            segmentPosition != null -> if (isOnSheet) colors.surfacePopover else colors.surfaceElevated
+            selected -> colors.surfaceRowSelected
+            segmentPosition != null -> if (isOnSheet) colors.surfacePopover else colors.surfaceRowBox
             else -> Color.Transparent
         },
         animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = reducedMotion),
@@ -410,11 +415,11 @@ fun PocketIonListRow(
         },
     )
     val value = trailingValue?.takeIf { it.isNotBlank() }
-    val valueStyle = listRowValueStyle(asks = trailingValueColor != null)
+    val valueStyle = listRowValueStyle(asks = trailingValueColor != null, isTime = trailingValueSpoken != null)
     val valueColor = if (enabled) trailingValueColor ?: colors.inkSecondary else colors.inkMuted
     val valueModifier = if (trailingValueTag != null) Modifier.testTag(trailingValueTag) else Modifier
-    // From here on nothing is cut on a sheet; what stood beside the texts goes under them.
-    val isLarge = isOnSheet && isLargeText()
+    // From here on nothing is cut; what stood beside the texts goes under them.
+    val isLarge = isLargeText()
     val trailingGap = if (rhythm == PocketIonRowRhythm.ANDROID_M3) spacing.s16 else spacing.s4
     val checkSize = if (isOnSheet) style.iconSizes.androidBar else style.iconSizes.row
     val nameToFit = if (isOnSheet && !isLarge && value != null && titleLines > 1) {
@@ -450,8 +455,15 @@ fun PocketIonListRow(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = if (isRoomy) Arrangement.Top else Arrangement.spacedBy(spacing.s2),
             ) {
-                if (titleSpoken != null) {
-                    TimedLine(text = title, spoken = titleSpoken, style = titleStyle, color = titleColor, maxLines = titleLines)
+                if (titleSpoken != null || titleWordsColor != null) {
+                    TimedLine(
+                        text = title,
+                        spoken = titleSpoken,
+                        style = titleStyle,
+                        color = titleColor,
+                        maxLines = if (isLarge) Int.MAX_VALUE else titleLines,
+                        wordsColor = titleWordsColor,
+                    )
                 } else {
                     ListRowTitle(
                         title = title,
@@ -468,7 +480,7 @@ fun PocketIonListRow(
                         text = line.annotated(),
                         style = lineStyle(style.typography.rowSubtitle),
                         color = colors.inkSecondary,
-                        maxLines = if (isLargeText()) Int.MAX_VALUE else 1,
+                        maxLines = if (isLarge) Int.MAX_VALUE else 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = if (lineTag != null) Modifier.testTag(lineTag) else Modifier,
                     )
@@ -487,7 +499,7 @@ fun PocketIonListRow(
                                 spoken = subtitleSpoken,
                                 style = subtitleStyle,
                                 color = colors.inkSecondary,
-                                maxLines = subtitleMaxLines,
+                                maxLines = if (isLarge) Int.MAX_VALUE else subtitleMaxLines,
                             )
                         } else {
                             Text(
@@ -500,7 +512,9 @@ fun PocketIonListRow(
                         }
                     }
                 }
-                if (value != null && valueIsUnder) ListRowValue(value, trailingValueSpoken, valueColor, valueStyle, valueModifier)
+                if (value != null && valueIsUnder) {
+                    ListRowValue(value, trailingValueSpoken, valueColor, valueStyle, valueModifier, wraps = isLarge)
+                }
             }
 
             val valueBeside = value?.takeIf { !valueIsUnder }
@@ -631,7 +645,7 @@ fun PocketIonCollapsibleDisclosureCard(
     onToggle: () -> Unit,
     header: @Composable RowScope.() -> Unit,
     modifier: Modifier = Modifier,
-    containerColor: Color = LocalPocketIonStyle.current.colors.surfaceElevated,
+    containerColor: Color = LocalPocketIonStyle.current.colors.surfaceRowBox,
     borderColor: Color = LocalPocketIonStyle.current.colors.cardBorder,
     cornerRadius: Dp = LocalPocketIonStyle.current.radii.card,
     showDividerWhenExpanded: Boolean = true,
@@ -811,7 +825,8 @@ fun <T> PocketIonSegmentedControl(
     val lineColor = style.colors.outlineControl
     val shape = RoundedCornerShape(style.radii.buttonSmall)
     // Four words and a check only just fit a phone.
-    val isTight = options.size > 3 && options.any { labelFor(it).length > 9 }
+    val labels = options.map(labelFor)
+    val isTight = options.size > 3 && labels.any { it.length > 9 }
     val frame = modifier.fillMaxWidth()
     val outline = Modifier.clip(shape).border(metrics.dividerThickness, lineColor, shape)
     val segment: @Composable (T, Boolean, Modifier) -> Unit = { option, hasLittleRoom, place ->
@@ -834,6 +849,7 @@ fun <T> PocketIonSegmentedControl(
         }
         return
     }
+    val shares = if (isTight) segmentShares(labels) else null
     Row(
         modifier = frame
             .height(metrics.buttonSmallHeight + metrics.dividerThickness * 2)
@@ -842,8 +858,20 @@ fun <T> PocketIonSegmentedControl(
     ) {
         options.forEachIndexed { index, option ->
             if (index > 0) Box(Modifier.width(metrics.dividerThickness).fillMaxHeight().background(lineColor))
-            segment(option, isTight, Modifier.weight(1f).fillMaxHeight())
+            segment(option, isTight, Modifier.weight(shares?.get(index) ?: 1f).fillMaxHeight())
         }
+    }
+}
+
+/** How wide each word is with its check. In equal parts "Extra High" has no room on a small phone, and "Low" too much. */
+@Composable
+private fun segmentShares(labels: List<String>): List<Float> {
+    val style = LocalPocketIonStyle.current
+    val measurer = rememberTextMeasurer(cacheSize = labels.size)
+    val look = style.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+    val besides = with(LocalDensity.current) { (style.spacing.s16 + style.spacing.s2).toPx() }
+    return remember(labels, look, besides, measurer) {
+        labels.map { measurer.measure(it, look, softWrap = false, maxLines = 1).size.width + besides }
     }
 }
 

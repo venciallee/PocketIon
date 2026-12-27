@@ -1,5 +1,8 @@
 package dev.antigravity.android
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.inspector.WindowInspector
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Text
@@ -211,6 +214,27 @@ class PocketIonSheetBehaviorTest {
         composeRule.waitForIdle()
         val last = composeRule.onNodeWithText("release/2026.20").getUnclippedBoundsInRoot()
         assertTrue("$last is under ${bounds("sheet-pinned")}", last.bottom <= bounds("sheet-pinned").top)
+    }
+
+    @Test
+    fun `rows that scroll end where the first one began, not closer to the header`() {
+        open { SampleBranchesSheet(onDismiss = close) }
+        composeRule.onNodeWithTag("sheet-list").performScrollToNode(hasText("release/2026.12"))
+        composeRule.waitForIdle()
+        // The sheet is in the window on top.
+        val sheet = composeRule.runOnIdle { WindowInspector.getGlobalWindowViews().last() }
+        val picture = Bitmap.createBitmap(sheet.width, sheet.height, Bitmap.Config.ARGB_8888)
+        composeRule.runOnIdle { sheet.draw(Canvas(picture)) }
+        val top = bounds("sheet-list").top
+        val scale = picture.width / 412f
+        fun differs(under: Int): Boolean {
+            val y = ((top.value + under) * scale).toInt()
+            // Beside the boxes is the sheet itself.
+            return picture.getPixel((8 * scale).toInt(), y) != picture.getPixel(((UeSpec.Distance.EDGE + 40) * scale).toInt(), y)
+        }
+        val room = UeSpec.Sheet.UNDER_HEADER / 2
+        assertEquals("rows are drawn above where they begin", emptyList<Int>(), (1 until room).filter(::differs))
+        assertTrue("there are no rows under it", (room + 1..room + 24).any(::differs))
     }
 
     @Test

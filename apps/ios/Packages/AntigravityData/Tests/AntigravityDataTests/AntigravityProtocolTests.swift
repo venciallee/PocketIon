@@ -3184,6 +3184,27 @@ final class AntigravityProtocolTests: XCTestCase {
     }
 
     @MainActor
+    func testATurnThatWaitsForAnAnswerCanBeStoppedFromTheComposer() {
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        let cid = "cid-stop-while-waiting"
+        store.activeCascadeId = cid
+        store.stepsByCascadeId[cid] = [
+            CascadeStep(cascadeId: cid, stepIndex: 0, type: .userInput, status: .done, userInput: "Run the load test")
+        ]
+        XCTAssertFalse(store.canStopTurnFromComposer, "Nothing goes on")
+
+        store.stepsByCascadeId[cid]?.append(CascadeStep(
+            cascadeId: cid, stepIndex: 1, type: .runCommand, status: .waiting,
+            runCommand: RunCommandPayload(commandId: "c-1", commandLine: "vegeta attack", cwd: ".")
+        ))
+        XCTAssertNotNil(store.pendingWaitingStep)
+        XCTAssertTrue(store.canStopTurnFromComposer, "It waits for you, so it isn't over")
+
+        store.manuallyCancelledCascadeIds.insert(cid)
+        XCTAssertFalse(store.canStopTurnFromComposer, "It is stopped")
+    }
+
+    @MainActor
     func testPerDeviceRelayOnlineOfflineReconciliation() {
         let store = AntigravitySessionStore.makeLiveStore()
         store.hasPairedBackend = true
@@ -11398,12 +11419,25 @@ final class StepBrowserAlignmentTests: XCTestCase {
         XCTAssertTrue(InteractionBuilder.supportsWireScope(for: RequestedInteraction(kind: .permission, permission: mcpSpec)))
         XCTAssertFalse(InteractionBuilder.supportsWireScope(for: RequestedInteraction(kind: .runCommand)))
         XCTAssertFalse(InteractionBuilder.supportsWireScope(for: RequestedInteraction(kind: .mcp)))
-        XCTAssertTrue(InteractionBuilder.permissionGrantCovers(grantSpec: mcpSpec, candidateSpec: mcpSpec))
-        XCTAssertTrue(
-            InteractionBuilder.permissionGrantCovers(
-                grantSpec: cmdSpec,
-                candidateSpec: PermissionInteractionSpec(action: "command", target: "go test ./...")
+        // Named neither a target nor a pattern: an answer for longer would allow every path, and nothing would say so.
+        for target in ["*", ""] {
+            let unnamed = RequestedInteraction(
+                kind: .permission, permission: PermissionInteractionSpec(action: "write_file", target: target)
             )
+            XCTAssertFalse(InteractionBuilder.supportsWireScope(for: unnamed))
+            let step = CascadeStep(
+                cascadeId: "c", stepIndex: 1, type: .runCommand, status: .waiting, requestedInteraction: unnamed
+            )
+            XCTAssertEqual(InteractionBuilder.buildPayload(step: step, decision: .alwaysAllow)?.permission?.grantPatterns, [])
+        }
+        XCTAssertTrue(RequestedInteraction(kind: .executeUrl).opensPage)
+        XCTAssertTrue(
+            RequestedInteraction(kind: .permission, permission: PermissionInteractionSpec(action: "read_url", target: "x")).opensPage
+        )
+        XCTAssertFalse(
+            RequestedInteraction(
+                kind: .permission, permission: PermissionInteractionSpec(action: "write_file", target: "home-page.html")
+            ).opensPage
         )
         XCTAssertEqual(
             ApprovalDisplayFormatter.permissionQuestionTitle(action: "mcp", language: .zhHans),

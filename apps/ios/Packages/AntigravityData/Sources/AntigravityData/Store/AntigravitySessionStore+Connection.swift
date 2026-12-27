@@ -941,17 +941,12 @@ extension AntigravitySessionStore {
     @discardableResult
     public func connectWithPairingURI(_ rawURI: String, fallbackCookie: String = "") async -> Bool {
         let trimmed = rawURI.trimmingCharacters(in: .whitespacesAndNewlines)
-        if RemoteHostInstance.isDirectLANPairingURI(trimmed),
-           let comps = URLComponents(string: trimmed),
-           let targetURL = comps.queryItems?.first(where: { $0.name == "url" })?.value {
-            let csrf = comps.queryItems?.first(where: { $0.name == "csrf" })?.value ?? ""
-            let sha256 = comps.queryItems?.first(where: { $0.name == "sha256" })?.value
-            let name = comps.queryItems?.first(where: { $0.name == "name" })?.value ?? "Desktop"
+        if let link = DirectPairingLink(trimmed) {
             return await connectDirectLAN(
-                endpointURLString: targetURL,
-                csrfToken: csrf,
-                certSHA256: sha256,
-                hostName: name
+                endpointURLString: link.endpointURLString,
+                csrfToken: link.csrfToken,
+                certSHA256: link.certSHA256,
+                hostName: link.name ?? "Desktop"
             )
         }
 
@@ -1794,13 +1789,13 @@ extension AntigravitySessionStore {
         selectedProjectId = demo.projects.first?.id ?? ""
         summaries = demo.summaries
         automations = demo.automations
-        contextCandidates = demo.contextCandidates
+        contextCandidates = OfflineDemo.contextCandidates(demo.contextCandidates)
         questionSteps = demo.questionSteps
         activeQuestionStepIndex = demo.activeQuestionStepIndex
         planChanges = demo.planChanges
         planComments = demo.planComments
         activeCascadeId = demo.activeCascadeId
-        stepsByCascadeId = demo.stepsByCascadeId
+        stepsByCascadeId = OfflineDemo.steps(written: demo.stepsByCascadeId, summaries: demo.summaries)
         activeArtifacts = demo.activeArtifacts
         activeTurnDiffs = demo.activeTurnDiffs
         selectedDiffTurn = demo.selectedDiffTurn

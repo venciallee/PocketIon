@@ -130,7 +130,7 @@ public enum class CortexStepType(public val rawValue: Int) {
     public val isGroupableEvidenceStep: Boolean
         get() = when (this) {
             CODE_ACTION, VIEW_FILE, LIST_DIRECTORY, SEARCH, VIEW_CONTENT_CHUNK,
-            RUN_COMMAND, READ_URL_CONTENT, SUBAGENT_INVOCATION, GENERIC -> true
+            RUN_COMMAND, READ_URL_CONTENT, BROWSER_SUBAGENT, MCP_TOOL_CALL, SUBAGENT_INVOCATION, GENERIC -> true
             else -> false
         }
 
@@ -990,7 +990,8 @@ public data class CascadeStep(
     public val isOptimisticLocal: Boolean = false,
 ) {
     public val showsStepError: Boolean get() = status == CortexStepStatus.ERROR && !errorIsBenign
-    public val isRailFailed: Boolean get() = showsStepError || runCommand?.isFailedExit == true
+    public val isRailFailed: Boolean
+        get() = showsStepError || runCommand?.isFailedExit == true || mcpToolCall?.isError == true
     public val isSkippedStep: Boolean
         get() = status == CortexStepStatus.CANCELLED &&
             !showsStepError &&

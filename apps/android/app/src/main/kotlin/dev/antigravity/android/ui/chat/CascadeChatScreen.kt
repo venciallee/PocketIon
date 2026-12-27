@@ -20,11 +20,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -92,6 +94,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -177,9 +181,12 @@ import dev.antigravity.shared.domain.HostShown
 import dev.antigravity.shared.domain.HostStatusReason
 import dev.antigravity.shared.domain.OutboxRetryStatus
 import dev.antigravity.shared.domain.conversationComputerName
+import dev.antigravity.shared.domain.putAnswerBackInComposer
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AlertWords
+import dev.antigravity.shared.model.AutomationItem
+import dev.antigravity.shared.model.AutomationMentions
 import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeSummary
@@ -219,8 +226,10 @@ import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.availableForkTargets
 import dev.antigravity.shared.model.barTitle
 import dev.antigravity.shared.model.canForkAssistantStep
+import dev.antigravity.shared.model.finalReplyText
 import dev.antigravity.shared.model.localizedTitle
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
+import dev.antigravity.shared.protocol.DesktopCompatibilityAssessment
 import dev.antigravity.shared.protocol.DesktopVersionCompatibilityEvaluator
 import dev.antigravity.shared.protocol.MessageDeliveryAnomalyKind
 import dev.antigravity.shared.protocol.MessageDeliveryDiagnostics
@@ -567,6 +576,8 @@ fun CascadeChatScreen(
     onOpenVoiceMode: () -> Unit = {},
     onOpenCustomizations: () -> Unit = {},
     onOpenConversation: (String) -> Unit = {},
+    onOpenAutomation: (AutomationItem) -> Unit = {},
+    onEditAutomation: (AutomationItem) -> Unit = {},
     mentionTriggerNonce: Int = 0,
     slashTriggerNonce: Int = 0,
     forceSlashPopupNonce: Int = 0,
@@ -938,7 +949,7 @@ fun CascadeChatScreen(
     ) {
         chatState.pendingOptimisticStepIndicesByCascadeId[activeCascadeId].orEmpty()
     }
-    val pendingExtraWaitingSteps = remember(
+    val pendingExtraWaitingSteps = rememberSame(remember(
         chatState.activeSteps,
         pendingOptimisticStepIndices,
         chatState.pendingSubagentWaitingStepsByCascadeId,
@@ -956,18 +967,18 @@ fun CascadeChatScreen(
                     (ws.isSubagentWaitingStep || ws.waitingInteractionKey !in mainKeys)
             }
             .distinctBy { it.waitingInteractionKey }
-    }
+    })
     val pendingSubagentWaitingSteps = remember(pendingExtraWaitingSteps) {
         pendingExtraWaitingSteps.filter { it.isSubagentWaitingStep }
     }
-    val allPendingWaitingSteps = remember(
+    val allPendingWaitingSteps = rememberSame(remember(
         chatState.activeSteps,
         pendingOptimisticStepIndices,
         pendingExtraWaitingSteps,
     ) {
         (pendingExtraWaitingSteps + CascadeStep.activeMainWaitingSteps(chatState.activeSteps, pendingOptimisticStepIndices))
             .distinctBy { it.waitingInteractionKey }
-    }
+    })
     val pendingWaitingStep = allPendingWaitingSteps.firstOrNull()
     val pendingWaitingCount = allPendingWaitingSteps.size
 
@@ -977,6 +988,7 @@ fun CascadeChatScreen(
     var fullScreenCommandOutputPreview by remember(activeCascadeId) {
         mutableStateOf<CommandOutputFullScreenPreview?>(null)
     }
+    var toolDetailsStep by remember(activeCascadeId) { mutableStateOf<CascadeStep?>(null) }
     var inspectedArtifactUri by remember(activeCascadeId) {
         mutableStateOf<String?>(null)
     }
@@ -1019,22 +1031,25 @@ fun CascadeChatScreen(
         }
     }
 
+    /** Whether [step] can be answered from here, and no answer to it is on its way. */
+    fun takesAnswer(step: CascadeStep): Boolean {
+        val effective = step.effectiveRequestedInteraction
+        val isForComputerOnly = effective?.isUnrecognizedWireMember == true && effective.rawMemberKey.isNullOrBlank()
+        return !isForComputerOnly && !chatState.isSubmittingApproval(activeCascadeId, step)
+    }
+
+    /** [denialFeedback] and [attachments] are sent as a message after a denial. What doesn't arrive is back in the composer. */
     fun dispatchWaitingInteractionDecision(
         step: CascadeStep,
         decision: InteractionDecision,
         denialFeedback: String? = null,
+        attachments: List<ComposerAttachmentChip> = emptyList(),
     ) {
-        val trimmedFeedback = if (decision == InteractionDecision.Reject) {
-            denialFeedback?.trim()?.takeIf { it.isNotEmpty() }
-        } else {
-            null
-        }
-        val effective = step.effectiveRequestedInteraction
-        if (effective?.isUnrecognizedWireMember == true && effective.rawMemberKey.isNullOrBlank()) {
-            return
-        }
+        val trimmedFeedback = if (decision == InteractionDecision.Reject) denialFeedback?.trim().orEmpty() else ""
+        val hasMessage = trimmedFeedback.isNotEmpty() || attachments.isNotEmpty()
+        if (!takesAnswer(step)) return
         if (coordinator.isVerificationMode) {
-            coordinator.chatStore.resolveWaitingInteractionLocally(
+            coordinator.answerRequestLocally(
                 cascadeId = activeCascadeId,
                 stepIndex = step.stepIndex,
                 approved = decision != InteractionDecision.Reject,
@@ -1043,16 +1058,18 @@ fun CascadeChatScreen(
             return
         }
 
-        if (chatState.isSubmittingApproval(activeCascadeId, step)) return
         coordinator.chatStore.clearStepLoadError()
         val askedAtMs = SystemClock.elapsedRealtime()
         // What is said in words was felt when it was sent.
-        val isPlainAnswer = decision !is InteractionDecision.AnswerQuestion && trimmedFeedback == null
+        val isPlainAnswer = decision !is InteractionDecision.AnswerQuestion && !hasMessage
+        val writtenAnswer = (decision as? InteractionDecision.AnswerQuestion)?.customWriteIn.orEmpty()
         effectiveSendScope.launch {
             var approvalFailed = false
+            var wasSettledBefore = false
             var isFelt = false
             try {
-                isFelt = coordinator.answerWaitingStep(activeCascadeId, step, decision, activeSummary) && isPlainAnswer
+                wasSettledBefore = !coordinator.answerWaitingStep(activeCascadeId, step, decision, activeSummary)
+                isFelt = !wasSettledBefore && isPlainAnswer
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
@@ -1064,8 +1081,18 @@ fun CascadeChatScreen(
             if (isStillOpen && isFelt) {
                 haptics.ended(hasWorked = !approvalFailed, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
             }
+            // A denial that came too late still sends its message, but nobody reads an answer to a question that is over.
+            val isLost = if (writtenAnswer.isEmpty()) approvalFailed && hasMessage else approvalFailed || wasSettledBefore
+            if (isLost) {
+                coordinator.putAnswerBackInComposer(
+                    cascadeId = activeCascadeId,
+                    words = writtenAnswer.ifEmpty { trimmedFeedback },
+                    attachments = if (isStillOpen) attachments else emptyList(),
+                    draftOnScreen = localDraftText.takeIf { isStillOpen },
+                )
+            }
             if (!approvalFailed) {
-                if (trimmedFeedback != null && activeCascadeId.isNotBlank()) {
+                if (hasMessage && activeCascadeId.isNotBlank()) {
                     isAutoScrollPinnedToBottom = true
                     userSendScrollNonce += 1
                     try {
@@ -1073,7 +1100,7 @@ fun CascadeChatScreen(
                             cascadeId = activeCascadeId,
                             message = trimmedFeedback,
                             workspaceUri = activeSummary?.workspaceUri.orEmpty(),
-                            attachments = emptyList(),
+                            attachments = attachments,
                             modelId = effectiveModelId,
                             effort = effectiveEffort,
                             mode = settingsState.selectedMode,
@@ -1108,12 +1135,12 @@ fun CascadeChatScreen(
             }
         }
     }
-    val activeQueuedMessages = remember(orchState.queuedMessages, activeCascadeId, chatState.activeSteps) {
+    val activeQueuedMessages = rememberSame(remember(orchState.queuedMessages, activeCascadeId, chatState.activeSteps) {
+        val queuedHere = orchState.queuedMessagesFor(activeCascadeId)
+        if (queuedHere.isEmpty()) return@remember queuedHere
         val activeClientIds = chatState.activeSteps.mapNotNull { it.clientMessageId }.toSet()
-        orchState.queuedMessagesFor(activeCascadeId).filterNot { queued ->
-            "msg-queued-${queued.id}" in activeClientIds
-        }
-    }
+        queuedHere.filterNot { queued -> "msg-queued-${queued.id}" in activeClientIds }
+    })
     val activeEditingQueuedId = orchState.editingQueuedMessageId?.takeIf {
         orchState.isEditingQueuedMessageFor(activeCascadeId)
     }
@@ -1428,10 +1455,12 @@ fun CascadeChatScreen(
         if (!coordinator.isVerificationMode && activePendingDraft == null && pendingWaitingStep != null) {
             val waitingReq = pendingWaitingStep.effectiveRequestedInteraction
             if (waitingReq != null) {
+                val isWaitingQuestion = waitingReq.isQuestion
+                if (!takesAnswer(pendingWaitingStep) || (isWaitingQuestion && text.isEmpty())) return
                 emptyComposer()
-                val isWaitingQuestion = waitingReq.kind == RequestedInteraction.MemberKind.ASK_QUESTION ||
-                    waitingReq.kind == RequestedInteraction.MemberKind.ELICITATION
                 if (isWaitingQuestion) {
+                    // An answer is words only. The files stay for the next message.
+                    coordinator.workspaceStore.setComposerChips(attachments)
                     dispatchWaitingInteractionDecision(
                         step = pendingWaitingStep,
                         decision = InteractionDecision.AnswerQuestion(
@@ -1444,6 +1473,7 @@ fun CascadeChatScreen(
                         step = pendingWaitingStep,
                         decision = InteractionDecision.Reject,
                         denialFeedback = text,
+                        attachments = attachments,
                     )
                 }
                 userSendScrollNonce += 1
@@ -1619,6 +1649,18 @@ fun CascadeChatScreen(
         isHeaderHostOffline &&
         (isNoInternetTopLevel || isOfflinePairedTopLevel)
 
+    // An automation the agent has just made is known only to its computer. It is asked when the turn has ended, when the
+    // computer is back, and when the list has lost its automations.
+    val lastStepOfEndedTurn = chatState.activeSteps.lastOrNull()?.stepIndex
+        .takeIf { !isCascadeStreaming && pendingWaitingStep == null && !isHeaderHostOffline }
+    LaunchedEffect(activeCascadeId, lastStepOfEndedTurn, workspaceState.automationLosses) {
+        if (lastStepOfEndedTurn != null) coordinator.readAutomationsNamedInReplies(activeCascadeId)
+    }
+    val activeComputerId = connectionState.activeHost?.instanceId
+    val automationsComputer = remember(activeCascadeId, activeSummary, resolvedIsCloud, activeComputerId) {
+        coordinator.automationsComputerOf(activeCascadeId, activeSummary)
+    }
+
     // Finished turns fold into one line of work plus the answer (`v2-ds-chat-type`). Everything below reads the folded
     // items, so windowing, paging, anchors and rows agree. Each turn's fold is kept: a streaming tick only works on the
     // turn that changed, and turns far above the first screen fold on a background thread.
@@ -1684,6 +1726,32 @@ fun CascadeChatScreen(
             activeSummary.stepCount == 0 &&
             activeSummary.needsTitleHydration &&
             chatState.activeSteps.isEmpty())
+    // The bar and the composer read these instead of the steps: a new piece of the answer changes the steps, not them.
+    val latestForkableStepIndex by remember(coordinator.isVerificationMode, resolvedIsCloud, isCascadeStreaming, isForkUnsupported) {
+        derivedStateOf {
+            if (coordinator.isVerificationMode || isForkUnsupported) {
+                null
+            } else {
+                chatState.activeSteps.lastOrNull { step ->
+                    canForkAssistantStep(
+                        step = step,
+                        isCloudConversation = resolvedIsCloud,
+                        isStepActivelyStreaming = isCascadeStreaming &&
+                            (step.status == CortexStepStatus.IN_PROGRESS || step.status == CortexStepStatus.PENDING),
+                    )
+                }?.stepIndex
+            }
+        }
+    }
+    val lastQuestions by remember(activeCascadeId) {
+        derivedStateOf {
+            chatState.activeSteps.asReversed().asSequence()
+                .mapNotNull { it.userInput?.trim()?.takeIf(String::isNotEmpty) }
+                .take(2)
+                .toList()
+                .asReversed()
+        }
+    }
     val longTextLineLimit = LongTextDeviceThreshold.rememberLimit()
     var activeLongTextPresentation by remember(activeCascadeId) {
         mutableStateOf<LongTextViewerPresentation?>(null)
@@ -1698,6 +1766,7 @@ fun CascadeChatScreen(
             activeLongTextPresentation = presentation
         },
     ) {
+    val topBarHeight = remember { mutableIntStateOf(0) }
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
@@ -1706,6 +1775,7 @@ fun CascadeChatScreen(
         topBar = {
             Column(
                 modifier = Modifier
+                    .onSizeChanged { topBarHeight.intValue = it.height }
                     .fillMaxWidth()
                     .background(colors.canvasObsidian)
                     .antigravityDismissKeyboardOnTap(),
@@ -1744,28 +1814,8 @@ fun CascadeChatScreen(
                         val hasPersistedConversation = activePendingDraft == null && activeCascadeId.isNotBlank()
                         val isPinned = activeSummary?.isPinned == true
                         val isArchived = activeSummary?.isArchived == true
-                        val latestForkableStep = remember(
-                            chatState.activeSteps,
-                            resolvedIsCloud,
-                            isCascadeStreaming,
-                            isForkUnsupported,
-                            coordinator.isVerificationMode,
-                        ) {
-                            if (coordinator.isVerificationMode || isForkUnsupported) {
-                                null
-                            } else {
-                                chatState.activeSteps.lastOrNull { step ->
-                                    canForkAssistantStep(
-                                        step = step,
-                                        isCloudConversation = resolvedIsCloud,
-                                        isStepActivelyStreaming = isCascadeStreaming &&
-                                            (step.status == CortexStepStatus.IN_PROGRESS || step.status == CortexStepStatus.PENDING),
-                                    )
-                                }
-                            }
-                        }
-                        val sessionForkTargets = remember(activeSummary?.workspaceUri, latestForkableStep) {
-                            if (latestForkableStep == null) {
+                        val sessionForkTargets = remember(activeSummary?.workspaceUri, latestForkableStepIndex) {
+                            if (latestForkableStepIndex == null) {
                                 emptyList()
                             } else {
                                 availableForkTargets(hasWorkspace = !activeSummary?.workspaceUri.isNullOrBlank())
@@ -1773,7 +1823,6 @@ fun CascadeChatScreen(
                         }
 
                         if (activePendingDraft == null || hasPersistedConversation) {
-                            val moreHighlight = colors.inkReading.copy(alpha = if (colors.isDark) 0.12f else 0.08f)
                             Box {
                                 IconButton(
                                     onClick = { isHeaderMoreMenuExpanded = true },
@@ -1783,7 +1832,6 @@ fun CascadeChatScreen(
                                             minHeight = style.metrics.minTouchTarget,
                                         )
                                         .clip(CircleShape)
-                                        .background(if (isHeaderMoreMenuExpanded) moreHighlight else Color.Transparent)
                                         .testTag("btn-chat-more"),
                                 ) {
                                     Icon(
@@ -1800,7 +1848,7 @@ fun CascadeChatScreen(
                                     activeCascadeId,
                                     totalAdditions,
                                     totalDeletions,
-                                    latestForkableStep?.stepIndex,
+                                    latestForkableStepIndex,
                                     sessionForkTargets,
                                     hasPersistedConversation,
                                     activePendingDraft,
@@ -1814,7 +1862,7 @@ fun CascadeChatScreen(
                                         isRunningOverride = isCascadeStreamingForDisplay,
                                         additionsOverride = totalAdditions,
                                         deletionsOverride = totalDeletions,
-                                        hasForkableStep = latestForkableStep != null && sessionForkTargets.isNotEmpty(),
+                                        hasForkableStep = latestForkableStepIndex != null && sessionForkTargets.isNotEmpty(),
                                         forkTargets = sessionForkTargets,
                                         isPersistedOverride = hasPersistedConversation,
                                         showOverview = activePendingDraft == null,
@@ -1840,7 +1888,7 @@ fun CascadeChatScreen(
                                         renameDraftTitle = rawTitle
                                         isRenameDialogVisible = true
                                     },
-                                    onFork = { target -> latestForkableStep?.let { fork(it.stepIndex, target) } },
+                                    onFork = { target -> latestForkableStepIndex?.let { fork(it, target) } },
                                     onBackgroundTasks = {
                                         onOpenActivityCenter()
                                     },
@@ -1875,6 +1923,7 @@ fun CascadeChatScreen(
         bottomBar = {
             Column(
                 modifier = Modifier
+                    .endBelow { topBarHeight.intValue }
                     .fillMaxWidth()
                     .background(colors.canvasObsidian)
                     .navigationBarsPadding()
@@ -1952,7 +2001,7 @@ fun CascadeChatScreen(
                     )
                 }
                 if (!coordinator.isVerificationMode &&
-                    DesktopVersionCompatibilityEvaluator.shouldPresent(compatAssessment, dismissedCompatKeys)
+                    showsVersionBanner(compatAssessment, dismissedCompatKeys, isAgentAsking = pendingWaitingStep != null)
                 ) {
                     DesktopCompatBanner(
                         assessment = compatAssessment,
@@ -2007,15 +2056,19 @@ fun CascadeChatScreen(
                     null
                 }
                 val dockInteraction = waitingForDock?.effectiveRequestedInteraction
-                val isQuestionGate = dockInteraction?.kind == RequestedInteraction.MemberKind.ASK_QUESTION ||
-                    dockInteraction?.kind == RequestedInteraction.MemberKind.ELICITATION
+                val isQuestionGate = dockInteraction?.isQuestion == true
                 val hasDockedApprovalCard = waitingForDock != null && dockInteraction != null && !isQuestionGate
 
                 val hideDuplicateApprovalBanner = hasDockedApprovalCard &&
                     waitingForDock != null &&
                     chatState.stepLoadErrorText?.startsWith("Approval failed:") == true &&
                     chatState.approvalFailureMessage(activeCascadeId, waitingForDock) != null
-                if (displayItems.isNotEmpty() && !hasInlineFailedBubble && !hideDuplicateApprovalBanner && !chatState.stepLoadErrorText.isNullOrBlank()) {
+                // The line at the end of the conversation says that the computer is away, and what waits to be sent.
+                val saysOnlyWhatTheOfflineLineSays = isOfflineReconnectingTopLevel && activeFailedSend == null &&
+                    StoredErrorWords.saysOnlyThatTheComputerIsAway(chatState.stepLoadErrorText)
+                if (displayItems.isNotEmpty() && !hasInlineFailedBubble && !hideDuplicateApprovalBanner &&
+                    !saysOnlyWhatTheOfflineLineSays && !chatState.stepLoadErrorText.isNullOrBlank()
+                ) {
                     val hasFailedSend = activeFailedSend != null
                     val missingSkill = MissingSkill.nameIn(activeFailedSend?.errorMessage)
                     Surface(
@@ -2097,15 +2150,12 @@ fun CascadeChatScreen(
 
                 val voiceContextHint = remember(
                     localDraftText,
-                    chatState.activeSteps,
+                    lastQuestions,
                     activeSummary?.title,
                 ) {
                     buildList {
                         localDraftText.trim().takeIf { it.isNotEmpty() }?.let(::add)
-                        chatState.activeSteps
-                            .mapNotNull { it.userInput?.trim()?.takeIf(String::isNotEmpty) }
-                            .takeLast(2)
-                            .forEach(::add)
+                        addAll(lastQuestions)
                         activeSummary?.title?.trim()
                             ?.takeIf { it.isNotEmpty() && it != "New Conversation" }
                             ?.let(::add)
@@ -2119,7 +2169,8 @@ fun CascadeChatScreen(
                     null
                 }
 
-                if (waitingForDock != null && dockInteraction != null && isQuestionGate) {
+                val questionPicks = remember(waitingForDock?.waitingInteractionKey) { QuestionPicks() }
+                if (waitingForDock != null && dockInteraction != null && isQuestionGate && !isChatAutocompleteVisible) {
                     DockedAgentQuestionPanel(
                         step = waitingForDock,
                         requested = dockInteraction,
@@ -2132,11 +2183,14 @@ fun CascadeChatScreen(
                                 decision = decision,
                             )
                         },
+                        picks = questionPicks,
                         queueCountLabel = pendingAskQueueCountLabel,
                         isSubmitting = chatState.isSubmittingApproval(activeCascadeId, waitingForDock),
                         failureMessage = chatState.approvalFailureMessage(activeCascadeId, waitingForDock)
                             ?.let { StoredErrorWords.unanswered(it, hostNameInSentences, lang, isCloudRelay) },
-                        modifier = Modifier.padding(start = style.spacing.screenHorizontal, end = style.spacing.screenHorizontal, top = 8.dp, bottom = 4.dp),
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .padding(start = style.spacing.screenHorizontal, end = style.spacing.screenHorizontal, top = 8.dp, bottom = style.spacing.s16),
                     )
                 }
 
@@ -2158,8 +2212,9 @@ fun CascadeChatScreen(
                     )
                 }
 
-                // Board 051/054/055: Docked approval card sits cleanly ABOVE the live composer
-                if (hasDockedApprovalCard && activeCascadeId in pendingApprovalChecks) {
+                // Above the composer. Suggestions stand in its place while they are open, right above what you type.
+                val showsApproval = hasDockedApprovalCard && !isChatAutocompleteVisible
+                if (showsApproval && activeCascadeId in pendingApprovalChecks) {
                     val health by coordinator.hostSyncHealthFlow.collectAsStateWithLifecycle()
                     ApprovalCheckButton(
                         connectionLostText = activeSummary
@@ -2170,13 +2225,15 @@ fun CascadeChatScreen(
                         computer = hostNameInSentences,
                         onCheck = { coordinator.requestApprovalCheck(activeCascadeId) },
                     )
-                } else if (hasDockedApprovalCard) {
+                } else if (showsApproval) {
                     val takeoverStep = waitingForDock!!
                     val takeoverInteraction = dockInteraction!!
                     Box(
                         modifier = Modifier
+                            // The composer is measured first, so the card gets what is left.
+                            .weight(1f, fill = false)
                             .fillMaxWidth()
-                            .padding(start = style.spacing.screenHorizontal, end = style.spacing.screenHorizontal, top = 8.dp, bottom = 4.dp),
+                            .padding(start = style.spacing.screenHorizontal, end = style.spacing.screenHorizontal, top = 8.dp, bottom = style.spacing.s16),
                     ) {
                         GenericFallbackInteractionCard(
                             step = takeoverStep,
@@ -2213,6 +2270,7 @@ fun CascadeChatScreen(
                             repoLabel = displayHeaderProject,
                             worktreeLabel = branchForPopover.ifBlank { null },
                             isDocked = true,
+                            isRoomLimited = true,
                             onExpandedChange = { expanded -> isDockedApprovalExpanded = expanded },
                             pendingAskIndex = 1,
                             pendingAskTotal = pendingWaitingCount.coerceAtLeast(1),
@@ -2244,7 +2302,10 @@ fun CascadeChatScreen(
                         localDraftText = box.draftWithout(command)
                         hasPendingLocalDraftEdit = true
                     },
-                    isSendBlocked = isUnsentPageSendBlocked && !isFeedbackDraft,
+                    // A question is answered in words, files alone are no answer.
+                    isSendBlocked = (isUnsentPageSendBlocked && !isFeedbackDraft) ||
+                        (isQuestionGate && workspaceState.attachedComposerChips.isNotEmpty() &&
+                            localDraftText.isBlank() && chatState.composerWorkflowCommand.isNullOrBlank()),
                     isHostOffline = isHeaderHostOffline && (isNoInternetTopLevel || isOfflinePairedTopLevel),
                     permissionPreset = activePermissionPreset,
                     modelPillParts = modelPillParts,
@@ -2254,6 +2315,9 @@ fun CascadeChatScreen(
                     isMidTurnStreaming = isMidTurnStreamingForDisplay && !isFeedbackDraft,
                     isWaitingForApproval = hasDockedApprovalCard,
                     isWaitingForQuestion = waitingForDock != null && dockInteraction != null && isQuestionGate,
+                    canStopWaiting = pendingWaitingStep != null &&
+                        !isHeaderHostOffline &&
+                        !coordinator.isTurnManuallyCancelled(activeCascadeId),
                     isExistingChat = displayItems.isNotEmpty() || chatState.activeSteps.isNotEmpty(),
                     isEditingQueuedMessage = activeEditingQueuedId != null,
                     onCancelQueuedEdit = { cancelEditingQueued() },
@@ -2273,16 +2337,10 @@ fun CascadeChatScreen(
                     onStop = {
                         voiceController.stopRecording()
                         effectiveSendScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                            try {
-                                coordinator.cancelActiveTurn(
-                                    cascadeId = activeCascadeId,
-                                    instanceUuidOverride = activeSummary?.originInstanceUuid,
-                                )
-                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                throw e
-                            } catch (_: Throwable) {
-                                // Best-effort cancel; local state already transitioned to cancelled.
-                            }
+                            coordinator.stopConversation(
+                                cascadeId = activeCascadeId,
+                                instanceUuidOverride = activeSummary?.originInstanceUuid,
+                            )
                         }
                     },
                     onSendWithStrategy = { overrideStrategy ->
@@ -2650,7 +2708,7 @@ fun CascadeChatScreen(
             isContentScrollable = isTimelineContentScrollable,
         )
         val pullToRefreshPolicy = evaluateChatPullToRefreshPolicy(
-            isVerificationMode = coordinator.isVerificationMode,
+            isVerificationMode = coordinator.isPictureMode,
             hasPendingDraft = activePendingDraft != null,
             activeCascadeId = activeCascadeId,
             isUnsentLocalNewConversation = isUnsentLocalDraft,
@@ -3259,7 +3317,10 @@ fun CascadeChatScreen(
             val isChatAutocompleteOpen = isChatSlashPopupOpen || chatMentionContext != null
             LaunchedEffect(isChatAutocompleteOpen) {
                 isChatAutocompleteVisible = isChatAutocompleteOpen
-                if (!isChatAutocompleteOpen) {
+                if (isChatAutocompleteOpen) {
+                    // The request steps aside and comes back closed.
+                    isDockedApprovalExpanded = false
+                } else {
                     chatAutocompleteActionHolder.selectHighlighted = null
                 }
             }
@@ -3554,7 +3615,7 @@ fun CascadeChatScreen(
                     }
                 }
                 var anchoredCascadeId by remember { mutableStateOf<String?>(null) }
-                val isContentOccludedBelowComposer by rememberIsLazyListContentOccludedBelow(listState)
+                val isContentOccludedBelowComposer by rememberIsLazyListContentOccludedBelow(listState, threshold = RoomBelowMessages)
                 val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
                 var programmaticScrollDepth by remember(activeCascadeId, listState) { mutableIntStateOf(0) }
                 var scrollToBottomJob by remember(activeCascadeId, listState) { mutableStateOf<Job?>(null) }
@@ -3594,7 +3655,6 @@ fun CascadeChatScreen(
                         last.id
                     }
                 }
-                val isTrailingAutoRailActive = false
                 val trailingDockedWaitingForRail = pendingWaitingStep?.takeIf { waiting ->
                     val req = waiting.effectiveRequestedInteraction
                     req != null &&
@@ -3602,94 +3662,53 @@ fun CascadeChatScreen(
                         req.kind != RequestedInteraction.MemberKind.ELICITATION
                 }
                 val shouldOffloadRowFlatten = !coordinator.isVerificationMode && renderedItems.size > 120
-                val flattenWindowKey = remember(
+                val rowsRequest = remember(
                     projectionVersionKey,
                     boundedWindow.visibleStartIndex,
                     boundedWindow.visibleEndIndexExclusive,
                     trailingDisplayItemId,
-                    isTrailingAutoRailActive,
                     trailingDockedWaitingForRail?.id,
-                ) {
-                    Triple(
-                        projectionVersionKey,
-                        boundedWindow.visibleStartIndex to boundedWindow.visibleEndIndexExclusive,
-                        Triple(trailingDisplayItemId, isTrailingAutoRailActive, trailingDockedWaitingForRail?.id),
-                    )
-                }
-                val syncFlattenedRows = remember(
-                    shouldOffloadRowFlatten,
-                    flattenWindowKey,
                     effectiveExpandedIds,
                     collapsedLiveIds,
                     chatState.additionalEvidenceStepsByGroup,
-                    trailingDisplayItemId,
                 ) {
+                    ChatRowsRequest(
+                        items = renderedItems,
+                        expandedGroupIds = effectiveExpandedIds,
+                        collapsedLiveGroupIds = collapsedLiveIds,
+                        additionalStepsByGroup = chatState.additionalEvidenceStepsByGroup,
+                        trailingItemId = trailingDisplayItemId,
+                        waitingStep = trailingDockedWaitingForRail,
+                        conversationItemCount = displayItems.size,
+                    )
+                }
+                val rowsMadeHere = remember(shouldOffloadRowFlatten, rowsRequest) {
                     if (shouldOffloadRowFlatten) {
                         null
                     } else {
-                        val flattened = CascadeTimelineRow.flatten(
-                            items = renderedItems,
-                            expandedEvidenceGroupIds = effectiveExpandedIds,
-                            trailingDisplayItemId = trailingDisplayItemId,
-                            additionalEvidenceStepsByGroup = chatState.additionalEvidenceStepsByGroup,
-                            initialExpandedStepLimit = CascadeTimelineRow.DEFAULT_INITIAL_EXPANDED_STEP_LIMIT,
-                            autoExpandTrailingRunning = isTrailingAutoRailActive,
-                            trailingWaitingStep = trailingDockedWaitingForRail,
-                            collapsedLiveEvidenceGroupIds = collapsedLiveIds,
-                        )
                         lastValidProjectionCache.publish(
                             cascadeId = activeCascadeId,
                             dataVersion = conversationDataVersion,
-                            rows = flattened,
+                            rows = rowsRequest.makeRows(),
                         )
                     }
                 }
-                val asyncFlattenedState by produceState<Pair<Pair<String, Long>, List<CascadeTimelineRow>>?>(
-                    initialValue = null,
-                    key1 = shouldOffloadRowFlatten,
-                    key2 = flattenWindowKey,
-                    key3 = Triple(effectiveExpandedIds, collapsedLiveIds, chatState.additionalEvidenceStepsByGroup),
-                ) {
-                    if (!shouldOffloadRowFlatten) {
-                        value = null
-                        return@produceState
-                    }
-                    val targetCid = activeCascadeId
-                    val targetVersion = conversationDataVersion
-                    val expandedIds = effectiveExpandedIds
-                    val collapsedLiveSnapshot = collapsedLiveIds
-                    val revealedIds = chatState.additionalEvidenceStepsByGroup
-                    val trailingId = trailingDisplayItemId
-                    val autoRail = isTrailingAutoRailActive
-                    val waitingForRail = trailingDockedWaitingForRail
-                    val itemsSnapshot = renderedItems
-                    val computed = withContext(Dispatchers.Default) {
-                        CascadeTimelineRow.flatten(
-                            items = itemsSnapshot,
-                            expandedEvidenceGroupIds = expandedIds,
-                            trailingDisplayItemId = trailingId,
-                            additionalEvidenceStepsByGroup = revealedIds,
-                            initialExpandedStepLimit = CascadeTimelineRow.DEFAULT_INITIAL_EXPANDED_STEP_LIMIT,
-                            autoExpandTrailingRunning = autoRail,
-                            trailingWaitingStep = waitingForRail,
-                            collapsedLiveEvidenceGroupIds = collapsedLiveSnapshot,
-                        )
-                    }
-                    value = (targetCid to targetVersion) to computed
+                val newestRowsRequest = rememberUpdatedState(rowsRequest)
+                // Another conversation, an undo or a list made here starts anew, so rows from before can't come back.
+                val rowsMadeAside = remember(activeCascadeId, conversationDataVersion, shouldOffloadRowFlatten) {
+                    mutableStateOf<List<CascadeTimelineRow>?>(null)
                 }
-                val rawRenderedRows = syncFlattenedRows ?: run {
-                    val matchingAsyncRows = asyncFlattenedState
-                        ?.takeIf { (identity, _) ->
-                            identity.first == activeCascadeId && identity.second == conversationDataVersion
-                        }
-                        ?.second
-                    lastValidProjectionCache.resolveForPendingAsyncFlatten(
-                        cascadeId = activeCascadeId,
-                        dataVersion = conversationDataVersion,
-                        asyncRowsForCurrentKey = matchingAsyncRows,
-                        hasExpectedItems = renderedItems.isNotEmpty(),
-                    )
+                LaunchedEffect(rowsMadeAside) {
+                    if (shouldOffloadRowFlatten) {
+                        makeChatRowsInTurn(newest = { newestRowsRequest.value }) { rowsMadeAside.value = it }
+                    }
                 }
+                val rawRenderedRows = rowsMadeHere ?: lastValidProjectionCache.resolveForPendingAsyncFlatten(
+                    cascadeId = activeCascadeId,
+                    dataVersion = conversationDataVersion,
+                    asyncRowsForCurrentKey = rowsMadeAside.value,
+                    hasExpectedItems = renderedItems.isNotEmpty(),
+                )
                 val renderedRows = remember(rawRenderedRows, isCascadeStreamingForDisplay, coordinator.isVerificationMode, activeCascadeId) {
                     val seenIds = HashSet<String>(rawRenderedRows.size)
                     var dupCount = 0
@@ -3987,7 +4006,7 @@ fun CascadeChatScreen(
                             delay(KEYBOARD_REST_MS)
                             previousViewportHeight = currentHeight
                             if (AntigravityScrollOcclusionMetrics.lazyListDistanceFromBottomPx(listState.layoutInfo) > 1 &&
-                                !coordinator.isVerificationMode &&
+                                !coordinator.isPictureMode &&
                                 isAutoScrollPinnedToBottom &&
                                 !isUserDragging &&
                                 !isPreparingLocalBatch &&
@@ -4352,22 +4371,22 @@ fun CascadeChatScreen(
                 }
 
                 val coldRevealAlpha = remember(activeCascadeId) {
-                    Animatable(if (coordinator.isVerificationMode || style.reducedMotion || !hadEmptyCanvasBeforeContent) 1f else 0f)
+                    Animatable(if (coordinator.isPictureMode || style.reducedMotion || !hadEmptyCanvasBeforeContent) 1f else 0f)
                 }
                 val coldRevealOffsetPx = remember(activeCascadeId) {
-                    Animatable(if (coordinator.isVerificationMode || style.reducedMotion || !hadEmptyCanvasBeforeContent) 0f else 18f)
+                    Animatable(if (coordinator.isPictureMode || style.reducedMotion || !hadEmptyCanvasBeforeContent) 0f else 18f)
                 }
                 LaunchedEffect(
                     activeCascadeId,
                     renderedRows.isNotEmpty(),
                     isUnderBars,
-                    coordinator.isVerificationMode,
+                    coordinator.isPictureMode,
                     style.reducedMotion,
                 ) {
                     if (renderedRows.isNotEmpty() && !isUnderBars) {
                         hadEmptyCanvasBeforeContent = false
                         if (coldRevealAlpha.value < 1f) {
-                            if (coordinator.isVerificationMode || style.reducedMotion) {
+                            if (coordinator.isPictureMode || style.reducedMotion) {
                                 coldRevealAlpha.snapTo(1f)
                                 coldRevealOffsetPx.snapTo(0f)
                             } else {
@@ -4409,10 +4428,10 @@ fun CascadeChatScreen(
                         isReturningToPlace = false
                     }
 
-                    if (!coordinator.isVerificationMode && renderedRows.isNotEmpty()) {
+                    if (!coordinator.isPictureMode && renderedRows.isNotEmpty()) {
                         val isInitialAnchor = anchoredCascadeId != activeCascadeId
                         if (shouldSnapListToBottomOnTailFollow(
-                                isVerificationMode = coordinator.isVerificationMode,
+                                isVerificationMode = coordinator.isPictureMode,
                                 hasRenderedRows = renderedRows.isNotEmpty(),
                                 isInitialAnchor = isInitialAnchor,
                                 didBackfillHistoryPrepend = didBackfillHistoryPrepend,
@@ -4459,7 +4478,7 @@ fun CascadeChatScreen(
                 }
 
                 val opensAtInlineDemoApproval = shouldOpenDemoChatAtInlineApproval(
-                    isVerificationMode = coordinator.isVerificationMode,
+                    isVerificationMode = coordinator.isPictureMode,
                     hasPendingApproval = pendingWaitingStep != null,
                     hasRenderedRows = renderedRows.isNotEmpty(),
                 )
@@ -4913,10 +4932,13 @@ fun CascadeChatScreen(
                     ChatRowSpacingPolicy.topGapsDp(
                         rows = renderedRows,
                         isDrawnElsewhere = { step ->
-                            !coordinator.isVerificationMode &&
-                                step.isWaitingForUser &&
-                                step.effectiveRequestedInteraction != null &&
-                                step.id !in supersededWaitingStepIds
+                            step.isWaitingForUser && (
+                                step.isToolOrPage || (
+                                    !coordinator.isVerificationMode &&
+                                        step.effectiveRequestedInteraction != null &&
+                                        step.id !in supersededWaitingStepIds
+                                    )
+                                )
                         },
                     )
                 }
@@ -4975,7 +4997,7 @@ fun CascadeChatScreen(
                     LocalOpenSwarmBoardHandler provides onOpenSwarmBoard,
                     LocalIsParentListScrolling provides isChatListScrollingForMedia,
                 ) {
-                val allowTailRowFadeIn = !coordinator.isVerificationMode &&
+                val allowTailRowFadeIn = !coordinator.isPictureMode &&
                     !style.reducedMotion &&
                     hasSettledInitialScroll &&
                     isAutoScrollPinnedToBottom &&
@@ -4994,7 +5016,7 @@ fun CascadeChatScreen(
                             translationY = coldRevealOffsetPx.value
                         }
                         .keepsEndInView(listState) {
-                            !coordinator.isVerificationMode && isAutoScrollPinnedToBottom && !isUserDragging && !isPreparingLocalBatch
+                            !coordinator.isPictureMode && isAutoScrollPinnedToBottom && !isUserDragging && !isPreparingLocalBatch
                         }
                         .antigravityInteractiveScrollDismissIme()
                         .testTag("chat-steps-list"),
@@ -5002,7 +5024,7 @@ fun CascadeChatScreen(
                         start = style.spacing.screenHorizontal,
                         end = style.spacing.screenHorizontal,
                         top = TopBarPolicy.contentTop().dp,
-                        bottom = 20.dp,
+                        bottom = RoomBelowMessages,
                     ),
                     verticalArrangement = if (renderedRows.isEmpty()) Arrangement.Bottom else ChatShortListArrangement,
                 ) {
@@ -5110,7 +5132,7 @@ fun CascadeChatScreen(
                                     isOpen = isOpen || row.isExpanded,
                                     isTrailingItem = row.isTrailingItem,
                                     isSessionStreaming = isGroupStreaming,
-                                    isVerificationMode = coordinator.isVerificationMode,
+                                    isVerificationMode = coordinator.isPictureMode,
                                     resolvedOutcome = resolvedOutcome,
                                     workspacePath = activeSummary?.workspaceUri,
                                     onToggle = {
@@ -5131,7 +5153,7 @@ fun CascadeChatScreen(
                             is CascadeTimelineRow.ToolGroup -> {
                                 StepsRailToolGroupRow(
                                     row = row,
-                                    animated = !coordinator.isVerificationMode,
+                                    animated = !coordinator.isPictureMode,
                                     onToggle = {
                                         coordinator.chatStore.toggleEvidenceGroupExpanded(row.id)
                                     },
@@ -5151,7 +5173,7 @@ fun CascadeChatScreen(
                                     position = row.position,
                                     isLiveTail = row.isLiveTail,
                                     turnStartedAtEpochMs = null,
-                                    animated = !coordinator.isVerificationMode,
+                                    animated = !coordinator.isPictureMode,
                                     onOpenFileDiff = onOpenFileDiff,
                                     onOpenPlanReview = onOpenPlanReview,
                                     onOpenArtifactPreview = { uri -> inspectedArtifactUri = uri },
@@ -5162,6 +5184,7 @@ fun CascadeChatScreen(
                                     onOpenFullScreenCommand = { preview ->
                                         fullScreenCommandOutputPreview = preview
                                     },
+                                    onOpenToolDetails = { toolDetailsStep = it },
                                     hostLabel = hostNameInSentences,
                                     workspacePath = activeSummary?.workspaceUri,
                                 )
@@ -5204,7 +5227,7 @@ fun CascadeChatScreen(
                                     label = row.label,
                                     position = row.position,
                                     turnStartedAtEpochMs = activeTurnStartedAtEpochMs,
-                                    animated = !coordinator.isVerificationMode,
+                                    animated = !coordinator.isPictureMode,
                                 )
                             }
 
@@ -5244,6 +5267,19 @@ fun CascadeChatScreen(
                                     } else {
                                         null
                                     }
+                                val reply = step.finalReplyText
+                                val firstKnownStep = chatState.activeSteps.firstOrNull()?.stepIndex
+                                val namedAutomations = remember(
+                                    reply, workspaceState.automations, automationsComputer, activeComputerId, firstKnownStep,
+                                ) {
+                                    AutomationMentions.newlyNamed(
+                                        prose = reply.orEmpty(),
+                                        stepIndex = step.stepIndex,
+                                        automations = workspaceState.automations,
+                                        originInstanceUuid = automationsComputer,
+                                        activeInstanceUuid = activeComputerId,
+                                    ) { chatState.activeSteps }
+                                }
                                 Box(
                                     modifier = Modifier.padding(
                                         top = (rowTopGaps[row.id] ?: 0).dp,
@@ -5284,7 +5320,7 @@ fun CascadeChatScreen(
                                     canRetryError = !isCascadeStreaming &&
                                         (step.isErrorMessageStep || step.showsStepError) &&
                                         terminalErrorStepIndex == step.stepIndex,
-                                    isVerificationMode = coordinator.isVerificationMode,
+                                    isVerificationMode = coordinator.isPictureMode,
                                     isSupersededWaiting = step.id in supersededWaitingStepIds,
                                     isDockedLiveApproval = !coordinator.isVerificationMode &&
                                         step.effectiveRequestedInteraction != null,
@@ -5310,41 +5346,52 @@ fun CascadeChatScreen(
                                         }
                                     },
                                     isBackendOnline = canReplayQueuedNow,
-                                    automations = workspaceState.automations,
+                                    namedAutomations = namedAutomations,
                                     onTurnOnAutomation = { autoItem ->
                                         scope.launch {
                                             val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
-                                            coordinator.workspaceStore.resumeAutomation(client = rpc, automationId = autoItem.id)
+                                            val computer = autoItem.originInstanceUuid.orEmpty()
+                                            coordinator.workspaceStore.resumeAutomation(rpc, autoItem.id, computer)
                                             coordinator.presentAutomationActionError(autoItem.id)
                                         }
                                     },
                                     onPauseAutomation = { autoItem ->
                                         scope.launch {
                                             val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
-                                            coordinator.workspaceStore.pauseAutomation(client = rpc, automationId = autoItem.id)
+                                            val computer = autoItem.originInstanceUuid.orEmpty()
+                                            coordinator.workspaceStore.pauseAutomation(rpc, autoItem.id, computer)
                                             coordinator.presentAutomationActionError(autoItem.id)
                                         }
                                     },
                                     onRunAutomationNow = { autoItem ->
                                         scope.launch {
-                                            coordinator.runAutomationNow(automationId = autoItem.id)
+                                            coordinator.runAutomationNow(
+                                                automationId = autoItem.id,
+                                                originInstanceUuid = autoItem.originInstanceUuid.orEmpty(),
+                                            )
                                             coordinator.presentAutomationActionError(autoItem.id)
                                         }
                                     },
+                                    onEditAutomation = onEditAutomation,
                                     onOpenAutomationRun = { autoItem ->
-                                        val runCascadeId = autoItem.recentRuns.firstOrNull()?.cascadeId
-                                        if (!runCascadeId.isNullOrBlank()) {
+                                        val runCascadeId = autoItem.lastRunCascadeId
+                                        // Without a conversation of its run there is still the page that lists the runs.
+                                        if (runCascadeId.isNullOrBlank()) {
+                                            onOpenAutomation(autoItem)
+                                        } else {
                                             onOpenConversation(runCascadeId)
                                         }
                                     },
                                     onCancelAutomationRun = { autoItem ->
-                                        val runCascadeId = autoItem.recentRuns.firstOrNull()?.cascadeId
-                                        if (!runCascadeId.isNullOrBlank()) {
-                                            scope.launch {
-                                                val rpc = coordinator.connectionStore.activeClient()
-                                                if (rpc != null) {
-                                                    runCatching { rpc.cancelCascadeInvocation(runCascadeId) }
-                                                }
+                                        val runCascadeId = autoItem.lastRunCascadeId
+                                        scope.launch {
+                                            if (runCascadeId.isNullOrBlank()) {
+                                                val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
+                                                val computer = autoItem.originInstanceUuid.orEmpty()
+                                                coordinator.workspaceStore.pauseAutomation(rpc, autoItem.id, computer)
+                                                coordinator.presentAutomationActionError(autoItem.id)
+                                            } else {
+                                                coordinator.stopConversation(runCascadeId, autoItem.originInstanceUuid)
                                             }
                                         }
                                     },
@@ -5452,6 +5499,7 @@ fun CascadeChatScreen(
                                     onOpenFullScreenCommand = { preview ->
                                         fullScreenCommandOutputPreview = preview
                                     },
+                                    onOpenToolDetails = { toolDetailsStep = it },
                                     hostLabel = hostNameInSentences,
                                     isCloudRelay = isCloudRelay,
                                     workspacePath = activeSummary?.workspaceUri,
@@ -5605,7 +5653,7 @@ fun CascadeChatScreen(
                                     null
                                 },
                                 showClock = trailingLiveStatus.showsClock,
-                                animated = !coordinator.isVerificationMode,
+                                animated = !coordinator.isPictureMode,
                                 modifier = Modifier.testTag("row-live-running-turn"),
                             )
                         }
@@ -5662,7 +5710,7 @@ fun CascadeChatScreen(
                                 isNoInternet = isNoInternet,
                                 pendingOutboxCount = chatState.pendingOutboxCount,
                                 lastSyncedAtMs = lastSyncedAtMs(chatState.activeSteps, activeSummary),
-                                animated = !coordinator.isVerificationMode,
+                                animated = !coordinator.isPictureMode,
                                 modifier = Modifier.padding(
                                     top = ChatRowSpacingPolicy.WORK_LINE_TOP_DP.dp,
                                     bottom = ChatRowSpacingPolicy.WORK_LINE_BOTTOM_DP.dp,
@@ -5676,7 +5724,7 @@ fun CascadeChatScreen(
                             BackgroundTasksLine(
                                 count = runningTaskCount,
                                 isUnderLiveLine = trailingLiveStatus != null && !hasTrailingQueuedBubbles && !isOfflineReconnecting,
-                                animated = !coordinator.isVerificationMode,
+                                animated = !coordinator.isPictureMode,
                                 onClick = onOpenActivityCenter,
                                 modifier = Modifier.testTag("row-background-tasks"),
                             )
@@ -5696,8 +5744,27 @@ fun CascadeChatScreen(
                     count = activeUnreadCount,
                     isChinese = lang.isChinese,
                 )
+                // Text that goes on under the composer fades out over its last 36 dp; at the end there is nothing to fade.
+                if (isContentOccludedBelowComposer) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(ComposerEdgeFade)
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        colors.canvasObsidian.copy(alpha = 0f),
+                                        colors.canvasObsidian,
+                                    ),
+                                ),
+                            )
+                            .testTag("chat-composer-fade"),
+                    )
+                }
+
                 AntigravityScrollToBottomOverlay(
-                    visible = (coordinator.isVerificationMode || hasSettledInitialScroll || !isAutoScrollPinnedToBottom) &&
+                    visible = (coordinator.isPictureMode || hasSettledInitialScroll || !isAutoScrollPinnedToBottom) &&
                         (isContentOccludedBelowComposer || boundedWindow.trimmedSuffixCount > 0) &&
                         renderedItems.isNotEmpty(),
                     onClick = {
@@ -5738,7 +5805,7 @@ fun CascadeChatScreen(
                         }
                     },
                     modifier = Modifier.align(Alignment.BottomCenter),
-                    animated = !coordinator.isVerificationMode,
+                    animated = !coordinator.isPictureMode,
                     unreadCount = activeUnreadCount,
                     unreadBadgeLabel = activeUnreadBadgeLabel,
                     contentDescription = tr("Scroll to bottom", "滚动到底部"),
@@ -5790,7 +5857,7 @@ fun CascadeChatScreen(
                 AntigravityFloatingLoadingPill(
                     title = pillKind.words(computerName).orEmpty(),
                     showsTitle = pillPhase >= LoadingPhase.SAYS,
-                    animated = !coordinator.isVerificationMode,
+                    animated = !coordinator.isPictureMode,
                     onRetry = if (pillPhase == LoadingPhase.WAY_OUT) {
                         {
                             pillWait.startAgain()
@@ -5811,7 +5878,7 @@ fun CascadeChatScreen(
                 AntigravityPullToRefreshIndicator(
                     state = pullRefreshState,
                     isRefreshing = isPullRefreshing,
-                    animated = !coordinator.isVerificationMode,
+                    animated = !coordinator.isPictureMode,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .testTag("chat-pull-refresh-indicator"),
@@ -6420,6 +6487,15 @@ fun CascadeChatScreen(
         )
     }
 
+    toolDetailsStep?.let { opened ->
+        ToolDetailsBottomSheet(
+            // It may still run: what comes back while the sheet is open is shown in it.
+            step = remember(chatState.activeSteps, opened) { chatState.activeSteps.lastOrNull { it.id == opened.id } ?: opened },
+            workspacePath = activeSummary?.workspaceUri,
+            onDismiss = { toolDetailsStep = null },
+        )
+    }
+
     fullScreenCommandOutputPreview?.let { preview ->
         ApprovalCommandDetailBottomSheet(
             preview = ApprovalCommandDetailPreview.fromCommandOutput(preview = preview),
@@ -6546,6 +6622,53 @@ fun CascadeChatScreen(
 /** The box of a conversation that doesn't exist yet. Home has a box of its own. */
 private const val NEW_CONVERSATION_BOX = "new-conversation"
 
+/** The instance from before while [value] equals it, so whoever is given it is not composed for a list with the same content. */
+@Composable
+private fun <T> rememberSame(value: T): T {
+    val kept = remember { Kept(value) }
+    if (kept.value != value) kept.value = value
+    return kept.value
+}
+
+private class Kept<T>(var value: T)
+
+/** It is answered in words or by picking, not with Allow. */
+private val RequestedInteraction.isQuestion: Boolean
+    get() = kind == RequestedInteraction.MemberKind.ASK_QUESTION || kind == RequestedInteraction.MemberKind.ELICITATION
+
+@Composable
+private fun isKeyboardUp(): Boolean {
+    val keyboard = WindowInsets.ime
+    val density = LocalDensity.current
+    // Its height changes with every frame while it slides.
+    val isUp by remember(keyboard, density) { derivedStateOf { keyboard.getBottom(density) > 0 } }
+    return isUp
+}
+
+/** What stands at the bottom grows as far as the bar at the top and no further, so the composer never goes behind the keyboard. */
+internal fun Modifier.endBelow(barHeight: () -> Int): Modifier = layout { measurable, constraints ->
+    val room = if (constraints.hasBoundedHeight) {
+        (constraints.maxHeight - barHeight()).coerceAtLeast(constraints.minHeight)
+    } else {
+        constraints.maxHeight
+    }
+    val placeable = measurable.measure(constraints.copy(maxHeight = room))
+    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+}
+
+/** The bar about an old Antigravity steps aside while the agent asks something, and comes back after the answer. */
+internal fun showsVersionBanner(
+    assessment: DesktopCompatibilityAssessment,
+    dismissedKeys: Set<String>,
+    isAgentAsking: Boolean,
+): Boolean = !isAgentAsking && DesktopVersionCompatibilityEvaluator.shouldPresent(assessment, dismissedKeys)
+
+/** Kept free under the last message. As long as only this is hidden, the message is in view and needs no button to it. */
+private val RoomBelowMessages = 20.dp
+
+/** How much of the text over the composer fades out (`v2-and-chat-type-open`). */
+private val ComposerEdgeFade = 36.dp
+
 /**
  * The composer of a conversation: [PocketIonComposerChrome] with the text, what is attached to it, and while
  * someone speaks the words that were said. The text field stays the same one with one line and with more, so the
@@ -6572,6 +6695,7 @@ private fun ChatComposerCard(
     isMidTurnStreaming: Boolean = false,
     isWaitingForApproval: Boolean = false,
     isWaitingForQuestion: Boolean = false,
+    canStopWaiting: Boolean = false,
     isExistingChat: Boolean = true,
     isEditingQueuedMessage: Boolean = false,
     onCancelQueuedEdit: () -> Unit = {},
@@ -6610,7 +6734,7 @@ private fun ChatComposerCard(
         isWaitingForApproval = isWaitingForApproval,
         isWaitingForQuestion = isWaitingForQuestion,
         isExistingChat = isExistingChat,
-        isHostOffline = isHostOffline,
+        canWaitForComputer = isHostOffline && !isSendBlocked,
         isEditingQueuedMessage = isEditingQueuedMessage,
     )
 
@@ -6664,6 +6788,7 @@ private fun ChatComposerCard(
                     isRunning = isCascadeStreaming,
                     isSendBlocked = isSendBlocked,
                     isWaitingForInput = isWaitingForApproval || isWaitingForQuestion,
+                    canStopWaiting = canStopWaiting,
                     isHostOffline = isHostOffline,
                     isEditingQueuedMessage = isEditingQueuedMessage,
                     isVoiceActive = isVoiceActive,
@@ -6835,7 +6960,9 @@ private fun ChatComposerCard(
                 },
             )
         }
-        if (isComposerExpanded && !isVoiceActive) {
+        // What the agent asks needs the room over the keyboard more than the model does.
+        val isRoomForAsk = (isWaitingForApproval || isWaitingForQuestion) && isKeyboardUp()
+        if (isComposerExpanded && !isVoiceActive && !isRoomForAsk) {
             ComposerModelLine(modelPillParts, modelTestTag = "composer-btn-model", onOpenModel = openModel)
         }
     }

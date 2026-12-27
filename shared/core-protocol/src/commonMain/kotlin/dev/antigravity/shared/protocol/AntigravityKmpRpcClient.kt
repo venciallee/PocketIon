@@ -545,6 +545,10 @@ public class AntigravityKmpRpcClient(
             "GetRevisionArtifact",
         )
         private const val MODEL_FLAG = "--model"
+        private const val TITLE_FLAG = "--title"
+
+        /** Cron, `agentapi`, `new-conversation` and the instructions. */
+        private const val OLDER_SCHEDULE_ARGS = 4
         private const val BULK_PAYLOAD_BYTE_THRESHOLD: Int = 32 * 1024
         private const val DESKTOP_SHEDDING_RECOVERY_SUCCESS_THRESHOLD: Int = 2
         // Best-effort workspace file/folder search RPCs that walk disk on Desktop (`RipgrepSearchFiles` /
@@ -23197,7 +23201,7 @@ public class AntigravityKmpRpcClient(
         val promptText = if (dashIdx >= 0 && dashIdx + 1 < args.size) {
             args.drop(dashIdx + 1).joinToString(" ").trim()
         } else {
-            descriptionText.ifEmpty { displayName }
+            olderSchedulePrompt(args).takeIf { isSchedule && it.isNotEmpty() } ?: descriptionText.ifEmpty { displayName }
         }
         val modelArg = if (isSchedule) scheduleModelArg(if (dashIdx >= 0) args.take(dashIdx) else args) else null
         val modelBadge = scheduleModelBadge(modelArg)
@@ -23267,6 +23271,27 @@ public class AntigravityKmpRpcClient(
     private fun scheduleModelBadge(modelArg: String?): String {
         if (modelArg == null) return "Flash"
         return DirectOnePlatformCodec.shortModelBadge(modelArg).takeUnless { it == "Cloud" } ?: modelArg
+    }
+
+    /**
+     * The instructions of a schedule saved without `--` in front of them: what is left after the cron, the command and its flags.
+     *
+     * Swift twin: `AutomationScheduleCodec.parseScheduleArgs`.
+     */
+    private fun olderSchedulePrompt(args: List<String>): String {
+        if (args.size < OLDER_SCHEDULE_ARGS) return ""
+        var rest = args.drop(1)
+        if (rest.firstOrNull() == "agentapi") rest = rest.drop(1)
+        if (rest.firstOrNull() == "new-conversation") rest = rest.drop(1)
+        val words = mutableListOf<String>()
+        var index = 0
+        while (index < rest.size) {
+            val token = rest[index]
+            val takesTheNext = (token == MODEL_FLAG || token == TITLE_FLAG) && index + 1 < rest.size
+            if (!token.startsWith("--")) words += token
+            index += if (takesTheNext) 2 else 1
+        }
+        return words.joinToString(" ").trim()
     }
 
     /** `--model=X` or `--model X` among the flags of a schedule. */

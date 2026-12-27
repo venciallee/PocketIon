@@ -62,8 +62,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.components.FullScreenImagePreviewDialog
@@ -75,6 +79,7 @@ import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.isAccessibilityTextSize
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeModelConfig
@@ -205,7 +210,7 @@ internal fun isComposerExpandedState(
  * (`v2-ds-composer-model` / `v2-and-typing`):
  * - Hugs its text with no fixed max width cap; only when the toolbar row runs out of room does
  *   the model name shorten in the middle (`Gemini…4 Neon`), keeping the version, while the effort
- *   level never shortens.
+ *   level never shortens. With larger text it isn't cut: it [wraps] on a line of its own, see [ComposerModelRoom].
  * - Animates label transitions (`150ms`) and width changes (`spring 0.30 / 0.82`).
  */
 @Composable
@@ -214,6 +219,7 @@ internal fun ComposerModelAssistChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    wraps: Boolean = isAccessibilityTextSize(),
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -221,7 +227,11 @@ internal fun ComposerModelAssistChip(
     val chipCd = remember(parts, lang) {
         formatComposerModelChipAccessibilityLabel(parts, lang)
     }
-    // At the usual sizes 32; it grows with its text at the largest ones.
+    if (wraps) {
+        ComposerModelWrappingChip(parts, chipCd, onClick, modifier, enabled)
+        return
+    }
+    // At the usual size 32; it grows with its text.
     val chipHeight = with(LocalDensity.current) {
         maxOf(style.spacing.s32, style.typography.labelLarge.lineHeight.toDp() + style.spacing.s12)
     }
@@ -260,7 +270,7 @@ internal fun ComposerModelAssistChip(
                 )
                 if (!targetParts.effort.isNullOrBlank()) {
                     Text(
-                        text = "· ${targetParts.effort}",
+                        text = effortBehindName(targetParts.effort),
                         style = style.typography.bodyMedium,
                         color = colors.inkSecondary,
                         maxLines = 1,
@@ -277,6 +287,81 @@ internal fun ComposerModelAssistChip(
         )
     }
 }
+
+private fun effortBehindName(effort: String): String = "· $effort"
+
+/** How wide [ComposerModelAssistChip] is on one line when nothing of it is cut. */
+@Composable
+internal fun composerModelChipWidth(parts: ComposerModelPillParts): Int {
+    val style = LocalPocketIonStyle.current
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(parts, style, measurer, density) {
+        fun width(text: String, textStyle: TextStyle) = measurer.measure(text, textStyle, softWrap = false, maxLines = 1).size.width
+        val texts = listOfNotNull(
+            width(parts.name, style.typography.labelLarge),
+            parts.effort?.takeIf(String::isNotBlank)?.let { width(effortBehindName(it), style.typography.bodyMedium) },
+        )
+        with(density) {
+            val around = style.spacing.s12.roundToPx() + style.iconSizes.row.roundToPx() + style.spacing.s8.roundToPx()
+            texts.sum() + texts.size * style.spacing.s6.roundToPx() + around
+        }
+    }
+}
+
+/** On a line of its own under the text it wraps: nothing is cut. */
+@Composable
+private fun ComposerModelWrappingChip(
+    parts: ComposerModelPillParts,
+    spoken: String,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    enabled: Boolean,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    // Its spaces don't break, so the effort goes to the next line in one piece.
+    val effort = parts.effort?.takeIf(String::isNotBlank)?.let { "· $it".replace(' ', NO_BREAK_SPACE) }
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.semantics { contentDescription = spoken },
+        shape = RoundedCornerShape(style.radii.sm8),
+        color = Color.Transparent,
+        contentColor = colors.inkReading,
+        border = BorderStroke(style.metrics.dividerThickness, colors.outlineControl),
+    ) {
+        Row(
+            modifier = Modifier.padding(
+                start = style.spacing.s12,
+                end = style.spacing.s8,
+                top = style.spacing.s6,
+                bottom = style.spacing.s6,
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(style.spacing.s6),
+        ) {
+            Text(
+                text = buildAnnotatedString {
+                    append(parts.name)
+                    if (effort != null) {
+                        withStyle(style.typography.bodyMedium.toSpanStyle().copy(color = colors.inkSecondary)) { append(" $effort") }
+                    }
+                },
+                style = style.typography.labelLarge,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Icon(
+                imageVector = LineGlyphs.ChevronDown,
+                contentDescription = null,
+                tint = colors.inkSecondary,
+                modifier = Modifier.size(style.iconSizes.row),
+            )
+        }
+    }
+}
+
+private const val NO_BREAK_SPACE = '\u00A0'
 
 /**
  * Normalizes a model display name for the single-line Home composer pill (`Gemini 4 Neon ⌄`),
@@ -573,6 +658,14 @@ private fun readBoundedBytes(stream: java.io.InputStream, maxBytes: Int): ByteAr
     }
     return buffer.toByteArray()
 }
+
+/** For files that were read while others came in: no two have the same name. */
+internal fun List<ComposerAttachmentChip>.withUniqueLabels(taken: List<ComposerAttachmentChip>): List<ComposerAttachmentChip> =
+    fold(emptyList()) { added, chip ->
+        val existing = (taken + added).mapTo(mutableSetOf()) { it.label }
+        val label = makeUniqueLabel(chip.label, chip.label.substringAfterLast('.', "bin"), existing)
+        added + chip.copy(label = label, targetUri = chip.targetUri?.let { it.removeSuffix(chip.label) + label })
+    }
 
 private fun makeUniqueLabel(preferred: String, ext: String, existing: Set<String>): String {
     if (preferred !in existing) return preferred

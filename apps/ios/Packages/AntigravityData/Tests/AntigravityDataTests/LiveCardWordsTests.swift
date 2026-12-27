@@ -40,6 +40,20 @@ struct LiveCardWordsTests {
         #expect(Item.line(.failed, computer: "Cloud", done: 0, of: 0, .zhHans) == "云端 · 失败")
     }
 
+    @Test("The state of a finished conversation stands apart from its computer, so that only the name is cut")
+    func nameAndState() {
+        func parts(_ subtitle: String, _ language: AppLanguage) -> [String?] {
+            let parts = Item(id: "a", title: "Demo", subtitle: subtitle, phase: .unread, trailingLabel: "")
+                .nameAndState(language)
+            return [parts.name, parts.state]
+        }
+        #expect(parts(Item.line(.unread, computer: "MacBook Pro", done: 0, of: 0, .english), .english) == ["MacBook Pro", "New reply"])
+        #expect(parts(Item.line(.unread, computer: "书房 · Mac", done: 0, of: 0, .zhHans), .zhHans) == ["书房 · Mac", "新回复"])
+        #expect(parts("MacBook Pro · new reply", .english) == ["MacBook Pro", "new reply"])
+        // Words that came from an older version of the app stay whole.
+        #expect(parts("New reply on MacBook Pro", .english) == [nil, "New reply on MacBook Pro"])
+    }
+
     @Test("A computer without a name is never called Host or Desktop", arguments: ["", "Desktop", "Host", "Antigravity Desktop"])
     func unnamed(name: String) {
         #expect(Item.line(.unread, computer: name, done: 0, of: 0, .english) == "This computer · New reply")

@@ -390,9 +390,9 @@ public struct ChatComposerView: View {
         if canSendDraft {
             return .send
         }
-        // Check `!isHomeComposer` BEFORE `store.isCascadeStreamingForDisplay` so Home composer
+        // Check `!isHomeComposer` BEFORE `store.canStopTurnFromComposer` so Home composer
         // never evaluates or subscribes to active-chat `stepsByCascadeId` when empty.
-        if !isHomeComposer && store.isCascadeStreamingForDisplay {
+        if !isHomeComposer && store.canStopTurnFromComposer {
             return .stop
         }
         return .mic
@@ -472,7 +472,8 @@ public struct ChatComposerView: View {
             return lang.t("Edit message (empty to unsend)…", "编辑消息（清空即撤回）…")
         }
         if !isHomeComposer {
-            if isHostOffline {
+            // Only where a message can wait: the first one of a new conversation can't, its Send is off.
+            if isHostOffline && !isSendBlocked {
                 return lang.t("Queue a message for when it’s back", "离线排队，恢复连接后自动发送")
             }
             if resolvedIsWaitingForQuestion {
@@ -1161,6 +1162,7 @@ public struct ChatComposerView: View {
         .lineLimit(1...PocketIonMetrics.Composer.maxVisibleLines)
         .pocketIonFont(.callout)
         .foregroundStyle(AntigravityTheme.inkReading)
+        .tint(AntigravityTheme.accentPeriwinkle)
         .focused($isInputFocused)
         .onChange(of: currentDraftText) { _, newValue in
             voiceManager.handleDraftTextChanged(newValue)
@@ -1917,14 +1919,17 @@ public struct ChatComposerView: View {
             return nil
         }()
         let didDispatch: Bool
+        var isEmptiedAlready = false
         if isSendNowAction, let onSendNow {
             onSendNow(takeMessageWithCommand(trimmed))
             didDispatch = true
-        } else if resolvedIsWaitingForQuestion, let onSubmitQuestionAnswer {
-            onSubmitQuestionAnswer(takeMessageWithCommand(trimmed))
-            didDispatch = true
-        } else if resolvedIsWaitingForApproval, let onSubmitApprovalFeedback {
-            onSubmitApprovalFeedback(takeMessageWithCommand(trimmed))
+        } else if let onAnswer = resolvedIsWaitingForQuestion ? onSubmitQuestionAnswer
+            : resolvedIsWaitingForApproval ? onSubmitApprovalFeedback : nil {
+            // Emptied before, not after: an answer that isn't taken is back in the field at once.
+            isEmptiedAlready = true
+            let answer = takeMessageWithCommand(trimmed)
+            setCurrentDraftText("")
+            onAnswer(answer)
             didDispatch = true
         } else if let onSubmitDraft {
             onSubmitDraft(trimmed)
@@ -1939,7 +1944,7 @@ public struct ChatComposerView: View {
             )
         }
         if didDispatch {
-            setCurrentDraftText("")
+            if !isEmptiedAlready { setCurrentDraftText("") }
             if !attachedChipLabels.isEmpty {
                 attachedChipLabels.removeAll()
             }
@@ -1984,6 +1989,7 @@ private struct ComposerModelChipView: View {
     let lang: AppLanguage
     let reduceMotion: Bool
     let onTap: () -> Void
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         let parts = ComposerModelChipFormatting.formatParts(
@@ -1999,42 +2005,78 @@ private struct ComposerModelChipView: View {
         Button {
             onTap()
         } label: {
-            HStack(spacing: 5) {
-                Text(parts.modelName)
-                    .pocketIonFont(.subheadSemibold)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .layoutPriority(0)
-                    .contentTransition(.numericText())
-
-                if let effort = parts.effortLabel, !effort.isEmpty {
-                    Text("· \(effort)")
-                        .pocketIonFont(.subhead)
-                        .fontWeight(.medium)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
+            if textSize.isAccessibilitySize {
+                // On its own line under the text there is room to wrap, so nothing is cut.
+                let shape = RoundedRectangle(cornerRadius: PocketIonMetrics.Composer.button / 2, style: .continuous)
+                HStack(spacing: PocketIonSpacing.s4) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: PocketIonSpacing.s4) {
+                            name(parts).fixedSize()
+                            effort(parts, dot: true).fixedSize()
+                        }
+                        VStack(alignment: .leading, spacing: 0) {
+                            name(parts)
+                            effort(parts, dot: false)
+                        }
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                    chevron
+                }
+                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.vertical, PocketIonSpacing.s6)
+                .frame(minHeight: PocketIonMetrics.Composer.button)
+                .antigravityFlatLiquidGlass(in: shape, isInteractive: true)
+                .contentShape(shape)
+            } else {
+                HStack(spacing: 5) {
+                    name(parts)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .layoutPriority(0)
+                        .contentTransition(.numericText())
+                    effort(parts, dot: true)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                         .layoutPriority(1)
                         .contentTransition(.numericText())
+                    chevron
                 }
-
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .fixedSize()
-                    .accessibilityHidden(true)
+                .padding(.leading, 13)
+                .padding(.trailing, 10)
+                .frame(minHeight: PocketIonMetrics.Composer.button)
+                .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
+                .contentShape(Capsule())
             }
-            .padding(.leading, 13)
-            .padding(.trailing, 10)
-            .frame(minHeight: PocketIonMetrics.Composer.button)
-            .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
-            .contentShape(Capsule())
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.85))
         .animation(AntigravityMotion.composerModelChipWidth(reduceMotion: reduceMotion), value: animationKey)
         .accessibilityLabel(accessibilityText)
         .accessibilityIdentifier(PocketIonAccessibilityID.Composer.model)
+    }
+
+    private func name(_ parts: ComposerModelChipParts) -> some View {
+        Text(parts.modelName)
+            .pocketIonFont(.subheadSemibold)
+            .foregroundStyle(AntigravityTheme.inkReading)
+    }
+
+    @ViewBuilder
+    private func effort(_ parts: ComposerModelChipParts, dot: Bool) -> some View {
+        if let effort = parts.effortLabel, !effort.isEmpty {
+            Text(dot ? "· \(effort)" : effort)
+                .pocketIonFont(.subhead)
+                .fontWeight(.medium)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+        }
+    }
+
+    private var chevron: some View {
+        Image(systemName: "chevron.down")
+            .font(.system(size: 8, weight: .semibold))
+            .foregroundStyle(AntigravityTheme.inkSecondary)
+            .fixedSize()
+            .accessibilityHidden(true)
     }
 }
 

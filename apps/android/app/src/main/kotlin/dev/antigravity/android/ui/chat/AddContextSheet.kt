@@ -6,14 +6,12 @@ import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -33,7 +31,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -60,7 +57,6 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.core.ui.theme.wholeLines
-import dev.antigravity.android.ui.home.AgentsHomeScreen
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.from
 import dev.antigravity.shared.model.ActionFeedback
@@ -106,9 +102,8 @@ private sealed interface AddContextPage {
 fun AddContextSheetScreen(
     coordinator: AntigravityCoreCoordinator,
     onDismiss: () -> Unit,
-    showHomeBackdrop: Boolean = true,
     isCloudSessionOverride: Boolean? = null,
-    isNewConversationContext: Boolean = showHomeBackdrop,
+    isNewConversationContext: Boolean = false,
     workspaceUriOverride: String? = null,
     instanceUuidOverride: String? = null,
     onTriggerMentions: ((String) -> Unit)? = null,
@@ -126,7 +121,10 @@ fun AddContextSheetScreen(
         coordinator.chatState.map { it.activeCascadeId }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.chatState.value.activeCascadeId })
     val sync by coordinator.syncState.collectAsStateWithLifecycle()
-    val conversation = remember(sync.summaries, activeCascadeId) { sync.summaries.firstOrNull { it.cascadeId == activeCascadeId } }
+    // A new conversation begins in the project chosen on Home, not in that of the last conversation.
+    val conversation = remember(sync.summaries, activeCascadeId, isNewConversationContext) {
+        if (isNewConversationContext) null else sync.summaries.firstOrNull { it.cascadeId == activeCascadeId }
+    }
     val place = rememberAddContextPlace(coordinator, conversation, workspaceUriOverride, isCloudSessionOverride, instanceUuidOverride)
     val permissionTarget = PermissionTarget(
         isRemote = place.isCloud,
@@ -161,15 +159,14 @@ fun AddContextSheetScreen(
     val rows = rememberAddContextRows(coordinator, place, actions)
     val preset = rememberActivePreset(coordinator, permissionTarget, conversation)
 
-    val canvas = if (showHomeBackdrop) LocalPocketIonStyle.current.colors.canvasObsidian else Color.Transparent
-    Box(modifier = modifier.background(canvas)) {
-        if (showHomeBackdrop) AddContextBackdrop(coordinator)
+    Box(modifier = modifier) {
         PocketIonModalSheet(
             kind = SheetKind.Short,
             header = SheetHeader.Title(language.t("Add context", "添加上下文")),
             onDismiss = onDismiss,
             modifier = Modifier.testTag("add-context-popover"),
             lastRow = firstFolder.lastRow(language),
+            isPageShort = page == AddContextPage.Permission,
             page = page?.let { opened ->
                 {
                     when (opened) {
@@ -213,20 +210,6 @@ fun AddContextSheetScreen(
             }
         }
     }
-}
-
-@Composable
-private fun AddContextBackdrop(coordinator: AntigravityCoreCoordinator) {
-    AgentsHomeScreen(
-        coordinator = coordinator,
-        onOpenSidebar = {},
-        onOpenConversation = {},
-        highlightAddContextButton = true,
-        showNeedsApprovalBanner = false,
-        showSearchAction = false,
-        showHostChevron = false,
-        modifier = Modifier.fillMaxSize(),
-    )
 }
 
 // region Where it comes from

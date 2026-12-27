@@ -94,7 +94,8 @@ internal fun ConversationBarTitle(
             style = style.typography.titleLarge.copy(
                 lineHeight = 30.sp,
                 lineHeightStyle = ChatWholeLines,
-                fontWeight = FontWeight.Medium,
+                // A page that was not sent yet has a title like every page; a conversation has its name.
+                fontWeight = if (place == null) FontWeight.Normal else FontWeight.Medium,
             ),
             color = style.colors.inkReading,
             maxLines = if (isUnderBar) UeSpec.Bar.NAME_LINES else 1,

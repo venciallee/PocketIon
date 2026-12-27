@@ -461,11 +461,11 @@ final class AntigravityV233Tests: XCTestCase {
 
         let displayItems = CascadeDisplayItem.buildDisplayItems(from: [legacyCorrupted])
         XCTAssertEqual(displayItems.count, 1)
-        if case .single(let step) = displayItems[0] {
+        if case .evidenceGroup(_, let steps, _) = displayItems[0], let step = steps.first {
             XCTAssertEqual(step.type, .browserSubagent)
             XCTAssertEqual(step.plannerResponse?.response, "execute_url · github.com")
         } else {
-            XCTFail("Expected single healed browser step display item")
+            XCTFail("Expected the healed browser step as a line of the work")
         }
 
         // Legacy disk-cached synthetic placeholder `mcp · call {}` step is stripped and hidden from chat display

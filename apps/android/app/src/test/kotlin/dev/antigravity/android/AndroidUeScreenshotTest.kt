@@ -298,7 +298,7 @@ class AndroidUeScreenshotTest {
         capturePortraitScreen(
             scene = EsddVerifySceneCase.TURN_DIFF_REVIEW,
             fileName = "UE12_TURN_DIFF_REVIEW",
-            touchTargetTags = listOf("btn-back-diff-review", "diff-summary-pill", "btn-open-file-0"),
+            touchTargetTags = listOf("btn-back-diff-review", "diff-summary-pill", "btn-file-menu-0"),
         )
     }
 

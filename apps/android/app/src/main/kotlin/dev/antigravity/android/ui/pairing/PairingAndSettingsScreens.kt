@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.components.PocketIonBrandTile
@@ -70,6 +71,26 @@ import dev.antigravity.shared.model.RemoteControlPairingGuide
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.protocol.ConnectionErrorWords
+import kotlin.math.roundToInt
+
+/** `v2-and-welcome`: 200 of 915, of which 24 are above the safe area and 24 below it. */
+private const val HERO_TOP = (200f - 24f) / (915f - 24f - 24f)
+
+/**
+ * The mark stands at one height, whatever is under the words, so it doesn't move when connecting begins. Only text too
+ * large for the page takes it higher.
+ *
+ * Swift twin: `heroTop` in `AntigravityWelcomeView.swift`.
+ */
+private object FromTheHeroTop : Arrangement.Vertical {
+    override fun Density.arrange(totalSize: Int, sizes: IntArray, outPositions: IntArray) {
+        var y = (totalSize * HERO_TOP).roundToInt().coerceAtMost(totalSize - sizes.sum()).coerceAtLeast(0)
+        sizes.forEachIndexed { index, size ->
+            outPositions[index] = y
+            y += size
+        }
+    }
+}
 
 /**
  * PocketIon v2 Android Welcome & Onboarding Screen (UE Boards 012, 013, 014, 015):
@@ -167,9 +188,8 @@ fun WelcomeAndPairingScreen(
                 .padding(horizontal = spacing.s24)
                 .graphicsLayer { alpha = heroDimAlpha },
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = FromTheHeroTop,
         ) {
-            Spacer(modifier = Modifier.weight(0.86f))
-
             TurningBrandRing(turning = isConnecting) { angle ->
                 PocketIonBrandTile(size = UeSpec.Tile.WELCOME.dp, cornerRadius = radii.xl20, ringRotation = angle)
             }
@@ -197,22 +217,14 @@ fun WelcomeAndPairingScreen(
                         "Your Personal Dev Agent with Antigravity.",
                         "使用 Antigravity 成为你的个人开发助理。",
                     ),
-                    style = style.typography.headline.copy(
-                        fontSize = 18.sp,
-                        lineHeight = 24.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
+                    style = style.typography.titleMedium,
                     color = colors.inkReading,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.widthIn(max = 312.dp),
                 )
 
                 Text(
                     text = UeWords.welcomeLine(lang),
-                    style = style.typography.bodyMedium.copy(
-                        fontSize = 15.sp,
-                        lineHeight = 22.sp,
-                    ),
+                    style = style.typography.bodyLarge,
                     color = colors.inkSecondary,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.widthIn(max = 304.dp),
@@ -255,7 +267,7 @@ fun WelcomeAndPairingScreen(
                     if (isSessionExpired) {
                         PocketIonStatusPill(
                             text = UeWords.signInNeeded(lang),
-                            slot = PocketIonAccentSlot.CORAL,
+                            slot = PocketIonAccentSlot.AMBER,
                             leadingIcon = Icons.Rounded.Info,
                             onClick = { showConnectSheet = true },
                             modifier = Modifier
@@ -283,8 +295,6 @@ fun WelcomeAndPairingScreen(
                     }
                 }
             }
-
-            Spacer(modifier = Modifier.weight(1.14f))
         }
 
         // Bottom-Left M3 Expressive Squircle Settings FAB (56×56dp, r16, Boards 012–015)

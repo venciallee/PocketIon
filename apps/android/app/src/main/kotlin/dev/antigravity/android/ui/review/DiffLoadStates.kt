@@ -233,7 +233,7 @@ internal fun DiffRefreshFailedBanner(
     }
     if (failure.kind == DiffLoadFailure.Kind.UNSUPPORTED) {
         // It won't be able to a second later, so there is no Retry.
-        PocketIonStatusBanner(title = text, tone = PocketIonBannerTone.INFO, modifier = placed)
+        PocketIonStatusBanner(title = text, tone = PocketIonBannerTone.OFFLINE, modifier = placed)
     } else {
         LoadFailedLine(
             text = text,

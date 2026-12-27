@@ -12,10 +12,10 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -95,8 +95,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -109,13 +111,16 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTag as semanticsTestTag
 import androidx.compose.ui.semantics.text as semanticsText
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -150,6 +155,7 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.PocketIonStyleConfig
+import dev.antigravity.android.core.ui.theme.isAccessibilityTextSize
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.android.ui.time.TimeText
@@ -174,11 +180,9 @@ import dev.antigravity.shared.model.ForkConversationTarget
 import dev.antigravity.shared.model.GitHubPullRequestInfo
 import dev.antigravity.shared.model.InteractionDecision
 import dev.antigravity.shared.model.LongText
-import dev.antigravity.shared.model.McpToolCallPayload
 import dev.antigravity.shared.model.MessageDeliveryStrategy
 import dev.antigravity.shared.model.MessageFeedbackKind
 import dev.antigravity.shared.model.MissingSkill
-import dev.antigravity.shared.model.PersistSuggestionType
 import dev.antigravity.shared.model.PromptCapsule
 import dev.antigravity.shared.model.PromptCapsuleKind
 import dev.antigravity.shared.model.RequestedInteraction
@@ -201,6 +205,7 @@ import dev.antigravity.shared.model.VoiceCallTranscriptSummary
 import dev.antigravity.shared.model.WorkingButton
 import dev.antigravity.shared.model.canRevertUserStep
 import dev.antigravity.shared.model.stepSentence
+import dev.antigravity.shared.protocol.InteractionBuilder
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -260,16 +265,19 @@ internal fun CascadeStepItemView(
     isTerminalExpanded: Boolean? = null,
     onToggleTerminalExpanded: (() -> Unit)? = null,
     onOpenFullScreenCommand: ((CommandOutputFullScreenPreview) -> Unit)? = null,
+    onOpenToolDetails: (CascadeStep) -> Unit = {},
     hostLabel: String? = null,
     isCloudRelay: Boolean = false,
     workspacePath: String? = null,
     onOpenActivity: (() -> Unit)? = null,
     isLatestAssistantReply: Boolean = true,
     onEditUserMessage: (String) -> Unit = {},
-    automations: List<AutomationItem> = emptyList(),
+    /** The automations this reply is the first to name. Each has its card under the text. */
+    namedAutomations: List<AutomationItem> = emptyList(),
     onTurnOnAutomation: (AutomationItem) -> Unit = {},
     onPauseAutomation: (AutomationItem) -> Unit = {},
     onRunAutomationNow: (AutomationItem) -> Unit = {},
+    onEditAutomation: (AutomationItem) -> Unit = {},
     onOpenAutomationRun: (AutomationItem) -> Unit = {},
     onCancelAutomationRun: (AutomationItem) -> Unit = {},
 ) {
@@ -352,8 +360,6 @@ internal fun CascadeStepItemView(
                     isDockedLiveApproval = isDockedLiveApproval,
                     onApprove = onApproveCommand,
                     onDeny = onDenyCommand,
-                    onAllowInConversation = { onResolveInteraction(InteractionDecision.AllowInConversation) },
-                    onAlwaysAllow = { onResolveInteraction(InteractionDecision.AlwaysAllow) },
                     onOpenCommandDetail = onOpenCommandDetail,
                 )
             }
@@ -458,8 +464,19 @@ internal fun CascadeStepItemView(
             )
         }
 
-        step.mcpToolCall != null -> {
-            McpToolStepCard(mcp = requireNotNull(step.mcpToolCall))
+        // A tool call and a read page are lines of the work, never cards. The one that waits is asked for in its panel.
+        step.isToolOrPage -> {
+            if (!step.isWaitingForUser) {
+                EvidenceStepVirtualizedRow(
+                    step = step,
+                    position = EvidenceRowPosition.ONLY,
+                    animated = !isVerificationMode,
+                    onOpenFileDiff = onOpenFileDiff,
+                    onOpenPlanReview = onOpenPlanReview,
+                    onOpenToolDetails = onOpenToolDetails,
+                    workspacePath = workspacePath,
+                )
+            }
         }
 
         step.voiceSummary != null -> {
@@ -469,11 +486,6 @@ internal fun CascadeStepItemView(
         // 5. Task Boundary 7-Segment Progress Card (Board 088)
         step.type == CortexStepType.TASK_BOUNDARY && step.taskBoundary != null -> {
             TaskBoundaryProgressCard(taskBoundary = requireNotNull(step.taskBoundary))
-        }
-
-        // 5b. Browser Subagent / URL Fetch Activity Card (Board 087)
-        step.type == CortexStepType.BROWSER_SUBAGENT || step.type == CortexStepType.READ_URL_CONTENT -> {
-            BrowserActivityStepCard(step = step)
         }
 
         // 5c. Standalone Code Action Edited File Card (Board 087)
@@ -577,12 +589,6 @@ internal fun CascadeStepItemView(
 
         // 6. Planner Response (Thought + v2 Markdown Prose + Footer Actions + Plan Card + PR Pills + In-Chat Automation Cards)
         step.type == CortexStepType.PLANNER_RESPONSE || step.type == CortexStepType.NOTIFY_USER -> {
-            val matchedAutomations = remember(step.plannerResponse?.response, automations) {
-                InChatAutomationMatcher.matchedAutomations(
-                    prose = step.plannerResponse?.response.orEmpty(),
-                    automations = automations,
-                )
-            }
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -605,9 +611,9 @@ internal fun CascadeStepItemView(
                     isSessionStreaming = isSessionStreaming,
                     isLatestAssistantReply = isLatestAssistantReply,
                 )
-                if (matchedAutomations.isNotEmpty()) {
+                if (namedAutomations.isNotEmpty()) {
                     val currentLang = LocalAppLanguage.current
-                    matchedAutomations.forEach { autoItem ->
+                    namedAutomations.forEach { autoItem ->
                         InChatAutomationCard(
                             item = autoItem,
                             hostName = hostLabel.orEmpty(),
@@ -615,7 +621,7 @@ internal fun CascadeStepItemView(
                             onTurnOn = { onTurnOnAutomation(autoItem) },
                             onPause = { onPauseAutomation(autoItem) },
                             onRunNow = { onRunAutomationNow(autoItem) },
-                            onEdit = { onOpenAutomationRun(autoItem) },
+                            onEdit = { onEditAutomation(autoItem) },
                             onOpenRun = { onOpenAutomationRun(autoItem) },
                             onCancelRun = { onCancelAutomationRun(autoItem) },
                         )
@@ -1456,6 +1462,26 @@ private fun StepsRailSentenceLine(
         sentence.text + failedSuffix
     }
 
+    if (isAccessibilityTextSize()) {
+        WholeSentenceLine(
+            sentence = sentence,
+            verbStyle = SpanStyle(color = if (isSkipped) colors.inkMuted else verbColor, fontWeight = verbWeight),
+            objectStyle = SpanStyle(color = if (isSkipped) colors.inkMuted else objectColor, fontWeight = FontWeight.Medium),
+            baseStyle = if (isSkipped) baseStyle.copy(textDecoration = TextDecoration.LineThrough) else baseStyle,
+            failedText = failedSuffix,
+            additions = if (isSkipped) 0 else diffAdditions,
+            deletions = if (isSkipped) 0 else diffDeletions,
+            chevron = chevron.takeUnless { isSkipped },
+            clock = if (isLive) {
+                { TurnElapsedClockText(turnStartedAtEpochMs, animated, staticElapsedFallback) }
+            } else {
+                null
+            },
+            labelTestTag = labelTestTag,
+        )
+        return
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1600,6 +1626,58 @@ private fun StepsRailSentenceLine(
                 } else {
                     ChatGlyphs.ChevronRight
                 },
+                contentDescription = null,
+                tint = colors.inkMuted,
+                modifier = Modifier.size(StepsRailChevronSize),
+            )
+        }
+    }
+}
+
+/** The largest text sizes: the sentence is one text over as many lines as it needs, and nothing in it is cut off. */
+@Composable
+private fun WholeSentenceLine(
+    sentence: StepSentence,
+    verbStyle: SpanStyle,
+    objectStyle: SpanStyle,
+    baseStyle: TextStyle,
+    failedText: String,
+    additions: Int,
+    deletions: Int,
+    chevron: StepsRailChevronDirection?,
+    clock: (@Composable () -> Unit)?,
+    labelTestTag: String?,
+) {
+    val colors = LocalPocketIonStyle.current.colors
+    val obj = sentence.objectText
+    val words = buildAnnotatedString {
+        if (obj.isNullOrEmpty()) {
+            withStyle(verbStyle) { append(sentence.text) }
+        } else {
+            withStyle(verbStyle) { append(sentence.verb + " ") }
+            withStyle(objectStyle) { append(obj) }
+            withStyle(SpanStyle(color = colors.inkSecondary)) { append(sentence.metaSuffix.orEmpty()) }
+        }
+        withStyle(SpanStyle(color = colors.slotCoralText)) { append(failedText) }
+        if (additions > 0) withStyle(SpanStyle(color = colors.diffAdditionText)) { append(" +$additions") }
+        if (deletions > 0) withStyle(SpanStyle(color = colors.diffDeletionText)) { append(" −$deletions") }
+    }
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = words,
+            style = baseStyle,
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .then(if (labelTestTag != null) Modifier.testTag(labelTestTag) else Modifier),
+        )
+        clock?.let {
+            Spacer(Modifier.width(StepsRailLiveMetaGap))
+            it()
+        }
+        if (chevron != null) {
+            Spacer(Modifier.width(StepsRailChevronGap))
+            Icon(
+                imageVector = if (chevron == StepsRailChevronDirection.DOWN) ChatGlyphs.ChevronDown else ChatGlyphs.ChevronRight,
                 contentDescription = null,
                 tint = colors.inkMuted,
                 modifier = Modifier.size(StepsRailChevronSize),
@@ -2130,7 +2208,7 @@ private fun ExpandableCommandRowContent(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(StepsRailRowHeight)
+                .heightIn(min = StepsRailRowHeight)
                 .clickable(role = Role.Button, onClick = onToggleExpanded),
             contentAlignment = Alignment.CenterStart,
         ) {
@@ -2342,7 +2420,7 @@ private fun WorkLine(
                 fontWeight = FontWeight.Normal,
             ),
             color = if (isFailed) colors.slotCoralText else colors.inkMuted,
-            maxLines = 1,
+            maxLines = if (isAccessibilityTextSize()) Int.MAX_VALUE else 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
         )
@@ -2434,13 +2512,13 @@ internal fun EvidenceStepVirtualizedRow(
     isTerminalExpanded: Boolean? = null,
     onToggleTerminalExpanded: (() -> Unit)? = null,
     onOpenFullScreenCommand: ((CommandOutputFullScreenPreview) -> Unit)? = null,
+    onOpenToolDetails: (CascadeStep) -> Unit = {},
     hostLabel: String? = null,
     workspacePath: String? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val isChinese = LocalAppLanguage.current.isChinese
-    val uriHandler = LocalUriHandler.current
     val ev = step
     val isStepLive = isLiveTail || ev.status == CortexStepStatus.IN_PROGRESS || ev.status == CortexStepStatus.PENDING
     val isSkipped = ev.isSkippedStep
@@ -2618,7 +2696,7 @@ internal fun EvidenceStepVirtualizedRow(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(StepsRailRowHeight)
+                            .heightIn(min = StepsRailRowHeight)
                             .clickable(role = Role.Button) { searchExpanded = !searchExpanded },
                         contentAlignment = Alignment.CenterStart,
                     ) {
@@ -2635,17 +2713,14 @@ internal fun EvidenceStepVirtualizedRow(
                 }
             }
 
-            ev.type == CortexStepType.READ_URL_CONTENT || ev.type == CortexStepType.BROWSER_SUBAGENT -> {
-                val rawUrl = ev.plannerResponse?.response?.trim().orEmpty()
+            ev.isToolOrPage -> {
                 StepsRailRowContainer(
                     mark = railMark,
                     position = position,
                     animated = animated,
-                    modifier = Modifier.clickable {
-                        if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
-                            runCatching { uriHandler.openUri(rawUrl) }
-                        }
-                    },
+                    modifier = Modifier
+                        .clickable(role = Role.Button) { onOpenToolDetails(ev) }
+                        .testTag("row-tool-${ev.stepIndex}"),
                 ) {
                     StepsRailSentenceLine(
                         sentence = sentence,
@@ -2689,7 +2764,7 @@ internal fun EvidenceStepVirtualizedRow(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(StepsRailRowHeight)
+                            .heightIn(min = StepsRailRowHeight)
                             .clickable(role = Role.Button) { thoughtExpanded = !thoughtExpanded },
                         contentAlignment = Alignment.CenterStart,
                     ) {
@@ -2931,28 +3006,34 @@ private fun ApprovalRiskWarningRow(
         modifier = modifier
             .fillMaxWidth()
             .testTag("approval-risk-line"),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(
-            imageVector = Icons.Rounded.Warning,
-            contentDescription = null,
-            tint = PocketIonAccentSlot.AMBER.fillColor(colors),
-            modifier = Modifier.size(15.dp),
-        )
+        // As high as one line of the text, so it stays beside the first when the reason needs more.
+        Box(
+            modifier = Modifier.height(with(LocalDensity.current) { RiskLineHeight.toDp() }),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Warning,
+                contentDescription = null,
+                tint = PocketIonAccentSlot.AMBER.fillColor(colors),
+                modifier = Modifier.size(15.dp),
+            )
+        }
         Text(
             text = text,
             style = style.typography.bodySmall.copy(
                 fontSize = 13.sp,
-                lineHeight = 18.sp,
+                lineHeight = RiskLineHeight,
             ),
             color = colors.inkSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
     }
 }
+
+private val RiskLineHeight = 18.sp
 
 @Composable
 private fun CommandApprovalCard(
@@ -2961,8 +3042,6 @@ private fun CommandApprovalCard(
     isDockedLiveApproval: Boolean = false,
     onApprove: () -> Unit,
     onDeny: () -> Unit,
-    onAllowInConversation: (() -> Unit)? = null,
-    onAlwaysAllow: (() -> Unit)? = null,
     onOpenCommandDetail: ((ApprovalCommandDetailPreview) -> Unit)? = null,
     pendingAskIndex: Int = 1,
     pendingAskTotal: Int = 1,
@@ -3036,13 +3115,11 @@ private fun CommandApprovalCard(
             )
 
             if (isWaiting) {
-                ChatApprovalActionRow(
+                DenyAndAllow(
                     denyText = UeWords.deny(LocalAppLanguage.current),
                     allowText = UeWords.allow(LocalAppLanguage.current),
                     onDeny = onDeny,
                     onAllow = onApprove,
-                    onAllowInConversation = onAllowInConversation,
-                    onAlwaysAllow = onAlwaysAllow,
                     denyTestTag = "btn-command-deny",
                     allowTestTag = "btn-command-allow-biometric",
                 )
@@ -3069,6 +3146,8 @@ internal fun GenericFallbackInteractionCard(
     taskContextTitle: String? = null,
     taskContextSubtitle: String? = null,
     isDocked: Boolean = true,
+    /** Over the composer, where there may not be room for the whole command. See [ApprovalCardParts]. */
+    isRoomLimited: Boolean = false,
     onExpandedChange: ((Boolean) -> Unit)? = null,
     pendingAskIndex: Int = 1,
     pendingAskTotal: Int = 1,
@@ -3195,24 +3274,7 @@ internal fun GenericFallbackInteractionCard(
         }
     }
 
-    val supportsScopedAllow = when (requested.kind) {
-        RequestedInteraction.MemberKind.PERMISSION ->
-            permSpec?.persistSuggestionType != PersistSuggestionType.BLOCKED
-        RequestedInteraction.MemberKind.RUN_COMMAND,
-        RequestedInteraction.MemberKind.FILE_PERMISSION,
-        RequestedInteraction.MemberKind.MCP,
-        RequestedInteraction.MemberKind.EXECUTE_URL,
-        RequestedInteraction.MemberKind.OPEN_BROWSER_URL,
-        RequestedInteraction.MemberKind.BROWSER_ACTION,
-        RequestedInteraction.MemberKind.EXECUTE_BROWSER_JAVASCRIPT,
-        RequestedInteraction.MemberKind.CAPTURE_BROWSER_SCREENSHOT,
-        RequestedInteraction.MemberKind.CLICK_BROWSER_PIXEL,
-        RequestedInteraction.MemberKind.OPEN_BROWSER_SETUP,
-        RequestedInteraction.MemberKind.CONFIRM_BROWSER_SETUP,
-        RequestedInteraction.MemberKind.DOWNLOAD_URL,
-        RequestedInteraction.MemberKind.READ_URL_CONTENT -> true
-        else -> false
-    }
+    val supportsScopedAllow = InteractionBuilder.supportsWireScope(requested)
 
     val riskFindings = remember(detail, isCommandLike) {
         if (isCommandLike) CommandRiskAnalyzer.analyze(detail) else emptyList()
@@ -3234,6 +3296,7 @@ internal fun GenericFallbackInteractionCard(
             requested.kind == RequestedInteraction.MemberKind.FILE_PERMISSION -> {
                 requested.filePermission?.blockReason?.takeIf { it.isNotBlank() }
             }
+            requested.kind == RequestedInteraction.MemberKind.PERMISSION -> permSpec?.reason?.trim()?.takeIf { it.isNotEmpty() }
             else -> null
         }
     }
@@ -3254,11 +3317,10 @@ internal fun GenericFallbackInteractionCard(
         border = if (colors.isDark) null else BorderStroke(1.dp, colors.cardBorder),
         shadowElevation = if (colors.isDark) 0.dp else 2.dp,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ApprovalCardParts(
+            isRoomLimited = isRoomLimited,
+            request = Triple(step.cascadeId, step.stepIndex, detail),
+            ground = colors.surfacePopover,
         ) {
             ApprovalSubagentSourceRow(step = step)
 
@@ -3280,6 +3342,8 @@ internal fun GenericFallbackInteractionCard(
                     lineCount = lineCount,
                     isExpanded = isExpanded,
                     stepIndex = step.stepIndex,
+                    modifier = Modifier.layoutId(ApprovalCardPart.COMMAND),
+                    isRoomLimited = isRoomLimited,
                     onToggleExpand = {
                         val next = !isExpanded
                         isExpanded = next
@@ -3296,26 +3360,33 @@ internal fun GenericFallbackInteractionCard(
                 )
             }
 
-            ChatApprovalActionRow(
+            DenyAndAllow(
                 denyText = UeWords.deny(LocalAppLanguage.current),
                 allowText = UeWords.allow(LocalAppLanguage.current),
                 onDeny = { onResolve(InteractionDecision.Reject) },
                 onAllow = { onResolve(InteractionDecision.AllowOnce) },
-                onAllowInConversation = if (supportsScopedAllow) {
-                    { onResolve(InteractionDecision.AllowInConversation) }
-                } else {
-                    null
-                },
-                onAlwaysAllow = if (supportsScopedAllow) {
-                    { onResolve(InteractionDecision.AlwaysAllow) }
-                } else {
-                    null
-                },
+                modifier = Modifier.layoutId(ApprovalCardPart.ANSWERS),
                 enabled = !isSubmitting,
                 isDenyLoading = isSubmitting && isDenying,
                 isAllowLoading = isSubmitting && !isDenying,
                 denyTestTag = "btn-generic-gate-deny-${step.stepIndex}",
                 allowTestTag = "btn-generic-gate-allow-${step.stepIndex}",
+            )
+            ApprovalScopeAnswers(
+                onAllowInConversation = if (supportsScopedAllow) {
+                    { onResolve(InteractionDecision.AllowInConversation) }
+                } else {
+                    null
+                },
+                // What has a risk is asked about every time.
+                onAlwaysAllow = if (supportsScopedAllow && riskWarningText.isNullOrBlank()) {
+                    { onResolve(InteractionDecision.AlwaysAllow) }
+                } else {
+                    null
+                },
+                remembers = ApprovalDisplayFormatter.remembersPatternLabel(permSpec, displayedSubject = detail),
+                enabled = !isSubmitting,
+                modifier = Modifier.layoutId(ApprovalCardPart.LASTING_ANSWERS),
             )
         }
     }
@@ -3329,6 +3400,8 @@ private fun CollapsibleApprovalCommandWell(
     isExpanded: Boolean,
     stepIndex: Int,
     onToggleExpand: () -> Unit,
+    modifier: Modifier = Modifier,
+    isRoomLimited: Boolean = false,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -3348,6 +3421,8 @@ private fun CollapsibleApprovalCommandWell(
     var measuredTotalLines by remember(rawCommand, metrics) {
         mutableStateOf(maxOf(lineCount, metrics.displayLineCount))
     }
+    // The next command starts at its first line.
+    val scroll = remember(rawCommand, stepIndex) { ScrollState(0) }
     val chevronRotation by animateFloatAsState(
         targetValue = if (isExpanded) 180f else 0f,
         animationSpec = AntigravityMotion.Disclosure.chevronSpec(style.reducedMotion),
@@ -3355,20 +3430,22 @@ private fun CollapsibleApprovalCommandWell(
     )
 
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Surface(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = (if (isRoomLimited) Modifier.weight(1f, fill = false) else Modifier).fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),
             color = colors.surfaceCodeBlock,
             shadowElevation = 0.dp,
         ) {
-            val textContainerModifier = if (isExpanded) {
+            // Also when it isn't opened: how much fits depends on the text size and the keyboard, not on the command.
+            val textContainerModifier = if (isRoomLimited) {
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 320.dp)
-                    .verticalScroll(rememberScrollState())
+                    .testTag("approval-command-scroll-$stepIndex")
+                    .fadesWhereMoreFollows(scroll, ground = colors.surfaceCodeBlock)
+                    .verticalScroll(scroll)
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             } else {
                 Modifier
@@ -3380,7 +3457,7 @@ private fun CollapsibleApprovalCommandWell(
                     text = wrappableText,
                     style = style.typography.mono.copy(
                         fontSize = 13.sp,
-                        lineHeight = 19.sp,
+                        lineHeight = CommandLineHeight,
                     ),
                     color = colors.inkBody,
                     softWrap = true,
@@ -3397,8 +3474,6 @@ private fun CollapsibleApprovalCommandWell(
                             if (exceedsWithMargin && !hasCollapsedOverflow) {
                                 hasCollapsedOverflow = true
                             }
-                        } else if (textLayoutResult.hasVisualOverflow && !hasCollapsedOverflow) {
-                            hasCollapsedOverflow = true
                         }
                     },
                 )
@@ -4208,7 +4283,7 @@ private fun ErrorMessageStepCard(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(role = Role.Button, onClick = onRetry)
-                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                        .padding(start = 6.dp, top = 6.dp, bottom = 6.dp)
                         .testTag("btn-step-error-retry-${step.stepIndex}"),
                 )
             }
@@ -4516,14 +4591,14 @@ private fun ProcessLayerStepRow(
             )
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(StepsRailChevronGap),
     ) {
         val textStyle = MaterialTheme.typography.bodyMedium.copy(
             fontSize = 14.sp,
             lineHeight = 20.sp,
         )
         if (spokenText != null) {
-            TimedLine(text = text, spoken = spokenText, style = textStyle, color = textColor, modifier = Modifier.weight(1f), maxLines = 2)
+            TimedLine(text = text, spoken = spokenText, style = textStyle, color = textColor, modifier = Modifier.weight(1f, fill = false), maxLines = 2)
         } else {
             Text(
                 text = text,
@@ -4531,7 +4606,7 @@ private fun ProcessLayerStepRow(
                 color = textColor,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f, fill = false),
             )
         }
         if (showChevron) {
@@ -4539,7 +4614,7 @@ private fun ProcessLayerStepRow(
                 imageVector = LineGlyphs.ChevronRight,
                 contentDescription = null,
                 tint = colors.inkMuted,
-                modifier = Modifier.size(14.dp),
+                modifier = Modifier.size(StepsRailChevronSize),
             )
         }
     }
@@ -4725,130 +4800,6 @@ private fun SwarmStepCard(
 }
 
 @Composable
-private fun BrowserActivityStepCard(step: CascadeStep) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val isUrlFetch = step.type == CortexStepType.READ_URL_CONTENT
-    val fallbackLabel = if (step.type == CortexStepType.BROWSER_SUBAGENT) {
-        UeWords.browserSubagent(LocalAppLanguage.current)
-    } else {
-        tr("Read web page", "读取网页")
-    }
-    val summaryText = step.plannerResponse?.response?.trim()?.takeIf { it.isNotEmpty() } ?: fallbackLabel
-
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("card-browser-step-${step.stepIndex}"),
-        shape = RoundedCornerShape(style.radii.card),
-        color = colors.surfaceElevated,
-        border = BorderStroke(1.dp, colors.cardBorder),
-        shadowElevation = 0.dp,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            PocketIonLeadingIconBox(
-                icon = Icons.Rounded.Language,
-                slot = PocketIonAccentSlot.EMERALD,
-            )
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = if (isUrlFetch) tr("Read web page", "读取网页") else tr("Browser", "浏览器"),
-                    style = style.typography.titleSmall.copy(fontSize = 14.sp),
-                    color = colors.inkReading,
-                )
-                Text(
-                    text = summaryText,
-                    style = if (isUrlFetch) style.typography.mono.copy(fontSize = 12.sp) else style.typography.bodySmall,
-                    color = colors.inkSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Icon(
-                imageVector = Icons.Rounded.OpenInNew,
-                contentDescription = null,
-                tint = colors.inkSecondary,
-                modifier = Modifier.size(15.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun McpToolStepCard(mcp: McpToolCallPayload) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val trimmedArgs = mcp.argumentsPreview.trim()
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(style.radii.card),
-        color = colors.surfaceElevated,
-        border = BorderStroke(1.dp, colors.cardBorder),
-        shadowElevation = 0.dp,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                PocketIonLeadingIconBox(
-                    icon = Icons.Rounded.Dns,
-                    slot = if (mcp.isError) PocketIonAccentSlot.CORAL else PocketIonAccentSlot.CYAN,
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "${mcp.serverName} · ${mcp.toolName}",
-                        style = style.typography.mono.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
-                        color = colors.inkReading,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (!mcp.pluginName.isNullOrBlank()) {
-                        Text(
-                            text = mcp.pluginName.orEmpty(),
-                            style = style.typography.bodySmall,
-                            color = PocketIonAccentSlot.CYAN.textColor(colors),
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
-            if (trimmedArgs.isNotEmpty() && trimmedArgs != "{}") {
-                Text(
-                    text = trimmedArgs,
-                    style = style.typography.mono.copy(fontSize = 11.5.sp),
-                    color = colors.inkSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (!mcp.resultPreview.isNullOrBlank()) {
-                Text(
-                    text = mcp.resultPreview.orEmpty(),
-                    style = style.typography.bodySmall,
-                    color = if (mcp.isError) colors.statusError else colors.inkSecondary,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun VoiceSummaryCard(summary: VoiceCallTranscriptSummary) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -4911,13 +4862,12 @@ private fun VoiceSummaryCard(summary: VoiceCallTranscriptSummary) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ChatApprovalActionRow(
+private fun DenyAndAllow(
     denyText: String,
     allowText: String,
     onDeny: () -> Unit,
     onAllow: () -> Unit,
-    onAllowInConversation: (() -> Unit)? = null,
-    onAlwaysAllow: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
     enabled: Boolean = true,
     isDenyLoading: Boolean = false,
     isAllowLoading: Boolean = false,
@@ -4935,17 +4885,9 @@ private fun ChatApprovalActionRow(
     val isAllowGrey = WorkingButton.looksDisabled(enabled, isAllowLoading || showsAllowRing)
     val allowContainerColor = if (isAllowGrey) colors.surfaceWell else colors.monochromeCtaBackground
     val allowContentColor = if (isAllowGrey) colors.inkMuted else colors.monochromeCtaForeground
-    val hasScopedAllowMenu = onAllowInConversation != null || onAlwaysAllow != null
-    val allowMoreOptionsLabel = tr("More allow options", "更多允许选项")
-    val allowAccessibilityDesc = if (hasScopedAllowMenu) {
-        tr("$allowText. Long-press for more", "$allowText，长按查看更多选项")
-    } else {
-        null
-    }
-    var allowMenuExpanded by remember { mutableStateOf(false) }
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -5002,23 +4944,12 @@ private fun ChatApprovalActionRow(
                     modifier = Modifier
                         .fillMaxSize()
                         .pocketIonWorking(isAllowLoading, tr("Allowing…", "正在允许…"))
-                        .combinedClickable(
+                        .clickable(
                             enabled = WorkingButton.takesTaps(enabled, isAllowLoading),
                             role = Role.Button,
                             onClickLabel = allowText,
-                            onLongClickLabel = if (hasScopedAllowMenu) allowMoreOptionsLabel else null,
                             onClick = onAllow,
-                            onLongClick = if (hasScopedAllowMenu) {
-                                {
-                                    allowMenuExpanded = true
-                                }
-                            } else {
-                                null
-                            },
                         )
-                        .semantics {
-                            allowAccessibilityDesc?.let { contentDescription = it }
-                        }
                         .then(if (allowTestTag != null) Modifier.testTag(allowTestTag) else Modifier),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -5034,49 +4965,6 @@ private fun ChatApprovalActionRow(
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
                             modifier = contentModifier,
-                        )
-                    }
-                }
-            }
-
-            if (hasScopedAllowMenu) {
-                DropdownMenu(
-                    expanded = allowMenuExpanded && WorkingButton.takesTaps(enabled, isAllowLoading),
-                    onDismissRequest = { allowMenuExpanded = false },
-                    containerColor = colors.surfaceMenu,
-                    shape = RoundedCornerShape(style.radii.card),
-                    border = BorderStroke(1.dp, colors.cardBorder),
-                ) {
-                    if (onAllowInConversation != null) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = UeWords.allowHere(LocalAppLanguage.current),
-                                    style = style.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                    color = colors.inkReading,
-                                )
-                            },
-                            onClick = {
-                                allowMenuExpanded = false
-                                onAllowInConversation()
-                            },
-                            modifier = Modifier.testTag("menu-approval-allow-chat"),
-                        )
-                    }
-                    if (onAlwaysAllow != null) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = tr("Always allow", "始终允许"),
-                                    style = style.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                    color = colors.inkReading,
-                                )
-                            },
-                            onClick = {
-                                allowMenuExpanded = false
-                                onAlwaysAllow()
-                            },
-                            modifier = Modifier.testTag("menu-approval-always-allow"),
                         )
                     }
                 }

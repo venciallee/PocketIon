@@ -57,6 +57,7 @@ import dev.antigravity.android.core.ui.components.MarkdownContentView
 import dev.antigravity.android.core.ui.components.PocketIonFrameButton
 import dev.antigravity.android.core.ui.components.PocketIonFrameCopyButton
 import dev.antigravity.android.core.ui.components.PocketIonFullScreenFrame
+import dev.antigravity.android.core.ui.components.roomAboveHeading
 import dev.antigravity.android.core.ui.components.shareText
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -148,12 +149,10 @@ fun LongTextMessageCard(
         }
     }
     val clickActionLabel = if (isChinese) "打开文本" else "Opens the text"
-    val border = borderOverride ?: BorderStroke(1.dp, colors.cardBorder.copy(alpha = 0.8f))
-
     Surface(
         shape = LongTextCardShape,
         color = colors.surfaceBubble,
-        border = border,
+        border = borderOverride,
         modifier = modifier
             .alpha(alpha)
             .widthIn(max = 264.dp)
@@ -229,13 +228,20 @@ fun LongTextMessageCard(
     }
 }
 
+/** Between two parts of a long Markdown text. */
+private val BetweenParts = 12.dp
+
 internal object LongTextViewerChunker {
     const val DEFAULT_CHUNK_LINES = 50
 
     data class TextChunk(
         val id: Int,
         val text: String,
-    )
+    ) {
+        val startsWithHeading: Boolean get() = heading.containsMatchIn(text)
+    }
+
+    private val heading = Regex("""^\s*#{1,6} """)
 
     private val markdownLinkRegex = Regex("""\[([^\]]+)]\(([^)\s]+)\)""")
 
@@ -405,15 +411,17 @@ fun LongTextViewerOverlay(
                     bottom = 12.dp,
                 ),
                 verticalArrangement = Arrangement.spacedBy(
-                    if (card.layout == LongTextLayout.MARKDOWN) 12.dp else 0.dp,
+                    if (card.layout == LongTextLayout.MARKDOWN) BetweenParts else 0.dp,
                 ),
             ) {
                 items(items = chunks, key = { it.id }) { chunk ->
                     when (card.layout) {
                         LongTextLayout.MARKDOWN -> {
+                            // A part that starts with a heading has the room above it that a heading has inside a part.
+                            val above = if (chunk.id > 0 && chunk.startsWithHeading) style.roomAboveHeading - BetweenParts else 0.dp
                             MarkdownContentView(
                                 markdown = chunk.text,
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().padding(top = above),
                             )
                         }
 

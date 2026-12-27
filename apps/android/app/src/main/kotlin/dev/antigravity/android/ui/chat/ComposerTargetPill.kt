@@ -101,7 +101,7 @@ internal fun ComposerProjectMark(hasProject: Boolean, isCloud: Boolean = false) 
             isCloud -> tr("Cloud project", "云端项目")
             else -> tr("Local project", "本地项目")
         },
-        tint = if (hasProject && isCloud) style.colors.slotIonBlue else style.colors.inkSecondary,
+        tint = style.colors.inkSecondary,
         modifier = Modifier.size(style.iconSizes.row),
     )
 }

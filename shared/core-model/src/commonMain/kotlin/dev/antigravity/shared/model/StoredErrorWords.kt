@@ -67,6 +67,16 @@ public object StoredErrorWords {
         }
     }
 
+    /**
+     * Whether the note only says that the computer is away and nothing new was loaded. Next to a line that says it already
+     * it is one too many. A decision or a message that didn't go through is more than that, and so is a refusal.
+     */
+    public fun saysOnlyThatTheComputerIsAway(note: String?): Boolean {
+        val said = note?.trim().orEmpty()
+        val isAboutWhatYouSent = said.startsWith(APPROVAL) || said.startsWith(SEND) || "your decision was not sent" in said.lowercase()
+        return !isAboutWhatYouSent && (offline.containsMatchIn(said) || stepsNotLoaded.containsMatchIn(said))
+    }
+
     /** The line on the request itself, when Allow or Deny didn't go through. */
     public fun unanswered(note: String?, computer: String?, language: AppLanguage, isCloudRelay: Boolean = false): String = join(
         UeWords.couldnt(language.t("answer the request", "回应这条请求"), language),

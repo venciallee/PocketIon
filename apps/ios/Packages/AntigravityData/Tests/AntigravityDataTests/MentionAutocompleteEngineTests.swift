@@ -881,6 +881,25 @@ final class MentionAutocompleteEngineTests: XCTestCase {
         )
         XCTAssertNil(missingEntries)
     }
+
+    func testAMentionIsFoundByItsNameAndNotByLettersSpreadOverItsPath() {
+        func rank(_ query: String) -> Int? {
+            MentionAutocompleteEngine.matchRank(
+                queryLower: query,
+                title: "ratelimit.go",
+                subtitle: "internal/middleware/ratelimit.go"
+            )
+        }
+        XCTAssertEqual(rank("rate"), 1)
+        XCTAssertEqual(rank("middle"), 3)
+        XCTAssertEqual(rank("rlgo"), 4, "The letters of the name in order")
+        XCTAssertNil(rank("ilgo"), "These letters are only in the path, one here and one there")
+    }
+
+    func testLettersSpreadOverANameCountOnlyWhereNothingHasTheWord() {
+        XCTAssertEqual(MentionAutocompleteEngine.withoutGuesses([1, 4, 3], rank: { $0 }), [1, 3])
+        XCTAssertEqual(MentionAutocompleteEngine.withoutGuesses([4, 4], rank: { $0 }), [4, 4])
+    }
 }
 
 private final class MentionMockHandlerBox: @unchecked Sendable {

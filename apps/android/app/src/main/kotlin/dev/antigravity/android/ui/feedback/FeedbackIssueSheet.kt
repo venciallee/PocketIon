@@ -249,7 +249,7 @@ private fun NeverIncludedNote() {
         modifier = Modifier.padding(horizontal = style.spacing.s16),
         horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
     ) {
-        Icon(Icons.Rounded.Lock, null, Modifier.size(style.iconSizes.row), style.colors.slotEmerald)
+        Icon(Icons.Rounded.Lock, null, Modifier.size(style.iconSizes.row), style.colors.inkSecondary)
         Text(
             text = tr(
                 "Never included: conversations, prompts, code, file paths, computer names, or screenshots.",

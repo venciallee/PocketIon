@@ -25,7 +25,7 @@ struct AutomationInstructionsSection: View {
                     axis: .vertical
                 )
                 .lineLimit(3...8)
-                .pocketIonFont(.callout, maxPointSize: 19)
+                .pocketIonFont(.callout, maxPointSize: PocketIonRowText.title)
                 .foregroundStyle(AntigravityTheme.inkReading)
                 .tint(AntigravityTheme.accentPeriwinkle)
                 .lineSpacing(3)
@@ -41,7 +41,7 @@ struct AutomationInstructionsSection: View {
     }
 }
 
-/// `Every day ⌄ at 9:00 AM ⌄ GMT+8`, and the days of the week when it runs once a week.
+/// `Every day ⌄ at 9:00 AM ⌄ GMT+8` (`每天 ⌄ 于 09:00 ⌄ GMT+8`), and the days of the week when it runs once a week.
 struct AutomationScheduleSection: View {
     let lang: AppLanguage
     @Binding var schedule: AutomationSchedule
@@ -50,36 +50,42 @@ struct AutomationScheduleSection: View {
     let repeatIdentifier: String
     let timeIdentifier: String
 
-    private static var weekdayItems: [(Int, String, String)] {
-        [
-            (1, "Mon", "周一"), (2, "Tue", "周二"), (3, "Wed", "周三"),
-            (4, "Thu", "周四"), (5, "Fri", "周五"), (6, "Sat", "周六"), (0, "Sun", "周日")
-        ]
-    }
+    /// Monday first. `0` is Sunday.
+    private static let weekdays = [1, 2, 3, 4, 5, 6, 0]
     private static let quarterHours = [0, 15, 30, 45]
     private static let minutesPerHour = 60
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// Large text has the time below the days, or the last capsule would leave the card.
+    private var line: AnyLayout {
+        dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: PocketIonSpacing.s8))
+            : AnyLayout(HStackLayout(spacing: PocketIonSpacing.s8))
+    }
 
     var body: some View {
         PocketIonPageSection(PocketIonWords.schedule(lang)) {
             PocketIonGroupedCard {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
-                    HStack(spacing: PocketIonSpacing.s8) {
+                    line {
                         repeatMenu
 
                         if schedule.cadence != nil {
-                            Text(lang.t("at", "于"))
-                                .pocketIonFont(.subhead, maxPointSize: 17)
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                            timeMenu
+                            HStack(spacing: PocketIonSpacing.s8) {
+                                Text(lang.t("at", "于"))
+                                    .pocketIonFont(.subhead, maxPointSize: PocketIonRowText.title)
+                                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                                timeMenu
+                            }
                         }
 
                         Text(schedule.zoneLabel())
-                            .pocketIonFont(.footnote, maxPointSize: 15)
+                            .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                             .lineLimit(1)
-
-                        Spacer(minLength: 0)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
                     if schedule.cadence == .weekly {
                         weekdayRow
@@ -134,7 +140,7 @@ struct AutomationScheduleSection: View {
                     let hour = start / Self.minutesPerHour
                     let minute = start % Self.minutesPerHour
                     AutomationMenuChoice(
-                        title: AutomationSchedule.timeLabel(hour: hour, minute: minute),
+                        title: AutomationClock.page.time(hour: hour, minute: minute, lang),
                         isSelected: start == current
                     ) {
                         schedule.hour = hour
@@ -143,20 +149,20 @@ struct AutomationScheduleSection: View {
                 }
             }
         } label: {
-            AutomationPickPill(title: schedule.timeLabel)
+            AutomationPickPill(title: schedule.timeLabel(for: lang))
         }
         .accessibilityIdentifier(timeIdentifier)
     }
 
     private var weekdayRow: some View {
         HStack(spacing: PocketIonSpacing.s6) {
-            ForEach(Self.weekdayItems, id: \.0) { day, enLabel, zhLabel in
+            ForEach(Self.weekdays, id: \.self) { day in
                 let isActive = schedule.weekday == day
                 Button {
                     if !isActive { AntigravityHaptics.changed() }
                     schedule.weekday = day
                 } label: {
-                    Text(lang.t(enLabel, zhLabel))
+                    Text(AutomationScheduleCodec.weekdayName(day, lang))
                         .pocketIonFont(.caption1Bold, maxPointSize: 14)
                         .foregroundStyle(isActive ? AntigravityTheme.pillActiveForeground : AntigravityTheme.inkSecondary)
                         .frame(maxWidth: .infinity, minHeight: 30)
@@ -192,14 +198,14 @@ struct AutomationMenuChoice: View {
     }
 }
 
-/// A 36 high capsule with a small arrow: a value that opens a menu.
+/// A 36 high capsule with a small arrow: a value that opens a menu. It grows with the text.
 struct AutomationPickPill: View {
     let title: String
 
     var body: some View {
         HStack(spacing: PocketIonSpacing.s6) {
             Text(title)
-                .pocketIonFont(.subheadSemibold, maxPointSize: 17)
+                .pocketIonFont(.subheadSemibold, maxPointSize: PocketIonRowText.title)
                 .foregroundStyle(AntigravityTheme.inkReading)
                 .lineLimit(1)
             Image(systemName: "chevron.down")
@@ -209,7 +215,7 @@ struct AutomationPickPill: View {
         }
         .padding(.leading, PocketIonSpacing.s14)
         .padding(.trailing, PocketIonSpacing.s12)
-        .frame(height: PocketIonMetrics.Button.compactHeight)
+        .frame(minHeight: PocketIonMetrics.Button.compactHeight)
         .pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())
         .contentShape(Capsule())
     }
@@ -221,28 +227,39 @@ struct AutomationNameRow: View {
     @Binding var text: String
     var accessibilityIdentifier: String
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// Large text has the name below its title, as the values of the rows above have it.
+    private var line: AnyLayout {
+        dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: PocketIonSpacing.s2))
+            : AnyLayout(HStackLayout(spacing: PocketIonSpacing.s12))
+    }
+
     var body: some View {
         HStack(spacing: PocketIonSpacing.s12) {
             AntigravityIconBadge(systemName: "pencil", slot: .neutral)
-            Text(lang.t("Name", "名称"))
-                .pocketIonFont(.calloutSemibold, maxPointSize: 20)
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .lineLimit(1)
-                .layoutPriority(1)
-            TextField(
-                lang.t("Optional", "选填"),
-                text: $text,
-                prompt: Text(lang.t("Optional", "选填")).foregroundStyle(AntigravityTheme.inkMuted)
-            )
-                .pocketIonFont(.subhead, maxPointSize: 18)
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-                .tint(AntigravityTheme.accentPeriwinkle)
-                .multilineTextAlignment(.trailing)
-                .submitLabel(.done)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity)
-                .accessibilityLabel(lang.t("Name", "名称"))
-                .accessibilityIdentifier(accessibilityIdentifier)
+            line {
+                Text(lang.t("Name", "名称"))
+                    .pocketIonFont(.calloutSemibold, maxPointSize: PocketIonRowText.title)
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                TextField(
+                    lang.t("Optional", "选填"),
+                    text: $text,
+                    prompt: Text(lang.t("Optional", "选填")).foregroundStyle(AntigravityTheme.inkMuted)
+                )
+                    .pocketIonFont(.subhead, maxPointSize: PocketIonRowText.title)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .tint(AntigravityTheme.accentPeriwinkle)
+                    .multilineTextAlignment(dynamicTypeSize.isAccessibilitySize ? .leading : .trailing)
+                    .submitLabel(.done)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityLabel(lang.t("Name", "名称"))
+                    .accessibilityIdentifier(accessibilityIdentifier)
+            }
         }
         .pocketIonSheetRow(lines: 1)
     }

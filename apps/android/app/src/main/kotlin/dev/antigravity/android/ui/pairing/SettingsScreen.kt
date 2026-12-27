@@ -242,7 +242,6 @@ fun SettingsAndCustomizationsScreen(
         !coordinator.isVerificationMode && connectionState.isDeviceNetworkReachable &&
             (connectionState.isConnecting || connectionState.lifecyclePhase is ConnectionLifecyclePhase.Connecting)
     }
-    val isSelectedCloudScope = connectionState.selectedHostScope is AgentsHostFilterScope.AntigravityCloud
     val isCloudOnlyOnline = !coordinator.isVerificationMode &&
         connectionState.selectedHostScope == AgentsHostFilterScope.AllHosts && connectionState.isCloudOnlyOnline &&
         selectedStatus != HostBusinessSyncState.RECONNECTING
@@ -355,7 +354,7 @@ fun SettingsAndCustomizationsScreen(
         isDemoMode -> PocketIonAccentSlot.ION_BLUE
         isUnpaired -> PocketIonAccentSlot.ION_BLUE
         coordinator.isVerificationMode || connectionState.hasPairedBackend ->
-            shownStatus.hostStatusSlot(cloud = isSelectedCloudScope || isCloudOnlyOnline)
+            shownStatus.hostStatusSlot()
         isConnectingHero -> PocketIonAccentSlot.ION_BLUE
         else -> PocketIonAccentSlot.CORAL
     }
@@ -856,7 +855,7 @@ fun SettingsAndCustomizationsScreen(
                             AntigravityPullToRefreshIndicator(
                                 state = pullRefreshState,
                                 isRefreshing = isPullRefreshingHosts || connectionState.isRefreshingRelayHosts,
-                                animated = !coordinator.isVerificationMode,
+                                animated = !coordinator.isPictureMode,
                                 modifier = Modifier.align(Alignment.TopCenter),
                             )
                         },
@@ -988,7 +987,7 @@ fun SettingsAndCustomizationsScreen(
                                 label = tr("Paired", "已配对"),
                                 trailingText = if (didRefreshHosts) tr("Refreshed", "已刷新") else UeWords.pullToRefresh(lang),
                                 isRefreshing = connectionState.isRefreshingRelayHosts || isPullRefreshingHosts,
-                                animated = !coordinator.isVerificationMode,
+                                animated = !coordinator.isPictureMode,
                                 onTrailingClick = refreshHosts,
                                 trailingTestTag = "btn-refresh-hosts",
                             )
@@ -1058,7 +1057,7 @@ fun SettingsAndCustomizationsScreen(
                                                     leadingContent = {
                                                         PocketIonLeadingIconBox(
                                                             icon = Icons.Rounded.CloudDone,
-                                                            slot = cloudStatus.hostStatusSlot(cloud = true),
+                                                            slot = cloudStatus.hostStatusSlot(),
                                                         )
                                                     },
                                                     onClick = {
@@ -1084,9 +1083,9 @@ fun SettingsAndCustomizationsScreen(
                                                     AgentsHostFilterScope.LocalHost(host.instanceId, host.hostname), health,
                                                 ) == HostBusinessSyncState.UNAVAILABLE
                                                 val isDeleting = host.instanceId in connectionState.deletingHostIds
+                                                val canRemove = !entry.isOnline && isGone && connectionState.canRemoveOfflineHost(host.instanceId)
                                                 val isSelected = selectedHostId == host.instanceId
                                                 val versionBadge = RemoteHostInstance.formatHostVersionBadge(host.version, lang)
-                                                val versionA11y = RemoteHostInstance.formatHostVersionAccessibilityLabel(host.version, lang)
                                                 val subtitle = if (isDeleting) {
                                                     tr("Removing…", "正在移除…")
                                                 } else if (hostOnline && statusWord != null) {
@@ -1094,7 +1093,7 @@ fun SettingsAndCustomizationsScreen(
                                                 } else if (hostOnline) {
                                                     listOfNotNull(UeWords.online(lang), versionBadge).joinToString(" · ")
                                                 } else {
-                                                    tr("Paired · Connect to sync", "已配对 · 连接后同步")
+                                                    UeWords.offlineConnect(lang)
                                                 }
 
                                                 PocketIonListRow(
@@ -1103,68 +1102,32 @@ fun SettingsAndCustomizationsScreen(
                                                     subtitleMaxLines = 3,
                                                     segmentPosition = pos,
                                                     selected = isSelected,
-                                                    showCheckmark = isSelected && versionBadge == null && hostOnline && !isDeleting,
+                                                    showCheckmark = isSelected && !isDeleting && !canRemove,
                                                     leadingContent = {
                                                         PocketIonLeadingIconBox(
                                                             icon = SolidGlyphs.Laptop,
                                                             slot = status.hostStatusSlot(),
                                                         )
                                                     },
-                                                    trailingContent = if (isDeleting || !hostOnline || versionBadge != null) {
+                                                    // One thing on the right: the ring, the bin, or the check of the chosen one.
+                                                    trailingContent = if (isDeleting || canRemove) {
                                                         {
-                                                            Row(
-                                                                verticalAlignment = Alignment.CenterVertically,
-                                                                horizontalArrangement = Arrangement.spacedBy(spacing.s4),
-                                                            ) {
-                                                                if (isDeleting) {
-                                                                    PocketIonBrandRingSpinner(
-                                                                        label = tr("Removing ${host.hostname}", "正在移除 ${host.hostname}"),
-                                                                    )
-                                                                } else if (!hostOnline) {
-                                                                    HostOfflinePill(label = UeWords.offline(lang))
-                                                                    if (isGone && connectionState.canRemoveOfflineHost(host.instanceId)) {
-                                                                        IconButton(
-                                                                            onClick = { pendingDeleteHost = host },
-                                                                            modifier = Modifier
-                                                                                .size(40.dp)
-                                                                                .testTag("btn-delete-host-${host.instanceId}"),
-                                                                        ) {
-                                                                            Icon(
-                                                                                imageVector = Icons.Rounded.DeleteOutline,
-                                                                                contentDescription = tr("Remove ${host.hostname}", "移除 ${host.hostname}"),
-                                                                                tint = colors.inkSecondary,
-                                                                                modifier = Modifier.size(18.dp),
-                                                                            )
-                                                                        }
-                                                                    }
-                                                                }
-                                                                if (versionBadge != null && (hostOnline || isSelected)) {
-                                                                    Surface(
-                                                                        shape = RoundedCornerShape(style.radii.sm8),
-                                                                        color = colors.surfaceWell,
-                                                                        modifier = Modifier
-                                                                            .testTag("settings-host-version-${host.instanceId}")
-                                                                            .semantics(mergeDescendants = true) {
-                                                                                contentDescription = versionA11y ?: versionBadge
-                                                                            },
-                                                                    ) {
-                                                                        Text(
-                                                                            text = versionBadge,
-                                                                            style = style.typography.monoCompact,
-                                                                            color = colors.inkSecondary,
-                                                                            modifier = Modifier.padding(
-                                                                                horizontal = spacing.s8,
-                                                                                vertical = spacing.s4,
-                                                                            ),
-                                                                        )
-                                                                    }
-                                                                }
-                                                                if (isSelected && !isDeleting) {
+                                                            if (isDeleting) {
+                                                                PocketIonBrandRingSpinner(
+                                                                    label = tr("Removing ${host.hostname}", "正在移除 ${host.hostname}"),
+                                                                )
+                                                            } else {
+                                                                IconButton(
+                                                                    onClick = { pendingDeleteHost = host },
+                                                                    modifier = Modifier
+                                                                        .size(40.dp)
+                                                                        .testTag("btn-delete-host-${host.instanceId}"),
+                                                                ) {
                                                                     Icon(
-                                                                        imageVector = Icons.Rounded.Check,
-                                                                        contentDescription = null,
-                                                                        tint = colors.slotIonBlue,
-                                                                        modifier = Modifier.size(style.iconSizes.row),
+                                                                        imageVector = Icons.Rounded.DeleteOutline,
+                                                                        contentDescription = tr("Remove ${host.hostname}", "移除 ${host.hostname}"),
+                                                                        tint = colors.inkSecondary,
+                                                                        modifier = Modifier.size(18.dp),
                                                                     )
                                                                 }
                                                             }
@@ -1369,7 +1332,7 @@ fun SettingsAndCustomizationsScreen(
                                 }
                             }
 
-                            // 4. Sign Out & Disconnect Destructive Pill CTA (Board 135: 48dp coral wash)
+                            // 4. Sign Out & Disconnect Destructive Pill CTA (coral wash)
                             if (showDisconnectAction) {
                                 PocketIonDestructiveButton(
                                     text = if (isDemoMode) {
@@ -1377,7 +1340,7 @@ fun SettingsAndCustomizationsScreen(
                                     } else {
                                         tr("Sign out & disconnect", "退出登录并断开连接")
                                     },
-                                    size = PocketIonButtonSize.REGULAR_48,
+                                    size = PocketIonButtonSize.MEDIUM_56,
                                     onClick = {
                                         if (isDemoMode) {
                                             onExitDemoMode()
@@ -1597,7 +1560,7 @@ private fun SettingsHostsSummaryRow(
 }
 
 @Composable
-private fun HostOfflinePill(label: String) {
+private fun SettingsTag(label: String) {
     val style = LocalPocketIonStyle.current
     Surface(
         shape = RoundedCornerShape(style.radii.sm8),
@@ -1728,7 +1691,6 @@ private fun SettingsAppearanceSubpage(
             ),
             style = style.typography.secondary,
             color = colors.inkSecondary,
-            modifier = Modifier.padding(horizontal = spacing.s4),
         )
 
         // Material You Dynamic Color (Android 12–15+ requirement)
@@ -2000,9 +1962,7 @@ private fun SettingsPermissionsSubpage(
         }
 
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = spacing.s4),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s8),
         ) {
@@ -2050,7 +2010,7 @@ private fun SettingsPermissionsSubpage(
                     },
                     trailingContent = if (isRuntimeDefault && !selected) {
                         {
-                            HostOfflinePill(label = tr("Default", "默认"))
+                            SettingsTag(label = tr("Default", "默认"))
                         }
                     } else null,
                     onClick = {
@@ -2123,7 +2083,6 @@ private fun SettingsPermissionsSubpage(
             text = permissionsFooterText,
             style = style.typography.secondary,
             color = colors.inkSecondary,
-            modifier = Modifier.padding(horizontal = spacing.s4),
         )
     }
 }
@@ -2361,7 +2320,6 @@ private fun SettingsMidTurnSubpage(
             ),
             style = style.typography.secondary,
             color = colors.inkSecondary,
-            modifier = Modifier.padding(horizontal = spacing.s4),
         )
 
         val deliveryOptions = listOf(

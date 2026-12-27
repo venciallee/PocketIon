@@ -172,6 +172,8 @@ internal struct MarkdownAgentEmbedCardView: View {
     @State private var webViewHeight: CGFloat
     @State private var isPageReady: Bool
     @State private var didPageFail = false
+    /// Of the page itself, for the fade at its end.
+    @State private var pageColor = AntigravityTheme.canvasObsidian
     @State private var fileDetail: MarkdownFileDetail?
     @State private var showsFullScreen = false
     @Namespace private var fullScreenZoomNamespace
@@ -514,6 +516,7 @@ internal struct MarkdownAgentEmbedCardView: View {
                         isPageReady = didLoad
                         didPageFail = !didLoad
                     },
+                    onPageColor: { pageColor = $0 },
                     measuredHeight: $webViewHeight
                 )
                 .frame(height: shown.height)
@@ -524,7 +527,7 @@ internal struct MarkdownAgentEmbedCardView: View {
                     if shown.isCut && isPageReady {
                         // Over the page, not a mask on it: the page keeps its own layer.
                         LinearGradient(
-                            colors: [AntigravityTheme.canvasObsidian.opacity(0), AntigravityTheme.canvasObsidian],
+                            colors: [pageColor.opacity(0), pageColor],
                             startPoint: .top,
                             endPoint: .bottom
                         )

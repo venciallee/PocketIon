@@ -35,6 +35,7 @@ struct HomeConversationRowMenu: ViewModifier {
         } preview: {
             ConversationContextPreviewCardView(
                 summary: summary,
+                needsYou: store.approvalSyncCoordinator.isSummaryWaitingForApproval(summary),
                 title: title,
                 placeLabel: placeLabel,
                 isAnimated: !store.isVerificationMode,

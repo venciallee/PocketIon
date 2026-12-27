@@ -71,28 +71,36 @@ struct ConversationContextPreviewCardView: View {
 
 extension ConversationContextPreviewCardView {
     /// `placeLabel` says where it runs: the project, the computer or the cloud.
-    init(summary: CascadeSummary, title: String, placeLabel: String?, isAnimated: Bool, lang: AppLanguage) {
+    /// `needsYou` comes from the list the row stands in: a conversation that runs can wait for you as well.
+    init(
+        summary: CascadeSummary,
+        needsYou: Bool,
+        title: String,
+        placeLabel: String?,
+        isAnimated: Bool,
+        lang: AppLanguage
+    ) {
         self.init(
             title: title,
-            metadataLine: TimedText([placeLabel ?? "", Self.statusLabel(for: summary, lang: lang)], summary.updatedAt, lang),
-            excerpt: Self.excerpt(for: summary),
-            marker: Self.marker(for: summary, isAnimated: isAnimated)
+            metadataLine: TimedText(
+                [placeLabel ?? "", Self.statusLabel(for: summary, needsYou: needsYou, lang: lang)],
+                summary.updatedAt,
+                lang
+            ),
+            excerpt: Self.excerpt(for: summary, lang),
+            marker: Self.marker(for: summary, needsYou: needsYou, isAnimated: isAnimated)
         )
     }
 
-    private static func needsYou(_ summary: CascadeSummary) -> Bool {
-        summary.status == .waiting || summary.status == .blocked
-    }
-
-    private static func marker(for summary: CascadeSummary, isAnimated: Bool) -> Marker? {
-        if needsYou(summary) { return .dot(.amber) }
+    private static func marker(for summary: CascadeSummary, needsYou: Bool, isAnimated: Bool) -> Marker? {
+        if needsYou { return .dot(.amber) }
         if summary.isEffectivelyRunning { return .running(isAnimated: isAnimated) }
         if summary.status == .error { return .dot(.coral) }
         return summary.isUnread ? .dot(.emerald) : nil
     }
 
-    private static func statusLabel(for summary: CascadeSummary, lang: AppLanguage) -> String {
-        if needsYou(summary) { return PocketIonWords.needsYou(lang) }
+    private static func statusLabel(for summary: CascadeSummary, needsYou: Bool, lang: AppLanguage) -> String {
+        if needsYou { return PocketIonConversationState.needsYou.word(lang) ?? "" }
         if summary.isBackgroundWorking {
             let count = summary.effectiveRunningBackgroundTaskCount
             return count == 1
@@ -104,8 +112,8 @@ extension ConversationContextPreviewCardView {
         return summary.modelLabel
     }
 
-    private static func excerpt(for summary: CascadeSummary) -> String? {
-        [summary.lastMessagePreview, summary.pendingInteractionTitle, summary.statusSubtitle]
+    static func excerpt(for summary: CascadeSummary, _ lang: AppLanguage) -> String? {
+        [summary.lastMessagePreview, summary.pendingInteractionTitle, HomeRowLine.detail(of: summary, lang)]
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .first { !$0.isEmpty }
     }

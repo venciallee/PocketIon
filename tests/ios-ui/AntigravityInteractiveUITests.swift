@@ -751,6 +751,26 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         }
     }
 
+    /// Replaces what a conversation holds. `status` is the short name, e.g. "WAITING_FOR_USER".
+    func setSteps(_ steps: [[String: Any]], status: String, cascadeId: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        let numbered = steps.enumerated().map { index, step in step.merging(["stepIndex": index]) { _, new in new } }
+        trajectoriesByCascadeId[cascadeId] = numbered
+        summariesMap[cascadeId]?.merge([
+            "stepCount": numbered.count,
+            "status": "CASCADE_RUN_STATUS_\(status)",
+            "lastModifiedTime": nextLiveModifiedTime(),
+        ]) { _, new in new }
+    }
+
+    /// Automations the computer already has.
+    func setSidecars(_ sidecars: [[String: Any]]) {
+        lock.lock()
+        savedSidecars = sidecars
+        lock.unlock()
+    }
+
     /// Simulates an outside-workspace permission waiting gate (e.g. listDirectory + requestedInteraction.permission).
     func injectWaitingPermissionStep(cascadeId: String) -> Int {
         lock.lock()
@@ -5447,22 +5467,24 @@ final class AntigravityInteractiveUITests: XCTestCase {
         app.launchEnvironment["ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT"] = "1"
         var places: [(page: String, frame: CGRect)] = []
 
-        func open(_ scene: String, as kind: String = "--ui-verify") {
+        func open(_ scene: String, as kind: String = "--ui-verify", with more: [String] = []) {
             app.terminate()
-            app.launchArguments = [kind, scene, "--ui-appearance", "light"]
+            app.launchArguments = [kind, scene, "--ui-appearance", "light"] + more
             app.launch()
         }
-        func checkStart(of first: XCUIElement, on page: String) throws {
+        func checkStart(of first: XCUIElement, under button: CGRect, on page: String) {
             XCTAssertTrue(first.waitForExistence(timeout: 10), "\(page) must show what comes first")
             XCTAssertTrue(waitUntilResting(first, for: 0.6), "\(page) must come to rest")
-            let button = try XCTUnwrap(places.last).frame
             XCTAssertEqual(first.frame.minY - button.maxY, Self.topBarUnderButtons, accuracy: 1, "\(page): its first thing")
         }
-        func note(_ page: String, _ identifier: String) {
+        func place(of identifier: String, on page: String) -> CGRect {
             let button = app.buttons[identifier].firstMatch
             XCTAssertTrue(button.waitForExistence(timeout: 10), "\(page) must have \(identifier)")
             XCTAssertTrue(waitUntilResting(button, for: 0.6), "\(page) must come to rest")
-            places.append((page, button.frame))
+            return button.frame
+        }
+        func note(_ page: String, _ identifier: String) {
+            places.append((page, place(of: identifier, on: page)))
         }
 
         open("settings")
@@ -5503,13 +5525,24 @@ final class AntigravityInteractiveUITests: XCTestCase {
             note(page, back)
             if page == "Home" {
                 // The lists make the greeting small. Its text is as high as the mark beside it.
-                try checkStart(of: app.staticTexts[PocketIonAccessibilityID.Home.heroSubtitle].firstMatch, on: page)
+                let greeting = app.staticTexts[PocketIonAccessibilityID.Home.heroSubtitle].firstMatch
+                checkStart(of: greeting, under: try XCTUnwrap(places.last).frame, on: page)
             }
         }
 
+        // The frame of tables, diagrams and long texts, which cover the app.
+        open("popups", as: "--ui-showcase", with: ["--ui-popup", "long-text"])
+        note("Long text", "btn-long-text-close")
+
+        // A document has the same frame in a sheet: its button is as far from the sheet's edge as in every other sheet.
+        open("ue20-form", as: "--ui-showcase")
+        let form = place(of: "btn-sheet-cancel", on: "Form")
         open("UE18B_ARTIFACT_PAGE", as: "--ui-showcase")
-        note("Artifact", "btn-artifact-viewer-close")
-        try checkStart(of: app.webViews.firstMatch, on: "Artifact")
+        let document = place(of: "btn-artifact-viewer-close", on: "Artifact")
+        XCTAssertEqual(document.minX, form.minX, accuracy: 1, "Artifact: left edge")
+        XCTAssertEqual(document.minY, form.minY, accuracy: 1, "Artifact: top edge")
+        XCTAssertEqual(document.height, Self.topBarButton, accuracy: 1, "Artifact: height")
+        checkStart(of: app.webViews.firstMatch, under: document, on: "Artifact")
 
         let first = try XCTUnwrap(places.first).frame
         XCTAssertEqual(first.width, Self.topBarButton, accuracy: 1)

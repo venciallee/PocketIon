@@ -139,6 +139,9 @@ public struct AntigravityWelcomeView: View {
         #endif
     }
 
+    /// `v2-ios-welcome`: 200 of 844, of which 47 are above the safe area and 34 below it.
+    private static let heroTop: CGFloat = (200 - 47) / (844 - 47 - 34)
+
     private var welcomeRootContent: some View {
         let backgroundContentOpacity: Double = isShowingConnectSheet ? 0.35 : 1.0
 
@@ -166,10 +169,8 @@ public struct AntigravityWelcomeView: View {
                 .allowsHitTesting(false)
             }
 
-            // Centered Hero Stack (optical balance aligned with Board 006 ~24% top)
-            VStack(spacing: 0) {
-                Spacer(minLength: PocketIonSpacing.s48)
-
+            // The mark starts where the board has it, whatever stands under it.
+            GeometryReader { page in
                 VStack(spacing: PocketIonSpacing.s20) {
                     TurningBrandRing(isTurning: isCheckingOrConnecting) { angle in
                         AntigravityBrandVectorBadge(
@@ -195,7 +196,6 @@ public struct AntigravityWelcomeView: View {
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .multilineTextAlignment(.center)
                         .lineSpacing(PocketIonSpacing.s4)
-                        .frame(maxWidth: 320)
 
                         Text(PocketIonWords.welcomeLine(lang))
                         .pocketIonFont(.subhead, maxPointSize: 18)
@@ -204,13 +204,15 @@ public struct AntigravityWelcomeView: View {
                         .lineSpacing(PocketIonSpacing.s4)
                         .frame(maxWidth: 304)
                     }
+                    // The words are never cut to make room for what stands under them, so the mark stays where it is.
+                    .fixedSize(horizontal: false, vertical: true)
 
                     heroActionArea
                         .padding(.top, 18)
                 }
                 .padding(.horizontal, PocketIonSpacing.s24)
-
-                Spacer(minLength: 96)
+                .frame(maxWidth: .infinity)
+                .padding(.top, page.size.height * Self.heroTop)
             }
             .opacity(backgroundContentOpacity)
             .animation(AntigravityMotion.sheetScrimFade(reduceMotion: reduceMotion), value: isShowingConnectSheet)
@@ -278,6 +280,8 @@ public struct AntigravityWelcomeView: View {
                 }
                 .padding(.horizontal, PocketIonSpacing.s10)
                 .padding(.bottom, PocketIonSpacing.s10)
+                // As far from the screen's lower edge as from its sides.
+                .ignoresSafeArea(.container, edges: .bottom)
                 .transition(
                     reduceMotion
                         ? .opacity
@@ -396,11 +400,10 @@ public struct AntigravityWelcomeView: View {
                     .accessibilityIdentifier("btn-welcome-cancel-connecting")
                 }
             }
-            .frame(minHeight: 52)
         } else {
             VStack(spacing: PocketIonSpacing.s14) {
                 if isSessionExpired {
-                    // Board 008: Borderless Coral "Session expired" pill (auth failure -> red)
+                    // Amber: it needs the person. What failed is said in coral on the card in the sheet.
                     Button {
                         presentConnectSheet()
                     } label: {
@@ -411,12 +414,12 @@ public struct AntigravityWelcomeView: View {
                                 .pocketIonFont(.chrome, maxPointSize: 16)
                                 .lineLimit(1)
                         }
-                        .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+                        .foregroundStyle(PocketIonAccentSlot.amber.textColor)
                         .padding(.horizontal, PocketIonSpacing.s14)
                         .frame(height: PocketIonMetrics.FilterPill.height)
                         .background(
                             Capsule()
-                                .fill(PocketIonAccentSlot.coral.softCarrierFill)
+                                .fill(PocketIonAccentSlot.amber.softCarrierFill)
                         )
                     }
                     .buttonStyle(AntigravityTactileButtonStyle())
@@ -441,11 +444,12 @@ public struct AntigravityWelcomeView: View {
                         lang.t("Get started", "开始使用"),
                         role: .prominent,
                         size: .large,
+                        isFullWidth: true,
                         accessibilityIdentifier: "btn-welcome-get-started"
                     ) {
                         presentConnectSheet()
                     }
-                    .frame(minWidth: 196)
+                    .frame(width: 196)
                 }
             }
         }
@@ -503,7 +507,7 @@ public struct AntigravityWelcomeView: View {
 
     private var connectRemoteHostCard: some View {
         let showGoogleSignInFirst = isSessionExpired || hasRelayRetryAction
-        let cardShape = RoundedRectangle(cornerRadius: PocketIonSpec.Corner.box, style: .continuous)
+        let cardShape = RoundedRectangle(cornerRadius: PocketIonSpec.Corner.sheet, style: .continuous)
         let errorCardTitle: String = if isSessionExpired, !isSignInMissing {
             expiredComputerName.map {
                 lang.t("Google sign-in for \($0) expired", "\($0) 的 Google 登录已过期")

@@ -695,6 +695,8 @@ fun SandboxedHtmlWidgetWebView(
                 entry.webView
             } else {
                 WebView(ctx).apply {
+                    // A page as high as the window (100vh) would be 0 high if the height wrapped its content.
+                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                     setBackgroundColor(surfaceBgColor)
                     overScrollMode = View.OVER_SCROLL_NEVER
                     isVerticalScrollBarEnabled = true

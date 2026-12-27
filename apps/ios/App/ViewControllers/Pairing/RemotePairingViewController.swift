@@ -82,6 +82,7 @@ public struct RemotePairingViewController: View {
     public var onModalPresentationChanged: ((Bool) -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
     @Environment(\.openURL) private var openURL
     @Environment(\.requestReview) private var requestReview
@@ -357,7 +358,7 @@ public struct RemotePairingViewController: View {
                         "Antigravity 的独立第三方客户端 · 与 Google 无关联"
                     )
                 )
-                .pocketIonFont(.caption1, maxPointSize: 14)
+                .pocketIonFont(.caption1, maxPointSize: PocketIonRowText.caption)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
@@ -578,16 +579,16 @@ public struct RemotePairingViewController: View {
 
             VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                 Text(PocketIonWords.computers(lang))
-                    .pocketIonFont(.calloutSemibold, maxPointSize: 20)
+                    .pocketIonFont(.calloutSemibold, maxPointSize: PocketIonRowText.title)
                     .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1)
+                    .lineLimit(PocketIonRowText.lines(1, at: dynamicTypeSize))
 
                 HStack(spacing: PocketIonSpacing.s6) {
                     PocketIonStatusDot(slot: slot, diameter: 7)
                     Text(subtitle)
-                        .pocketIonFont(.footnote, maxPointSize: 16)
+                        .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .lineLimit(1)
+                        .lineLimit(PocketIonRowText.lines(1, at: dynamicTypeSize))
                         .truncationMode(.tail)
                         .accessibilityLabel(spokenSubtitle)
                 }
@@ -651,9 +652,9 @@ public struct RemotePairingViewController: View {
                                     lang
                                 )))
                 )
-                .pocketIonFont(.footnote, maxPointSize: 16)
+                .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                 .foregroundStyle(slot.textColor)
-                .lineLimit(2)
+                .lineLimit(dynamicTypeSize > .large ? nil : 2)
                 .multilineTextAlignment(.leading)
                 Spacer(minLength: PocketIonSpacing.s6)
                 Image(systemName: "chevron.right")
@@ -905,7 +906,7 @@ public struct RemotePairingViewController: View {
                                     ? lang.t("Show less", "收起离线电脑")
                                     : lang.t("Show all (\(hostSlice.totalCount))", "显示全部 (\(hostSlice.totalCount))")
                             )
-                            .pocketIonFont(.footnote, maxPointSize: 15)
+                            .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                             Image(systemName: showAllHosts ? "chevron.up" : "chevron.down")
                                 .font(.system(size: 11, weight: .semibold))
@@ -941,7 +942,7 @@ public struct RemotePairingViewController: View {
                         return cloudStatus.hostStatusWord(lang) ?? PocketIonWords.online(lang)
                     }()
                     PocketIonListRow(
-                        leading: .badge(systemName: "cloud.fill", slot: cloudStatus.hostStatusSlot(cloud: true)),
+                        leading: .badge(systemName: "cloud.fill", slot: cloudStatus.hostStatusSlot()),
                         title: PocketIonWords.cloud(lang),
                         subtitle: cloudSubtitle
                     ) {
@@ -1274,12 +1275,12 @@ public struct RemotePairingViewController: View {
 
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                     Text(words.title)
-                        .pocketIonFont(.subheadSemibold, maxPointSize: 17)
+                        .pocketIonFont(.subheadSemibold, maxPointSize: PocketIonRowText.title)
                         .foregroundStyle(AntigravityTheme.inkReading)
 
                     if let detail = words.detail {
                         Text(detail)
-                            .pocketIonFont(.footnote, maxPointSize: 15)
+                            .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -1367,7 +1368,7 @@ public struct RemotePairingViewController: View {
         }()
 
         Text(topSubtitle)
-            .pocketIonFont(.footnote, maxPointSize: 16)
+            .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
             .foregroundStyle(isLivePaired && !isHostOnlineForSync ? PocketIonAccentSlot.amber.textColor : AntigravityTheme.inkSecondary)
 
         AntigravitySegmentedPill(
@@ -1419,7 +1420,7 @@ public struct RemotePairingViewController: View {
                     .font(.system(size: PocketIonMetrics.IconSize.inline))
                     .foregroundStyle(PocketIonAccentSlot.amber.glyphColor)
                 Text(syncError)
-                    .pocketIonFont(.caption1, maxPointSize: 15)
+                    .pocketIonFont(.caption1, maxPointSize: PocketIonRowText.caption)
                     .foregroundStyle(PocketIonAccentSlot.amber.textColor)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: PocketIonSpacing.s4)
@@ -1428,7 +1429,7 @@ public struct RemotePairingViewController: View {
                         Task { await store.refreshPermissionSettings() }
                     } label: {
                         Text(PocketIonWords.retry(lang))
-                            .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
+                            .pocketIonFont(.footnoteSemibold, maxPointSize: PocketIonRowText.subtitle)
                             .foregroundStyle(PocketIonAccentSlot.ionBlue.textColor)
                     }
                     .buttonStyle(.plain)
@@ -1453,7 +1454,7 @@ public struct RemotePairingViewController: View {
                 lang
             )
         )
-        .pocketIonFont(.footnote, maxPointSize: 16)
+        .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
         .foregroundStyle(AntigravityTheme.inkSecondary)
     }
 
@@ -1511,7 +1512,7 @@ public struct RemotePairingViewController: View {
                     "跟随系统或锁定深色 / 浅色模式。Obsidian（深色）与 Ion Porcelain（浅色）使用同一套强调色。"
                 )
             )
-            .pocketIonFont(.footnote, maxPointSize: 16)
+            .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
             .foregroundStyle(AntigravityTheme.inkSecondary)
         }
     }
@@ -1611,7 +1612,8 @@ public struct RemotePairingViewController: View {
                 PocketIonListRow(
                     leading: .badge(systemName: "bell.fill", slot: .coral),
                     title: lang.t("Approvals & results", "审批与完成提醒"),
-                    subtitle: lang.t("Needs you, finished, or failed", "需要确认、运行完成或失败时提醒")
+                    subtitle: lang.t("Needs you, finished, or failed", "需要确认、运行完成或失败时提醒"),
+                    subtitleLineLimit: 2
                 ) {
                     Toggle("", isOn: $store.appearancePreferences.notificationsEnabled)
                         .labelsHidden()
@@ -1630,7 +1632,8 @@ public struct RemotePairingViewController: View {
                 PocketIonListRow(
                     leading: .badge(systemName: "bell.fill", slot: .neutral),
                     title: lang.t("Quiet on manual stop", "手动停止时不提醒"),
-                    subtitle: lang.t("Skip alert when you stop a run yourself", "由你主动停止运行时不发送提醒")
+                    subtitle: lang.t("Skip alert when you stop a run yourself", "由你主动停止运行时不发送提醒"),
+                    subtitleLineLimit: 2
                 ) {
                     Toggle("", isOn: $store.appearancePreferences.suppressManualStopNotification)
                         .labelsHidden()
@@ -1660,7 +1663,8 @@ public struct RemotePairingViewController: View {
                             )
                         ),
                         title: lang.t("Live Activities", "实时活动"),
-                        subtitle: lang.t("Lock Screen & Dynamic Island", "锁屏与灵动岛实时进度")
+                        subtitle: lang.t("Lock Screen & Dynamic Island", "锁屏与灵动岛实时进度"),
+                        subtitleLineLimit: 2
                     ) {
                         Toggle(
                             "",
@@ -1692,7 +1696,8 @@ public struct RemotePairingViewController: View {
                             )
                         ),
                         title: lang.t("Show commands", "灵动岛显示命令"),
-                        subtitle: lang.t("Dynamic Island only, never Lock Screen", "仅在灵动岛显示，锁屏始终隐藏")
+                        subtitle: lang.t("Dynamic Island only, never Lock Screen", "仅在灵动岛显示，锁屏始终隐藏"),
+                        subtitleLineLimit: 2
                     ) {
                         Toggle(
                             "",
@@ -1735,7 +1740,7 @@ public struct RemotePairingViewController: View {
                     "Agent 运行时发送追问的默认方式；长按发送按钮可为单条消息切换另一种方式。"
                 )
             )
-            .pocketIonFont(.footnote, maxPointSize: 16)
+            .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
             .foregroundStyle(AntigravityTheme.inkSecondary)
 
             PocketIonGroupedCard {
@@ -1793,7 +1798,7 @@ public struct RemotePairingViewController: View {
             }
         }()
         // Colour only when something on the computer is missing; a match is a plain fact.
-        let isMatch = assessment.settingsStatus == .compatible
+        let statusStyle: PocketIonTypography.Style = assessment.settingsStatus == .compatible ? .subhead : .subheadSemibold
         let statusColor: Color = {
             switch assessment.settingsStatus {
             case .updatePC: return PocketIonAccentSlot.amber.textColor
@@ -1810,15 +1815,10 @@ public struct RemotePairingViewController: View {
                 subtitle: subtitle,
                 showsChevron: true
             ) {
-                HStack(spacing: 5) {
-                    if assessment.settingsStatus == .updatePC {
-                        PocketIonStatusDot(slot: .amber, diameter: 7)
-                    }
-                    Text(statusLabel)
-                        .pocketIonFont(isMatch ? .subhead : .footnoteSemibold, maxPointSize: 18)
-                        .foregroundStyle(statusColor)
-                        .lineLimit(1)
-                }
+                Text(statusLabel)
+                    .pocketIonFont(statusStyle, maxPointSize: statusStyle.basePointSize * PocketIonRowText.largest)
+                    .foregroundStyle(statusColor)
+                    .lineLimit(1)
             }
         }
         .buttonStyle(.plain)
@@ -1853,7 +1853,7 @@ public struct RemotePairingViewController: View {
                                 .fontWeight(.medium)
                                 .foregroundStyle(AntigravityTheme.inkReading)
                             Text("@\(handle)")
-                                .pocketIonFont(.caption1, maxPointSize: 13)
+                                .pocketIonFont(.caption1, maxPointSize: PocketIonRowText.caption)
                                 .foregroundStyle(AntigravityTheme.inkSecondary)
                         }
                         Spacer()
@@ -2128,7 +2128,7 @@ private struct HostsRefreshButton: View {
         } label: {
             PocketIonWorkingLabel(showsRing: showsRing, tint: AntigravityTheme.inkSecondary) {
                 Text(title)
-                    .pocketIonFont(.footnote, maxPointSize: 15)
+                    .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
             }
             .contentShape(touchShape)

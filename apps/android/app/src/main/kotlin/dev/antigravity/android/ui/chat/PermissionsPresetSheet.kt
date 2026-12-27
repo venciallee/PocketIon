@@ -5,10 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,7 +22,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -47,7 +44,6 @@ import dev.antigravity.android.core.ui.icons.toAccentSlot
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.android.ui.home.AgentsHomeScreen
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AppLanguage
@@ -76,32 +72,18 @@ fun PermissionsPresetOverlayScreen(
     isRemote: Boolean = false,
     isGlobalSettings: Boolean? = null,
     cascadeId: String? = null,
-    showHomeBackdrop: Boolean = true,
     actionScope: CoroutineScope? = null,
     modifier: Modifier = Modifier,
 ) {
     val language = LocalAppLanguage.current
-    val conversation = cascadeId?.takeIf { it.isNotBlank() && !showHomeBackdrop }
+    val conversation = cascadeId?.takeIf { it.isNotBlank() }
     val choice = rememberPermissionChoice(
         coordinator = coordinator,
         target = PermissionTarget(isRemote, isGlobal = isGlobalSettings ?: (conversation == null), cascadeId = conversation),
         actionScope = actionScope,
         onSaved = onDismiss,
     )
-    val canvas = if (showHomeBackdrop) LocalPocketIonStyle.current.colors.canvasObsidian else Color.Transparent
-    Box(modifier = modifier.background(canvas)) {
-        if (showHomeBackdrop) {
-            AgentsHomeScreen(
-                coordinator = coordinator,
-                onOpenSidebar = {},
-                onOpenConversation = {},
-                highlightPermissionsPill = true,
-                showNeedsApprovalBanner = false,
-                showSearchAction = false,
-                showHostChevron = false,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
+    Box(modifier = modifier) {
         PocketIonModalSheet(
             kind = SheetKind.Short,
             header = SheetHeader.Title(permissionsTitle(isRemote, language)),
@@ -405,7 +387,6 @@ private fun PermissionNote(choice: PermissionChoice, onOpenSettings: () -> Unit)
             .fillMaxWidth()
             .clip(RoundedCornerShape(style.radii.sm8))
             .clickable(role = Role.Button, onClick = onOpenSettings)
-            .padding(horizontal = style.spacing.s16)
             .testTag("preset-settings-footer"),
     )
 }

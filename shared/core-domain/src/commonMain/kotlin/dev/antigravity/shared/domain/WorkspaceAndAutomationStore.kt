@@ -25,6 +25,7 @@ import dev.antigravity.shared.model.RepoBranchInfo
 import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.UnavailableAutomationHost
+import dev.antigravity.shared.model.automationOn
 import dev.antigravity.shared.platform.InMemoryPreferencesStore
 import dev.antigravity.shared.platform.KeyValuePreferencesStore
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
@@ -65,6 +66,28 @@ public enum class RpcFallbackOutcome {
         get() = this == CAPABILITY_UNSUPPORTED
 }
 
+/** When the lists of automations that are here were asked for, in ms. */
+private data class AutomationsReadAt(
+    val page: Long? = null,
+    /** Set when the page showed one computer only. */
+    val onlyComputerOfPage: String? = null,
+    val byComputer: Map<String, Long> = emptyMap(),
+)
+
+/**
+ * One automation as a page shows it. Two computers can have one with the same id, so [automationId] alone doesn't say
+ * which one is meant.
+ */
+private class AutomationTarget(
+    val automationId: String,
+    /** The computer that is asked. Null is the active one. */
+    val originInstanceUuid: String?,
+    val item: AutomationItem?,
+) {
+    fun isSame(other: AutomationItem): Boolean =
+        other.id == automationId && other.originInstanceUuid.orEmpty() == originInstanceUuid.orEmpty()
+}
+
 public data class WorkspaceAndAutomationState(
     public val projects: List<ProjectWorkspace> = emptyList(),
     public val automations: List<AutomationItem> = emptyList(),
@@ -80,6 +103,8 @@ public data class WorkspaceAndAutomationState(
     public val isLoadingAutomations: Boolean = false,
     /** False until the list has been read once, so an empty list is not mistaken for "no automations". */
     public val hasLoadedAutomations: Boolean = false,
+    /** How often the list has lost the automations of a computer. An open conversation may need them again. */
+    public val automationLosses: Int = 0,
     /** Hosts whose automations could not be read last time; their last known automations stay listed. */
     public val unavailableAutomationHosts: List<UnavailableAutomationHost> = emptyList(),
     /** Why the last read of the whole list failed. */
@@ -159,6 +184,10 @@ public class WorkspaceAndAutomationStore(
         ),
     )
     public val state: StateFlow<WorkspaceAndAutomationState> = _state.asStateFlow()
+    private val automationsReadAt = MutableStateFlow(AutomationsReadAt())
+
+    /** For [NamedAutomationsReader], by computer. They are forgotten together with the automations of that computer. */
+    internal val repliesLookedAt: MutableStateFlow<Map<String, Set<String>>> = MutableStateFlow(emptyMap())
     private val verificationCreatedDirectories: MutableSet<String> = mutableSetOf()
     private val branchFetchMutex = Mutex()
     private val inFlightBranchFetches: MutableMap<String, CompletableDeferred<RepoBranchesSnapshot?>> = mutableMapOf()
@@ -521,6 +550,7 @@ public class WorkspaceAndAutomationStore(
             onFailureBesideList?.invoke()
             return _state.value.automations
         }
+        val askedAtMs = currentTimeMillis()
         val readGeneration = _state.updateAndGet {
             if (silent) it else it.copy(isLoadingAutomations = true)
         }.automationsReadGeneration
@@ -545,9 +575,12 @@ public class WorkspaceAndAutomationStore(
                 val result = automationsDeferred.await()
                 // Commit automations immediately once fetched so slow `ListTriggerOptions`
                 // never holds the Automations list or loading indicator hostage.
+                var lostComputers = emptySet<String>()
                 val committed = _state.updateAndGet { prev ->
+                    lostComputers = emptySet()
                     if (prev.automationsReadGeneration != readGeneration) return@updateAndGet prev
                     val remote = result.itemsKeepingUnavailable(prev.automations)
+                    lostComputers = prev.automations.computers(client) - remote.computers(client)
                     prev.copy(
                         automations = remote,
                         selectedAutomationId = prev.selectedAutomationId.takeIf { id ->
@@ -561,6 +594,12 @@ public class WorkspaceAndAutomationStore(
                         lastCapabilityError = null,
                         automationSetupIssue = prev.automationSetupIssue?.stillOpenIn(remote),
                     )
+                }
+                if (committed.automationsReadGeneration == readGeneration) {
+                    automationsReadAt.update {
+                        it.copy(page = askedAtMs, onlyComputerOfPage = targetInstanceUuid?.trim()?.takeIf(String::isNotEmpty))
+                    }
+                    forgetReadsOf(lostComputers)
                 }
                 val optionsSnapshot = optionsDeferred.await()
                 if (optionsSnapshot != null) {
@@ -586,20 +625,88 @@ public class WorkspaceAndAutomationStore(
             val isSaidBesideList = onFailureBesideList != null &&
                 _state.value.let { it.automations.isNotEmpty() && it.automationsLoadError == null }
             if (isAboutCurrentHosts && (e is AntigravityRpcError.Unauthorized || (!silent && !isSaidBesideList))) {
-                val message = client.failureSentence(e, HostCapability.SIDECAR_AUTOMATIONS, language())
-                // The page says it itself, so it isn't a notice as well.
-                _state.update {
-                    it.copy(
-                        automationsLoadError = message,
-                        automationsLoadFailure = failureToShow(e, client.channel),
-                        lastCapabilityError = message,
-                        capabilityErrorAutomationId = null,
-                    )
-                }
+                keepLoadFailure(e, client)
             } else if (isAboutCurrentHosts) {
                 onFailureBesideList?.invoke()
             }
             _state.value.automations
+        }
+    }
+
+    /**
+     * Asks one computer for its automations, because a reply names one that isn't known here. What is listed of the other
+     * computers stays. Throws when it answers with an error that nothing else on screen tells.
+     *
+     * @param isUserWaiting asks also while the computer recovers, as the page does
+     * @return `false` when it wasn't asked, or nobody needs the answer any more
+     */
+    @Throws(Throwable::class)
+    internal suspend fun readAutomationsOf(
+        client: AntigravityKmpRpcClient,
+        computer: String,
+        isActiveComputer: Boolean,
+        isUserWaiting: Boolean,
+    ): Boolean {
+        val circuitState = client.heartbeatArbiter?.effectiveCircuitState(computer) ?: HostCircuitState.HEALTHY
+        val isPutOff = !isUserWaiting &&
+            shouldShedAuxiliaryMetadata(circuitState = circuitState, isUnderPressure = client.isWeakNetworkLink(computer))
+        if (isPutOff || circuitState == HostCircuitState.CIRCUIT_OPEN) return false
+        val askedAtMs = currentTimeMillis()
+        val readGeneration = _state.value.automationsReadGeneration
+        val result = try {
+            client.loadAutomations(targetInstanceUuid = computer, isUserWaiting = isUserWaiting)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            if (_state.value.automationsReadGeneration != readGeneration) return false
+            // It has no automations at all, and their page says so.
+            if (ProtocolCompatibilityEngine.isMethodUnimplementedError(e)) return true
+            if (e !is AntigravityRpcError.Unauthorized) throw e
+            keepLoadFailure(e, client)
+            return true
+        }
+        val missing = result.unavailableHosts.firstOrNull { it.instanceUuid == computer }
+        if (missing?.isOffline == true || _state.value.automationsReadGeneration != readGeneration) return false
+        check(missing == null) { "The computer did not send its automations" }
+        val origins = if (isActiveComputer) setOf(computer, "") else setOf(computer)
+        _state.update { prev ->
+            if (prev.automationsReadGeneration != readGeneration) return@update prev
+            prev.copy(automations = result.itemsReplacing(origins, prev.automations))
+        }
+        automationsReadAt.update { it.copy(byComputer = it.byComputer + (computer to askedAtMs)) }
+        return true
+    }
+
+    private fun List<AutomationItem>.computers(client: AntigravityKmpRpcClient): Set<String> =
+        mapTo(mutableSetOf()) { it.originInstanceUuid?.trim()?.ifEmpty { null } ?: client.host.instanceId }
+
+    /** Their automations are no longer listed, so a reply that names one has to ask again. */
+    private fun forgetReadsOf(computers: Set<String>) {
+        if (computers.isEmpty()) return
+        automationsReadAt.update { it.copy(byComputer = it.byComputer - computers) }
+        repliesLookedAt.update { it - computers }
+        // Last, because whoever sees it looks at the replies at once.
+        _state.update { it.copy(automationLosses = it.automationLosses + 1) }
+    }
+
+    /** When the list of [computer] was last asked for, here or by the Automations page. Null when it never answered. */
+    internal fun automationsReadAtMs(computer: String): Long? {
+        val readAt = automationsReadAt.value
+        val isOnPage = _state.value.unavailableAutomationHosts.none { it.instanceUuid == computer } &&
+            (readAt.onlyComputerOfPage == null || readAt.onlyComputerOfPage == computer)
+        return listOfNotNull(readAt.byComputer[computer], readAt.page.takeIf { isOnPage }).maxOrNull()
+    }
+
+    /** The page says it itself, so it isn't a notice as well. */
+    private suspend fun keepLoadFailure(error: Throwable, client: AntigravityKmpRpcClient) {
+        val message = client.failureSentence(error, HostCapability.SIDECAR_AUTOMATIONS, language())
+        _state.update {
+            it.copy(
+                automationsLoadError = message,
+                automationsLoadFailure = failureToShow(error, client.channel),
+                lastCapabilityError = message,
+                capabilityErrorAutomationId = null,
+            )
         }
     }
 
@@ -624,6 +731,8 @@ public class WorkspaceAndAutomationStore(
 
     /** Forgets what the last read covered. The listed automations stay until the next read. */
     public fun resetAutomationReadStatus() {
+        automationsReadAt.value = AutomationsReadAt()
+        repliesLookedAt.value = emptyMap()
         _state.update {
             it.copy(
                 automationsReadGeneration = it.automationsReadGeneration + 1,
@@ -1170,15 +1279,18 @@ public class WorkspaceAndAutomationStore(
         return optimistic
     }
 
+    /** @param originInstanceUuid the computer it was shown for, empty for the active one. Null: the first with this id. */
     @Throws(Throwable::class)
     public suspend fun runAutomationNow(
         client: AntigravityKmpRpcClient?,
         automationId: String,
         followUpPollDelaysMs: List<Long> = emptyList(),
+        originInstanceUuid: String? = null,
         onRunDetected: (suspend () -> Unit)? = null,
     ) {
         val previous = _state.value.automations
-        val targetBefore = previous.firstOrNull { it.id == automationId }
+        val target = automationTarget(automationId, originInstanceUuid)
+        val targetBefore = target.item
         val baselineTopRun = targetBefore?.recentRuns?.firstOrNull {
             it.status != dev.antigravity.shared.model.AutomationRunStatus.STARTING
         }
@@ -1191,7 +1303,7 @@ public class WorkspaceAndAutomationStore(
         _state.update { prev ->
             prev.copy(
                 automations = prev.automations.map { item ->
-                    if (item.id == automationId) {
+                    if (target.isSame(item)) {
                         val startingRun = dev.antigravity.shared.model.AutomationRunRecord(
                             id = "starting-$automationId",
                             status = dev.antigravity.shared.model.AutomationRunStatus.STARTING,
@@ -1216,7 +1328,7 @@ public class WorkspaceAndAutomationStore(
                 lastCapabilityError = null,
             )
         }
-        val targetOrigin = targetBefore?.originInstanceUuid
+        val targetOrigin = target.originInstanceUuid
         var writeFailed = false
         performLiveCapabilityWrite(
             client = client,
@@ -1236,8 +1348,7 @@ public class WorkspaceAndAutomationStore(
         if (writeFailed || client == null) return
         pollTriggeredAutomationRun(
             client = client,
-            automationId = automationId,
-            targetOrigin = targetOrigin,
+            target = target,
             baselineTopRunId = baselineTopRunId,
             baselineCascadeId = baselineCascadeId,
             baselineCount = baselineCount,
@@ -1254,8 +1365,7 @@ public class WorkspaceAndAutomationStore(
      */
     private suspend fun pollTriggeredAutomationRun(
         client: AntigravityKmpRpcClient,
-        automationId: String,
-        targetOrigin: String?,
+        target: AutomationTarget,
         baselineTopRunId: String?,
         baselineCascadeId: String?,
         baselineCount: Int,
@@ -1265,14 +1375,14 @@ public class WorkspaceAndAutomationStore(
         if (pollDelaysMs.isEmpty()) return
         val detected = try {
             waitForTriggeredRun(
-                client, automationId, targetOrigin, baselineTopRunId, baselineCascadeId, baselineCount, pollDelaysMs,
+                client, target, baselineTopRunId, baselineCascadeId, baselineCount, pollDelaysMs,
             )
         } catch (e: CancellationException) {
-            showAwaitingRunReport(automationId)
+            showAwaitingRunReport(target)
             throw e
         }
         if (!detected) {
-            showAwaitingRunReport(automationId)
+            showAwaitingRunReport(target)
             return
         }
         try {
@@ -1287,13 +1397,14 @@ public class WorkspaceAndAutomationStore(
     /** Polls until the host reports the triggered run; `false` when it did not within [pollDelaysMs]. */
     private suspend fun waitForTriggeredRun(
         client: AntigravityKmpRpcClient,
-        automationId: String,
-        targetOrigin: String?,
+        target: AutomationTarget,
         baselineTopRunId: String?,
         baselineCascadeId: String?,
         baselineCount: Int,
         pollDelaysMs: List<Long>,
     ): Boolean {
+        val automationId = target.automationId
+        val targetOrigin = target.originInstanceUuid
         val isCloudTrigger = DirectOnePlatformCodec.isCloudTriggerAutomationId(
             automationId = automationId,
             originInstanceUuid = targetOrigin,
@@ -1321,7 +1432,7 @@ public class WorkspaceAndAutomationStore(
                         runs.size > baselineCount
                     )
                 if (hasNewRun) {
-                    applyTargetedAutomationRuns(automationId = automationId, runs = runs)
+                    applyTargetedAutomationRuns(target, runs)
                     return true
                 }
             } else {
@@ -1342,7 +1453,7 @@ public class WorkspaceAndAutomationStore(
                         updated.recentRuns.size > baselineCount
                     )
                 if (hasNewRun) {
-                    replaceAutomation(updated)
+                    replaceAutomation(target, updated)
                     return true
                 }
             }
@@ -1360,18 +1471,24 @@ public class WorkspaceAndAutomationStore(
         return FailedWrite(couldnt(lang), computerName(instanceUuid), lang, instanceUuid)
     }
 
-    private fun replaceAutomation(updated: AutomationItem) {
+    private fun replaceAutomation(target: AutomationTarget, updated: AutomationItem) {
         _state.update { prev ->
-            prev.copy(automations = prev.automations.map { if (it.id == updated.id) updated else it })
+            prev.copy(automations = prev.automations.map { if (target.isSame(it)) updated else it })
         }
     }
 
+    private fun automationTarget(automationId: String, originInstanceUuid: String?): AutomationTarget {
+        val item = _state.value.automations.automationOn(originInstanceUuid, automationId)
+        // Also when the list has lost it since: never the computer that has one with the same id.
+        return AutomationTarget(automationId, originInstanceUuid?.ifBlank { null } ?: item?.originInstanceUuid, item)
+    }
+
     /** Ends the "Starting…" state without hiding that the host accepted the run. */
-    private fun showAwaitingRunReport(automationId: String) {
+    private fun showAwaitingRunReport(target: AutomationTarget) {
         _state.update { prev ->
             prev.copy(
                 automations = prev.automations.map { item ->
-                    if (item.id == automationId && item.lastRunText in OPTIMISTIC_RUN_TEXTS) {
+                    if (target.isSame(item) && item.lastRunText in OPTIMISTIC_RUN_TEXTS) {
                         item.copy(
                             isRunningNow = false,
                             lastRunText = AutomationItem.AWAITING_RUN_REPORT_TEXT,
@@ -1388,8 +1505,8 @@ public class WorkspaceAndAutomationStore(
         }
     }
 
-    public fun applyTargetedAutomationRuns(
-        automationId: String,
+    private fun applyTargetedAutomationRuns(
+        target: AutomationTarget,
         runs: List<dev.antigravity.shared.model.AutomationRunRecord>,
     ) {
         val latest = runs.firstOrNull() ?: return
@@ -1401,7 +1518,7 @@ public class WorkspaceAndAutomationStore(
         _state.update { prev ->
             prev.copy(
                 automations = prev.automations.map { item ->
-                    if (item.id == automationId) {
+                    if (target.isSame(item)) {
                         item.copy(
                             isRunningNow = latest.status == dev.antigravity.shared.model.AutomationRunStatus.RUNNING,
                             needsReview = item.needsReview || latestErr != null,
@@ -1419,16 +1536,19 @@ public class WorkspaceAndAutomationStore(
         }
     }
 
+    /** @param originInstanceUuid the computer it was shown for, empty for the active one. Null: the first with this id. */
     @Throws(Throwable::class)
     public suspend fun resumeAutomation(
         client: AntigravityKmpRpcClient?,
         automationId: String,
+        originInstanceUuid: String? = null,
     ) {
         val previous = _state.value.automations
+        val target = automationTarget(automationId, originInstanceUuid)
         _state.update { prev ->
             prev.copy(
                 automations = prev.automations.map { item ->
-                    if (item.id == automationId) {
+                    if (target.isSame(item)) {
                         val restoredSection = if (item.isScheduleBuiltin) {
                             AutomationSectionKind.SCHEDULED
                         } else {
@@ -1452,7 +1572,7 @@ public class WorkspaceAndAutomationStore(
                 lastCapabilityError = null,
             )
         }
-        val targetOrigin = previous.firstOrNull { it.id == automationId }?.originInstanceUuid
+        val targetOrigin = target.originInstanceUuid
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
@@ -1476,16 +1596,19 @@ public class WorkspaceAndAutomationStore(
         }
     }
 
+    /** @param originInstanceUuid the computer it was shown for, empty for the active one. Null: the first with this id. */
     @Throws(Throwable::class)
     public suspend fun pauseAutomation(
         client: AntigravityKmpRpcClient?,
         automationId: String,
+        originInstanceUuid: String? = null,
     ) {
         val previous = _state.value.automations
+        val target = automationTarget(automationId, originInstanceUuid)
         _state.update { prev ->
             prev.copy(
                 automations = prev.automations.map { item ->
-                    if (item.id == automationId) {
+                    if (target.isSame(item)) {
                         item.copy(
                             section = AutomationSectionKind.PAUSED,
                             isEnabled = false,
@@ -1501,7 +1624,7 @@ public class WorkspaceAndAutomationStore(
                 lastCapabilityError = null,
             )
         }
-        val targetOrigin = previous.firstOrNull { it.id == automationId }?.originInstanceUuid
+        val targetOrigin = target.originInstanceUuid
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
@@ -1517,16 +1640,19 @@ public class WorkspaceAndAutomationStore(
         }
     }
 
+    /** @param originInstanceUuid the computer it was shown for, empty for the active one. Null: the first with this id. */
     @Throws(Throwable::class)
     public suspend fun restartAutomation(
         client: AntigravityKmpRpcClient?,
         automationId: String,
+        originInstanceUuid: String? = null,
     ) {
         val previous = _state.value.automations
+        val target = automationTarget(automationId, originInstanceUuid)
         _state.update { prev ->
             prev.copy(
                 automations = prev.automations.map { item ->
-                    if (item.id == automationId) {
+                    if (target.isSame(item)) {
                         item.copy(
                             lastRunText = "Restarting...",
                             lastRunAtEpochMs = 0L,
@@ -1539,7 +1665,7 @@ public class WorkspaceAndAutomationStore(
                 lastCapabilityError = null,
             )
         }
-        val targetOrigin = previous.firstOrNull { it.id == automationId }?.originInstanceUuid
+        val targetOrigin = target.originInstanceUuid
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
@@ -1558,6 +1684,7 @@ public class WorkspaceAndAutomationStore(
         _state.update { it.copy(selectedAutomationId = automationId) }
     }
 
+    /** @param originInstanceUuid the computer it was shown for, empty for the active one. Null: the first with this id. */
     @Throws(Throwable::class)
     public suspend fun updateAutomation(
         client: AntigravityKmpRpcClient?,
@@ -1571,6 +1698,7 @@ public class WorkspaceAndAutomationStore(
         modelLabel: String,
         modelArg: String? = null,
         cronExpression: String = "",
+        originInstanceUuid: String? = null,
     ) {
         val trimmedTitle = title.trim().ifEmpty { "Scheduled automation" }
         val trimmedPrompt = prompt.trim().ifEmpty { trimmedTitle }
@@ -1581,10 +1709,11 @@ public class WorkspaceAndAutomationStore(
             "$projectSlug · $schedule · $modelLabel"
         }
         val previous = _state.value.automations
+        val target = automationTarget(automationId, originInstanceUuid)
         _state.update { prev ->
             prev.copy(
                 automations = prev.automations.map { item ->
-                    if (item.id == automationId) {
+                    if (target.isSame(item)) {
                         item.copy(
                             title = trimmedTitle,
                             prompt = trimmedPrompt,
@@ -1605,7 +1734,7 @@ public class WorkspaceAndAutomationStore(
                 lastCapabilityError = null,
             )
         }
-        val targetOrigin = previous.firstOrNull { it.id == automationId }?.originInstanceUuid
+        val targetOrigin = target.originInstanceUuid
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
@@ -1626,14 +1755,17 @@ public class WorkspaceAndAutomationStore(
         }
     }
 
+    /** @param originInstanceUuid the computer it was shown for, empty for the active one. Null: the first with this id. */
     @Throws(Throwable::class)
     public suspend fun deleteAutomation(
         client: AntigravityKmpRpcClient?,
         automationId: String,
+        originInstanceUuid: String? = null,
     ) {
         val previous = _state.value.automations
+        val target = automationTarget(automationId, originInstanceUuid)
         _state.update { prev ->
-            val remaining = prev.automations.filterNot { it.id == automationId }
+            val remaining = prev.automations.filterNot(target::isSame)
             prev.copy(
                 automations = remaining,
                 selectedAutomationId = if (prev.selectedAutomationId == automationId) {
@@ -1645,7 +1777,7 @@ public class WorkspaceAndAutomationStore(
                 automationSetupIssue = prev.automationSetupIssue?.takeIf { it.automationId != automationId },
             )
         }
-        val targetOrigin = previous.firstOrNull { it.id == automationId }?.originInstanceUuid
+        val targetOrigin = target.originInstanceUuid
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
@@ -1657,16 +1789,19 @@ public class WorkspaceAndAutomationStore(
         }
     }
 
+    /** @param originInstanceUuid the computer it was shown for, empty for the active one. Null: the first with this id. */
     @Throws(Throwable::class)
     public suspend fun retryAutomationRun(
         client: AntigravityKmpRpcClient?,
         automationId: String,
         runId: String,
         followUpPollDelaysMs: List<Long> = emptyList(),
+        originInstanceUuid: String? = null,
         onRunDetected: (suspend () -> Unit)? = null,
     ) {
         val previous = _state.value.automations
-        val targetBefore = previous.firstOrNull { it.id == automationId }
+        val target = automationTarget(automationId, originInstanceUuid)
+        val targetBefore = target.item
         val baselineTopRun = targetBefore?.recentRuns?.firstOrNull {
             it.status != dev.antigravity.shared.model.AutomationRunStatus.STARTING
         }
@@ -1679,7 +1814,7 @@ public class WorkspaceAndAutomationStore(
         _state.update { prev ->
             prev.copy(
                 automations = prev.automations.map { item ->
-                    if (item.id == automationId) {
+                    if (target.isSame(item)) {
                         item.copy(
                             isRunningNow = true,
                             lastRunText = RETRYING_RUN_TEXT,
@@ -1703,7 +1838,7 @@ public class WorkspaceAndAutomationStore(
                 lastCapabilityError = null,
             )
         }
-        val targetOrigin = targetBefore?.originInstanceUuid
+        val targetOrigin = target.originInstanceUuid
         var writeFailed = false
         performLiveCapabilityWrite(
             client = client,
@@ -1723,8 +1858,7 @@ public class WorkspaceAndAutomationStore(
         if (writeFailed || client == null) return
         pollTriggeredAutomationRun(
             client = client,
-            automationId = automationId,
-            targetOrigin = targetOrigin,
+            target = target,
             baselineTopRunId = baselineTopRunId,
             baselineCascadeId = baselineCascadeId,
             baselineCount = baselineCount,
@@ -2192,6 +2326,7 @@ public class WorkspaceAndAutomationStore(
                 homeBranchSelectionByProjectId = prev.homeBranchSelectionByProjectId - removedProjectIds,
             )
         }
+        forgetReadsOf(cleanUuids)
     }
 
     private fun recordCapabilityError(message: String) = recordCapabilityError(message, automationId = null)

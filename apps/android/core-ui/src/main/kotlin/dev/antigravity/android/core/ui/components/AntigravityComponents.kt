@@ -1526,13 +1526,10 @@ private fun MarkdownRichText(
                     }
 
                     else -> {
-                        fillColor = colors.surfaceInlineCode
-                        borderColor = if (colors.isDark) {
-                            Color.White.copy(alpha = 0.08f)
-                        } else {
-                            Color.Black.copy(alpha = 0.08f)
-                        }
-                        borderWidthPx = 0.5.dp.toPx()
+                        // The grey chip of the replies: no border, and no blue, which would mean that a tap opens something.
+                        fillColor = colors.surfaceInlineChip
+                        borderColor = Color.Transparent
+                        borderWidthPx = 0f
                         cornerRadiusPx = 5.5.dp.toPx()
                         horizontalOutsetPx = 3.2.dp.toPx()
                         verticalPadPx = 0.75.dp.toPx()
@@ -1575,7 +1572,9 @@ private fun MarkdownRichText(
                     val pillBottom = (baseline + defaultFontSizePx * 0.24f + verticalPadPx).coerceAtMost(lineBottom)
                     if (pillBottom <= pillTop + 1f) continue
 
-                    val rectLeft = minLeft - horizontalOutsetPx
+                    // At the start of a line the chip starts on the margin, not outside it.
+                    val startsLine = minLeft - result.getLineLeft(line) < 0.5f
+                    val rectLeft = if (startsLine) minLeft else minLeft - horizontalOutsetPx
                     val rectRight = maxRight + horizontalOutsetPx
                     val rectSize = Size((rectRight - rectLeft).coerceAtLeast(1f), pillBottom - pillTop)
                     val corner = CornerRadius(cornerRadiusPx, cornerRadiusPx)

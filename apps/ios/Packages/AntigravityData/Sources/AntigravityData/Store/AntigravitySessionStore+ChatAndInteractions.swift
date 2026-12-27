@@ -440,7 +440,7 @@ extension AntigravitySessionStore {
             StepMediaAttachment.fromComposerChip(chip, index: idx)
         }
         let sendModelConfig = effectiveModelConfig(for: activeCascadeId)
-        let isLiveOptimistic = (hasPairedBackend || isLiveBackendConnected) && !activeCascadeId.isEmpty
+        let isLiveOptimistic = hasComputerToAsk && !activeCascadeId.isEmpty
         let userStep = CascadeStep(
             cascadeId: activeCascadeId,
             stepIndex: nextIndex,
@@ -513,7 +513,9 @@ extension AntigravitySessionStore {
         }
 
         // Only synthesize ESDD offline mock response when NO backend is paired (`!hasPairedBackend && !isLiveBackendConnected`)
-        var optimisticAssistantStep: CascadeStep? = nil
+        let demoReply = demoReply(to: userStep, after: Array(currentSteps.dropLast()))
+        var optimisticAssistantStep: CascadeStep? = demoReply
+        if let demoReply { currentSteps.append(demoReply) }
         if !hasPairedBackend && !isLiveBackendConnected {
             let assistantStep = CascadeStep(
                 cascadeId: activeCascadeId,
@@ -549,6 +551,8 @@ extension AntigravitySessionStore {
             displayItemsRevisionByCascadeId[activeCascadeId] = (displayItemsRevisionByCascadeId[activeCascadeId] ?? 0) &+ 1
         }
         locallyCreatedEmptyCascadeIds.remove(activeCascadeId)
+        // Another turn begins, and it can be stopped too.
+        forgetManualStop(of: activeCascadeId)
         if let pendingCid = pendingPrioritizedRefreshCascadeId,
            !pendingCid.isEmpty,
            (pendingCid == activeCascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(pendingCid, activeCascadeId)) {
@@ -596,8 +600,8 @@ extension AntigravitySessionStore {
             if !hasPairedBackend && !isLiveBackendConnected {
                 summaries[sumIdx].stepCount = max(summaries[sumIdx].stepCount, max(currentSteps.count, nextIndex + 1))
             }
-            summaries[sumIdx].status = .inProgress
-            summaries[sumIdx].lastMessagePreview = messageBody
+            summaries[sumIdx].status = demoReply == nil ? .inProgress : .done
+            summaries[sumIdx].lastMessagePreview = demoReply?.plannerResponse?.response ?? messageBody
             summaries[sumIdx].updatedAt = now
             if summaries[sumIdx].needsTitleHydration {
                 if let clean = CascadeSummaryTitleResolver.cleanSingleLine(messageBody) {
@@ -644,7 +648,7 @@ extension AntigravitySessionStore {
         let storeRef = projectionStore
         let clientRef = rpcClient
         let engineRef = kmpEngine
-        let shouldSendLive = (hasPairedBackend || isLiveBackendConnected)
+        let shouldSendLive = hasComputerToAsk
         let isUnassignedSession = (currentProj?.isNoProject == true)
             || (currentSummary.map {
                 AntigravityCloudDetector.isNoProjectSlug($0.projectSlug) && ($0.cloudProjectId ?? "").isEmpty
@@ -3073,24 +3077,30 @@ extension AntigravitySessionStore {
         guard !cascadeId.isEmpty else { return }
         optimisticActiveUntilByCascadeId.removeValue(forKey: cascadeId)
         syncedStepsMarkerByCascadeId.removeValue(forKey: cascadeId)
-        manuallyCancelledCascadeIds.insert(cascadeId)
+        rememberManualStop(of: cascadeId)
         clearStreamingIdleGrace(for: cascadeId)
         lastNotifiedAlertSignatureByCascadeId.removeValue(forKey: cascadeId)
         clearUnsentQueuedMessages(for: cascadeId)
-        let previousSteps = stepsByCascadeId[cascadeId]
+        let stepsBefore = stepsByCascadeId[cascadeId]
         if var currentSteps = stepsByCascadeId[cascadeId] {
             for i in currentSteps.indices where currentSteps[i].status == .inProgress || currentSteps[i].status == .pending || currentSteps[i].status == .waiting {
                 currentSteps[i].status = .cancelled
             }
             stepsByCascadeId[cascadeId] = currentSteps
         }
-        let previousSummary = summaries.first(where: { $0.cascadeId == cascadeId })
-        let originUuid = previousSummary?.originInstanceUuid
+        let summaryBefore = summaries.first(where: { $0.cascadeId == cascadeId })
+        let originUuid = summaryBefore?.originInstanceUuid
         if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == cascadeId }) {
             summaries[sumIdx].status = .cancelled
             summaries[sumIdx].statusSubtitle = "Stopped"
         }
         let cid = cascadeId
+        let stop = StopToUndo(
+            cascadeId: cid,
+            stepsBefore: stepsBefore,
+            stepsShown: stepsByCascadeId[cid],
+            summaryBefore: summaryBefore
+        )
         let clientRef = rpcClient
         let engineRef = kmpEngine
         let isLive = isLiveBackendActive
@@ -3111,14 +3121,7 @@ extension AntigravitySessionStore {
                 }
             } catch {
                 guard let self, isLive else { return }
-                self.manuallyCancelledCascadeIds.remove(cid)
-                if let previousSteps {
-                    self.stepsByCascadeId[cid] = previousSteps
-                }
-                if let previousSummary,
-                   let rIdx = self.summaries.firstIndex(where: { $0.cascadeId == cid }) {
-                    self.summaries[rIdx] = previousSummary
-                }
+                self.undo(stop)
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .backgroundTaskControl,
@@ -3143,18 +3146,18 @@ extension AntigravitySessionStore {
         defer { endInteractivePriorityRequest() }
         optimisticActiveUntilByCascadeId.removeValue(forKey: cid)
         syncedStepsMarkerByCascadeId.removeValue(forKey: cid)
-        manuallyCancelledCascadeIds.insert(cid)
+        rememberManualStop(of: cid)
         clearStreamingIdleGrace(for: cid)
         lastNotifiedAlertSignatureByCascadeId.removeValue(forKey: cid)
-        let previousSteps = stepsByCascadeId[cid]
-        if var currentSteps = previousSteps {
+        let stepsBefore = stepsByCascadeId[cid]
+        if var currentSteps = stepsBefore {
             for i in currentSteps.indices where currentSteps[i].status == .inProgress || currentSteps[i].status == .pending || currentSteps[i].status == .waiting {
                 currentSteps[i].status = .cancelled
             }
             stepsByCascadeId[cid] = currentSteps
         }
-        let previousSummary = summaries.first(where: { $0.cascadeId == cid })
-        let originUuid = previousSummary?.originInstanceUuid
+        let summaryBefore = summaries.first(where: { $0.cascadeId == cid })
+        let originUuid = summaryBefore?.originInstanceUuid
         if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == cid }) {
             summaries[sumIdx].status = .cancelled
             summaries[sumIdx].statusSubtitle = "Stopped"
@@ -3162,6 +3165,12 @@ extension AntigravitySessionStore {
             summaries[sumIdx].pendingWaitingSteps = []
             summaries[sumIdx].blockedSubagentCount = 0
         }
+        let stop = StopToUndo(
+            cascadeId: cid,
+            stepsBefore: stepsBefore,
+            stepsShown: stepsByCascadeId[cid],
+            summaryBefore: summaryBefore
+        )
         guard !isVerificationMode else { return true }
         do {
             if let engineRef = kmpEngine {
@@ -3174,15 +3183,63 @@ extension AntigravitySessionStore {
             await refreshHostCapabilitiesFromClient()
             return true
         } catch {
-            if let previousSteps {
-                stepsByCascadeId[cid] = previousSteps
-            }
-            if let previousSummary,
-               let rIdx = summaries.firstIndex(where: { $0.cascadeId == cid }) {
-                summaries[rIdx] = previousSummary
-            }
+            undo(stop)
             return false
         }
+    }
+
+    /// What a Stop found, and which steps it left on the page.
+    private struct StopToUndo {
+        let cascadeId: String
+        let stepsBefore: [CascadeStep]?
+        let stepsShown: [CascadeStep]?
+        let summaryBefore: CascadeSummary?
+    }
+
+    /// The computer didn't take the Stop and goes on, so the conversation does too, unless something newer has come since.
+    private func undo(_ stop: StopToUndo) {
+        forgetManualStop(of: stop.cascadeId)
+        if let stepsBefore = stop.stepsBefore, stepsByCascadeId[stop.cascadeId] == stop.stepsShown {
+            stepsByCascadeId[stop.cascadeId] = stepsBefore
+        }
+        // Only what the Stop changed: it may have been read or pinned meanwhile.
+        if let before = stop.summaryBefore,
+           let index = summaries.firstIndex(where: { $0.cascadeId == stop.cascadeId }),
+           summaries[index].status == .cancelled, summaries[index].updatedAt == before.updatedAt {
+            summaries[index].status = before.status
+            summaries[index].statusSubtitle = before.statusSubtitle
+            summaries[index].pendingInteractionTitle = before.pendingInteractionTitle
+            summaries[index].pendingWaitingSteps = before.pendingWaitingSteps
+            summaries[index].blockedSubagentCount = before.blockedSubagentCount
+        }
+    }
+
+    private func rememberManualStop(of cascadeId: String) {
+        manuallyCancelledCascadeIds.insert(cascadeId)
+        // One the computer hasn't confirmed can still get another number: it would look like a newer message.
+        let last = lastMessage(in: cascadeId)
+        lastMessageAtManualStop[cascadeId] = last?.isOptimisticLocal == false ? last?.stepIndex : nil
+    }
+
+    /// The person stopped this turn. A message since then begins another one, also when it was written on the computer.
+    public func isTurnManuallyCancelled(_ cascadeId: String) -> Bool {
+        guard let stopped = manuallyCancelledCascadeIds.first(where: {
+            $0 == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0, cascadeId)
+        }) else { return false }
+        guard let before = lastMessageAtManualStop[stopped], let now = lastMessage(in: cascadeId) else { return true }
+        return now.stepIndex <= before
+    }
+
+    private func lastMessage(in cascadeId: String) -> CascadeStep? {
+        stepsByCascadeId[cascadeId]?.last { $0.type == .userInput }
+    }
+
+    /// The conversation goes on after a Stop, or the Stop failed.
+    internal func forgetManualStop(of cascadeId: String) {
+        manuallyCancelledCascadeIds = manuallyCancelledCascadeIds.filter {
+            $0 != cascadeId && !AntigravityCloudDetector.matchesCascadeIdentifier($0, cascadeId)
+        }
+        lastMessageAtManualStop = lastMessageAtManualStop.filter { manuallyCancelledCascadeIds.contains($0.key) }
     }
 
     // MARK: - Step Expansion & Face ID Command Approval Actions (`UE07`, `UE13`)
@@ -3276,19 +3333,22 @@ extension AntigravitySessionStore {
         }()
         guard let waiting = targetStep else { return false }
 
-        let consumedAttachments: [ComposerAttachmentChip] = isUsingComposerDraft ? composerAttachments : []
+        let kind = waiting.effectiveRequestedInteraction?.kind
+        let isQuestion = kind == .askQuestion || kind == .elicitation
+        // An answer to a question is words only, so files stay in the composer.
+        let consumedAttachments: [ComposerAttachmentChip] = isUsingComposerDraft && !isQuestion ? composerAttachments : []
         if isUsingComposerDraft {
             composerDraftText = ""
-            composerAttachments.removeAll()
+            if !isQuestion { composerAttachments.removeAll() }
             composerWorkflowCommand = nil
         }
 
-        if let kind = waiting.effectiveRequestedInteraction?.kind,
-           kind == .askQuestion || kind == .elicitation {
+        if isQuestion {
             resolveWaitingStep(
                 stepIndex: waiting.stepIndex,
                 decision: .answerQuestion(selectedOptions: [], customWriteIn: trimmed),
-                stepOverride: waiting
+                stepOverride: waiting,
+                typedAnswer: trimmed
             )
             return true
         }
@@ -3546,7 +3606,8 @@ extension AntigravitySessionStore {
                     riskLevel: classification.level,
                     riskReason: riskReason,
                     isPreselected: !isQuestionOnly && classification.level != .high,
-                    updatedAt: summary.updatedAt
+                    updatedAt: summary.updatedAt,
+                    opensPage: step?.effectiveRequestedInteraction?.opensPage == true
                 )
             }
     }
@@ -3778,7 +3839,7 @@ extension AntigravitySessionStore {
             pendingSubagentWaitingStepsByCascadeId.removeValue(forKey: resolvedCid)
             if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == resolvedCid }) {
                 summaries[sumIdx].status = effectiveAllow ? .inProgress : .cancelled
-                summaries[sumIdx].statusSubtitle = effectiveAllow ? "Running · Approved action" : CascadeSummary.deniedSubtitle
+                summaries[sumIdx].statusSubtitle = effectiveAllow ? "Running" : CascadeSummary.deniedSubtitle
                 summaries[sumIdx].pendingInteractionTitle = nil
                 summaries[sumIdx].pendingWaitingSteps = []
                 summaries[sumIdx].blockedSubagentCount = 0
@@ -3855,25 +3916,6 @@ extension AntigravitySessionStore {
                 isSubagentTarget: isSubagentTarget,
                 isLive: true
             )
-            if (decision == .allowInConversation || decision == .alwaysAllow),
-               let grantSpec = step.effectiveRequestedInteraction?.permission {
-                let siblingWaitings = self.pendingWaitingSteps(for: resolvedCid).filter { candidate in
-                    candidate.waitingInteractionKey != step.waitingInteractionKey
-                        && candidate.effectiveRequestedInteraction?.kind == .permission
-                        && candidate.effectiveRequestedInteraction?.permission.map {
-                            InteractionBuilder.permissionGrantCovers(grantSpec: grantSpec, candidateSpec: $0)
-                        } == true
-                }
-                for sibling in siblingWaitings {
-                    _ = await resolveWaitingApprovalForConversation(
-                        resolvedCid,
-                        allow: true,
-                        preferredStepIndex: sibling.stepIndex,
-                        biometricVerified: biometricVerified,
-                        decisionOverride: .allowOnce
-                    )
-                }
-            }
             if effectiveAllow {
                 optimisticActiveUntilByCascadeId[resolvedCid] = Date().addingTimeInterval(6.0)
             }
@@ -4138,7 +4180,7 @@ extension AntigravitySessionStore {
                     summaries[sumIdx].status = (decision == .reject) ? .done : .inProgress
                     summaries[sumIdx].statusSubtitle = (decision == .reject)
                         ? CascadeSummary.deniedSubtitle
-                        : "Running · Approved action"
+                        : "Running"
                     summaries[sumIdx].pendingInteractionTitle = nil
                 } else {
                     summaries[sumIdx].pendingInteractionTitle = remaining.last.flatMap {
@@ -4229,7 +4271,7 @@ extension AntigravitySessionStore {
                 }
             } else if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == cid }) {
                 summaries[sumIdx].status = .inProgress
-                summaries[sumIdx].statusSubtitle = "Running · Approved action"
+                summaries[sumIdx].statusSubtitle = "Running"
                 summaries[sumIdx].pendingInteractionTitle = nil
                 summaries[sumIdx].pendingWaitingSteps = []
                 summaries[sumIdx].blockedSubagentCount = 0
@@ -4247,14 +4289,17 @@ extension AntigravitySessionStore {
         stepOverride: CascadeStep? = nil,
         denialFeedback: String? = nil,
         denialFeedbackAttachments: [ComposerAttachmentChip] = [],
-        // The answer to another request covers this one too: it is one act with it.
-        followsAnother: Bool = false
+        typedAnswer: String? = nil
     ) {
         let trimmedFeedback = (decision == .reject)
             ? (denialFeedback?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
             : ""
         let cid = activeCascadeId
-        guard !approvalNeedsCheck(cid) else { return }
+        // The composer is empty since the tap. What was typed there comes back whenever it wasn't taken.
+        let putBack: @MainActor (AntigravitySessionStore) -> Void = {
+            $0.putBackInComposer(typedAnswer ?? trimmedFeedback, attachments: denialFeedbackAttachments, cascadeId: cid)
+        }
+        guard !approvalNeedsCheck(cid) else { return putBack(self) }
         lastNotifiedAlertSignatureByCascadeId.removeValue(forKey: cid)
         let currentSubagentWaitings = pendingSubagentWaitingSteps(for: cid)
         let matchedSubagentStep: CascadeStep? = {
@@ -4284,14 +4329,14 @@ extension AntigravitySessionStore {
         } else if let override = stepOverride {
             targetStep = override
         } else {
-            return
+            return putBack(self)
         }
 
         let approvalKey = Self.approvalStateKey(cascadeId: cid, step: targetStep)
-        guard submittingApprovals[approvalKey] == nil else { return }
+        guard submittingApprovals[approvalKey] == nil else { return putBack(self) }
         guard !allowsUnreadRequest(decision, step: targetStep, cascadeId: cid) else {
             approvalFailureByKey[approvalKey] = PocketIonAppNotes.requestChanged
-            return
+            return putBack(self)
         }
 
         let previousSummary = summaries.first(where: { $0.cascadeId == cid })
@@ -4306,7 +4351,7 @@ extension AntigravitySessionStore {
            targetStep.effectiveRequestedInteraction?.isUnrecognizedWireMember == true,
            (hasPairedBackend || isLiveBackendConnected) {
             sayRequestIsNotKnown()
-            return
+            return putBack(self)
         }
         lastDispatchedInteraction = payload
         approvalFailureByKey.removeValue(forKey: approvalKey)
@@ -4314,7 +4359,7 @@ extension AntigravitySessionStore {
             stepLoadErrorText = nil
         }
 
-        let shouldSyncLive = (hasPairedBackend || isLiveBackendConnected)
+        let shouldSyncLive = hasComputerToAsk
         let hasLiveTransport = (kmpEngine != nil || rpcClient != nil)
 
         if let payload, shouldSyncLive, hasLiveTransport {
@@ -4393,7 +4438,7 @@ extension AntigravitySessionStore {
                 if uncertain {
                     self.approvalSyncCoordinator.markSubmissionResultUnknown(identity: approvalIdentity, reason: "unconfirmed")
                     self.beginApprovalCheck(cid, step: targetStep, summary: previousSummary)
-                    return
+                    return putBack(self)
                 }
                 if let interactionError {
                     self.approvalSyncCoordinator.markSubmissionFailedPreExecution(identity: approvalIdentity, reason: "rejected")
@@ -4402,9 +4447,10 @@ extension AntigravitySessionStore {
                     if self.activeCascadeId == cid {
                         self.stepLoadErrorText = "Approval failed: \(interactionError)"
                     }
-                    if !followsAnother { self.feelEnd(in: cid, worked: false, since: askedAt) }
+                    putBack(self)
+                    self.feelEnd(in: cid, worked: false, since: askedAt)
                 } else {
-                    if !followsAnother, !interactionExpiredOnHost, isPlainAnswer {
+                    if !interactionExpiredOnHost, isPlainAnswer {
                         self.feelEnd(in: cid, worked: true, since: askedAt)
                     }
                     self.stepConfirmedWaitingCascadeIds.remove(cid)
@@ -4427,24 +4473,6 @@ extension AntigravitySessionStore {
                         isSubagentTarget: isSubagentTarget,
                         isLive: true
                     )
-                    if (decision == .allowInConversation || decision == .alwaysAllow),
-                       let grantSpec = targetStep.effectiveRequestedInteraction?.permission {
-                        let siblingWaitings = self.pendingWaitingSteps(for: cid).filter { candidate in
-                            candidate.waitingInteractionKey != targetStep.waitingInteractionKey
-                                && candidate.effectiveRequestedInteraction?.kind == .permission
-                                && candidate.effectiveRequestedInteraction?.permission.map {
-                                    InteractionBuilder.permissionGrantCovers(grantSpec: grantSpec, candidateSpec: $0)
-                                } == true
-                        }
-                        for sibling in siblingWaitings {
-                            self.resolveWaitingStep(
-                                stepIndex: sibling.stepIndex,
-                                decision: .allowOnce,
-                                stepOverride: sibling,
-                                followsAnother: true
-                            )
-                        }
-                    }
                     if interactionExpiredOnHost {
                         self.optimisticActiveUntilByCascadeId.removeValue(forKey: cid)
                         if self.activeCascadeId == cid, self.stepLoadErrorText?.hasPrefix("Approval failed:") == true {
@@ -4464,6 +4492,8 @@ extension AntigravitySessionStore {
                     }
                     if isRejection && !trimmedFeedback.isEmpty && self.activeCascadeId == cid {
                         self.sendMessageKeepingDraft(trimmedFeedback, attachments: denialFeedbackAttachments, returnsToComposer: true)
+                    } else if isRejection || interactionExpiredOnHost {
+                        putBack(self)
                     }
                 }
             }
@@ -4472,7 +4502,7 @@ extension AntigravitySessionStore {
 
         if shouldSyncLive && !isVerificationMode {
             approvalFailureByKey[approvalKey] = PocketIonAppNotes.reconnectToAnswer
-            return
+            return putBack(self)
         }
 
         // Static verification / offline mock mode: apply transition immediately.
@@ -4481,11 +4511,24 @@ extension AntigravitySessionStore {
             targetStep: targetStep,
             decision: decision,
             isSubagentTarget: isSubagentTarget,
-            isLive: shouldSyncLive
+            isLive: shouldSyncLive || isInteractiveDemoMode
         )
         presentedSheet = nil
         if decision == .reject && !trimmedFeedback.isEmpty {
             sendMessageKeepingDraft(trimmedFeedback, attachments: denialFeedbackAttachments, returnsToComposer: true)
+        }
+    }
+
+    /// Under what was written there since, in the conversation it was meant for.
+    private func putBackInComposer(_ text: String, attachments: [ComposerAttachmentChip], cascadeId: String) {
+        guard !text.isEmpty || !attachments.isEmpty else { return }
+        guard activeCascadeId == cascadeId else {
+            let draft = UnsentQueuedMessageTombstone.merge(text, intoDraft: savedDraft(forCascadeId: cascadeId))
+            return saveDraft(draft, forCascadeId: cascadeId)
+        }
+        composerDraftText = UnsentQueuedMessageTombstone.merge(text, intoDraft: composerDraftText)
+        for file in attachments where !composerAttachments.contains(where: { $0.id == file.id }) {
+            composerAttachments.append(file)
         }
     }
 

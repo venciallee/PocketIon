@@ -9,13 +9,21 @@ public struct AutomationsViewController: View {
     public var onSelectTab: ((ShellTab) -> Void)?
     public var onOpenDisplayOptions: (() -> Void)?
     public var onOpenSidebar: (() -> Void)?
-    public var onOpenAutomationDetail: ((String) -> Void)?
+    /// Its id and its computer (`AntigravitySessionStore.automation(_:originInstanceUuid:)`).
+    public var onOpenAutomationDetail: ((String, String?) -> Void)?
 
     public struct ScheduledAutomationCardModel: Identifiable {
         public let id: String
         public var title: String
-        public var subtitle: String
+        public let cron: String
+        /// The project and the model, after the time.
+        public let details: [String]
         public let cardAccessibilityId: String
+
+        func subtitle(_ language: AppLanguage) -> String {
+            ([AutomationScheduleCodec.humanReadableSchedule(from: cron, language: language)] + details)
+                .joined(separator: " · ")
+        }
     }
 
     private enum AutomationSectionFilter: String, CaseIterable, Identifiable {
@@ -56,13 +64,15 @@ public struct AutomationsViewController: View {
         ScheduledAutomationCardModel(
             id: "auto-nightly-audit",
             title: "Nightly dependency audit",
-            subtitle: "Daily at 02:00 · ledger-svc · Flash",
+            cron: "0 2 * * *",
+            details: ["ledger-svc", "Flash"],
             cardAccessibilityId: "automation-card-nightly"
         ),
         ScheduledAutomationCardModel(
             id: "auto-standup-summary",
             title: "Standup summary",
-            subtitle: "Weekdays at 09:30 · Flash",
+            cron: "30 9 * * 1-5",
+            details: ["Flash"],
             cardAccessibilityId: "automation-card-standup"
         )
     ]
@@ -72,7 +82,7 @@ public struct AutomationsViewController: View {
         onSelectTab: ((ShellTab) -> Void)? = nil,
         onOpenDisplayOptions: (() -> Void)? = nil,
         onOpenSidebar: (() -> Void)? = nil,
-        onOpenAutomationDetail: ((String) -> Void)? = nil
+        onOpenAutomationDetail: ((String, String?) -> Void)? = nil
     ) {
         self.store = store
         self.onSelectTab = onSelectTab
@@ -270,17 +280,21 @@ public struct AutomationsViewController: View {
             $deletingAutomation,
             language: lang,
             words: { .deleteAutomation(name: $0.title, language: lang) },
-            onConfirm: { store.deleteAutomation($0.id) }
+            onConfirm: { store.deleteAutomation($0) }
         )
     }
 
     // MARK: - 1. Page Bar (UE v2-ds-pages: sidebar, title, plus)
 
-    private func triggerOpenAutomationDetail(_ id: String) {
+    private func triggerOpenAutomationDetail(_ item: AutomationItem) {
+        triggerOpenAutomationDetail(item.id, originInstanceUuid: item.originInstanceUuid ?? "")
+    }
+
+    private func triggerOpenAutomationDetail(_ id: String, originInstanceUuid: String?) {
         if let onOpenAutomationDetail {
-            onOpenAutomationDetail(id)
+            onOpenAutomationDetail(id, originInstanceUuid)
         } else {
-            store.openAutomationDetail(id)
+            store.openAutomationDetail(id, originInstanceUuid: originInstanceUuid)
         }
     }
 
@@ -386,7 +400,7 @@ public struct AutomationsViewController: View {
         return PocketIonGroupedCard {
             VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
                 Text(lang.t("Create with a prompt", "用提示词创建"))
-                    .pocketIonFont(.footnote, maxPointSize: 16)
+                    .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
 
                 HStack(spacing: PocketIonSpacing.s8) {
@@ -396,7 +410,7 @@ public struct AutomationsViewController: View {
                         prompt: Text(lang.t("Every weekday at 9, summarize…", "每个工作日 9 点汇总变更…"))
                             .foregroundStyle(AntigravityTheme.inkMuted)
                     )
-                    .pocketIonFont(.callout, maxPointSize: 19)
+                    .pocketIonFont(.callout, maxPointSize: PocketIonRowText.title)
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .tint(AntigravityTheme.accentPeriwinkle)
                     .lineLimit(1)
@@ -447,12 +461,12 @@ public struct AutomationsViewController: View {
                 PocketIonGroupedCard {
                     ForEach(Array(scheduledAutomations.enumerated()), id: \.element.id) { idx, item in
                         Button {
-                            triggerOpenAutomationDetail(item.id)
+                            triggerOpenAutomationDetail(item.id, originInstanceUuid: nil)
                         } label: {
                             PocketIonListRow(
                                 leading: .badge(systemName: "clock.fill", slot: .violet),
                                 title: item.title,
-                                subtitle: item.subtitle,
+                                subtitle: item.subtitle(lang),
                                 showsChevron: true
                             )
                         }
@@ -476,7 +490,7 @@ public struct AutomationsViewController: View {
                     PocketIonListRow(
                         leading: .badge(systemName: "clock.fill", slot: .neutral),
                         title: "Bundle size watch",
-                        subtitle: "Weekdays at 08:00 · web-console"
+                        subtitle: "\(AutomationScheduleCodec.humanReadableSchedule(from: "0 8 * * 1-5", language: lang)) · web-console"
                     ) {
                         resumeButton(accessibilityIdentifier: "btn-resume-paused") {
                             withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
@@ -781,15 +795,8 @@ public struct AutomationsViewController: View {
 
     private func scheduleSubtitle(for item: AutomationItem) -> String {
         let base: String = {
-            let summary = AutomationListPresentation.rowSubtitle(
-                scheduleSummary: item.scheduleSummary,
-                projectSlug: item.projectSlug
-            )
+            let summary = item.rowText(for: lang)
             if !summary.isEmpty { return summary }
-            let next = item.nextRunText.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !next.isEmpty && next != "Paused" {
-                return lang.t("Next: \(next)", "下次：\(next)")
-            }
             return AutomationListPresentation.namesNoProject(item.projectSlug) ? "" : item.projectSlug
         }()
         // With several computers in one list, the row has to say which one; otherwise the section title does.
@@ -804,7 +811,7 @@ public struct AutomationsViewController: View {
 
     private func liveScheduledRow(_ item: AutomationItem) -> some View {
         Button {
-            triggerOpenAutomationDetail(item.id)
+            triggerOpenAutomationDetail(item)
         } label: {
             PocketIonListRow(
                 leading: item.isRunningNow
@@ -826,12 +833,12 @@ public struct AutomationsViewController: View {
         )
         .contextMenu {
             Button {
-                store.triggerAutomationNow(item.id)
+                store.triggerAutomationNow(item)
             } label: {
                 Label(PocketIonWords.runNow(lang), systemImage: "play")
             }
             Button {
-                store.pauseAutomation(item.id)
+                store.pauseAutomation(item)
             } label: {
                 Label(lang.t("Pause", "暂停"), systemImage: "pause.circle")
             }
@@ -854,7 +861,7 @@ public struct AutomationsViewController: View {
 
     private func liveAlwaysOnRow(_ item: AutomationItem) -> some View {
         Button {
-            triggerOpenAutomationDetail(item.id)
+            triggerOpenAutomationDetail(item)
         } label: {
             PocketIonListRow(
                 leading: .badge(systemName: "bolt.fill", slot: item.needsReview ? .amber : .emerald),
@@ -870,12 +877,12 @@ public struct AutomationsViewController: View {
         )
         .contextMenu {
             Button {
-                store.restartAutomation(item.id)
+                store.restartAutomation(item)
             } label: {
                 Label(lang.t("Restart", "重启"), systemImage: "arrow.clockwise")
             }
             Button {
-                store.pauseAutomation(item.id)
+                store.pauseAutomation(item)
             } label: {
                 Label(lang.t("Pause", "暂停"), systemImage: "pause.circle")
             }
@@ -899,14 +906,14 @@ public struct AutomationsViewController: View {
     private func livePausedRow(_ item: AutomationItem) -> some View {
         HStack(spacing: 0) {
             Button {
-                triggerOpenAutomationDetail(item.id)
+                triggerOpenAutomationDetail(item)
             } label: {
                 PocketIonListRow(
                     leading: .badge(systemName: "clock.fill", slot: .neutral),
                     title: item.title
                 ) {
                     resumeButton(accessibilityIdentifier: "toggle-automation-\(item.id)") {
-                        store.resumeAutomation(item.id)
+                        store.resumeAutomation(item)
                     }
                 }
                 .subtitle(compactScheduleSubtitle(for: item))
@@ -919,7 +926,7 @@ public struct AutomationsViewController: View {
         )
         .contextMenu {
             Button {
-                store.resumeAutomation(item.id)
+                store.resumeAutomation(item)
             } label: {
                 Label(lang.t("Resume", "恢复"), systemImage: "play.circle")
             }
@@ -1033,13 +1040,11 @@ public struct AutomationsViewController: View {
         let trimmed = quickPromptText.trimmingCharacters(in: .whitespacesAndNewlines)
         let title = trimmed.isEmpty ? "Weekday morning summary" : trimmed
         let projectLabel = store.selectedProject?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let subtitle = projectLabel.isEmpty
-            ? "Weekdays at 09:00"
-            : "Weekdays at 09:00 · \(projectLabel)"
         let newCard = ScheduledAutomationCardModel(
             id: "auto-\(scheduledAutomations.count + 1)",
             title: title,
-            subtitle: subtitle,
+            cron: "0 9 * * 1-5",
+            details: projectLabel.isEmpty ? [] : [projectLabel],
             cardAccessibilityId: "automation-card-custom-\(scheduledAutomations.count + 1)"
         )
         scheduledAutomations.insert(newCard, at: 0)

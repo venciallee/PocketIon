@@ -168,14 +168,13 @@ internal enum CommandRiskAnalyzer {
             clauses.append(lang.t("runs a Docker container", "运行 Docker 容器"))
         }
 
-        if !clauses.isEmpty {
-            let shown = Array(clauses.prefix(2))
-            let joined: String
-            if shown.count == 2 {
-                joined = lang.t("\(shown[0]) and \(shown[1])", "\(shown[0])并\(shown[1])")
-            } else {
-                joined = shown[0]
-            }
+        if let last = clauses.last {
+            // All of them, as on Android: Allow allows the last one too.
+            let first = clauses.dropLast()
+            let joined = first.isEmpty ? last : lang.t(
+                "\(first.joined(separator: ", ")) and \(last)",
+                "\(first.joined(separator: "、"))并\(last)"
+            )
             if !lang.isChinese, let first = joined.first {
                 return first.uppercased() + joined.dropFirst()
             }
@@ -631,83 +630,6 @@ public struct ProcessAskHistoryRowView: View {
     }
 }
 
-internal struct McpToolStepCardView: View {
-    let mcp: McpToolCallPayload
-    @Environment(\.appLanguage) private var lang
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isExpanded: Bool = false
-
-    private var trimmedArgs: String {
-        let trimmed = mcp.argumentsPreview.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed == "{}" ? "" : trimmed
-    }
-
-    private var subtitleText: String? {
-        if !trimmedArgs.isEmpty {
-            return trimmedArgs
-        }
-        return mcp.pluginName
-    }
-
-    private var hasExpandablePayload: Bool {
-        !trimmedArgs.isEmpty || !(mcp.resultPreview?.isEmpty ?? true)
-    }
-
-    var body: some View {
-        PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
-            VStack(alignment: .leading, spacing: 0) {
-                Button {
-                    guard hasExpandablePayload else { return }
-                    let anim = isExpanded
-                        ? AntigravityMotion.collapseHeight(reduceMotion: reduceMotion)
-                        : AntigravityMotion.expandHeight(reduceMotion: reduceMotion)
-                    withAnimation(anim) {
-                        isExpanded.toggle()
-                    }
-                } label: {
-                    PocketIonListRow(
-                        leading: .badge(
-                            systemName: "puzzlepiece.extension.fill",
-                            slot: mcp.isError ? .coral : .cyan
-                        ),
-                        title: "\(mcp.serverName) · \(mcp.toolName)",
-                        subtitle: subtitleText,
-                        minHeight: PocketIonSpacing.streamCardMinHeight,
-                        trailingInset: PocketIonSpacing.rowTrailingInset
-                    ) {
-                        Text(mcp.isError ? PocketIonConversationState.failed.word(lang) ?? "" : PocketIonWords.finished(lang))
-                            .pocketIonFont(.caption1, maxPointSize: 14)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(
-                                mcp.isError
-                                    ? PocketIonAccentSlot.coral.textColor
-                                    : PocketIonAccentSlot.emerald.textColor
-                            )
-                    }
-                }
-                .buttonStyle(.plain)
-
-                if isExpanded, let res = mcp.resultPreview, !res.isEmpty {
-                    PocketIonInsetDivider()
-                    Text(res)
-                        .pocketIonFont(.monoSmall, maxPointSize: 14)
-                        .foregroundStyle(mcp.isError ? PocketIonAccentSlot.coral.textColor : AntigravityTheme.inkLabel)
-                        .lineLimit(8)
-                        .padding(PocketIonSpacing.s10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            AntigravityTheme.surfaceCodeBlock,
-                            in: RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
-                        )
-                        .padding(.horizontal, PocketIonSpacing.s14)
-                        .padding(.vertical, PocketIonSpacing.s10)
-                        .transition(.opacity)
-                }
-            }
-        }
-    }
-}
-
 internal struct VoiceCallSummaryCardView: View {
     let summary: VoiceCallTranscriptSummary
     @Environment(\.appLanguage) private var lang
@@ -778,6 +700,7 @@ public struct StepInlineApprovalCardView: View {
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var lang: AppLanguage { store.appearancePreferences.language }
 
@@ -1173,9 +1096,9 @@ public struct StepInlineApprovalCardView: View {
             // 1. Title row: question as title + optional muted right-aligned "1 of 3" queue counter
             HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s10) {
                 Text(info.title)
-                    .pocketIonFont(.headline, maxPointSize: 20)
+                    .pocketIonFont(.headline, maxPointSize: PocketIonRowText.title)
                     .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(2)
+                    .lineLimit(dynamicTypeSize > .large ? nil : 2)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -1198,25 +1121,24 @@ public struct StepInlineApprovalCardView: View {
                         .padding(.top, 1.5)
                         .accessibilityHidden(true)
                     Text(failureMessage)
-                    .pocketIonFont(.footnote, maxPointSize: 15)
+                    .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                     .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                     .fixedSize(horizontal: false, vertical: true)
                 }
                 .accessibilityIdentifier("label-approval-failure-\(step.stepIndex)")
             }
 
-            // 2. Single risk line (ONLY when classifier marks command risky or explicit risk warning exists)
+            // 2. Why it is risky, all of it (ONLY when classifier marks command risky or explicit risk warning exists)
             if let riskLine {
-                HStack(alignment: .center, spacing: PocketIonSpacing.s6) {
+                HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s6) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(PocketIonAccentSlot.amber.swatchColor)
                         .accessibilityHidden(true)
                     Text(riskLine)
-                        .font(.footnote)
+                        .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .accessibilityIdentifier("label-approval-risk-\(step.stepIndex)")
             }
@@ -1225,14 +1147,14 @@ public struct StepInlineApprovalCardView: View {
             if let mcpSubject = info.mcpSubject {
                 HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s10) {
                     Text(ApprovalDisplayFormatter.wrappableCodeWellText(mcpSubject.tool))
-                        .font(.system(size: 12.5, design: .monospaced))
+                        .pocketIonFont(.mono, maxPointSize: PocketIonRowText.subtitle)
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if let server = mcpSubject.server, !server.isEmpty {
                         Text(server)
-                            .font(.system(size: 12, weight: .regular))
+                            .pocketIonFont(.caption1, maxPointSize: 15)
                             .foregroundStyle(AntigravityTheme.inkMuted)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -1253,7 +1175,6 @@ public struct StepInlineApprovalCardView: View {
                     lineSpacing: 3.5,
                     horizontalPadding: PocketIonSpacing.s12,
                     verticalPadding: PocketIonSpacing.s10,
-                    maxHeight: isCommandExpanded ? 320 : .infinity,
                     maxCollapsedLines: lineMetrics.shouldCollapse ? ApprovalCodeWellMetrics.maxCollapsedLines : nil,
                     showsContainerChrome: true,
                     fadePillTitle: lineMetrics.shouldCollapse
@@ -1321,15 +1242,15 @@ public struct StepInlineApprovalCardView: View {
                         }
 
                         if let remembers = info.remembersPattern, !remembers.isEmpty {
-                            HStack(spacing: 4) {
+                            HStack(alignment: .firstTextBaseline, spacing: 4) {
                                 Text(lang.t("Remembers", "将记住"))
-                                    .font(.system(size: 12, weight: .regular))
+                                    .pocketIonFont(.caption1, maxPointSize: PocketIonRowText.caption)
                                     .foregroundStyle(AntigravityTheme.inkMuted)
                                 Text(remembers)
-                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .pocketIonFont(.monoSmall, maxPointSize: PocketIonRowText.caption)
                                     .foregroundStyle(AntigravityTheme.inkSecondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
+                                    // All of it: this is what the computer will allow without a question.
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                             .frame(maxWidth: .infinity, alignment: .center)
                             .accessibilityIdentifier("label-approval-remembers-\(step.stepIndex)")
@@ -1426,11 +1347,11 @@ internal struct ApprovalScrollableCodeBox: View {
             Text(highlightedText)
         } else if isMonospaced {
             Text(wrappable)
-                .font(.system(size: 13, design: .monospaced))
+                .pocketIonFont(.monoRegular, maxPointSize: PocketIonRowText.subtitle)
                 .foregroundStyle(AntigravityTheme.inkLabel)
         } else {
             Text(wrappable)
-                .font(.footnote)
+                .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                 .foregroundStyle(AntigravityTheme.inkLabel)
         }
     }
@@ -1448,24 +1369,15 @@ internal struct ApprovalScrollableCodeBox: View {
 
     @ViewBuilder
     private var coreBox: some View {
-        if !isExpanded, let limit = maxCollapsedLines {
-            wrappedText(lineLimit: limit)
+        // It scrolls in itself only when the page has no room for it, as with the keyboard up.
+        ViewThatFits(in: .vertical) {
+            wrappedText(lineLimit: isExpanded ? nil : maxCollapsedLines)
                 .textSelection(.enabled)
-        } else if maxHeight.isFinite {
-            wrappedText(lineLimit: nil)
-                .hidden()
-                .accessibilityHidden(true)
-                .frame(minHeight: 40, maxHeight: maxHeight, alignment: .topLeading)
-                .clipped()
-                .overlay {
-                    ScrollView(.vertical, showsIndicators: isExpanded) {
-                        wrappedText(lineLimit: nil)
-                            .textSelection(.enabled)
-                    }
-                }
-        } else {
-            wrappedText(lineLimit: nil)
-                .textSelection(.enabled)
+            ScrollView(.vertical) {
+                wrappedText(lineLimit: nil)
+                    .textSelection(.enabled)
+            }
+            .frame(minHeight: 40, maxHeight: maxHeight)
         }
     }
 

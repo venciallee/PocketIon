@@ -164,6 +164,7 @@ public struct CascadeChatViewController: View {
     @State private var imagePreviewPresentation: ImagePreviewPresentation? = nil
     @State private var mermaidFullScreenPresentation: MermaidFullScreenPresentation? = nil
     @State private var tableFullScreenPresentation: MarkdownTableFullScreenPresentation? = nil
+    @State private var toolDetails: CascadeStep? = nil
     @State private var longTextPresentation: LongTextPresentation? = nil
     @State private var desktopOnlyLinkNotice: MarkdownDesktopOnlyLinkKind? = nil
     @State private var isRenameAlertPresented: Bool = false
@@ -1861,6 +1862,9 @@ public struct CascadeChatViewController: View {
             hiddenPrefixCount: hiddenPrefixCount,
             firstRenderedItemId: firstRenderedItemId
         )
+        .environment(\.openToolDetails) { step in
+            toolDetails = step
+        }
         .environment(\.antigravityInspectArtifact) { uri in
             inspectedArtifactURI = uri
         }
@@ -2665,6 +2669,7 @@ public struct CascadeChatViewController: View {
                 ? floatingPill.map { CascadeFloatingSyncPillModel(title: $0.title, accessibilityId: $0.accessibilityId) }
                 : nil
         let effectiveTopInset = max(PocketIonSpec.Bar.height, topFloatingChromeHeight)
+        let isAskDocked = !isStaticESDDFixtureView && activePendingDraft == nil && isTurnWaitingForApproval
         let isMiddleInFront = !isStaticESDDFixtureView && (allDisplayItems.isEmpty || areMessageBarsShowing)
 
         return ZStack(alignment: .top) {
@@ -2764,7 +2769,7 @@ public struct CascadeChatViewController: View {
                                         // The anchor is the bottom clearance itself, so scrolling to it reaches
                                         // the true end and hides the scroll arrow (else it covers Deny / Allow).
                                         Color.clear
-                                            .frame(height: 64)
+                                            .frame(height: AntigravityScrollOcclusionMetrics.roomBelowContent)
                                             .id("chat-bottom-anchor")
                                     }
                                     .padding(.horizontal, PocketIonSpacing.pageMargin)
@@ -2975,6 +2980,8 @@ public struct CascadeChatViewController: View {
                     }
 
                 }
+                // A card that opens grows upward and stops under the bar.
+                .frame(minHeight: isAskDocked ? effectiveTopInset : nil)
                 .antigravityDismissKeyboardOnTap(
                     isEnabled: !draftState.isAutocompletePopupVisible
                 )
@@ -3075,7 +3082,8 @@ public struct CascadeChatViewController: View {
                     .accessibilityIdentifier("chat-fork-progress-banner")
                 }
 
-                if !isStaticESDDFixtureView {
+                // What the agent asks comes first. The banner is back after the answer.
+                if !isStaticESDDFixtureView, !isAskDocked {
                     ChatDesktopCompatBannerSection(
                         store: store,
                         lang: lang
@@ -3114,7 +3122,11 @@ public struct CascadeChatViewController: View {
                     && store.pendingWaitingStep.flatMap { store.approvalFailureMessage(for: $0) } != nil
                 let shouldHideDuplicateApprovalBanner = hasInlineDockedApprovalFailure
                     && (store.stepLoadErrorText?.hasPrefix("Approval failed:") == true)
-                if !allDisplayItems.isEmpty, !hasInlineFailedBubble, !shouldHideDuplicateApprovalBanner, let errText = store.stepLoadErrorText {
+                // The line at the end of the conversation says that the computer is away, and what waits to be sent.
+                let saysOnlyWhatTheOfflineLineSays = isHeaderOffline && unsentPage == nil && store.activeFailedSend == nil
+                    && PocketIonStoredErrorWords.saysOnlyThatTheComputerIsAway(store.stepLoadErrorText)
+                if !allDisplayItems.isEmpty, !hasInlineFailedBubble, !shouldHideDuplicateApprovalBanner,
+                   !saysOnlyWhatTheOfflineLineSays, let errText = store.stepLoadErrorText {
                     let missingSkill = MissingSkill.name(in: store.activeFailedSend?.errorMessage)
                     HStack(alignment: .center, spacing: 8) {
                         Circle()
@@ -3193,6 +3205,7 @@ public struct CascadeChatViewController: View {
                             return V3DockedQuestionPanelView.activeQuestionStep(in: store)
                         }()
                         VStack(spacing: PocketIonSpacing.s8) {
+                            Group {
                             if let approval = bottomDockedApproval {
                                 StepInlineApprovalCardView(
                                     store: store,
@@ -3219,6 +3232,11 @@ public struct CascadeChatViewController: View {
                                 .layoutPriority(1)
                                 .transition(.move(edge: .bottom).combined(with: .opacity))
                             }
+                            }
+                            // The suggestions stand in its place: nothing looks out from under them.
+                            .opacity(draftState.isAutocompletePopupVisible ? 0 : 1)
+                            .allowsHitTesting(!draftState.isAutocompletePopupVisible)
+                            .accessibilityHidden(draftState.isAutocompletePopupVisible)
 
                             // Docked Bottom Composer (isolated in child view so typing never invalidates the message list)
                             CascadeComposerDockSection(
@@ -3244,11 +3262,16 @@ public struct CascadeChatViewController: View {
                                 }
                             }
                             .antigravityReadableContentWidth()
+                            // First, so a long command scrolls in its card before the text you write is squeezed.
+                            .layoutPriority(2)
                         }
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
                             guard let toastGround, abs(toastGround.chat - newHeight) > 1 else { return }
                             toastGround.chat = newHeight
                         }
+                        // The conversation gives way: with the same say in it, a card or large text gets half the page at
+                        // most and is cut.
+                        .layoutPriority(1)
                     }
 
                     CascadeAutocompleteOverlay(
@@ -3264,7 +3287,9 @@ public struct CascadeChatViewController: View {
                     )
                     .antigravityReadableContentWidth()
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Never higher than the page: what has no room goes up under the bar, and the composer stays in reach.
+            .frame(minHeight: 0, maxHeight: .infinity, alignment: .bottom)
+            .frame(maxWidth: .infinity)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
                 guard newHeight > 1 else { return }
                 draftState.latestChatBodyHeight = newHeight
@@ -3380,6 +3405,9 @@ public struct CascadeChatViewController: View {
             }
             .task(id: store.activeCascadeId) {
                 await handleActiveCascadeTask()
+            }
+            .task(id: store.namedAutomationsLook) {
+                await store.readAutomationsNamedInReplies()
             }
             .task(id: "\(store.activeCascadeId)|\(store.activeSteps.isEmpty)") {
                 await prewarmInlineWebPreviews()
@@ -3622,6 +3650,15 @@ public struct CascadeChatViewController: View {
                             .pocketIonZoomTransitionDestination(from: presentation.zoomSource)
                     }
                     .pocketIonCoverFadesUnderReduceMotion(value: tableFullScreenPresentation?.id)
+                Color.clear
+                    .frame(width: 0, height: 0)
+                    .sheet(item: $toolDetails) { step in
+                        ToolDetailsSheetView(
+                            store: store,
+                            opened: step,
+                            onClose: { toolDetails = nil }
+                        )
+                    }
                 #else
                 Color.clear
                     .frame(width: 0, height: 0)
@@ -4252,7 +4289,7 @@ public struct CascadeChatViewController: View {
         let hasPersistedConversation = !targetCascadeId.isEmpty
         let isHeaderOffline = store.hasPairedBackend && (!store.isDeviceNetworkReachable || !isActiveSessionHostOnline)
 
-        return PocketIonPageBar(backdropFadeHeight: 20) {
+        return PocketIonPageBar(backdropFadeHeight: CascadeChatBar.fade) {
             VStack(alignment: .leading, spacing: PocketIonSpec.Distance.lines) {
                 PocketIonPageBarName(navTitle, accessibilityIdentifier: "chat-nav-title")
 
@@ -4793,12 +4830,10 @@ private struct CascadeDraftTargetSelectorBarView: View {
                                     store.updatePendingDraftHost(instanceId: host.instanceId, hostname: host.hostname)
                                 }
                             } label: {
-                                Label {
-                                    Text(PocketIonComputerWords.label(host.hostname, lang))
-                                    Text(status.hostStatusText(lang))
-                                } icon: {
-                                    Image(systemName: isSelected ? "checkmark" : (hostOnline ? "laptopcomputer" : "laptopcomputer.slash"))
-                                }
+                                // Side by side, not in a Label: a system menu makes the second text its second line only then.
+                                Text(PocketIonComputerWords.label(host.hostname, lang))
+                                Text(status.hostStatusText(lang))
+                                Image(systemName: isSelected ? "checkmark" : (hostOnline ? "laptopcomputer" : "laptopcomputer.slash"))
                             }
                             .accessibilityIdentifier("draft-host-option-\(host.instanceId)")
                         }
@@ -4806,7 +4841,7 @@ private struct CascadeDraftTargetSelectorBarView: View {
                 } label: {
                     ComposerTargetPill(title: PocketIonComputerWords.label(hostName, lang)) {
                         Circle()
-                            .fill(hostStatus.hostStatusSlot(cloud: draft.isCloud).swatchColor)
+                            .fill(hostStatus.hostStatusSlot().swatchColor)
                             .frame(width: PocketIonSpec.Computer.dot, height: PocketIonSpec.Computer.dot)
                     }
                 }
@@ -4836,6 +4871,13 @@ private struct CascadeComposerDockSection<Header: View>: View {
     let persistsDraftToStore: Bool
     @ViewBuilder let header: () -> Header
     @State private var draftSyncTask: Task<Void, Never>? = nil
+
+    /// With the files beside the words, and with both back in the field when the answer isn't taken.
+    private func answerRequest(_ text: String) {
+        store.composerDraftText = text
+        store.denyPendingApprovalAndSendMessage()
+        draftState.draftText = store.composerDraftText
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -4873,20 +4915,8 @@ private struct CascadeComposerDockSection<Header: View>: View {
                     store.cancelEditingQueuedMessage()
                     draftState.draftText = store.composerDraftText
                 },
-                onSubmitApprovalFeedback: { text in
-                    _ = store.denyPendingApprovalAndSendMessage(text)
-                    draftState.draftText = ""
-                },
-                onSubmitQuestionAnswer: { text in
-                    _ = V3DockedQuestionPanelView.submitComposerFreeText(
-                        text,
-                        store: store,
-                        onAnswered: {
-                            draftState.draftText = ""
-                            store.composerDraftText = ""
-                        }
-                    )
-                },
+                onSubmitApprovalFeedback: answerRequest,
+                onSubmitQuestionAnswer: answerRequest,
                 onSelectHighlightedAutocomplete: {
                     draftState.selectHighlightedAutocomplete?() ?? false
                 }
@@ -4951,6 +4981,11 @@ private struct CascadeComposerDockSection<Header: View>: View {
             store.flushPendingComposerDraftPersistence()
         }
     }
+}
+
+private enum CascadeChatBar {
+    /// What scrolls under the bar fades out over this much below it.
+    static let fade: CGFloat = 20
 }
 
 private struct CascadeAutocompleteOverlay: View {
@@ -5032,7 +5067,8 @@ private struct CascadeAutocompleteOverlay: View {
             ? (draftState.isAutocompletePopupVisible ? draftState.chatBodyHeight : draftState.latestChatBodyHeight)
             : 520
         let bottomOffset = activeComposerHeight + PocketIonSpec.Distance.inline
-        let popupMaxHeight = max(120, activeChatBodyHeight - effectiveTopChrome - bottomOffset - PocketIonSpacing.s2)
+        // Clear of the fade under the bar too, or its upper edge disappears in it.
+        let popupMaxHeight = max(120, activeChatBodyHeight - effectiveTopChrome - CascadeChatBar.fade - bottomOffset)
 
         ZStack(alignment: .bottom) {
             if isPopupVisible {
@@ -5804,7 +5840,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             section.contentInsets = NSDirectionalEdgeInsets(
                 top: TopBarPolicy.contentTop(),
                 leading: PocketIonSpacing.pageMargin,
-                bottom: 64,
+                bottom: AntigravityScrollOcclusionMetrics.roomBelowContent,
                 trailing: PocketIonSpacing.pageMargin
             )
             return section

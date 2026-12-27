@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,10 +22,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.components.PocketIonComposerActionButton
 import dev.antigravity.android.core.ui.components.PocketIonComposerActionMode
@@ -45,6 +48,8 @@ internal data class ComposerActionState(
     val isRunning: Boolean = false,
     val isSendBlocked: Boolean = false,
     val isWaitingForInput: Boolean = false,
+    /** A turn that waits for an answer is not over: with nothing written it can be stopped like one that runs. */
+    val canStopWaiting: Boolean = false,
     val isHostOffline: Boolean = false,
     val isEditingQueuedMessage: Boolean = false,
     val isVoiceActive: Boolean = false,
@@ -56,7 +61,7 @@ internal data class ComposerActionState(
             isVoiceActive -> PocketIonComposerActionMode.STOP_VOICE
             isEditingQueuedMessage -> PocketIonComposerActionMode.CONFIRM_EDIT
             hasContent -> PocketIonComposerActionMode.SEND
-            isRunning && !isSendBlocked -> PocketIonComposerActionMode.STOP
+            (isRunning || canStopWaiting) && !isSendBlocked -> PocketIonComposerActionMode.STOP
             else -> PocketIonComposerActionMode.MIC
         }
 
@@ -253,7 +258,31 @@ internal fun ComposerLeadingSlot(
 
 private enum class ComposerMiddle { NOTHING, MODEL, VOICE }
 
-/** What stands between the two buttons: nothing with one line, the model with two, the wave while speaking. */
+/**
+ * Tells [content] whether the model stands between the two buttons. At the usual text size it does, and its name shortens
+ * there. With larger text nothing more may be cut, so it has a line of its own ([ComposerModelLine]) when it doesn't fit, and
+ * always at the largest sizes. Both places ask here, so it is in one of them.
+ *
+ * @param taken how much of the width here is not free for the model, to the pixel, or it would be in both places or in none.
+ */
+@Composable
+internal fun ComposerModelRoom(
+    model: ComposerModelPillParts,
+    taken: Density.() -> Int = { 0 },
+    content: @Composable (isBetweenButtons: Boolean) -> Unit,
+) {
+    when {
+        isAccessibilityTextSize() -> content(false)
+        LocalDensity.current.fontScale <= 1f -> content(true)
+        else -> {
+            val wanted = composerModelChipWidth(model)
+            val notFree = LocalDensity.current.taken()
+            BoxWithConstraints { content(wanted <= constraints.maxWidth - notFree) }
+        }
+    }
+}
+
+/** What stands between the two buttons: nothing with one line, the model with two if there is room, the wave while speaking. */
 @Composable
 internal fun ComposerRowMiddle(
     isExpanded: Boolean,
@@ -261,12 +290,12 @@ internal fun ComposerRowMiddle(
     model: ComposerModelPillParts,
     modelTestTag: String,
     onOpenModel: () -> Unit,
-) {
+) = ComposerModelRoom(model) { isModelHere ->
     val reducedMotion = LocalPocketIonStyle.current.reducedMotion
     AnimatedContent(
         targetState = when {
             voiceController.isVoiceSessionUiActive -> ComposerMiddle.VOICE
-            isExpanded && !isAccessibilityTextSize() -> ComposerMiddle.MODEL
+            isExpanded && isModelHere -> ComposerMiddle.MODEL
             else -> ComposerMiddle.NOTHING
         },
         transitionSpec = {
@@ -293,16 +322,24 @@ internal fun ComposerRowMiddle(
     }
 }
 
-/** The model's own line under the text, at the largest text sizes only. */
+/** The model's own line under the text, when it isn't between the buttons. */
 @Composable
 internal fun ComposerModelLine(model: ComposerModelPillParts, modelTestTag: String, onOpenModel: () -> Unit) {
-    if (!isAccessibilityTextSize()) return
     val style = LocalPocketIonStyle.current
-    ComposerModelAssistChip(
-        parts = model,
-        onClick = onOpenModel,
-        modifier = Modifier
-            .padding(horizontal = style.metrics.composerTextInset, vertical = style.spacing.s4)
-            .testTag(modelTestTag),
-    )
+    val metrics = style.metrics
+    ComposerModelRoom(
+        model = model,
+        taken = { (metrics.composerInset.roundToPx() + metrics.composerButton.roundToPx() + metrics.composerGap.roundToPx()) * 2 },
+    ) { isBetweenButtons ->
+        if (!isBetweenButtons) {
+            ComposerModelAssistChip(
+                parts = model,
+                onClick = onOpenModel,
+                modifier = Modifier
+                    .padding(horizontal = metrics.composerTextInset, vertical = style.spacing.s4)
+                    .testTag(modelTestTag),
+                wraps = true,
+            )
+        }
+    }
 }

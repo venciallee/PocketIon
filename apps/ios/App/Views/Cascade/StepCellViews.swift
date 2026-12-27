@@ -1509,11 +1509,15 @@ private struct StepsRailRowContainer<Row: View, Detail: View>: View {
     }
 
     var body: some View {
-        let rowHeight = StepsRailMetrics.rowHeight * max(1, MarkdownTextStyle.cell.metrics(at: textSize).scale)
+        let scale = max(1, MarkdownTextStyle.cell.metrics(at: textSize).scale)
+        let rowHeight = StepsRailMetrics.rowHeight * scale
+        let wraps = textSize.isAccessibilitySize
         VStack(alignment: .leading, spacing: 0) {
             row()
                 .padding(.leading, StepsRailMetrics.textLeadingFromGutter)
-                .frame(maxWidth: .infinity, minHeight: rowHeight, maxHeight: rowHeight, alignment: .leading)
+                // A row that wraps keeps its first line where the mark is.
+                .padding(.vertical, wraps ? (rowHeight - StepsRailMetrics.lineTextHeight * scale) / 2 : 0)
+                .frame(maxWidth: .infinity, minHeight: rowHeight, maxHeight: wraps ? nil : rowHeight, alignment: .leading)
             detail()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1533,6 +1537,7 @@ private struct StepsRailRowContainer<Row: View, Detail: View>: View {
 /// mono `13.5pt` only for command fallback), live body 500 + object `inkReading` 500 + tabular clock,
 /// middle-truncating ONLY the object so file extensions remain readable, with the 11pt muted chevron
 /// sitting 5pt immediately after the text (never pinned to the screen edge).
+/// At the accessibility text sizes it is one text that wraps: nothing is cut that isn't cut at 100 %.
 private struct StepsRailSentenceLineView: View {
     let sentence: StepSentence
     let isLive: Bool
@@ -1559,8 +1564,83 @@ private struct StepsRailSentenceLineView: View {
     }
 
     var body: some View {
+        if textSize.isAccessibilitySize {
+            wrapping
+        } else {
+            oneLine
+        }
+    }
+
+    private var wrapping: some View {
         let type = MarkdownTextStyle.cell.metrics(at: textSize)
-        HStack(alignment: .center, spacing: 0) {
+        return HStack(alignment: .center, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(wholeText(type))
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                if isLive {
+                    LiveTurnClockLabelOnlyView(
+                        startedAt: liveClockStartedAt,
+                        fallbackDurationSeconds: liveClockFallbackSeconds,
+                        shouldAnimateLive: shouldAnimateLive,
+                        fontSize: type.pointSize,
+                        gap: "",
+                        lang: lang
+                    )
+                }
+            }
+            if let chevron, !isSkipped {
+                StepsRailChevronView(isOpen: chevron == .down, scale: type.scale)
+                    .padding(.leading, chevronGap)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// The parts of `oneLine` in one text.
+    private func wholeText(_ type: MarkdownTextMetrics) -> AttributedString {
+        func part(_ text: String, _ weight: Font.Weight, _ color: Color) -> AttributedString {
+            var part = AttributedString(text)
+            part.font = .system(size: type.pointSize, weight: weight)
+            part.foregroundColor = color
+            return part
+        }
+        if isSkipped {
+            var text = part(sentence.text, .regular, AntigravityTheme.inkMuted)
+            text.strikethroughStyle = .single
+            return text
+        }
+        var text = AttributedString()
+        if let object = sentence.objectText, !object.isEmpty {
+            if !sentence.verb.isEmpty {
+                text += part(sentence.verb + " ", isLive ? .medium : .regular, verbColor)
+            }
+            var name = part(object, .medium, objectColor)
+            if sentence.monoCommandFallback != nil {
+                name.font = .system(size: StepsRailMetrics.monoFontSize * type.scale, weight: .medium, design: .monospaced)
+            }
+            text += name
+            if let meta = sentence.metaSuffix, !meta.isEmpty {
+                text += part(meta, .regular, AntigravityTheme.inkMuted)
+            }
+        } else {
+            text += part(sentence.text, isLive ? .medium : .regular, verbColor)
+        }
+        if isFailed {
+            text += part(failedSuffix ?? lang.t(" · failed", " · 失败"), .regular, PocketIonAccentSlot.coral.textColor)
+        }
+        if diffAdditions > 0 {
+            text += part(" +\(diffAdditions)", .regular, PocketIonAccentSlot.emerald.textColor)
+        }
+        if diffDeletions > 0 {
+            text += part(" −\(diffDeletions)", .regular, PocketIonAccentSlot.coral.textColor)
+        }
+        return text
+    }
+
+    private var oneLine: some View {
+        let type = MarkdownTextStyle.cell.metrics(at: textSize)
+        return HStack(alignment: .center, spacing: 0) {
             if isSkipped {
                 Text(sentence.text)
                     .font(.system(size: type.pointSize, weight: .regular))
@@ -1576,6 +1656,7 @@ private struct StepsRailSentenceLineView: View {
                         .foregroundStyle(verbColor)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
+                        .accessibilityLabel(sentence.isSummary ? sentence.text : sentence.verb)
                 }
                 Text(obj)
                     .font(
@@ -1587,12 +1668,14 @@ private struct StepsRailSentenceLineView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .layoutPriority(-1)
+                    .accessibilityHidden(sentence.isSummary)
                 if let meta = sentence.metaSuffix, !meta.isEmpty {
                     Text(meta)
                         .font(.system(size: type.pointSize, weight: .regular))
                         .foregroundStyle(AntigravityTheme.inkMuted)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
+                        .accessibilityHidden(sentence.isSummary)
                 }
             } else {
                 Text(sentence.text)
@@ -1656,10 +1739,12 @@ private struct LiveTurnClockLabelOnlyView: View {
     let fallbackDurationSeconds: Int?
     let shouldAnimateLive: Bool
     let fontSize: CGFloat
+    /// Between the text and the time.
+    var gap = "  "
     let lang: AppLanguage
 
     private func clockText(_ seconds: Int) -> some View {
-        Text("  \(PocketIonTime.clock(seconds))")
+        Text(gap + PocketIonTime.clock(seconds))
             .font(.system(size: fontSize, weight: .regular))
             .monospacedDigit()
             .foregroundStyle(AntigravityTheme.inkMuted)
@@ -2641,8 +2726,9 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
             .font(.system(size: type.pointSize))
             // Coral only when the turn itself failed; a step that failed and was retried is coral inside.
             .foregroundStyle(resolvedOutcome == .failed ? PocketIonAccentSlot.coral.textColor : AntigravityTheme.inkMuted)
-            .lineLimit(1)
+            .lineLimit(textSize.isAccessibilitySize ? nil : 1)
             .truncationMode(.tail)
+            .multilineTextAlignment(.leading)
 
             if canOpen {
                 StepsRailChevronView(isOpen: isOpen, scale: type.scale)
@@ -2867,7 +2953,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
     public let onWillToggleInlineDetail: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.openURL) private var openURL
+    @Environment(\.openToolDetails) private var openToolDetails
     @State private var isInlineDetailExpanded: Bool = false
 
     nonisolated public static func == (lhs: CascadeEvidenceStepRowView, rhs: CascadeEvidenceStepRowView) -> Bool {
@@ -3057,13 +3143,10 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
                         .transition(.opacity.animation(AntigravityMotion.fade(0.15, reduceMotion: reduceMotion)))
                 }
             }
-        } else if step.type == .readUrlContent || step.type == .browserSubagent {
-            let rawUrl = step.plannerResponse?.response.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        } else if step.mcpToolCall != nil || step.type == .readUrlContent || step.type == .browserSubagent {
             StepsRailRowContainer(mark: railMark, position: position, shouldAnimateLive: shouldAnimateLive) {
                 Button {
-                    if let url = URL(string: rawUrl), url.scheme == "http" || url.scheme == "https" {
-                        openURL(url)
-                    }
+                    openToolDetails?(step)
                 } label: {
                     StepsRailSentenceLineView(
                         sentence: sentence,
@@ -3081,6 +3164,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("row-tool-\(step.stepIndex)")
             } detail: {
                 EmptyView()
             }
@@ -3207,6 +3291,38 @@ public struct CascadeStepCellView: View {
         !store.isVerificationMode || store.isLiveBackendConnected
     }
 
+    /// The step as it is drawn on the rail: one line, no card of its own.
+    private var quietLine: some View {
+        CascadeEvidenceStepRowView(
+            step: step,
+            position: .only,
+            isTerminalExpanded: false,
+            shouldAnimateLive: shouldAnimateLive,
+            workspacePath: store.activeSummary?.workspaceUri ?? store.selectedWorkspaceUri,
+            lang: lang,
+            onOpenCodeAction: { _, _ in },
+            onOpenViewFile: { _, _ in },
+            onToggleTerminalOutput: { _ in }
+        )
+    }
+
+    /// The automations a reply names, each once: a later reply that names one again has no second card.
+    @ViewBuilder
+    private func automationCards(in prose: String) -> some View {
+        let named = AutomationMentions.newlyNamed(
+            in: prose,
+            stepIndex: step.stepIndex,
+            automations: store.automations,
+            originInstanceUuid: store.openConversationComputerId,
+            activeInstanceUuid: store.activeHost.instanceId,
+            steps: { store.activeSteps }
+        )
+        ForEach(named) { automation in
+            InChatAutomationCardView(item: automation, store: store, lang: lang)
+                .padding(.top, PocketIonSpacing.s12)
+        }
+    }
+
     public var body: some View {
         let base = stepBodyContent
         if parentInspectArtifact != nil {
@@ -3301,6 +3417,8 @@ public struct CascadeStepCellView: View {
                             AntigravityMarkdownView(markdown: prose, variant: .assistant, store: store)
                                 .accessibilityElement(children: .contain)
                                 .accessibilityIdentifier("step-prose-\(step.stepIndex)")
+
+                            automationCards(in: prose)
 
                             if showAssistantFooter && isLatestAssistantReply && !stepIsActive && shouldAnimateLive {
                                 let canFork = store.canForkStep(
@@ -3532,15 +3650,8 @@ public struct CascadeStepCellView: View {
                 }
 
             case .search:
-                if let sc = step.search, !step.isWaitingForUser {
-                    PocketIonGroupedCard {
-                        PocketIonListRow(
-                            leading: .bareSymbol(systemName: "magnifyingglass", color: AntigravityTheme.inkSecondary, size: 15),
-                            title: sc.query,
-                            minHeight: PocketIonSpacing.streamCardMinHeight,
-                            trailingInset: PocketIonSpacing.rowTrailingInset
-                        )
-                    }
+                if step.search != nil, !step.isWaitingForUser {
+                    quietLine
                 }
 
             case .subagentInvocation:
@@ -3563,38 +3674,15 @@ public struct CascadeStepCellView: View {
                     }
                 }
 
-            case .mcpToolCall:
-                if let mcp = step.mcpToolCall {
-                    McpToolStepCardView(mcp: mcp)
+            case .mcpToolCall, .readUrlContent, .browserSubagent:
+                // Only one that was asked about stands alone. While it waits, the card above the composer asks.
+                if !step.isWaitingForUser, step.mcpToolCall != nil || step.type != .mcpToolCall {
+                    quietLine
                 }
 
             case .generateImage:
                 if let prose = step.plannerResponse?.response, !prose.isEmpty {
                     AntigravityMarkdownView(markdown: prose, variant: .assistant, store: store)
-                }
-
-            case .readUrlContent, .browserSubagent:
-                let title = step.type == .browserSubagent
-                    ? PocketIonWords.browserSubagent(lang)
-                    : lang.t("Read web page", "读取网页")
-                let urlSubtitle = step.plannerResponse?.response.trimmingCharacters(in: .whitespacesAndNewlines)
-                PocketIonGroupedCard {
-                    PocketIonListRow(
-                        leading: .badge(
-                            systemName: step.type == .browserSubagent ? "safari.fill" : "globe",
-                            slot: .emerald
-                        ),
-                        title: title,
-                        subtitle: urlSubtitle?.isEmpty == false ? urlSubtitle : nil,
-                        subtitleIsMonospaced: step.type == .readUrlContent,
-                        showsChevron: false,
-                        minHeight: PocketIonSpacing.streamCardMinHeight,
-                        trailingInset: PocketIonSpacing.rowTrailingInset
-                    ) {
-                        Image(systemName: "arrow.up.right")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                    }
                 }
 
             case .errorMessage:
@@ -3641,24 +3729,11 @@ public struct CascadeStepCellView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                 } else if let prose = step.plannerResponse?.response, !prose.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 0) {
                         AntigravityMarkdownView(markdown: prose, variant: .assistant, store: store)
                             .accessibilityElement(children: .contain)
                             .accessibilityIdentifier("step-prose-\(step.stepIndex)")
-
-                        let referencedAutomations = InChatAutomationMatcher.matchedAutomations(
-                            in: prose,
-                            from: store.automations
-                        )
-                        if !referencedAutomations.isEmpty {
-                            ForEach(referencedAutomations) { automation in
-                                InChatAutomationCardView(
-                                    item: automation,
-                                    store: store,
-                                    lang: store.appearancePreferences.language
-                                )
-                            }
-                        }
+                        automationCards(in: prose)
                     }
                 }
             }

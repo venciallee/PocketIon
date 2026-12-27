@@ -28,6 +28,16 @@ public data class RequestedInteraction(
     public val isUnrecognizedWireMember: Boolean
         get() = rawWireFieldNumber != null && rawMemberKey.isNullOrEmpty()
 
+    /** Opens a web page. Its words may name one as well when it is something else. */
+    public val opensPage: Boolean
+        get() = when (kind) {
+            MemberKind.OPEN_BROWSER_URL, MemberKind.READ_URL_CONTENT, MemberKind.BROWSER_ACTION,
+            MemberKind.EXECUTE_URL, MemberKind.DOWNLOAD_URL,
+            -> true
+            MemberKind.PERMISSION -> permission?.action?.trim()?.lowercase() in setOf("read_url", "execute_url", "read_url_content")
+            else -> false
+        }
+
     @Serializable(with = MemberKindSerializer::class)
     public enum class MemberKind(public val wireKey: String) {
         DEPLOY("deploy"),
@@ -247,6 +257,19 @@ public object ApprovalDisplayFormatter {
 
     public fun isFileAction(action: String): Boolean =
         action.trim().lowercase() in fileActions
+
+    /** What "Always allow" remembers (`go test *`), only if it is more than, or other than, what the panel shows. */
+    public fun remembersPatternLabel(spec: PermissionInteractionSpec?, displayedSubject: String): String? {
+        if (spec == null || spec.persistSuggestionType == PersistSuggestionType.BLOCKED) return null
+        val raw = spec.suggestedPersistPattern?.trim().orEmpty()
+        val prefix = "${spec.action}("
+        val clean = if (raw.startsWith(prefix, ignoreCase = true) && raw.endsWith(")")) {
+            raw.drop(prefix.length).dropLast(1).trim()
+        } else {
+            raw
+        }
+        return clean.takeIf { it.isNotEmpty() && it != displayedSubject.trim() && it != spec.target.trim() }
+    }
 
     public fun abbreviateHomePath(raw: String): String {
         val trimmed = raw.trim().removePrefix("file://")

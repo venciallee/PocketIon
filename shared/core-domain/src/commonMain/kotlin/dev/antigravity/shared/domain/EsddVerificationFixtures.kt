@@ -44,6 +44,7 @@ import dev.antigravity.shared.model.TaskChecklistItem
 import dev.antigravity.shared.model.TaskChecklistStatus
 import dev.antigravity.shared.model.ViewFilePayload
 import dev.antigravity.shared.model.WorkspaceInfo
+import dev.antigravity.shared.protocol.currentTimeMillis
 
 /**
  * Canonical 1:1 offline ESDD verification dataset (`UE01` .. `UE13`) shared across
@@ -399,6 +400,7 @@ public object EsddVerificationFixtures {
             modelLabel = "Flash",
             repeatsLabel = "Every day · 2:00 AM",
             timeLabel = "2:00 AM",
+            cronExpression = "CRON_TZ=Asia/Shanghai 0 2 * * *",
             timezoneLabel = "GMT+8:00",
             recentRuns = listOf(
                 dev.antigravity.shared.model.AutomationRunRecord(
@@ -443,6 +445,7 @@ public object EsddVerificationFixtures {
             repeatsLabel = "Every week · 9:00 AM",
             timeLabel = "9:00 AM",
             timezoneLabel = "GMT+8:00",
+            cronExpression = "CRON_TZ=Asia/Shanghai 0 9 * * 1",
         ),
         AutomationItem(
             id = "auto-pr-triage",
@@ -477,6 +480,7 @@ public object EsddVerificationFixtures {
             repeatsLabel = "Every day · 8:00 AM",
             timeLabel = "8:00 AM",
             timezoneLabel = "GMT+8:00",
+            cronExpression = "CRON_TZ=Asia/Shanghai 0 8 * * *",
         ),
     )
 
@@ -1056,7 +1060,8 @@ public object EsddVerificationFixtures {
         isDemoMode: Boolean = false,
     ) {
         coordinator.isVerificationMode = true
-        if (!isDemoMode) {
+        val demo = if (isDemoMode) OfflineDemo(nowEpochMs = currentTimeMillis()) else null
+        if (demo == null) {
             coordinator.settingsStore.setAppLanguage(AppLanguage.ENGLISH)
         }
         coordinator.connectionStore.seedVerificationConnection(
@@ -1072,14 +1077,15 @@ public object EsddVerificationFixtures {
         coordinator.conversationSyncStore.seedFixtureData(
             workspaces = workspaces,
             projects = projects,
-            summaries = summaries,
+            summaries = demo?.summaries ?: summaries,
+        )
+        val writtenSteps = mapOf(
+            "cas-rate-limiter" to rateLimiterSteps,
+            "cas-audit-log-admin" to auditQuestionSteps,
+            "cas-flaky-settlement" to flakySettlementSteps,
         )
         coordinator.chatStore.seedFixtureSteps(
-            stepsByCascade = mapOf(
-                "cas-rate-limiter" to rateLimiterSteps,
-                "cas-audit-log-admin" to auditQuestionSteps,
-                "cas-flaky-settlement" to flakySettlementSteps,
-            ),
+            stepsByCascade = demo?.stepsByCascade(writtenSteps) ?: writtenSteps,
             questions = questionSteps,
             activeQuestionStepIndex = 1,
         )
@@ -1087,14 +1093,14 @@ public object EsddVerificationFixtures {
         coordinator.chatStore.setDraftInputText(INITIAL_COMPOSER_DRAFT)
         coordinator.workspaceStore.seedFixture(
             projects = projects,
-            automations = automations,
+            automations = demo?.automations ?: automations,
             availableRepos = availableRepos,
-            contextCandidates = contextCandidates,
+            contextCandidates = demo?.contextCandidates ?: contextCandidates,
             attachedComposerChips = initialComposerChips,
             selectedProjectId = "ledger-svc",
         )
         coordinator.reviewStore.seedFixture(
-            artifacts = artifacts,
+            artifacts = demo?.artifacts ?: artifacts,
             planChanges = planChanges,
             planComments = planComments,
             diffs = diffs,
@@ -1105,7 +1111,7 @@ public object EsddVerificationFixtures {
         )
         coordinator.orchestrationStore.seedFixture(
             overview = overviewSnapshot,
-            swarmBoard = swarmBoard,
+            swarmBoard = demo?.swarmBoard ?: swarmBoard,
         )
         coordinator.settingsStore.seedVerificationCustomizations(
             catalog = dev.antigravity.shared.model.CustomizationsCatalog.defaultCatalog,

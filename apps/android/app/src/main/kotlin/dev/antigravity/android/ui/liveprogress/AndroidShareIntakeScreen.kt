@@ -2,14 +2,14 @@ package dev.antigravity.android.ui.liveprogress
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,19 +20,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountTree
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -40,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,10 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -67,6 +62,12 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.platform.AndroidSharePayloadParser
 import dev.antigravity.android.core.platform.SharedIncomingPayload
+import dev.antigravity.android.core.ui.components.PocketIonComposerActionButton
+import dev.antigravity.android.core.ui.components.PocketIonComposerActionMode
+import dev.antigravity.android.core.ui.components.PocketIonComposerChrome
+import dev.antigravity.android.core.ui.components.PocketIonComposerLeadingButton
+import dev.antigravity.android.core.ui.components.PocketIonComposerLeadingMode
+import dev.antigravity.android.core.ui.components.PocketIonComposerTextLine
 import dev.antigravity.android.core.ui.components.PocketIonOutlinedChip
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
@@ -78,15 +79,18 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.chat.ComposerAttachmentsStrip
+import dev.antigravity.android.ui.chat.ComposerModelAssistChip
+import dev.antigravity.android.ui.chat.ComposerModelLine
+import dev.antigravity.android.ui.chat.ComposerModelRoom
+import dev.antigravity.android.ui.chat.ModelAndModeSheetScreen
+import dev.antigravity.android.ui.chat.formatComposerModelPillParts
 import dev.antigravity.android.ui.chat.loadMediaAttachments
-import dev.antigravity.android.ui.chat.rebalanceInlineImageChipsIfNeeded
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.DeviceSwitchEntryPoint
 import dev.antigravity.shared.domain.defaultProject
 import dev.antigravity.shared.model.ActionFeedback
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AntigravityCloudDetector
-import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
@@ -119,9 +123,7 @@ fun formatSharedPayloadForDraft(payload: SharedIncomingPayload): String = buildS
  * - Top bar: Drawer, centered Host outlined chip (`32dp r8`), Search
  * - Share hero: greeting eyebrow, `"Shared into a new conversation"` (`28/36sp`), guidance subtitle
  * - Target Project & Branch `32dp r8` outlined chips positioned directly above the composer
- * - Focused expanded `#222326 r=28dp` composer with `2dp` Ion Blue focus ring (`#8EB4FF`),
- *   styled subject/body/URL preview, removable shared attachment chips, bottom `48dp` `+` button,
- *   and detached `48×48dp r=16dp` monochrome squircle Send FAB.
+ * - The composer of Home below them, open, with `+`, the model and send in its one row
  */
 @Composable
 fun AndroidShareIntakeScreen(
@@ -132,7 +134,6 @@ fun AndroidShareIntakeScreen(
     modifier: Modifier = Modifier,
     onOpenDrawer: () -> Unit = onDismiss,
     onOpenSearch: () -> Unit = onDismiss,
-    onOpenAddContext: () -> Unit = {},
     sendScope: CoroutineScope? = null,
 ) {
     val style = LocalPocketIonStyle.current
@@ -149,15 +150,15 @@ fun AndroidShareIntakeScreen(
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
 
     val hasSubject = !payload.subject.isNullOrBlank()
-    var draftText by remember(payload) { mutableStateOf(formatSharedPayloadForDraft(payload)) }
+    var draftText by rememberSaveable(payload) { mutableStateOf(formatSharedPayloadForDraft(payload)) }
     // The shared files only: what is attached to the draft of another conversation stays there.
-    var attachments by remember(payload) { mutableStateOf(emptyList<ComposerAttachmentChip>()) }
-    var isLoadingFiles by remember(payload) { mutableStateOf(payload.uris.isNotEmpty()) }
-    var failedNames by remember(payload) { mutableStateOf(emptyList<String>()) }
+    val files = remember(payload) { SharedFiles(awaitsSharedFiles = payload.uris.isNotEmpty()) }
     var hostMenuExpanded by remember { mutableStateOf(false) }
     var projectMenuExpanded by remember { mutableStateOf(false) }
     var branchMenuExpanded by remember { mutableStateOf(false) }
     var isSending by remember { mutableStateOf(false) }
+    var isModelListOpen by remember { mutableStateOf(false) }
+    val modelParts = formatComposerModelPillParts(settingsState.selectedModel, settingsState.selectedEffort)
 
     val hostScope = connectionState.selectedHostScope
     val isHostOnline = coordinator.isVerificationMode || connectionState.isHostScopeOnline(hostScope)
@@ -192,8 +193,7 @@ fun AndroidShareIntakeScreen(
             is AgentsHostFilterScope.AllHosts -> ComputerWords.label(connectionState.activeHost?.hostname, lang)
         }
     }
-    val projectLabel = selectedProject?.name?.takeIf { it.isNotBlank() }
-        ?: AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME
+    val projectLabel = selectedProject?.name?.takeIf { it.isNotBlank() } ?: UeWords.noProject(lang)
 
     val greetingText = remember(connectionState.userDisplayName, coordinator.isVerificationMode) {
         val rawName = connectionState.userDisplayName?.trim().takeUnless { it.isNullOrEmpty() }
@@ -209,17 +209,22 @@ fun AndroidShareIntakeScreen(
     val context = LocalContext.current
     LaunchedEffect(payload) {
         if (payload.uris.isEmpty()) return@LaunchedEffect
-        val loaded = loadMediaAttachments(
-            context = context,
-            uris = payload.uris.map(Uri::parse),
-            existing = emptyList(),
-            preferImageKind = payload.mimeType?.startsWith("image/") == true,
-        )
-        attachments = rebalanceInlineImageChipsIfNeeded(loaded.chips)
-        failedNames = loaded.failedNames
-        isLoadingFiles = false
+        files.addShared { existing ->
+            loadMediaAttachments(
+                context = context,
+                uris = payload.uris.map(Uri::parse),
+                existing = existing,
+                preferImageKind = payload.mimeType?.startsWith("image/") == true,
+            )
+        }
     }
-    val failedFileCount = failedNames.size + payload.refusedFileCount
+    val failedFileCount = files.failedNames.size + payload.refusedFileCount
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        scope.launch {
+            files.addPicked { existing -> loadMediaAttachments(context = context, uris = uris, existing = existing) }
+        }
+    }
 
     BackHandler(enabled = !isSending) {
         onDismiss()
@@ -239,13 +244,13 @@ fun AndroidShareIntakeScreen(
         )
     }
 
-    val canSend = !isSending && !isLoadingFiles && (draftText.isNotBlank() || attachments.isNotEmpty())
+    val canSend = !isSending && !files.isLoading && (draftText.isNotBlank() || files.chips.isNotEmpty())
 
     fun submitSharedConversation() {
         if (!canSend) return
         haptics.sent()
         isSending = true
-        val filesToSend = attachments
+        val filesToSend = files.chips
         val titleCandidate = payload.subject?.trim()?.takeIf { it.isNotEmpty() }
             ?: draftText.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(60)
             ?: filesToSend.first().label
@@ -474,11 +479,11 @@ fun AndroidShareIntakeScreen(
 
         Spacer(modifier = Modifier.weight(1f))
 
-        // 3. Target Project & Branch Outlined Chips (`32dp r8`, directly above composer)
+        // 3. Target Project & Branch Outlined Chips (`32dp r8`, directly above the composer)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = spacing.s12),
+                .padding(horizontal = spacing.s16),
             horizontalArrangement = Arrangement.spacedBy(spacing.s8),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -577,126 +582,99 @@ fun AndroidShareIntakeScreen(
 
         Spacer(modifier = Modifier.height(spacing.s12))
 
-        // 4. Focused Expanded M3 Composer (`2dp #8EB4FF` outline) + Detached `48dp r=16dp` Send FAB
-        Row(
+        // 4. The composer of Home, always open: the shared text stands in it
+        PocketIonComposerChrome(
+            isExpanded = true,
+            isActive = true,
+            onTapEmptySpace = { focusRequester.requestFocus() },
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = spacing.s12, end = spacing.s12, bottom = spacing.s24),
-            horizontalArrangement = Arrangement.spacedBy(spacing.s8),
-            verticalAlignment = Alignment.Bottom,
+                .padding(horizontal = spacing.s16)
+                .padding(bottom = spacing.s24)
+                .testTag("share-composer-card"),
+            leading = {
+                PocketIonComposerLeadingButton(
+                    mode = PocketIonComposerLeadingMode.ADD,
+                    contentDescription = tr("Add files", "添加文件"),
+                    onClick = { filePicker.launch(arrayOf("*/*")) },
+                    modifier = Modifier.testTag("share-btn-add-context"),
+                )
+            },
+            middle = {
+                ComposerModelRoom(modelParts) { isModelHere ->
+                    if (isModelHere) {
+                        ComposerModelAssistChip(
+                            parts = modelParts,
+                            onClick = { isModelListOpen = true },
+                            modifier = Modifier.testTag("share-btn-model"),
+                        )
+                    }
+                }
+            },
+            action = {
+                PocketIonComposerActionButton(
+                    mode = PocketIonComposerActionMode.SEND,
+                    contentDescription = UeWords.send(lang),
+                    onClick = ::submitSharedConversation,
+                    enabled = canSend,
+                    modifier = Modifier.testTag("share-btn-send"),
+                )
+            },
         ) {
-            Surface(
+            ComposerAttachmentsStrip(
+                chips = files.chips,
+                onRemoveChip = files::remove,
+                isImporting = files.isLoading,
                 modifier = Modifier
-                    .weight(1f)
-                    .testTag("share-composer-card"),
-                shape = RoundedCornerShape(radii.xxl28),
-                color = colors.surfacePopover,
-                border = BorderStroke(spacing.s2, colors.statusRunning),
-                shadowElevation = 0.dp,
+                    .padding(horizontal = style.metrics.composerTextInset)
+                    .padding(top = style.metrics.composerTextInset),
+            )
+            if (failedFileCount > 0) {
+                val failure = remember(files.failedNames, failedFileCount) {
+                    ActionFeedback.failedAttachments(id = "", names = files.failedNames, count = failedFileCount)
+                }
+                ShareProblem(tr(failure.textEn, failure.textZh), Modifier.testTag("share-files-failed"))
+            }
+            if (payload.extraFileCount > 0) {
+                val limit = AndroidSharePayloadParser.MAX_FILES
+                ShareProblem(tr("Only the first $limit files were added", "只添加了前 $limit 个文件"))
+            }
+            PocketIonComposerTextLine(
+                isExpanded = true,
+                isUnderChips = files.chips.isNotEmpty() || files.isLoading,
             ) {
-                Column(
+                BasicTextField(
+                    value = draftText,
+                    onValueChange = { draftText = it },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(
-                            start = spacing.s4,
-                            end = spacing.s4,
-                            top = spacing.s8,
-                            bottom = spacing.s4,
-                        ),
-                    verticalArrangement = Arrangement.spacedBy(spacing.s4),
-                ) {
-                    ComposerAttachmentsStrip(
-                        chips = attachments,
-                        onRemoveChip = { id -> attachments = attachments.filterNot { it.id == id } },
-                        isImporting = isLoadingFiles,
-                        modifier = Modifier.padding(horizontal = spacing.s10, vertical = spacing.s2),
-                    )
-                    if (failedFileCount > 0) {
-                        val failure = remember(failedNames, failedFileCount) {
-                            ActionFeedback.failedAttachments(id = "", names = failedNames, count = failedFileCount)
+                        .heightIn(min = 96.dp, max = 220.dp)
+                        .verticalScroll(rememberScrollState())
+                        .focusRequester(focusRequester)
+                        .testTag("share-composer-input"),
+                    textStyle = type.bodyLarge.copy(
+                        color = colors.inkReading,
+                        lineHeight = 22.4.sp,
+                    ),
+                    cursorBrush = SolidColor(colors.statusRunning),
+                    visualTransformation = visualTransformation,
+                    decorationBox = { innerTextField ->
+                        if (draftText.isEmpty()) {
+                            Text(
+                                text = tr("Add instructions or review shared text…", "补充说明或编辑分享内容…"),
+                                style = type.bodyLarge,
+                                color = colors.inkMuted,
+                            )
                         }
-                        ShareProblem(tr(failure.textEn, failure.textZh), Modifier.testTag("share-files-failed"))
-                    }
-                    if (payload.extraFileCount > 0) {
-                        val limit = AndroidSharePayloadParser.MAX_FILES
-                        ShareProblem(tr("Only the first $limit files were added", "只添加了前 $limit 个文件"))
-                    }
-
-                    BasicTextField(
-                        value = draftText,
-                        onValueChange = { draftText = it },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 96.dp, max = 220.dp)
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = spacing.s12, vertical = spacing.s6)
-                            .focusRequester(focusRequester)
-                            .testTag("share-composer-input"),
-                        textStyle = type.bodyLarge.copy(
-                            color = colors.inkReading,
-                            lineHeight = 22.4.sp,
-                        ),
-                        cursorBrush = SolidColor(colors.statusRunning),
-                        visualTransformation = visualTransformation,
-                        decorationBox = { innerTextField ->
-                            if (draftText.isEmpty()) {
-                                Text(
-                                    text = tr("Add instructions or review shared text…", "补充说明或编辑分享内容…"),
-                                    style = type.bodyLarge,
-                                    color = colors.inkMuted,
-                                )
-                            }
-                            innerTextField()
-                        },
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(spacing.s4),
-                    ) {
-                        PocketIonTopBarIconButton(
-                            icon = LineGlyphs.Plus,
-                            contentDescription = tr(
-                                "Add context, model and permissions",
-                                "添加上下文、模型与权限",
-                            ),
-                            onClick = onOpenAddContext,
-                            iconSize = style.iconSizes.composer,
-                            modifier = Modifier.testTag("share-btn-add-context"),
-                        )
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
-                }
+                        innerTextField()
+                    },
+                )
             }
-
-            // Detached 48x48dp M3 Expressive Squircle Send FAB (`r=16dp`, monochrome `#F4F5F6`/`#08090A`)
-            val sendLabel = UeWords.send(LocalAppLanguage.current)
-            Surface(
-                onClick = ::submitSharedConversation,
-                enabled = canSend,
-                modifier = Modifier
-                    .size(spacing.s48)
-                    .defaultMinSize(minWidth = style.metrics.minTouchTarget, minHeight = style.metrics.minTouchTarget)
-                    .semantics {
-                        role = Role.Button
-                        contentDescription = sendLabel
-                    }
-                    .testTag("share-btn-send"),
-                shape = RoundedCornerShape(radii.fab),
-                color = if (canSend) colors.monochromeCtaBackground else colors.surfaceWell,
-                contentColor = if (canSend) colors.monochromeCtaForeground else colors.inkMuted,
-                shadowElevation = 0.dp,
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.ArrowUpward,
-                        contentDescription = null,
-                        modifier = Modifier.size(style.iconSizes.composer),
-                    )
-                }
-            }
+            ComposerModelLine(modelParts, modelTestTag = "share-btn-model", onOpenModel = { isModelListOpen = true })
         }
+    }
+
+    if (isModelListOpen) {
+        ModelAndModeSheetScreen(coordinator = coordinator, onDismiss = { isModelListOpen = false })
     }
 }
 
@@ -707,7 +685,9 @@ private fun ShareProblem(text: String, modifier: Modifier = Modifier) {
         text = text,
         style = style.typography.bodySmall,
         color = style.colors.statusError,
-        modifier = modifier.padding(horizontal = style.spacing.s12, vertical = style.spacing.s2),
+        modifier = modifier
+            .padding(horizontal = style.metrics.composerTextInset)
+            .padding(top = style.spacing.s8),
     )
 }
 

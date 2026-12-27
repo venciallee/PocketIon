@@ -380,7 +380,26 @@ private struct LiveActivityElapsedLabel: View {
     }
 }
 
-/// Live system-ticked relative age for `unread` and `failed` cards (ticks without ActivityKit updates).
+/// How long ago, in one unit: `13s`, `5m`, `3h`. The system counts on by itself, without an update of the card. It writes in
+/// the language of the view around it: give that one `LiveActivityAge.locale`.
+private enum LiveActivityAge {
+    private static let format = Duration.UnitsFormatStyle(
+        allowedUnits: [.days, .hours, .minutes, .seconds],
+        width: .narrow,
+        maximumUnitCount: 1,
+        fractionalPart: .hide(rounded: .down)
+    )
+
+    static func text(since finishedAt: Date, isZh: Bool) -> Text {
+        // The clocks of the computer and the phone differ a little: a time ahead of the phone's is now.
+        let age = Text(TimeDataSource<Duration>.durationOffset(to: min(finishedAt, Date())), format: format)
+        return isZh ? Text("\(age)前") : age
+    }
+
+    static func locale(isZh: Bool) -> Locale { Locale(identifier: isZh ? "zh-Hans" : "en") }
+}
+
+/// The age at the end of an `unread` or `failed` card.
 private struct LiveActivityRelativeAgeText: View {
     let finishedAt: Date
     let fontSize: CGFloat
@@ -393,13 +412,36 @@ private struct LiveActivityRelativeAgeText: View {
     }
 
     var body: some View {
-        Text(finishedAt, style: .relative)
+        LiveActivityAge.text(since: finishedAt, isZh: isZh)
             .font(.system(size: fontSize, weight: .regular))
             .monospacedDigit()
             .foregroundStyle(LiveActivityStyle.inkSecondary)
             .lineLimit(1)
-            // The system writes this text, in the phone's language unless it is told the app's.
-            .environment(\.locale, Locale(identifier: isZh ? "zh-Hans" : "en"))
+            .environment(\.locale, LiveActivityAge.locale(isZh: isZh))
+    }
+}
+
+/// `MacBook Pro · New reply, 5m`. Where there is no room the name of the computer gets shorter, never the state or the age.
+private struct LiveActivityFinishedLine: View {
+    let agent: AntigravityActivityAttributes.AgentSummaryItem
+    let finishedAt: Date
+    let isZh: Bool
+
+    var body: some View {
+        let words = agent.nameAndState(LiveActivityLocale.language(isChinese: isZh))
+        let age = LiveActivityAge.text(since: finishedAt, isZh: isZh)
+        HStack(spacing: 0) {
+            if let name = words.name {
+                Text(verbatim: name)
+            }
+            Text("\(words.name == nil ? "" : " · ")\(words.state)\(isZh ? " · " : ", ")\(age)")
+                .layoutPriority(1)
+        }
+        .font(.system(size: 12).monospacedDigit())
+        .foregroundStyle(LiveActivityStyle.inkSecondary)
+        .lineLimit(1)
+        .environment(\.locale, LiveActivityAge.locale(isZh: isZh))
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -1341,16 +1383,7 @@ public struct AntigravityLiveActivityView: View {
                     .foregroundStyle(LiveActivityStyle.inkPrimary)
                     .lineLimit(1)
                 if (agent.phase == .unread || agent.phase == .failed) && !isRowJustRead, let finishedAt = agent.finishedAt {
-                    HStack(spacing: 3) {
-                        Text(agent.subtitle)
-                            .font(.system(size: 12))
-                            .foregroundStyle(LiveActivityStyle.inkSecondary)
-                            .lineLimit(1)
-                        Text("·")
-                            .font(.system(size: 12))
-                            .foregroundStyle(LiveActivityStyle.inkSecondary)
-                        LiveActivityRelativeAgeText(finishedAt: finishedAt, fontSize: 12, isZh: isZh)
-                    }
+                    LiveActivityFinishedLine(agent: agent, finishedAt: finishedAt, isZh: isZh)
                 } else {
                     Text(state.rowSubtitle(agent, isChinese: isZh))
                         .font(.system(size: 12))

@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** Swift twin: `PocketIonStoredErrorWordsTests`. */
 class StoredErrorWordsTest {
@@ -126,5 +127,18 @@ class StoredErrorWordsTest {
         assertEquals("无法回应这条请求 · MacBook Pro 已离线", StoredErrorWords.unanswered("Host is offline", "MacBook Pro", zh))
         assertEquals("Couldn’t load the messages", line("Could not load trajectory steps. Tap retry to reload."))
         assertEquals("无法加载消息", line("Could not load trajectory steps. Tap Retry to reload.", zh))
+    }
+
+    @Test
+    fun onlyThatTheComputerIsAwayIsSaidOnce() {
+        listOf("Could not load trajectory steps. Tap Retry to reload.", "MacBook Pro is offline").forEach {
+            assertTrue(StoredErrorWords.saysOnlyThatTheComputerIsAway(it), it)
+        }
+        listOf(
+            null, "", "HTTP 401: Unauthorized", "disk is full",
+            "Approval failed: MacBook Pro is offline",
+            "Failed to send message: MacBook Pro is offline",
+            "MacBook Pro is offline. Your decision was not sent.",
+        ).forEach { assertFalse(StoredErrorWords.saysOnlyThatTheComputerIsAway(it), it) }
     }
 }

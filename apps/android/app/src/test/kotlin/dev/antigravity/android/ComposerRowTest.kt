@@ -2,7 +2,10 @@ package dev.antigravity.android
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -35,6 +38,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.android.core.ui.components.PocketIonComposerActionMode
+import dev.antigravity.android.core.ui.components.PocketIonComposerChrome
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -45,6 +49,10 @@ import dev.antigravity.android.ui.chat.CascadeChatScreen
 import dev.antigravity.android.ui.chat.ComposerActionSlot
 import dev.antigravity.android.ui.chat.ComposerActionState
 import dev.antigravity.android.ui.chat.ComposerLeadingSlot
+import dev.antigravity.android.ui.chat.ComposerModelAssistChip
+import dev.antigravity.android.ui.chat.ComposerModelLine
+import dev.antigravity.android.ui.chat.ComposerModelPillParts
+import dev.antigravity.android.ui.chat.ComposerRowMiddle
 import dev.antigravity.android.ui.chat.ComposerTextArea
 import dev.antigravity.android.ui.chat.DictationHandoff
 import dev.antigravity.android.ui.chat.VoiceDictationController
@@ -307,6 +315,64 @@ class ComposerRowTest {
     }
 
     @Test
+    fun `at the largest text the name of the model wraps and is not cut`() {
+        val name = "Gemini 4 Ultra Preview Extended"
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                AntigravityTheme {
+                    Box(Modifier.width(240.dp)) {
+                        ComposerModelAssistChip(parts = ComposerModelPillParts(name = name, effort = "Extra High"), onClick = {})
+                    }
+                }
+            }
+        }
+        val drawn = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithText(name, substring = true, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(drawn) }
+        val layout = drawn.single()
+        assertTrue("it needs more than a line", layout.lineCount > 1)
+        assertFalse(layout.hasVisualOverflow || (0 until layout.lineCount).any(layout::isLineEllipsized))
+    }
+
+    @Test
+    fun `with larger text the model has its own line as soon as it would be cut`() {
+        var model by mutableStateOf(ComposerModelPillParts(name = "Neon", effort = "Low"))
+        val voice = VoiceDictationController(ApplicationProvider.getApplicationContext())
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.3f)) {
+                AntigravityTheme {
+                    PocketIonComposerChrome(
+                        isExpanded = true,
+                        isActive = true,
+                        onTapEmptySpace = {},
+                        leading = { Spacer(Modifier.size(48.dp)) },
+                        action = { Spacer(Modifier.size(48.dp)) },
+                        modifier = Modifier.width(360.dp).testTag("box"),
+                        middle = { ComposerRowMiddle(isExpanded = true, voice, model, modelTestTag = "model", onOpenModel = {}) },
+                    ) {
+                        ComposerModelLine(model, modelTestTag = "model", onOpenModel = {})
+                    }
+                }
+            }
+        }
+        fun assertWhole(isBetweenButtons: Boolean) {
+            composeRule.waitForIdle()
+            val row = bounds("box").bottom - 56.dp
+            assertEquals(model.name, isBetweenButtons, bounds("model").top >= row)
+            val drawn = mutableListOf<TextLayoutResult>()
+            composeRule.onNodeWithText(model.name, substring = true, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(drawn) }
+            val layout = drawn.single()
+            assertFalse(model.name, layout.didOverflowHeight || (0 until layout.lineCount).any(layout::isLineEllipsized))
+        }
+        assertWhole(isBetweenButtons = true)
+        listOf("Gemini 4 Neon", "Gemini 4 Ultra Preview Extended").forEach { name ->
+            model = ComposerModelPillParts(name = name, effort = "Extra High")
+            assertWhole(isBetweenButtons = false)
+        }
+    }
+
+    @Test
     fun `at the largest text the words in the empty box are not cut`() {
         open(verify = EsddVerifySceneCase.AGENTS_HOME, fontScale = 2f).workspaceStore.clearComposerChips()
         composeRule.waitForIdle()
@@ -497,6 +563,10 @@ class ComposerRowTest {
         assertEquals(PocketIonComposerActionMode.SEND, idle.copy(hasContent = true).mode)
         assertEquals(PocketIonComposerActionMode.STOP, idle.copy(isRunning = true).mode)
         assertEquals(PocketIonComposerActionMode.SEND, idle.copy(isRunning = true, hasContent = true).mode)
+        val waiting = idle.copy(isWaitingForInput = true, canStopWaiting = true)
+        assertEquals("a turn that waits for you isn't over", PocketIonComposerActionMode.STOP, waiting.mode)
+        assertEquals(PocketIonComposerActionMode.SEND, waiting.copy(hasContent = true).mode)
+        assertEquals("nobody to tell it to", PocketIonComposerActionMode.MIC, waiting.copy(canStopWaiting = false).mode)
         assertEquals(PocketIonComposerActionMode.CONFIRM_EDIT, idle.copy(isRunning = true, isEditingQueuedMessage = true).mode)
         assertEquals(PocketIonComposerActionMode.STOP_VOICE, idle.copy(isRunning = true, isVoiceActive = true).mode)
         assertEquals(
@@ -530,7 +600,7 @@ class ComposerRowTest {
                 isRunning = isRunning,
                 isWaitingForApproval = isWaiting,
                 isWaitingForQuestion = isWaiting,
-                isHostOffline = isOffline,
+                canWaitForComputer = isOffline,
                 isEditingQueuedMessage = isEditing,
                 language = language,
             )

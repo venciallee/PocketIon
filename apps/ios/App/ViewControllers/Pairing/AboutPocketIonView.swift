@@ -329,7 +329,7 @@ public struct AboutPocketIonView: View {
                     tint: AntigravityTheme.brandRingStroke
                 )
                 Text(lang.t("Checking…", "检查中…"))
-                    .pocketIonFont(.footnote, maxPointSize: 15)
+                    .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
             }
         } else if let result = store.latestAppUpdateResult {
@@ -342,11 +342,11 @@ public struct AboutPocketIonView: View {
                 )
             case .upToDate where didPerformManualCheck:
                 Text(lang.t("Up to date", "已是最新版本"))
-                    .pocketIonFont(.footnote, maxPointSize: 15)
+                    .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
             case .failed where didPerformManualCheck:
                 Text(PocketIonWords.couldnt(lang.t("check", "检查"), lang) + " · " + PocketIonWords.retry(lang))
-                    .pocketIonFont(.footnote, maxPointSize: 15)
+                    .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                     .foregroundStyle(PocketIonAccentSlot.coral.textColor)
             default:
                 EmptyView()
@@ -361,14 +361,14 @@ public struct AboutPocketIonView: View {
                 "PocketIon is an independent, unofficial third-party companion client and is not affiliated with, endorsed by, or sponsored by Google LLC. \"Google\" and \"Antigravity\" are trademarks of Google LLC.",
                 "PocketIon 为独立第三方 Antigravity 伴侣客户端，与 Google LLC 无隶属、背书或赞助关系。“Google” 与 “Antigravity” 为 Google LLC 的商标。"
             ))
-            .pocketIonFont(.footnote, maxPointSize: 15)
+            .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
             .foregroundStyle(AntigravityTheme.inkSecondary)
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, PocketIonSpacing.s4)
 
             Text(PocketIonAppMetadata.copyrightNotice)
-                .pocketIonFont(.caption1, maxPointSize: 14)
+                .pocketIonFont(.caption1, maxPointSize: PocketIonRowText.caption)
                 .foregroundStyle(AntigravityTheme.inkMuted)
                 .multilineTextAlignment(.center)
         }
@@ -523,7 +523,7 @@ public struct AboutFeaturesView: View {
                                             .pocketIonFont(.footnoteSemibold, maxPointSize: 16)
                                             .foregroundStyle(AntigravityTheme.inkSecondary)
                                         Text(bullet)
-                                            .pocketIonFont(.footnote, maxPointSize: 16)
+                                            .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                                             .foregroundStyle(AntigravityTheme.inkLabel)
                                             .fixedSize(horizontal: false, vertical: true)
                                     }
@@ -621,7 +621,7 @@ public struct OpenSourceLicensesView: View {
                     "PocketIon is built with the open-source projects below. Tap any item to view its copyright notice and full license text.",
                     "PocketIon 基于以下开源项目构建。点击任意条目可查看版权声明与完整许可证文本。"
                 ))
-                .pocketIonFont(.footnote, maxPointSize: 15)
+                .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, PocketIonSpacing.s4)

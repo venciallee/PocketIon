@@ -9,9 +9,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextOverflow
@@ -33,6 +36,8 @@ fun TimedLine(
     color: Color,
     modifier: Modifier = Modifier,
     maxLines: Int = 1,
+    /** For the words before the time. Null: like the rest. */
+    wordsColor: Color? = null,
 ) {
     val isLarger = LocalDensity.current.fontScale > 1f
     val lines = if (isLarger && maxLines < Int.MAX_VALUE) maxLines + MORE_LINES_FOR_LARGER_TEXT else maxLines
@@ -42,7 +47,7 @@ fun TimedLine(
         val width = constraints.maxWidth
         val shown = remember(text, textStyle, lines, width, measurer) { measurer.withWholeTime(text, textStyle, lines, width) }
         Text(
-            text = shown,
+            text = shown.withWordsIn(wordsColor),
             style = textStyle,
             color = color,
             maxLines = lines,
@@ -72,6 +77,15 @@ private fun TextMeasurer.withWholeTime(text: String, style: TextStyle, lines: In
 }
 
 private const val TIME_SEPARATOR = " · "
+
+private fun String.withWordsIn(color: Color?): AnnotatedString {
+    val line = this
+    val end = line.lastIndexOf(TIME_SEPARATOR).takeIf { it >= 0 } ?: line.length
+    return buildAnnotatedString {
+        append(line)
+        if (color != null) addStyle(SpanStyle(color = color), start = 0, end = end)
+    }
+}
 
 /** Half of an emoji is not a character. */
 private fun String.removeSplitCharacter(): String = if (lastOrNull()?.isHighSurrogate() == true) dropLast(1) else this

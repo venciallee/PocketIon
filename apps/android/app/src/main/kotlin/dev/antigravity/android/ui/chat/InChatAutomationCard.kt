@@ -15,7 +15,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,7 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -38,15 +36,20 @@ import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
 import dev.antigravity.android.core.ui.components.PocketIonDrawnSizeLayout
+import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
+import dev.antigravity.android.core.ui.components.isLargeText
 import dev.antigravity.android.core.ui.components.tonalFillOnCard
 import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
+import dev.antigravity.android.ui.automations.automationNextRun
+import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationRunStatus
@@ -54,34 +57,7 @@ import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.localizedTitle
-
-private val AutoViolet = Color(0xFF8B5CF6)
-private val AutoEmerald = Color(0xFF10B981)
-private val AutoCoral = Color(0xFFEF5350)
-
-object InChatAutomationMatcher {
-    fun matchedAutomations(
-        prose: String,
-        automations: List<AutomationItem>,
-        maxCount: Int = 2,
-    ): List<AutomationItem> {
-        if (prose.isBlank() || automations.isEmpty()) return emptyList()
-        val lower = prose.lowercase()
-        val out = mutableListOf<AutomationItem>()
-        val seen = mutableSetOf<String>()
-        for (item in automations) {
-            if (!seen.add(item.id)) continue
-            val title = item.title.trim()
-            val matchId = item.id.length >= 6 && lower.contains(item.id.lowercase())
-            val matchTitle = title.length >= 4 && lower.contains(title.lowercase())
-            if (matchId || matchTitle) {
-                out.add(item)
-                if (out.size >= maxCount) break
-            }
-        }
-        return out
-    }
-}
+import dev.antigravity.shared.model.rowText
 
 private enum class AutoCardState { OFF, ON, STARTING, RUNNING, FAILED }
 
@@ -119,14 +95,7 @@ fun InChatAutomationCard(
         else -> AutoCardState.OFF
     }
 
-    val scheduleLine = buildString {
-        append(item.scheduleSummary.trim())
-        val slug = item.projectSlug.trim()
-        if (slug.isNotEmpty() && !contains(slug, ignoreCase = true)) {
-            if (isNotEmpty()) append(" · ")
-            append(slug)
-        }
-    }
+    val scheduleLine = item.rowText(lang)
     val promptPreview = item.prompt.trim().ifEmpty { item.descriptionText.trim() }
 
     Surface(
@@ -142,20 +111,7 @@ fun InChatAutomationCard(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(verticalAlignment = Alignment.Top) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(AutoViolet.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = SolidGlyphs.Clock,
-                        contentDescription = null,
-                        tint = AutoViolet,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
+                PocketIonLeadingIconBox(icon = SolidGlyphs.Clock, slot = PocketIonAccentSlot.VIOLET)
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -163,7 +119,7 @@ fun InChatAutomationCard(
                         color = colors.inkReading,
                         fontSize = 15.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
+                        maxLines = if (isLargeText()) Int.MAX_VALUE else 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (scheduleLine.isNotEmpty()) {
@@ -171,7 +127,7 @@ fun InChatAutomationCard(
                             text = scheduleLine,
                             color = colors.inkSecondary,
                             fontSize = 13.sp,
-                            maxLines = 1,
+                            maxLines = if (isLargeText()) Int.MAX_VALUE else 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -197,8 +153,7 @@ fun InChatAutomationCard(
                     fontSize = 13.sp,
                 )
                 AutoCardState.ON -> Text(
-                    text = if (item.nextRunText.isBlank()) tr("Scheduled", "已启用定时运行")
-                    else tr("Next run ${item.nextRunText}", "下次运行 ${item.nextRunText}"),
+                    text = automationNextRun(item, LocalPageNow.current.nowMs, lang) ?: tr("Scheduled", "已启用定时运行"),
                     color = colors.inkSecondary,
                     fontSize = 13.sp,
                 )
@@ -214,7 +169,7 @@ fun InChatAutomationCard(
                 )
                 AutoCardState.FAILED -> Text(
                     text = item.lastError ?: tr("Last run failed", "上次运行失败"),
-                    color = AutoCoral,
+                    color = colors.slotCoralText,
                     fontSize = 13.sp,
                 )
             }
@@ -289,10 +244,10 @@ private fun AutoCardStatePill(state: AutoCardState, lang: AppLanguage) {
     fun tr(en: String, zh: String): String = if (isZh) zh else en
     val (bg, fg, label) = when (state) {
         AutoCardState.OFF -> Triple(colors.surfaceElevated, colors.inkSecondary, tr("Off", "已关闭"))
-        AutoCardState.ON -> Triple(AutoEmerald.copy(alpha = 0.14f), AutoEmerald, tr("On", "已开启"))
+        AutoCardState.ON -> Triple(colors.slotEmerald.copy(alpha = 0.14f), colors.slotEmeraldText, tr("On", "已开启"))
         AutoCardState.STARTING -> Triple(colors.surfaceElevated, colors.inkReading, tr("Starting", "正在启动"))
         AutoCardState.RUNNING -> Triple(colors.surfaceElevated, colors.inkReading, AutomationRunStatus.RUNNING.localizedTitle(lang))
-        AutoCardState.FAILED -> Triple(AutoCoral.copy(alpha = 0.14f), AutoCoral, AutomationRunStatus.FAILED.localizedTitle(lang))
+        AutoCardState.FAILED -> Triple(colors.slotCoral.copy(alpha = 0.14f), colors.slotCoralText, AutomationRunStatus.FAILED.localizedTitle(lang))
     }
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -308,7 +263,7 @@ private fun AutoCardStatePill(state: AutoCardState, lang: AppLanguage) {
                     modifier = Modifier
                         .size(6.dp)
                         .clip(CircleShape)
-                        .background(AutoEmerald),
+                        .background(colors.slotEmerald),
                 )
                 AutoCardState.STARTING, AutoCardState.RUNNING -> PocketIonBrandRingSpinner(
                     size = UeSpec.Ring.INLINE.dp,

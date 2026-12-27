@@ -1,0 +1,68 @@
+package dev.antigravity.android.ui.home
+
+import androidx.compose.ui.graphics.vector.ImageVector
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
+import dev.antigravity.shared.domain.BatchApprovalItem
+import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.CascadeSummary
+import dev.antigravity.shared.model.CortexStepStatus
+import dev.antigravity.shared.model.UeConversationState
+import dev.antigravity.shared.model.UeWords
+import dev.antigravity.shared.model.statusNoteOf
+
+/**
+ * The second line of a conversation in Home's lists: first its state or what it does now, then the computer, then the rest
+ * (`STANDARD.md`, Row and box). `place` is the computer where the capsule above doesn't say it.
+ *
+ * Swift twin: `HomeRowLine`.
+ */
+internal object HomeRowLine {
+    private const val SEPARATOR = " · "
+
+    fun unread(summary: CascadeSummary, place: String?, language: AppLanguage): String {
+        val state = if (summary.status == CortexStepStatus.ERROR) UeConversationState.FAILED else UeConversationState.UNREAD
+        return joined(state.word(language), place, detail(summary, language))
+    }
+
+    fun running(work: String, place: String?): String = joined(work, place)
+
+    /** What was said last, else what the computer adds to the state, else the number of steps. */
+    fun detail(summary: CascadeSummary, language: AppLanguage): String? {
+        summary.lastMessagePreview?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        val notes = statusNoteOf(summary.statusSubtitle, language)
+        return when {
+            notes != null -> notes
+            summary.status == CortexStepStatus.ERROR || summary.stepCount <= 0 -> null
+            else -> UeWords.steps(summary.stepCount, language)
+        }
+    }
+
+    private fun joined(vararg parts: String?): String =
+        parts.mapNotNull { part -> part?.trim()?.takeIf { it.isNotEmpty() } }.joinToString(SEPARATOR)
+}
+
+/** What a waiting conversation asks for. Its mark and its words both come from here. */
+internal enum class HomeAsk(val glyph: ImageVector) {
+    QUESTION(HomeRowGlyphs.Question),
+    COMMAND(HomeRowGlyphs.Command),
+    PAGE(HomeRowGlyphs.Page),
+    OTHER(SolidGlyphs.ShieldCheck),
+    ;
+
+    fun words(language: AppLanguage): String = when (this) {
+        QUESTION -> language.t("Answer a question", "回答问题")
+        COMMAND -> language.t("Run a command", "运行命令")
+        PAGE -> language.t("Open a page", "打开页面")
+        OTHER -> language.t("Review request", "查看请求")
+    }
+
+    companion object {
+        fun of(request: BatchApprovalItem?): HomeAsk = when {
+            request == null -> OTHER
+            request.isQuestionOnly -> QUESTION
+            request.isCommandPreview -> COMMAND
+            request.opensPage -> PAGE
+            else -> OTHER
+        }
+    }
+}

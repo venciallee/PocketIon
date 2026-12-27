@@ -281,6 +281,7 @@ internal class ContextBrowser(
             val typed = query.trim()
             return samples.distinctBy { it.id }.filter { item ->
                 item.category == category &&
+                    item.targetUri.let { it == null || it.startsWith(workspaceUri) } &&
                     (typed.isEmpty() || item.title.contains(typed, ignoreCase = true) || item.subtitle.contains(typed, ignoreCase = true))
             }
         }
@@ -315,22 +316,22 @@ internal class ContextBrowser(
     }
 
     fun isPicked(item: ContextCandidateItem): Boolean =
-        if (coordinator.isVerificationMode) item.isSelected else item.id in picks
+        if (coordinator.isPictureMode) item.isSelected else item.id in picks
 
     fun toggle(item: ContextCandidateItem) {
         when {
-            coordinator.isVerificationMode -> coordinator.workspaceStore.toggleContextCandidate(item.id)
+            coordinator.isPictureMode -> coordinator.workspaceStore.toggleContextCandidate(item.id)
             item.id in picks -> picks = picks - item.id
             else -> picks = picks + (item.id to item)
         }
     }
 
     fun pickedCount(samples: List<ContextCandidateItem>): Int =
-        if (coordinator.isVerificationMode) samples.count { it.isSelected } else picks.size
+        if (coordinator.isPictureMode) samples.count { it.isSelected } else picks.size
 
     fun addPicked(workspaceUri: String) {
         val store = coordinator.workspaceStore
-        if (coordinator.isVerificationMode) {
+        if (coordinator.isPictureMode) {
             store.applySelectedContextToComposer()
         } else {
             picks.values.forEach { store.addComposerChip(MentionContextEngine.toAttachmentChip(it, workspaceUri = workspaceUri)) }

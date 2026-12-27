@@ -29,6 +29,10 @@ final class HomeApprovalResolutionTests: XCTestCase {
         let updatedRate = store.summaries.first(where: { $0.cascadeId == "cas-rate-limiter" })
         XCTAssertEqual(updatedRate?.status, .inProgress)
         XCTAssertNil(updatedRate?.pendingInteractionTitle)
+
+        // What Home says of them now, in the app's language.
+        XCTAssertEqual(CascadeSummary.note(in: updatedFlaky?.statusSubtitle ?? "", .zhHans), PocketIonWords.denied(.zhHans))
+        XCTAssertEqual(CascadeSummary.work(in: updatedRate?.statusSubtitle ?? "", .zhHans), PocketIonWords.nowWorking(.zhHans))
     }
 
     func testSkipsAskQuestionOnlyConversationOnDirectApprove() async {

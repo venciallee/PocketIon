@@ -94,7 +94,11 @@ internal fun ActivityTaskRow(
             null
         },
         onClick = onOpen,
-        leadingContent = { PocketIonLeadingIconBox(icon = badge.icon, slot = badge.slot) },
+        leadingContent = {
+            // A finished one is grey, mark and all: nothing is to be done there.
+            val tint = LocalPocketIonStyle.current.colors.inkSecondary.takeIf { task.mark(isOffline) == ActivityTaskMark.DONE }
+            PocketIonLeadingIconBox(icon = badge.icon, slot = badge.slot, iconTint = tint)
+        },
         trailingContent = if (isButtonBelow) null else activityTaskTrailing(task, isOffline, seconds, review, onOpen),
         modifier = Modifier
             .testTag("activity-task-row-${task.id}")

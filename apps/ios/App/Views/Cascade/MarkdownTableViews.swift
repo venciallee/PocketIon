@@ -863,7 +863,7 @@ internal struct MarkdownTableFullScreenView: View {
                         VStack(alignment: .leading, spacing: 0) {
                             if shown.name(row) != nil {
                                 MarkdownTableName(shown: shown, row: row, style: plan.style, identifier: "markdown-table-full-name-\(row)")
-                                    .frame(width: max(0, width - Self.sideMargin - Self.fade), alignment: .leading)
+                                    .frame(width: max(0, width - Self.sideMargin * 2 - Self.fade), alignment: .leading)
                                     .padding(.leading, Self.sideMargin)
                                     .holdsStillSideways(in: Self.space)
                             }
@@ -896,12 +896,16 @@ internal struct MarkdownTableFullScreenView: View {
         }
         .coordinateSpace(.named(Self.space))
         .overlay(alignment: .trailing) {
-            LinearGradient(
-                colors: [AntigravityTheme.canvasObsidian.opacity(0), AntigravityTheme.canvasObsidian],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
-            .frame(width: Self.fade)
+            // Gone before the edge of the screen, where the page has its margin.
+            HStack(spacing: 0) {
+                LinearGradient(
+                    colors: [AntigravityTheme.canvasObsidian.opacity(0), AntigravityTheme.canvasObsidian],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(width: Self.fade)
+                AntigravityTheme.canvasObsidian.frame(width: Self.sideMargin)
+            }
             .opacity(hasMoreAtRight ? 1 : 0)
             .allowsHitTesting(false)
         }

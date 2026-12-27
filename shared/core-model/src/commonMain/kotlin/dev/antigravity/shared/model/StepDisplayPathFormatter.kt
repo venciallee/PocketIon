@@ -15,6 +15,30 @@ public data class StepSentence(
     public val metaSuffix: String? = null,
 ) {
     public companion object {
+        /** A pull request, an issue, a branch or a file, as an agent names them in its own sentence. */
+        private val nameInSummary = Regex(
+            """\bPR #\d+|#\d+\b|\b(?:feat|feature|fix|bugfix|hotfix|chore|refactor|docs|test|perf|release)/[\w./-]*\w|""" +
+                """[\w@-][\w@./-]*\.[A-Za-z][A-Za-z0-9]{0,7}\b(?![./\w])""",
+        )
+
+        /** The words around a name are never shortened, so a long sentence stays in one piece and ends in "…". */
+        private const val LONGEST_AROUND_NAME = 28
+
+        /** The agent's own sentence. The name in it stands out, like the one behind a verb of ours; [text] stays as it was. */
+        public fun fromSummary(summary: String): StepSentence {
+            val name = nameInSummary.find(summary) ?: return StepSentence(text = summary)
+            if (!summary.substring(0, name.range.first).endsWith(' ')) return StepSentence(text = summary)
+            val before = summary.substring(0, name.range.first).dropLast(1)
+            val after = summary.substring(name.range.last + 1)
+            if (before.isEmpty() || before.length + after.length > LONGEST_AROUND_NAME) return StepSentence(text = summary)
+            return StepSentence(
+                text = summary,
+                verb = before,
+                objectText = name.value,
+                metaSuffix = after.takeIf { it.isNotEmpty() },
+            )
+        }
+
         public fun fromParts(
             verb: String,
             objectText: String? = null,
@@ -175,14 +199,16 @@ public object StepDisplayPathFormatter {
             RequestedInteraction.MemberKind.FILE_PERMISSION ->
                 if (isChinese) "访问文件" else "File access"
             RequestedInteraction.MemberKind.PERMISSION ->
-                if (isChinese) "授予权限" else "Grant permission"
+                permissionAskTitle(req.permission?.action.orEmpty(), isChinese)
             RequestedInteraction.MemberKind.MCP ->
                 if (isChinese) "调用 MCP 工具" else "Run an MCP tool"
             RequestedInteraction.MemberKind.ASK_QUESTION,
             RequestedInteraction.MemberKind.ELICITATION ->
                 if (isChinese) "回答问题" else "Answer a question"
             RequestedInteraction.MemberKind.EXECUTE_URL,
-            RequestedInteraction.MemberKind.DOWNLOAD_URL ->
+            RequestedInteraction.MemberKind.DOWNLOAD_URL,
+            RequestedInteraction.MemberKind.OPEN_BROWSER_URL,
+            RequestedInteraction.MemberKind.READ_URL_CONTENT ->
                 if (isChinese) "打开网页" else "Open a URL"
             RequestedInteraction.MemberKind.BROWSER_UPLOAD ->
                 if (isChinese) "上传文件" else "Upload a file"
@@ -195,6 +221,19 @@ public object StepDisplayPathFormatter {
                     if (isChinese) "需要确认" else "Approve action"
                 }
         }
+    }
+
+    /** The line and the panel under it name the same thing: compare [ApprovalDisplayFormatter.permissionQuestionTitle]. */
+    private fun permissionAskTitle(action: String, isChinese: Boolean): String = when (action.trim().lowercase()) {
+        "command", "unsandboxed" -> if (isChinese) "运行命令" else "Run a command"
+        "write_file", "edit_file" -> if (isChinese) "写入文件" else "Write a file"
+        "read_file" -> if (isChinese) "读取文件" else "Read a file"
+        "list_dir" -> if (isChinese) "访问文件夹" else "Open a folder"
+        "delete_file" -> if (isChinese) "删除文件" else "Delete a file"
+        "create_directory" -> if (isChinese) "创建文件夹" else "Create a folder"
+        "mcp", "mcp_tool", "use_mcp_tool", "mcp_tool_call" -> if (isChinese) "调用 MCP 工具" else "Run an MCP tool"
+        "read_url", "execute_url", "read_url_content" -> if (isChinese) "打开网页" else "Open a URL"
+        else -> if (isChinese) "授予权限" else "Grant permission"
     }
 
     public fun parseAgentStepFile(raw: String): AgentStepFileReference? {
@@ -342,9 +381,9 @@ public object StepDisplayPathFormatter {
                 val looksLikeFullSentence = firstChar != null && (firstChar.isUpperCase() || firstChar.code >= 0x4E00)
                 if (isLive) {
                     if (step.toolAction != null || looksLikeFullSentence || cleanSummary.startsWith("Running ", true)) {
-                        return StepSentence(cleanSummary)
+                        return StepSentence.fromSummary(cleanSummary)
                     }
-                    return StepSentence(if (isChinese) "正在运行 $cleanSummary" else "Running $cleanSummary")
+                    return StepSentence.fromSummary(if (isChinese) "正在运行 $cleanSummary" else "Running $cleanSummary")
                 }
                 val verb = if (isChinese) "运行" else "Ran"
                 val lower = cleanSummary.lowercase()
@@ -354,7 +393,7 @@ public object StepDisplayPathFormatter {
                     lower.startsWith("ran ") || lower == "ran" || looksLikeFullSentence
                 }
                 val sentence = if (alreadyPrefixed) cleanSummary else "$verb $cleanSummary"
-                return StepSentence(text = sentence)
+                return StepSentence.fromSummary(sentence)
             }
             val words = sanitizeDisplayText(cmd.commandLine, workspacePath, isChinese)
                 .trim().split(Regex("\\s+"))
@@ -369,8 +408,18 @@ public object StepDisplayPathFormatter {
             return StepSentence.fromParts(verb = verb, objectText = short, monoCommandFallback = short)
         }
 
+        step.mcpToolCall?.let { mcp ->
+            val meta = mcp.serverName.trim().takeIf { it.isNotEmpty() }?.let { " · $it" }
+            step.activityLabel?.let { label ->
+                return StepSentence.fromParts(verb = sanitizeDisplayText(label, workspacePath, isChinese), metaSuffix = meta)
+            }
+            val verb = if (isLive) (if (isChinese) "正在运行" else "Running") else (if (isChinese) "运行" else "Ran")
+            val tool = mcp.toolName.trim().ifEmpty { if (isChinese) "工具" else "tool" }
+            return StepSentence.fromParts(verb = verb, objectText = tool, metaSuffix = meta)
+        }
+
         if (step.activityLabel != null && step.codeAction == null) {
-            return StepSentence(sanitizeDisplayText(step.activityLabel.orEmpty(), workspacePath, isChinese))
+            return StepSentence.fromSummary(sanitizeDisplayText(step.activityLabel.orEmpty(), workspacePath, isChinese))
         }
         val ca = step.codeAction
         if (ca != null) {
@@ -497,7 +546,7 @@ public object StepDisplayPathFormatter {
                 workspacePath = workspacePath,
                 isChinese = isChinese,
             )
-            return StepSentence(text = cleanSummary)
+            return StepSentence.fromSummary(cleanSummary)
         }
 
         return StepSentence(

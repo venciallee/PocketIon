@@ -4,6 +4,7 @@ import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeUserInteractionPayload
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.InteractionDecision
+import dev.antigravity.shared.model.PermissionInteractionSpec
 import dev.antigravity.shared.model.PersistSuggestionType
 import dev.antigravity.shared.model.RequestedInteraction
 
@@ -152,8 +153,7 @@ public object InteractionBuilder {
                     decision == InteractionDecision.AllowInConversation ||
                     decision == InteractionDecision.AlwaysAllow
                 val grants = if (spec != null && shouldGrant && spec.persistSuggestionType != PersistSuggestionType.BLOCKED) {
-                    val rawPattern0 = spec.suggestedPersistPattern?.trim()?.takeIf { it.isNotEmpty() }
-                        ?: spec.target.trim()
+                    val rawPattern0 = patternToRemember(spec).orEmpty()
                     val rawPattern = if (spec.action.trim().lowercase() in setOf("mcp", "mcp_tool", "use_mcp_tool", "mcp_tool_call") &&
                         rawPattern0.lowercase().startsWith("mcp:")
                     ) {
@@ -262,6 +262,29 @@ public object InteractionBuilder {
                 trajectoryId = resolvedTrajectoryId,
             )
         }
+    }
+
+    /**
+     * What a lasting answer covers. `null` when the computer names nothing: the phone writes `*` for that, and nobody
+     * would see that such an answer allows everything.
+     */
+    private fun patternToRemember(spec: PermissionInteractionSpec): String? =
+        spec.suggestedPersistPattern?.trim()?.takeIf { it.isNotEmpty() }
+            ?: spec.target.trim().takeIf { it.isNotEmpty() && it != "*" }
+
+    /**
+     * Whether an answer to this can last longer than one request. The others only carry a yes or no, so "Allow in this
+     * conversation" and "Always allow" are never offered for them. The same kinds as in `InteractionBuilder.swift`.
+     */
+    public fun supportsWireScope(requested: RequestedInteraction): Boolean = when (requested.kind) {
+        RequestedInteraction.MemberKind.PERMISSION -> requested.permission.let {
+            it?.persistSuggestionType != PersistSuggestionType.BLOCKED && (it == null || patternToRemember(it) != null)
+        }
+        RequestedInteraction.MemberKind.FILE_PERMISSION,
+        RequestedInteraction.MemberKind.EXECUTE_URL,
+        RequestedInteraction.MemberKind.DOWNLOAD_URL,
+        -> true
+        else -> false
     }
 
     public fun canSafeAutoAccept(step: CascadeStep, allowedWorkspaceRoots: List<String>): Boolean {

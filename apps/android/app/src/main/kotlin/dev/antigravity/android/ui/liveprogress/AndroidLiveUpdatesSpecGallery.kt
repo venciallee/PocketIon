@@ -38,10 +38,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.components.PocketIonBrandMark
-import dev.antigravity.android.core.ui.components.PocketIonBrandMarkStatus
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
@@ -136,10 +134,8 @@ fun AndroidLiveUpdatesSpecGallery(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(spacing.s6),
                 ) {
-                    PocketIonBrandMark(
-                        size = style.iconSizes.row,
-                        status = PocketIonBrandMarkStatus.NEEDS_YOU,
-                    )
+                    // The system draws the chip's icon in one colour, so the mark has no dot here.
+                    PocketIonBrandMark(size = style.iconSizes.row, ringStops = null)
                     Text(
                         text = "$completedSteps/$totalSteps",
                         style = type.monoEmphasis,
@@ -357,7 +353,7 @@ fun AndroidLiveUpdatesSpecGallery(
         ) {
             LiveSpecFootnote(
                 lead = "Status chip",
-                detail = " — ring + step, amber dot at the gap when it needs you. Pulses once (scale 1 → 1.06 → 1).",
+                detail = " — the mark in the one colour the system gives it, and the step.",
             )
             LiveSpecFootnote(
                 lead = "ProgressStyle",

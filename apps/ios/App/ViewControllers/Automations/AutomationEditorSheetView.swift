@@ -121,7 +121,7 @@ struct AutomationEditorSheetView: View {
             AutomationScheduleSection(
                 lang: lang,
                 schedule: $schedule,
-                customLabel: AutomationScheduleCodec.humanReadableSchedule(from: promptCron),
+                customLabel: AutomationScheduleCodec.humanReadableSchedule(from: promptCron, language: lang, clock: .page),
                 repeatIdentifier: "picker-automation-editor-repeat",
                 timeIdentifier: "picker-automation-editor-time"
             )

@@ -1224,6 +1224,7 @@ extension AntigravitySessionStore {
                 from: CascadeStep.canonicalizeSteps(Array(steps.suffix(40)))
             )
             displayItemsCacheByCascadeId[cid] = tailFallback
+            shownContentRevisionByCascadeId[cid] = stepContentRevisionByCascadeId[cid] ?? 0
             lastProjectionIdentityByCascadeId[cid] = identityKey
             return tailFallback
         }
@@ -1511,7 +1512,7 @@ extension AntigravitySessionStore {
         let isLiveRuntime = !isVerificationMode && (hasPairedBackend || isLiveBackendConnected || isCloudOnline)
         guard !cid.isEmpty,
               (isLiveRuntime || enableStreamingHysteresisInVerificationMode),
-              !manuallyCancelledCascadeIds.contains(cid),
+              !isTurnManuallyCancelled(cid),
               !digest.isEmpty,
               !digest.hasQueuedOutbox,
               digest.terminalTurnStatus == nil,
@@ -1710,6 +1711,16 @@ extension AntigravitySessionStore {
     /// Display-only mid-turn streaming state for Composer Stop/Queue visual chrome.
     public var isMidTurnStreamingForComposerDisplay: Bool {
         isCascadeStreamingForDisplay && pendingWaitingStep == nil
+    }
+
+    /// The empty composer has Stop. A turn that waits for an answer is not over, so it can be stopped like one that runs,
+    /// as long as its computer can be told.
+    public var canStopTurnFromComposer: Bool {
+        if isCascadeStreamingForDisplay { return true }
+        return pendingWaitingStep != nil
+            && !isTurnManuallyCancelled(activeCascadeId)
+            && isDeviceNetworkReachable
+            && isOpenConversationHostOnline
     }
 
     public var currentQuestionStep: StructuredQuestionStepItem? {
@@ -2197,6 +2208,7 @@ extension AntigravitySessionStore {
             let u = auto.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return u.isEmpty || !cleanUuids.contains(u)
         }
+        forgetNamedAutomationReads(of: cleanUuids)
 
         for cid in purgedCascadeIds {
             stepsByCascadeId.removeValue(forKey: cid)

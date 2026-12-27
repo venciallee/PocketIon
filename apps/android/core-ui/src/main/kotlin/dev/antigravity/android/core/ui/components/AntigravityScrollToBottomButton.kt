@@ -61,8 +61,8 @@ import dev.antigravity.android.core.ui.theme.tr
  */
 object AntigravityScrollOcclusionMetrics {
     /**
-     * Default distance (in dp) past the bottom edge before surfacing the scroll-to-bottom button.
-     * Matches iOS [AntigravityScrollOcclusionMetrics.defaultOcclusionThreshold] (`16pt`).
+     * How much may be hidden past the bottom edge before the button shows, for a list without empty room under its last line.
+     * A list with such room passes it as the threshold, so that the button shows once something you can read is covered.
      */
     val DefaultOcclusionThreshold: Dp = 16.dp
 

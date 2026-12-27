@@ -43,9 +43,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -56,6 +58,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -225,13 +228,18 @@ private fun SheetRowsList(
     LazyColumn(
         state = state,
         contentPadding = PaddingValues(top = PocketIonPopupSpec.underHeader / 2, bottom = bottom),
-        modifier = Modifier.fillMaxWidth().testTag(tags.list),
+        modifier = Modifier.fillMaxWidth().testTag(tags.list).drawnFrom(PocketIonPopupSpec.underHeader / 2),
     ) {
         SheetListScope().apply(content).emitTo(this, boxTag = tags.sectionBox)
         if (lastRow != null) {
             item(key = "sheet-last-row", contentType = "last-row") { SheetLastRowView(lastRow, tags) }
         }
     }
+}
+
+/** Rows that scroll away end where the first one began, not half of that room under the header. All of it still takes a touch. */
+private fun Modifier.drawnFrom(top: Dp): Modifier = drawWithContent {
+    clipRect(top = top.roundToPx().toFloat()) { this@drawWithContent.drawContent() }
 }
 
 @Composable

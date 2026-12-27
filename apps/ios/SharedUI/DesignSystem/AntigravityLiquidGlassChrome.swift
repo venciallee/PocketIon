@@ -236,7 +236,6 @@ public struct AntigravityGlassIconButton: View {
 public struct PocketIonGlassHostPillLabel: View {
     public var name: String
     public var shown: HostStatusShown
-    public var isCloud: Bool
     public var showsChevron: Bool
     public var isInteractive: Bool
     public var lang: AppLanguage
@@ -245,14 +244,12 @@ public struct PocketIonGlassHostPillLabel: View {
     public init(
         name: String,
         shown: HostStatusShown,
-        isCloud: Bool = false,
         showsChevron: Bool = true,
         isInteractive: Bool = true,
         lang: AppLanguage
     ) {
         self.name = name
         self.shown = shown
-        self.isCloud = isCloud
         self.showsChevron = showsChevron
         self.isInteractive = isInteractive
         self.lang = lang
@@ -262,7 +259,7 @@ public struct PocketIonGlassHostPillLabel: View {
         let word = shown.hostPillWord(lang)
         HStack(spacing: PocketIonSpec.Distance.inline) {
             #if canImport(UIKit) && os(iOS)
-            let slot = shown.hostStatusSlot(cloud: isCloud)
+            let slot = shown.hostStatusSlot()
             let isRing = shown.state == .trying
             PocketIonHostMark(shown: shown, slot: slot)
                 .launchMark(

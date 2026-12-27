@@ -28,7 +28,9 @@ struct FolderCrumbs: View {
                 }
             }
         }
+        // A long path shows its end, a short one starts at the left edge.
         .defaultScrollAnchor(.trailing)
+        .defaultScrollAnchor(.leading, for: .alignment)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(identifier)
     }

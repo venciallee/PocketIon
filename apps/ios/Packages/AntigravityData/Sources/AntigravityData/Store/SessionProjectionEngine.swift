@@ -109,6 +109,13 @@ public actor SessionProjectionEngine {
         )
     }
 
+    /// `true` when `latest` holds the same steps as `earlier` and none of them changed, except that answers got longer.
+    /// Compared here because a long conversation is too much for the main thread.
+    public func isOnlyTextAdded(to earlier: [CascadeStep], in latest: [CascadeStep]) -> Bool {
+        guard earlier.count == latest.count else { return false }
+        return zip(latest, earlier).allSatisfy { $0.onlyAddsText(to: $1) }
+    }
+
     /// Extracts `<agent-embed>` / file-view resources off the main thread.
     public nonisolated static func extractEmbedResources(from steps: [CascadeStep]) -> [ResolvedEmbedResource] {
         guard !steps.isEmpty else { return [] }

@@ -11,19 +11,23 @@ public struct StepSentence: Equatable, Sendable {
     public let verb: String
     public let objectText: String?
     public let metaSuffix: String?
+    /// The agent's own words, read out as one sentence and not in the parts they are drawn in.
+    public let isSummary: Bool
 
     public init(
         text: String,
         monoCommandFallback: String? = nil,
         verb: String? = nil,
         objectText: String? = nil,
-        metaSuffix: String? = nil
+        metaSuffix: String? = nil,
+        isSummary: Bool = false
     ) {
         self.text = text
         self.monoCommandFallback = monoCommandFallback
         self.verb = verb ?? text
         self.objectText = objectText
         self.metaSuffix = metaSuffix
+        self.isSummary = isSummary
     }
 
     public static func fromParts(
@@ -50,6 +54,34 @@ public struct StepSentence: Equatable, Sendable {
             verb: verb,
             objectText: cleanObj,
             metaSuffix: cleanMeta
+        )
+    }
+
+    /// A pull request, an issue, a branch or a file, as an agent names them in its own sentence.
+    private static let nameInSummary = try? NSRegularExpression(
+        pattern: #"\bPR #\d+|#\d+\b|\b(?:feat|feature|fix|bugfix|hotfix|chore|refactor|docs|test|perf|release)/[\w./-]*\w|"#
+            + #"[\w@-][\w@./-]*\.[A-Za-z][A-Za-z0-9]{0,7}\b(?![./\w])"#
+    )
+    /// The words around a name are never shortened, so a long sentence stays in one piece and ends in "…".
+    private static let longestAroundName = 28
+
+    /// The agent's own sentence. The name in it stands out, like the one behind a verb of ours; `text` stays as it was.
+    public static func fromSummary(_ summary: String) -> StepSentence {
+        let whole = NSRange(summary.startIndex..., in: summary)
+        guard let match = nameInSummary?.firstMatch(in: summary, range: whole),
+              let name = Range(match.range, in: summary),
+              name.lowerBound > summary.startIndex,
+              summary[..<name.lowerBound].hasSuffix(" ")
+        else { return StepSentence(text: summary) }
+        let before = summary[..<name.lowerBound].dropLast()
+        let after = summary[name.upperBound...]
+        guard !before.isEmpty, before.count + after.count <= longestAroundName else { return StepSentence(text: summary) }
+        return StepSentence(
+            text: summary,
+            verb: String(before),
+            objectText: String(summary[name]),
+            metaSuffix: after.isEmpty ? nil : String(after),
+            isSummary: true
         )
     }
 }
@@ -207,12 +239,12 @@ public enum StepDisplayPathFormatter {
         case .filePermission:
             return isChinese ? "访问文件" : "File access"
         case .permission:
-            return isChinese ? "授予权限" : "Grant permission"
+            return permissionAskTitle(action: req?.permission?.action ?? "", isChinese: isChinese)
         case .mcp:
             return isChinese ? "调用 MCP 工具" : "Run an MCP tool"
         case .askQuestion, .elicitation:
             return isChinese ? "回答问题" : "Answer a question"
-        case .executeUrl, .downloadUrl:
+        case .executeUrl, .downloadUrl, .openBrowserUrl, .readUrlContent:
             return isChinese ? "打开网页" : "Open a URL"
         case .browserUpload:
             return isChinese ? "上传文件" : "Upload a file"
@@ -223,6 +255,30 @@ public enum StepDisplayPathFormatter {
                 return isChinese ? "运行命令" : "Run a command"
             }
             return isChinese ? "需要确认" : "Approve action"
+        }
+    }
+
+    /// The line and the panel under it name the same thing: compare `ApprovalDisplayFormatter.permissionQuestionTitle`.
+    private static func permissionAskTitle(action: String, isChinese: Bool) -> String {
+        switch action.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "command", "unsandboxed":
+            return isChinese ? "运行命令" : "Run a command"
+        case "write_file", "edit_file":
+            return isChinese ? "写入文件" : "Write a file"
+        case "read_file":
+            return isChinese ? "读取文件" : "Read a file"
+        case "list_dir":
+            return isChinese ? "访问文件夹" : "Open a folder"
+        case "delete_file":
+            return isChinese ? "删除文件" : "Delete a file"
+        case "create_directory":
+            return isChinese ? "创建文件夹" : "Create a folder"
+        case "mcp", "mcp_tool", "use_mcp_tool", "mcp_tool_call":
+            return isChinese ? "调用 MCP 工具" : "Run an MCP tool"
+        case "read_url", "execute_url", "read_url_content":
+            return isChinese ? "打开网页" : "Open a URL"
+        default:
+            return isChinese ? "授予权限" : "Grant permission"
         }
     }
 
@@ -338,9 +394,9 @@ public enum StepDisplayPathFormatter {
                 let looksLikeFullSentence = firstScalar.map { $0.properties.isUppercase || $0.value >= 0x4E00 } ?? false
                 if isLive {
                     if step.toolAction != nil || looksLikeFullSentence || cleanSummary.lowercased().hasPrefix("running ") {
-                        return StepSentence(text: cleanSummary)
+                        return .fromSummary(cleanSummary)
                     }
-                    return StepSentence(text: isChinese ? "正在运行 \(cleanSummary)" : "Running \(cleanSummary)")
+                    return .fromSummary(isChinese ? "正在运行 \(cleanSummary)" : "Running \(cleanSummary)")
                 }
                 let verb = isChinese ? "运行" : "Ran"
                 let lower = cleanSummary.lowercased()
@@ -348,7 +404,7 @@ public enum StepDisplayPathFormatter {
                     ? (cleanSummary.hasPrefix("运行") || looksLikeFullSentence)
                     : (lower.hasPrefix("ran ") || lower == "ran" || looksLikeFullSentence)
                 let sentence = alreadyPrefixed ? cleanSummary : "\(verb) \(cleanSummary)"
-                return StepSentence(text: sentence)
+                return .fromSummary(sentence)
             }
             let clean = sanitizeDisplayText(cmd.commandLine, workspacePath: workspacePath, isChinese: isChinese)
             let words = clean.split(whereSeparator: { $0.isWhitespace })
@@ -362,8 +418,22 @@ public enum StepDisplayPathFormatter {
             return StepSentence.fromParts(verb: verb, objectText: short, monoCommandFallback: short)
         }
 
+        if let mcp = step.mcpToolCall {
+            let server = mcp.serverName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let meta = server.isEmpty ? nil : " · \(server)"
+            if let label = step.activityLabel {
+                return .fromParts(
+                    verb: sanitizeDisplayText(label, workspacePath: workspacePath, isChinese: isChinese),
+                    metaSuffix: meta
+                )
+            }
+            let verb = isLive ? (isChinese ? "正在运行" : "Running") : (isChinese ? "运行" : "Ran")
+            let tool = mcp.toolName.trimmingCharacters(in: .whitespacesAndNewlines)
+            return .fromParts(verb: verb, objectText: tool.isEmpty ? (isChinese ? "工具" : "tool") : tool, metaSuffix: meta)
+        }
+
         if let label = step.activityLabel, step.codeAction == nil {
-            return StepSentence(text: sanitizeDisplayText(label, workspacePath: workspacePath, isChinese: isChinese))
+            return .fromSummary(sanitizeDisplayText(label, workspacePath: workspacePath, isChinese: isChinese))
         }
         if let ca = step.codeAction {
             let rawPath = ca.targetFileUri.isEmpty ? ca.fileName : ca.targetFileUri
@@ -485,7 +555,7 @@ public enum StepDisplayPathFormatter {
                 workspacePath: workspacePath,
                 isChinese: isChinese
             )
-            return StepSentence(text: cleanSummary)
+            return .fromSummary(cleanSummary)
         }
 
         return StepSentence(

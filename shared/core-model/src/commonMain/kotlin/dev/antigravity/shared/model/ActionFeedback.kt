@@ -257,6 +257,23 @@ public data class ActionFeedback(
             tone = ActionFeedbackTone.ERROR,
         )
 
+        /** A reply names an automation, and its computer didn't send the list. */
+        public fun failedAutomations(
+            id: String,
+            retryActionId: String = "retry_automations",
+        ): ActionFeedback = ActionFeedback(
+            id = id,
+            kind = ActionFeedbackKind.SYNC,
+            textEn = UeWords.couldnt("load automations", AppLanguage.ENGLISH),
+            textZh = UeWords.couldnt("加载自动化", AppLanguage.ZH_HANS),
+            action = ActionFeedbackAction(
+                id = retryActionId,
+                labelEn = UeWords.retry(AppLanguage.ENGLISH),
+                labelZh = UeWords.retry(AppLanguage.ZH_HANS),
+            ),
+            tone = ActionFeedbackTone.ERROR,
+        )
+
         public fun failedHostRemoval(
             id: String,
             hostName: String,
@@ -398,6 +415,32 @@ public data class ActionFeedback(
                 needs = ActionFeedbackNeed.COMPUTER,
             )
         }
+
+        /** A pairing link that was opened outside the app. No page asked for it, so this is the only place that says it. */
+        public fun failedPairingLink(
+            id: String,
+            textEn: String,
+            textZh: String,
+            canRetry: Boolean,
+            retryActionId: String = "retry_pairing_link",
+        ): ActionFeedback = ActionFeedback(
+            id = id,
+            kind = ActionFeedbackKind.GENERAL,
+            textEn = textEn,
+            textZh = textZh,
+            action = if (canRetry) {
+                ActionFeedbackAction(
+                    id = retryActionId,
+                    labelEn = UeWords.retry(AppLanguage.ENGLISH),
+                    labelZh = UeWords.retry(AppLanguage.ZH_HANS),
+                )
+            } else {
+                null
+            },
+            tone = ActionFeedbackTone.ERROR,
+            autoDismissMs = AUTO_DISMISS_NOTICE_MS,
+            needs = ActionFeedbackNeed.NETWORK,
+        )
 
         /** [message] is in the app's language already. */
         public fun notice(id: String, message: String): ActionFeedback = ActionFeedback(

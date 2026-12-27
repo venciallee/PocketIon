@@ -205,6 +205,7 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
     private var frame: some View {
         PocketIonSheetFrame(
             isPage: kind == .form,
+            isFull: height.isFull,
             isNativeSheet: place.isNativeSheet ?? isPresented,
             underPinned: hasPinned ? height.underPinned : nil,
             measured: $measured
@@ -230,6 +231,7 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
                     subtitle: subtitle,
                     wayOut: wayOut,
                     action: action,
+                    isForm: kind == .form,
                     identifiers: identifiers,
                     leave: { leave(by: wayOut) }
                 )

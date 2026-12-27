@@ -344,6 +344,9 @@ internal fun QrViewfinderReticle(
     }
 }
 
+/** As the round buttons of the picture pages. */
+private val ScannerButtonSize = 44.dp
+
 /** A round glass button on the camera's picture. The picture is dark in both themes, so the button is too. */
 @Composable
 internal fun QrViewfinderGlassButton(
@@ -373,7 +376,7 @@ internal fun QrViewfinderGlassButton(
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .size(style.metrics.buttonSmallHeight)
+            .size(ScannerButtonSize)
             .clip(CircleShape)
             .then(backgroundModifier)
             .semantics {

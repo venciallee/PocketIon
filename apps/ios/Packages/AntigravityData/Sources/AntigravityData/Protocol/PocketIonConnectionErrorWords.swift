@@ -54,6 +54,21 @@ public enum PocketIonConnectionErrorWords: Sendable {
         return why.map { "\(what) · \($0)" } ?? what
     }
 
+    /// `pairing` for a toast: it has two lines, and a Retry of its own.
+    public static func pairingInToast(
+        _ note: String?,
+        address: String?,
+        isDeviceNetworkReachable: Bool,
+        _ language: AppLanguage
+    ) -> String {
+        let said = pairing(note, computer: address, isDeviceNetworkReachable: isDeviceNetworkReachable, language)
+        guard let address, said.contains(PocketIonWords.pairingNoAnswer(language)) else { return said }
+        return PocketIonWords.didntAnswer(address, language)
+    }
+
+    /// The code or the link is not one of a computer, so trying it again changes nothing.
+    public static func isForeignCode(_ note: String?) -> Bool { matches(foreignCode, note ?? "") }
+
     /// Nobody has signed in to Google on this phone yet, which is something else than a sign-in that ran out.
     public static func isSignInMissing(_ note: String?) -> Bool { matches(signInMissing, note ?? "") }
 

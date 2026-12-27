@@ -411,6 +411,7 @@ public object MentionContextEngine {
                     Triple(rank, idx, candidate)
                 }
             }
+            .withoutGuesses { it.first }
             .sortedWith(
                 compareBy<Triple<Int, Int, ContextCandidateItem>> { it.first }
                     .thenByDescending { it.third.isRecent }
@@ -465,6 +466,7 @@ public object MentionContextEngine {
         if (q.isEmpty()) return files
         return files
             .mapNotNull { item -> matchRank(q, title = item.displayName, subtitle = item.path)?.let { it to item } }
+            .withoutGuesses { it.first }
             .sortedWith(
                 compareBy<Pair<Int, WorkspaceFileSearchItem>> { it.first }
                     .thenBy { it.second.path.length }
@@ -512,10 +514,15 @@ public object MentionContextEngine {
         if (titleLower.startsWith(queryLower)) return 1
         if (titleLower.contains(queryLower)) return 2
         if (hay.contains(queryLower)) return 3
-        if (isSubsequence(queryLower, titleLower)) return 4
-        if (isSubsequence(queryLower, hay)) return 5
+        // Only the name: the letters of nearly every word are somewhere in a long path, in that order.
+        if (isSubsequence(queryLower, titleLower)) return SPREAD_LETTERS
         return null
     }
+
+    private const val SPREAD_LETTERS = 4
+
+    /** Letters spread over a name are a guess: they count only where nothing has the word itself. */
+    private fun <T> List<T>.withoutGuesses(rank: (T) -> Int): List<T> = filter { rank(it) < SPREAD_LETTERS }.ifEmpty { this }
 
     private fun isSubsequence(needle: String, haystack: String): Boolean {
         var ni = 0

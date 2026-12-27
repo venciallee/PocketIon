@@ -3,10 +3,12 @@ package dev.antigravity.shared.domain
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.AntigravityCloudDetector
+import dev.antigravity.shared.model.DirectPairingLink
 import dev.antigravity.shared.model.HostRemovalFailure
 import dev.antigravity.shared.model.NewProjectOnlineHost
 import dev.antigravity.shared.model.NewProjectTargetResolution
 import dev.antigravity.shared.model.NewProjectTargetResolver
+import dev.antigravity.shared.model.PairingLinkQuestion
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.SheetListFailure
@@ -36,6 +38,7 @@ import dev.antigravity.shared.protocol.HostTransportState
 import dev.antigravity.shared.protocol.OperationDeadlineBudget
 import dev.antigravity.shared.protocol.OperationDiagnosticTrace
 import dev.antigravity.shared.protocol.ProbeStrength
+import dev.antigravity.shared.protocol.ConnectionErrorWords
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import dev.antigravity.shared.protocol.RelayInstanceInfo
 import dev.antigravity.shared.protocol.RelayInstanceStatus
@@ -1770,18 +1773,12 @@ public class ConnectionDomainStore(
         fallbackCookie: String = "",
     ): BackendHandshakeResult {
         val trimmed = rawUri.trim()
-        if (RemoteHostInstance.isDirectLanPairingUri(trimmed)) {
-            val queryStr = trimmed.substringAfter('?', "")
-            val params = parseSimpleQuery(queryStr)
-            val targetUrl = params["url"] ?: throw AntigravityRpcError.InvalidEndpoint(trimmed)
-            val csrf = params["csrf"].orEmpty()
-            val sha256 = params["sha256"]
-            val name = params["name"]?.takeIf { it.isNotBlank() } ?: "Desktop"
+        DirectPairingLink.parse(trimmed)?.let { link ->
             return connectDirectLan(
-                endpointUrlString = targetUrl,
-                csrfToken = csrf,
-                certSha256 = sha256,
-                hostName = name,
+                endpointUrlString = link.endpointUrl,
+                csrfToken = link.csrfToken,
+                certSha256 = link.certSha256,
+                hostName = link.name ?: "Desktop",
             )
         }
         val parsed = RemoteHostInstance.parseRemoteControlTarget(trimmed)
@@ -1803,6 +1800,56 @@ public class ConnectionDomainStore(
             )
         }
         return connectDirectLan(endpointUrlString = trimmed, csrfToken = fallbackCookie)
+    }
+
+    /**
+     * [connectWithPairingUri] for a link that was opened outside the app. Its computer takes the place of the one before
+     * only when it answers: until then neither the client nor the stored sign-in changes, and a failure puts the rest back.
+     */
+    internal suspend fun connectWithOpenedLink(rawUri: String): BackendHandshakeResult {
+        val before = _state.value
+        val hadComputer = before.hasPairedBackend && !isOptimisticInitialPairing
+        return try {
+            connectWithPairingUri(rawUri)
+        } catch (superseded: CancellationException) {
+            throw superseded
+        } catch (error: Throwable) {
+            if (hadComputer && !_state.value.isConnecting && !_state.value.isConnected) putBack(before)
+            throw error
+        }
+    }
+
+    private fun putBack(before: ConnectionState) = _state.update { now ->
+        now.copy(
+            hasPairedBackend = true,
+            isConnected = before.isConnected,
+            isCloudOnline = before.isCloudOnline,
+            lifecyclePhase = if (before.isConnected) before.lifecyclePhase else now.lifecyclePhase,
+            nextReconnectAtEpochMs = if (before.isConnected) before.nextReconnectAtEpochMs else now.nextReconnectAtEpochMs,
+            statusText = before.statusText,
+            errorText = before.errorText,
+            activeHost = before.activeHost,
+            knownHosts = before.knownHosts,
+            availableRelayInstances = before.availableRelayInstances,
+            activeAuthUser = before.activeAuthUser,
+            lastPingLatencyMs = before.lastPingLatencyMs,
+            requiresCloudSignIn = before.requiresCloudSignIn,
+            connectingHost = null,
+        )
+    }
+
+    /** Whether a link leads to a computer that is paired already, also before the stored ones are in [state]. */
+    internal suspend fun isLinkToPairedComputer(rawUri: String): Boolean {
+        if (secretStore.loadCredentials() == null) return false
+        val here = _state.value.knownHosts.ifEmpty { projectionStorage.loadKnownHosts() }
+        return PairingLinkQuestion.isForAKnownComputer(rawUri, here)
+    }
+
+    /** Says why a link is of no use, on the page to pair on. A paired computer is not touched. */
+    internal fun refuseLink(rawUri: String): AntigravityRpcError {
+        val error = AntigravityRpcError.InvalidEndpoint(rawUri)
+        _state.update { if (it.hasPairedBackend) it else it.copy(errorText = ConnectionErrorWords.note(error), isConnecting = false) }
+        return error
     }
 
     @Throws(Throwable::class)
@@ -3690,11 +3737,7 @@ public class ConnectionDomainStore(
             isOptimisticInitialPairing = false
         }
         val isAuthError = error is AntigravityRpcError.Unauthorized
-        val errMsg = when (error) {
-            is AntigravityRpcError.Unauthorized -> error.detail.ifBlank { "Authentication rejected (401/403). Please re-authenticate." }
-            is AntigravityRpcError.HttpError -> ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
-            else -> error.message ?: "Connection failed"
-        }
+        val errMsg = ConnectionErrorWords.note(error)
         val nextDelay = ConnectionPowerPolicy.offlineBackoffBaseDelaySeconds(
             reconnectAttempt,
             powerStateProvider.isLowPowerModeEnabled,
@@ -3795,22 +3838,6 @@ public class ConnectionDomainStore(
             }
         }
         return map.values.toList()
-    }
-
-    private fun parseSimpleQuery(query: String): Map<String, String> {
-        if (query.isEmpty()) return emptyMap()
-        val out = linkedMapOf<String, String>()
-        for (pair in query.split('&')) {
-            val idx = pair.indexOf('=')
-            if (idx <= 0) continue
-            val k = pair.substring(0, idx)
-            val v = pair.substring(idx + 1).replace("+", " ")
-                .replace("%3A", ":", ignoreCase = true)
-                .replace("%2F", "/", ignoreCase = true)
-                .replace("%20", " ", ignoreCase = true)
-            out[k] = v
-        }
-        return out
     }
 
     private fun directCloudUnavailablePrefKey(originUrl: String, authUser: String?): String {

@@ -73,8 +73,8 @@ private val CloseAfterPull = 44.dp
 /** On the hint line nothing scrolls, so a shorter pull is already meant. */
 private const val HINT_PULL_SHARE = 0.7f
 
-private val TileSize = 30.dp
-private val TileCorner = 9.dp
+private val TileSize = UeSpec.Row.BADGE.dp
+private val TileCorner = UeSpec.Corner.CONTENT.dp
 
 /** What stands at the end of the hint line. */
 internal sealed interface SuggestionTrailing {
@@ -388,7 +388,8 @@ internal fun PocketIonSuggestionRow(
     isMono: Boolean = false,
     /** The one Enter picks. */
     isHighlighted: Boolean = false,
-    kindColor: Color = LocalPocketIonStyle.current.colors.inkMuted,
+    /** The two quieter greys fall under 4.5:1 on the wash of the picked row. */
+    kindColor: Color = LocalPocketIonStyle.current.colors.inkBody,
     tileColor: Color = LocalPocketIonStyle.current.colors.androidIconBoxNeutral,
     tile: @Composable () -> Unit,
 ) {
@@ -441,14 +442,14 @@ internal fun PocketIonSuggestionRow(
                     text = line,
                     spoken = spokenLine,
                     style = style.typography.bodyMedium,
-                    color = colors.inkSecondary,
+                    color = colors.inkBody,
                     maxLines = lines,
                 )
             } else if (line.isNotBlank()) {
                 Text(
                     text = line,
                     style = style.typography.bodyMedium,
-                    color = colors.inkSecondary,
+                    color = colors.inkBody,
                     maxLines = lines,
                     overflow = TextOverflow.Ellipsis,
                 )

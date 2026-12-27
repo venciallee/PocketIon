@@ -19,6 +19,7 @@ import dev.antigravity.android.core.ui.components.TurningBrandRing
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -76,6 +77,24 @@ class WelcomeConnectingUiTest {
         cancel.performClick()
         composeRule.runOnIdle { assertEquals(1, cancelled) }
         picture("12-welcome-dark")
+    }
+
+    @Test
+    fun theMarkAndTheWordsStayWhereTheyAreWhenConnectingBegins() {
+        var isConnecting by mutableStateOf(false)
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = true, language = AppLanguage.ENGLISH) {
+                WelcomeAndPairingScreen(isConnecting = isConnecting, hostName = "MacBook Pro")
+            }
+        }
+        val words = listOf("PocketIon", UeWords.welcomeLine(AppLanguage.ENGLISH))
+        fun places() = words.map { composeRule.onNodeWithText(it).fetchSemanticsNode().boundsInRoot }
+        val before = places()
+        composeRule.onNodeWithTag("btn-welcome-get-started").assertIsDisplayed()
+
+        composeRule.runOnIdle { isConnecting = true }
+        composeRule.onNodeWithTag("welcome-connecting-card").assertIsDisplayed()
+        assertEquals(before, places())
     }
 
     @Test

@@ -24,7 +24,6 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.shared.model.AppLanguage
-import dev.antigravity.shared.model.RunCommandPayload
 import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.UeWords
 
@@ -224,9 +223,7 @@ internal fun ApprovalCommandDetailBottomSheet(
     val copied = rememberCopiedMark()
     val command = preview.detail.trimEnd('\n', '\r')
     val output = preview.output.orEmpty().trimEnd('\n', '\r')
-    val blocks = remember(output) {
-        RunCommandPayload.splitOutputLines(output).chunked(LINES_PER_BLOCK).map { it.joinToString("\n") }
-    }
+    val blocks = remember(output) { blocksOfLines(output) }
     val everything = listOf(command, output).filter { it.isNotEmpty() }.joinToString("\n\n")
     val isCopied = copied.key == everything
 
@@ -246,19 +243,16 @@ internal fun ApprovalCommandDetailBottomSheet(
         ),
         tags = SheetTags(action = "btn-command-detail-copy"),
     ) {
-        section(title = language.t("Command", "命令")) {
+        section(title = language.t("Command", "命令"), isCode = true) {
             item(key = "command") { CommandText(preview.detail, Modifier.testTag("command-detail-code-well")) }
         }
-        section(title = language.t("Output", "输出"), isOneText = true) {
+        section(title = language.t("Output", "输出"), isOneText = true, isCode = true) {
             items(blocks.withIndex().toList(), key = { it.index }) { (index, block) ->
                 OutputBlock(block, isFirst = index == 0, isLast = index == blocks.lastIndex)
             }
         }
     }
 }
-
-/** A selection can't go from one block to the next, and thousands of lines in one would make the sheet stutter. */
-private const val LINES_PER_BLOCK = 200
 
 private fun ApprovalCommandDetailPreview.howItEnded(language: AppLanguage): String? {
     val duration = UeTime.tookOrNull(durationMs?.toLong(), language)

@@ -1232,8 +1232,8 @@ public fun canForkAssistantStep(
  * - Offers `NEW_WORKTREE` ("Fork in New Git Worktree") when the conversation is attached to a workspace folder.
  */
 public fun availableForkTargets(hasWorkspace: Boolean): List<ForkConversationTarget> =
-    if (hasWorkspace) {
-        listOf(ForkConversationTarget.CURRENT_WORKSPACE, ForkConversationTarget.NEW_WORKTREE)
-    } else {
-        listOf(ForkConversationTarget.CURRENT_WORKSPACE)
-    }
+    if (hasWorkspace) FORK_TARGETS_WITH_WORKSPACE else FORK_TARGETS_WITHOUT_WORKSPACE
+
+// Always the same two lists: every answer of a conversation gets one, and a new one would draw all of them again.
+private val FORK_TARGETS_WITH_WORKSPACE = listOf(ForkConversationTarget.CURRENT_WORKSPACE, ForkConversationTarget.NEW_WORKTREE)
+private val FORK_TARGETS_WITHOUT_WORKSPACE = listOf(ForkConversationTarget.CURRENT_WORKSPACE)

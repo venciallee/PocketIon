@@ -16,6 +16,7 @@ struct PocketIonSheetMeasures: Equatable {
 /// Header, middle and what is pinned, one under the other, on the sheet's surface.
 struct PocketIonSheetFrame<Header: View, Middle: View, Pinned: View>: View {
     let isPage: Bool
+    var isFull = false
     let isNativeSheet: Bool
     /// What is pinned to the sheet's edge. nil: it stays above the home indicator, as every sheet does that is still to be
     /// moved to `PocketIonModalSheet`.
@@ -39,7 +40,7 @@ struct PocketIonSheetFrame<Header: View, Middle: View, Pinned: View>: View {
                 .animation(.easeOut(duration: PocketIonPopupSpec.contentFade), value: underPinned)
         }
         .ignoresSafeArea(.container, edges: underPinned == nil ? [] : .bottom)
-        .modifier(PocketIonSheetSurface(isPage: isPage, isNativeSheet: isNativeSheet))
+        .modifier(PocketIonSheetSurface(isPage: isPage, isFull: isFull, isNativeSheet: isNativeSheet))
     }
 }
 
@@ -72,9 +73,10 @@ struct PocketIonSheetScroll<Content: View>: View {
             content
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, PocketIonPopupSpec.edge)
-                .padding(.top, PocketIonPopupSpec.underHeader)
                 .padding(.bottom, bottomMargin)
         }
+        // Outside of what scrolls: rows that go up end here and never touch the header.
+        .padding(.top, PocketIonPopupSpec.underHeader)
         .ignoresSafeArea(.container, edges: reachesBottomEdge ? .bottom : [])
         .antigravitySoftVerticalScrollEdges()
     }

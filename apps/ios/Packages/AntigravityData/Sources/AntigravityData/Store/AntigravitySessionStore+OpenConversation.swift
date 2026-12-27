@@ -103,6 +103,16 @@ extension AntigravitySessionStore {
         isDeviceNetworkReachable && !isNetworkingSuspended && !(cascadeId == activeCascadeId && isOpenConversationOffline)
     }
 
+    /// `step` as its conversation has it now, for a page that stays open while it changes. After an undo another one may
+    /// have its number: then it stays as it was opened.
+    public func currentStep(of step: CascadeStep) -> CascadeStep {
+        let conversation = currentCascadeId(for: step.cascadeId.isEmpty ? activeCascadeId : step.cascadeId)
+        return stepsByCascadeId[conversation]?.last {
+            $0.stepIndex == step.stepIndex && $0.type == step.type
+                && $0.mcpToolCall?.toolName == step.mcpToolCall?.toolName
+        } ?? step
+    }
+
     /// What a sentence calls the computer of the open conversation. The one in the cloud is called Cloud.
     public func openConversationComputerName(_ language: AppLanguage) -> String {
         if isOpenConversationInCloud { return PocketIonWords.cloud(language) }

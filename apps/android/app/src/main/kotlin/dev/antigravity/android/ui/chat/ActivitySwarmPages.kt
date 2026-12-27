@@ -299,7 +299,8 @@ private fun SwarmWorkerMiniCard(
         CortexStepStatus.WAITING, CortexStepStatus.BLOCKED -> colors.slotAmberText
         CortexStepStatus.ERROR -> colors.slotCoralText
         CortexStepStatus.CANCELLED -> colors.inkMuted
-        else -> colors.slotIonBlueText
+        // Running has no colour, here as in every list.
+        else -> colors.inkSecondary
     }
     val summaryText = member.currentTask?.trim()?.takeIf { it.isNotEmpty() }
         ?: member.role.trim().ifEmpty { statusLabel }

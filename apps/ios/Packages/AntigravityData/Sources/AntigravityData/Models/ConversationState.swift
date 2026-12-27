@@ -40,6 +40,30 @@ extension AntigravityActivityAttributes.Phase {
 }
 
 extension CascadeSummary {
+    /// What the computer's line adds to the state and the number of steps, or `nil`. `Done · New reply · 18 steps` is
+    /// English and names only what a page says itself, in its own language.
+    public static func notes(in statusSubtitle: String) -> String? {
+        let separator = " · "
+        let notes = statusSubtitle.components(separatedBy: separator)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && !saysOnlyTheState($0) }
+        return notes.isEmpty ? nil : notes.joined(separator: separator)
+    }
+
+    private static let stateWords: Set<String> = [
+        "done", "idle", "new reply", "error", "failed", "stopped",
+        "running", "running...", "running…", "running in cloud", "运行中",
+        "queued", "waiting to start", "needs review", "waiting on you",
+    ]
+
+    private static func saysOnlyTheState(_ part: String) -> Bool {
+        let part = part.lowercased()
+        if stateWords.contains(part) || part.hasPrefix("step ") { return true }
+        let words = part.split(separator: " ", maxSplits: 1)
+        return words.count == 2 && Int(words[0]) != nil
+            && ["step", "steps", "task running", "tasks running"].contains(words[1])
+    }
+
     /// `statusSubtitle` after your Deny, until the computer sends the next state.
     static let deniedSubtitle = "Denied · Awaiting instructions"
 

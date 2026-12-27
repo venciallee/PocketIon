@@ -303,7 +303,12 @@ public struct RemoteControlQRScannerSheet: View {
     private var linkInput: some View {
         VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
             HStack(spacing: PocketIonSpec.Distance.inline) {
-                TextField("https://antigravity.google.com/r/…", text: Binding(get: { linkDraft }, set: editLink))
+                let placeholder = "https://antigravity.google.com/r/…"
+                TextField(
+                    placeholder,
+                    text: Binding(get: { linkDraft }, set: editLink),
+                    prompt: Text(verbatim: placeholder).foregroundStyle(AntigravityTheme.inkMuted)
+                )
                     .pocketIonFont(.mono, maxPointSize: 15)
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .textInputAutocapitalization(.never)
@@ -338,7 +343,7 @@ public struct RemoteControlQRScannerSheet: View {
             }
 
             PocketIonCapsuleButton(
-                lang.t("Connect", "连接"),
+                PocketIonWords.connect(lang),
                 role: .prominent,
                 size: .regular,
                 isFullWidth: true,

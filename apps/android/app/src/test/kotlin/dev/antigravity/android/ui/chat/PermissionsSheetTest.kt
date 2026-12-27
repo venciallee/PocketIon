@@ -54,7 +54,6 @@ class PermissionsSheetTest {
             onDismiss = { dismissed += 1 },
             isGlobalSettings = true,
             isRemote = isRemote,
-            showHomeBackdrop = false,
         )
     }
 

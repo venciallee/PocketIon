@@ -281,7 +281,7 @@ public object UeSpec {
     public object Limit {
         /** Pinned conversations in the sidebar, then “9 more”. One more than this shows all */
         public const val PINNED: Int = 5
-        /** Text size in per cent from which a name in the sidebar has two lines, its time or its number a line of its own, and the model a line of its own in the composer. On iPhone the accessibility sizes */
+        /** Text size in per cent from which a name in the sidebar has two lines, its time or its number a line of its own, and the model a line of its own in the composer. With larger text than usual the model has it as soon as it would be cut. On iPhone the accessibility sizes */
         public const val LARGE_TEXT: Int = 150
         /** Grey rows while a list comes, each as high as the one it stands for */
         public const val SKELETON_ROWS: Int = 5
@@ -1137,6 +1137,10 @@ public object UeWords {
     public fun pairComputer(language: AppLanguage): String = language.t("Pair a computer", "配对电脑")
     /** The title while no computer is connected. Not: Connect to Remote Host, Connect host */
     public fun connectComputer(language: AppLanguage): String = language.t("Connect to a computer", "连接电脑")
+    /** Connects to the computer that the page or the question names. Not: Pair, OK */
+    public fun connect(language: AppLanguage): String = language.t("Connect", "连接")
+    /** Under that question, when the link says no name. Not: Untrusted link */
+    public fun linkAsksToConnect(language: AppLanguage): String = language.t("A link you opened asks for this. Your messages and files will go to that address.", "你打开的链接要求连接。连接后，你的消息和文件会发到这个地址。")
     /** The line under it on the first page. Not: Desktop, session */
     public fun welcomeLine(language: AppLanguage): String = language.t("Connect to Antigravity on your computer to go on with your conversations.", "连接电脑上的 Antigravity，继续你的对话。")
     /** Under the last message while the agent is at it and nothing better is known. Not: Processing, Running… · 处理中, 执行中 */
@@ -1250,6 +1254,7 @@ public object UeWords {
     public fun pickAnyOf(count: Int, language: AppLanguage): String = language.t("Pick any of $count", "$count 项中任选")
     public fun subagentsBlocked(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count subagent blocked" else "$count subagents blocked", "$count 个子 Agent 受阻")
     public fun pickOneOf(count: Int, language: AppLanguage): String = language.t("Pick one of $count", "$count 项中选一项")
+    public fun steps(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count step" else "$count steps", "$count 步")
     public fun commands(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count command" else "$count commands", "$count 条命令")
     public fun filesRead(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count file read" else "$count files read", "读取 $count 个文件")
     public fun searches(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count search" else "$count searches", "$count 次搜索")
@@ -1283,6 +1288,10 @@ public object UeWords {
     public fun copied(what: String, language: AppLanguage): String = language.t("${what} copied", "已复制${spaced(what, before = true, after = false)}")
     /** Under grey bars or a ring, after 2 s. what: the computer’s name. Not: Loading, Please wait */
     public fun connectingTo(what: String, language: AppLanguage): String = language.t("Connecting to ${what}", "正在连接 ${what}")
+    /** The question before a pairing link that was opened outside the app connects. what: the real address in the link, never the name it gives itself. Not: Pair with this host? */
+    public fun connectToAddress(what: String, language: AppLanguage): String = language.t("Connect to ${what}?", "连接 ${what}？")
+    /** The same with the name from the link, which anybody can write. what: that name. Not: Connect to {what}? */
+    public fun linkAsksToConnectNamed(what: String, language: AppLanguage): String = language.t("A link you opened asks for this and calls the computer “${what}”. Your messages and files will go to that address.", "你打开的链接要求连接，并把这台电脑叫作“${what}”。连接后，你的消息和文件会发到这个地址。")
     /** The title where a list will be. what: automations · 自动化. Not: Nothing here · 暂无 */
     public fun noneYet(what: String, language: AppLanguage): String = language.t("No ${what} yet", "还没有${spaced(what, before = true, after = false)}")
     /** The computer doesn’t know a skill any more, under the message that asked for it. what: its name. Not: Unknown skill, Skill not found */
@@ -1452,13 +1461,13 @@ public object UeTime {
     public fun tookOrNull(milliseconds: Long?, language: AppLanguage, style: Style = Style.ROW): String? =
         milliseconds?.takeIf { it > 0L }?.let { took((it / 1_000L).coerceAtLeast(1L), language, style) }
 
-    private val months = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+    internal val months: List<String> = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
     private val monthsFull = listOf(
         "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
     )
 
     /** Year, month and day of a day counted from 1970-01-01. */
-    private fun civil(days: Long): Triple<Int, Int, Int> {
+    internal fun civil(days: Long): Triple<Int, Int, Int> {
         val z = days + 719_468L
         val era = z.floorDiv(146_097L)
         val doe = z - era * 146_097L

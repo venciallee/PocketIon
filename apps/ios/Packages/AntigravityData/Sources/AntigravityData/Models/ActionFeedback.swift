@@ -292,6 +292,25 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
         )
     }
 
+    /// A reply names an automation, and its computer didn't send the list.
+    public static func failedAutomations(
+        id: String = UUID().uuidString,
+        retryActionId: String = "retry_automations"
+    ) -> ActionFeedback {
+        ActionFeedback(
+            id: id,
+            kind: .sync,
+            textEn: PocketIonWords.couldnt("load automations", .english),
+            textZh: PocketIonWords.couldnt("加载自动化", .zhHans),
+            action: ActionFeedbackAction(
+                id: retryActionId,
+                labelEn: PocketIonWords.retry(.english),
+                labelZh: PocketIonWords.retry(.zhHans)
+            ),
+            tone: .error
+        )
+    }
+
     public static func failedHostRemoval(
         id: String = UUID().uuidString,
         hostName: String,
@@ -374,6 +393,21 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
             tone: .error,
             autoDismissMilliseconds: retryActionId == nil ? autoDismissNoticeMilliseconds : nil,
             needs: needs
+        )
+    }
+
+    /// A pairing link that was opened outside the app. No page asked for it, so this is the only place that says it.
+    /// - Parameter retryActionId: `nil` where the same link again changes nothing.
+    public static func failedPairingLink(
+        id: String = UUID().uuidString,
+        en: String,
+        zh: String,
+        retryActionId: String?
+    ) -> ActionFeedback {
+        let said = failed(id: id, en: en, zh: zh, needs: .network, retryActionId: retryActionId)
+        return ActionFeedback(
+            id: said.id, kind: said.kind, textEn: en, textZh: zh, action: said.action, tone: said.tone,
+            autoDismissMilliseconds: autoDismissNoticeMilliseconds, needs: said.needs
         )
     }
 

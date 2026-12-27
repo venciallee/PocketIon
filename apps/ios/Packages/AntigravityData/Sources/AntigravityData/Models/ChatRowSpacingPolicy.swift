@@ -96,10 +96,10 @@ public struct ChatRowSpacingPolicy: Sendable {
     public static func isDrawnElsewhere(_ step: CascadeStep) -> Bool {
         guard step.isWaitingForUser else { return false }
         switch step.type {
-        case .runCommand, .viewFile, .listDirectory, .viewContentChunk, .search, .generic:
+        case .runCommand, .viewFile, .listDirectory, .viewContentChunk, .search, .generic, .mcpToolCall,
+             .readUrlContent, .browserSubagent:
             return true
-        case .userInput, .codeAction, .taskBoundary, .subagentInvocation, .dynamicWorkflow, .swarmBoard, .mcpToolCall,
-             .readUrlContent, .browserSubagent, .errorMessage:
+        case .userInput, .codeAction, .taskBoundary, .subagentInvocation, .dynamicWorkflow, .swarmBoard, .errorMessage:
             return false
         default:
             return step.plannerResponse?.response.isEmpty ?? true

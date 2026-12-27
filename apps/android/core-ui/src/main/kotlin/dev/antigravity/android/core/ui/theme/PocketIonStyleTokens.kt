@@ -557,7 +557,7 @@ data class PocketIonGlassTokens(
     val nestedChipBorder: Color,
     /** Modal sheet scrim color + opacity (Board 153: 0.35 dark / 0.18 light). */
     val sheetScrimColor: Color,
-    /** Modal navigation drawer scrim color + opacity (Board 155: 0.32 dark / 0.18 light). */
+    /** Modal navigation drawer scrim color + opacity (0.32 in both). */
     val drawerScrimColor: Color,
     /** Floating sheet translucent container fill (Boards 153/160). */
     val floatingSheetSurface: Color,
@@ -586,7 +586,7 @@ data class PocketIonGlassTokens(
                 nestedChipFill = Color(UeSpec.Palette.INK_LIGHT).copy(alpha = 0.06f),
                 nestedChipBorder = Color(UeSpec.Palette.INK_LIGHT).copy(alpha = 0.10f),
                 sheetScrimColor = Color.Black.copy(alpha = 0.18f),
-                drawerScrimColor = Color.Black.copy(alpha = 0.18f),
+                drawerScrimColor = Color.Black.copy(alpha = 0.32f),
                 floatingSheetSurface = Color(0xFFF9FAFB).copy(alpha = 0.96f),
             )
         }

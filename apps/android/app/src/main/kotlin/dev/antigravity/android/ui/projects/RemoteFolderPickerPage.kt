@@ -29,6 +29,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonConfirmActions
 import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
 import dev.antigravity.android.core.ui.components.PocketIonDialogText
@@ -323,6 +324,7 @@ private fun ChooseFolderBar(place: String, problem: String?, enabled: Boolean, i
             onClick = onChoose,
             enabled = enabled,
             isLoading = isWorking,
+            size = PocketIonButtonSize.MEDIUM_56,
             modifier = Modifier.fillMaxWidth().testTag("btn-confirm-select-folder"),
         )
     }

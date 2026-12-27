@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -82,6 +83,8 @@ internal class SheetUnderTest(
     val opens: String? = null,
     /** A page inside a sheet, which is full for it. */
     val isPage: Boolean = false,
+    /** Its action is the one filled button, Create for example. */
+    val hasFilledAction: Boolean = false,
     val content: @Composable (onDismiss: () -> Unit) -> Unit,
 ) {
     override fun toString(): String = name
@@ -114,10 +117,10 @@ internal val sheetsUnderTest: List<SheetUnderTest> = listOf(
         ChatLocationSheet(coordinator = rememberDemo(), location = sampleLocation(), onReconnect = {}, onDismiss = it)
     },
     SheetUnderTest("add-context", SheetKind.Short) {
-        AddContextSheetScreen(coordinator = rememberDemo(), onDismiss = it, showHomeBackdrop = false)
+        AddContextSheetScreen(coordinator = rememberDemo(), onDismiss = it)
     },
     SheetUnderTest("permissions", SheetKind.Short) {
-        PermissionsPresetOverlayScreen(coordinator = rememberDemo(), onDismiss = it, showHomeBackdrop = false)
+        PermissionsPresetOverlayScreen(coordinator = rememberDemo(), onDismiss = it)
     },
     SheetUnderTest("display-options", SheetKind.Short) { DisplayOptionsSheet(coordinator = rememberDemo(), onDismiss = it) },
     SheetUnderTest("conversation", SheetKind.Short) { ConversationContextSheetScreen(coordinator = rememberDemo(), onDismiss = it) },
@@ -146,7 +149,7 @@ internal val sheetsUnderTest: List<SheetUnderTest> = listOf(
     SheetUnderTest("sample-list", SheetKind.List) { SampleBranchesSheet(onDismiss = it) },
     SheetUnderTest("sample-short", SheetKind.Short) { SamplePermissionsSheet(onDismiss = it, onBack = {}) },
     SheetUnderTest("sample-runs", SheetKind.List, isLong = false) { SampleRunsSheet(onDismiss = it) },
-    SheetUnderTest("sample-form", SheetKind.Form) { SampleFormSheet(onDismiss = it) },
+    SheetUnderTest("sample-form", SheetKind.Form, hasFilledAction = true) { SampleFormSheet(onDismiss = it) },
 )
 
 @Composable
@@ -283,13 +286,15 @@ class PocketIonSheetFrameTest(private val name: String) {
     }
 
     @Test
-    fun `buttons in the header are 48`() {
+    fun `buttons in the header are 48, and the filled one of a form 40 with the touch of 48`() {
         open()
         listOf("btn-sheet-back", "btn-activity-back", "btn-sheet-action", "btn-refresh-models", "btn-sheet-search-clear").forEach { tag ->
             val buttons = composeRule.onAllNodesWithTag(tag, useUnmergedTree = true)
             repeat(buttons.fetchSemanticsNodes().size) { index ->
                 val button = buttons[index].getUnclippedBoundsInRoot()
-                assertDp(48.dp, button.bottom - button.top, "height of $tag")
+                val isFilled = tag == "btn-sheet-action" && sheet.hasFilledAction
+                assertDp(if (isFilled) 40.dp else 48.dp, button.bottom - button.top, "height of $tag")
+                buttons[index].assertTouchHeightIsEqualTo(48.dp)
                 assertTrue("$name: $tag is narrower than 48", button.right - button.left >= 47.5.dp)
             }
         }

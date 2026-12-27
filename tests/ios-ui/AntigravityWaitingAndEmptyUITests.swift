@@ -349,6 +349,12 @@ extension AntigravityInteractiveUITests {
         if let button = try? app.buttons["btn-chat-load-retry"].firstMatch.snapshot() { tapOnScreen(button.frame) }
         XCTAssertTrue(part("step-user-0", in: app).waitForExistence(timeout: 60), server.requestLogSnapshot(last: 12))
         XCTAssertFalse(card.exists)
+
+        // With messages on the page the line at their end says it, and nothing above the composer repeats it.
+        server.setSimulatedOffline(true)
+        XCTAssertTrue(part("chat-offline-reconnecting-line", in: app).waitForExistence(timeout: 70), server.requestLogSnapshot(last: 12))
+        XCTAssertFalse(app.buttons["chat-inline-error-retry"].firstMatch.waitForExistence(timeout: 6), "Once is enough")
+        attachScreenshot(named: "Conversation_Offline_WithMessages")
     }
 
     func testBranchesThatFailedSayWhyAndAreTriedAgain() throws {

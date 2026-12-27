@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSheetPage
 import dev.antigravity.android.core.ui.components.PocketIonSheetSteps
@@ -66,6 +67,7 @@ internal fun CreateProjectButton(form: NewProjectForm, onClick: () -> Unit) {
         text = tr("Create project", "创建项目"),
         onClick = onClick,
         enabled = form.canSubmit,
+        size = PocketIonButtonSize.MEDIUM_56,
         modifier = Modifier.fillMaxWidth().testTag("btn-create-project-submit"),
     )
 }

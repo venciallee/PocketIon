@@ -150,6 +150,7 @@ struct WordStatesShowcase: View {
                 InChatAutomationCardView(item: item, store: store, lang: lang)
                     .padding(PocketIonSpacing.s12)
             }
+            .pageNow()
         }
     }
 

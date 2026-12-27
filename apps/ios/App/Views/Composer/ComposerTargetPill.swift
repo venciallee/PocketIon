@@ -59,7 +59,7 @@ struct ComposerProjectMark: View {
     var body: some View {
         Image(systemName: hasProject ? (isCloud ? "cloud" : "folder") : "folder.badge.minus")
             .font(.system(size: PocketIonMetrics.IconSize.inline - 2, weight: .semibold))
-            .foregroundStyle(hasProject && isCloud ? PocketIonAccentSlot.ionBlue.textColor : AntigravityTheme.inkSecondary)
+            .foregroundStyle(AntigravityTheme.inkSecondary)
             .fixedSize()
     }
 }

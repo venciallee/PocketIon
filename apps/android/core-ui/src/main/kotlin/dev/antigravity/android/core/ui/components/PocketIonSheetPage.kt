@@ -43,6 +43,7 @@ fun PocketIonSheetPage(
     // Here, inside the sheet's own window; outside it Back would never arrive.
     BackHandler(enabled = header.onBack != null) { header.onBack?.invoke() }
     val title = header.spokenTitle
+    val fills = LocalSheetSurroundings.current.pageFills
     SheetParts(
         header = header,
         action = action,
@@ -51,18 +52,18 @@ fun PocketIonSheetPage(
         skeleton = skeleton,
         lastRow = lastRow,
         tags = tags,
-        bodyFills = true,
+        bodyFills = fills,
         onFieldFocus = {},
         onRefresh = null,
         pinned = pinned,
-        modifier = modifier.fillMaxHeight().semantics { paneTitle = title },
+        modifier = modifier.then(if (fills) Modifier.fillMaxHeight() else Modifier).semantics { paneTitle = title },
         content = content,
     )
 }
 
 /** What a page has to know about the sheet it is in. */
 @Immutable
-internal data class SheetSurroundings(val place: SheetPlace, val hasHandle: Boolean)
+internal data class SheetSurroundings(val place: SheetPlace, val hasHandle: Boolean, val pageFills: Boolean)
 
 internal val LocalSheetSurroundings = staticCompositionLocalOf<SheetSurroundings> { error("A sheet's page is only shown in a sheet") }
 
@@ -82,6 +83,7 @@ internal fun SheetParts(
     onRefresh: (suspend () -> Unit)?,
     pinned: (@Composable () -> Unit)?,
     modifier: Modifier,
+    ownAction: (@Composable () -> Unit)? = null,
     content: SheetListScope.() -> Unit,
 ) {
     val (place, hasHandle) = LocalSheetSurroundings.current
@@ -95,6 +97,7 @@ internal fun SheetParts(
                 tags = tags,
                 onFieldFocus = onFieldFocus,
                 modifier = Modifier.semantics { isTraversalGroup = true },
+                ownAction = ownAction,
             )
             Box(
                 modifier = Modifier

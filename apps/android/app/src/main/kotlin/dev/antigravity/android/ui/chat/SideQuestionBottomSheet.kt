@@ -232,7 +232,7 @@ private fun QuestionField(
                 enabled = isEnabled,
                 maxLines = FIELD_LINES,
                 textStyle = style.typography.bodyLarge.copy(color = colors.inkReading),
-                cursorBrush = SolidColor(colors.inkReading),
+                cursorBrush = SolidColor(colors.slotIonBlue),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { onSend() }),
                 modifier = Modifier.weight(1f).testTag("input-side-question"),

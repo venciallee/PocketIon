@@ -21,6 +21,7 @@ import dev.antigravity.shared.model.NotificationTransitionPolicy
 import dev.antigravity.shared.model.UeConversationState
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.conversationState
+import dev.antigravity.shared.model.workOf
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
@@ -921,7 +922,10 @@ object AndroidLiveUpdateBuilder {
         phase: LiveProgressPhase,
         isChinese: Boolean,
     ): String {
-        val trimmed = rawAction.trim()
+        // `Running · Step 3`, `Queued · Waiting to start`: the card says it itself, in its own language.
+        val trimmed = rawAction.trim().let { line ->
+            if (phase == LiveProgressPhase.RUNNING && line.isNotEmpty()) workOf(line, language(isChinese)) else line
+        }
         if (!isChinese) return trimmed
         val lower = trimmed.lowercase()
         if (trimmed.isEmpty() || lower == "running" || lower == "working..." || lower == "in progress") {
@@ -1017,9 +1021,11 @@ object AndroidLiveUpdateBuilder {
                     snapshot.phase == LiveProgressPhase.RUNNING &&
                     snapshot.totalSteps <= 0 &&
                     snapshot.completedTaskCount == 0
+                // Closed and on the lock screen, a bar takes the place of the line that says that somebody is needed.
+                val isAsking = !snapshot.isJustRead && snapshot.phase == LiveProgressPhase.WAITING_APPROVAL
                 if (isIndeterminate) {
                     target.setProgress(0, 0, true)
-                } else {
+                } else if (!isAsking) {
                     target.setProgress(spec.totalSegments, spec.completedSegments, false)
                 }
                 target.setStyle(

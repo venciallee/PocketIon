@@ -42,7 +42,7 @@ class AddContextSheetTest {
     ) = composeRule.setContent {
         CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
             AntigravityTheme(darkTheme = true, language = language) {
-                AddContextSheetScreen(coordinator = coordinator, onDismiss = { dismissed += 1 }, showHomeBackdrop = false)
+                AddContextSheetScreen(coordinator = coordinator, onDismiss = { dismissed += 1 })
             }
         }
     }

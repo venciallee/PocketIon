@@ -81,6 +81,7 @@ object LineGlyphs {
         lineGlyph("Unread", LINE_STROKE, RING, "M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0")
     }
     val Read: ImageVector by lazy { lineGlyph("Read", LINE_STROKE, RING) }
+    val Undo: ImageVector by lazy { lineGlyph("Undo", LINE_STROKE, "M9 14L4 9l5 -5M4 9h10.5a5.5 5.5 0 0 1 0 11H11") }
     val Refresh: ImageVector by lazy {
         lineGlyph("Refresh", 2f, "M4.5 12a7.5 7.5 0 1 0 2.2 -5.3M4.5 4.5v3.7h3.7")
     }

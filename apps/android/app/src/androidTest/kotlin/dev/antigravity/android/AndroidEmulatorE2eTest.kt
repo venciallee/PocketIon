@@ -1,6 +1,8 @@
 package dev.antigravity.android
 
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.net.Uri
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
@@ -116,6 +118,45 @@ class AndroidEmulatorE2eTest {
                 "Composer must expose its primary Send/Stop action",
                 primaryActionTags.any { composeRule.onAllNodesWithTag(it).fetchSemanticsNodes().isNotEmpty() },
             )
+        }
+    }
+
+    /** Turning the phone makes the page again. Automations, a conversation and the sheet over it are still open. */
+    @Test
+    fun emulatorTurningThePhoneKeepsWhatIsOpen() {
+        fun waitFor(tag: String) = composeRule.waitUntil(20_000) {
+            composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        }
+        fun ActivityScenario<MainActivity>.turn(to: Int) {
+            onActivity { it.requestedOrientation = to }
+            val turned = if (to == ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
+            composeRule.waitUntil(20_000) {
+                var now = Configuration.ORIENTATION_UNDEFINED
+                onActivity { now = it.resources.configuration.orientation }
+                now == turned
+            }
+            composeRule.waitForIdle()
+        }
+
+        launchVerifyScene("UE01_AGENTS_HOME").use { scenario ->
+            composeRule.onNodeWithTag("btn-sidebar").performClick()
+            composeRule.onNodeWithTag("drawer-automations").performClick()
+            waitFor("btn-new-automation")
+            scenario.turn(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE)
+            waitFor("btn-new-automation")
+            scenario.turn(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
+            waitFor("btn-new-automation")
+        }
+        launchVerifyScene("UE01_AGENTS_HOME").use { scenario ->
+            composeRule.onNodeWithTag("btn-sidebar").performClick()
+            composeRule.onNodeWithTag("conversation-row-cas-rate-limiter").performClick()
+            waitFor("chat-steps-list")
+            composeRule.onNodeWithTag("btn-chat-more").performClick()
+            composeRule.onNodeWithTag("btn-chat-overview").performClick()
+            waitFor("sheet-conversation-overview")
+            scenario.turn(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE)
+            waitFor("sheet-conversation-overview")
+            waitFor("chat-steps-list")
         }
     }
 

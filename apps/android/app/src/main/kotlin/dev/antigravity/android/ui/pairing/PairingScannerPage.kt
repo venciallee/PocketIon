@@ -401,7 +401,7 @@ private fun LinkField(state: PairingScannerState, actions: PairingScannerActions
             value = state.link,
             onValueChange = actions.onLinkChange,
             label = { Text(tr("Link", "链接")) },
-            placeholder = { Text("https://antigravity.google.com/r/…") },
+            placeholder = { Text("https://antigravity.google.com/r/…", color = colors.inkMuted) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
             keyboardActions = KeyboardActions(onGo = { actions.onConnect() }),
@@ -420,7 +420,7 @@ private fun LinkField(state: PairingScannerState, actions: PairingScannerActions
             ),
         )
         PocketIonPrimaryButton(
-            text = tr("Connect", "连接"),
+            text = UeWords.connect(LocalAppLanguage.current),
             onClick = actions.onConnect,
             enabled = state.link.isNotBlank(),
             size = PocketIonButtonSize.REGULAR_48,

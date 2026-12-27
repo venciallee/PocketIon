@@ -93,10 +93,9 @@ internal val HostStatusShown.hostPillMark: PocketIonHostMark
         HostShown.ONLINE, HostShown.DELAYED, HostShown.OFFLINE -> PocketIonHostMark.DOT
     }
 
-internal fun HostStatusShown.hostStatusSlot(cloud: Boolean = false): PocketIonAccentSlot = when {
+internal fun HostStatusShown.hostStatusSlot(): PocketIonAccentSlot = when {
     state == HostShown.OFFLINE -> PocketIonAccentSlot.CORAL
     state == HostShown.DELAYED || reason == HostStatusReason.RECONNECTING -> PocketIonAccentSlot.AMBER
-    cloud -> PocketIonAccentSlot.ION_BLUE
     else -> PocketIonAccentSlot.EMERALD
 }
 

@@ -566,7 +566,7 @@ private fun SheetListScope.openedFile(
 }
 
 private fun SheetListScope.changes(file: OpenedFile, language: AppLanguage) {
-    section(title = language.t("Changes", "变更"), trailing = { FileTotals(file) }, isOneText = true) {
+    section(title = language.t("Changes", "变更"), trailing = { FileTotals(file) }, isOneText = true, isCode = true) {
         items(file.diffLines, key = { it.id }) { line ->
             if (line.kind == DiffLine.Kind.HUNK_HEADER) {
                 DiffHunkGapRow(header = line.text, hiddenLineCount = file.hiddenLines[line.id])
@@ -578,7 +578,7 @@ private fun SheetListScope.changes(file: OpenedFile, language: AppLanguage) {
 }
 
 private fun SheetListScope.wholeFile(file: OpenedFile, language: AppLanguage) {
-    section(title = language.t("Whole file", "全文"), trailing = { FileTotals(file) }, isOneText = true) {
+    section(title = language.t("Whole file", "全文"), trailing = { FileTotals(file) }, isOneText = true, isCode = true) {
         items(file.textLines.withIndex().toList(), key = { it.index }) { (index, line) ->
             SingleFilePlainCodeRow(lineNumber = file.firstLine + index, text = line)
         }

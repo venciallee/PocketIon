@@ -668,7 +668,7 @@ fun RemoteControlLinkDialog(
                 value = linkText,
                 onValueChange = { linkText = it },
                 label = { Text(tr("Link", "链接")) },
-                placeholder = { Text("https://antigravity.google.com/r/...") },
+                placeholder = { Text("https://antigravity.google.com/r/…", color = colors.inkMuted) },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
