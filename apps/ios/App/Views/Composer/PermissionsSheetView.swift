@@ -165,7 +165,10 @@ public struct PermissionsSheetView: View {
         Task {
             let isSaved = await save(preset)
             saving = nil
-            if isSaved { close() } else { failed = preset }
+            guard !isSaved else { return close() }
+            failed = preset
+            // The toast under this sheet says the same.
+            store.feelToastNow()
         }
     }
 

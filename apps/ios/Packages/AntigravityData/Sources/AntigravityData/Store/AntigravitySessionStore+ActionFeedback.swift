@@ -15,12 +15,13 @@ extension AntigravitySessionStore {
     }
 
     private func showActionFeedback(_ feedback: ActionFeedback, onAction: (@MainActor () -> Void)?) {
-        let shown = currentActionFeedback
+        unfeltToast = feelOfToast(feedback, replacing: currentActionFeedback)
+        if let isToastCovered { isActionFeedbackHeld = isToastCovered() }
         currentActionFeedback = feedback
         actionFeedbackActionHandler = onAction
         actionFeedbackRingShownAt = feedback.tone == .progress ? waitClock.now() : nil
         restartActionFeedbackTimer()
-        feelToast(feedback, replacing: shown)
+        if !isActionFeedbackHeld { feelToastNow() }
     }
 
     /// A ring that was seen stays for `Wait.hold` before what came of it takes its place. Without one, at once.
@@ -46,6 +47,7 @@ extension AntigravitySessionStore {
         guard isActionFeedbackHeld != isHeld else { return }
         isActionFeedbackHeld = isHeld
         restartActionFeedbackTimer()
+        if !isHeld { feelToastNow() }
     }
 
     private func restartActionFeedbackTimer() {
@@ -72,6 +74,7 @@ extension AntigravitySessionStore {
             return
         }
         actionFeedbackRingShownAt = nil
+        unfeltToast = nil
         actionFeedbackDismissTask?.cancel()
         actionFeedbackDismissTask = nil
         currentActionFeedback = nil

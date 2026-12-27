@@ -55,18 +55,22 @@ extension AntigravitySessionStore {
         if hasNew { feel(.needsYou) }
     }
 
-    /// Plays how a toast ends an act: `failed` for the one with Retry, `worked` for the one that takes the place of a ring.
+    /// How a toast ends an act: `failed` for the one with Retry, `worked` for the one that takes the place of a ring.
     /// Nothing while the computer isn't there: then the toast only says why it can't work now.
-    internal func feelToast(_ feedback: ActionFeedback, replacing shown: ActionFeedback?) {
+    internal func feelOfToast(_ feedback: ActionFeedback, replacing shown: ActionFeedback?) -> PocketIonFeel? {
         switch feedback.tone {
-        case .error:
-            guard activeHost.isOnline || !feedback.kind.needsComputer else { return }
-            feel(.failed)
-        case .success where shown?.tone == .progress:
-            feel(.worked)
-        case .success, .neutral, .progress:
-            break
+        case .error: return activeHost.isOnline || !feedback.kind.needsComputer ? .failed : nil
+        case .success: return shown?.tone == .progress ? .worked : nil
+        case .neutral, .progress: return nil
         }
+    }
+
+    /// Plays the toast, once. It is felt when it is seen: under a sheet it waits. A sheet that says the same in a line of
+    /// its own calls this when that line appears.
+    public func feelToastNow() {
+        guard let what = unfeltToast else { return }
+        unfeltToast = nil
+        feel(what)
     }
 }
 

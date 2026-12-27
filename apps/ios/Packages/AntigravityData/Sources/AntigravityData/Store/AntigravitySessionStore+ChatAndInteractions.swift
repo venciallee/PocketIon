@@ -4231,6 +4231,7 @@ extension AntigravitySessionStore {
         stepOverride: CascadeStep? = nil,
         denialFeedback: String? = nil,
         denialFeedbackAttachments: [ComposerAttachmentChip] = [],
+        // The answer to another request covers this one too: it is one act with it.
         followsAnother: Bool = false
     ) {
         let trimmedFeedback = (decision == .reject)
@@ -4330,6 +4331,8 @@ extension AntigravitySessionStore {
             let usesSwiftApprovalOutbox = (engineRef?.supportsNativeDurableOutbox != true)
             let entry = OutboxEntry(cascadeId: cid, kind: .interactionApproval, messageText: "\(payload.stepIndex)")
             let askedAt = waitClock.now()
+            // What is said in words was felt when it was sent.
+            let isPlainAnswer = if case .answerQuestion = decision { false } else { trimmedFeedback.isEmpty }
             Task { [weak self] in
                 if usesSwiftApprovalOutbox {
                     await storeRef.enqueueOutbox(entry)
@@ -4385,8 +4388,9 @@ extension AntigravitySessionStore {
                     }
                     if !followsAnother { self.feelEnd(in: cid, worked: false, since: askedAt) }
                 } else {
-                    // Requests that the same answer covers are one act with it.
-                    if !followsAnother, !interactionExpiredOnHost { self.feelEnd(in: cid, worked: true, since: askedAt) }
+                    if !followsAnother, !interactionExpiredOnHost, isPlainAnswer {
+                        self.feelEnd(in: cid, worked: true, since: askedAt)
+                    }
                     self.stepConfirmedWaitingCascadeIds.remove(cid)
                     self.approvalSyncCoordinator.markSubmissionConfirmed(identity: approvalIdentity)
                     self.hostSyncHealthTracker.recordApprovalVerified(hostId: approvalHostId, fromCache: false)
@@ -5796,7 +5800,6 @@ extension AntigravitySessionStore {
                     what: ("fork the conversation", "分叉对话"),
                     retry: { [weak self] in self?.forkConversation(fromStep: step, target: target) }
                 )
-                self.feelEnd(in: trimmedCid, worked: false, since: askedAt)
             }
         }
     }

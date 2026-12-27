@@ -1882,6 +1882,10 @@ public final class AntigravitySessionStore {
     /// A result that waits until the ring was there long enough to be seen.
     @ObservationIgnored internal var actionFeedbackHoldTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var actionFeedbackRingShownAt: TimeInterval? = nil
+    /// What the toast feels like, until it was played.
+    @ObservationIgnored internal var unfeltToast: PocketIonFeel? = nil
+    /// Whether a sheet covers a toast that comes now. The app sets it.
+    @ObservationIgnored public var isToastCovered: (@MainActor () -> Bool)? = nil
     @ObservationIgnored internal var waitClock: WaitClock = .system
     @ObservationIgnored internal var pendingActionFeedbackTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored internal var actionFeedbackPendingDelayNanoseconds: UInt64 = ActionFeedback.pendingSpinnerDelayMilliseconds * 1_000_000

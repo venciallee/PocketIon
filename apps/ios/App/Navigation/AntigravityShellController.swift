@@ -2372,7 +2372,10 @@ private struct ShellActionFeedbackOverlay: View {
         ) { _ in
             store.setScreenReaderOn(UIAccessibility.isVoiceOverRunning)
         }
-        .onAppear { store.setScreenReaderOn(UIAccessibility.isVoiceOverRunning) }
+        .onAppear {
+            store.setScreenReaderOn(UIAccessibility.isVoiceOverRunning)
+            store.isToastCovered = { PocketIonFrontView.isSheetInFront }
+        }
         .task(id: store.currentActionFeedback?.id) { await watchSheets() }
         #endif
     }
