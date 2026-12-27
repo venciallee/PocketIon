@@ -44,6 +44,7 @@ import dev.antigravity.shared.model.TaskChecklistItem
 import dev.antigravity.shared.model.TaskChecklistStatus
 import dev.antigravity.shared.model.ViewFilePayload
 import dev.antigravity.shared.model.WorkspaceInfo
+import dev.antigravity.shared.protocol.currentTimeMillis
 
 /**
  * Canonical 1:1 offline ESDD verification dataset (`UE01` .. `UE13`) shared across
@@ -1059,7 +1060,8 @@ public object EsddVerificationFixtures {
         isDemoMode: Boolean = false,
     ) {
         coordinator.isVerificationMode = true
-        if (!isDemoMode) {
+        val demo = if (isDemoMode) OfflineDemo(nowEpochMs = currentTimeMillis()) else null
+        if (demo == null) {
             coordinator.settingsStore.setAppLanguage(AppLanguage.ENGLISH)
         }
         coordinator.connectionStore.seedVerificationConnection(
@@ -1075,14 +1077,15 @@ public object EsddVerificationFixtures {
         coordinator.conversationSyncStore.seedFixtureData(
             workspaces = workspaces,
             projects = projects,
-            summaries = summaries,
+            summaries = demo?.summaries ?: summaries,
+        )
+        val writtenSteps = mapOf(
+            "cas-rate-limiter" to rateLimiterSteps,
+            "cas-audit-log-admin" to auditQuestionSteps,
+            "cas-flaky-settlement" to flakySettlementSteps,
         )
         coordinator.chatStore.seedFixtureSteps(
-            stepsByCascade = mapOf(
-                "cas-rate-limiter" to rateLimiterSteps,
-                "cas-audit-log-admin" to auditQuestionSteps,
-                "cas-flaky-settlement" to flakySettlementSteps,
-            ),
+            stepsByCascade = demo?.stepsByCascade(writtenSteps) ?: writtenSteps,
             questions = questionSteps,
             activeQuestionStepIndex = 1,
         )
@@ -1090,14 +1093,14 @@ public object EsddVerificationFixtures {
         coordinator.chatStore.setDraftInputText(INITIAL_COMPOSER_DRAFT)
         coordinator.workspaceStore.seedFixture(
             projects = projects,
-            automations = automations,
+            automations = demo?.automations ?: automations,
             availableRepos = availableRepos,
-            contextCandidates = contextCandidates,
+            contextCandidates = demo?.contextCandidates ?: contextCandidates,
             attachedComposerChips = initialComposerChips,
             selectedProjectId = "ledger-svc",
         )
         coordinator.reviewStore.seedFixture(
-            artifacts = artifacts,
+            artifacts = demo?.artifacts ?: artifacts,
             planChanges = planChanges,
             planComments = planComments,
             diffs = diffs,
@@ -1108,7 +1111,7 @@ public object EsddVerificationFixtures {
         )
         coordinator.orchestrationStore.seedFixture(
             overview = overviewSnapshot,
-            swarmBoard = swarmBoard,
+            swarmBoard = demo?.swarmBoard ?: swarmBoard,
         )
         coordinator.settingsStore.seedVerificationCustomizations(
             catalog = dev.antigravity.shared.model.CustomizationsCatalog.defaultCatalog,

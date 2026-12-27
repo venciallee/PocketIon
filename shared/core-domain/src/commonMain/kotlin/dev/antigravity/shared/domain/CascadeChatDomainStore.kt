@@ -2426,6 +2426,14 @@ public class CascadeChatDomainStore(
         }
     }
 
+    /** A step the phone writes itself, into a conversation no computer has. Returns how many steps there are now. */
+    internal fun appendLocally(cascadeId: String, step: (index: Int) -> CascadeStep): Int {
+        val steps = _state.value.stepsByCascadeId[cascadeId].orEmpty()
+        val updated = steps + step((steps.maxOfOrNull { it.stepIndex } ?: -1) + 1)
+        putSteps(cascadeId, updated)
+        return updated.size
+    }
+
     public fun resolveWaitingInteractionLocally(
         cascadeId: String,
         stepIndex: Int,

@@ -1040,6 +1040,13 @@ public class AntigravityCoreCoordinator(
         get() = connectionStore.state.value.isDemoMode
 
     /**
+     * Made-up data for pictures and tests, which has to look the same every time: the clock stands and nothing moves. The
+     * offline demo asks no computer either ([isVerificationMode]), but it moves and goes on like the real app.
+     */
+    public val isPictureMode: Boolean
+        get() = isVerificationMode && !isInteractiveDemoMode
+
+    /**
      * Enters Offline Interactive Demo Mode seeded with rich sample projects, conversations,
      * structured questions, implementation plan, and turn diffs — zero network activity required.
      * Ideal for first-time exploration and App Store / Google Play review without a paired PC.
@@ -1050,6 +1057,96 @@ public class AntigravityCoreCoordinator(
         chatStore.setHomeDraftInputText("")
         chatStore.setDraftInputText("")
         workspaceStore.clearComposerChips()
+    }
+
+    /**
+     * A new conversation of the offline demo, for a message written on Home: in [project], or in none, on this computer or in
+     * the cloud. Returns its id; the message itself goes the usual way, through [sendMessage].
+     */
+    public fun startDemoConversation(title: String, project: ProjectWorkspace?, isCloud: Boolean): String {
+        val now = currentTimeMillis()
+        val cascadeId = "demo-$now"
+        val noProject = AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME
+        conversationSyncStore.upsertSummary(
+            CascadeSummary(
+                cascadeId = cascadeId,
+                title = title,
+                projectSlug = project?.id ?: if (isCloud) "cloud:$noProject" else noProject,
+                workspaceUri = project?.workspaceUri.orEmpty(),
+                branchName = project?.activeBranch.orEmpty(),
+                status = CortexStepStatus.DONE,
+                updatedAtEpochMs = now,
+                isCloud = isCloud,
+                originInstanceUuid = project?.originInstanceUuid
+                    ?: connectionStore.state.value.activeHost?.instanceId?.takeUnless { isCloud },
+                originHostName = project?.hostName
+                    ?: connectionStore.state.value.activeHost?.hostname?.takeUnless { isCloud },
+            ),
+        )
+        return cascadeId
+    }
+
+    /** Where nothing is at work, a message to the demo gets the one answer there is: that nobody reads it. */
+    private fun answerInDemo(cascadeId: String) {
+        val now = currentTimeMillis()
+        val summary = conversationSyncStore.state.value.summaries.firstOrNull { it.cascadeId == cascadeId } ?: return
+        if (summary.isEffectivelyRunning || approvalSyncCoordinator.isSummaryWaitingForApproval(summary)) return
+        val words = OfflineDemo.replyWords(appLanguage())
+        val stepCount = chatStore.appendLocally(cascadeId) { index -> OfflineDemo.reply(cascadeId, index, words, atEpochMs = now) }
+        conversationSyncStore.upsertSummary(
+            summary.copy(
+                status = CortexStepStatus.DONE,
+                stepCount = stepCount,
+                lastMessagePreview = words,
+                updatedAtEpochMs = now,
+            ),
+        )
+    }
+
+    /**
+     * An answer to a request where no computer is there to say what became of it. The conversation gets it, and so does its
+     * row: Home would go on asking otherwise.
+     */
+    public fun answerRequestLocally(
+        cascadeId: String,
+        stepIndex: Int,
+        approved: Boolean,
+        waitingInteractionKey: String? = null,
+    ) {
+        chatStore.resolveWaitingInteractionLocally(cascadeId, stepIndex, approved, waitingInteractionKey)
+        val chat = chatStore.state.value
+        val waitsForMore = chat.stepsByCascadeId[cascadeId].orEmpty().any { it.isWaitingForUser } ||
+            !chat.pendingSubagentWaitingStepsByCascadeId[cascadeId].isNullOrEmpty()
+        if (!waitsForMore) settleRequestInList(cascadeId, approved)
+    }
+
+    private fun settleRequestInList(cascadeId: String, approved: Boolean) = settleInList(
+        cascadeId = cascadeId,
+        status = if (approved) CortexStepStatus.IN_PROGRESS else CortexStepStatus.CANCELLED,
+        subtitle = if (approved) "Running" else "Denied · Awaiting instructions",
+    )
+
+    private fun settleInList(cascadeId: String, status: CortexStepStatus, subtitle: String) {
+        val summary = conversationSyncStore.state.value.summaries.firstOrNull {
+            it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
+        } ?: return
+        conversationSyncStore.upsertSummary(
+            summary.copy(
+                status = status,
+                statusSubtitle = subtitle,
+                pendingInteractionTitle = null,
+                pendingWaitingSteps = emptyList(),
+                blockedSubagentCount = 0,
+                updatedAtEpochMs = currentTimeMillis(),
+            ),
+        )
+    }
+
+    /** The demo's lists are as new as they get. The ring turns for a moment, as with a computer that answers at once. */
+    private suspend fun isPulledWithoutComputer(): Boolean {
+        if (!isVerificationMode) return false
+        delay(DEMO_PULL_MS)
+        return true
     }
 
     /**
@@ -4900,6 +4997,7 @@ public class AntigravityCoreCoordinator(
     }
 
     private suspend fun refreshFromPull(list: PulledList, isAgain: Boolean) {
+        if (isPulledWithoutComputer()) return
         val scopeAtStart = connectionStore.state.value.selectedHostScope
         val isOnline = when (list) {
             PulledList.HOME -> true
@@ -4933,6 +5031,7 @@ public class AntigravityCoreCoordinator(
     }
 
     private suspend fun refreshAutomationsFromPull(isAgain: Boolean) {
+        if (isPulledWithoutComputer()) return
         val connection = connectionStore.state.value
         if (!connection.hasPairedBackend && !connection.isConnected) return
         val scopeAtStart = connection.selectedHostScope
@@ -4997,6 +5096,7 @@ public class AntigravityCoreCoordinator(
      */
     @Throws(Throwable::class)
     public suspend fun refreshConversationFromPull(cascadeId: String) {
+        if (isPulledWithoutComputer()) return
         if (chatStore.state.value.lastFailedSendByCascadeId[cascadeId] == null) chatStore.clearStepLoadError()
         if (isPulledConversationOnline(cascadeId)) {
             readPulledConversation(cascadeId)
@@ -9811,6 +9911,7 @@ public class AntigravityCoreCoordinator(
             )
         }
         if (!preserveDraftInput && outcome.wasRefused) refusedInComposer.putBack(outcome.resolvedCascadeId)
+        if (isInteractiveDemoMode) answerInDemo(outcome.resolvedCascadeId)
         return outcome
     }
 
@@ -11578,18 +11679,7 @@ public class AntigravityCoreCoordinator(
         if (isVerificationMode) {
             val stepIdx = existingStep?.stepIndex ?: preferredStepIndex ?: (summary?.currentStepIndex ?: 0)
             chatStore.resolveWaitingInteractionLocally(resolvedCid, stepIndex = stepIdx, approved = allow)
-            if (summary != null) {
-                conversationSyncStore.upsertSummary(
-                    summary.copy(
-                        status = if (allow) CortexStepStatus.IN_PROGRESS else CortexStepStatus.CANCELLED,
-                        statusSubtitle = if (allow) "Running" else "Denied · Awaiting instructions",
-                        pendingInteractionTitle = null,
-                        pendingWaitingSteps = emptyList(),
-                        blockedSubagentCount = 0,
-                        updatedAtEpochMs = currentTimeMillis(),
-                    ),
-                )
-            }
+            settleRequestInList(resolvedCid, approved = allow)
             return true
         }
         val resolvedStep = existingStep ?: run {
@@ -11824,6 +11914,8 @@ public class AntigravityCoreCoordinator(
                 instanceUuidOverride = resolvedCancelOrigin,
             )
         }
+        // Otherwise the computer says that the turn has ended.
+        if (isVerificationMode) settleInList(cascadeId, CortexStepStatus.CANCELLED, STOPPED_SUBTITLE)
     }
 
     public fun setAppForeground(isForeground: Boolean) {
@@ -14358,6 +14450,7 @@ public class AntigravityCoreCoordinator(
             try {
                 if (isVerificationMode || !canDispatch) {
                     chatStore.cancelActiveTurn(client = null, cascadeId = cascadeId)
+                    if (isVerificationMode) settleInList(cascadeId, CortexStepStatus.CANCELLED, STOPPED_SUBTITLE)
                     return@launch
                 }
                 val client = awaitActiveClientIfConnecting()
@@ -18106,6 +18199,9 @@ public class AntigravityCoreCoordinator(
         public const val DEFAULT_PROACTIVE_COOKIE_RENEWAL_INTERVAL_MS: Long = 12L * 60L * 1_000L
         public const val DEFAULT_COOKIE_EXPIRY_LEAD_TIME_MS: Long = 60L * 60L * 1_000L
         public const val DEFAULT_EXPIRY_RETRY_COOLDOWN_MS: Long = 5L * 60L * 1_000L
+
+        private const val DEMO_PULL_MS = 600L
+        private const val STOPPED_SUBTITLE = "Stopped"
 
         public fun createEsddVerificationCoordinator(): AntigravityCoreCoordinator =
             EsddVerificationFixtures.createVerificationCoordinator()
