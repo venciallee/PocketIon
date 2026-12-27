@@ -3,6 +3,7 @@ package dev.antigravity.shared.domain
 import dev.antigravity.shared.model.AgentDisplayOptions
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AntigravityCloudDetector
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationSectionKind
 import dev.antigravity.shared.model.AutomationSetupIssue
@@ -21,6 +22,7 @@ import dev.antigravity.shared.model.RemoteFolderPathUtils
 import dev.antigravity.shared.model.RemotePathStat
 import dev.antigravity.shared.model.RepoBranchInfo
 import dev.antigravity.shared.model.RepoBranchesSnapshot
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.UnavailableAutomationHost
 import dev.antigravity.shared.platform.InMemoryPreferencesStore
 import dev.antigravity.shared.platform.KeyValuePreferencesStore
@@ -98,7 +100,8 @@ public data class WorkspaceAndAutomationState(
     public val repoBranchesByKey: Map<String, RepoBranchesSnapshot> = emptyMap(),
     public val loadingRepoBranchKeys: Set<String> = emptySet(),
     public val refreshingRepoBranchKeys: Set<String> = emptySet(),
-    public val repoBranchErrorByKey: Map<String, String> = emptyMap(),
+    /** Why the last load of a repository's branches brought nothing. Stays until the next load has ended. */
+    public val repoBranchFailureByKey: Map<String, SheetListFailure> = emptyMap(),
     public val homeBranchSelectionByProjectId: Map<String, HomeBranchSelection> = emptyMap(),
 ) {
     /** Hosts that failed to answer, as opposed to [offlineAutomationHostNames]. */
@@ -116,6 +119,10 @@ public data class WorkspaceAndAutomationState(
     public val hasCompleteAutomationList: Boolean
         get() = hasLoadedAutomations && automationsLoadError == null && unavailableAutomationHosts.isEmpty()
 
+    /** Why the last action on an automation failed. Any other error is a toast. */
+    public val anyAutomationActionError: String?
+        get() = lastCapabilityError.takeIf { capabilityErrorAutomationId != null }
+
     /** Why the last action on this automation failed. */
     public fun automationActionError(automationId: String): String? =
         lastCapabilityError.takeIf { capabilityErrorAutomationId == automationId }
@@ -128,6 +135,10 @@ public data class WorkspaceAndAutomationState(
 public class WorkspaceAndAutomationStore(
     private val preferencesStore: KeyValuePreferencesStore = InMemoryPreferencesStore(),
     private val onCapabilityError: (String) -> Unit = {},
+    /** The language of the app, read when a failure is put into words. */
+    private val language: () -> AppLanguage = { AppLanguage.ENGLISH },
+    /** The name of the computer with this id, Cloud included. No id: the connected one. `null` when it isn't known. */
+    private val computerName: (instanceUuid: String?) -> String? = { null },
 ) {
     private var isFixtureSeeded: Boolean = false
     private var persistedSelectedProjectByScope: Map<String, String> =
@@ -570,9 +581,11 @@ public class WorkspaceAndAutomationStore(
             val isSaidBesideList = onFailureBesideList != null &&
                 _state.value.let { it.automations.isNotEmpty() && it.automationsLoadError == null }
             if (isAboutCurrentHosts && (e is AntigravityRpcError.Unauthorized || (!silent && !isSaidBesideList))) {
-                val message = ProtocolCompatibilityEngine.formatUserFacingRpcError(e)
-                _state.update { it.copy(automationsLoadError = message) }
-                recordCapabilityError(message)
+                val message = client.failureSentence(e, HostCapability.SIDECAR_AUTOMATIONS, language())
+                // The page says it itself, so it isn't a notice as well.
+                _state.update {
+                    it.copy(automationsLoadError = message, lastCapabilityError = message, capabilityErrorAutomationId = null)
+                }
             } else if (isAboutCurrentHosts) {
                 onFailureBesideList?.invoke()
             }
@@ -853,6 +866,7 @@ public class WorkspaceAndAutomationStore(
             val result = performLiveCapabilityWrite(
                 client = client,
                 capability = HostCapability.SIDECAR_AUTOMATIONS,
+                failed = failedWrite(DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID) { lang -> lang.t("refresh credentials", "刷新凭证") },
                 onUnsupported = { msg ->
                     writeFailed = true
                     recordCapabilityError(msg)
@@ -974,6 +988,9 @@ public class WorkspaceAndAutomationStore(
         val remote = performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.CONVERSATION_ANNOTATIONS,
+            failed = failedWrite(if (isCloud) DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID else resolvedInstanceUuid) { lang ->
+                lang.t("create the project", "创建项目")
+            },
             onUnsupported = ::recordCapabilityError,
             rollback = {
                 selectedProjectIsFallback = previousIsFallback
@@ -1116,6 +1133,7 @@ public class WorkspaceAndAutomationStore(
         val remote = performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
+            failed = failedWrite(null) { lang -> lang.t("create the automation", "创建自动化") },
             onUnsupported = { recordCapabilityError(it, automationId = optimistic.id) },
             rollback = { _state.update { it.copy(automations = previous) } },
         ) { rpc ->
@@ -1187,6 +1205,7 @@ public class WorkspaceAndAutomationStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
+            failed = failedWrite(targetOrigin) { lang -> lang.t("run the automation", "运行自动化") },
             onUnsupported = { msg ->
                 writeFailed = true
                 recordCapabilityError(msg, automationId)
@@ -1274,7 +1293,7 @@ public class WorkspaceAndAutomationStore(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: AntigravityRpcError.Unauthorized) {
-                    recordCapabilityError(ProtocolCompatibilityEngine.formatUserFacingRpcError(e), automationId)
+                    recordCapabilityError(client.couldntLoadRun(e, targetOrigin), automationId)
                     return false
                 } catch (_: Throwable) {
                     continue
@@ -1295,7 +1314,7 @@ public class WorkspaceAndAutomationStore(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: AntigravityRpcError.Unauthorized) {
-                    recordCapabilityError(ProtocolCompatibilityEngine.formatUserFacingRpcError(e), automationId)
+                    recordCapabilityError(client.couldntLoadRun(e, targetOrigin), automationId)
                     return false
                 } catch (_: Throwable) {
                     continue
@@ -1313,6 +1332,16 @@ public class WorkspaceAndAutomationStore(
             }
         }
         return false
+    }
+
+    private suspend fun AntigravityKmpRpcClient.couldntLoadRun(error: Throwable, instanceUuid: String?): String {
+        val failed = failedWrite(instanceUuid) { lang -> lang.t("load the run", "加载这次运行") }
+        return failureSentence(error, HostCapability.SIDECAR_AUTOMATIONS, failed)
+    }
+
+    private fun failedWrite(instanceUuid: String?, couldnt: (AppLanguage) -> String): FailedWrite {
+        val lang = language()
+        return FailedWrite(couldnt(lang), computerName(instanceUuid), lang, instanceUuid)
     }
 
     private fun replaceAutomation(updated: AutomationItem) {
@@ -1411,6 +1440,7 @@ public class WorkspaceAndAutomationStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
+            failed = failedWrite(targetOrigin) { lang -> lang.t("resume the automation", "恢复自动化") },
             onUnsupported = { recordCapabilityError(it, automationId) },
             rollback = { _state.update { it.copy(automations = previous) } },
         ) { rpc ->
@@ -1459,6 +1489,7 @@ public class WorkspaceAndAutomationStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
+            failed = failedWrite(targetOrigin) { lang -> lang.t("pause the automation", "暂停自动化") },
             onUnsupported = { recordCapabilityError(it, automationId) },
             rollback = { _state.update { it.copy(automations = previous) } },
         ) { rpc ->
@@ -1496,6 +1527,7 @@ public class WorkspaceAndAutomationStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
+            failed = failedWrite(targetOrigin) { lang -> lang.t("restart the automation", "重启自动化") },
             onUnsupported = { recordCapabilityError(it, automationId) },
             rollback = { _state.update { it.copy(automations = previous) } },
         ) { rpc ->
@@ -1561,6 +1593,7 @@ public class WorkspaceAndAutomationStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
+            failed = failedWrite(targetOrigin) { lang -> lang.t("save the automation", "保存自动化") },
             onUnsupported = { recordCapabilityError(it, automationId) },
             rollback = { _state.update { it.copy(automations = previous) } },
         ) { rpc ->
@@ -1600,6 +1633,7 @@ public class WorkspaceAndAutomationStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
+            failed = failedWrite(targetOrigin) { lang -> lang.t("delete the automation", "删除自动化") },
             onUnsupported = { recordCapabilityError(it, automationId) },
             rollback = { _state.update { it.copy(automations = previous) } },
         ) { rpc ->
@@ -1658,6 +1692,7 @@ public class WorkspaceAndAutomationStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
+            failed = failedWrite(targetOrigin) { lang -> lang.t("retry the run", "重试这次运行") },
             onUnsupported = { msg ->
                 writeFailed = true
                 recordCapabilityError(msg, automationId)
@@ -1749,12 +1784,17 @@ public class WorkspaceAndAutomationStore(
         _state.update { it.copy(lastCapabilityError = null) }
     }
 
+    /** After a toast has said it. What is about one automation was never in a toast: it stays until the next try. */
+    internal fun clearToldCapabilityError() {
+        _state.update { if (it.capabilityErrorAutomationId == null) it.copy(lastCapabilityError = null) else it }
+    }
+
     /** Clears stale auxiliary capability and repo-branch errors automatically upon host recovery. */
     public fun clearStaleErrorsOnRecovery() {
         _state.update { prev ->
             if (prev.lastCapabilityError == null &&
                 prev.automationsLoadError == null &&
-                prev.repoBranchErrorByKey.isEmpty()
+                prev.repoBranchFailureByKey.isEmpty()
             ) {
                 prev
             } else {
@@ -1763,7 +1803,7 @@ public class WorkspaceAndAutomationStore(
                     // The host is back, but the list has still not been read.
                     hasLoadedAutomations = prev.hasLoadedAutomations && prev.automationsLoadError == null,
                     automationsLoadError = null,
-                    repoBranchErrorByKey = emptyMap(),
+                    repoBranchFailureByKey = emptyMap(),
                 )
             }
         }
@@ -1825,6 +1865,10 @@ public class WorkspaceAndAutomationStore(
         return null
     }
 
+    /** For the iPhone's bridge, which gets the branches as a return value and would miss why there are none. */
+    public fun repoBranchFailure(repoUri: String, instanceUuid: String? = null): SheetListFailure? =
+        _state.value.repoBranchFailureByKey[RepoBranchesSnapshot.cacheKey(repoUri.trim(), instanceUuid)]
+
     public fun seedRepoBranchesForFixture(
         snapshot: RepoBranchesSnapshot,
         instanceUuid: String? = null,
@@ -1833,7 +1877,7 @@ public class WorkspaceAndAutomationStore(
         _state.update { prev ->
             prev.copy(
                 repoBranchesByKey = prev.repoBranchesByKey + (key to snapshot),
-                repoBranchErrorByKey = prev.repoBranchErrorByKey - key,
+                repoBranchFailureByKey = prev.repoBranchFailureByKey - key,
             )
         }
     }
@@ -1853,7 +1897,7 @@ public class WorkspaceAndAutomationStore(
             if (prev.repoBranchesByKey.isEmpty() &&
                 prev.loadingRepoBranchKeys.isEmpty() &&
                 prev.refreshingRepoBranchKeys.isEmpty() &&
-                prev.repoBranchErrorByKey.isEmpty() &&
+                prev.repoBranchFailureByKey.isEmpty() &&
                 prev.homeBranchSelectionByProjectId.isEmpty()
             ) {
                 prev
@@ -1862,7 +1906,7 @@ public class WorkspaceAndAutomationStore(
                     repoBranchesByKey = emptyMap(),
                     loadingRepoBranchKeys = emptySet(),
                     refreshingRepoBranchKeys = emptySet(),
-                    repoBranchErrorByKey = emptyMap(),
+                    repoBranchFailureByKey = emptyMap(),
                     homeBranchSelectionByProjectId = emptyMap(),
                 )
             }
@@ -1885,6 +1929,7 @@ public class WorkspaceAndAutomationStore(
         isVerificationMode: Boolean = false,
         isScreenVisible: Boolean = true,
         isUnderPressure: Boolean = false,
+        failureWithoutClient: SheetListFailure? = null,
     ): RepoBranchesSnapshot? {
         val trimmedUri = repoUri.trim()
         if (trimmedUri.isEmpty() || AntigravityCloudDetector.isCloudWorkspaceUri(trimmedUri)) {
@@ -1896,7 +1941,11 @@ public class WorkspaceAndAutomationStore(
         if (!forceRefresh && cached != null && cached.fetchedAtEpochMs > 0L && (nowMs - cached.fetchedAtEpochMs) < freshTtlMs) {
             return cached
         }
-        if (isVerificationMode || client == null) {
+        if (isVerificationMode) {
+            return cached
+        }
+        if (client == null) {
+            if (cached == null) markRepoBranchesUnanswered(key, failureWithoutClient)
             return cached
         }
         val targetHostKey = instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() } ?: client.host.instanceId
@@ -1909,6 +1958,7 @@ public class WorkspaceAndAutomationStore(
                 isUnderPressure = pressureOrShedding,
             ))
         ) {
+            if (cached == null && isScreenVisible) markRepoBranchesUnanswered(key, failureWithoutClient)
             return cached
         }
 
@@ -1931,7 +1981,6 @@ public class WorkspaceAndAutomationStore(
             prev.copy(
                 loadingRepoBranchKeys = if (hasCached) prev.loadingRepoBranchKeys else prev.loadingRepoBranchKeys + key,
                 refreshingRepoBranchKeys = if (hasCached) prev.refreshingRepoBranchKeys + key else prev.refreshingRepoBranchKeys,
-                repoBranchErrorByKey = prev.repoBranchErrorByKey - key,
             )
         }
 
@@ -1966,7 +2015,7 @@ public class WorkspaceAndAutomationStore(
                         repoBranchesByKey = nextMap,
                         loadingRepoBranchKeys = prev.loadingRepoBranchKeys - key,
                         refreshingRepoBranchKeys = prev.refreshingRepoBranchKeys - key,
-                        repoBranchErrorByKey = prev.repoBranchErrorByKey - key,
+                        repoBranchFailureByKey = prev.repoBranchFailureByKey - key,
                     )
                 }
                 deferred.complete(normalizedSnapshot)
@@ -1982,7 +2031,7 @@ public class WorkspaceAndAutomationStore(
                         repoBranchesByKey = if (cached != null) prev.repoBranchesByKey + (key to fallbackSnapshot) else prev.repoBranchesByKey,
                         loadingRepoBranchKeys = prev.loadingRepoBranchKeys - key,
                         refreshingRepoBranchKeys = prev.refreshingRepoBranchKeys - key,
-                        repoBranchErrorByKey = prev.repoBranchErrorByKey - key,
+                        repoBranchFailureByKey = prev.repoBranchFailureByKey - key,
                     )
                 }
                 deferred.complete(cached)
@@ -1998,13 +2047,13 @@ public class WorkspaceAndAutomationStore(
             deferred.cancel(e)
             throw e
         } catch (e: Throwable) {
-            val message = ProtocolCompatibilityEngine.formatUserFacingRpcError(e)
-                .ifBlank { e.message ?: "Couldn't load branches" }
+            // A computer that can't list branches at all has just its default one, which isn't a failure.
+            val failure = SheetListFailure.from(e, client.host.channel)
             _state.update { prev ->
                 prev.copy(
                     loadingRepoBranchKeys = prev.loadingRepoBranchKeys - key,
                     refreshingRepoBranchKeys = prev.refreshingRepoBranchKeys - key,
-                    repoBranchErrorByKey = prev.repoBranchErrorByKey + (key to message),
+                    repoBranchFailureByKey = if (failure == null) prev.repoBranchFailureByKey - key else prev.repoBranchFailureByKey + (key to failure),
                 )
             }
             deferred.complete(cached)
@@ -2015,6 +2064,17 @@ public class WorkspaceAndAutomationStore(
                     inFlightBranchFetches.remove(key)
                 }
             }
+        }
+    }
+
+    /**
+     * Nothing stored and nobody to ask: the sheet has to say so instead of waiting. What a computer said when it was asked
+     * is worth more than "no answer", but a sign-in that ran out since then is what has to be done first.
+     */
+    private fun markRepoBranchesUnanswered(key: String, why: SheetListFailure?) {
+        _state.update { prev ->
+            if (key in prev.repoBranchFailureByKey && why?.kind != SheetListFailure.Kind.SIGN_IN) prev
+            else prev.copy(repoBranchFailureByKey = prev.repoBranchFailureByKey + (key to (why ?: SheetListFailure(SheetListFailure.Kind.NO_ANSWER))))
         }
     }
 
@@ -2118,9 +2178,10 @@ public class WorkspaceAndAutomationStore(
 
     private fun recordCapabilityError(message: String) = recordCapabilityError(message, automationId = null)
 
+    /** What is about one automation is said on its page and in the list, not in a toast as well. */
     private fun recordCapabilityError(message: String, automationId: String?) {
         _state.update { it.copy(lastCapabilityError = message, capabilityErrorAutomationId = automationId) }
-        onCapabilityError(message)
+        if (automationId == null) onCapabilityError(message)
     }
 
     private fun MutableMap<String, ComposerAttachmentChip>.putIfAbsentCompat(

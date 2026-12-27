@@ -134,7 +134,7 @@ public struct WatchDevicesView: View {
         case .phoneNoNetwork:
             return (PocketIonWords.cantReach(language), WatchTheme.coral)
         case .phoneUnreachable where isCloud:
-            return (PocketIonWords.alwaysOn(language), WatchTheme.soft)
+            return (PocketIonWords.cloudAlwaysOn(language), WatchTheme.soft)
         case .phoneUnreachable where device.isOnline:
             return (ago(.line).map { PocketIonWords.onlineAgo($0, language) } ?? PocketIonWords.online(language), WatchTheme.soft)
         case .phoneUnreachable:
@@ -143,7 +143,7 @@ public struct WatchDevicesView: View {
             guard device.isOnline else { return (PocketIonWords.offline(language), WatchTheme.coral) }
             let words = device.runningCount > 0
                 ? PocketIonWords.running(device.runningCount, language)
-                : (isCloud ? PocketIonWords.alwaysOn(language) : PocketIonWords.online(language))
+                : (isCloud ? PocketIonWords.cloudAlwaysOn(language) : PocketIonWords.online(language))
             return (words, isCloud ? WatchTheme.soft : WatchTheme.emerald)
         }
     }

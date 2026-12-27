@@ -12,9 +12,11 @@ import dev.antigravity.shared.model.LiveModelCatalogResult
 import dev.antigravity.shared.model.ModelUsageQuota
 import dev.antigravity.shared.model.PermissionPresetWriteResult
 import dev.antigravity.shared.model.PermissionRuleEntry
+import dev.antigravity.shared.model.PluginWords
 import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.SyncedPermissionSettingsSnapshot
 import dev.antigravity.shared.model.ThinkingEffortLevel
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.platform.InMemoryPreferencesStore
 import dev.antigravity.shared.platform.KeyValuePreferencesStore
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
@@ -265,7 +267,7 @@ public class SettingsAndCustomizationStore(
             throw c
         } catch (e: Throwable) {
             _state.update { it.copy(isRefreshingModels = false) }
-            recordCapabilityError(e.message ?: "Failed to refresh model catalog")
+            recordCapabilityError(e.message ?: UeWords.couldnt("load the list of models", AppLanguage.ENGLISH))
             null
         }
     }
@@ -474,6 +476,7 @@ public class SettingsAndCustomizationStore(
             performLiveCapabilityWrite(
                 client = client,
                 capability = HostCapability.PERMISSION_PRESET,
+                failed = failedWrite(computer = null) { lang -> lang.t("sync permission settings", "同步权限设置") },
                 onUnsupported = ::recordCapabilityError,
                 rollback = {
                     rolledBack = true
@@ -611,12 +614,13 @@ public class SettingsAndCustomizationStore(
         } catch (c: CancellationException) {
             throw c
         } catch (e: Throwable) {
-            _state.update {
-                it.copy(
-                    isSyncingPermissions = false,
-                    permissionSyncError = ProtocolCompatibilityEngine.formatUserFacingRpcError(e),
-                )
-            }
+            val message = client.failureSentence(
+                error = e,
+                capability = HostCapability.PERMISSION_PRESET,
+                language = _state.value.appearance.language,
+                computer = originHostName,
+            )
+            _state.update { it.copy(isSyncingPermissions = false, permissionSyncError = message) }
             throw e
         }
     }
@@ -650,6 +654,7 @@ public class SettingsAndCustomizationStore(
         instanceUuidOverride: String? = null,
         isHostOnline: Boolean = true,
         isLiveMode: Boolean = true,
+        hostName: String? = null,
         onCommitted: ((SettingsState) -> Unit)? = null,
     ): PermissionPresetWriteResult {
         val resolved = preset.resolveForRuntime(isRemote = isRemote)
@@ -662,14 +667,10 @@ public class SettingsAndCustomizationStore(
             return PermissionPresetWriteResult(succeeded = true)
         }
         if (!isHostOnline || client == null) {
-            val lang = _state.value.appearance.language
-            val offlineMsg = lang.t(
-                "Paired Mac/PC is offline. Connect it to sync permission settings.",
-                "已配对的 Mac/PC 当前离线，连接后才能同步修改权限设置。",
-            )
+            val offlineMsg = UeWords.permissionsNeedComputer(_state.value.appearance.language)
             _state.update { it.copy(permissionSyncError = offlineMsg) }
             recordCapabilityError(offlineMsg)
-            return PermissionPresetWriteResult(succeeded = false, errorMessage = offlineMsg)
+            return PermissionPresetWriteResult(succeeded = false, errorMessage = offlineMsg, isOffline = true)
         }
 
         var released = false
@@ -703,15 +704,18 @@ public class SettingsAndCustomizationStore(
 
         var rolledBack = false
         var failureMessage: String? = null
+        var answer: String? = null
         try {
             performLiveCapabilityWrite(
                 client = client,
                 capability = HostCapability.PERMISSION_PRESET,
+                failed = permissionNotSaved(hostName) { lang -> lang.t("save the permissions", "保存权限") },
                 onUnsupported = { msg ->
                     failureMessage = msg
                     _state.update { it.copy(permissionSyncError = msg) }
                     recordCapabilityError(msg)
                 },
+                onError = { answer = it.message },
                 rollback = {
                     rolledBack = true
                     _state.update { prev ->
@@ -771,6 +775,7 @@ public class SettingsAndCustomizationStore(
             return PermissionPresetWriteResult(
                 succeeded = !rolledBack,
                 errorMessage = if (rolledBack) (failureMessage ?: _state.value.permissionSyncError) else null,
+                detail = answer,
             )
         } finally {
             if (!released) {
@@ -864,6 +869,7 @@ public class SettingsAndCustomizationStore(
         isRemote: Boolean,
         instanceUuidOverride: String? = null,
         isLiveMode: Boolean = true,
+        hostName: String? = null,
         onOptimisticApply: ((String, AgentPermissionPreset?) -> Unit)? = null,
     ): PermissionPresetWriteResult {
         val resolved = preset.resolveForRuntime(isRemote = isRemote)
@@ -892,14 +898,19 @@ public class SettingsAndCustomizationStore(
 
         var rolledBack = false
         var failureMessage: String? = null
+        var answer: String? = null
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.CONVERSATION_ANNOTATIONS,
+            failed = permissionNotSaved(hostName) { lang ->
+                lang.t("update this conversation’s permissions", "更新当前对话的权限")
+            },
             onUnsupported = { msg ->
                 failureMessage = msg
                 _state.update { it.copy(permissionSyncError = msg) }
                 recordCapabilityError(msg)
             },
+            onError = { answer = it.message },
             rollback = {
                 rolledBack = true
                 recordConversationPermissionOverride(cid, previousOverride)
@@ -915,6 +926,7 @@ public class SettingsAndCustomizationStore(
         return PermissionPresetWriteResult(
             succeeded = !rolledBack,
             errorMessage = if (rolledBack) (failureMessage ?: _state.value.permissionSyncError) else null,
+            detail = answer,
         )
     }
 
@@ -1006,6 +1018,8 @@ public class SettingsAndCustomizationStore(
         hostName: String?,
         message: String,
     ) {
+        // The computer went away under it: its late failure must not replace what is said here.
+        latestCustomizationsRead.update { it?.takeIf(CustomizationsRead::isForPage) }
         _state.update { prev ->
             prev.copy(
                 customizations = CustomizationsCatalog.empty,
@@ -1037,7 +1051,7 @@ public class SettingsAndCustomizationStore(
             setCustomizationsDisconnected(
                 scopeKey = scopeKey,
                 hostName = hostName,
-                message = "Connect to Antigravity Desktop to view installed plugins.",
+                message = PluginWords.notPaired(_state.value.appearance.language),
             )
             return CustomizationsCatalog.empty
         }
@@ -1110,10 +1124,11 @@ public class SettingsAndCustomizationStore(
         } catch (e: Throwable) {
             if (!mayShow()) return _state.value.customizations
             val isUnimplemented = ProtocolCompatibilityEngine.isMethodUnimplementedError(e)
+            val language = _state.value.appearance.language
             val msg = if (isUnimplemented) {
-                client.capabilityProfile().userFacingUnsupportedMessage(HostCapability.CUSTOMIZATIONS_CATALOG)
+                PluginWords.unsupported(language)
             } else {
-                ProtocolCompatibilityEngine.formatUserFacingRpcError(e)
+                client.failureSentence(e, HostCapability.CUSTOMIZATIONS_CATALOG, language, computer = effectiveHostName)
             }
             _state.update { prev ->
                 prev.copy(
@@ -1165,6 +1180,7 @@ public class SettingsAndCustomizationStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.CUSTOMIZATIONS_CATALOG,
+            failed = failedWrite(_state.value.customizationsHostName) { lang -> lang.t("restart the MCP server", "重启 MCP 服务器") },
             onUnsupported = ::recordCapabilityError,
             rollback = { _state.update { it.copy(customizations = previous) } },
         ) { rpc ->
@@ -1196,6 +1212,7 @@ public class SettingsAndCustomizationStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.CUSTOMIZATIONS_CATALOG,
+            failed = failedWrite(_state.value.customizationsHostName) { lang -> lang.t("change this plugin", "更改这个插件") },
             onUnsupported = ::recordCapabilityError,
             rollback = { _state.update { it.copy(customizations = previous) } },
         ) { rpc ->
@@ -1230,6 +1247,7 @@ public class SettingsAndCustomizationStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.CUSTOMIZATIONS_CATALOG,
+            failed = failedWrite(_state.value.customizationsHostName) { lang -> lang.t("install the plugin", "安装插件") },
             onUnsupported = ::recordCapabilityError,
             rollback = { _state.update { it.copy(customizations = previous) } },
         ) { rpc ->
@@ -1268,6 +1286,16 @@ public class SettingsAndCustomizationStore(
         runCatching {
             preferencesStore.putString(KEY_CACHED_MODEL_CATALOG, persistenceJson.encodeToString(result))
         }
+    }
+
+    private fun failedWrite(computer: String?, couldnt: (AppLanguage) -> String): FailedWrite {
+        val lang = _state.value.appearance.language
+        return FailedWrite(couldnt(lang), computer, lang)
+    }
+
+    private fun permissionNotSaved(computer: String?, couldnt: (AppLanguage) -> String): FailedWrite {
+        val lang = _state.value.appearance.language
+        return FailedWrite(couldnt(lang), computer, lang, withoutReason = UeWords.couldntSavePermissions(lang))
     }
 
     private fun recordCapabilityError(message: String) {

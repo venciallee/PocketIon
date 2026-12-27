@@ -1925,7 +1925,7 @@ class CloudRelayAuthAndSyncRegressionTest {
             ),
         )
         assertEquals(
-            "Desktop offline or tunnel disconnected",
+            "Computer offline or Remote Control off",
             ConnectionPowerPolicy.formatConciseOfflineReason(
                 isDeviceNetworkReachable = true,
                 requiresCloudSignIn = false,

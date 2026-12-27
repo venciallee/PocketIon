@@ -240,14 +240,12 @@ public struct AntigravityMarkdownView: View {
     public let variant: MarkdownRenderVariant
     public let store: AntigravitySessionStore?
     public let foregroundOpacity: Double
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appLanguage) private var lang
+    @Environment(\.pocketIonToastStore) private var toastStore
     @Environment(\.antigravityInspectArtifact) private var parentInspectArtifact
     @Environment(\.antigravityShowDesktopOnlyLinkNotice) private var parentShowDesktopOnlyLinkNotice
     @Environment(\.antigravityInlineTextSelectionEnabled) private var inlineTextSelectionEnabled
 
-    @State private var copiedRefLabel: String? = nil
-    @State private var copyGeneration: Int = 0
     @State private var inspectedArtifactURI: String? = nil
     @State private var desktopOnlyLinkNotice: MarkdownDesktopOnlyLinkKind? = nil
 
@@ -269,16 +267,7 @@ public struct AntigravityMarkdownView: View {
                 markdownBody
             } else {
                 markdownBody
-                    .sheet(
-                        isPresented: Binding(
-                            get: { inspectedArtifactURI != nil },
-                            set: { if !$0 { inspectedArtifactURI = nil } }
-                        )
-                    ) {
-                        if let uri = inspectedArtifactURI {
-                            RemoteArtifactPreviewSheet(uri: uri, store: store)
-                        }
-                    }
+                    .remoteArtifactCover(uri: $inspectedArtifactURI, store: store)
             }
         }
         if parentShowDesktopOnlyLinkNotice != nil {
@@ -293,7 +282,7 @@ public struct AntigravityMarkdownView: View {
                     ),
                     presenting: desktopOnlyLinkNotice
                 ) { _ in
-                    Button(lang.t("OK", "知道了"), role: .cancel) {
+                    Button(PocketIonWords.done(lang), role: .cancel) {
                         desktopOnlyLinkNotice = nil
                     }
                 } message: { kind in
@@ -318,22 +307,6 @@ public struct AntigravityMarkdownView: View {
                 }
             }
             .opacity(foregroundOpacity < 0.999 ? foregroundOpacity : 1)
-
-            if let copiedRefLabel {
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.statusDone)
-                    Text(lang.t("Copied \(copiedRefLabel)", "已复制 \(copiedRefLabel)"))
-                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(AntigravityTheme.inkLabel)
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(AntigravityTheme.surfaceElevated, in: Capsule())
-                .transition(.opacity)
-            }
         }
         .tint(AntigravityTheme.accentPeriwinkle)
         .environment(\.openURL, OpenURLAction { url in
@@ -366,17 +339,7 @@ public struct AntigravityMarkdownView: View {
                         return
                     }
                     MarkdownClipboardHelper.copyText(MarkdownLinkFormatting.cleanDisplayPath(targetRef))
-                    copyGeneration += 1
-                    let currentGen = copyGeneration
-                    withAnimation(AntigravityMotion.fade(0.16, reduceMotion: reduceMotion)) {
-                        copiedRefLabel = shortBadge
-                    }
-                    try? await Task.sleep(for: .seconds(1.8))
-                    if copyGeneration == currentGen {
-                        withAnimation(AntigravityMotion.fade(0.16, reduceMotion: reduceMotion)) {
-                            copiedRefLabel = nil
-                        }
-                    }
+                    toastStore?.postActionFeedback(.copied(en: "Copied \(shortBadge)", zh: "已复制 \(shortBadge)"))
                 }
                 return .handled
             }

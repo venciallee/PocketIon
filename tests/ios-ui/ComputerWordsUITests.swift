@@ -1,0 +1,174 @@
+import XCTest
+
+/// What Plugins, Automations, the change review and the version notice say about a computer: its name, or "your
+/// computer", what helps, and never a code. Waiting shows no word, but VoiceOver says one.
+///
+/// Android twin: `ComputerWordsUiTest.kt`.
+extension AntigravityInteractiveUITests {
+    private static let loadFailed = "diff-load-failed"
+
+    @MainActor
+    func testPluginsSayWhichComputerIsMissingAndWhatHelps() throws {
+        var app = openWordState("plugins-offline")
+        assertSays(["Studio Mac is offline", "Connect it to see its plugins."], in: app)
+        XCTAssertTrue(app.buttons["Retry"].firstMatch.exists)
+
+        app = openWordState("plugins-not-paired")
+        assertSays(["Not connected", "Connect a computer to see its plugins."], in: app)
+
+        app = openWordState("plugins-failed", computer: "none", language: "zh-Hans")
+        assertSays(["无法加载插件", "你的电脑没有回应。"], in: app)
+        XCTAssertTrue(app.buttons["重试"].firstMatch.exists)
+    }
+
+    @MainActor
+    func testWaitingForPluginsShowsNoWordAndVoiceOverSaysOne() throws {
+        let app = openWordState("plugins-waiting")
+        let card = app.descendants(matching: .any)["customizations-loading-card"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        XCTAssertEqual(card.label, "Loading plugins")
+        let words = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'loading'"))
+        XCTAssertEqual(words.count, 0, "Only the ring is on the screen")
+    }
+
+    @MainActor
+    func testAutomationsWaitForTheComputerByItsName() throws {
+        var app = openWordState("automations-waiting")
+        assertSays(["Waiting for a connection to Studio Mac."], in: app)
+
+        app = openWordState("automations-not-paired")
+        assertSays(
+            ["Pair a computer to use automations", "Connect a computer in Settings to see, create and run automations."],
+            in: app
+        )
+
+        app = openWordState("automations-offline", computer: "none", language: "zh-Hans")
+        assertSays(["你的电脑离线，无法读取其自动化。"], in: app)
+    }
+
+    @MainActor
+    func testRefusedChangesNameTheComputerAndShowNoCode() throws {
+        var app = openWordState("changes-none")
+        XCTAssertTrue(app.descendants(matching: .any)[Self.loadFailed].firstMatch.waitForExistence(timeout: 10))
+        assertSays(
+            ["Studio Mac refused access", "Sign in again on Studio Mac, then retry.", "Studio Mac can’t load changes"],
+            in: app
+        )
+        assertNowhere(["401", "403", "HTTP", "host"], in: app)
+
+        app = openWordState("changes-none", computer: "none", language: "zh-Hans")
+        assertSays(["你的电脑拒绝了访问", "请在你的电脑上重新登录，然后重试。", "无法加载变更"], in: app)
+        assertNowhere(["主机", "桌面", "你的电脑 "], in: app)
+    }
+
+    /// Nobody refused anything when only the Google sign-in of the phone has run out.
+    @MainActor
+    func testAnExpiredGoogleSignInIsNotCalledARefusal() throws {
+        var app = openWordState("changes-old")
+        assertSays(["Couldn’t refresh · Your Google sign-in has expired. Sign in again, then retry."], in: app)
+
+        app = openWordState("changes-none")
+        assertSays(["Couldn’t load changes", "Your Google sign-in has expired. Sign in again, then retry."], in: app)
+    }
+
+    @MainActor
+    func testWaitingForTheLinesOfAFileShowsNoWordAndVoiceOverSaysOne() throws {
+        let app = openWordState("changes-old")
+        let rows = app.descendants(matching: .any)["diff-file-lines-loading"].firstMatch
+        XCTAssertTrue(rows.waitForExistence(timeout: 10))
+        XCTAssertEqual(rows.label, "Loading the changes of this file")
+        assertNowhere(["Loading", "Fetching"], in: app)
+    }
+
+    @MainActor
+    func testPermissionsOfCloudAreCalledCloudAndUseTheNamesOfTheirRows() throws {
+        var app = openWordState("permissions-cloud")
+        assertSays(["Cloud permissions"], in: app)
+        assertNowhere(["Remote"], in: app)
+
+        app = openWordState("permissions-cloud", language: "zh-Hans")
+        assertSays(["云端权限", "极速", "「极速」会跳过新云端对话的所有命令确认。"], in: app)
+        assertNowhere(["远程", "Turbo"], in: app)
+    }
+
+    /// A text that is cut keeps its whole label, so only its height tells.
+    @MainActor
+    func testSentencesWithALongNameWrapWithTheLargestText() throws {
+        let name = "Alexander’s MacBook Pro"
+        let sentences = [
+            ("automation-run", "Waiting for \(name) to record this run…"),
+            ("automation-card", "\(name) refused this device. Check the pairing token or pair again."),
+            ("changes-old", "Syncing changes from \(name)"),
+        ]
+        for (state, sentence) in sentences {
+            let app = openWordState(state, computer: name, largeText: true)
+            let text = app.staticTexts[sentence].firstMatch
+            XCTAssertTrue(text.waitForExistence(timeout: 10), "Missing: \(sentence)")
+            XCTAssertGreaterThan(text.frame.height, 28, "One line isn’t enough for: \(sentence)")
+        }
+    }
+
+    @MainActor
+    func testVersionNoticeNamesTheComputerAlsoWithTheLargestText() throws {
+        var app = openWordState("versions")
+        assertBannerSays(["Studio Mac has Antigravity 2.36.0", "Couldn’t confirm the Antigravity version"], in: app)
+        assertBannerSays(["Commit and push · Project file search (@) needs a newer Antigravity"], in: app)
+        // No pill says “Needs an update” any more: the notice does, and its button says what helps.
+        assertBannerSays(["Studio Mac has Antigravity 2.31.0 (recommended 2.34.0 or later)"], in: app)
+        assertBannerButtons(["How to update", "Update PocketIon", "Retry"], in: app)
+        assertNowhere(["PC", "desktop"], in: app)
+
+        app = openWordState("versions", computer: "none", language: "zh-Hans", largeText: true)
+        assertBannerSays(["你的电脑当前为 Antigravity 2.36.0"], in: app)
+        assertBannerButtons(["查看更新步骤", "更新 PocketIon", "重试"], in: app)
+        assertNowhere(["桌面端", "电脑端"], in: app)
+    }
+
+    // MARK: - Helpers
+
+    private func openWordState(
+        _ state: String,
+        computer: String = "Studio Mac",
+        language: String = "en",
+        largeText: Bool = false
+    ) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--ui-showcase", "word-states", "--word-state", state, "--word-computer", computer,
+            "--ui-appearance", "dark", "--ui-language", language,
+        ]
+        if largeText {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
+        }
+        app.launch()
+        return app
+    }
+
+    private func assertSays(_ texts: [String], in app: XCUIApplication, line: UInt = #line) {
+        for text in texts {
+            XCTAssertTrue(app.staticTexts[text].firstMatch.waitForExistence(timeout: 10), "Missing: \(text)", line: line)
+        }
+    }
+
+    /// VoiceOver reads both lines of a banner in one go, so one line is only a part of the label.
+    private func assertBannerSays(_ texts: [String], in app: XCUIApplication, line: UInt = #line) {
+        for text in texts {
+            let words = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+            XCTAssertTrue(words.waitForExistence(timeout: 10), "Missing: \(text)", line: line)
+        }
+    }
+
+    /// The one button of each notice says what helps.
+    private func assertBannerButtons(_ titles: [String], in app: XCUIApplication, line: UInt = #line) {
+        let buttons = app.buttons.matching(identifier: "btn-compat-banner-action")
+        XCTAssertTrue(buttons.firstMatch.waitForExistence(timeout: 10), "No notice has a button", line: line)
+        XCTAssertEqual(Set(buttons.allElementsBoundByIndex.map(\.label)), Set(titles), line: line)
+    }
+
+    private func assertNowhere(_ parts: [String], in app: XCUIApplication, line: UInt = #line) {
+        for part in parts {
+            let found = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", part))
+            XCTAssertEqual(found.count, 0, "On the screen: \(part)", line: line)
+        }
+    }
+}

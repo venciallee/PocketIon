@@ -1353,6 +1353,8 @@ public actor AntigravityRPCClient {
         public let accountPlanDisplayName: String?
         public let isStarterOrFreeTier: Bool
         public let upgradeSubscriptionUri: String?
+        /// Why the computer's own list isn't in it. Only without `isFromLiveServer`, and not stored.
+        public let failure: SheetListFailure?
 
         public init(
             models: [CascadeModelConfig],
@@ -1362,7 +1364,8 @@ public actor AntigravityRPCClient {
             isFromLiveServer: Bool = true,
             accountPlanDisplayName: String? = nil,
             isStarterOrFreeTier: Bool = false,
-            upgradeSubscriptionUri: String? = nil
+            upgradeSubscriptionUri: String? = nil,
+            failure: SheetListFailure? = nil
         ) {
             self.models = models
             self.defaultModelId = defaultModelId
@@ -1372,6 +1375,7 @@ public actor AntigravityRPCClient {
             self.accountPlanDisplayName = accountPlanDisplayName
             self.isStarterOrFreeTier = isStarterOrFreeTier
             self.upgradeSubscriptionUri = upgradeSubscriptionUri
+            self.failure = failure
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -1389,6 +1393,7 @@ public actor AntigravityRPCClient {
             self.accountPlanDisplayName = try c.decodeIfPresent(String.self, forKey: .accountPlanDisplayName)
             self.isStarterOrFreeTier = try c.decodeIfPresent(Bool.self, forKey: .isStarterOrFreeTier) ?? false
             self.upgradeSubscriptionUri = try c.decodeIfPresent(String.self, forKey: .upgradeSubscriptionUri)
+            self.failure = nil
         }
     }
 
@@ -4416,6 +4421,33 @@ public actor AntigravityRPCClient {
         return formatted.joined(separator: " ")
     }
 
+    /// One of the methods that may have the list of models.
+    private func askForModels(
+        _ method: String, _ body: [String: JSONValue]
+    ) async -> Result<[String: JSONValue], any Error> {
+        do {
+            return .success(
+                try await callUnaryJSON(
+                    method: method,
+                    body: body,
+                    allowCrossHostFailover: true,
+                    timeoutInterval: 7.0,
+                    respectNegativeCache: false
+                )
+            )
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    /// A rejected sign-in explains the others. A method the computer is too old for is no reason.
+    private func whyNoModels(_ errors: [any Error]) -> SheetListFailure? {
+        let failures = errors
+            .filter { !SheetListFailure.isCancellation($0) }
+            .compactMap { SheetListFailure.from($0, channel: channel) }
+        return failures.first { $0.kind == .signIn } ?? failures.first
+    }
+
     public func fetchModelCatalog(
         forceRefresh: Bool = false,
         preferCloud: Bool = false
@@ -4496,13 +4528,7 @@ public actor AntigravityRPCClient {
 
         // 1. Query `GetUserStatus`, `RetrieveUserQuotaSummary` (authoritative weekly + 5h dual-pool
         // quota with `forceRefresh` support), and `GetAllCustomAgentConfigs` IN PARALLEL.
-        async let statusTask: [String: JSONValue]? = try? callUnaryJSON(
-            method: "GetUserStatus",
-            body: cleanMetaReq,
-            allowCrossHostFailover: true,
-            timeoutInterval: 7.0,
-            respectNegativeCache: false
-        )
+        async let statusTask = askForModels("GetUserStatus", cleanMetaReq)
         async let quotaSummaryTask: [String: JSONValue]? = try? callUnaryJSON(
             method: "RetrieveUserQuotaSummary",
             body: quotaSummaryReq,
@@ -4517,7 +4543,19 @@ public actor AntigravityRPCClient {
             timeoutInterval: 5.0
         )
 
-        let (statusResp, quotaSummaryResp, agentResp) = await (statusTask, quotaSummaryTask, agentsTask)
+        let (status, quotaSummaryResp, agentResp) = await (statusTask, quotaSummaryTask, agentsTask)
+        // The list can come from several methods, so one that fails only counts when none of them had it.
+        var errors: [any Error] = []
+        func answer(_ result: Result<[String: JSONValue], any Error>) -> [String: JSONValue]? {
+            switch result {
+            case .success(let answer):
+                return answer
+            case .failure(let error):
+                errors.append(error)
+                return nil
+            }
+        }
+        let statusResp = answer(status)
 
         var userStatusSlice: DecodedModelCatalogSlice? = nil
         if let statusResp {
@@ -4530,34 +4568,20 @@ public actor AntigravityRPCClient {
         if userStatusSlice == nil || userStatusSlice?.models.isEmpty == true {
             var fetchedSlice: DecodedModelCatalogSlice? = nil
 
-            if let obj = try? await callUnaryJSON(
-                method: "GetCascadeModelConfigData",
-                body: cleanMetaReq,
-                allowCrossHostFailover: true,
-                timeoutInterval: 7.0,
-                respectNegativeCache: false
-            ), let slice = Self.parseClientModelConfigsResponse(obj, accountTier: accountTier), !slice.models.isEmpty {
+            if let obj = answer(await askForModels("GetCascadeModelConfigData", cleanMetaReq)),
+               let slice = Self.parseClientModelConfigsResponse(obj, accountTier: accountTier), !slice.models.isEmpty {
                 fetchedSlice = slice
             }
 
             if fetchedSlice == nil,
-               let obj = try? await callUnaryJSON(
-                   method: "GetCascadeModelConfigs",
-                   body: refreshMetaReq,
-                   allowCrossHostFailover: true,
-                   timeoutInterval: 7.0,
-                   respectNegativeCache: false
-               ), let slice = Self.parseClientModelConfigsResponse(obj, accountTier: accountTier), !slice.models.isEmpty {
+               let obj = answer(await askForModels("GetCascadeModelConfigs", refreshMetaReq)),
+               let slice = Self.parseClientModelConfigsResponse(obj, accountTier: accountTier), !slice.models.isEmpty {
                 fetchedSlice = slice
             }
 
             if fetchedSlice == nil && (userStatusSlice?.models.isEmpty != false),
-               let availWrapper = try? await callUnaryJSON(
-                   method: "GetAvailableModels",
-                   body: ["forceRefresh": .bool(forceRefresh)],
-                   allowCrossHostFailover: true,
-                   timeoutInterval: 7.0,
-                   respectNegativeCache: false
+               let availWrapper = answer(
+                   await askForModels("GetAvailableModels", ["forceRefresh": .bool(forceRefresh)])
                ) {
                 let slice = Self.parseAvailableModelsResponse(availWrapper, accountTier: accountTier)
                 if !slice.models.isEmpty {
@@ -4656,7 +4680,8 @@ public actor AntigravityRPCClient {
             isFromLiveServer: isFromLiveServer,
             accountPlanDisplayName: accountTier?.planDisplayName ?? parsedQuota?.planDisplayName,
             isStarterOrFreeTier: accountTier?.isStarterOrFreeTier ?? false,
-            upgradeSubscriptionUri: accountTier?.upgradeSubscriptionUri
+            upgradeSubscriptionUri: accountTier?.upgradeSubscriptionUri,
+            failure: isFromLiveServer ? nil : whyNoModels(errors)
         )
     }
 

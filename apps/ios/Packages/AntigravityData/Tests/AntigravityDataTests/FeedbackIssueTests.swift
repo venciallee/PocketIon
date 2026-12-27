@@ -84,7 +84,7 @@ final class FeedbackIssueTests: XCTestCase {
         let body = FeedbackMarkdownBuilder.issueBody(for: draft, environment: env)
         XCTAssertTrue(body.contains("### What happened"))
         XCTAssertTrue(body.contains("### Environment"))
-        XCTAssertTrue(body.contains("Antigravity Desktop:** unknown · LAN"))
+        XCTAssertTrue(body.contains("- **Antigravity:** unknown · LAN"))
         XCTAssertTrue(body.contains("`PI-STREAM-RESET · 2m ago`"))
         XCTAssertTrue(body.contains("<sub>Sent from PocketIon with /feedback</sub>"))
 
@@ -131,6 +131,17 @@ final class FeedbackIssueTests: XCTestCase {
         )
         XCTAssertEqual(FeedbackMarkdownBuilder.mapHTTPStatus(504), .timedOut)
         XCTAssertEqual(FeedbackMarkdownBuilder.mapHTTPStatus(502), .offlineOrServer(statusCode: 502))
+    }
+
+    func testAFailedReportShowsNoCodeAndCallsTheActionRetry() {
+        let failed = FeedbackGitHubError.offlineOrServer(statusCode: 500)
+        XCTAssertEqual(failed.localizedDetail(for: .english), "Nothing was posted. Your report is kept.")
+        XCTAssertEqual(failed.localizedDetail(for: .zhHans), "尚未提交，你的内容已保留。")
+        XCTAssertEqual(FeedbackGitHubError.unknown("").localizedHeadline(for: .zhHans), "无法提交 Issue")
+        let errors: [FeedbackGitHubError] = [failed, .unauthorized, .timedOut, .forbiddenOrRateLimited(retryAfterSeconds: nil)]
+        for error in errors {
+            XCTAssertFalse(error.localizedDetail(for: .english).lowercased().contains("try again"), "\(error)")
+        }
     }
 
     func testRemoteHostAndRelayInstanceDefaultToEmptyUnknownVersion() {

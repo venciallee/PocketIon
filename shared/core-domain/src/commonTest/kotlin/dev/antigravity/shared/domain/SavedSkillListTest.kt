@@ -344,4 +344,22 @@ class SavedSkillListTest {
         FileBackedProjectionStorage(files).saveSkillInventories(emptyList())
         assertFalse(name in files.files, "An empty list leaves no file behind")
     }
+
+    @Test
+    fun `a saved-only read that fails late leaves the computer offline on the page`() = runTest {
+        withContext(Dispatchers.Default) {
+            val app = desktop.connect(desktop.startApp())
+            val gate = CompletableDeferred<Unit>().also { desktop.firstPluginsGate = it }
+            val connecting = async { app.refreshCustomizations(skillRead = SkillRead.SAVED_ONLY) }
+            withTimeout(20_000L) { while (desktop.calls("GetAllPlugins") == 0) delay(10) }
+
+            app.settingsStore.setCustomizationsDisconnected(scopeKey = "global", hostName = "demo-mac", message = "demo-mac is offline")
+            gate.complete(Unit)
+            connecting.await()
+
+            val state = app.settingsStore.state.value
+            assertEquals(CustomizationsLoadPhase.DISCONNECTED, state.customizationsLoadPhase)
+            assertEquals("demo-mac is offline", state.customizationsErrorMessage)
+        }
+    }
 }

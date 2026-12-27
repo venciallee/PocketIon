@@ -124,20 +124,55 @@ final class SheetListStateTests: XCTestCase {
         let other = SheetListFailure(kind: .other, detail: "HTTP 500: internal")
         XCTAssertEqual(other.message(computer: "MacBook Pro", language: .english), "MacBook Pro answered with an error.")
         XCTAssertEqual(other.message(computer: "MacBook Pro", language: .zhHans), "MacBook Pro 返回了错误。")
-        XCTAssertEqual(other.message(computer: "", language: .english), "The computer answered with an error.")
+        XCTAssertEqual(other.message(computer: "", language: .english), "Your computer answered with an error.")
+    }
+
+    func testWhyInOneLine() {
+        func why(_ failure: SheetListFailure, isOffline: Bool, _ language: AppLanguage = .english) -> String {
+            failure.why(computer: "MacBook Pro", isOffline: isOffline, language: language)
+        }
+        XCTAssertEqual(why(noAnswer, isOffline: false), "MacBook Pro didn’t answer.")
+        XCTAssertEqual(why(noAnswer, isOffline: true), "MacBook Pro is offline")
+        XCTAssertEqual(why(noAnswer, isOffline: true, .zhHans), "MacBook Pro 已离线")
+        XCTAssertEqual(why(signIn, isOffline: true), "Sign in again on MacBook Pro, then retry.", "Only this can be done")
     }
 
     func testAComputerWithoutAName() {
-        XCTAssertEqual(noAnswer.message(computer: " ", language: .english), "The computer didn’t answer.")
-        XCTAssertEqual(signIn.message(computer: " ", language: .english), "Sign in again on the computer, then retry.")
-        XCTAssertEqual(signIn.message(computer: "", language: .zhHans), "请在 电脑 上重新登录，然后重试。")
+        XCTAssertEqual(noAnswer.message(computer: " ", language: .english), "Your computer didn’t answer.")
+        XCTAssertEqual(signIn.message(computer: " ", language: .english), "Sign in again on your computer, then retry.")
+        XCTAssertEqual(signIn.message(computer: "", language: .zhHans), "请在你的电脑上重新登录，然后重试。")
         XCTAssertEqual(
             state(hasRows: true, isOffline: true, computer: "").lastRow,
-            .note("The computer is offline")
+            .note("Your computer is offline")
         )
         XCTAssertEqual(
             state(failure: signIn, computer: ""),
-            failed("Couldn’t load artifacts", "Sign in again on the computer, then retry.")
+            failed("Couldn’t load artifacts", "Sign in again on your computer, then retry.")
         )
+    }
+
+    /// A folder that couldn't be read comes back as words only. A rejected sign-in must not end as an empty folder.
+    func testAFailureThatIsOnlyWords() {
+        XCTAssertNil(SheetListFailure.from(message: nil))
+        XCTAssertNil(SheetListFailure.from(message: "  \n"))
+        for words in ["Unauthorized", "Unauthorized (401/403).", "HTTP 401", "http error 403: forbidden", "HTTP 403: /srv/connection-pool"] {
+            XCTAssertEqual(SheetListFailure.from(message: words)?.kind, .signIn, words)
+        }
+        for words in ["The request timed out.", "Host is offline", "The network connection was lost.", "HTTP 503", "HTTP -1: reset"] {
+            XCTAssertEqual(SheetListFailure.from(message: words)?.kind, .noAnswer, words)
+        }
+        XCTAssertEqual(SheetListFailure.from(message: "HTTP 500: internal")?.kind, .other)
+        // The name of a folder says nothing about the reason.
+        for words in [
+            "HTTP 500: open /Users/dev/app-403: permission denied",
+            "HTTP 500: /srv/connection-pool is offline",
+            "Couldn’t read /Users/dev/app-403",
+            "Couldn’t read /srv/connection-pool",
+        ] {
+            XCTAssertEqual(SheetListFailure.from(message: words)?.kind, .other, words)
+        }
+        let google = SheetListFailure.from(message: "Session expired", needsGoogleSignIn: true)
+        XCTAssertEqual(google?.kind, .signIn)
+        XCTAssertEqual(google?.message(computer: "MacBook Pro", language: .english), googleSignIn.message(computer: "MacBook Pro", language: .english))
     }
 }

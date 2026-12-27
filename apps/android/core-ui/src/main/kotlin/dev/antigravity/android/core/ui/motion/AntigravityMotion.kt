@@ -258,13 +258,9 @@ object AntigravityMotion {
         const val ROW_STAGGER_STEP_MS: Int = 30
         const val ROW_STAGGER_MAX_COUNT: Int = 5
         val RowRiseDistance: Dp = 8.dp
-        const val SCRIM_DARK_ALPHA: Float = 0.35f
-        const val SCRIM_LIGHT_ALPHA: Float = 0.18f
         const val POPOVER_INITIAL_SCALE: Float = 0.92f
         const val PREDICTIVE_BACK_MIN_SCALE: Float = 0.90f
         const val REDUCED_MOTION_FADE_MS: Int = UeSpec.Motion.Base.FADE
-
-        fun scrimAlpha(isDark: Boolean): Float = if (isDark) SCRIM_DARK_ALPHA else SCRIM_LIGHT_ALPHA
 
         fun rowStaggerDelayMs(index: Int): Int =
             index.coerceIn(0, ROW_STAGGER_MAX_COUNT - 1) * ROW_STAGGER_STEP_MS

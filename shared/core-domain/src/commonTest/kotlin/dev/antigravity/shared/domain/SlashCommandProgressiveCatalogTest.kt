@@ -152,12 +152,12 @@ class SlashCommandProgressiveCatalogTest {
             coordinator.awaitLive("/mcp-prompt")
 
             assertEquals(builtIns.toSet() + "/mcp-prompt", coordinator.matches("/").toSet())
-            assertTrue(coordinator.isAwaitingSlashMatches("/repo-a", hasMatches = false, isRemoteAgent = false))
-            assertFalse(coordinator.isAwaitingSlashMatches("/repo-a", hasMatches = false, isRemoteAgent = true))
+            assertEquals(emptyList(), coordinator.matches("/repo-a"))
+            assertTrue(coordinator.settingsStore.state.value.isRefreshingSlashCommands)
 
             gate.complete(Unit)
             refresh.await()
-            assertFalse(coordinator.isAwaitingSlashMatches("/zzz", hasMatches = false, isRemoteAgent = false))
+            assertFalse(coordinator.settingsStore.state.value.isRefreshingSlashCommands)
             assertEquals(listOf("/shared-skill", "/repo-a-skill", "/mcp-prompt"), coordinator.live())
         }
     }

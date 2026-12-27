@@ -73,6 +73,7 @@ import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
@@ -86,8 +87,10 @@ import dev.antigravity.shared.model.ActionFeedback
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.ComposerAttachmentChip
+import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -180,13 +183,12 @@ fun AndroidShareIntakeScreen(
         mutableStateOf(selectedProject?.defaultBranchName ?: "main")
     }
 
-    val desktopFallback = tr("Desktop", "桌面端")
-    val hostLabel = remember(hostScope, connectionState.activeHost, desktopFallback) {
+    val lang = LocalAppLanguage.current
+    val hostLabel = remember(hostScope, connectionState.activeHost, lang) {
         when (hostScope) {
-            is AgentsHostFilterScope.LocalHost -> hostScope.name.ifBlank { desktopFallback }
-            is AgentsHostFilterScope.AntigravityCloud -> "Antigravity Cloud"
-            is AgentsHostFilterScope.AllHosts ->
-                connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() } ?: desktopFallback
+            is AgentsHostFilterScope.LocalHost -> ComputerWords.label(hostScope.name, lang)
+            is AgentsHostFilterScope.AntigravityCloud -> UeWords.cloud(lang)
+            is AgentsHostFilterScope.AllHosts -> ComputerWords.label(connectionState.activeHost?.hostname, lang)
         }
     }
     val projectLabel = selectedProject?.name?.takeIf { it.isNotBlank() }
@@ -339,7 +341,7 @@ fun AndroidShareIntakeScreen(
                     onClick = { hostMenuExpanded = true },
                     leadingDotSlot = if (isHostOnline) PocketIonAccentSlot.EMERALD else PocketIonAccentSlot.NEUTRAL,
                     showDropdownChevron = true,
-                    contentDescription = tr("Host", "主机"),
+                    contentDescription = tr("Computer", "电脑"),
                     modifier = Modifier.testTag("share-chip-host"),
                 )
                 DropdownMenu(
@@ -394,7 +396,7 @@ fun AndroidShareIntakeScreen(
                     DropdownMenuItem(
                         text = {
                             Text(
-                                text = tr("Antigravity Cloud", "Antigravity 云端"),
+                                text = UeWords.cloud(lang),
                                 style = type.bodyMedium,
                                 color = colors.inkReading,
                             )

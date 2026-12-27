@@ -1,6 +1,7 @@
 package dev.antigravity.shared.domain
 
 import dev.antigravity.shared.model.AgentsHostFilterScope
+import dev.antigravity.shared.model.ConversationPlace
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
 import dev.antigravity.shared.protocol.HostBusinessSyncState
@@ -26,6 +27,14 @@ public data class HostStatusShown(
     /** It is lost or tried again, but not for long enough to show it. Whatever explains that waits as well. */
     public fun isLossTooShortToShow(known: HostStatusInput): Boolean =
         (known.fact == HostFact.OFFLINE || known.fact == HostFact.TRYING) && state != HostShown.OFFLINE && state != HostShown.TRYING
+
+    /** The same for "Where it runs", which only says whether the computer can be reached. */
+    public val place: ConversationPlace.State
+        get() = when (state) {
+            HostShown.ONLINE, HostShown.CATCHING_UP, HostShown.SYNCING, HostShown.DELAYED -> ConversationPlace.State.ONLINE
+            HostShown.TRYING -> ConversationPlace.State.RECONNECTING
+            HostShown.OFFLINE -> ConversationPlace.State.OFFLINE
+        }
 
     /**
      * On a page that wasn't sent yet. Send follows the fact, the words wait like the capsule does: a loss that is over in a

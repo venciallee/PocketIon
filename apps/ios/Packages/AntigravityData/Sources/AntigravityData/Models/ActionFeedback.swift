@@ -8,6 +8,8 @@ public enum ActionFeedbackKind: String, Sendable, Equatable, Hashable {
     case markRead
     case sync
     case copyID
+    /// Says in sentences what went wrong, or what the computer can't do yet.
+    case notice
     case general
 }
 
@@ -46,15 +48,15 @@ public enum HostRemovalFailure: Sendable, Equatable {
     public var reason: (en: String, zh: String) {
         switch self {
         case .hostOnline:
-            return ("Turn off Remote Control on it first", "请先在该电脑上关闭远程控制")
+            return ("Turn off Remote Control on it first", "请先在该电脑上关闭 Remote Control")
         case .hostInUse:
-            return ("It's in use. Sign out & disconnect instead", "正在使用中，请改用“退出登录并断开连接”")
+            return ("It’s in use. Sign out & disconnect instead", "正在使用中，请改用“退出登录并断开连接”")
         case .signInExpired:
             return ("Google sign-in expired", "Google 登录已过期")
-        case .serverError(let statusCode):
-            return ("Google returned an error (\(statusCode))", "Google 服务返回错误（\(statusCode)）")
+        case .serverError:
+            return ("Google had a problem", "Google 服务出错")
         case .unreachable:
-            return ("Couldn't reach Google", "无法连接 Google")
+            return ("Couldn’t reach Google", "无法连接 Google")
         }
     }
 
@@ -67,12 +69,14 @@ public enum HostRemovalFailure: Sendable, Equatable {
     }
 }
 
-/// App-level transient result toast payload.
+/// App-level transient result toast payload. How long it stays is in `PocketIonSpec.Toast`: longer with an action, so there
+/// is time to read it and reach its button, and longest for a notice.
 /// Pure Swift 6 model (no UIKit/SwiftUI); callbacks are held separately by the store.
 public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
     public static let pendingSpinnerDelayMilliseconds: UInt64 = 600
-    public static let autoDismissNoActionMilliseconds: UInt64 = 2000
-    public static let autoDismissWithActionMilliseconds: UInt64 = 3000
+    public static let autoDismissNoActionMilliseconds: UInt64 = PocketIonSpec.Toast.plain
+    public static let autoDismissWithActionMilliseconds: UInt64 = PocketIonSpec.Toast.withAction
+    public static let autoDismissNoticeMilliseconds: UInt64 = PocketIonSpec.Toast.notice
 
     public let id: String
     public let kind: ActionFeedbackKind
@@ -114,6 +118,12 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
         return hasAction ? autoDismissWithActionMilliseconds : autoDismissNoActionMilliseconds
     }
 
+    /// How long it stays, `nil` until it is closed. With VoiceOver nobody reaches a button in three seconds,
+    /// so a toast that has one waits.
+    public func dismissAfterMilliseconds(isScreenReaderOn: Bool) -> UInt64? {
+        isScreenReaderOn && action != nil ? nil : autoDismissMilliseconds
+    }
+
     public func localizedText(isChinese: Bool) -> String {
         isChinese ? textZh : textEn
     }
@@ -133,27 +143,32 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
             case .markRead: return "checkmark.circle.fill"
             case .sync: return "checkmark.circle.fill"
             case .copyID: return "doc.on.doc"
+            case .notice: return "exclamationmark.triangle.fill"
             case .general: return "checkmark.circle.fill"
             }
         }
     }
 
+    /// The reason when nothing better is known.
+    public static let tryAgain: (en: String, zh: String) = (PocketIonWords.retry(.english), PocketIonWords.retry(.zhHans))
+
     public static func resolveFailureReason(
         hostName: String?,
         isHostOffline: Bool,
-        isMethodUnimplemented: Bool
+        isMethodUnimplemented: Bool,
+        otherwise: (en: String, zh: String) = tryAgain
     ) -> (en: String, zh: String) {
         if isHostOffline {
             let trimmed = hostName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if !trimmed.isEmpty {
                 return ("\(trimmed) is offline", "\(trimmed) 已离线")
             }
-            return ("Host is offline", "主机已离线")
+            return (PocketIonComputerWords.isOffline(nil, .english), PocketIonComputerWords.isOffline(nil, .zhHans))
         }
         if isMethodUnimplemented {
             return ("Needs a newer Antigravity", "需要更新版 Antigravity")
         }
-        return ("Try again", "请重试")
+        return otherwise
     }
 
     public static func pendingPin(id: String = UUID().uuidString, isPinning: Bool) -> ActionFeedback {
@@ -166,12 +181,17 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
         )
     }
 
-    public static func confirmedPin(id: String = UUID().uuidString, isPinned: Bool) -> ActionFeedback {
+    public static func confirmedPin(
+        id: String = UUID().uuidString,
+        isPinned: Bool,
+        undoActionId: String = "undo_pin"
+    ) -> ActionFeedback {
         ActionFeedback(
             id: id,
             kind: isPinned ? .pin : .unpin,
             textEn: isPinned ? "Pinned to the top" : "Unpinned",
             textZh: isPinned ? "已置顶" : "已取消置顶",
+            action: isPinned ? undo(undoActionId) : nil,
             tone: .success
         )
     }
@@ -186,9 +206,9 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
         ActionFeedback(
             id: id,
             kind: isPinning ? .pin : .unpin,
-            textEn: isPinning ? "Couldn't pin \u{00B7} \(reasonEn)" : "Couldn't unpin \u{00B7} \(reasonEn)",
-            textZh: isPinning ? "置顶失败 \u{00B7} \(reasonZh)" : "取消置顶失败 \u{00B7} \(reasonZh)",
-            action: ActionFeedbackAction(id: retryActionId, labelEn: "Try again", labelZh: "重试"),
+            textEn: isPinning ? "Couldn’t pin \u{00B7} \(reasonEn)" : "Couldn’t unpin \u{00B7} \(reasonEn)",
+            textZh: isPinning ? "无法置顶 \u{00B7} \(reasonZh)" : "无法取消置顶 \u{00B7} \(reasonZh)",
+            action: ActionFeedbackAction(id: retryActionId, labelEn: PocketIonWords.retry(.english), labelZh: PocketIonWords.retry(.zhHans)),
             tone: .error
         )
     }
@@ -213,7 +233,7 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
             kind: isArchived ? .archive : .unarchive,
             textEn: isArchived ? "Archived" : "Moved back to the list",
             textZh: isArchived ? "已归档" : "已移回列表",
-            action: isArchived ? ActionFeedbackAction(id: undoActionId, labelEn: "Undo", labelZh: "撤销") : nil,
+            action: isArchived ? undo(undoActionId) : nil,
             tone: .success
         )
     }
@@ -228,9 +248,9 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
         ActionFeedback(
             id: id,
             kind: isArchiving ? .archive : .unarchive,
-            textEn: isArchiving ? "Couldn't archive \u{00B7} \(reasonEn)" : "Couldn't unarchive \u{00B7} \(reasonEn)",
-            textZh: isArchiving ? "归档失败 \u{00B7} \(reasonZh)" : "取消归档失败 \u{00B7} \(reasonZh)",
-            action: ActionFeedbackAction(id: retryActionId, labelEn: "Try again", labelZh: "重试"),
+            textEn: isArchiving ? "Couldn’t archive \u{00B7} \(reasonEn)" : "Couldn’t unarchive \u{00B7} \(reasonEn)",
+            textZh: isArchiving ? "无法归档 \u{00B7} \(reasonZh)" : "无法取消归档 \u{00B7} \(reasonZh)",
+            action: ActionFeedbackAction(id: retryActionId, labelEn: PocketIonWords.retry(.english), labelZh: PocketIonWords.retry(.zhHans)),
             tone: .error
         )
     }
@@ -264,9 +284,9 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
         ActionFeedback(
             id: id,
             kind: .sync,
-            textEn: "Couldn't sync \u{00B7} \(reasonEn)",
-            textZh: "同步失败 \u{00B7} \(reasonZh)",
-            action: ActionFeedbackAction(id: retryActionId, labelEn: "Try again", labelZh: "重试"),
+            textEn: "Couldn’t sync \u{00B7} \(reasonEn)",
+            textZh: "无法同步 \u{00B7} \(reasonZh)",
+            action: ActionFeedbackAction(id: retryActionId, labelEn: PocketIonWords.retry(.english), labelZh: PocketIonWords.retry(.zhHans)),
             tone: .error
         )
     }
@@ -300,10 +320,10 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
         return ActionFeedback(
             id: id,
             kind: .general,
-            textEn: "Couldn't remove \(name.isEmpty ? "this computer" : name) \u{00B7} \(failure.reason.en)",
-            textZh: "\(name.isEmpty ? "移除这台电脑失败" : "移除 \(name) 失败") \u{00B7} \(failure.reason.zh)",
+            textEn: "Couldn’t remove \(name.isEmpty ? "this computer" : name) \u{00B7} \(failure.reason.en)",
+            textZh: "\(name.isEmpty ? "无法移除这台电脑" : "无法移除 \(name)") \u{00B7} \(failure.reason.zh)",
             action: failure.canRetry
-                ? ActionFeedbackAction(id: retryActionId, labelEn: "Try again", labelZh: "重试")
+                ? ActionFeedbackAction(id: retryActionId, labelEn: PocketIonWords.retry(.english), labelZh: PocketIonWords.retry(.zhHans))
                 : nil,
             tone: .error
         )
@@ -330,6 +350,40 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
             textEn: "ID copied",
             textZh: "已复制 ID",
             tone: .success
+        )
+    }
+
+    /// - Parameter en, zh: what was copied, if the page has more than one thing to copy.
+    public static func copied(
+        id: String = UUID().uuidString,
+        en: String = "Copied",
+        zh: String = "已复制"
+    ) -> ActionFeedback {
+        ActionFeedback(id: id, kind: .copyID, textEn: en, textZh: zh, tone: .success)
+    }
+
+    /// Something failed that isn't on the screen, so no row can say it. Its button does the same again.
+    /// - Parameter retryActionId: `nil` where what failed has its own button. Then it stays as long as a notice.
+    public static func failed(
+        id: String = UUID().uuidString,
+        en: String,
+        zh: String,
+        retryActionId: String?
+    ) -> ActionFeedback {
+        ActionFeedback(
+            id: id,
+            kind: .general,
+            textEn: en,
+            textZh: zh,
+            action: retryActionId.map {
+                ActionFeedbackAction(
+                    id: $0,
+                    labelEn: PocketIonWords.retry(.english),
+                    labelZh: PocketIonWords.retry(.zhHans)
+                )
+            },
+            tone: .error,
+            autoDismissMilliseconds: retryActionId == nil ? autoDismissNoticeMilliseconds : nil
         )
     }
 
@@ -372,8 +426,63 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
             kind: .markRead,
             textEn: "Marked \(count) as read",
             textZh: "已将 \(count) 项标为已读",
-            action: ActionFeedbackAction(id: undoActionId, labelEn: "Undo", labelZh: "撤销"),
+            action: undo(undoActionId),
             tone: .success
+        )
+    }
+
+    public static func markedRead(
+        id: String = UUID().uuidString,
+        undoActionId: String = "undo_mark_read"
+    ) -> ActionFeedback {
+        ActionFeedback(
+            id: id,
+            kind: .markRead,
+            textEn: "Marked as read",
+            textZh: "已标为已读",
+            action: undo(undoActionId),
+            tone: .success
+        )
+    }
+
+    public static func failedUnread(
+        id: String = UUID().uuidString,
+        isUnread: Bool,
+        reasonEn: String,
+        reasonZh: String,
+        retryActionId: String = "retry_unread"
+    ) -> ActionFeedback {
+        ActionFeedback(
+            id: id,
+            kind: .markRead,
+            textEn: isUnread ? "Couldn’t mark as unread \u{00B7} \(reasonEn)" : "Couldn’t mark as read \u{00B7} \(reasonEn)",
+            textZh: isUnread ? "无法标为未读 \u{00B7} \(reasonZh)" : "无法标为已读 \u{00B7} \(reasonZh)",
+            action: ActionFeedbackAction(
+                id: retryActionId,
+                labelEn: PocketIonWords.retry(.english),
+                labelZh: PocketIonWords.retry(.zhHans)
+            ),
+            tone: .error
+        )
+    }
+
+    /// - Parameter message: in the app's language already.
+    public static func notice(id: String, message: String) -> ActionFeedback {
+        ActionFeedback(
+            id: id,
+            kind: .notice,
+            textEn: message,
+            textZh: message,
+            tone: .error,
+            autoDismissMilliseconds: autoDismissNoticeMilliseconds
+        )
+    }
+
+    private static func undo(_ actionId: String) -> ActionFeedbackAction {
+        ActionFeedbackAction(
+            id: actionId,
+            labelEn: PocketIonWords.undo(.english),
+            labelZh: PocketIonWords.undo(.zhHans)
         )
     }
 }

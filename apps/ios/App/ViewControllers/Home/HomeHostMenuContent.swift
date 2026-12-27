@@ -34,7 +34,10 @@ struct HomeHostMenuSnapshot: Equatable {
 }
 
 /// Rows of the Home host menu, compared by `snapshot`. Use with `.equatable()`.
-/// `HomeProjectMenuContent` explains why.
+///
+/// Home re-evaluates on every host update and hands its children new closures each time. Building the rows inline
+/// replaced the open `UIMenu` on each update, and a tap that landed during a replacement was dropped. See
+/// `ChatOverflowMenuContent` for the same fix in chat.
 struct HomeHostMenuContent: View, Equatable {
     let snapshot: HomeHostMenuSnapshot
     let onSelect: (AgentsHostFilterScope) -> Void

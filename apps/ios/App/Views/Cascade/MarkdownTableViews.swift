@@ -821,19 +821,16 @@ internal struct MarkdownTableFullScreenView: View {
     }
 
     var body: some View {
-        PocketIonDocumentViewerFrame(
+        PocketIonFullScreenFrame(
             title: title,
             subtitle: lang.t(
                 "\(table.columnCount) columns, \(table.rows.count) \(table.rows.count == 1 ? "row" : "rows")",
                 "\(table.columnCount) 列，\(table.rows.count) 行"
             ),
-            titleTruncationMode: .middle,
-            closeAccessibilityLabel: lang.t("Close", "关闭"),
-            closeAccessibilityIdentifier: "markdown-table-close",
-            shareAction: .action { sharedText = written.plainText },
-            shareAccessibilityLabel: lang.t("Share", "分享"),
-            shareAccessibilityIdentifier: "markdown-table-share",
-            topBarPlacement: .dockedAboveContent,
+            standsBelowBar: true,
+            closeIdentifier: "markdown-table-close",
+            shareIdentifier: "markdown-table-share",
+            onShare: { sharedText = written.plainText },
             content: {
                 ZStack {
                     Color.clear
@@ -855,11 +852,7 @@ internal struct MarkdownTableFullScreenView: View {
                 .padding(.top, 12)
             }
         )
-        .sheet(isPresented: Binding(get: { sharedText != nil }, set: { if !$0 { sharedText = nil } })) {
-            if let sharedText {
-                MarkdownShareSheet(items: [sharedText]).ignoresSafeArea()
-            }
-        }
+        .sharesText($sharedText)
     }
 
     private func sheet(_ plan: Plan) -> some View {

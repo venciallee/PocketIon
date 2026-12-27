@@ -19,12 +19,14 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasStateDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -33,10 +35,12 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
+import androidx.test.espresso.Espresso
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.AndroidShowcaseScene
 import dev.antigravity.android.ui.AntigravityAppRoot
@@ -146,9 +150,12 @@ class AndroidUeV5BehaviorTest {
         composeRule.waitForIdle()
         val lastProject = composeRule.onAllNodes(hasTagStart("search-project-"), useUnmergedTree = true).fetchSemanticsNodes()
             .maxOf { it.boundsInRoot.bottom }
-        val chats = composeRule.onNodeWithText("Chats (", substring = true, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
-        val gap = with(composeRule.density) { (chats - lastProject).toDp() }
-        assertDp(UeSpec.Distance.SECTION.dp, gap, "projects to chats")
+        // The title is the word alone, without a count.
+        composeRule.onNodeWithText("Conversations", useUnmergedTree = true).assertIsDisplayed()
+        val firstConversation = composeRule.onAllNodes(hasTagStart("search-result-"), useUnmergedTree = true).fetchSemanticsNodes()
+            .minOf { it.boundsInRoot.top }
+        val gap = with(composeRule.density) { (firstConversation - lastProject).toDp() }
+        assertDp(BoxToBox, gap, "projects to conversations")
     }
 
     @Test
@@ -216,9 +223,9 @@ class AndroidUeV5BehaviorTest {
             val row = bounds(tag)
             return Color(screen.getPixel((x.value * scale).toInt(), ((row.top + row.bottom).value / 2 * scale).toInt()))
         }
-        // Left of the rows is the sheet itself; 3 dp inside the page margin is a row's own fill.
-        assertEquals(Color(0xFF17181A), colorAt(PageMargin / 2, "input-new-automation-name"))
-        assertEquals(Color(0xFF17181A), colorAt(PageMargin + 3.dp, "picker-automation-repeat"))
+        // Left of the rows is the sheet itself, in the colour of every sheet; 3 dp inside the page margin is a row's own fill.
+        assertEquals(Color(0xFF141517), colorAt(PageMargin / 2, "input-new-automation-name"))
+        assertEquals(Color(0xFF141517), colorAt(PageMargin + 3.dp, "picker-automation-repeat"))
         assertEquals(Color(0xFF222326), colorAt(PageMargin + 3.dp, "picker-automation-model"))
         assertEquals(Color(0xFF222326), colorAt(PageMargin + 3.dp, "input-new-automation-name"))
     }
@@ -283,7 +290,7 @@ class AndroidUeV5BehaviorTest {
 
     // region Search
 
-    private val searchSheetHeight: Dp get() = bounds("global-search-sheet").run { bottom - top }
+    private val searchTop: Dp get() = bounds("sheet-handle").top
 
     private fun coordinatorWithChats(count: Int): AntigravityCoreCoordinator {
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
@@ -308,40 +315,39 @@ class AndroidUeV5BehaviorTest {
     @Test
     fun `a short recent list makes a short search sheet and typing takes the full height`() {
         open(showcase = AndroidShowcaseScene.GLOBAL_SEARCH, coordinator = coordinatorWithChats(2))
-        val sheet = bounds("global-search-sheet")
-        val listBottom = maxOf(bounds("search-result-cas-1").bottom, bounds("search-result-cas-2").bottom)
-        assertDp(20.dp, sheet.bottom - listBottom, "space under the list")
-        assertTrue("sheet is ${searchSheetHeight.value} tall", searchSheetHeight < 360.dp)
+        assertTrue("two rows open at $searchTop", searchTop > ScreenHeight / 2)
 
         composeRule.onNodeWithTag("search-input").performSemanticsAction(SemanticsActions.RequestFocus)
         composeRule.waitForIdle()
-        val fullHeight = searchSheetHeight
+        val fullTop = searchTop
         val fieldTop = bounds("search-input").top
-        assertDp(SearchFullHeight, fullHeight, "focused sheet height")
+        assertTrue("with the field in use it is at $fullTop", fullTop <= PocketIonSheetFrameTest.FullTop)
 
         // One result, no result: the field does not move
         composeRule.onNodeWithTag("search-input").performTextInput("Conversation 2")
         composeRule.waitForIdle()
-        assertDp(fullHeight, searchSheetHeight, "sheet with one result")
+        assertDp(fullTop, searchTop, "sheet with one result")
         assertDp(fieldTop, bounds("search-input").top, "field with one result")
         composeRule.onNodeWithTag("search-input").performTextInput(" nothing like it")
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("No results for", substring = true).assertIsDisplayed()
-        assertDp(fullHeight, searchSheetHeight, "sheet without results")
+        composeRule.onNodeWithText("No matches for", substring = true).assertIsDisplayed()
+        assertDp(fullTop, searchTop, "sheet without results")
         assertDp(fieldTop, bounds("search-input").top, "field without results")
     }
 
     @Test
-    fun `a list longer than the screen takes the full height`() {
+    fun `a list longer than the screen opens at half and is full once it is scrolled`() {
         open(showcase = AndroidShowcaseScene.GLOBAL_SEARCH, coordinator = coordinatorWithChats(30))
-        assertDp(SearchFullHeight, searchSheetHeight, "sheet height")
+        assertTrue("it opens at $searchTop", searchTop >= ScreenHeight / 2 - 1.dp)
+        composeRule.pullSheetToFull()
+        assertTrue("it is at $searchTop after a scroll", searchTop <= PocketIonSheetFrameTest.FullTop)
     }
 
     @Test
     fun `tapping above a short search sheet closes it`() {
         open(showcase = AndroidShowcaseScene.GLOBAL_SEARCH, coordinator = coordinatorWithChats(1))
-        val above = bounds("global-search-sheet").top - 40.dp
-        composeRule.onNodeWithContentDescription("Close sheet").performTouchInput {
+        val above = searchTop - 40.dp
+        composeRule.onNode(isRoot() and hasAnyDescendant(hasTestTag("search-input")), useUnmergedTree = true).performTouchInput {
             click(Offset(width / 2f, above.toPx()))
         }
         composeRule.waitForIdle()
@@ -432,6 +438,9 @@ class AndroidUeV5BehaviorTest {
         composeRule.waitForIdle()
         assertEquals(false, summary("cas-1")?.isUnread)
         composeRule.onNodeWithTag("home-unread-item-cas-1").assertDoesNotExist()
+        // It stands above the composer, over the row that is held next.
+        composeRule.onNodeWithTag("action-feedback-snackbar").performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("home-unread-item-cas-2").performTouchInput { longClick() }
         composeRule.onNodeWithTag("chat-menu-delete").performClick()
@@ -491,6 +500,32 @@ class AndroidUeV5BehaviorTest {
     }
 
     @Test
+    fun `a name that is being typed outlives the row and the sheet it was asked in`() {
+        val coordinator = open(
+            verify = EsddVerifySceneCase.AGENTS_HOME,
+            coordinator = homeRows(12, CortexStepStatus.IN_PROGRESS),
+        )
+        composeRule.onNodeWithTag("home-running-overflow").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet-running-cas-12").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat-menu-rename").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("rename-dialog-input").performTextReplacement("Outbox")
+
+        showHomeRows(coordinator, 12, CortexStepStatus.DONE)
+        composeRule.onNodeWithTag("sheet-running-cas-12").assertDoesNotExist()
+        composeRule.onNodeWithTag("home-running-sheet").assertExists()
+        composeRule.onNodeWithTag("rename-dialog-input").assertTextContains("Outbox")
+
+        composeRule.onNodeWithTag("rename-dialog-save").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home-running-sheet").assertDoesNotExist()
+        val renamed = coordinator.conversationSyncStore.state.value.summaries.first { it.cascadeId == "cas-12" }
+        assertEquals("Outbox", coordinator.displayTitleForSummary(renamed))
+    }
+
+    @Test
     fun `a toast waits until the sheet over it is closed, and its Undo works`() {
         val coordinator = open(
             verify = EsddVerifySceneCase.AGENTS_HOME,
@@ -509,8 +544,9 @@ class AndroidUeV5BehaviorTest {
         composeRule.onNodeWithTag("home-unread-sheet").assertIsDisplayed()
         composeRule.onNodeWithTag("action-feedback-snackbar").assertDoesNotExist()
 
-        composeRule.onNodeWithTag("btn-close-unread-sheet").performClick()
+        Espresso.pressBack()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home-unread-sheet").assertDoesNotExist()
         composeRule.onNodeWithTag("action-feedback-snackbar").assertIsDisplayed()
         composeRule.onNodeWithTag("action-feedback-snackbar-action").performClick()
         composeRule.waitForIdle()
@@ -534,11 +570,12 @@ class AndroidUeV5BehaviorTest {
 
         composeRule.runOnIdle { coordinator.presentCapabilityNotice("The branch could not be reverted.") }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("banner-compatibility-notice").assertDoesNotExist()
+        composeRule.onNodeWithTag("action-feedback-snackbar").assertDoesNotExist()
 
-        composeRule.onNodeWithTag("btn-close-unread-sheet").performClick()
+        Espresso.pressBack()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("banner-compatibility-notice").assertIsDisplayed()
+        composeRule.onNodeWithTag("home-unread-sheet").assertDoesNotExist()
+        composeRule.onNodeWithTag("action-feedback-snackbar").assertIsDisplayed()
     }
 
     // endregion
@@ -554,8 +591,7 @@ class AndroidUeV5BehaviorTest {
         composeRule.onNodeWithText("LOCAL", substring = true).assertDoesNotExist()
         composeRule.onNodeWithTag("btn-host-popover-copy-path").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("btn-host-popover-copy-path")
-            .assert(hasStateDescription("Copied"))
+        composeRule.onNodeWithTag("btn-host-popover-copy-path").assertTextContains("Path copied")
     }
 
     // endregion
@@ -627,11 +663,9 @@ class AndroidUeV5BehaviorTest {
 
     private companion object {
         val ScreenWidth = 412.dp
+        val ScreenHeight = 915.dp
         /** From the box of one section to the next one: the gap, the title's line and what is under a title. */
         val BoxToBox = UeSpec.Distance.SECTION.dp + 20.dp + UeSpec.Distance.UNDER_TITLE.dp
         val PageMargin = 16.dp
-
-        /** 84 % of a 915 screen. */
-        val SearchFullHeight = 915.dp * 0.84f
     }
 }
