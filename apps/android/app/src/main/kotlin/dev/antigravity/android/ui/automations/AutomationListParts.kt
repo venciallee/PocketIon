@@ -73,7 +73,6 @@ import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AutomationItem
-import dev.antigravity.shared.model.AutomationListPresentation
 import dev.antigravity.shared.model.AutomationRunStatus
 import dev.antigravity.shared.model.AutomationSectionKind
 import dev.antigravity.shared.model.ComputerWords
@@ -82,6 +81,7 @@ import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.localizedTitle
+import dev.antigravity.shared.model.rowText
 
 /*
  * The parts of the Automations page (UE `v2-and-automations`). A row says what runs and when, and opens it; what you can
@@ -410,7 +410,7 @@ private fun automationRowSubtitle(item: AutomationItem, hostSuffix: String?, tim
     if (item.saysLastRun) {
         return automationLastRun(item, LocalPageNow.current, LocalAppLanguage.current, timeStyle)
     }
-    val schedule = AutomationListPresentation.rowSubtitle(item.scheduleSummary, item.projectSlug)
+    val schedule = item.rowText(LocalAppLanguage.current)
     val isNamed = hostSuffix.isNullOrBlank() || schedule.contains(hostSuffix, ignoreCase = true)
     return if (isNamed) schedule else "$schedule · $hostSuffix"
 }

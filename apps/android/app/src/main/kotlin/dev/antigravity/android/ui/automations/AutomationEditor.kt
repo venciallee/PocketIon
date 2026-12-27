@@ -49,6 +49,7 @@ import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.UeWords
+import dev.antigravity.shared.model.scheduleText
 import dev.antigravity.shared.protocol.AntigravityRpcError
 import dev.antigravity.shared.protocol.ComputerFailureWords
 import dev.antigravity.shared.protocol.DirectOnePlatformCodec
@@ -302,7 +303,7 @@ fun AutomationEditScreen(
             } else {
                 AutomationScheduleSection(
                     schedule = schedule,
-                    customLabel = original?.repeatsLabel?.takeIf { it.isNotBlank() } ?: tr("Custom", "自定义"),
+                    customLabel = original?.scheduleText(LocalAppLanguage.current)?.takeIf { it.isNotBlank() } ?: tr("Custom", "自定义"),
                     zoneLabel = editZoneLabel(original, schedule),
                     onScheduleChange = { schedule = it },
                 )
@@ -328,7 +329,7 @@ fun AutomationEditScreen(
             )
             PocketIonDestructiveButton(
                 text = tr("Delete automation", "删除自动化"),
-                size = PocketIonButtonSize.REGULAR_48,
+                size = PocketIonButtonSize.MEDIUM_56,
                 onClick = { showDeleteConfirm = true },
                 modifier = Modifier
                     .fillMaxWidth()

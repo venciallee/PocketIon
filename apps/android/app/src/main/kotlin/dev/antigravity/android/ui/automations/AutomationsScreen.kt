@@ -108,6 +108,7 @@ import dev.antigravity.shared.model.AlertWords
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationListPresentation
 import dev.antigravity.shared.model.AutomationRunStatus
+import dev.antigravity.shared.model.AutomationScheduleWords
 import dev.antigravity.shared.model.AutomationSectionKind
 import dev.antigravity.shared.model.CloudTriggerAuthState
 import dev.antigravity.shared.model.ComputerWords
@@ -117,6 +118,7 @@ import dev.antigravity.shared.model.TriggerCredentialExpiryStatus
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.UeWords
+import dev.antigravity.shared.model.scheduleText
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.currentTimeMillis
 import kotlinx.coroutines.CancellationException
@@ -821,7 +823,7 @@ internal fun AutomationActionFeedback(error: String?, isAwaitingRunReport: Boole
  * - Minimal TopAppBar (`Back` left, `Edit` + `MoreVert` right) + large display title
  * - Status + Action row: Emerald M3 Switch (`Active`/`Paused`) left + `Run Now` primary pill right
  * - 2-row Metadata `PocketIonSegmentedGroup` (`Schedule`, `Agent`) + Next Run caption
- * - `Instructions` surface (`r=20dp`, `surfaceElevated`) with `Edit` action
+ * - `Instructions` surface (`r=20dp`, `surfaceRowBox`) with `Edit` action
  * - `Runs · N` `PocketIonSegmentedGroup` with status indicators, optional `Retry` pill, and empty state.
  */
 @Composable
@@ -884,15 +886,10 @@ fun AutomationDetailScreen(
         )
         automation.nextRunText.isNotBlank() -> {
             val tz = automation.timezoneLabel.trim()
-            if (tz.isNotEmpty()
-                && !automation.nextRunText.contains("(")
-                && !automation.nextRunText.contains("GMT")
-                && !automation.nextRunText.contains("UTC")
-            ) {
-                "${automation.nextRunText} ($tz)"
-            } else {
-                automation.nextRunText
-            }
+            // A computer writes the time in English; what is no time is said by the schedule.
+            val next = AutomationScheduleWords.nextRun(automation.nextRunText, lang) ?: automation.scheduleText(lang)
+            val needsZone = tz.isNotEmpty() && next.any(Char::isDigit) && listOf("(", "GMT", "UTC").none { it in next }
+            if (needsZone) tr("$next ($tz)", "$next（$tz）") else next
         }
         automation.timeLabel.isNotBlank() -> {
             val tz = automation.timezoneLabel.trim()
@@ -994,8 +991,8 @@ fun AutomationDetailScreen(
                     .verticalScroll(rememberScrollState())
                     .navigationBarsPadding()
                     .padding(
-                        start = spacing.s12,
-                        end = spacing.s12,
+                        start = spacing.s16,
+                        end = spacing.s16,
                         top = TopBarPolicy.contentTop().dp,
                         bottom = spacing.s32,
                     ),
@@ -1007,7 +1004,6 @@ fun AutomationDetailScreen(
                     style = style.typography.headlineMedium.copy(lineHeight = 40.sp).wholeLines(),
                     color = colors.inkReading,
                     modifier = Modifier
-                        .padding(horizontal = UeSpec.Distance.EDGE.dp - spacing.s12)
                         .semantics { heading() }
                         .testTag("automation-detail-title"),
                 )
@@ -1074,7 +1070,7 @@ fun AutomationDetailScreen(
                 // 4. Metadata 2-Row Segmented Card (Board 131: Schedule + Agent)
                 PocketIonSegmentedGroup {
                     PocketIonListRow(
-                        title = automation.repeatsLabel.ifBlank { automation.scheduleSummary },
+                        title = automation.scheduleText(lang),
                         subtitle = UeWords.schedule(lang),
                         segmentPosition = PocketIonSegmentedPosition.TOP,
                         showChevron = true,
@@ -1107,9 +1103,7 @@ fun AutomationDetailScreen(
 
                 // 5. Next Run Caption (keeps exact standalone nextRunDisplay node for atc20b)
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = spacing.s16),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(spacing.s4),
                 ) {
@@ -1134,8 +1128,7 @@ fun AutomationDetailScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = untilNextSection)
-                        .padding(horizontal = spacing.s16),
+                        .padding(top = untilNextSection),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -1160,13 +1153,13 @@ fun AutomationDetailScreen(
                         .fillMaxWidth()
                         .testTag("automation-prompt-card"),
                     shape = RoundedCornerShape(radii.card),
-                    color = colors.surfaceElevated,
+                    color = colors.surfaceRowBox,
                 ) {
                     Text(
                         text = automation.prompt,
                         style = style.typography.bodyLarge,
                         color = colors.inkBody,
-                        modifier = Modifier.padding(horizontal = spacing.s20, vertical = spacing.s14),
+                        modifier = Modifier.padding(spacing.s16),
                     )
                 }
 
@@ -1175,8 +1168,7 @@ fun AutomationDetailScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = untilNextSection)
-                        .padding(horizontal = spacing.s16),
+                        .padding(top = untilNextSection),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(

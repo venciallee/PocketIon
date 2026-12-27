@@ -16,13 +16,15 @@ public object AutomationListPresentation {
      * `Daily at 02:00 · ledger-svc · Flash`: the time comes first, and a run without a project doesn't name the
      * computer, which the section title already says. Hosts send `project · time · model`; a summary that doesn't
      * start with the project (a plain description) is returned as it came.
+     *
+     * [schedule] takes the place of the time in it, when the app knows the time itself.
      */
-    public fun rowSubtitle(scheduleSummary: String, projectSlug: String): String {
+    public fun rowSubtitle(scheduleSummary: String, projectSlug: String, schedule: String? = null): String {
         val summary = scheduleSummary.trim()
         val parts = summary.split(SEPARATOR).map { it.trim() }.filter { it.isNotEmpty() }
-        if (parts.size < 2) return summary
+        if (parts.size < 2) return schedule ?: summary
         val lead = parts.first()
-        val time = parts[1]
+        val time = schedule ?: parts[1]
         val rest = parts.drop(2)
         return when {
             namesNoProject(lead) -> (listOf(time) + rest).joinToString(SEPARATOR)
