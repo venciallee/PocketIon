@@ -3608,7 +3608,6 @@ fun CascadeChatScreen(
                         last.id
                     }
                 }
-                val isTrailingAutoRailActive = false
                 val trailingDockedWaitingForRail = pendingWaitingStep?.takeIf { waiting ->
                     val req = waiting.effectiveRequestedInteraction
                     req != null &&
@@ -3616,94 +3615,53 @@ fun CascadeChatScreen(
                         req.kind != RequestedInteraction.MemberKind.ELICITATION
                 }
                 val shouldOffloadRowFlatten = !coordinator.isVerificationMode && renderedItems.size > 120
-                val flattenWindowKey = remember(
+                val rowsRequest = remember(
                     projectionVersionKey,
                     boundedWindow.visibleStartIndex,
                     boundedWindow.visibleEndIndexExclusive,
                     trailingDisplayItemId,
-                    isTrailingAutoRailActive,
                     trailingDockedWaitingForRail?.id,
-                ) {
-                    Triple(
-                        projectionVersionKey,
-                        boundedWindow.visibleStartIndex to boundedWindow.visibleEndIndexExclusive,
-                        Triple(trailingDisplayItemId, isTrailingAutoRailActive, trailingDockedWaitingForRail?.id),
-                    )
-                }
-                val syncFlattenedRows = remember(
-                    shouldOffloadRowFlatten,
-                    flattenWindowKey,
                     effectiveExpandedIds,
                     collapsedLiveIds,
                     chatState.additionalEvidenceStepsByGroup,
-                    trailingDisplayItemId,
                 ) {
+                    ChatRowsRequest(
+                        items = renderedItems,
+                        expandedGroupIds = effectiveExpandedIds,
+                        collapsedLiveGroupIds = collapsedLiveIds,
+                        additionalStepsByGroup = chatState.additionalEvidenceStepsByGroup,
+                        trailingItemId = trailingDisplayItemId,
+                        waitingStep = trailingDockedWaitingForRail,
+                        conversationItemCount = displayItems.size,
+                    )
+                }
+                val rowsMadeHere = remember(shouldOffloadRowFlatten, rowsRequest) {
                     if (shouldOffloadRowFlatten) {
                         null
                     } else {
-                        val flattened = CascadeTimelineRow.flatten(
-                            items = renderedItems,
-                            expandedEvidenceGroupIds = effectiveExpandedIds,
-                            trailingDisplayItemId = trailingDisplayItemId,
-                            additionalEvidenceStepsByGroup = chatState.additionalEvidenceStepsByGroup,
-                            initialExpandedStepLimit = CascadeTimelineRow.DEFAULT_INITIAL_EXPANDED_STEP_LIMIT,
-                            autoExpandTrailingRunning = isTrailingAutoRailActive,
-                            trailingWaitingStep = trailingDockedWaitingForRail,
-                            collapsedLiveEvidenceGroupIds = collapsedLiveIds,
-                        )
                         lastValidProjectionCache.publish(
                             cascadeId = activeCascadeId,
                             dataVersion = conversationDataVersion,
-                            rows = flattened,
+                            rows = rowsRequest.makeRows(),
                         )
                     }
                 }
-                val asyncFlattenedState by produceState<Pair<Pair<String, Long>, List<CascadeTimelineRow>>?>(
-                    initialValue = null,
-                    key1 = shouldOffloadRowFlatten,
-                    key2 = flattenWindowKey,
-                    key3 = Triple(effectiveExpandedIds, collapsedLiveIds, chatState.additionalEvidenceStepsByGroup),
-                ) {
-                    if (!shouldOffloadRowFlatten) {
-                        value = null
-                        return@produceState
-                    }
-                    val targetCid = activeCascadeId
-                    val targetVersion = conversationDataVersion
-                    val expandedIds = effectiveExpandedIds
-                    val collapsedLiveSnapshot = collapsedLiveIds
-                    val revealedIds = chatState.additionalEvidenceStepsByGroup
-                    val trailingId = trailingDisplayItemId
-                    val autoRail = isTrailingAutoRailActive
-                    val waitingForRail = trailingDockedWaitingForRail
-                    val itemsSnapshot = renderedItems
-                    val computed = withContext(Dispatchers.Default) {
-                        CascadeTimelineRow.flatten(
-                            items = itemsSnapshot,
-                            expandedEvidenceGroupIds = expandedIds,
-                            trailingDisplayItemId = trailingId,
-                            additionalEvidenceStepsByGroup = revealedIds,
-                            initialExpandedStepLimit = CascadeTimelineRow.DEFAULT_INITIAL_EXPANDED_STEP_LIMIT,
-                            autoExpandTrailingRunning = autoRail,
-                            trailingWaitingStep = waitingForRail,
-                            collapsedLiveEvidenceGroupIds = collapsedLiveSnapshot,
-                        )
-                    }
-                    value = (targetCid to targetVersion) to computed
+                val newestRowsRequest = rememberUpdatedState(rowsRequest)
+                // Another conversation, an undo or a list made here starts anew, so rows from before can't come back.
+                val rowsMadeAside = remember(activeCascadeId, conversationDataVersion, shouldOffloadRowFlatten) {
+                    mutableStateOf<List<CascadeTimelineRow>?>(null)
                 }
-                val rawRenderedRows = syncFlattenedRows ?: run {
-                    val matchingAsyncRows = asyncFlattenedState
-                        ?.takeIf { (identity, _) ->
-                            identity.first == activeCascadeId && identity.second == conversationDataVersion
-                        }
-                        ?.second
-                    lastValidProjectionCache.resolveForPendingAsyncFlatten(
-                        cascadeId = activeCascadeId,
-                        dataVersion = conversationDataVersion,
-                        asyncRowsForCurrentKey = matchingAsyncRows,
-                        hasExpectedItems = renderedItems.isNotEmpty(),
-                    )
+                LaunchedEffect(rowsMadeAside) {
+                    if (shouldOffloadRowFlatten) {
+                        makeChatRowsInTurn(newest = { newestRowsRequest.value }) { rowsMadeAside.value = it }
+                    }
                 }
+                val rawRenderedRows = rowsMadeHere ?: lastValidProjectionCache.resolveForPendingAsyncFlatten(
+                    cascadeId = activeCascadeId,
+                    dataVersion = conversationDataVersion,
+                    asyncRowsForCurrentKey = rowsMadeAside.value,
+                    hasExpectedItems = renderedItems.isNotEmpty(),
+                )
                 val renderedRows = remember(rawRenderedRows, isCascadeStreamingForDisplay, coordinator.isVerificationMode, activeCascadeId) {
                     val seenIds = HashSet<String>(rawRenderedRows.size)
                     var dupCount = 0
