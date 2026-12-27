@@ -207,6 +207,8 @@ public struct RichArtifactViewerSheet: View {
         ) {
             viewerContent
         }
+        // As far from the grabber as the header of every other page of a sheet: the bar is a page's and has less above it.
+        .safeAreaPadding(.top, PocketIonPopupSpec.edge - (PocketIonSpec.Bar.height - PocketIonSpec.Button.bar) / 2)
         .sharesText($sharedText)
         .pageNow()
         // Without a computer to ask the read ends at once and says nothing: it runs again when there is one.

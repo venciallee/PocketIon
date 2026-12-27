@@ -6,13 +6,15 @@ public enum PocketIonBannerTone: Sendable, Equatable, CaseIterable {
     /// Something is on its way, so nothing is wrong yet.
     case syncing
     case offline
+    /// Good to know: nothing is wrong, nothing opens and nothing goes on, so it has no colour.
+    case note
     case info
     case warning
     case error
 
     var accent: PocketIonAccentSlot? {
         switch self {
-        case .syncing, .offline: return nil
+        case .syncing, .offline, .note: return nil
         case .info: return .ionBlue
         case .warning: return .amber
         case .error: return .coral
@@ -24,7 +26,7 @@ public enum PocketIonBannerTone: Sendable, Equatable, CaseIterable {
         switch self {
         case .syncing: return nil
         case .offline: return "wifi.slash"
-        case .info: return "info.circle.fill"
+        case .note, .info: return "info.circle.fill"
         case .warning: return "exclamationmark.triangle.fill"
         case .error: return "exclamationmark.octagon.fill"
         }

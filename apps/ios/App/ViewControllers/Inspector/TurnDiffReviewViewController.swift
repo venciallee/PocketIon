@@ -270,7 +270,7 @@ public struct TurnDiffReviewViewController: View {
             } content: {
                 stateCard(content)
             }
-            .padding(.horizontal, PocketIonSpacing.s12)
+            .padding(.horizontal, PocketIonSpec.Distance.edge)
             .padding(.top, TopBarPolicy.contentTop())
         }
         .scrollBounceBehavior(.basedOnSize)
@@ -749,19 +749,19 @@ public struct TurnDiffReviewViewController: View {
         switch row {
         case .summaryHeader(let fileCount, let additions, let deletions):
             summaryHeaderStrip(fileCount: fileCount, additions: additions, deletions: deletions)
-                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.horizontal, PocketIonSpec.Distance.edge)
                 .padding(.bottom, PocketIonSpacing.s10)
         case .syncBanner:
             DiffSyncStrip(computer: computer, lang: lang)
-                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.horizontal, PocketIonSpec.Distance.edge)
                 .padding(.bottom, PocketIonSpacing.s10)
         case .failureBanner(let failure, let isWorking):
             failureBanner(failure, isWorking: isWorking)
-                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.horizontal, PocketIonSpec.Distance.edge)
                 .padding(.bottom, PocketIonSpacing.s10)
         case .fileHeader(let file, let index, let isExpanded):
             collapsibleFileHeaderCard(file, index: index, isExpanded: isExpanded)
-                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.horizontal, PocketIonSpec.Distance.edge)
         case .hunkGap(_, let header, let hiddenCount, let isExpanding, let gapKey, let sourcePath):
             diffCodeWellRow {
                 DiffHunkGapRow(
@@ -774,10 +774,10 @@ public struct TurnDiffReviewViewController: View {
                         : nil
                 )
             }
-            .padding(.horizontal, PocketIonSpacing.s12)
+            .padding(.horizontal, PocketIonSpec.Distance.edge)
         case .linesLoading(let fileId, let isLoading):
             linesLoadingRow(fileId: fileId, isLoading: isLoading)
-                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.horizontal, PocketIonSpec.Distance.edge)
         case .linesMissing(_, let showRetry):
             diffCodeWellRow {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
@@ -805,10 +805,10 @@ public struct TurnDiffReviewViewController: View {
                     }
                 }
             }
-            .padding(.horizontal, PocketIonSpacing.s12)
+            .padding(.horizontal, PocketIonSpec.Distance.edge)
         case .cardBottomCap:
             diffCardBottomCap
-                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.horizontal, PocketIonSpec.Distance.edge)
         case .cardSpacer:
             Color.clear
                 .frame(height: PocketIonSpacing.s8)
@@ -875,7 +875,7 @@ public struct TurnDiffReviewViewController: View {
                         }
                     }
                 }
-                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.horizontal, PocketIonSpec.Distance.edge)
                 .padding(.top, TopBarPolicy.contentTop())
                 .padding(.bottom, PocketIonSpacing.s28)
             }
@@ -1946,7 +1946,7 @@ extension TurnDiffReviewViewController {
             let minHeightConstraint = wellView.heightAnchor.constraint(greaterThanOrEqualToConstant: 24)
             minHeightConstraint.priority = UILayoutPriority(999)
 
-            let horizontalInset = PocketIonSpacing.s12
+            let horizontalInset = PocketIonSpec.Distance.edge
             NSLayoutConstraint.activate([
                 wellView.topAnchor.constraint(equalTo: contentView.topAnchor),
                 wellView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),

@@ -267,7 +267,7 @@ struct DiffRefreshFailedBanner: View {
                 // It won't be able to a second later, so there is no Retry.
                 PocketIonStatusBanner(
                     title: text,
-                    tone: .info,
+                    tone: .note,
                     language: lang,
                     accessibilityIdentifier: "diff-refresh-failed-banner"
                 )

@@ -83,12 +83,10 @@ public struct ConversationMenuView: View {
             Button(role: item.isDestructive ? .destructive : nil) {
                 invoke(item.id)
             } label: {
-                Label {
-                    Text(title)
-                    Text(subtitle)
-                } icon: {
-                    Image(systemName: item.iconKey.sfSymbolName)
-                }
+                // Side by side, not in a Label: a system menu makes the second text its second line only then.
+                Text(title)
+                Text(subtitle)
+                Image(systemName: item.iconKey.sfSymbolName)
             }
             .disabled(!item.enabled)
             .accessibilityIdentifier(accessibilityId(for: item.id))
