@@ -12,9 +12,9 @@ public fun PrimaryTab.localizedTitle(language: AppLanguage): String = when (this
 
 public fun AgentsQuickFilter.localizedTitle(language: AppLanguage): String = when (this) {
     AgentsQuickFilter.ALL -> language.t("All", "全部")
-    AgentsQuickFilter.RUNNING -> language.t("Running", "运行中")
+    AgentsQuickFilter.RUNNING -> UeConversationState.RUNNING.voice(language).orEmpty()
     AgentsQuickFilter.NEEDS_YOU -> UeWords.needsYou(language)
-    AgentsQuickFilter.UNREAD -> language.t("Unread", "未读")
+    AgentsQuickFilter.UNREAD -> UeConversationState.UNREAD.voice(language).orEmpty()
 }
 
 public fun DisplayGroupBy.localizedTitle(language: AppLanguage): String = when (this) {
@@ -135,9 +135,9 @@ public fun AutomationSectionKind.localizedTitle(language: AppLanguage): String =
 public fun AutomationRunStatus.localizedTitle(language: AppLanguage): String = when (this) {
     AutomationRunStatus.SUCCEEDED -> language.t("Succeeded", "成功")
     AutomationRunStatus.NEEDS_REVIEW -> UeWords.needsReview(language)
-    AutomationRunStatus.FAILED -> language.t("Failed", "失败")
+    AutomationRunStatus.FAILED -> UeConversationState.FAILED.word(language).orEmpty()
     AutomationRunStatus.STARTING -> language.t("Starting", "正在启动")
-    AutomationRunStatus.RUNNING -> language.t("Running", "运行中")
+    AutomationRunStatus.RUNNING -> UeConversationState.RUNNING.voice(language).orEmpty()
 }
 
 public fun ContextCandidateCategory.localizedTitle(language: AppLanguage): String = when (this) {

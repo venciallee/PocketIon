@@ -1,6 +1,7 @@
 package dev.antigravity.shared.protocol
 
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.AppNotes
 import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.ResilientEnumSerializer
 import dev.antigravity.shared.model.UeWords
@@ -932,7 +933,7 @@ public object ProtocolCompatibilityEngine {
      */
     public fun formatUserFacingRpcError(error: Throwable): String {
         if (error is AntigravityRpcError.InteractionRejected) {
-            return error.detail.trim().takeIf { it.isNotEmpty() } ?: "Action could not be completed."
+            return error.detail.trim().takeIf { it.isNotEmpty() } ?: AppNotes.NOT_COMPLETED
         }
         val http = error as? AntigravityRpcError.HttpError
         if (http != null) {
@@ -959,7 +960,7 @@ public object ProtocolCompatibilityEngine {
             }
             return if (detail.isNotEmpty()) "HTTP ${http.statusCode}: $detail" else "HTTP ${http.statusCode}"
         }
-        return error.message?.takeIf { it.isNotBlank() } ?: "Failed to load trajectory steps"
+        return error.message?.takeIf { it.isNotBlank() } ?: AppNotes.STEPS_NOT_LOADED
     }
 
     /**

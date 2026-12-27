@@ -108,7 +108,12 @@ public object ApprovalRiskClassifier {
      * Formats a batch approval failure reason into a concise single-line detail for the Home row.
      * [computer] is the name of the one that was asked. Empty when nobody knows why.
      */
-    public fun conciseFailureReason(rawReason: String, computer: String?, language: AppLanguage): String {
+    public fun conciseFailureReason(
+        rawReason: String,
+        computer: String?,
+        language: AppLanguage,
+        isCloudRelay: Boolean = false,
+    ): String {
         val trimmed = rawReason.trim()
         val noAnswer = ComputerWords.didntAnswer(computer, language).trimEnd('.', '。')
         if (trimmed.isEmpty()) return noAnswer
@@ -127,7 +132,7 @@ public object ApprovalRiskClassifier {
             lower.contains("network connection was lost")
         if (isHostNoAnswer) return noAnswer
         val firstLine = trimmed.lineSequence().firstOrNull()?.trim().orEmpty().ifEmpty { trimmed }
-        return StoredErrorWords.why(firstLine, computer, language).orEmpty().removeSuffix(".").removeSuffix("。")
+        return StoredErrorWords.why(firstLine, computer, language, isCloudRelay).orEmpty().removeSuffix(".").removeSuffix("。")
     }
 }
 

@@ -1038,7 +1038,7 @@ public enum class RevertCodeActionType(
 
     public fun localizedBadge(lang: AppLanguage): String = when (this) {
         CREATE -> lang.t("Create", "还原新建")
-        DELETE -> lang.t("Delete", "删除")
+        DELETE -> UeWords.delete(lang)
         MODIFY, UNSPECIFIED -> lang.t("Modified", "还原修改")
     }
 
