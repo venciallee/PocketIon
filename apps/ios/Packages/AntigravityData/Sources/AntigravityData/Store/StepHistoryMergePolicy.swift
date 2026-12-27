@@ -141,7 +141,6 @@ public struct StepSliceMergeResult: Sendable, Equatable {
     public let steps: [CascadeStep]
     public let nonAdjacentCachedPages: [Int: CascadeStep]
     public let changedIndices: [Int]
-    public let changedInterval: StepInterval?
     public let coveredIntervals: [CascadeStep.StepInterval]
     public let missingGaps: [CascadeStep.StepInterval]
     public let truncatedStepsCount: Int
@@ -153,7 +152,6 @@ public struct StepSliceMergeResult: Sendable, Equatable {
         steps: [CascadeStep],
         nonAdjacentCachedPages: [Int: CascadeStep] = [:],
         changedIndices: [Int] = [],
-        changedInterval: StepInterval? = nil,
         coveredIntervals: [CascadeStep.StepInterval] = [],
         missingGaps: [CascadeStep.StepInterval] = [],
         truncatedStepsCount: Int = 0,
@@ -164,13 +162,17 @@ public struct StepSliceMergeResult: Sendable, Equatable {
         self.steps = steps
         self.nonAdjacentCachedPages = nonAdjacentCachedPages
         self.changedIndices = changedIndices
-        self.changedInterval = changedInterval
         self.coveredIntervals = coveredIntervals
         self.missingGaps = missingGaps
         self.truncatedStepsCount = truncatedStepsCount
         self.writeSemanticsName = writeSemanticsName
         self.didRejectLossyCommit = didRejectLossyCommit
         self.rejectionReason = rejectionReason
+    }
+
+    public var changedInterval: StepInterval? {
+        guard let first = changedIndices.first, let last = changedIndices.last else { return nil }
+        return StepInterval(startInclusive: first, endExclusive: last + 1)
     }
 }
 
@@ -581,7 +583,6 @@ public enum StepHistoryMergePolicy {
                 steps: finalSteps,
                 nonAdjacentCachedPages: [:],
                 changedIndices: computeChangedIndices(before: canonicalExisting, after: finalSteps),
-                changedInterval: computeChangedInterval(before: canonicalExisting, after: finalSteps),
                 coveredIntervals: intervals,
                 missingGaps: gaps,
                 truncatedStepsCount: truncated,
@@ -631,7 +632,6 @@ public enum StepHistoryMergePolicy {
                 steps: boundedIncoming,
                 nonAdjacentCachedPages: [:],
                 changedIndices: computeChangedIndices(before: canonicalExisting, after: boundedIncoming),
-                changedInterval: computeChangedInterval(before: canonicalExisting, after: boundedIncoming),
                 coveredIntervals: intervals,
                 missingGaps: computeMissingGaps(coveredIntervals: intervals),
                 truncatedStepsCount: truncated,
@@ -767,7 +767,6 @@ public enum StepHistoryMergePolicy {
             steps: candidateSteps,
             nonAdjacentCachedPages: rangePool,
             changedIndices: computeChangedIndices(before: canonicalExisting, after: candidateSteps),
-            changedInterval: computeChangedInterval(before: canonicalExisting, after: candidateSteps),
             coveredIntervals: coveredIntervals,
             missingGaps: missingGaps,
             truncatedStepsCount: 0,
@@ -837,7 +836,6 @@ public enum StepHistoryMergePolicy {
             steps: candidateSteps,
             nonAdjacentCachedPages: rangePool,
             changedIndices: computeChangedIndices(before: canonicalExisting, after: candidateSteps),
-            changedInterval: computeChangedInterval(before: canonicalExisting, after: candidateSteps),
             coveredIntervals: intervals,
             missingGaps: computeMissingGaps(coveredIntervals: intervals),
             writeSemanticsName: semantics.wireName
@@ -873,7 +871,6 @@ public enum StepHistoryMergePolicy {
                 steps: canonicalIncoming,
                 nonAdjacentCachedPages: existingRangeCache,
                 changedIndices: canonicalIncoming.map(\.stepIndex),
-                changedInterval: computeChangedInterval(before: [], after: canonicalIncoming),
                 coveredIntervals: intervals,
                 missingGaps: computeMissingGaps(coveredIntervals: intervals),
                 writeSemanticsName: semantics.wireName
@@ -896,7 +893,6 @@ public enum StepHistoryMergePolicy {
                 steps: canonicalIncoming,
                 nonAdjacentCachedPages: [:],
                 changedIndices: computeChangedIndices(before: canonicalExisting, after: canonicalIncoming),
-                changedInterval: computeChangedInterval(before: canonicalExisting, after: canonicalIncoming),
                 coveredIntervals: intervals,
                 missingGaps: computeMissingGaps(coveredIntervals: intervals),
                 truncatedStepsCount: 0,
@@ -928,7 +924,6 @@ public enum StepHistoryMergePolicy {
                 steps: merged,
                 nonAdjacentCachedPages: [:],
                 changedIndices: computeChangedIndices(before: canonicalExisting, after: merged),
-                changedInterval: computeChangedInterval(before: canonicalExisting, after: merged),
                 coveredIntervals: intervals,
                 missingGaps: computeMissingGaps(coveredIntervals: intervals),
                 truncatedStepsCount: truncated,
@@ -972,8 +967,13 @@ public enum StepHistoryMergePolicy {
             return max(hint, incomingExtent)
         }()
 
-        var byIdx: [Int: CascadeStep] = Dictionary(minimumCapacity: canonicalExisting.count + canonicalIncoming.count)
-        for step in canonicalExisting {
+        // Steps before the first incoming one stay as they are. A streamed answer changes the last steps of a long
+        // conversation many times a second, so only those are looked at one by one.
+        let touchedFrom = canonicalExisting.lastIndex { $0.stepIndex < firstIncomingIdx }.map { $0 + 1 } ?? 0
+        let untouched = canonicalExisting[..<touchedFrom]
+        let touched = canonicalExisting[touchedFrom...]
+        var byIdx: [Int: CascadeStep] = Dictionary(minimumCapacity: touched.count + canonicalIncoming.count)
+        for step in touched {
             if let upper = authoritativeUpperBound, step.stepIndex >= upper { continue }
             byIdx[step.stepIndex] = step
         }
@@ -997,22 +997,24 @@ public enum StepHistoryMergePolicy {
 
         // Also promote any contiguous cached range steps that now connect to the merged floor.
         var updatedRangeCache = existingRangeCache
-        if let newFloor = byIdx.keys.min() {
+        var promoted: [CascadeStep] = []
+        if let newFloor = untouched.first?.stepIndex ?? byIdx.keys.min() {
             var cursor = newFloor - 1
             while cursor >= 0, let cached = updatedRangeCache.removeValue(forKey: cursor) {
-                byIdx[cursor] = cached
+                promoted.append(cached)
                 cursor -= 1
             }
         }
 
-        let mergedSteps = CascadeStep.canonicalizeSteps(byIdx.values.sorted { $0.stepIndex < $1.stepIndex })
+        let mergedSteps = CascadeStep.canonicalizeSteps(
+            promoted.reversed() + untouched + byIdx.values.sorted { $0.stepIndex < $1.stepIndex }
+        )
         let truncated = max(0, canonicalExisting.count - mergedSteps.count)
         let allIntervals = CascadeStep.coveredStepIntervals(in: mergedSteps + Array(updatedRangeCache.values))
         return StepSliceMergeResult(
             steps: mergedSteps,
             nonAdjacentCachedPages: updatedRangeCache,
             changedIndices: computeChangedIndices(before: canonicalExisting, after: mergedSteps),
-            changedInterval: computeChangedInterval(before: canonicalExisting, after: mergedSteps),
             coveredIntervals: allIntervals,
             missingGaps: computeMissingGaps(coveredIntervals: allIntervals),
             truncatedStepsCount: truncated,
@@ -1048,24 +1050,18 @@ public enum StepHistoryMergePolicy {
         return nil
     }
 
-    private static func computeChangedIndices(before: [CascadeStep], after: [CascadeStep]) -> [Int] {
-        var beforeByIdx: [Int: CascadeStep] = Dictionary(minimumCapacity: before.count)
-        for s in before { beforeByIdx[s.stepIndex] = s }
-        var afterByIdx: [Int: CascadeStep] = Dictionary(minimumCapacity: after.count)
-        for s in after { afterByIdx[s.stepIndex] = s }
+    /// Both lists are in order and have every index once.
+    static func computeChangedIndices(before: [CascadeStep], after: [CascadeStep]) -> [Int] {
         var changed: [Int] = []
-        let allKeys = Set(beforeByIdx.keys).union(afterByIdx.keys)
-        for idx in allKeys.sorted() {
-            if beforeByIdx[idx] != afterByIdx[idx] {
-                changed.append(idx)
-            }
+        var old = 0
+        var new = 0
+        while old < before.count || new < after.count {
+            let oldIndex = old < before.count ? before[old].stepIndex : Int.max
+            let newIndex = new < after.count ? after[new].stepIndex : Int.max
+            if oldIndex != newIndex || before[old] != after[new] { changed.append(min(oldIndex, newIndex)) }
+            if oldIndex <= newIndex { old += 1 }
+            if newIndex <= oldIndex { new += 1 }
         }
         return changed
-    }
-
-    private static func computeChangedInterval(before: [CascadeStep], after: [CascadeStep]) -> StepInterval? {
-        let indices = computeChangedIndices(before: before, after: after)
-        guard let minIdx = indices.first, let maxIdx = indices.last else { return nil }
-        return StepInterval(startInclusive: minIdx, endExclusive: maxIdx + 1)
     }
 }

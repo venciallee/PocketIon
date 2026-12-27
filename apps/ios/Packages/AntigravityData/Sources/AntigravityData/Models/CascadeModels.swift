@@ -2200,6 +2200,23 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
         return byIndex.values.sorted { $0.stepIndex < $1.stepIndex }
     }
 
+    /// An update may leave out the time of a step that had one. Usually every step has its time, and then this is
+    /// `merged` itself: a streamed answer comes through here many times a second.
+    public static func keepingKnownTimes(of existing: [CascadeStep], in merged: [CascadeStep]) -> [CascadeStep] {
+        guard !existing.isEmpty, merged.contains(where: { !$0.hasKnownTime }) else { return merged }
+        let known = Dictionary(
+            existing.map { ($0.stepIndex, $0) }, uniquingKeysWith: { _, latest in latest }
+        ).filter(\.value.hasKnownTime)
+        return merged.map { step in
+            guard !step.hasKnownTime, let before = known[step.stepIndex] else { return step }
+            var copy = step
+            copy.createdAt = before.createdAt
+            return copy
+        }
+    }
+
+    private var hasKnownTime: Bool { createdAt.timeIntervalSince1970 > 1.0 }
+
     /// Detects corrupted or mis-indexed cached trajectories (duplicate/non-ascending `stepIndex`
     /// or >5-minute backward timestamp regression across major user/assistant turns) so the sync
     /// layer automatically self-heals with a clean full fetch instead of trusting stale disk cache.

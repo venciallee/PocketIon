@@ -106,20 +106,17 @@ public enum ChatUnreadTailCounter: Sendable {
         guard isSameCascade, !isPinnedToBottom, !previousSteps.isEmpty, !newSteps.isEmpty else {
             return 0
         }
-        let prevMaxStepIndex = previousSteps.map(\.stepIndex).max() ?? -1
-        let prevReadableIds = Set(readableMessageKeys(in: previousSteps))
-        var delta = 0
-        for step in newSteps where isReadableConversationalMessage(step) {
-            if prevReadableIds.contains(step.displayId) {
-                continue
-            }
-            // Count either brand-new tail steps (`stepIndex > prevMaxStepIndex`) or a previously
-            // thinking-only tail planner step whose prose just materialized at `stepIndex == prevMaxStepIndex`.
-            if step.stepIndex >= prevMaxStepIndex {
-                delta += 1
-            }
-        }
-        return delta
+        let prevMaxStepIndex = previousSteps.lazy.map(\.stepIndex).max() ?? -1
+        // Count either brand-new tail steps (`stepIndex > prevMaxStepIndex`) or a previously
+        // thinking-only tail planner step whose prose just materialized at `stepIndex == prevMaxStepIndex`.
+        // The index comes first: this runs for every piece of a streamed answer, and reading all messages is dear.
+        return newSteps.lazy.filter { step in
+            step.stepIndex >= prevMaxStepIndex
+                && isReadableConversationalMessage(step)
+                && !previousSteps.reversed().contains {
+                    $0.displayId == step.displayId && isReadableConversationalMessage($0)
+                }
+        }.count
     }
 
     /// Concise localized label for the expanded scroll-to-bottom capsule.
