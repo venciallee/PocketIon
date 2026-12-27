@@ -594,7 +594,7 @@ public struct CustomizationsSettingsView: View {
         HStack(spacing: PocketIonSpacing.s6) {
             PocketIonStatusDot(slot: slot, diameter: 7)
             Text(label)
-                .pocketIonFont(.caption1, maxPointSize: 14)
+                .pocketIonFont(.caption1, maxPointSize: PocketIonRowText.caption)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
         }
     }

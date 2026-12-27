@@ -73,7 +73,7 @@ struct PairingNoticeRow: View {
             Text(notice.text(lang))
                 .pocketIonFont(
                     .footnote,
-                    maxPointSize: PocketIonTypography.Style.footnote.largestPointSize(largestText, otherwise: 16)
+                    maxPointSize: PocketIonTypography.Style.footnote.largestPointSize(largestText, otherwise: PocketIonRowText.subtitle)
                 )
                 .foregroundStyle(notice == .noNetwork ? AntigravityTheme.inkReading : PocketIonAccentSlot.coral.textColor)
                 .fixedSize(horizontal: false, vertical: true)

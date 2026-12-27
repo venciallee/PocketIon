@@ -365,13 +365,7 @@ public struct RichArtifactViewerSheet: View {
             #endif
 
             HStack(spacing: PocketIonSpacing.s10) {
-                TextField(lang.t("Comment or quote PDF passage…", "评论或引用 PDF 段落…"), text: $commentDraft)
-                    .pocketIonFont(.subhead, maxPointSize: 17)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .padding(.horizontal, PocketIonSpacing.s14)
-                    .frame(minHeight: PocketIonMetrics.Button.regularHeight)
-                    .background(AntigravityTheme.surfaceCard, in: Capsule())
-                    .overlay(Capsule().strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1))
+                ArtifactCommentField(example: lang.t("Comment or quote PDF passage…", "评论或引用 PDF 段落…"), text: $commentDraft)
 
                 PocketIonCapsuleButton(
                     lang.t("Quote", "引用"),
@@ -619,13 +613,7 @@ public struct RichArtifactViewerSheet: View {
             )
 
             HStack(spacing: PocketIonSpacing.s10) {
-                TextField(lang.t("Comment on selected region…", "评论所选区域…"), text: $commentDraft)
-                    .pocketIonFont(.subhead, maxPointSize: 17)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .padding(.horizontal, PocketIonSpacing.s14)
-                    .frame(minHeight: PocketIonMetrics.Button.regularHeight)
-                    .background(AntigravityTheme.surfaceCard, in: Capsule())
-                    .overlay(Capsule().strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1))
+                ArtifactCommentField(example: lang.t("Comment on selected region…", "评论所选区域…"), text: $commentDraft)
 
                 PocketIonCapsuleButton(
                     lang.t("Add", "添加"),
@@ -808,6 +796,23 @@ public struct RichArtifactViewerSheet: View {
                 didCopy = false
             }
         }
+    }
+}
+
+/// Where a comment on a document or a picture is written.
+private struct ArtifactCommentField: View {
+    let example: String
+    @Binding var text: String
+
+    var body: some View {
+        TextField(example, text: $text, prompt: Text(example).foregroundStyle(AntigravityTheme.inkMuted))
+            .pocketIonFont(.subhead, maxPointSize: 17)
+            .foregroundStyle(AntigravityTheme.inkReading)
+            .tint(AntigravityTheme.accentPeriwinkle)
+            .padding(.horizontal, PocketIonSpacing.s14)
+            .frame(minHeight: PocketIonMetrics.Button.regularHeight)
+            .background(AntigravityTheme.surfaceCard, in: Capsule())
+            .overlay(Capsule().strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1))
     }
 }
 

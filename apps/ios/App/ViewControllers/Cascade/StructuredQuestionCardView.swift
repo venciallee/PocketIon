@@ -929,9 +929,11 @@ public struct StructuredQuestionCardView: View {
             isExpanded: false,
             isFocused: false
         ) {
+            let example = V3DockedQuestionComposerBridge.composerPlaceholder(language: lang)
             TextField(
-                V3DockedQuestionComposerBridge.composerPlaceholder(language: lang),
-                text: $composerDraftText
+                example,
+                text: $composerDraftText,
+                prompt: Text(example).foregroundStyle(AntigravityTheme.inkMuted)
             )
             .pocketIonFont(.callout, maxPointSize: 19)
             .foregroundStyle(AntigravityTheme.inkReading)

@@ -329,7 +329,7 @@ struct RemoteFolderPickerPage: View {
 
             if let createFolderError {
                 Text(createFolderError)
-                    .pocketIonFont(.caption1, maxPointSize: 15)
+                    .pocketIonFont(.caption1, maxPointSize: PocketIonRowText.caption)
                     .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("folder-picker-inline-error")

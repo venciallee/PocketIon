@@ -358,7 +358,7 @@ public struct RemotePairingViewController: View {
                         "Antigravity 的独立第三方客户端 · 与 Google 无关联"
                     )
                 )
-                .pocketIonFont(.caption1, maxPointSize: 14)
+                .pocketIonFont(.caption1, maxPointSize: PocketIonRowText.caption)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
@@ -652,9 +652,9 @@ public struct RemotePairingViewController: View {
                                     lang
                                 )))
                 )
-                .pocketIonFont(.footnote, maxPointSize: 16)
+                .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                 .foregroundStyle(slot.textColor)
-                .lineLimit(2)
+                .lineLimit(dynamicTypeSize > .large ? nil : 2)
                 .multilineTextAlignment(.leading)
                 Spacer(minLength: PocketIonSpacing.s6)
                 Image(systemName: "chevron.right")
@@ -906,7 +906,7 @@ public struct RemotePairingViewController: View {
                                     ? lang.t("Show less", "收起离线电脑")
                                     : lang.t("Show all (\(hostSlice.totalCount))", "显示全部 (\(hostSlice.totalCount))")
                             )
-                            .pocketIonFont(.footnote, maxPointSize: 15)
+                            .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                             Image(systemName: showAllHosts ? "chevron.up" : "chevron.down")
                                 .font(.system(size: 11, weight: .semibold))
@@ -1275,12 +1275,12 @@ public struct RemotePairingViewController: View {
 
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                     Text(words.title)
-                        .pocketIonFont(.subheadSemibold, maxPointSize: 17)
+                        .pocketIonFont(.subheadSemibold, maxPointSize: PocketIonRowText.title)
                         .foregroundStyle(AntigravityTheme.inkReading)
 
                     if let detail = words.detail {
                         Text(detail)
-                            .pocketIonFont(.footnote, maxPointSize: 15)
+                            .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -1368,7 +1368,7 @@ public struct RemotePairingViewController: View {
         }()
 
         Text(topSubtitle)
-            .pocketIonFont(.footnote, maxPointSize: 16)
+            .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
             .foregroundStyle(isLivePaired && !isHostOnlineForSync ? PocketIonAccentSlot.amber.textColor : AntigravityTheme.inkSecondary)
 
         AntigravitySegmentedPill(
@@ -1420,7 +1420,7 @@ public struct RemotePairingViewController: View {
                     .font(.system(size: PocketIonMetrics.IconSize.inline))
                     .foregroundStyle(PocketIonAccentSlot.amber.glyphColor)
                 Text(syncError)
-                    .pocketIonFont(.caption1, maxPointSize: 15)
+                    .pocketIonFont(.caption1, maxPointSize: PocketIonRowText.caption)
                     .foregroundStyle(PocketIonAccentSlot.amber.textColor)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: PocketIonSpacing.s4)
@@ -1429,7 +1429,7 @@ public struct RemotePairingViewController: View {
                         Task { await store.refreshPermissionSettings() }
                     } label: {
                         Text(PocketIonWords.retry(lang))
-                            .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
+                            .pocketIonFont(.footnoteSemibold, maxPointSize: PocketIonRowText.subtitle)
                             .foregroundStyle(PocketIonAccentSlot.ionBlue.textColor)
                     }
                     .buttonStyle(.plain)
@@ -1454,7 +1454,7 @@ public struct RemotePairingViewController: View {
                 lang
             )
         )
-        .pocketIonFont(.footnote, maxPointSize: 16)
+        .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
         .foregroundStyle(AntigravityTheme.inkSecondary)
     }
 
@@ -1512,7 +1512,7 @@ public struct RemotePairingViewController: View {
                     "跟随系统或锁定深色 / 浅色模式。Obsidian（深色）与 Ion Porcelain（浅色）使用同一套强调色。"
                 )
             )
-            .pocketIonFont(.footnote, maxPointSize: 16)
+            .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
             .foregroundStyle(AntigravityTheme.inkSecondary)
         }
     }
@@ -1740,7 +1740,7 @@ public struct RemotePairingViewController: View {
                     "Agent 运行时发送追问的默认方式；长按发送按钮可为单条消息切换另一种方式。"
                 )
             )
-            .pocketIonFont(.footnote, maxPointSize: 16)
+            .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
             .foregroundStyle(AntigravityTheme.inkSecondary)
 
             PocketIonGroupedCard {
@@ -1853,7 +1853,7 @@ public struct RemotePairingViewController: View {
                                 .fontWeight(.medium)
                                 .foregroundStyle(AntigravityTheme.inkReading)
                             Text("@\(handle)")
-                                .pocketIonFont(.caption1, maxPointSize: 13)
+                                .pocketIonFont(.caption1, maxPointSize: PocketIonRowText.caption)
                                 .foregroundStyle(AntigravityTheme.inkSecondary)
                         }
                         Spacer()
@@ -2128,7 +2128,7 @@ private struct HostsRefreshButton: View {
         } label: {
             PocketIonWorkingLabel(showsRing: showsRing, tint: AntigravityTheme.inkSecondary) {
                 Text(title)
-                    .pocketIonFont(.footnote, maxPointSize: 15)
+                    .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
             }
             .contentShape(touchShape)

@@ -334,7 +334,7 @@ public struct PocketIonPageNote: View {
         Text(text)
             .pocketIonFont(
                 .footnote,
-                maxPointSize: PocketIonTypography.Style.footnote.largestPointSize(largestText, otherwise: 16)
+                maxPointSize: PocketIonTypography.Style.footnote.largestPointSize(largestText, otherwise: PocketIonRowText.subtitle)
             )
             .lineSpacing(PocketIonSpacing.s2)
             .foregroundStyle(AntigravityTheme.inkSecondary)

@@ -701,6 +701,7 @@ public struct StepInlineApprovalCardView: View {
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var lang: AppLanguage { store.appearancePreferences.language }
 
@@ -1096,9 +1097,9 @@ public struct StepInlineApprovalCardView: View {
             // 1. Title row: question as title + optional muted right-aligned "1 of 3" queue counter
             HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s10) {
                 Text(info.title)
-                    .pocketIonFont(.headline, maxPointSize: 20)
+                    .pocketIonFont(.headline, maxPointSize: PocketIonRowText.title)
                     .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(2)
+                    .lineLimit(dynamicTypeSize > .large ? nil : 2)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -1121,7 +1122,7 @@ public struct StepInlineApprovalCardView: View {
                         .padding(.top, 1.5)
                         .accessibilityHidden(true)
                     Text(failureMessage)
-                    .pocketIonFont(.footnote, maxPointSize: 15)
+                    .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                     .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                     .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1136,9 +1137,9 @@ public struct StepInlineApprovalCardView: View {
                         .foregroundStyle(PocketIonAccentSlot.amber.swatchColor)
                         .accessibilityHidden(true)
                     Text(riskLine)
-                        .font(.footnote)
+                        .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .lineLimit(1)
+                        .lineLimit(dynamicTypeSize > .large ? nil : 1)
                         .truncationMode(.tail)
                 }
                 .accessibilityIdentifier("label-approval-risk-\(step.stepIndex)")
@@ -1148,14 +1149,14 @@ public struct StepInlineApprovalCardView: View {
             if let mcpSubject = info.mcpSubject {
                 HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s10) {
                     Text(ApprovalDisplayFormatter.wrappableCodeWellText(mcpSubject.tool))
-                        .font(.system(size: 12.5, design: .monospaced))
+                        .pocketIonFont(.mono, maxPointSize: PocketIonRowText.subtitle)
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if let server = mcpSubject.server, !server.isEmpty {
                         Text(server)
-                            .font(.system(size: 12, weight: .regular))
+                            .pocketIonFont(.caption1, maxPointSize: 15)
                             .foregroundStyle(AntigravityTheme.inkMuted)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -1245,10 +1246,10 @@ public struct StepInlineApprovalCardView: View {
                         if let remembers = info.remembersPattern, !remembers.isEmpty {
                             HStack(spacing: 4) {
                                 Text(lang.t("Remembers", "将记住"))
-                                    .font(.system(size: 12, weight: .regular))
+                                    .pocketIonFont(.caption1, maxPointSize: PocketIonRowText.caption)
                                     .foregroundStyle(AntigravityTheme.inkMuted)
                                 Text(remembers)
-                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .pocketIonFont(.monoSmall, maxPointSize: PocketIonRowText.caption)
                                     .foregroundStyle(AntigravityTheme.inkSecondary)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
@@ -1348,11 +1349,11 @@ internal struct ApprovalScrollableCodeBox: View {
             Text(highlightedText)
         } else if isMonospaced {
             Text(wrappable)
-                .font(.system(size: 13, design: .monospaced))
+                .pocketIonFont(.monoRegular, maxPointSize: PocketIonRowText.subtitle)
                 .foregroundStyle(AntigravityTheme.inkLabel)
         } else {
             Text(wrappable)
-                .font(.footnote)
+                .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                 .foregroundStyle(AntigravityTheme.inkLabel)
         }
     }

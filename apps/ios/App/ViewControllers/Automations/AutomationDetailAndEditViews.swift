@@ -127,7 +127,7 @@ public struct AutomationDetailView: View {
 
                             AtPageNow { page in
                                 Text(displayNextRunCaption(for: item, now: page.now))
-                                    .pocketIonFont(.footnote, maxPointSize: 16)
+                                    .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                                     .foregroundStyle(AntigravityTheme.inkSecondary)
                             }
                         }
@@ -400,7 +400,7 @@ public struct AutomationDetailView: View {
                 .foregroundStyle(slot.glyphColor)
                 .accessibilityHidden(true)
             Text(text)
-                .pocketIonFont(.footnote, maxPointSize: 16)
+                .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                 .foregroundStyle(AntigravityTheme.inkReading)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -457,7 +457,7 @@ public struct AutomationDetailView: View {
                     openEdit(for: item)
                 } label: {
                     Text(PocketIonWords.edit(lang))
-                        .pocketIonFont(.footnote, maxPointSize: 16)
+                        .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                 }
                 .buttonStyle(.plain)
@@ -465,7 +465,7 @@ public struct AutomationDetailView: View {
 
             PocketIonGroupedCard {
                 Text(item.prompt)
-                    .pocketIonFont(.subhead, maxPointSize: 19)
+                    .pocketIonFont(.subhead, maxPointSize: PocketIonRowText.title)
                     .foregroundStyle(AntigravityTheme.inkLabel)
                     .lineSpacing(3.5)
                     .fixedSize(horizontal: false, vertical: true)
@@ -489,7 +489,7 @@ public struct AutomationDetailView: View {
                         }
                     } label: {
                         Text(isShowingAllRuns ? lang.t("Show less", "收起") : lang.t("All runs", "全部记录"))
-                            .pocketIonFont(.footnote, maxPointSize: 16)
+                            .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                     }
                     .buttonStyle(.plain)

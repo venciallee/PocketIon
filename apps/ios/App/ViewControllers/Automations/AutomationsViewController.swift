@@ -395,7 +395,7 @@ public struct AutomationsViewController: View {
         return PocketIonGroupedCard {
             VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
                 Text(lang.t("Create with a prompt", "用提示词创建"))
-                    .pocketIonFont(.footnote, maxPointSize: 16)
+                    .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
 
                 HStack(spacing: PocketIonSpacing.s8) {
@@ -405,7 +405,7 @@ public struct AutomationsViewController: View {
                         prompt: Text(lang.t("Every weekday at 9, summarize…", "每个工作日 9 点汇总变更…"))
                             .foregroundStyle(AntigravityTheme.inkMuted)
                     )
-                    .pocketIonFont(.callout, maxPointSize: 19)
+                    .pocketIonFont(.callout, maxPointSize: PocketIonRowText.title)
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .tint(AntigravityTheme.accentPeriwinkle)
                     .lineLimit(1)

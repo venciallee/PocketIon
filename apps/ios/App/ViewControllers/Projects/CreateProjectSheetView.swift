@@ -605,7 +605,7 @@ struct NewProjectPage: View {
                     Group {
                         if visibleRepos.isEmpty {
                             Text(PocketIonWords.noMatches(repoQuery, lang))
-                                .pocketIonFont(.footnote, maxPointSize: 16)
+                                .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                                 .foregroundStyle(AntigravityTheme.inkSecondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .pocketIonSheetRow(lines: 1, hasIcon: false)
@@ -670,7 +670,7 @@ struct NewProjectPage: View {
         PocketIonSheetSection {
             VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
                 Text(lang.t("Name", "名称"))
-                    .pocketIonFont(.footnote, maxPointSize: 16)
+                    .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
 
                 let placeholder = derivedNameFromFolderPath.isEmpty

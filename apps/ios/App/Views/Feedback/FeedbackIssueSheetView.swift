@@ -115,9 +115,11 @@ public struct FeedbackIssueSheetView: View {
             .onChange(of: draft.kind) { _, _ in AntigravityHaptics.changed() }
 
             PocketIonSheetSection(language.t("Title", "标题")) {
+                let example = language.t("Short summary of what happened", "用一句话概括遇到的问题或建议")
                 TextField(
-                    language.t("Short summary of what happened", "用一句话概括遇到的问题或建议"),
-                    text: $draft.title
+                    example,
+                    text: $draft.title,
+                    prompt: Text(example).foregroundStyle(AntigravityTheme.inkMuted)
                 )
                 .pocketIonFont(.callout)
                 .foregroundStyle(AntigravityTheme.inkReading)
