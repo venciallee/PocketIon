@@ -1,0 +1,6 @@
+/* What iOS says when it asks for a permission. English: project.yml. */
+"NSCameraUsageDescription" = "扫描电脑上的 Remote Control 二维码。";
+"NSLocalNetworkUsageDescription" = "通过本地网络或 Tailscale 直接连接你的电脑。";
+"NSMicrophoneUsageDescription" = "在 PocketIon 中通过实时语音转写输入提示词。";
+"NSPhotoLibraryAddUsageDescription" = "把对话中的图片和图表保存到照片图库。";
+"NSSpeechRecognitionUsageDescription" = "把你说的话实时转写成 PocketIon 中的文字。";

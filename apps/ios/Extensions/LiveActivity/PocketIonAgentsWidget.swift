@@ -279,11 +279,15 @@ struct PocketIonAgentsWidgetView: View {
 
     private var family: WidgetFamily { showcaseFamily ?? systemFamily }
 
-    private var isZh: Bool { entry.isChinese }
+    private var lang: AppLanguage { entry.isChinese ? .zhHans : .english }
     private var isOffline: Bool { !entry.snapshot.isHostOnline }
 
-    private func t(_ en: String, _ zh: String) -> String {
-        isZh ? zh : en
+    private func t(_ en: String, _ zh: String) -> String { lang.t(en, zh) }
+
+    /// The state of a conversation. A step that was read after it failed still says so.
+    private func word(_ item: PocketIonWidgetConversationItem) -> String {
+        let hasFailed = item.phase == .completed && item.hasFailed == true
+        return (hasFailed ? .failed : item.phase).word(lang)
     }
 
     private var widgetBackgroundGradient: LinearGradient {
@@ -384,11 +388,9 @@ struct PocketIonAgentsWidgetView: View {
                 Text(
                     isOffline
                         ? entry.offlineText()
-                        : t("No active agents", "暂无运行中任务")
+                        : PocketIonWords.noConversations(lang)
                 )
-                .accessibilityLabel(
-                    isOffline ? entry.offlineText(.voice) : t("No active agents", "暂无运行中任务")
-                )
+                .accessibilityLabel(isOffline ? entry.offlineText(.voice) : PocketIonWords.noConversations(lang))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(PocketIonPalette.secondaryDark.swiftUIColor)
                 .lineLimit(1)
@@ -404,18 +406,9 @@ struct PocketIonAgentsWidgetView: View {
         if item.phase.isGrey(whenOffline: isOffline) {
             return entry.offlineText(style)
         }
-        switch item.phase {
-        case .waitingApproval:
-            return t("Needs approval", "需要确认")
-        case .running:
-            return item.isCloud ? t("Running · Cloud", "运行中 · 云端") : t("Running", "运行中")
-        case .unread:
-            return t("New reply", "新回复")
-        case .completed:
-            return item.hasFailed == true ? t("Failed", "失败") : t("Done", "已完成")
-        case .failed:
-            return t("Failed", "失败")
-        }
+        return item.phase == .running && item.isCloud
+            ? "\(word(item)) · \(PocketIonWords.cloud(lang))"
+            : word(item)
     }
 
     private func statusColor(for item: PocketIonWidgetConversationItem, isOffline: Bool) -> Color {
@@ -447,7 +440,7 @@ struct PocketIonAgentsWidgetView: View {
                     .fill(isOffline ? PocketIonPalette.secondaryDark.swiftUIColor : PocketIonPalette.emeraldDark.swiftUIColor)
                     .frame(width: 6, height: 6)
 
-                Text(PocketIonComputerWords.label(entry.snapshot.activeHostName, isZh ? .zhHans : .english))
+                Text(PocketIonComputerWords.label(entry.snapshot.activeHostName, lang))
                     .font(.system(size: 12, weight: .regular))
                     .foregroundStyle(PocketIonPalette.secondaryDark.swiftUIColor)
                     .lineLimit(1)
@@ -471,19 +464,12 @@ struct PocketIonAgentsWidgetView: View {
                         isOfflineOrStale: isOffline,
                         isVibrantMonochrome: renderingMode != .fullColor
                     )
-                    Text(
-                        isOffline
-                            ? entry.offlineText()
-                            : t("No active agents · Tap to start", "暂无运行中任务 · 点击开始")
-                    )
-                    .accessibilityLabel(
-                        isOffline
-                            ? entry.offlineText(.voice)
-                            : t("No active agents · Tap to start", "暂无运行中任务 · 点击开始")
-                    )
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(PocketIonPalette.secondaryDark.swiftUIColor)
-                    .lineLimit(1)
+                    let start = "\(PocketIonWords.noConversations(lang)) · \(t("Tap to start", "点击开始"))"
+                    Text(isOffline ? entry.offlineText() : start)
+                        .accessibilityLabel(isOffline ? entry.offlineText(.voice) : start)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(PocketIonPalette.secondaryDark.swiftUIColor)
+                        .lineLimit(1)
                 }
                 Spacer(minLength: 0)
             } else {
@@ -530,29 +516,25 @@ struct PocketIonAgentsWidgetView: View {
         }
         let active = entry.snapshot.runningCount + entry.snapshot.waitingCount
         if active > 0 {
-            return isZh ? "\(active) 运行中" : "\(active) running"
+            return PocketIonWords.running(active, lang)
         }
         return t("Idle", "空闲")
     }
 
     private func mediumRowTrailingText(for item: PocketIonWidgetConversationItem, isOffline: Bool) -> String {
         if item.phase.isGrey(whenOffline: isOffline) {
-            return t("Offline", "离线")
+            return PocketIonWords.offline(lang)
         }
         switch item.phase {
         case .waitingApproval:
-            return PocketIonWords.review(isZh ? .zhHans : .english)
+            return PocketIonWords.review(lang)
         case .running:
             if let fraction = item.stepFractionText {
-                return item.isCloud ? "\(fraction) · \(t("Cloud", "云端"))" : fraction
+                return item.isCloud ? "\(fraction) · \(PocketIonWords.cloud(lang))" : fraction
             }
-            return item.isCloud ? t("Cloud", "云端") : t("Running", "运行中")
-        case .unread:
-            return t("New reply", "新回复")
-        case .completed:
-            return item.hasFailed == true ? t("Failed", "失败") : t("Done", "已完成")
-        case .failed:
-            return t("Failed", "失败")
+            return item.isCloud ? PocketIonWords.cloud(lang) : word(item)
+        case .unread, .completed, .failed:
+            return word(item)
         }
     }
 
@@ -618,24 +600,13 @@ struct PocketIonAgentsWidgetView: View {
         for item: PocketIonWidgetConversationItem?, _ style: PocketIonTime.Style = .line
     ) -> String {
         guard let item else {
-            return t("No active agents", "暂无运行中任务")
+            return PocketIonWords.noConversations(lang)
         }
         if item.phase.isGrey(whenOffline: isOffline && !item.isCloud) {
             return entry.offlineText(style)
         }
-        switch item.phase {
-        case .waitingApproval:
-            return t("Needs approval", "需要确认")
-        case .running:
-            return item.stepFractionText.map { isZh ? "进行中 · \($0)" : "Running · \($0)" }
-                ?? t("Running", "运行中")
-        case .unread:
-            return t("New reply", "新回复")
-        case .completed:
-            return item.hasFailed == true ? t("Failed", "失败") : t("Done", "已完成")
-        case .failed:
-            return t("Failed", "失败")
-        }
+        let steps = item.phase == .running ? item.stepFractionText : nil
+        return [word(item), steps].compactMap { $0 }.joined(separator: " · ")
     }
 
     // MARK: 5. iOS Lock Screen · Inline (vibrant monochrome, cached template image)
@@ -668,18 +639,8 @@ struct PocketIonAgentsWidgetView: View {
         if let fraction = item.stepFractionText {
             parts.append(fraction)
         }
-        switch item.phase {
-        case .waitingApproval:
-            parts.append(t("needs you", "需要确认"))
-        case .running:
-            parts.append(t("running", "运行中"))
-        case .unread:
-            parts.append(t("unread", "未读"))
-        case .completed:
-            parts.append(item.hasFailed == true ? t("failed", "失败") : t("done", "已完成"))
-        case .failed:
-            parts.append(t("failed", "失败"))
-        }
+        let state = item.phase == .waitingApproval ? PocketIonWords.needsYou(lang) : word(item)
+        parts.append(state.lowercased())
         return parts.joined(separator: " · ")
     }
 }

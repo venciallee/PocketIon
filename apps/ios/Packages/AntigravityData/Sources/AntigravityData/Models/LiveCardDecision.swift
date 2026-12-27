@@ -166,7 +166,8 @@ extension AntigravityActivityAttributes.ContentState {
     /// The word beside the mark on the small card (Smart Stack on the Watch). `isAnswer`: it answers a tap and is green,
     /// like the check elsewhere. Otherwise it has the colour of the state.
     public func smallCardBadge(isChinese: Bool, isStale: Bool) -> (word: String, isAnswer: Bool) {
-        if isStale { return (isChinese ? "离线" : "Offline", false) }
+        let language: AppLanguage = isChinese ? .zhHans : .english
+        if isStale { return (PocketIonWords.offline(language), false) }
         if isJustRead == true {
             return (AntigravityActivityAttributes.UserActionKind.markRead.confirmationLabel(isChinese: isChinese), true)
         }
@@ -175,11 +176,10 @@ extension AntigravityActivityAttributes.ContentState {
             return (AntigravityActivityAttributes.UserActionKind.approve.confirmationLabel(isChinese: isChinese), true)
         }
         switch phase {
-        case .waitingApproval: return (PocketIonWords.needsYou(isChinese ? .zhHans : .english), false)
-        case .unread: return (isChinese ? "新回复" : "New reply", false)
-        case .completed: return (isChinese ? "已完成" : "Done", true)
-        case .failed: return (isChinese ? "失败" : "Failed", false)
-        case .running: return (compactTrailingText(isChinese: isChinese) ?? (isChinese ? "运行中" : "Running"), false)
+        case .waitingApproval: return (PocketIonWords.needsYou(language), false)
+        case .running: return (compactTrailingText(isChinese: isChinese) ?? phase.word(language), false)
+        case .unread, .failed: return (phase.word(language), false)
+        case .completed: return (phase.word(language), true)
         }
     }
 

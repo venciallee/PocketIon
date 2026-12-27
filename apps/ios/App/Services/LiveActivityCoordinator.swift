@@ -414,6 +414,7 @@ public final class LiveActivityCoordinator {
         let frontSummary = summaryById[frontItem.cascadeId]
         let appLanguageTag = store?.appearancePreferences.language.rawValue ?? SharedAppGroupLanguageStore.loadLanguageTag()
         let isZh = SharedAppGroupLanguageStore.resolveIsChinese(explicitLanguageTag: appLanguageTag)
+        let lang: AppLanguage = isZh ? .zhHans : .english
         let showCommandInIsland = PocketIonLiveActivityPreferences.showCommandInDynamicIsland()
 
         let waitingCount = queue.items.filter { $0.group == .needsYou }.count
@@ -425,8 +426,8 @@ public final class LiveActivityCoordinator {
             return runStart(of: focusItem.cascadeId, in: store)
         }()
 
-        let focusWorkspace = resolveWorkspaceLabel(item: focusItem, summary: focusSummary)
-        let focusHost = resolveHostLabel(item: focusItem, summary: focusSummary, store: store, isZh: isZh)
+        let focusWorkspace = resolveWorkspaceLabel(item: focusItem, summary: focusSummary, lang)
+        let focusHost = resolveHostLabel(item: focusItem, summary: focusSummary, store: store, lang)
         let focusProgress = resolveProgress(item: focusItem, summary: focusSummary, store: store)
         let frontProgress = resolveProgress(item: frontItem, summary: frontSummary, store: store)
 
@@ -463,16 +464,8 @@ public final class LiveActivityCoordinator {
             if isWaiting && isQuestionOnly, let pendingCmd, !pendingCmd.isEmpty {
                 return pendingCmd
             }
-            switch focusItem.group {
-            case .needsYou:
-                return isZh ? "需要确认" : "Needs approval"
-            case .running:
-                return PocketIonWords.nowWorking(isZh ? .zhHans : .english)
-            case .failed:
-                return isZh ? "失败" : "Failed"
-            case .unread:
-                return isZh ? "新回复" : "New reply"
-            }
+            let focusPhase = phase(for: focusItem.group)
+            return focusPhase == .running ? PocketIonWords.nowWorking(lang) : focusPhase.word(lang)
         }()
 
         // Build up to 3 privacy-safe rows for Lock Screen multi-agent card (`v2-ios-live-lock`).
@@ -480,43 +473,30 @@ public final class LiveActivityCoordinator {
             guard queue.items.count >= 2 else { return nil }
             return queue.items.prefix(3).map { item in
                 let itemSummary = summaryById[item.cascadeId]
-                let itemHost = resolveHostLabel(item: item, summary: itemSummary, store: store, isZh: isZh)
+                let itemHost = resolveHostLabel(item: item, summary: itemSummary, store: store, lang)
                 let itemProgress = resolveProgress(item: item, summary: itemSummary, store: store)
                 let itemPhase = phase(for: item.group)
                 let rowJustRead = justReadRowIds.contains(item.cascadeId)
                 let knownUpdatedAt = PocketIonTime.isKnown(item.updatedAt, now: now) ? item.updatedAt : nil
 
-                let subtitle: String
+                let subtitle = AntigravityActivityAttributes.AgentSummaryItem.line(
+                    itemPhase,
+                    computer: itemHost,
+                    done: itemProgress.current,
+                    of: itemProgress.total,
+                    lang
+                )
                 let trailingLabel: String
                 let started = item.group == .running ? runStart(of: item.cascadeId, in: store) : nil
                 let finishedAt: Date?
                 switch item.group {
                 case .needsYou:
-                    if itemProgress.total > 0 {
-                        subtitle = isZh
-                            ? "已完成 \(itemProgress.current)/\(itemProgress.total) · 需要确认"
-                            : "\(itemProgress.current) of \(itemProgress.total) done · needs approval"
-                    } else {
-                        subtitle = isZh ? "\(itemHost) · 需要确认" : "\(itemHost) · needs approval"
-                    }
-                    trailingLabel = isZh ? "查看" : "Review"
+                    trailingLabel = PocketIonWords.review(lang)
                     finishedAt = nil
                 case .running:
-                    if itemProgress.total > 0 {
-                        subtitle = isZh
-                            ? "\(itemHost) · 已完成 \(itemProgress.current)/\(itemProgress.total)"
-                            : "\(itemHost) · \(itemProgress.current) of \(itemProgress.total) done"
-                    } else {
-                        subtitle = isZh ? "\(itemHost) · 运行中" : "\(itemHost) · running"
-                    }
                     trailingLabel = started.map { PocketIonTime.clock(max(1, Int(now.timeIntervalSince($0)))) } ?? ""
                     finishedAt = nil
-                case .failed:
-                    subtitle = isZh ? "\(itemHost) · 失败" : "\(itemHost) · failed"
-                    trailingLabel = isZh ? "标为已读" : "Mark read"
-                    finishedAt = knownUpdatedAt
-                case .unread:
-                    subtitle = isZh ? "\(itemHost) · 新回复" : "\(itemHost) · new reply"
+                case .failed, .unread:
                     trailingLabel = isZh ? "标为已读" : "Mark read"
                     finishedAt = knownUpdatedAt
                 }
@@ -626,29 +606,27 @@ public final class LiveActivityCoordinator {
         return rawUri.hasPrefix("/") ? rawUri : nil
     }
 
-    private func resolveWorkspaceLabel(item: LiveQueueItem, summary: CascadeSummary?) -> String {
+    private func resolveWorkspaceLabel(item: LiveQueueItem, summary: CascadeSummary?, _ lang: AppLanguage) -> String {
         let slug = summary?.projectSlug ?? item.workspaceName
         let label = AntigravityCloudDetector.displayProjectLabel(slug)
-        return label.isEmpty ? "Workspace" : label
+        return label.isEmpty ? PocketIonWords.noProject(lang) : label
     }
 
     private func resolveHostLabel(
         item: LiveQueueItem,
         summary: CascadeSummary?,
         store: AntigravitySessionStore?,
-        isZh: Bool
+        _ lang: AppLanguage
     ) -> String {
         if item.isCloud || summary?.isCloud == true {
-            return isZh ? "云端" : "Cloud"
+            return PocketIonWords.cloud(lang)
         }
-        if let store, let summary {
-            return store.resolvedHostName(
-                forInstanceUuid: summary.originInstanceUuid,
-                fallback: summary.originHostName
-            )
+        let name = if let store, let summary {
+            store.resolvedHostName(forInstanceUuid: summary.originInstanceUuid, fallback: summary.originHostName)
+        } else {
+            item.hostName
         }
-        let trimmed = item.hostName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "Host" : trimmed
+        return PocketIonComputerWords.label(name, lang)
     }
 
     private func resolveProgress(
@@ -728,6 +706,7 @@ public final class LiveActivityCoordinator {
         let isZh = SharedAppGroupLanguageStore.resolveIsChinese(
             explicitLanguageTag: store.appearancePreferences.language.rawValue
         )
+        let lang: AppLanguage = isZh ? .zhHans : .english
 
         // Alert strictly ONCE per waiting approval request at the front of the queue.
         var alertTitle: String? = nil
@@ -736,7 +715,7 @@ public final class LiveActivityCoordinator {
             let alertKey = "\(frontItem.cascadeId):\(frontItem.pendingApprovalStepIndex ?? frontItem.currentStepIndex):\(frontItem.pendingApprovalCommand ?? "")"
             if alertKey != lastAlertedWaitingKey {
                 lastAlertedWaitingKey = alertKey
-                alertTitle = isZh ? "需要确认" : "Needs approval"
+                alertTitle = AntigravityActivityAttributes.Phase.waitingApproval.word(lang)
                 let trimmedTitle = frontItem.title.trimmingCharacters(in: .whitespacesAndNewlines)
                 alertBody = trimmedTitle.isEmpty
                     ? (isZh ? "打开 PocketIon 查看" : "Open PocketIon to review it")
@@ -801,8 +780,8 @@ public final class LiveActivityCoordinator {
         let attributes = AntigravityActivityAttributes(
             cascadeId: focusItem.cascadeId,
             cascadeTitle: focusItem.title,
-            hostName: contentState.effectiveFocusHostName(fallback: "Host"),
-            workspaceName: contentState.effectiveFocusWorkspaceName(fallback: "Workspace"),
+            hostName: contentState.effectiveFocusHostName(fallback: PocketIonWords.thisComputer(lang)),
+            workspaceName: contentState.effectiveFocusWorkspaceName(fallback: PocketIonWords.noProject(lang)),
             branchName: focusItem.branchName.isEmpty ? "main" : focusItem.branchName
         )
         do {

@@ -250,7 +250,7 @@ final class LiveActivityPayloadAndLayoutTests: XCTestCase {
         let enHeader = groupedState.portfolioSummaryLabel(isChinese: false)
         let zhHeader = groupedState.portfolioSummaryLabel(isChinese: true)
         XCTAssertEqual(enHeader, "1 needs you · 1 running · 1 unread")
-        XCTAssertEqual(zhHeader, "1 等你处理 · 1 运行中 · 1 未读")
+        XCTAssertEqual(zhHeader, "1 项等你处理 · 1 项运行中 · 1 项未读")
 
         for width in widths {
             let bannerInnerWidth = width - 32.0 - 28.0 // horizontal margins + card padding
