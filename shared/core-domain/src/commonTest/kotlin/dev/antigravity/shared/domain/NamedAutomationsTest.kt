@@ -158,12 +158,12 @@ class NamedAutomationsRequestTest {
     @Test
     fun whenThePageOfAnotherComputerDropsThemTheyAreReadOnceMore() = runTest {
         withContext(Dispatchers.Default) {
-            val mac = DemoMac()
+            val mac = DemoMac(otherComputer = OTHER)
             val coordinator = coordinatorFor(mac)
             val store = coordinator.workspaceStore
             coordinator.say(CREATED)
             coordinator.readAutomationsNamedInReplies(CONVERSATION)
-            assertEquals(setOf(MAC), coordinator.computersListed())
+            assertTrue(MAC in coordinator.computersListed())
             val losses = store.state.value.automationLosses
 
             store.readAutomations(coordinator.connectionStore.activeClient(), targetInstanceUuid = OTHER)

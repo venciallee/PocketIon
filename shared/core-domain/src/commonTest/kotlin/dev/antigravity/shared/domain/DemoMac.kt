@@ -28,8 +28,15 @@ private const val SIDECARS =
         """"displayName":"Nightly changelog","args":["CRON_TZ=UTC 0 2 * * *","agentapi","new-conversation","--","Check"]},""" +
         """"userConfig":{"enabled":true}}]}"""
 
-/** A computer behind the relay, without real data. */
-internal class DemoMac {
+/**
+ * A computer behind the relay, without real data.
+ *
+ * @param otherComputer the id of a second one that is online, too, and answers the same
+ */
+internal class DemoMac(otherComputer: String? = null) {
+    private val roster = listOfNotNull(DEMO_MAC, otherComputer)
+        .joinToString(",", prefix = "[[", postfix = "],5]") { """["$it",["demo-mac","2.42.0",1],1,[1794406100,0]]""" }
+
     /** The name of a request it answers with an error. */
     val refuses = MutableStateFlow<String?>(null)
     private val requests = MutableStateFlow(emptyList<String>())
@@ -47,7 +54,7 @@ internal class DemoMac {
         requests.update { it + body }
         when {
             request.url.encodedPath.endsWith("/ListInstances") ->
-                respond("""[[["$DEMO_MAC",["demo-mac","2.42.0",1],1,[1794406100,0]]],5]""", HttpStatusCode.OK, HEADERS)
+                respond(roster, HttpStatusCode.OK, HEADERS)
             refuses.value?.let { "/$it" in body } == true -> respond("server error", HttpStatusCode.InternalServerError)
             "/GetSidecars" in body -> respond(proxied(SIDECARS), HttpStatusCode.OK, HEADERS)
             else -> respond(proxied("{}"), HttpStatusCode.OK, HEADERS)
