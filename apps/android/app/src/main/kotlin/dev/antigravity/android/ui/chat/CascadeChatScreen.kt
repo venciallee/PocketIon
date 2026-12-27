@@ -163,6 +163,7 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.ApprovalCheckButton
 import dev.antigravity.android.ui.awaitedComputer
 import dev.antigravity.android.ui.connectionLostText
+import dev.antigravity.android.ui.isComputerThere
 import dev.antigravity.android.ui.rememberIsHostLossTooShortToShow
 import dev.antigravity.android.ui.rememberPageRetry
 import dev.antigravity.android.ui.rememberShownHostStatus
@@ -992,6 +993,29 @@ fun CascadeChatScreen(
 
     FailedMessageHaptic(activeCascadeId, chatState.lastFailedSendByCascadeId[activeCascadeId])
 
+    /** Opens the copy. A toast says that it failed, and is felt itself. */
+    fun fork(atStepIndex: Int, target: ForkConversationTarget) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val askedAtMs = SystemClock.elapsedRealtime()
+            val copyId = try {
+                coordinator.forkConversation(
+                    cascadeId = activeCascadeId,
+                    forkAtStepIndex = atStepIndex,
+                    target = target,
+                    isCloudOverride = resolvedIsCloud,
+                    instanceUuidOverride = activeSummary?.originInstanceUuid,
+                )?.newCascadeId?.takeIf { it.isNotBlank() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Surfaced via chatStore.stepLoadErrorText
+                null
+            } ?: return@launch
+            haptics.ended(hasWorked = true, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
+            onOpenConversation(copyId)
+        }
+    }
+
     fun dispatchWaitingInteractionDecision(
         step: CascadeStep,
         decision: InteractionDecision,
@@ -1039,7 +1063,8 @@ fun CascadeChatScreen(
                 // CascadeChatDomainStore rolls back step status and sets stepLoadErrorText = "Approval failed: ..."
             }
             val isStillOpen = scope.isActive && coordinator.chatState.value.activeCascadeId == activeCascadeId
-            if (isStillOpen && (approvalFailed || isPlainAnswer)) {
+            val isFelt = if (approvalFailed) coordinator.isComputerThere else isPlainAnswer
+            if (isStillOpen && isFelt) {
                 haptics.ended(hasWorked = !approvalFailed, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
             }
             if (!approvalFailed) {
@@ -1823,27 +1848,7 @@ fun CascadeChatScreen(
                                         renameDraftTitle = rawTitle
                                         isRenameDialogVisible = true
                                     },
-                                    onFork = { target ->
-                                        val forkStep = latestForkableStep ?: return@ConversationMenuDropdown
-                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                            try {
-                                                val result = coordinator.forkConversation(
-                                                    cascadeId = activeCascadeId,
-                                                    forkAtStepIndex = forkStep.stepIndex,
-                                                    target = target,
-                                                    isCloudOverride = resolvedIsCloud,
-                                                    instanceUuidOverride = activeSummary?.originInstanceUuid,
-                                                )
-                                                if (result != null && result.newCascadeId.isNotBlank()) {
-                                                    onOpenConversation(result.newCascadeId)
-                                                }
-                                            } catch (e: CancellationException) {
-                                                throw e
-                                            } catch (_: Throwable) {
-                                                // Surfaced via chatStore.stepLoadErrorText
-                                            }
-                                        }
-                                    },
+                                    onFork = { target -> latestForkableStep?.let { fork(it.stepIndex, target) } },
                                     onBackgroundTasks = {
                                         onOpenActivityCenter()
                                     },
@@ -3181,12 +3186,14 @@ fun CascadeChatScreen(
                 chatLoadRetry.retried == null &&
                 it != AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION
         } ?: AndroidChatFloatingPillKind.NONE
-        val pillWait = rememberChatPillWait(cascadeId = activeCascadeId, kind = shownPillKind)
+        val pillWait = key(activeCascadeId) {
+            rememberPocketIonLoadingState(isLoading = shownPillKind != AndroidChatFloatingPillKind.NONE)
+        }
         // It stays a moment after the wait, and fades out with what it said.
         var pillKind by remember(activeCascadeId) { mutableStateOf(shownPillKind) }
         var pillPhase by remember(activeCascadeId) { mutableStateOf(LoadingPhase.NOTHING) }
         if (shownPillKind != AndroidChatFloatingPillKind.NONE) pillKind = shownPillKind
-        if (pillWait.phase != LoadingPhase.NOTHING) pillPhase = pillWait.phase
+        if (pillWait.isShowing) pillPhase = pillWait.phase
 
         KeyboardFriendlyBox(
             modifier = Modifier
@@ -5404,26 +5411,7 @@ fun CascadeChatScreen(
                                     },
                                     isHistoricalFork = step.stepIndex < latestConversationalStepIndex,
                                     isForkingConversation = chatState.isForkingConversation,
-                                    onForkConversation = { forkTarget ->
-                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                            try {
-                                                val result = coordinator.forkConversation(
-                                                    cascadeId = activeCascadeId,
-                                                    forkAtStepIndex = step.stepIndex,
-                                                    target = forkTarget,
-                                                    isCloudOverride = resolvedIsCloud,
-                                                    instanceUuidOverride = activeSummary?.originInstanceUuid,
-                                                )
-                                                if (result != null && result.newCascadeId.isNotBlank()) {
-                                                    onOpenConversation(result.newCascadeId)
-                                                }
-                                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                                throw e
-                                            } catch (_: Throwable) {
-                                                // Error state is already surfaced via chatStore.stepLoadErrorText
-                                            }
-                                        }
-                                    },
+                                    onForkConversation = { forkTarget -> fork(step.stepIndex, forkTarget) },
                                     isCloudConversation = resolvedIsCloud,
                                     isPendingOptimistic = chatState.isPendingOptimisticStep(activeCascadeId, step.stepIndex),
                                     onRevertToStep = { targetIndex ->
@@ -5798,7 +5786,7 @@ fun CascadeChatScreen(
             }
 
             AnimatedVisibility(
-                visible = pillWait.phase != LoadingPhase.NOTHING,
+                visible = pillWait.isShowing,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 10.dp),
@@ -6966,3 +6954,6 @@ private fun AndroidChatFloatingPillKind.words(computer: String): String? = when 
     AndroidChatFloatingPillKind.SYNCING_LATEST -> tr("Syncing latest messages...", "正在同步最新消息...")
     AndroidChatFloatingPillKind.AWAITING_HISTORICAL_PREFIX -> tr("Loading older messages...", "正在加载历史消息...")
 }
+
+private val AndroidChatFloatingPillKind.testTag: String
+    get() = if (this == AndroidChatFloatingPillKind.SYNCING_LATEST) "chat-syncing-latest-pill" else "chat-loading-steps"

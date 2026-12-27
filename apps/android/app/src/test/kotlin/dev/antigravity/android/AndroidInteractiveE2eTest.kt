@@ -9828,6 +9828,9 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("chat-syncing-latest-pill").assertIsDisplayed()
             composeRule.mainClock.advanceTimeBy(dev.antigravity.shared.model.UeSpec.Wait.SAY)
             composeRule.onNodeWithText("Syncing latest messages...", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("btn-pill-retry", useUnmergedTree = true).assertDoesNotExist()
+            composeRule.mainClock.advanceTimeBy(UeSpec.Wait.WAY_OUT - UeSpec.Wait.SAY)
+            composeRule.onNodeWithTag("btn-pill-retry", useUnmergedTree = true).assertIsDisplayed()
 
             // Release fresh server response -> pill clears and latest message appears
             stepGate.countDown()

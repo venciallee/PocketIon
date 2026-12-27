@@ -5,9 +5,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import dev.antigravity.android.core.ui.haptics.AntigravityHaptics
 import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
+import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.model.ActionFeedback
 import dev.antigravity.shared.model.ActionFeedbackKind
 import dev.antigravity.shared.model.ActionFeedbackTone
+import kotlinx.coroutines.CancellationException
 
 /** Plays how a toast ends an act, when [toast] is on the screen. [isComputerThere]: the act could work at all. */
 @Composable
@@ -23,6 +26,19 @@ internal fun ToastHaptics(toast: ActionFeedback?, isComputerThere: Boolean) {
         last.shown = toast
     }
 }
+
+/**
+ * Connecting, which somebody asked for, ended with [error]. Not felt when it was stopped by hand, when there is no
+ * network, or when nothing on the screen says that it failed.
+ */
+internal fun AntigravityHaptics.connectingFailed(error: Throwable?, connection: ConnectionState) {
+    if (error is CancellationException || connection.errorText.isNullOrBlank() || !connection.isDeviceNetworkReachable) return
+    failed()
+}
+
+/** Without the computer an act is no try: the line that says why it can't work now comes without a buzz. */
+internal val AntigravityCoreCoordinator.isComputerThere: Boolean
+    get() = isVerificationMode || connectionState.value.isConnected
 
 private class LastToast(var played: ActionFeedback? = null, var shown: ActionFeedback? = null)
 
