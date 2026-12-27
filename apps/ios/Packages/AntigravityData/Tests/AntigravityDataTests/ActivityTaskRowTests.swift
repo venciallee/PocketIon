@@ -165,8 +165,8 @@ final class ActivityTaskRowTests: XCTestCase {
         XCTAssertEqual(voice(failed), "Run the race tests, Shell, Failed · exit 1, 4 minutes ago")
         XCTAssertEqual(voice(failed, .zhHans), "Run the race tests，Shell，失败 · 退出码 1，4 分钟前")
         XCTAssertEqual(voice(task(.cancelled)), "Run the race tests, Shell, Stopped, 4 minutes ago")
-        XCTAssertEqual(voice(task(.done)), "Run the race tests, Shell, Done, 4 minutes ago")
-        XCTAssertEqual(voice(task(.done), .zhHans), "Run the race tests，Shell，已完成，4 分钟前")
+        XCTAssertEqual(voice(task(.done)), "Run the race tests, Shell, Done, go test ./... -race -count=20, 4 minutes ago")
+        XCTAssertEqual(voice(task(.done), .zhHans), "Run the race tests，Shell，已完成，go test ./... -race -count=20，4 分钟前")
     }
 
     func testSectionTitles() {
