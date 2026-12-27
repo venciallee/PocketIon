@@ -25,12 +25,15 @@ public struct WatchApprovalNotificationView: View {
         let bottom: CGFloat
         var isTight = false
 
+        /// Any lower, and the round glass cuts the corners of a button.
+        private static let lowest: CGFloat = 11
+
         /// Pages of words begin a little higher than rows.
         static let roomy = Spacing(
             top: WatchVoiceMetrics.wordsY - highest, gap: WatchMetrics.sibling, well: 6, bottom: WatchMetrics.padding
         )
         static let tight = Spacing(
-            top: 0, gap: WatchMetrics.pair, well: WatchMetrics.pair, bottom: WatchMetrics.sibling, isTight: true
+            top: 0, gap: WatchMetrics.pair, well: WatchMetrics.pair, bottom: lowest, isTight: true
         )
         /// Right below the control row.
         static let highest = WatchMetrics.controlRowY + WatchMetrics.control + WatchMetrics.pair
@@ -101,18 +104,23 @@ public struct WatchApprovalNotificationView: View {
         !linkState.isBlockedForApproval && (!approval.canAllowOnWatch || isTooLong)
     }
 
-    private var tooLongCaption: String {
+    /// How a command is shown that can't be allowed here. The reason is worth more than another line of it.
+    private enum Cut {
+        case twoLines, oneLine
+
+        var lines: Int { self == .twoLines ? 2 : 1 }
+    }
+
+    private func tooLongCaption(_ cut: Cut) -> String {
         let lines = approval.commandLine
             .components(separatedBy: .newlines)
             .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
             .count
-        let hidden = lines - Self.linesWhenTooLong
+        let hidden = lines - cut.lines
         let tooLong = PocketIonWords.tooLongHere(language)
-        guard hidden > 0 else { return tooLong }
+        guard hidden > 0, cut == .twoLines else { return tooLong }
         return PocketIonWords.moreLines(hidden, language) + (language == .english ? " " : "") + tooLong
     }
-
-    private static let linesWhenTooLong = 2
 
     public var body: some View {
         WatchFrame(
@@ -159,11 +167,13 @@ public struct WatchApprovalNotificationView: View {
                     .onAppear { isTooLong = false }
                 page(.tight) { _ in denyAndAllow }
                     .onAppear { isTooLong = false }
-                page(.roomy, isCut: true) { _ in denyButton(isFullWidth: true) }
+                page(.roomy, .twoLines) { _ in denyButton(isFullWidth: true) }
                     .onAppear { isTooLong = true }
-                page(.tight, isCut: true) { _ in denyButton(isFullWidth: true) }
+                page(.tight, .twoLines) { _ in denyButton(isFullWidth: true) }
                     .onAppear { isTooLong = true }
-                scrollingPage(isCut: true) { _ in denyButton(isFullWidth: true) }
+                page(.tight, .oneLine) { _ in denyButton(isFullWidth: true) }
+                    .onAppear { isTooLong = true }
+                scrollingPage(.twoLines) { _ in denyButton(isFullWidth: true) }
                     .onAppear { isTooLong = true }
             }
         }
@@ -180,14 +190,14 @@ public struct WatchApprovalNotificationView: View {
 
     private func page<Dock: View>(
         _ spacing: Spacing,
-        isCut: Bool = false,
+        _ cut: Cut? = nil,
         @ViewBuilder dock: (Spacing) -> Dock
     ) -> some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: spacing.gap) {
-                words(spacing, isCut: isCut)
+                words(spacing, cut)
                 danger
-                if isCut { tooLongLine }
+                if let cut { tooLongLine(cut) }
             }
             .padding(.top, spacing.top)
             // Counts when it is measured whether all of it fits above the buttons.
@@ -198,14 +208,14 @@ public struct WatchApprovalNotificationView: View {
 
     /// For large text: the words move. What it can break stays in sight, above the buttons.
     private func scrollingPage<Dock: View>(
-        isCut: Bool = false,
+        _ cut: Cut? = nil,
         @ViewBuilder dock: (Spacing) -> Dock
     ) -> some View {
         VStack(spacing: WatchMetrics.pair) {
             ScrollView {
                 VStack(alignment: .leading, spacing: Spacing.tight.gap) {
-                    words(.tight, isCut: isCut)
-                    if isCut { tooLongLine }
+                    words(.tight, cut)
+                    if let cut { tooLongLine(cut) }
                 }
             }
             .contentMargins(.vertical, 0, for: .scrollContent)
@@ -228,13 +238,13 @@ public struct WatchApprovalNotificationView: View {
     }
 
     @ViewBuilder
-    private func words(_ spacing: Spacing, isCut: Bool) -> some View {
-        WatchAskQuestion(question: approval.question(language))
+    private func words(_ spacing: Spacing, _ cut: Cut?) -> some View {
+        WatchAskQuestion(question: approval.question(language), isTight: spacing.isTight)
             .padding(.horizontal, WatchMetrics.wordEdge)
 
         WatchCodeWell(
             approval.commandLine,
-            lineLimit: isCut ? Self.linesWhenTooLong : nil,
+            lineLimit: cut?.lines,
             verticalPadding: spacing.well,
             lineSpacing: 0,
             accessibilityId: "watch.approval.command"
@@ -260,8 +270,8 @@ public struct WatchApprovalNotificationView: View {
         }
     }
 
-    private var tooLongLine: some View {
-        Text(tooLongCaption)
+    private func tooLongLine(_ cut: Cut) -> some View {
+        Text(tooLongCaption(cut))
             .watchFont(.glance)
             .foregroundStyle(WatchTheme.soft)
             .fixedSize(horizontal: false, vertical: true)
@@ -309,13 +319,15 @@ private struct WatchAskQuestion: View {
     private static let scales: [CGFloat] = [1, WatchTypography.shrink, 0.75]
 
     let question: String
+    /// The first size gives way to what has to be read under it.
+    var isTight = false
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            line(scale: Self.scales[0]).lineLimit(1)
+            if !isTight { line(scale: Self.scales[0]).lineLimit(1) }
             line(scale: Self.scales[1]).lineLimit(1)
             line(scale: Self.scales[2]).lineLimit(1)
-            line(scale: Self.scales[0]).fixedSize(horizontal: false, vertical: true)
+            line(scale: Self.scales[isTight ? 2 : 0]).fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

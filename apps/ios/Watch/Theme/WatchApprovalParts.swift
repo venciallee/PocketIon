@@ -237,8 +237,11 @@ public struct WatchLockedApprovalDock: View {
 
     private var buttonTitle: String { title ?? PocketIonWords.holdToAllow(language) }
 
+    private static var tightGap: CGFloat { WatchTypography.isCompactWatch ? 2 : WatchMetrics.pair }
+    private static var tightHeight: CGFloat { WatchTypography.isCompactWatch ? 26 : WatchMetrics.control }
+
     public var body: some View {
-        VStack(spacing: isTight ? WatchMetrics.pair : WatchMetrics.sibling) {
+        VStack(spacing: isTight ? Self.tightGap : WatchMetrics.sibling) {
             HStack(spacing: 6) {
                 Image(systemName: linkState.approvalBlockedSymbolName)
                     .watchSign(11)
@@ -266,7 +269,7 @@ public struct WatchLockedApprovalDock: View {
             .foregroundStyle(WatchTheme.soft)
             .frame(maxWidth: .infinity)
             // Nobody has to hit it, so it may be lower where the command needs the room.
-            .frame(height: isTight ? WatchMetrics.control : WatchMetrics.button)
+            .frame(height: isTight ? Self.tightHeight : WatchMetrics.button)
             .background(
                 Capsule()
                     .fill(WatchTheme.locked)

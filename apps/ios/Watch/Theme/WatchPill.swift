@@ -17,8 +17,10 @@ public enum WatchPillMetrics {
 
 /// The sentence, or its short form where the sentence has no room.
 struct WatchPillWords: View {
-    /// How large the text is, of the normal size.
-    @ScaledMetric(relativeTo: .caption2) private var percent: CGFloat = 100
+    /// Large letters get smaller before anything is cut.
+    private static let smallestOfLarge: CGFloat = 0.6
+
+    @Environment(\.dynamicTypeSize) private var textSize
     private let title: String
     private let shortTitle: String?
 
@@ -47,8 +49,7 @@ struct WatchPillWords: View {
         Text(text)
             .watchFont(.act, weight: .semibold)
             .lineLimit(1)
-            // What is whole at the normal text size is whole at every size.
-            .minimumScaleFactor(min(WatchTypography.shrink, 100 / max(100, percent)))
+            .minimumScaleFactor(textSize.isAccessibilitySize ? Self.smallestOfLarge : WatchTypography.shrink)
     }
 }
 

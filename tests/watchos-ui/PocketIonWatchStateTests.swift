@@ -77,17 +77,39 @@ final class PocketIonWatchStateTests: PocketIonWatchTestCase {
         }
     }
 
-    /// With the largest text less fits, so Allow goes before a word of the command does.
+    /// Allow is there only while the whole command and what it breaks stand above it, at every text size.
     func testWithTheLargestTextTheButtonsStayOnTheGlass() {
         let largest = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
-        for scene in ["approve", "approve-risk", "approve-long"] {
+        for (scene, danger) in [("approve", nil), ("approve-risk", "Deletes files")] as [(String, String?)] {
             let app = launchWatchApp(verifyScene: "W01_SESSIONS", extraArguments: ["--watch-scene", scene] + largest)
             let deny = app.buttons["watch.approval.deny"]
             XCTAssertTrue(deny.waitForExistence(timeout: 8), scene)
             XCTAssertLessThanOrEqual(deny.frame.maxY, app.frame.height - 11, scene)
-            XCTAssertFalse(app.buttons["watch.approval.allow"].exists, "\(scene) can't be read whole")
-            XCTAssertTrue(app.buttons["watch.approval.openOnPhone"].exists, scene)
+            let allow = app.buttons["watch.approval.allow"]
+            XCTAssertTrue(allow.exists, "\(scene) can be read whole")
+            XCTAssertLessThanOrEqual(allow.frame.maxY, app.frame.height - 11, scene)
+            XCTAssertEqual(app.scrollViews.count, 0, "\(scene): nothing of it is somewhere else")
+
+            let command = app.staticTexts["watch.approval.command"]
+            XCTAssertGreaterThanOrEqual(command.frame.minY, app.buttons["watch.approval.openOnPhone"].frame.maxY - 6, scene)
+            XCTAssertLessThanOrEqual(command.frame.maxY, allow.frame.minY, scene)
+            guard let danger else { continue }
+            let line = app.staticTexts["watch.approval.danger"]
+            XCTAssertEqual(line.label, danger)
+            XCTAssertGreaterThanOrEqual(line.frame.minY, command.frame.maxY, scene)
+            XCTAssertLessThanOrEqual(line.frame.maxY, allow.frame.minY, scene)
         }
+
+        let long = launchWatchApp(verifyScene: "W01_SESSIONS", extraArguments: ["--watch-scene", "approve-long"] + largest)
+        let deny = long.buttons["watch.approval.deny"]
+        XCTAssertTrue(deny.waitForExistence(timeout: 8))
+        XCTAssertLessThanOrEqual(deny.frame.maxY, long.frame.height - 11)
+        XCTAssertFalse(long.buttons["watch.approval.allow"].exists, "It can't be read whole")
+        XCTAssertTrue(long.buttons["watch.approval.openOnPhone"].exists)
+        let reason = long.staticTexts["watch.approval.tooLongCaption"]
+        XCTAssertTrue(reason.label.contains("Too long here."), reason.label)
+        XCTAssertLessThanOrEqual(reason.frame.maxY, deny.frame.minY)
+        XCTAssertEqual(long.scrollViews.count, 0, "Why it can't be allowed is there without scrolling")
 
         let blocked = launchWatchApp(verifyScene: "W01_SESSIONS", extraArguments: ["--watch-scene", "approve-blocked"] + largest)
         let locked = blocked.buttons["watch.approval.allow"]
