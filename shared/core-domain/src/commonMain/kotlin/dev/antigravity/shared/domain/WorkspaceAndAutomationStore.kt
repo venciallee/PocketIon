@@ -662,7 +662,7 @@ public class WorkspaceAndAutomationStore(
     }
 
     /** The page says it itself, so it isn't a notice as well. */
-    private fun keepLoadFailure(error: Throwable, client: AntigravityKmpRpcClient) {
+    private suspend fun keepLoadFailure(error: Throwable, client: AntigravityKmpRpcClient) {
         val message = client.failureSentence(error, HostCapability.SIDECAR_AUTOMATIONS, language())
         _state.update {
             it.copy(
