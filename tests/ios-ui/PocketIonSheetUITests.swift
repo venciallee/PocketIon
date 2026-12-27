@@ -467,7 +467,7 @@ extension AntigravityInteractiveUITests {
         )
     }
 
-    /// The tasks are on the phone, a swarm comes from the computer.
+    /// What failed stays while it is tried again. Before the first answer about a swarm there are grey bars.
     func testOnlyASwarmWaitsWithGreyBars() throws {
         var failed = Self.activity
         failed.showcase = "UE22_ACTIVITY_FAILED"
