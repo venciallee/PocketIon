@@ -693,6 +693,10 @@ class ActionFeedbackCoordinatorTest {
         assertNull(coordinator.takeActionFeedbackFeel("ring"), "That one is gone")
         assertEquals(ActionFeedbackFeel.WORKED, coordinator.takeActionFeedbackFeel("done"))
         assertNull(coordinator.takeActionFeedbackFeel("done"))
+
+        coordinator.postActionFeedback(ActionFeedback.pendingPin("another ring", isPinning = true))
+        coordinator.postActionFeedback(ActionFeedback.idCopied("copied"))
+        assertNull(coordinator.takeActionFeedbackFeel("copied"), "Copying was no wait")
     }
 
     private object NoNetwork : NetworkReachabilityMonitoring {

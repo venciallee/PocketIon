@@ -2933,10 +2933,11 @@ public class AntigravityCoreCoordinator(
         restartActionFeedbackTimer()
     }
 
-    /** `FAILED` for a try that didn't work, `WORKED` for what takes the place of a ring. The others are only seen. */
+    /** `FAILED` for a try that didn't work, `WORKED` for what takes the place of its own ring. The others are only seen. */
     private fun feelOf(feedback: ActionFeedback, replaced: ActionFeedback?): ActionFeedbackFeel? = when (feedback.tone) {
         ActionFeedbackTone.ERROR -> ActionFeedbackFeel.FAILED.takeIf { !isLastFailureFelt && isThere(feedback.needs) }
-        ActionFeedbackTone.SUCCESS -> ActionFeedbackFeel.WORKED.takeIf { replaced?.tone == ActionFeedbackTone.PROGRESS }
+        ActionFeedbackTone.SUCCESS ->
+            ActionFeedbackFeel.WORKED.takeIf { replaced?.tone == ActionFeedbackTone.PROGRESS && replaced.kind == feedback.kind }
         ActionFeedbackTone.NEUTRAL, ActionFeedbackTone.PROGRESS -> null
     }
 
