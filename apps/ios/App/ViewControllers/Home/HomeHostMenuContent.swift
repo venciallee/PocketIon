@@ -113,14 +113,12 @@ struct HomeHostMenuContent: View, Equatable {
                 Button {
                     onSelect(host.target)
                 } label: {
-                    Label {
-                        Text(host.title)
-                        if let subtitle = host.subtitle {
-                            Text(subtitle)
-                        }
-                    } icon: {
-                        deviceIcon(host)
+                    // Side by side, not in a Label: a system menu makes the second text its second line only then.
+                    Text(host.title)
+                    if let subtitle = host.subtitle {
+                        Text(subtitle)
                     }
+                    deviceIcon(host)
                 }
                 .accessibilityLabel(host.accessibilityLabel)
                 .accessibilityAddTraits(host.isSelected ? .isSelected : [])

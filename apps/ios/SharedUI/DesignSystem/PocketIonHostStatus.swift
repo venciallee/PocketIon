@@ -39,7 +39,4 @@ extension HostStatusShown {
         if state == .offline { return .coral }
         return state == .delayed || reason == .reconnecting ? .amber : .emerald
     }
-
-    /// For the callers that still say which one it is.
-    func hostStatusSlot(cloud _: Bool) -> PocketIonAccentSlot { hostStatusSlot() }
 }

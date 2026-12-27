@@ -1335,10 +1335,7 @@ public struct AgentsHomeViewController: View {
             }
             let focus = store.stepsByCascadeId[summary.cascadeId]?.reversed()
                 .prefix(while: { $0.type != .userInput }).compactMap(\.focusUpdate).first
-            let raw = (focus ?? summary.statusSubtitle).trimmingCharacters(in: .whitespacesAndNewlines)
-            let action = raw.isEmpty || ["running", "运行中"].contains(raw.lowercased()) || raw.lowercased().hasPrefix("step ") || raw.lowercased().contains(" · step ")
-                ? PocketIonWords.nowWorking(lang) : raw
-            return action
+            return CascadeSummary.notes(in: focus ?? summary.statusSubtitle) ?? PocketIonWords.nowWorking(lang)
         }()
         let place = homeRowPlace(for: summary)
 
@@ -1935,7 +1932,6 @@ private struct HomeHostSwitcherMenuView: View {
             PocketIonGlassHostPillLabel(
                 name: selectedHostDisplayName,
                 shown: shownStatus,
-                isCloud: store.isSelectedDeviceCloud,
                 isInteractive: false,
                 lang: lang
             )

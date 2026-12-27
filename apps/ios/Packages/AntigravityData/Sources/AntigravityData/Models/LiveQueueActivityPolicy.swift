@@ -323,8 +323,7 @@ public enum LiveQueueStepTextFormatter {
             )
         }
 
-        let trimmed = fallbackSubtitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
+        guard let trimmed = CascadeSummary.notes(in: fallbackSubtitle) else {
             return DisplayLine(
                 text: PocketIonWords.nowWorking(isChinese ? .zhHans : .english),
                 isMonospaced: false
