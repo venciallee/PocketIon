@@ -107,6 +107,7 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.links.openOrTell
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.ActionFeedbackKind
+import dev.antigravity.shared.model.ActionFeedbackNeed
 import dev.antigravity.shared.model.AppDistributionChannel
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AppUpdateCheckResult
@@ -228,9 +229,11 @@ private enum class AboutActiveSheet {
     UPDATE_AVAILABLE,
 }
 
-private fun PocketIonToast.showUpdateCheckFailed(onRetry: () -> Unit): String = showError(
+private fun PocketIonToast.showUpdateCheckFailed(isAgain: Boolean, onRetry: () -> Unit): String = showError(
     textEn = UeWords.couldnt("check for updates", AppLanguage.ENGLISH) + ". Check your connection.",
     textZh = UeWords.couldnt("检查更新", AppLanguage.ZH_HANS) + "，请检查网络连接。",
+    needs = ActionFeedbackNeed.NETWORK,
+    isAgain = isAgain,
     onRetry = onRetry,
 )
 
@@ -288,7 +291,7 @@ fun AboutPocketIonScreen(
         onDispose { failedCheckToast?.let(toast::dismiss) }
     }
 
-    fun checkForUpdate() {
+    fun checkForUpdate(isAgain: Boolean = false) {
         if (isCheckingUpdate) return
         didPerformManualCheck = true
         isCheckingUpdate = true
@@ -314,13 +317,13 @@ fun AboutPocketIonScreen(
                         textZh = "当前已是最新版本 v${result.currentVersion}",
                     )
                     AppUpdateStatus.FAILED -> {
-                        failedCheckToast = toast.showUpdateCheckFailed(onRetry = ::checkForUpdate)
+                        failedCheckToast = toast.showUpdateCheckFailed(isAgain) { checkForUpdate(isAgain = true) }
                     }
                 }
             } catch (c: CancellationException) {
                 throw c
             } catch (_: Throwable) {
-                failedCheckToast = toast.showUpdateCheckFailed(onRetry = ::checkForUpdate)
+                failedCheckToast = toast.showUpdateCheckFailed(isAgain) { checkForUpdate(isAgain = true) }
             } finally {
                 isCheckingUpdate = false
             }

@@ -3,7 +3,10 @@ package dev.antigravity.android
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.View
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -15,37 +18,46 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.components.AntigravityFloatingLoadingPill
+import dev.antigravity.android.core.ui.components.LocalPocketIonToast
 import dev.antigravity.android.core.ui.components.PocketIonChoiceMenuItem
+import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedControl
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
+import dev.antigravity.android.core.ui.components.PocketIonToast
+import dev.antigravity.android.core.ui.components.SheetHeader
+import dev.antigravity.android.core.ui.components.SheetKind
 import dev.antigravity.android.core.ui.haptics.AntigravityHaptics
 import dev.antigravity.android.core.ui.haptics.LocalAntigravityHaptics
 import dev.antigravity.android.core.ui.haptics.ended
 import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.AntigravityAppRoot
-import dev.antigravity.android.ui.ToastHaptics
 import dev.antigravity.android.ui.chat.AgentQuestionOptionRow
 import dev.antigravity.android.ui.chat.DraftTargetSelectorBar
 import dev.antigravity.android.ui.chat.FailedMessageHaptic
 import dev.antigravity.android.ui.chat.ParsedQuestionOption
+import dev.antigravity.android.ui.chat.QueuedInlineCaptionRow
+import dev.antigravity.android.ui.chat.UserInputStepView
 import dev.antigravity.android.ui.chat.VoiceLanguageDropdownMenu
 import dev.antigravity.android.ui.connectingFailed
 import dev.antigravity.android.ui.home.BranchRow
 import dev.antigravity.android.ui.home.DisplayOptionsSheet
-import dev.antigravity.android.ui.isComputerThere
 import dev.antigravity.android.ui.pairing.SettingsAndCustomizationsScreen
+import dev.antigravity.android.ui.projects.ProjectRulesAndSkillsScreen
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.domain.FailedSendRequest
@@ -53,14 +65,21 @@ import dev.antigravity.shared.domain.HostShown
 import dev.antigravity.shared.domain.HostStatusShown
 import dev.antigravity.shared.model.ActionFeedback
 import dev.antigravity.shared.model.ActionFeedbackKind
+import dev.antigravity.shared.model.ActionFeedbackNeed
 import dev.antigravity.shared.model.ActionFeedbackTone
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.CascadeStep
+import dev.antigravity.shared.model.CortexStepStatus
+import dev.antigravity.shared.model.CortexStepType
+import dev.antigravity.shared.model.CustomizationsCatalog
 import dev.antigravity.shared.model.EsddVerifySceneCase
 import dev.antigravity.shared.model.PendingDraftConversation
+import dev.antigravity.shared.model.PluginCatalogItem
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.RepoBranchInfo
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.VoiceDictationLanguage
+import dev.antigravity.shared.platform.NetworkReachabilityStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -75,6 +94,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 
 /** What you feel means something: one per act, and nothing for a tap. */
+@OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
 class AntigravityHapticsUiTest {
@@ -91,8 +111,11 @@ class AntigravityHapticsUiTest {
         }
     }
 
-    private fun show(content: @Composable () -> Unit) {
-        composeRule.setContent {
+    private fun show(
+        setContent: (@Composable () -> Unit) -> Unit = composeRule::setContent,
+        content: @Composable () -> Unit,
+    ) {
+        setContent {
             CompositionLocalProvider(
                 LocalAntigravityHaptics provides spy,
                 LocalHapticFeedback provides pastTheFiveCalls,
@@ -313,37 +336,172 @@ class AntigravityHapticsUiTest {
         assertFelt()
     }
 
+    private lateinit var appToast: PocketIonToast
+
+    private fun showToasts(
+        coordinator: AntigravityCoreCoordinator,
+        setContent: (@Composable () -> Unit) -> Unit = composeRule::setContent,
+        content: @Composable () -> Unit = {},
+    ) = show(setContent) {
+        AppToastTestHost(coordinator) {
+            appToast = LocalPocketIonToast.current
+            Box(Modifier.fillMaxSize())
+            content()
+        }
+    }
+
+    private fun AntigravityCoreCoordinator.post(
+        text: String,
+        tone: ActionFeedbackTone,
+        kind: ActionFeedbackKind = ActionFeedbackKind.ARCHIVE,
+    ) = composeRule.runOnIdle {
+        postActionFeedback(ActionFeedback(id = text, kind = kind, textEn = text, textZh = text, tone = tone))
+    }
+
     @Test
     fun aToastIsFeltWhenItEndsAWaitOrAFailure() {
-        var toast by mutableStateOf<ActionFeedback?>(null)
-        show { ToastHaptics(toast = toast, isComputerThere = true) }
-
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        showToasts(coordinator)
         // Quick: what you see is enough.
-        toast = toast("pinned", ActionFeedbackTone.SUCCESS)
+        coordinator.post("pinned", ActionFeedbackTone.SUCCESS)
         assertFelt()
         // You waited for it.
-        toast = toast("ring", ActionFeedbackTone.PROGRESS)
+        coordinator.post("ring", ActionFeedbackTone.PROGRESS)
         assertFelt()
-        val done = toast("archived", ActionFeedbackTone.SUCCESS)
-        toast = done
+        coordinator.post("archived", ActionFeedbackTone.SUCCESS)
         assertFelt("worked")
-        // A sheet covered it for a moment.
-        toast = null
-        composeRule.waitForIdle()
-        toast = done
-        assertFelt("worked")
-        toast = toast("not archived", ActionFeedbackTone.ERROR)
+        coordinator.post("not archived", ActionFeedbackTone.ERROR)
         assertFelt("worked", "failed")
     }
 
     @Test
-    fun withoutTheComputerAnActIsNoFailure() {
-        var toast by mutableStateOf<ActionFeedback?>(null)
-        show { ToastHaptics(toast = toast, isComputerThere = false) }
-        toast = toast("offline", ActionFeedbackTone.ERROR)
+    fun aToastUnderASheetIsFeltOnceItIsSeen() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        var isSheetOpen by mutableStateOf(true)
+        showToasts(coordinator) {
+            if (isSheetOpen) {
+                PocketIonModalSheet(kind = SheetKind.Short, header = SheetHeader.Title("Sheet"), onDismiss = {}) {
+                    section { item { Text("Row") } }
+                }
+            }
+        }
+        coordinator.post("not archived", ActionFeedbackTone.ERROR)
         assertFelt()
-        toast = toast("not copied", ActionFeedbackTone.ERROR, ActionFeedbackKind.GENERAL)
+        isSheetOpen = false
         assertFelt("failed")
+        isSheetOpen = true
+        composeRule.waitForIdle()
+        isSheetOpen = false
+        assertFelt("failed")
+    }
+
+    @Test
+    fun aToastIsNotFeltAgainAfterThePhoneWasTurned() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        val phone = StateRestorationTester(composeRule)
+        showToasts(coordinator, phone::setContent)
+        coordinator.post("not archived", ActionFeedbackTone.ERROR)
+        assertFelt("failed")
+        phone.emulateSavedInstanceStateRestore()
+        composeRule.onNodeWithText("not archived").assertIsDisplayed()
+        assertFelt("failed")
+    }
+
+    @Test
+    fun whatFailsAgainAfterRetryIsTheSameAct() {
+        showToasts(AntigravityCoreCoordinator.createEsddVerificationCoordinator())
+        fun share() = composeRule.runOnIdle { appToast.attempt(whatEn = "share this table", whatZh = "分享这个表格") { false } }
+        share()
+        assertFelt("failed")
+        repeat(2) {
+            tap("action-feedback-snackbar-action")
+            composeRule.onNodeWithText("Couldn’t share this table").assertIsDisplayed()
+            assertFelt("failed")
+        }
+        share()
+        assertFelt("failed", "failed")
+    }
+
+    @Test
+    fun whatCantWorkNowIsNoFailure() {
+        val coordinator = AntigravityCoreCoordinator(autoPreloadConversations = false, enableForegroundHeartbeatLoop = false)
+        try {
+            coordinator.connectionStore.onNetworkStatusChanged(NetworkReachabilityStatus.Unsatisfied)
+            showToasts(coordinator)
+            coordinator.post("offline", ActionFeedbackTone.ERROR)
+            assertFelt()
+            composeRule.runOnIdle { appToast.showError("not checked", "not checked", needs = ActionFeedbackNeed.NETWORK) }
+            assertFelt()
+            coordinator.post("not copied", ActionFeedbackTone.ERROR, ActionFeedbackKind.GENERAL)
+            assertFelt("failed")
+        } finally {
+            runBlocking { coordinator.close() }
+        }
+    }
+
+    @Test
+    fun aWaitingMessageThatIsSentNowIsFelt() {
+        var sent = 0
+        show {
+            Column {
+                QueuedInlineCaptionRow(
+                    isEditing = false,
+                    isHostOnline = true,
+                    hostDisplayName = "MacBook Pro",
+                    onSendAllNow = { sent += 1 },
+                )
+                UserInputStepView(
+                    step = CascadeStep(
+                        cascadeId = CHAT,
+                        stepIndex = 4,
+                        type = CortexStepType.USER_INPUT,
+                        status = CortexStepStatus.PENDING,
+                        userInput = "Add a test",
+                        isQueuedInOutbox = true,
+                    ),
+                    isBackendOnline = true,
+                    onFlushQueuedOutbox = { sent += 1 },
+                )
+            }
+        }
+        tap("btn-queued-send-now")
+        assertFelt("sent")
+        tap("btn-user-queued-send-now")
+        assertFelt("sent", "sent")
+        assertEquals(2, sent)
+    }
+
+    @Test
+    fun aPluginIsFeltWhenItChangesAndNotWhenItAsks() {
+        val coordinator = AntigravityCoreCoordinator(autoPreloadConversations = false, enableForegroundHeartbeatLoop = false)
+        fun plugin(id: String, isEnabled: Boolean) =
+            PluginCatalogItem(id = id, name = id, summary = "Made up", isInstalled = true, isEnabled = isEnabled, directoryName = id)
+        try {
+            show {
+                ProjectRulesAndSkillsScreen(coordinator = coordinator, projectName = "", isGlobalCustomizations = true, onBack = {})
+            }
+            // After the page has asked its (missing) host, which would replace what is seeded
+            coordinator.settingsStore.seedVerificationCustomizations(
+                catalog = CustomizationsCatalog(
+                    plugins = listOf(plugin("github-tools", isEnabled = false), plugin("doc-tools", isEnabled = true)),
+                    loadedTokensLabel = "",
+                    supportsPluginToggle = true,
+                ),
+                hostName = "Dev MacBook",
+                scopeKey = "global",
+            )
+            composeRule.waitForIdle()
+            tap("switch-plugin-github-tools")
+            tap("btn-cancel-enable-plugin")
+            tap("switch-plugin-github-tools")
+            assertFelt()
+            tap("btn-confirm-enable-plugin")
+            assertFelt("on")
+            tap("switch-plugin-doc-tools")
+            assertFelt("on", "off")
+        } finally {
+            runBlocking { coordinator.close() }
+        }
     }
 
     @Test
@@ -383,12 +541,32 @@ class AntigravityHapticsUiTest {
     @Test
     fun thePillHasRetryUnderItsWords() {
         var retries = 0
-        show { AntigravityFloatingLoadingPill(title = "Connecting to MacBook Pro", animated = false, onRetry = { retries += 1 }) }
+        show {
+            AntigravityFloatingLoadingPill(
+                title = "Connecting to MacBook Pro",
+                showsTitle = true,
+                animated = false,
+                onRetry = { retries += 1 },
+            )
+        }
         composeRule.onNodeWithText("Connecting to MacBook Pro").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-pill-retry").assertHeightIsAtLeast(48.dp).performClick()
         assertEquals(1, retries)
         // A tap on a button.
         assertFelt()
+    }
+
+    @Test
+    fun aPillWithOnlyItsRingSaysItsWordsAloud() {
+        var showsTitle by mutableStateOf(false)
+        show { AntigravityFloatingLoadingPill(title = "Connecting to MacBook Pro", showsTitle = showsTitle, animated = false) }
+        composeRule.onNodeWithText("Connecting to MacBook Pro").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Connecting to MacBook Pro").assertIsDisplayed()
+        // The words say it themselves, once.
+        showsTitle = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Connecting to MacBook Pro").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Connecting to MacBook Pro").assertDoesNotExist()
     }
 
     @Test
@@ -462,9 +640,6 @@ class AntigravityHapticsUiTest {
 
     private fun computer(id: String, name: String) =
         RemoteHostInstance(instanceId = id, hostname = name, endpointUrl = "https://antigravity.google.com/r/$id")
-
-    private fun toast(text: String, tone: ActionFeedbackTone, kind: ActionFeedbackKind = ActionFeedbackKind.ARCHIVE) =
-        ActionFeedback(id = text, kind = kind, textEn = text, textZh = text, tone = tone)
 
     private companion object {
         const val CHAT = "cas-demo"

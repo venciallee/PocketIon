@@ -1,6 +1,7 @@
 package dev.antigravity.android.ui.feedback
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -9,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import dev.antigravity.android.core.ui.haptics.AntigravityHaptics
+import dev.antigravity.android.core.ui.haptics.ended
 import dev.antigravity.android.ui.links.LinkOpener
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.FeedbackDeviceFlowCode
@@ -87,11 +89,12 @@ internal class FeedbackReport(
     private fun post() {
         isSubmitting = true
         work?.cancel()
+        val askedAtMs = SystemClock.elapsedRealtime()
         work = scope.launch {
             try {
                 GitHubFeedbackClient.postIssue(context, draft, environment)
                     .onSuccess { posted ->
-                        haptics.worked()
+                        haptics.ended(hasWorked = true, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
                         onSent(FeedbackSubmissionOutcome.Posted(posted))
                     }
                     .onFailure(::showFailure)

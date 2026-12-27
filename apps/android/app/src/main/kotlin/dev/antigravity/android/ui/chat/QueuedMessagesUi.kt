@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
@@ -402,6 +403,7 @@ fun QueuedInlineCaptionRow(
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
+    val haptics = rememberAntigravityHaptics()
     val captionStyle = style.typography.bodySmall.copy(
         fontSize = 13.sp,
         lineHeight = 18.sp,
@@ -453,7 +455,10 @@ fun QueuedInlineCaptionRow(
                         .clip(RoundedCornerShape(6.dp))
                         .clickable(
                             role = Role.Button,
-                            onClick = onSendAllNow,
+                            onClick = {
+                                haptics.sent()
+                                onSendAllNow()
+                            },
                         )
                         .padding(horizontal = 4.dp, vertical = 2.dp)
                         .testTag("btn-queued-send-now"),

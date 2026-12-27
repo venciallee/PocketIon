@@ -51,6 +51,9 @@ internal class AutomationLiveHost(name: String = "demo-mac-studio") {
     /** What it answers to any other method. */
     val answers = java.util.concurrent.ConcurrentHashMap<String, String>()
 
+    /** What Google answers past the relay, by method. */
+    val cloudAnswers = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+
     /** Holds every answer back until it is completed. */
     @Volatile var gate: CompletableDeferred<Unit>? = null
     val calls = java.util.concurrent.CopyOnWriteArrayList<String>()
@@ -80,6 +83,12 @@ internal class AutomationLiveHost(name: String = "demo-mac-studio") {
                     val encoded = Base64.getEncoder().encodeToString(answer.toByteArray())
                     respond("""["$encoded",[["content-type","application/json"]]]""", HttpStatusCode.OK, headers)
                 }
+            }
+            path.substringAfterLast('/') in cloudAnswers.keys -> {
+                val method = path.substringAfterLast('/')
+                calls += method
+                gate?.await()
+                respond(cloudAnswers.getValue(method), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/x-protobuf"))
             }
             // The way past the relay has nothing. A Google sign-in that ran out is refused there, too.
             else -> respond("", failsWith?.takeIf { it == HttpStatusCode.Unauthorized } ?: HttpStatusCode.NotFound)

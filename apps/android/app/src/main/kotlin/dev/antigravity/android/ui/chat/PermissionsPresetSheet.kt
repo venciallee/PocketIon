@@ -48,7 +48,6 @@ import dev.antigravity.android.core.ui.icons.toMaterialIcon
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.ui.home.AgentsHomeScreen
-import dev.antigravity.android.ui.isComputerThere
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AppLanguage

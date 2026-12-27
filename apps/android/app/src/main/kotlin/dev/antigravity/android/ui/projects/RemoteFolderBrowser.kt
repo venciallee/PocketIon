@@ -7,7 +7,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.antigravity.android.core.ui.haptics.AntigravityHaptics
 import dev.antigravity.android.core.ui.haptics.ended
-import dev.antigravity.android.ui.isComputerThere
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.from
 import dev.antigravity.shared.model.AppLanguage

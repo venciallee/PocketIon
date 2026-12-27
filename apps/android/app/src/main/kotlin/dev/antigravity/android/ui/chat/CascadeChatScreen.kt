@@ -160,9 +160,10 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.ApprovalCheckButton
+import dev.antigravity.android.ui.answerWaitingStep
 import dev.antigravity.android.ui.awaitedComputer
 import dev.antigravity.android.ui.connectionLostText
-import dev.antigravity.android.ui.isComputerThere
+import dev.antigravity.android.ui.hasAnswerFailed
 import dev.antigravity.android.ui.rememberIsHostLossTooShortToShow
 import dev.antigravity.android.ui.rememberPageRetry
 import dev.antigravity.android.ui.rememberShownHostStatus
@@ -1046,23 +1047,17 @@ fun CascadeChatScreen(
         val isPlainAnswer = decision !is InteractionDecision.AnswerQuestion && trimmedFeedback == null
         effectiveSendScope.launch {
             var approvalFailed = false
+            var isFelt = false
             try {
-                coordinator.resolveWaitingInteraction(
-                    cascadeId = activeCascadeId,
-                    stepIndex = step.stepIndex,
-                    decision = decision,
-                    workspaceUri = activeSummary?.workspaceUri,
-                    instanceUuidOverride = activeSummary?.originInstanceUuid,
-                    stepOverride = step,
-                )
+                isFelt = coordinator.answerWaitingStep(activeCascadeId, step, decision, activeSummary) && isPlainAnswer
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
                 approvalFailed = true
+                isFelt = coordinator.hasAnswerFailed(activeCascadeId)
                 // CascadeChatDomainStore rolls back step status and sets stepLoadErrorText = "Approval failed: ..."
             }
             val isStillOpen = scope.isActive && coordinator.chatState.value.activeCascadeId == activeCascadeId
-            val isFelt = if (approvalFailed) coordinator.isComputerThere else isPlainAnswer
             if (isStillOpen && isFelt) {
                 haptics.ended(hasWorked = !approvalFailed, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
             }
@@ -5795,7 +5790,8 @@ fun CascadeChatScreen(
                     slideOutVertically(animationSpec = tween(durationMillis = 180)) { -it / 2 },
             ) {
                 AntigravityFloatingLoadingPill(
-                    title = if (pillPhase >= LoadingPhase.SAYS) pillKind.words(computerName) else null,
+                    title = pillKind.words(computerName),
+                    showsTitle = pillPhase >= LoadingPhase.SAYS,
                     animated = !coordinator.isVerificationMode,
                     onRetry = if (pillPhase == LoadingPhase.WAY_OUT) {
                         {

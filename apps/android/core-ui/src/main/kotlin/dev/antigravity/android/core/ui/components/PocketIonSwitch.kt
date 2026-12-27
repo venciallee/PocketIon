@@ -12,13 +12,19 @@ import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 
-/** The one on/off switch of the app: emerald with a check mark when on, a quiet outline when off. A tap on it plays `changed`. */
+/**
+ * The one on/off switch of the app: emerald with a check mark when on, a quiet outline when off. A tap on it plays
+ * `changed`.
+ *
+ * @param isFelt false where a tap may only ask first: then whoever changes the value plays it
+ */
 @Composable
 fun PocketIonSwitch(
     checked: Boolean,
     onCheckedChange: ((Boolean) -> Unit)?,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    isFelt: Boolean = true,
 ) {
     val colors = LocalPocketIonStyle.current.colors
     val haptics = rememberAntigravityHaptics()
@@ -26,7 +32,7 @@ fun PocketIonSwitch(
         checked = checked,
         onCheckedChange = onCheckedChange?.let { onChange ->
             { isOn ->
-                haptics.changed(isOn)
+                if (isFelt) haptics.changed(isOn)
                 onChange(isOn)
             }
         },

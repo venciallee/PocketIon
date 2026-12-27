@@ -1888,11 +1888,12 @@ private fun AnnotatedString.Builder.appendMarkdownInlines(
 
 /**
  * Floating top-center capsule pill overlaid over the chat viewport while loading historical or older messages.
- * First only a ring, then [title], and [onRetry] once it takes very long.
+ * First only a ring, which TalkBack reads as [title], then [title] itself, and [onRetry] once it takes very long.
  */
 @Composable
 fun AntigravityFloatingLoadingPill(
-    title: String?,
+    title: String,
+    showsTitle: Boolean,
     modifier: Modifier = Modifier,
     animated: Boolean = true,
     onRetry: (() -> Unit)? = null,
@@ -1915,16 +1916,17 @@ fun AntigravityFloatingLoadingPill(
         shadowElevation = if (style.profile.supportsSurfaceBlur) spacing.s6 else spacing.s4,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = if (title == null) spacing.s8 else spacing.s14),
+            modifier = Modifier.padding(horizontal = if (showsTitle) spacing.s14 else spacing.s8),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s8),
         ) {
             PocketIonBrandRingSpinner(
                 modifier = Modifier.padding(vertical = spacing.s8),
                 size = UeSpec.Ring.INLINE.dp,
+                label = title.takeUnless { showsTitle },
                 animated = animated,
             )
-            if (title != null) {
+            if (showsTitle) {
                 Text(
                     text = title,
                     style = style.typography.secondary.copy(fontWeight = FontWeight.Medium),

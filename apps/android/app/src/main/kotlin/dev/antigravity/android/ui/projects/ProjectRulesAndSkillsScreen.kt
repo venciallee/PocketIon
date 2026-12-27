@@ -60,6 +60,7 @@ import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.PocketIonWayOut
 import dev.antigravity.android.core.ui.components.StatusDot
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -113,6 +114,7 @@ fun ProjectRulesAndSkillsScreen(
     val catalog = settingsState.customizations
     val loadPhase = settingsState.customizationsLoadPhase
     val scope = rememberCoroutineScope()
+    val haptics = rememberAntigravityHaptics()
 
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -239,6 +241,7 @@ fun ProjectRulesAndSkillsScreen(
     }
 
     fun setPluginEnabled(plugin: PluginCatalogItem, isEnabled: Boolean) {
+        haptics.changed(isEnabled)
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 coordinator.togglePlugin(pluginId = plugin.id, isEnabled = isEnabled)
@@ -892,6 +895,7 @@ private fun PluginSwitch(plugin: PluginCatalogItem, onToggle: (Boolean) -> Unit)
         checked = plugin.isEnabled,
         onCheckedChange = onToggle,
         modifier = Modifier.testTag("switch-plugin-${plugin.id}"),
+        isFelt = false,
     )
 }
 

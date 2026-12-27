@@ -209,7 +209,6 @@ import dev.antigravity.android.ui.hostPillWord
 import dev.antigravity.android.ui.hostStatusSlot
 import dev.antigravity.android.ui.hostStatusText
 import dev.antigravity.android.ui.hostStatusWord
-import dev.antigravity.android.ui.isComputerThere
 import dev.antigravity.android.ui.launch.LocalLaunchMotion
 import dev.antigravity.android.ui.launch.isFirstTryOpen
 import dev.antigravity.android.ui.launch.launchMark

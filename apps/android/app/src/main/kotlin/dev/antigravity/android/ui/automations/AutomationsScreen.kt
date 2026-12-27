@@ -98,7 +98,6 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.android.ui.awaitedComputer
 import dev.antigravity.android.ui.googleSignInFor
-import dev.antigravity.android.ui.isComputerThere
 import dev.antigravity.android.ui.isFailure
 import dev.antigravity.android.ui.rememberPageRetry
 import dev.antigravity.android.ui.time.LocalPageNow

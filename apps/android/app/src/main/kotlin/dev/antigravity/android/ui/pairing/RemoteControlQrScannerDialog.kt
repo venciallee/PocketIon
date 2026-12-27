@@ -140,7 +140,7 @@ fun RemoteControlQrScannerDialog(
         scan = next
         val code = next.codeToPair
         if (code != null) {
-            haptics.worked()
+            // What is felt is how connecting with it ends.
             onSubmitLink(code)
         } else if (isAct && next.notice != null && next.notice != PairingScan.Notice.NO_NETWORK) {
             // Without a network it was no try: the line only says why it can't work now.

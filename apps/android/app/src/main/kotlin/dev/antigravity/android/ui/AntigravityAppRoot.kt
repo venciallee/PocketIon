@@ -2069,10 +2069,7 @@ private fun AntigravityAppShell(
                 }
 
                 AppToastHost(modifier = Modifier.align(Alignment.BottomCenter))
-                ToastHaptics(
-                    toast = LocalPocketIonToast.current.visible,
-                    isComputerThere = connectionState.isConnected,
-                )
+                ToastHaptics(coordinator)
 
                 if (showRemoteLinkDialog) {
                     // After signing out nothing watches the network any more, and the scanner has to know.
@@ -2103,6 +2100,7 @@ private fun AntigravityAppShell(
                                         )
                                         userExplicitlyOpenedPairing = false
                                         navigateTo(AppRoute.NewConversationHome)
+                                        val askedAtMs = SystemClock.elapsedRealtime()
                                         val result = runCatching {
                                             coordinator.connectCloudRelay(
                                                 relayUrlString = relayTarget.canonicalRelayUrlString,
@@ -2111,6 +2109,7 @@ private fun AntigravityAppShell(
                                             )
                                         }
                                         if (result.isSuccess) {
+                                            haptics.ended(hasWorked = true, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
                                             if (currentRoute is AppRoute.Pairing) {
                                                 navigateTo(AppRoute.NewConversationHome)
                                             }
@@ -2124,10 +2123,13 @@ private fun AntigravityAppShell(
                                 }
                             } else {
                                 scope.launch {
-                                    runCatching {
-                                        coordinator.connectWithPairingUri(trimmed)
-                                        navigateTo(AppRoute.NewConversationHome)
-                                    }.onFailure { haptics.connectingFailed(it, coordinator.connectionState.value) }
+                                    val askedAtMs = SystemClock.elapsedRealtime()
+                                    runCatching { coordinator.connectWithPairingUri(trimmed) }
+                                        .onSuccess {
+                                            haptics.ended(hasWorked = true, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
+                                            navigateTo(AppRoute.NewConversationHome)
+                                        }
+                                        .onFailure { haptics.connectingFailed(it, coordinator.connectionState.value) }
                                 }
                             }
                         },

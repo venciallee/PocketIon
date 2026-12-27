@@ -118,7 +118,6 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.ui.hostStatusSlot
 import dev.antigravity.android.ui.hostStatusText
 import dev.antigravity.android.ui.hostStatusWord
-import dev.antigravity.android.ui.isComputerThere
 import dev.antigravity.android.ui.links.openOrTell
 import dev.antigravity.android.ui.rememberShownHostStatus
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle

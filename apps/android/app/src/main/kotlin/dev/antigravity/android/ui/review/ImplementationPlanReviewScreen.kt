@@ -68,8 +68,9 @@ import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.LoadFailedCard
 import dev.antigravity.android.ui.StateCardRoom
+import dev.antigravity.android.ui.answerWaitingStep
 import dev.antigravity.android.ui.conversationPageContent
-import dev.antigravity.android.ui.isComputerThere
+import dev.antigravity.android.ui.hasAnswerFailed
 import dev.antigravity.android.ui.isFailure
 import dev.antigravity.android.ui.rememberConversationComputer
 import dev.antigravity.android.ui.rememberPageRetry
@@ -393,14 +394,13 @@ fun ImplementationPlanReviewScreen(
                                 try {
                                     coordinator.notifyUserTaskDispatched()
                                     val targetWaiting = waitingStep
+                                    var isApplied = true
                                     if (activeCascadeId.isNotBlank() && targetWaiting != null) {
-                                        coordinator.resolveWaitingInteraction(
+                                        isApplied = coordinator.answerWaitingStep(
                                             cascadeId = activeCascadeId,
-                                            stepIndex = targetWaiting.stepIndex,
+                                            step = targetWaiting,
                                             decision = InteractionDecision.AllowOnce,
-                                            workspaceUri = activeSummary?.workspaceUri,
-                                            instanceUuidOverride = activeSummary?.originInstanceUuid,
-                                            stepOverride = targetWaiting,
+                                            summary = activeSummary,
                                         )
                                     } else if (activeCascadeId.isNotBlank()) {
                                         coordinator.sendMessage(
@@ -421,13 +421,15 @@ fun ImplementationPlanReviewScreen(
                                     coordinator.reviewStore.proceedPlan()
                                     // The user may have left already; do not navigate away from where they are now.
                                     if (scope.isActive) {
-                                        haptics.ended(hasWorked = true, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
+                                        if (isApplied) {
+                                            haptics.ended(hasWorked = true, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
+                                        }
                                         onProceed()
                                     }
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (t: Throwable) {
-                                    if (scope.isActive && coordinator.isComputerThere) haptics.failed()
+                                    if (scope.isActive && coordinator.hasAnswerFailed(activeCascadeId)) haptics.failed()
                                     approvalError = couldntBecause(
                                         what = lang.t("approve the plan", "批准计划"),
                                         error = t,

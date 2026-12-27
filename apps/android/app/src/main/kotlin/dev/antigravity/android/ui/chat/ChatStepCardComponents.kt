@@ -141,6 +141,7 @@ import dev.antigravity.android.core.ui.components.pocketIonWorking
 import dev.antigravity.android.core.ui.components.rememberWorkingRing
 import dev.antigravity.android.core.ui.components.spokenAs
 import dev.antigravity.android.core.ui.components.statusColorFor
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
@@ -672,6 +673,7 @@ internal fun UserInputStepView(
     val colors = style.colors
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val haptics = rememberAntigravityHaptics()
     var userMenuExpanded by remember(step.id) { mutableStateOf(false) }
     var userMenuAnchorOffset by remember(step.id) { mutableStateOf(Offset.Zero) }
 
@@ -997,7 +999,10 @@ internal fun UserInputStepView(
                                             style = style.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                                             color = PocketIonAccentSlot.ION_BLUE.textColor(colors),
                                             modifier = Modifier
-                                                .clickable(onClick = onFlushQueuedOutbox)
+                                                .clickable {
+                                                    haptics.sent()
+                                                    onFlushQueuedOutbox()
+                                                }
                                                 .testTag("btn-user-queued-send-now"),
                                         )
                                     }
