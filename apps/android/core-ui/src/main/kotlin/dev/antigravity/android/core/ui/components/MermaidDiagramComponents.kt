@@ -307,6 +307,8 @@ private object AndroidMermaidWebViewPool {
         val wrapper = MutableContextWrapper(context.applicationContext)
         val bridge = MermaidJsBridge(Handler(Looper.getMainLooper()))
         val webView = MermaidPanWebView(wrapper).apply {
+            // A web view whose height wraps its content has a page height of 0, and the card's page, 100vh, shows nothing.
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             overScrollMode = View.OVER_SCROLL_NEVER
             isHorizontalScrollBarEnabled = true
             settings.apply {
