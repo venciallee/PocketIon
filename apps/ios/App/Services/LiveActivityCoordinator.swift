@@ -467,7 +467,7 @@ public final class LiveActivityCoordinator {
             case .needsYou:
                 return isZh ? "需要确认" : "Needs approval"
             case .running:
-                return isZh ? "任务执行中..." : "Working..."
+                return PocketIonWords.nowWorking(isZh ? .zhHans : .english)
             case .failed:
                 return isZh ? "失败" : "Failed"
             case .unread:
@@ -739,7 +739,7 @@ public final class LiveActivityCoordinator {
                 alertTitle = isZh ? "需要确认" : "Needs approval"
                 let trimmedTitle = frontItem.title.trimmingCharacters(in: .whitespacesAndNewlines)
                 alertBody = trimmedTitle.isEmpty
-                    ? (isZh ? "有待确认操作 · 打开 PocketIon 查看" : "Action requires approval · Open PocketIon")
+                    ? (isZh ? "打开 PocketIon 查看" : "Open PocketIon to review it")
                     : trimmedTitle
             }
         }

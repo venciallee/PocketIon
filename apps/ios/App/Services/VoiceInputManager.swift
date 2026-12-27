@@ -1326,7 +1326,7 @@ public final class VoiceInputManager {
                         continuation.resume(
                             returning: .failure(
                                 appLanguage.t(
-                                    "Microphone audio input is temporarily unavailable. Please try again.",
+                                    "Microphone audio input is temporarily unavailable. Retry in a moment.",
                                     "麦克风音频输入暂不可用，请重试。"
                                 )
                             )
@@ -1380,8 +1380,8 @@ public final class VoiceInputManager {
                     continuation.resume(
                         returning: .failure(
                             appLanguage.t(
-                                "Unable to start microphone capture: \(error.localizedDescription)",
-                                "无法启动麦克风采集：\(error.localizedDescription)"
+                                "Couldn’t start the microphone: \(error.localizedDescription)",
+                                "无法启动麦克风：\(error.localizedDescription)"
                             )
                         )
                     )

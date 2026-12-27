@@ -149,10 +149,13 @@ public final class NotificationCoordinator: NSObject {
                 if lowerPermAction == "execute_url" {
                     return isZh ? "允许在此网址执行操作？" : "Allow executing actions on this URL?"
                 }
-                if waitingStep?.runCommand != nil || lowerPermAction == "command" || lowerPermAction == "unsandboxed" {
-                    return isZh ? "确认执行命令？" : "Run this command?"
+                if lowerPermAction == "unsandboxed" {
+                    return isZh ? "允许在沙箱外运行此命令？" : "Allow running outside sandbox?"
                 }
-                return isZh ? "需要你的审批" : "Approval required"
+                if waitingStep?.runCommand != nil || lowerPermAction == "command" {
+                    return isZh ? "运行此命令？" : "Run this command?"
+                }
+                return PocketIonConversationState.needsYou.word(isZh ? .zhHans : .english) ?? ""
             }()
             info["promptTitle"] = dynamicPromptTitle
             let wholeCommand: String? = [

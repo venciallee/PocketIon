@@ -187,7 +187,7 @@ public struct PocketIonAgentsWidgetEntry: TimelineEntry {
         let language: AppLanguage = isChinese ? .zhHans : .english
         let offline = language.t("offline", "离线")
         return WidgetTime.line(
-            namesHost ? "\(snapshot.activeHostName) \(offline)" : offline,
+            namesHost ? "\(PocketIonComputerWords.label(snapshot.activeHostName, language)) \(offline)" : offline,
             since: snapshot.hostOfflineSince,
             at: date,
             style: style,
@@ -256,8 +256,8 @@ public struct PocketIonAgentsWidget: Widget {
             PocketIonAgentsWidgetView(entry: entry)
                 .widgetURL(entry.primaryDeepLink)
         }
-        .configurationDisplayName("PocketIon Agents")
-        .description("Track running agents and jump straight to pending approvals.")
+        .configurationDisplayName("PocketIon")
+        .description("See which conversations are running and which need you.")
         .supportedFamilies([
             .systemSmall,
             .systemMedium,
@@ -447,7 +447,7 @@ struct PocketIonAgentsWidgetView: View {
                     .fill(isOffline ? PocketIonPalette.secondaryDark.swiftUIColor : PocketIonPalette.emeraldDark.swiftUIColor)
                     .frame(width: 6, height: 6)
 
-                Text(entry.snapshot.activeHostName)
+                Text(PocketIonComputerWords.label(entry.snapshot.activeHostName, isZh ? .zhHans : .english))
                     .font(.system(size: 12, weight: .regular))
                     .foregroundStyle(PocketIonPalette.secondaryDark.swiftUIColor)
                     .lineLimit(1)
@@ -474,12 +474,12 @@ struct PocketIonAgentsWidgetView: View {
                     Text(
                         isOffline
                             ? entry.offlineText()
-                            : t("No active agents · Tap to start", "暂无运行中任务 · 轻点开始")
+                            : t("No active agents · Tap to start", "暂无运行中任务 · 点击开始")
                     )
                     .accessibilityLabel(
                         isOffline
                             ? entry.offlineText(.voice)
-                            : t("No active agents · Tap to start", "暂无运行中任务 · 轻点开始")
+                            : t("No active agents · Tap to start", "暂无运行中任务 · 点击开始")
                     )
                     .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(PocketIonPalette.secondaryDark.swiftUIColor)
@@ -541,7 +541,7 @@ struct PocketIonAgentsWidgetView: View {
         }
         switch item.phase {
         case .waitingApproval:
-            return t("Approve", "去批准")
+            return PocketIonWords.review(isZh ? .zhHans : .english)
         case .running:
             if let fraction = item.stepFractionText {
                 return item.isCloud ? "\(fraction) · \(t("Cloud", "云端"))" : fraction
@@ -550,7 +550,7 @@ struct PocketIonAgentsWidgetView: View {
         case .unread:
             return t("New reply", "新回复")
         case .completed:
-            return item.hasFailed == true ? t("Failed", "失败") : t("Done", "完成")
+            return item.hasFailed == true ? t("Failed", "失败") : t("Done", "已完成")
         case .failed:
             return t("Failed", "失败")
         }
@@ -670,13 +670,13 @@ struct PocketIonAgentsWidgetView: View {
         }
         switch item.phase {
         case .waitingApproval:
-            parts.append(t("needs you", "等你处理"))
+            parts.append(t("needs you", "需要确认"))
         case .running:
             parts.append(t("running", "运行中"))
         case .unread:
             parts.append(t("unread", "未读"))
         case .completed:
-            parts.append(item.hasFailed == true ? t("failed", "失败") : t("done", "完成"))
+            parts.append(item.hasFailed == true ? t("failed", "失败") : t("done", "已完成"))
         case .failed:
             parts.append(t("failed", "失败"))
         }

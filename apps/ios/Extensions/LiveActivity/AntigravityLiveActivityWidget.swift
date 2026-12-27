@@ -662,7 +662,7 @@ public struct AntigravityExpandedIslandBottomView: View {
                     HStack(spacing: PocketIonSpacing.s6) {
                         Text(LiveActivityLocale.t(
                             "Not live · Tap to check",
-                            "后台未实时同步 · 轻点查看",
+                            "后台未实时同步 · 点击查看",
                             isChinese: isZh
                         ))
                         .font(.system(size: 12, weight: .medium))
