@@ -442,9 +442,13 @@ fun AutomationsScreen(
                                 actionText = if (signIn != null) UeWords.signInToGoogle(lang) else UeWords.retry(lang),
                                 actionTestTag = "btn-retry-automations",
                                 isActionWorking = workspaceState.isLoadingAutomations,
-                                onActionClick = signIn ?: {
-                                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                        coordinator.refreshAutomations(silent = false)
+                                onActionClick = {
+                                    if (signIn != null) {
+                                        signIn()
+                                    } else {
+                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                            coordinator.refreshAutomations(silent = false)
+                                        }
                                     }
                                 },
                                 modifier = Modifier.testTag("automations-error-banner"),

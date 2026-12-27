@@ -52,6 +52,7 @@ import dev.antigravity.shared.model.AutomationRunStatus
 import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
+import dev.antigravity.shared.model.localizedTitle
 
 private val AutoViolet = Color(0xFF8B5CF6)
 private val AutoEmerald = Color(0xFF10B981)
