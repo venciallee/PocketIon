@@ -341,6 +341,7 @@ public class AntigravityCoreCoordinator(
     )
     internal var streamingIdleGraceDurationMs: Long = 1_800L
     internal var streamingHysteresisClockMs: () -> Long = { currentTimeMillis() }
+    internal var slashCatalogClockMs: () -> Long = { currentTimeMillis() }
     internal var enableStreamingHysteresisInVerificationMode: Boolean = false
     private var lastObservedRawStreamingCascadeId: String? = null
     private var streamingIdleGraceJob: Job? = null
@@ -2091,7 +2092,7 @@ public class AntigravityCoreCoordinator(
         if (!force &&
             lastSlashCommandsFailedScopeKey == scopeKey &&
             lastSlashCommandsFailedSyncMs > 0L &&
-            (currentTimeMillis() - lastSlashCommandsFailedSyncMs) < SLASH_FAILURE_COOLDOWN_MS
+            (slashCatalogClockMs() - lastSlashCommandsFailedSyncMs) < SLASH_FAILURE_COOLDOWN_MS
         ) {
             return settingsStore.state.value.liveSlashCommands
         }
@@ -2165,7 +2166,7 @@ public class AntigravityCoreCoordinator(
         userInitiated: Boolean,
         lastKnown: List<SlashCommandItem>?,
     ): SlashRefreshFlight {
-        val startedAtMs = currentTimeMillis()
+        val startedAtMs = slashCatalogClockMs()
         val hostKey = scopeKey.substringBefore('|')
         val sanitizedCascadeId = cascadeId?.trim()?.takeIf {
             it.isNotEmpty() && !it.startsWith("cas-") && !it.startsWith("cascade-new-")
@@ -2199,7 +2200,7 @@ public class AntigravityCoreCoordinator(
                 ?.takeIf { !it.isIncomplete && it.syncedAtMs > startedAtMs }
             if (!isComplete && newerCatalog != null) return@async usable
 
-            val completedAt = currentTimeMillis()
+            val completedAt = slashCatalogClockMs()
             val commands = if (isComplete) usable else usable?.let { SlashCommandCatalog.mergePartial(base, it) }
             if (commands != null) {
                 val goneBefore = slashCatalogByScopeKey.value[scopeKey]?.goneSkills.orEmpty()
@@ -2278,17 +2279,20 @@ public class AntigravityCoreCoordinator(
             ?: savedSlashCommands(scopeKey, workspaceUris)
 
     /**
-     * The whole list, however old, when the computer itself gave it since the app was started. A list that the phone kept
-     * from an earlier run says too little about today: a message with a skill waits for the computer's answer then.
+     * The whole list when the computer itself gave it a few minutes ago at most, here or in another folder. An older one,
+     * and one the phone kept from an earlier run, says too little about now: a message with a skill waits for the
+     * computer's answer then.
      */
-    private fun slashCommandsGivenInThisRun(scopeKey: String): List<SlashCommandItem>? {
-        val catalog = slashCatalogByScopeKey.value[scopeKey]
-        return if (catalog != null) {
-            catalog.commands.takeUnless { catalog.isIncomplete }
-        } else {
-            cachedSlashCommandsByHostId.value[scopeKey.substringBefore('|')]
-                ?.let(SlashCommandCatalog::reusableInOtherWorkspace)
-        }
+    private fun slashCommandsGivenLately(scopeKey: String): List<SlashCommandItem>? {
+        val catalogs = slashCatalogByScopeKey.value
+        val nowMs = slashCatalogClockMs()
+        fun SlashCatalogEntry.isRecentEnough() = !isIncomplete && nowMs - syncedAtMs < SKILL_LIST_TRUSTED_MS
+        catalogs[scopeKey]?.let { here -> return here.commands.takeIf { here.isRecentEnough() } }
+        val hostKey = scopeKey.substringBefore('|').ifBlank { return null }
+        return catalogs.values
+            .filter { it.hostKey == hostKey && it.isRecentEnough() }
+            .maxByOrNull { it.syncedAtMs }
+            ?.let { SlashCommandCatalog.reusableInOtherWorkspace(it.commands) }
     }
 
     /** What `/` can show before the computer answers: the static commands and the skills saved on the phone. */
@@ -2298,7 +2302,7 @@ public class AntigravityCoreCoordinator(
 
     private fun freshSlashCatalog(scopeKey: String): SlashCatalogEntry? =
         slashCatalogByScopeKey.value[scopeKey]?.takeIf {
-            !it.isIncomplete && (currentTimeMillis() - it.syncedAtMs) < SLASH_CATALOG_FRESH_MS
+            !it.isIncomplete && (slashCatalogClockMs() - it.syncedAtMs) < SLASH_CATALOG_FRESH_MS
         }
 
     private fun rememberSlashCatalog(scopeKey: String, entry: SlashCatalogEntry) {
@@ -2479,6 +2483,9 @@ public class AntigravityCoreCoordinator(
     /**
      * The first skill of a message that the computer doesn't know any more. Null when it knows them all, and when it
      * can't say in time: then the message goes out as it is.
+     *
+     * @param hasWaited the message lay on the phone until the computer was there. Its skill may have gone meanwhile, so it
+     *   waits for the computer's answer too.
      */
     private suspend fun findMissingSkill(
         message: String,
@@ -2486,6 +2493,7 @@ public class AntigravityCoreCoordinator(
         workspaceUri: String,
         cascadeId: String,
         instanceUuidOverride: String?,
+        hasWaited: Boolean = false,
     ): String? {
         val client = connectionStore.activeClient()
         if (isVerificationMode || client == null) return null
@@ -2500,11 +2508,11 @@ public class AntigravityCoreCoordinator(
             names.firstOrNull { !MissingSkill.isKnown(it, commands + SlashCommandItem.allCommands) }
         if (names.isEmpty()) return null
         val recent = slashCatalogByScopeKey.value[scopeKey]
-            ?.takeIf { currentTimeMillis() - it.syncedAtMs < SLASH_CATALOG_FRESH_MS }
+            ?.takeIf { slashCatalogClockMs() - it.syncedAtMs < SLASH_CATALOG_FRESH_MS }
         // Skills can be several MB: a computer that couldn't say a moment ago isn't asked again for every message.
         if (recent != null && (recent.isIncomplete || firstMissing(recent.commands) == null)) return null
 
-        val given = slashCommandsGivenInThisRun(scopeKey)
+        val given = if (hasWaited) null else slashCommandsGivenLately(scopeKey)
         val flight = joinOrStartSlashRefresh(
             client = client,
             scopeKey = scopeKey,
@@ -12192,6 +12200,7 @@ public class AntigravityCoreCoordinator(
                         workspaceUri = entry.workspaceUri,
                         cascadeId = entry.cascadeId,
                         instanceUuidOverride = entry.instanceUuidOverride,
+                        hasWaited = true,
                     )
                 }
             },
@@ -17860,6 +17869,7 @@ public class AntigravityCoreCoordinator(
         private const val PRELOAD_RETRY_COOLDOWN_MS: Long = 30_000L
         private const val MAX_SLASH_CATALOG_SCOPES: Int = 12
         private const val SLASH_CATALOG_FRESH_MS: Long = 60_000L
+        private const val SKILL_LIST_TRUSTED_MS: Long = 5 * 60_000L
         private const val SKILL_CHECK_TIMEOUT_MS: Long = 2_000L
         private const val SLASH_FAILURE_COOLDOWN_MS: Long = 1_500L
         private const val OFFLINE_HOST_RECHECK_MIN_INTERVAL_MS: Long = 5_000L

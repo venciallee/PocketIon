@@ -31,6 +31,14 @@ import kotlin.time.measureTime
 class MissingSkillSendDomainTest {
     private val conversation = "b1c2d3e4-0002-4000-8000-000000000002"
     private val workspace = "file:///Users/dev/sample"
+    private val waitingMessage = DurableOutboxEntry(
+        id = "waiting-1",
+        cascadeId = conversation,
+        kind = OutboxPayloadKind.USER_MESSAGE,
+        messageText = "/release-notes for two",
+        stepIndex = 2,
+        workspaceUri = workspace,
+    )
 
     /** A computer whose skills can go away. */
     private class Computer(var skills: List<String>?) {
@@ -219,20 +227,59 @@ class MissingSkillSendDomainTest {
     }
 
     @Test
+    fun anOldListIsReadAgainBeforeTheMessageLeaves() = runTest {
+        withContext(Dispatchers.Default) {
+            val computer = Computer(listOf("release-notes", "go-testing"))
+            val phone = phone(computer, InMemoryProjectionStorage())
+            var nowMs = 1_794_406_100_000L
+            phone.slashCatalogClockMs = { nowMs }
+            phone.refreshSlashCommands(listOf(workspace), force = true, userInitiated = true)
+
+            nowMs += 4 * 60_000L
+            val slowAnswer = CompletableDeferred<Unit>()
+            computer.skillsAnswer = slowAnswer
+            val took = measureTime { phone.sendMessage(conversation, "/release-notes for two", workspace) }
+            assertEquals(1, computer.sent)
+            assertTrue(took < 1_900.milliseconds, "It waited for a list that is four minutes old: $took")
+            slowAnswer.complete(Unit)
+            phone.refreshSlashCommands(listOf(workspace), force = true, userInitiated = true)
+
+            nowMs += 6 * 60_000L
+            computer.skills = listOf("go-testing")
+            phone.sendMessage(conversation, "/release-notes for three", workspace)
+            assertEquals(1, computer.sent, "It left with a list that is six minutes old")
+            val failed = phone.chatStore.state.value.lastFailedSendByCascadeId[conversation]
+            assertEquals("/release-notes", MissingSkill.nameIn(failed?.errorMessage))
+        }
+    }
+
+    @Test
+    fun aMessageThatWaitedIsCheckedAlsoWhenTheListCameInTheSameRun() = runTest {
+        withContext(Dispatchers.Default) {
+            val storage = InMemoryProjectionStorage()
+            val computer = Computer(listOf("release-notes", "go-testing"))
+            val phone = phone(computer, storage)
+            var nowMs = 1_794_406_100_000L
+            phone.slashCatalogClockMs = { nowMs }
+            phone.refreshSlashCommands(listOf(workspace), force = true, userInitiated = true)
+            storage.enqueueOutbox(waitingMessage)
+            nowMs += 2 * 60_000L
+            computer.skills = listOf("go-testing")
+
+            phone.replayPendingOutbox()
+
+            assertEquals(0, computer.sent)
+            val failed = phone.chatStore.state.value.lastFailedSendByCascadeId[conversation]
+            assertEquals("/release-notes", MissingSkill.nameIn(failed?.errorMessage))
+        }
+    }
+
+    @Test
     fun aMessageThatWaitedForTheComputerIsCheckedWhenItGoesOut() = runTest {
         withContext(Dispatchers.Default) {
             val storage = InMemoryProjectionStorage()
             val (phone, computer) = phoneThatKnewReleaseNotes(skillsNow = listOf("go-testing"), storage)
-            storage.enqueueOutbox(
-                DurableOutboxEntry(
-                    id = "waiting-1",
-                    cascadeId = conversation,
-                    kind = OutboxPayloadKind.USER_MESSAGE,
-                    messageText = "/release-notes for two",
-                    stepIndex = 2,
-                    workspaceUri = workspace,
-                ),
-            )
+            storage.enqueueOutbox(waitingMessage)
 
             phone.replayPendingOutbox()
 
