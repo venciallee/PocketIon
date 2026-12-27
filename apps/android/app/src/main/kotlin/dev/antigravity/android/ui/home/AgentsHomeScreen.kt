@@ -1267,7 +1267,7 @@ fun AgentsHomeScreen(
                                 fadeOut(tween(HomeListTiming.changeOutMs(homeMotion)))
                             },
                         ) {
-                            approveButton(Modifier.testTag("btn-approve-all-home"), false)
+                            approveButton(Modifier.testTag("btn-approve-all-home"))
                         }
                     },
                 )

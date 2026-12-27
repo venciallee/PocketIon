@@ -3335,6 +3335,7 @@ public class AntigravityCoreCoordinator(
      * A pairing link that was opened outside the app. Why it failed is said in the words of the page to pair on: by that page
      * while nothing is paired, else in a toast.
      */
+    @Throws(Throwable::class)
     public suspend fun openPairingLink(rawUri: String) {
         try {
             connectWithPairingUri(rawUri)
@@ -3353,7 +3354,15 @@ public class AntigravityCoreCoordinator(
                     textZh = words(AppLanguage.ZH_HANS),
                     canRetry = !ConnectionErrorWords.isForeignCode(note) && !ConnectionErrorWords.isSignInMissing(note),
                 ),
-                onAction = { scope.launch { openPairingLink(rawUri) } },
+                onAction = {
+                    scope.launch {
+                        try {
+                            openPairingLink(rawUri)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        }
+                    }
+                },
             )
         }
     }
