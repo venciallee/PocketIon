@@ -342,20 +342,35 @@ public struct PocketIonFittedSheetPresentation: ViewModifier {
 }
 
 /// The page colour for a sheet that is a page (Search, New Automation, Edit Automation), glass for every other sheet.
+/// At full height the system draws no glass in light mode but plain white, on which the white groups are lost: there the
+/// sheet has its own colour.
 public struct PocketIonSheetSurface: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+
     public var isPage: Bool
+    public var isFull: Bool
     public var isNativeSheet: Bool
 
-    public init(isPage: Bool, isNativeSheet: Bool = true) {
+    public init(isPage: Bool, isFull: Bool = false, isNativeSheet: Bool = true) {
         self.isPage = isPage
+        self.isFull = isFull
         self.isNativeSheet = isNativeSheet
     }
+
+    private var isSolid: Bool { isFull && colorScheme == .light }
 
     public func body(content: Content) -> some View {
         if isPage {
             content.background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
         } else {
-            content.antigravityLiquidGlassSheetSurface(isNativeSheet: isNativeSheet)
+            content
+                .background {
+                    AntigravityTheme.surfaceSheet
+                        .ignoresSafeArea()
+                        .opacity(isSolid ? 1 : 0)
+                        .animation(.easeOut(duration: PocketIonPopupSpec.contentFade), value: isSolid)
+                }
+                .antigravityLiquidGlassSheetSurface(isNativeSheet: isNativeSheet)
         }
     }
 }
