@@ -1,10 +1,12 @@
 package dev.antigravity.android.ui.chat
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,7 +14,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -41,6 +42,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
@@ -48,6 +50,7 @@ import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.isAccessibilityTextSize
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.InteractionDecision
@@ -204,6 +207,44 @@ internal class QuestionPicks {
     val byStep = mutableStateMapOf<Int, Set<String>>()
 }
 
+/**
+ * The question and what can be picked. The options get the room that is left and scroll in it: Submit and the field to write in
+ * stay in sight over the keyboard. With large text the question alone can fill that room, so it scrolls along with them.
+ *
+ * @param questionKey the next question starts at its top.
+ * @param options null when there is nothing to pick, only something to write.
+ */
+@Composable
+internal fun ColumnScope.QuestionOverOptions(
+    questionKey: Any?,
+    optionsHeight: Dp,
+    question: @Composable () -> Unit,
+    options: (@Composable ColumnScope.() -> Unit)?,
+) {
+    val scroll = remember(questionKey) { ScrollState(0) }
+    val inRoomLeft = Modifier.weight(1f, fill = false).fillMaxWidth()
+    // 6dp outer + 10dp inner horizontal padding aligns the radio circles at 16dp with the title and Submit.
+    val inset = Modifier.padding(horizontal = 6.dp)
+    if (isAccessibilityTextSize()) {
+        Column(
+            modifier = inRoomLeft.testTag("question-scroll").verticalScroll(scroll),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            question()
+            if (options != null) Column(modifier = inset, verticalArrangement = Arrangement.spacedBy(2.dp), content = options)
+        }
+    } else {
+        question()
+        if (options != null) {
+            Column(
+                modifier = inRoomLeft.heightIn(max = optionsHeight).verticalScroll(scroll).then(inset),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                content = options,
+            )
+        }
+    }
+}
+
 @Composable
 private fun AgentQuestionPanelContent(
     step: CascadeStep,
@@ -327,64 +368,62 @@ private fun AgentQuestionPanelContent(
             .padding(vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Question title (+ optional muted "1 of N" counter when multi-question or queued)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            AgentQuestionTitleRow(
-                title = promptSplit.first,
-                counterText = counterText,
-            )
-            promptSplit.second?.let { sub ->
-                Text(
-                    text = sub,
-                    style = style.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),
-                    color = colors.inkSecondary,
-                )
-            }
-        }
-
-        // Options list (6dp outer + 10dp inner horizontal padding aligns radio circles at 16dp with title & Submit)
-        if (activeStep.options.isNotEmpty()) {
-            Column(
-                modifier = Modifier
-                    // Less when the keyboard is up: Submit and the box to write in stay in sight.
-                    .weight(1f, fill = false)
-                    .fillMaxWidth()
-                    .heightIn(max = 320.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                activeStep.options.forEachIndexed { optionIdx, parsed ->
-                    val rawOption = parsed.rawOption
-                    val isSelected = rawOption in currentSelections
-                    AgentQuestionOptionRow(
-                        parsed = parsed,
-                        isSelected = isSelected,
-                        isMultiSelect = activeStep.isMultiSelect,
-                        enabled = !isSubmitting,
-                        onClick = {
-                            if (activeStep.isMultiSelect) {
-                                val updated = currentSelections.toMutableSet()
-                                if (isSelected) {
-                                    updated.remove(rawOption)
-                                } else {
-                                    updated.add(rawOption)
-                                }
-                                picks.byStep[safeIndex] = updated
-                            } else {
-                                picks.byStep[safeIndex] = setOf(rawOption)
-                            }
-                        },
-                        modifier = Modifier.testTag("q-opt-live-$safeIndex-$optionIdx"),
+        QuestionOverOptions(
+            questionKey = step.waitingInteractionKey to safeIndex,
+            optionsHeight = 320.dp,
+            question = {
+                // Question title (+ optional muted "1 of N" counter when multi-question or queued)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    AgentQuestionTitleRow(
+                        title = promptSplit.first,
+                        counterText = counterText,
                     )
+                    promptSplit.second?.let { sub ->
+                        Text(
+                            text = sub,
+                            style = style.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),
+                            color = colors.inkSecondary,
+                        )
+                    }
                 }
-            }
-        } else {
+            },
+            options = if (activeStep.options.isEmpty()) {
+                null
+            } else {
+                {
+                    activeStep.options.forEachIndexed { optionIdx, parsed ->
+                        val rawOption = parsed.rawOption
+                        val isSelected = rawOption in currentSelections
+                        AgentQuestionOptionRow(
+                            parsed = parsed,
+                            isSelected = isSelected,
+                            isMultiSelect = activeStep.isMultiSelect,
+                            enabled = !isSubmitting,
+                            onClick = {
+                                if (activeStep.isMultiSelect) {
+                                    val updated = currentSelections.toMutableSet()
+                                    if (isSelected) {
+                                        updated.remove(rawOption)
+                                    } else {
+                                        updated.add(rawOption)
+                                    }
+                                    picks.byStep[safeIndex] = updated
+                                } else {
+                                    picks.byStep[safeIndex] = setOf(rawOption)
+                                }
+                            },
+                            modifier = Modifier.testTag("q-opt-live-$safeIndex-$optionIdx"),
+                        )
+                    }
+                }
+            },
+        )
+        if (activeStep.options.isEmpty()) {
             Text(
                 text = UeWords.answerBelow(LocalAppLanguage.current),
                 style = style.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),

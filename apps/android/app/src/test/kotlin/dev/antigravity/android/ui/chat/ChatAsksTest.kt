@@ -59,8 +59,17 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** While the agent asks something, only one thing at a time stands over the box to write in. */
 @OptIn(ExperimentalTestApi::class)
+@Composable
+internal fun WithKeyboard(height: Dp, content: @Composable () -> Unit) {
+    if (height == 0.dp) return content()
+    val insets = WindowInsetsCompat.Builder()
+        .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, with(LocalDensity.current) { height.roundToPx() }))
+        .build()
+    DeviceConfigurationOverride(DeviceConfigurationOverride.WindowInsets(insets), content)
+}
+
+/** While the agent asks something, only one thing at a time stands over the box to write in. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w412dp-h915dp-xhdpi")
 class ChatAsksTest {
@@ -111,15 +120,6 @@ class ChatAsksTest {
         onBiometricPrompt = { _, _ -> },
     )
 
-    @Composable
-    private fun WithKeyboard(height: Dp, content: @Composable () -> Unit) {
-        if (height == 0.dp) return content()
-        val insets = WindowInsetsCompat.Builder()
-            .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, with(LocalDensity.current) { height.roundToPx() }))
-            .build()
-        DeviceConfigurationOverride(DeviceConfigurationOverride.WindowInsets(insets), content)
-    }
-
     private fun command(lines: Int) = command((1..lines).joinToString("\n") { "echo step $it" })
 
     private fun command(line: String) = RequestedInteraction(
@@ -128,9 +128,12 @@ class ChatAsksTest {
         rawMemberKey = "permission",
     )
 
-    private fun question() = RequestedInteraction(
+    private fun question(
+        words: String = "Which colour?",
+        options: List<String> = listOf("Blue (recommended)", "Gold"),
+    ) = RequestedInteraction(
         kind = RequestedInteraction.MemberKind.ASK_QUESTION,
-        askQuestion = AskQuestionInteractionSpec(question = "Which colour?", options = listOf("Blue (recommended)", "Gold")),
+        askQuestion = AskQuestionInteractionSpec(question = words, options = options),
         rawMemberKey = "askQuestion",
     )
 
@@ -370,6 +373,29 @@ class ChatAsksTest {
 
     @Test
     fun `at 200 per cent a request can be answered over the keyboard`() = assertRequestCanBeAnsweredOverTheKeyboard(fontScale = 2f)
+
+    @Test
+    fun `at 200 per cent a question can be answered over the keyboard`() {
+        val keyboard = 340.dp
+        openChat(
+            question(
+                words = "Where should the audit events be kept, and who may read them after the first year?",
+                options = List(4) { "Choice ${it + 1} — a second line that says what comes with it" },
+            ),
+            fontScale = 2f,
+            keyboard = keyboard,
+        )
+        val card = bounds("card-docked-question-4")
+        assertTrue("the card ends under the bar", card.top >= bounds("chat-header-divider").bottom)
+        assertTrue("the box to write in is under the card", bounds("chat-composer-shell").top >= card.bottom)
+        assertTrue("and over the keyboard", bounds("chat-composer-shell").bottom <= 915.dp - keyboard)
+        composeRule.onNodeWithTag("composer-btn-model").assertDoesNotExist()
+
+        val room = bounds("question-scroll")
+        composeRule.onNodeWithTag("q-opt-live-0-3").performScrollTo().assertIsDisplayed().performClick().assertIsSelected()
+        assertEquals("only what is asked scrolls", card, bounds("card-docked-question-4"))
+        assertTrue("the last answer can be read to its end", bounds("q-opt-live-0-3").bottom <= room.bottom + 1.dp)
+    }
 
     private companion object {
         const val CONVERSATION = "chat-that-asks"

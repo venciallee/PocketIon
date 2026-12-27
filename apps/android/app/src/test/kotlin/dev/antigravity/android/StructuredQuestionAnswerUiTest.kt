@@ -1,17 +1,25 @@
 package dev.antigravity.android
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.chat.StructuredQuestionScreen
+import dev.antigravity.android.ui.chat.WithKeyboard
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AskQuestionInteractionSpec
 import dev.antigravity.shared.model.CascadeStep
@@ -23,6 +31,7 @@ import dev.antigravity.shared.model.RequestedInteraction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,7 +49,12 @@ class StructuredQuestionAnswerUiTest {
     private val cascadeId = "demo-chat"
     private var backCount = 0
 
-    private fun showQuestion(isStillWaiting: Boolean, sendScope: CoroutineScope? = null) {
+    private fun showQuestion(
+        isStillWaiting: Boolean,
+        sendScope: CoroutineScope? = null,
+        fontScale: Float = 1f,
+        keyboard: Dp = 0.dp,
+    ) {
         val coordinator = AntigravityCoreCoordinator(
             autoPreloadConversations = false,
             enableForegroundHeartbeatLoop = false,
@@ -72,7 +86,11 @@ class StructuredQuestionAnswerUiTest {
         coordinator.chatStore.applyLiveSteps(cascadeId, listOf(question))
         composeRule.setContent {
             AntigravityTheme {
-                StructuredQuestionScreen(coordinator = coordinator, onBack = { backCount++ }, sendScope = sendScope)
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                    WithKeyboard(keyboard) {
+                        StructuredQuestionScreen(coordinator = coordinator, onBack = { backCount++ }, sendScope = sendScope)
+                    }
+                }
             }
         }
     }
@@ -131,6 +149,22 @@ class StructuredQuestionAnswerUiTest {
         composeRule.onNodeWithTag("btn-question-send").performClick()
 
         composeRule.onNodeWithTag("btn-question-next").assertIsNotEnabled().assert(!hasStateDescription("Working"))
+    }
+
+    @Test
+    fun `at 200 per cent the question ends under the bar and can be answered over the keyboard`() {
+        val keyboard = 340.dp
+        showQuestion(isStillWaiting = true, fontScale = 2f, keyboard = keyboard)
+        fun bounds(tag: String) = composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot()
+
+        val card = bounds("structured-question-card")
+        assertTrue("under the bar", card.top >= bounds("btn-question-back").bottom)
+        assertTrue("Submit is on the card", bounds("btn-question-next").bottom <= card.bottom)
+        assertTrue("the field is under the card", bounds("question-freeform-input").top >= card.bottom)
+        assertTrue("and over the keyboard", bounds("question-freeform-input").bottom <= 915.dp - keyboard)
+        // The last of the four choices of the second question.
+        composeRule.onNodeWithTag("question-option-3").performScrollTo().assertIsDisplayed()
+        assertEquals("only what is asked scrolls", card, bounds("structured-question-card"))
     }
 
     /** Its clock stands still, so an answer stays on its way. */

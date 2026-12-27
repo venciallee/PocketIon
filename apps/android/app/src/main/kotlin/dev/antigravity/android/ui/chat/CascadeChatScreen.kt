@@ -6646,7 +6646,7 @@ private fun isKeyboardUp(): Boolean {
 }
 
 /** What stands at the bottom grows as far as the bar at the top and no further, so the composer never goes behind the keyboard. */
-private fun Modifier.endBelow(barHeight: () -> Int): Modifier = layout { measurable, constraints ->
+internal fun Modifier.endBelow(barHeight: () -> Int): Modifier = layout { measurable, constraints ->
     val room = if (constraints.hasBoundedHeight) {
         (constraints.maxHeight - barHeight()).coerceAtLeast(constraints.minHeight)
     } else {
