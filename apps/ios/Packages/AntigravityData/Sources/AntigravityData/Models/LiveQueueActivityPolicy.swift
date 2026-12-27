@@ -323,21 +323,16 @@ public enum LiveQueueStepTextFormatter {
             )
         }
 
-        guard let trimmed = CascadeSummary.notes(in: fallbackSubtitle) else {
-            return DisplayLine(
-                text: PocketIonWords.nowWorking(isChinese ? .zhHans : .english),
-                isMonospaced: false
-            )
-        }
-        if !showCommandInDynamicIsland && looksLikeRawCommand(trimmed) {
+        let work = CascadeSummary.work(in: fallbackSubtitle, isChinese ? .zhHans : .english)
+        if !showCommandInDynamicIsland && looksLikeRawCommand(work) {
             return DisplayLine(
                 text: isChinese ? "正在运行命令" : "Running a command",
                 isMonospaced: false
             )
         }
         return DisplayLine(
-            text: trimmed,
-            isMonospaced: showCommandInDynamicIsland && looksLikeRawCommand(trimmed)
+            text: work,
+            isMonospaced: showCommandInDynamicIsland && looksLikeRawCommand(work)
         )
     }
 

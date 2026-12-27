@@ -14,10 +14,10 @@ enum HomeRowLine {
         joined([work, place])
     }
 
-    /// What was said last, else what the computer adds to the state, else the number of steps.
+    /// What was said last, else what stands beside the state, else the number of steps.
     static func detail(of summary: CascadeSummary, _ lang: AppLanguage) -> String? {
         if let said = trimmed(summary.lastMessagePreview) { return said }
-        if let notes = CascadeSummary.notes(in: summary.statusSubtitle) { return notes }
+        if let note = CascadeSummary.note(in: summary.statusSubtitle, lang) { return note }
         guard summary.status != .error, summary.stepCount > 0 else { return nil }
         return PocketIonWords.steps(summary.stepCount, lang)
     }

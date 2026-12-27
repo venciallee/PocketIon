@@ -3812,7 +3812,7 @@ extension AntigravitySessionStore {
             pendingSubagentWaitingStepsByCascadeId.removeValue(forKey: resolvedCid)
             if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == resolvedCid }) {
                 summaries[sumIdx].status = effectiveAllow ? .inProgress : .cancelled
-                summaries[sumIdx].statusSubtitle = effectiveAllow ? "Running · Approved action" : CascadeSummary.deniedSubtitle
+                summaries[sumIdx].statusSubtitle = effectiveAllow ? "Running" : CascadeSummary.deniedSubtitle
                 summaries[sumIdx].pendingInteractionTitle = nil
                 summaries[sumIdx].pendingWaitingSteps = []
                 summaries[sumIdx].blockedSubagentCount = 0
@@ -4172,7 +4172,7 @@ extension AntigravitySessionStore {
                     summaries[sumIdx].status = (decision == .reject) ? .done : .inProgress
                     summaries[sumIdx].statusSubtitle = (decision == .reject)
                         ? CascadeSummary.deniedSubtitle
-                        : "Running · Approved action"
+                        : "Running"
                     summaries[sumIdx].pendingInteractionTitle = nil
                 } else {
                     summaries[sumIdx].pendingInteractionTitle = remaining.last.flatMap {
@@ -4263,7 +4263,7 @@ extension AntigravitySessionStore {
                 }
             } else if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == cid }) {
                 summaries[sumIdx].status = .inProgress
-                summaries[sumIdx].statusSubtitle = "Running · Approved action"
+                summaries[sumIdx].statusSubtitle = "Running"
                 summaries[sumIdx].pendingInteractionTitle = nil
                 summaries[sumIdx].pendingWaitingSteps = []
                 summaries[sumIdx].blockedSubagentCount = 0

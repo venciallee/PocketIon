@@ -1335,7 +1335,7 @@ public struct AgentsHomeViewController: View {
             }
             let focus = store.stepsByCascadeId[summary.cascadeId]?.reversed()
                 .prefix(while: { $0.type != .userInput }).compactMap(\.focusUpdate).first
-            return CascadeSummary.notes(in: focus ?? summary.statusSubtitle) ?? PocketIonWords.nowWorking(lang)
+            return CascadeSummary.work(in: focus ?? summary.statusSubtitle, lang)
         }()
         let place = homeRowPlace(for: summary)
 
