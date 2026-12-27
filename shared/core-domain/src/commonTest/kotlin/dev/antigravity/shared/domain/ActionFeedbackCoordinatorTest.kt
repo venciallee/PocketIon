@@ -587,7 +587,7 @@ class ActionFeedbackCoordinatorTest {
         coordinator.cancelPendingActionFeedback("pin")
         coordinator.postActionResult(ActionFeedback.confirmedPin("done", isPinned = true))
         assertEquals("done", coordinator.currentActionFeedback.value?.id)
-        pass(UeSpec.Toast.PLAIN - 1L)
+        pass(UeSpec.Toast.WITH_ACTION - 1L)
         assertEquals("done", coordinator.currentActionFeedback.value?.id)
         pass(1L)
         assertNull(coordinator.currentActionFeedback.value)
