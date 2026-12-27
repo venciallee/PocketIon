@@ -311,7 +311,7 @@ fun PocketIonSkeletonListCard(
     val style = LocalPocketIonStyle.current
     val spokenLabel = UeWords.loading(label, LocalAppLanguage.current)
     val shimmer = rememberShimmer(animated)
-    val boxColor = if (LocalIsOnSheet.current) style.colors.surfacePopover else style.colors.surfaceElevated
+    val boxColor = if (LocalIsOnSheet.current) style.colors.surfacePopover else style.colors.surfaceRowBox
 
     PocketIonSegmentedGroup(
         modifier = modifier

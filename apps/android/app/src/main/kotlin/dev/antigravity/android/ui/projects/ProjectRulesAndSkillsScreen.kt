@@ -386,7 +386,7 @@ fun ProjectRulesAndSkillsScreen(
                             .fillMaxWidth()
                             .testTag("rules-token-budget-card"),
                         shape = RoundedCornerShape(radii.card),
-                        color = colors.surfaceElevated,
+                        color = colors.surfaceRowBox,
                     ) {
                         Column(
                             modifier = Modifier.padding(horizontal = spacing.s16, vertical = spacing.s12),

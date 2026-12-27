@@ -69,6 +69,8 @@ data class SheetAction(
     val isLoading: Boolean = false,
     /** Read aloud while it works. Null: "Working". */
     val workingLabel: String? = null,
+    /** What the sheet is for, Create or Save: the one filled button. */
+    val isMain: Boolean = false,
     val onClick: () -> Unit,
 )
 
@@ -156,12 +158,15 @@ data class SheetTags(
  *
  * @param onDismiss it was closed: Back, a swipe down or a tap outside.
  * @param modifier for the content, a test tag for example. Not for its height.
+ * @param ownAction in the place of [action], for a button that is more than a word: the one that approves, with its ring and
+ *   its check.
  * @param isDirty something was typed: no swipe and no tap outside closes it any more. Back does, without asking.
  * @param lastRow under the rows, only with [SheetContentState.Content].
  * @param onRefresh for a list from the computer: it can be pulled. The ring goes when it returns; how it ended is said by
  *   [lastRow].
  * @param page what was opened inside: it takes the place of header, list and [pinned]. A sheet never opens a sheet. What it
  *   shows is a [PocketIonSheetPage].
+ * @param isPageShort the [page] is no list, and the sheet is only as high as it is.
  * @param pinned one button, or one box with a switch: a [PocketIonListRow] with [PocketIonSegmentedPosition.SINGLE]. It stays
  *   at the lower end of what is visible.
  * @param listState when the caller has to know which rows are in sight.
@@ -174,6 +179,7 @@ fun PocketIonModalSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     action: SheetAction? = null,
+    ownAction: (@Composable () -> Unit)? = null,
     state: SheetContentState = SheetContentState.Content,
     isDirty: Boolean = false,
     skeleton: SheetSkeleton = SheetSkeleton(),
@@ -181,6 +187,7 @@ fun PocketIonModalSheet(
     tags: SheetTags = SheetTags(),
     onRefresh: (suspend () -> Unit)? = null,
     page: (@Composable () -> Unit)? = null,
+    isPageShort: Boolean = false,
     pinned: (@Composable () -> Unit)? = null,
     listState: LazyListState = rememberLazyListState(),
     dialogs: (@Composable () -> Unit)? = null,
@@ -188,6 +195,9 @@ fun PocketIonModalSheet(
 ) {
     val place = rememberSheetPlace(opensAtHalf = kind == SheetKind.List)
     var fieldHasFocus by remember { mutableStateOf(false) }
+    // The page that leaves keeps the height it had.
+    var lastPageWasShort by remember { mutableStateOf(isPageShort) }
+    if (page != null) lastPageWasShort = isPageShort
     if (kind == SheetKind.List) {
         OpenFullWhen(place, page != null || fieldHasFocus)
     }
@@ -204,7 +214,7 @@ fun PocketIonModalSheet(
             place = place,
             kind = kind,
             shown = shown,
-            isFull = page != null || (kind == SheetKind.List && isSearching),
+            isFull = (page != null && !isPageShort) || (kind == SheetKind.List && isSearching),
         )
         val title = header.spokenTitle
         dialogs?.invoke()
@@ -214,8 +224,8 @@ fun PocketIonModalSheet(
                 .then(height.modifier)
                 .then(if (page == null) Modifier.semantics { paneTitle = title } else Modifier),
         ) {
-            CompositionLocalProvider(LocalSheetSurroundings provides SheetSurroundings(place, kind.hasHandle)) {
-                SheetPages(page = page) {
+            CompositionLocalProvider(LocalSheetSurroundings provides SheetSurroundings(place, kind.hasHandle, !lastPageWasShort)) {
+                SheetPages(page = page, fills = !lastPageWasShort) {
                     SheetParts(
                         header = header,
                         action = action,
@@ -229,6 +239,7 @@ fun PocketIonModalSheet(
                         onRefresh = onRefresh,
                         pinned = pinned,
                         modifier = height.modifier,
+                        ownAction = ownAction,
                         content = content,
                     )
                 }
@@ -323,11 +334,15 @@ private fun Modifier.standsAt(
 
 /** The list, or what was opened from it. The list keeps its place while the page is open. */
 @Composable
-private fun SheetPages(page: (@Composable () -> Unit)?, list: @Composable () -> Unit) {
+private fun SheetPages(page: (@Composable () -> Unit)?, fills: Boolean, list: @Composable () -> Unit) {
     // The page that leaves is still drawn when the caller has already forgotten it.
     var lastPage by remember { mutableStateOf(page) }
     if (page != null) lastPage = page
     PocketIonSheetSteps(step = if (page != null) 1 else 0) { step ->
-        if (step == 1) Box(modifier = Modifier.fillMaxSize()) { lastPage?.invoke() } else list()
+        if (step == 1) {
+            Box(modifier = if (fills) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) { lastPage?.invoke() }
+        } else {
+            list()
+        }
     }
 }

@@ -64,14 +64,14 @@ fun AntigravityMaterialElevatedPopupSurface(
 }
 
 /**
- * Material Design 3 Tonal Section Card (`surfaceSheetGroup`, `20dp` Android radius, crisp hairline rim)
+ * Material Design 3 Tonal Section Card (`surfaceRowBox`, `20dp` Android radius, crisp hairline rim)
  * designed for grouped rows inside M3 bottom sheets.
  */
 @Composable
 fun AntigravityMaterialSheetGroupCard(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = LocalPocketIonStyle.current.radii.card,
-    containerColor: Color = LocalAntigravityColors.current.surfaceSheetGroup,
+    containerColor: Color = LocalAntigravityColors.current.surfaceRowBox,
     borderColor: Color = LocalAntigravityColors.current.cardBorder,
     content: @Composable () -> Unit,
 ) {

@@ -109,6 +109,7 @@ internal fun AutomationFormSheet(
             enabled = canSubmit,
             isLoading = isSubmitting,
             workingLabel = tr("Saving…", "保存中…"),
+            isMain = true,
             onClick = onSubmit,
         ),
         isDirty = isDirty,

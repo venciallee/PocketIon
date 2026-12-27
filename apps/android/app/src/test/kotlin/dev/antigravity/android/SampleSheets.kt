@@ -105,6 +105,7 @@ internal fun SampleBranchesSheet(
                     titleLines = 2,
                     subtitle = it.reason,
                     trailingValue = it.age,
+                    trailingValueSpoken = "${it.age} ago",
                     selected = it.name == "main",
                     onClick = { onBranch(it) },
                 )
@@ -192,7 +193,7 @@ internal fun SampleFormSheet(onDismiss: () -> Unit, typed: String = SAMPLE_PROMP
     PocketIonModalSheet(
         kind = SheetKind.Form,
         header = SheetHeader.Title(tr("New automation", "新建自动化")),
-        action = SheetAction(tr("Create", "创建"), enabled = prompt.isNotBlank(), onClick = {}),
+        action = SheetAction(tr("Create", "创建"), enabled = prompt.isNotBlank(), isMain = true, onClick = {}),
         isDirty = prompt.isNotEmpty(),
         onDismiss = onDismiss,
     ) {

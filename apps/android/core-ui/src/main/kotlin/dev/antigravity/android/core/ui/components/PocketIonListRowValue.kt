@@ -51,13 +51,21 @@ internal fun ListRowTitle(title: String, parts: AnnotatedString?, style: TextSty
 
 /** What is drawn at the end of a [PocketIonListRow], a time for example, and what a screen reader says for it. */
 @Composable
-internal fun ListRowValue(value: String, spoken: String?, color: Color, style: TextStyle, modifier: Modifier = Modifier) {
+internal fun ListRowValue(
+    value: String,
+    spoken: String?,
+    color: Color,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    /** Under the texts, with large text: it has the row's whole width and takes the lines it needs. */
+    wraps: Boolean = false,
+) {
     Text(
         text = value,
         style = style,
         color = color,
-        maxLines = 1,
-        softWrap = false,
+        maxLines = if (wraps) Int.MAX_VALUE else 1,
+        softWrap = wraps,
         modifier = modifier.spokenAs(value, spoken),
     )
 }
@@ -98,10 +106,10 @@ internal fun ListRowValuePlace(
     }
 }
 
-/** The value's look: small on a sheet, and stronger when it asks for something. */
+/** The value's look: a time on a sheet is small, and what asks for something is stronger. */
 @Composable
-internal fun listRowValueStyle(asks: Boolean): TextStyle {
+internal fun listRowValueStyle(asks: Boolean, isTime: Boolean): TextStyle {
     val typography = LocalPocketIonStyle.current.typography
-    val base = if (LocalIsOnSheet.current) typography.bodySmall else typography.bodyMedium
+    val base = if (isTime && LocalIsOnSheet.current) typography.bodySmall else typography.bodyMedium
     return if (asks) base.copy(fontWeight = FontWeight.SemiBold) else base
 }

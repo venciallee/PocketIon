@@ -51,9 +51,10 @@ internal fun SheetHeaderRow(
     tags: SheetTags,
     onFieldFocus: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    ownAction: (@Composable () -> Unit)? = null,
 ) {
     val spacing = LocalPocketIonStyle.current.spacing
-    val hasButton = action != null || (header as? SheetHeader.Title)?.onBack != null
+    val hasButton = action != null || ownAction != null || (header as? SheetHeader.Title)?.onBack != null
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -70,14 +71,26 @@ internal fun SheetHeaderRow(
             is SheetHeader.Search -> SheetSearchField(header, tags, onFieldFocus, Modifier.weight(1f))
         }
         if (action != null) SheetActionButton(action, tags.action)
+        ownAction?.invoke()
     }
 }
 
-/** A word or a glyph that ends where the boxes do. While it works it shows the ring of every button and keeps its size. */
+/** The filled button, or a word or a glyph that ends where the boxes do. While it works it shows the ring of every button and keeps its size. */
 @Composable
 private fun SheetActionButton(action: SheetAction, tag: String) {
     val style = LocalPocketIonStyle.current
-    if (action.icon == null) {
+    if (action.isMain) {
+        PocketIonPrimaryButton(
+            text = action.text,
+            onClick = action.onClick,
+            enabled = action.enabled,
+            isLoading = action.isLoading,
+            workingLabel = action.workingLabel,
+            size = PocketIonButtonSize.SMALL_40,
+            horizontalPadding = style.spacing.s20,
+            modifier = Modifier.testTag(tag),
+        )
+    } else if (action.icon == null) {
         PocketIonTextActionButton(
             text = action.text,
             onClick = action.onClick,
