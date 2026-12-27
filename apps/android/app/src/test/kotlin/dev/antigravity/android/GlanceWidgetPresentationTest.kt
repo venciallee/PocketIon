@@ -125,7 +125,7 @@ class GlanceWidgetPresentationTest {
         )
         assertEquals(
             listOf(
-                Row(UeConversationState.NEEDS_YOU, false, "需要确认", "审批"),
+                Row(UeConversationState.NEEDS_YOU, false, "需要确认", "查看"),
                 Row(UeConversationState.RUNNING, false, "4/7 · MacBook Pro", "4/7"),
                 Row(UeConversationState.FAILED, false, "失败", "失败"),
                 Row(UeConversationState.UNREAD, false, "新回复", "新回复"),
@@ -139,26 +139,26 @@ class GlanceWidgetPresentationTest {
     fun onAComputerThatIsOfflineOnlyWhatCannotGetOldStays() {
         assertEquals(
             listOf(
-                Row(UeConversationState.NOT_CONNECTED, true, "MacBook Pro offline · 4m ago", "4m"),
-                Row(UeConversationState.NOT_CONNECTED, true, "MacBook Pro offline · 4m ago", "4m"),
+                Row(UeConversationState.NOT_CONNECTED, true, "MacBook Pro is offline · 4m ago", "4m"),
+                Row(UeConversationState.NOT_CONNECTED, true, "MacBook Pro is offline · 4m ago", "4m"),
                 Row(UeConversationState.FAILED, false, "Failed", "Failed"),
                 Row(UeConversationState.UNREAD, false, "New reply", "New reply"),
-                Row(UeConversationState.READ, true, "MacBook Pro offline · 4m ago", "4m"),
+                Row(UeConversationState.READ, true, "MacBook Pro is offline · 4m ago", "4m"),
             ),
             rows(AppLanguage.ENGLISH, online = false),
         )
         assertEquals(
             listOf(
-                Row(UeConversationState.NOT_CONNECTED, true, "MacBook Pro 离线 · 4 分钟前", "4 分钟前"),
-                Row(UeConversationState.NOT_CONNECTED, true, "MacBook Pro 离线 · 4 分钟前", "4 分钟前"),
+                Row(UeConversationState.NOT_CONNECTED, true, "MacBook Pro 已离线 · 4 分钟前", "4 分钟前"),
+                Row(UeConversationState.NOT_CONNECTED, true, "MacBook Pro 已离线 · 4 分钟前", "4 分钟前"),
                 Row(UeConversationState.FAILED, false, "失败", "失败"),
                 Row(UeConversationState.UNREAD, false, "新回复", "新回复"),
-                Row(UeConversationState.READ, true, "MacBook Pro 离线 · 4 分钟前", "4 分钟前"),
+                Row(UeConversationState.READ, true, "MacBook Pro 已离线 · 4 分钟前", "4 分钟前"),
             ),
             rows(AppLanguage.ZH_HANS, online = false),
         )
-        assertEquals("MacBook Pro 离线 · 4 分钟前", present(all, AppLanguage.ZH_HANS, online = false).offlineHostLabel)
-        assertEquals("MacBook Pro offline · 4m ago", present(all, online = false).offlineHostLabel)
+        assertEquals("MacBook Pro 已离线 · 4 分钟前", present(all, AppLanguage.ZH_HANS, online = false).offlineHostLabel)
+        assertEquals("MacBook Pro is offline · 4m ago", present(all, online = false).offlineHostLabel)
         assertTrue(present(all, online = false).isOffline)
     }
 
@@ -169,7 +169,7 @@ class GlanceWidgetPresentationTest {
         assertEquals(Row(UeConversationState.READ, false, "Failed", "Failed"), row(AppLanguage.ENGLISH, online = true))
         assertEquals(Row(UeConversationState.READ, false, "失败", "失败"), row(AppLanguage.ZH_HANS, online = true))
         assertEquals(
-            Row(UeConversationState.READ, true, "MacBook Pro offline · 4m ago", "4m"),
+            Row(UeConversationState.READ, true, "MacBook Pro is offline · 4m ago", "4m"),
             row(AppLanguage.ENGLISH, online = false),
         )
         val widget = draw(present(listOf(failureSeen)), isWide = false)
@@ -335,7 +335,7 @@ class GlanceWidgetPresentationTest {
             assertEquals(listOf("PocketIon", "Ready"), draw(present(nothing), isWide = false).texts())
             assertEquals(listOf("PocketIon", "Tap + to start a conversation"), draw(present(nothing), isWide = true).texts())
             assertEquals(listOf("PocketIon", "就绪"), draw(present(nothing, AppLanguage.ZH_HANS), isWide = false).texts())
-            assertEquals(listOf("PocketIon", "轻点 + 开始对话"), draw(present(nothing, AppLanguage.ZH_HANS), isWide = true).texts())
+            assertEquals(listOf("PocketIon", "点击 + 开始对话"), draw(present(nothing, AppLanguage.ZH_HANS), isWide = true).texts())
         }
     }
 

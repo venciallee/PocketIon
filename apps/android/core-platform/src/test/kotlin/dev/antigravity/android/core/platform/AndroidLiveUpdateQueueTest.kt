@@ -276,7 +276,7 @@ class AndroidLiveUpdateQueueTest {
 
         val flippedZh = AndroidLiveUpdateBuilder.buildRenderSpec(flippedUnread, isChinese = true)
         assertEquals("新回复", flippedZh.subtitle)
-        assertEquals("待确认", flippedZh.chipText)
+        assertEquals("需要确认", flippedZh.chipText)
         assertEquals("下一个 (2/2)", flippedZh.actions[0].label)
         assertEquals("标为已读", flippedZh.actions[1].label)
 

@@ -170,10 +170,10 @@ class LiveQueueDecisionTrackerTest {
         tracker.fail(deny, nowEpochMs = now)
 
         val spec = render(waitingCard())
-        assertEquals("Deny failed · Open app to retry", spec.subtitle)
-        assertEquals("Deny failed · Open app to retry", spec.publicSubtitle)
+        assertEquals("Couldn’t deny · Open the app to retry", spec.subtitle)
+        assertEquals("Couldn’t deny · Open the app to retry", spec.publicSubtitle)
         assertTrue(spec.hasDenyAction)
-        assertEquals("拒绝失败 · 打开 App 重试", render(waitingCard(), isChinese = true).subtitle)
+        assertEquals("无法拒绝 · 打开应用重试", render(waitingCard(), isChinese = true).subtitle)
     }
 
     @Test
@@ -201,7 +201,7 @@ class LiveQueueDecisionTrackerTest {
 
         tracker.fail(stop, nowEpochMs = now)
         val spec = render(running)
-        assertEquals("Stop failed · Open app to retry", spec.subtitle)
+        assertEquals("Couldn’t stop · Open the app to retry", spec.subtitle)
         assertTrue(spec.hasStopAction)
     }
 

@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">PocketIon</string>
-    <string name="widget_agents_description">Track active Antigravity agents, live progress, and approval gates.</string>
+    <string name="widget_agents_description">See which conversations are running and which need you.</string>
 </resources>

@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.ConversationNotificationEvent
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.LiveProgressPhase
@@ -18,6 +19,7 @@ import dev.antigravity.shared.model.LiveProgressSnapshot
 import dev.antigravity.shared.model.LiveQueueActionKind
 import dev.antigravity.shared.model.NotificationTransitionPolicy
 import dev.antigravity.shared.model.UeConversationState
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.conversationState
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -358,7 +360,7 @@ object AndroidLiveUpdateBuilder {
         return NotificationCompat.Builder(context, CHANNEL_WAITING_ALERTS)
             .setSmallIcon(R.drawable.ic_stat_brand)
             .setColor(COLOR_WAITING)
-            .setContentTitle(title.trim().ifEmpty { if (isChinese) "代理任务" else "Agent task" })
+            .setContentTitle(title.trim().ifEmpty { if (isChinese) "Agent 任务" else "Agent task" })
             .setContentText(progressText(LiveQueueActionKind.DENY, isChinese))
             .setProgress(0, 0, true)
             .setContentIntent(contentIntent)
@@ -412,14 +414,14 @@ object AndroidLiveUpdateBuilder {
         val isApproval = event.isApproval ||
             event.newStatus == CortexStepStatus.WAITING ||
             event.newStatus == CortexStepStatus.BLOCKED
-        val title = event.title.trim().ifEmpty { if (isChinese) "代理任务" else "Agent task" }
+        val title = event.title.trim().ifEmpty { if (isChinese) "Agent 任务" else "Agent task" }
         val body = when {
             isApproval && preview != null ->
-                if (isChinese) "需要你确认：$preview" else "Confirmation required: $preview"
+                if (isChinese) "需要确认：$preview" else "Needs approval: $preview"
             isApproval ->
-                if (isChinese) "$title 需要你确认后继续" else "Approval or input required in $title"
+                if (isChinese) "$title 需要你确认或回答" else "$title needs your approval or an answer"
             event.newStatus == CortexStepStatus.ERROR ->
-                if (isChinese) "$title 执行出错" else "Run encountered an error in $title"
+                if (isChinese) "$title 失败" else "$title failed"
             else ->
                 if (isChinese) "$title 已完成" else "Agent finished working on $title"
         }
@@ -429,9 +431,9 @@ object AndroidLiveUpdateBuilder {
                 if (isChinese) "运行命令？· 第 $step/${event.totalSteps} 步" else "Run a command? · step $step of ${event.totalSteps}"
             }
             isApproval ->
-                if (isChinese) "需要你的确认" else "Needs approval"
+                UeConversationState.NEEDS_YOU.word(language(isChinese)).orEmpty()
             event.newStatus == CortexStepStatus.ERROR ->
-                if (isChinese) "执行出错" else "Run encountered an error"
+                UeConversationState.FAILED.word(language(isChinese)).orEmpty()
             else ->
                 if (isChinese) "已完成" else "Done"
         }
@@ -652,14 +654,14 @@ object AndroidLiveUpdateBuilder {
         // Without a connection too: a new reply and a failure can't get old.
         val endedWord = when (snapshot.phase) {
             LiveProgressPhase.UNREAD, LiveProgressPhase.FAILED ->
-                snapshot.phase.conversationState().word(if (isChinese) AppLanguage.ZH_HANS else AppLanguage.ENGLISH)
+                snapshot.phase.conversationState().word(language(isChinese))
             else -> null
         }
 
         val subtitle = when {
             isJustRead -> if (isChinese) "已读" else "Read"
             endedWord != null -> endedWord
-            isStale -> if (isChinese) "后台未实时同步 · 点击查看最新进度" else "Not live in background · Tap to check"
+            isStale -> if (isChinese) "后台未实时同步 · 点击查看" else "Not live in background · Tap to check"
             tapStatus != null -> tapStatus
             !snapshot.actionFeedback.isNullOrBlank() -> snapshot.actionFeedback!!
             snapshot.phase == LiveProgressPhase.RUNNING -> {
@@ -669,7 +671,7 @@ object AndroidLiveUpdateBuilder {
             snapshot.phase == LiveProgressPhase.WAITING_APPROVAL -> {
                 val prompt = snapshot.pendingApprovalCommand?.takeIf { it.isNotBlank() }
                     ?: localizedAction.ifBlank {
-                        if (isChinese) "等待你的确认 · ${snapshot.workspaceName}" else "Approval required · ${snapshot.workspaceName}"
+                        listOf(UeConversationState.NEEDS_YOU.word(language(isChinese)).orEmpty(), snapshot.workspaceName).filter(String::isNotBlank).joinToString(" · ")
                     }
                 if (portfolioSummary != null && (waitingCount > 1 || runningCount > 0 || completedCount > 0)) {
                     "$portfolioSummary · $prompt"
@@ -721,16 +723,16 @@ object AndroidLiveUpdateBuilder {
                     if (isChinese) "发送中" else "Sending"
                 chipPhase == LiveProgressPhase.WAITING_APPROVAL || chipWaiting > 0 ->
                     if (chipWaiting > 1) {
-                        if (isChinese) "待确认 $chipWaiting" else "$chipWaiting Approve"
+                        if (isChinese) "需要确认 $chipWaiting" else "$chipWaiting Approve"
                     } else {
-                        if (isChinese) "待确认" else "Approve"
+                        if (isChinese) "需要确认" else "Approve"
                     }
                 !useFront && completedCount > 0 -> {
                     val batchTotal = completedCount + chipRunning
                     if (isChinese) "完成 $completedCount/$batchTotal" else "$completedCount/$batchTotal done"
                 }
                 chipDeterminate -> "$chipCurrentStep/$chipTotalSteps"
-                chipRunning > 1 -> if (isChinese) "运行 $chipRunning" else "$chipRunning running"
+                chipRunning > 1 -> if (isChinese) "$chipRunning 运行中" else "$chipRunning running"
                 else -> if (isChinese) "运行中" else "Running"
             }
         } else {
@@ -843,11 +845,11 @@ object AndroidLiveUpdateBuilder {
                         "Run a command? · step $activeStep of ${snapshot.totalSteps}"
                     }
                 } else {
-                    if (isChinese) "需要你的确认" else "Needs approval"
+                    UeConversationState.NEEDS_YOU.word(language(isChinese)).orEmpty()
                 }
             }
             snapshot.phase == LiveProgressPhase.RUNNING -> {
-                val hostLabel = snapshot.hostName.ifBlank { "Host" }
+                val hostLabel = ComputerWords.label(snapshot.hostName, language(isChinese))
                 when {
                     hasDeterminateTotal -> if (isChinese) {
                         "$hostLabel · 已完成 ${snapshot.currentStepIndex}/${snapshot.totalSteps}"
@@ -909,12 +911,14 @@ object AndroidLiveUpdateBuilder {
     }
 
     private fun failureText(kind: LiveQueueActionKind, isChinese: Boolean): String = when (kind) {
-        LiveQueueActionKind.ALLOW -> if (isChinese) "确认失败 · 打开 App 重试" else "Approval failed · Open app to retry"
-        LiveQueueActionKind.DENY -> if (isChinese) "拒绝失败 · 打开 App 重试" else "Deny failed · Open app to retry"
-        LiveQueueActionKind.STOP -> if (isChinese) "停止失败 · 打开 App 重试" else "Stop failed · Open app to retry"
+        LiveQueueActionKind.ALLOW -> if (isChinese) "无法批准 · 打开应用重试" else "Couldn’t approve · Open the app to retry"
+        LiveQueueActionKind.DENY -> if (isChinese) "无法拒绝 · 打开应用重试" else "Couldn’t deny · Open the app to retry"
+        LiveQueueActionKind.STOP -> if (isChinese) "无法停止 · 打开应用重试" else "Couldn’t stop · Open the app to retry"
         LiveQueueActionKind.MARK_READ, LiveQueueActionKind.NEXT ->
-            if (isChinese) "同步失败 · 打开 App 重试" else "Sync failed · Open app to retry"
+            if (isChinese) "无法同步 · 打开应用重试" else "Couldn’t sync · Open the app to retry"
     }
+
+    private fun language(isChinese: Boolean): AppLanguage = if (isChinese) AppLanguage.ZH_HANS else AppLanguage.ENGLISH
 
     private fun localizeToolAction(
         rawAction: String,
@@ -926,15 +930,16 @@ object AndroidLiveUpdateBuilder {
         val lower = trimmed.lowercase()
         if (trimmed.isEmpty() || lower == "running" || lower == "working..." || lower == "in progress") {
             return when (phase) {
-                LiveProgressPhase.WAITING_APPROVAL -> "等待你的确认"
+                LiveProgressPhase.WAITING_APPROVAL -> UeConversationState.NEEDS_YOU.word(AppLanguage.ZH_HANS).orEmpty()
                 LiveProgressPhase.COMPLETED -> "任务已完成"
-                LiveProgressPhase.RUNNING -> "任务执行中..."
+                LiveProgressPhase.RUNNING -> UeWords.nowWorking(AppLanguage.ZH_HANS)
                 LiveProgressPhase.UNREAD -> UeConversationState.UNREAD.word(AppLanguage.ZH_HANS).orEmpty()
                 LiveProgressPhase.FAILED -> UeConversationState.FAILED.word(AppLanguage.ZH_HANS).orEmpty()
             }
         }
         return when (lower) {
-            "needs your confirmation", "waiting for approval", "waiting for your confirmation" -> "等待你的确认"
+            "needs your confirmation", "waiting for approval", "waiting for your confirmation" ->
+                UeConversationState.NEEDS_YOU.word(AppLanguage.ZH_HANS).orEmpty()
             "completed", "done" -> "任务已完成"
             "new reply" -> UeConversationState.UNREAD.word(AppLanguage.ZH_HANS).orEmpty()
             "failed" -> UeConversationState.FAILED.word(AppLanguage.ZH_HANS).orEmpty()
@@ -950,9 +955,9 @@ object AndroidLiveUpdateBuilder {
         isChinese: Boolean,
     ): String? {
         val parts = mutableListOf<String>()
-        if (waitingCount > 0) parts += if (isChinese) "待确认 $waitingCount" else "$waitingCount waiting"
-        if (runningCount > 0) parts += if (isChinese) "进行中 $runningCount" else "$runningCount running"
-        if (completedCount > 0) parts += if (isChinese) "已完成 $completedCount" else "$completedCount done"
+        if (waitingCount > 0) parts += UeWords.needYou(waitingCount, language(isChinese))
+        if (runningCount > 0) parts += UeWords.running(runningCount, language(isChinese))
+        if (completedCount > 0) parts += if (isChinese) "$completedCount 项已完成" else "$completedCount done"
         val total = waitingCount + runningCount + completedCount
         if (total <= 1 && completedCount == 0) return null
         return parts.joinToString(" · ").ifEmpty { null }

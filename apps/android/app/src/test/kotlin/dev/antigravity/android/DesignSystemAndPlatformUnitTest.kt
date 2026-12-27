@@ -337,21 +337,21 @@ class DesignSystemAndPlatformUnitTest {
 
         val mixedZhSpec = AndroidLiveUpdateBuilder.buildRenderSpec(mixedBatch, isChinese = true)
         assertEquals("完成 1/3", mixedZhSpec.shortCriticalText)
-        assertTrue(mixedZhSpec.subtitle.contains("进行中 2 · 已完成 1"))
+        assertTrue(mixedZhSpec.subtitle.contains("2 项运行中 · 1 项已完成"))
 
         // Multiple running tasks (e.g. 13 running): always includes clear semantic status word
         val multiRunning = openEnded.copy(runningTaskCount = 13, activeToolAction = "Running")
         assertEquals("13 running", AndroidLiveUpdateBuilder.buildRenderSpec(multiRunning).shortCriticalText)
         val multiRunningZh = AndroidLiveUpdateBuilder.buildRenderSpec(multiRunning, isChinese = true)
-        assertEquals("运行 13", multiRunningZh.shortCriticalText)
-        assertTrue(multiRunningZh.subtitle.contains("进行中 13"))
-        assertTrue(multiRunningZh.subtitle.contains("任务执行中..."))
+        assertEquals("13 运行中", multiRunningZh.shortCriticalText)
+        assertTrue(multiRunningZh.subtitle.contains("13 项运行中"))
+        assertTrue(multiRunningZh.subtitle.contains("正在处理…"))
 
         // Multiple waiting confirmations & multiple completed tasks (EN + ZH)
         val multiWaiting = waiting.copy(waitingTaskCount = 2, runningTaskCount = 1)
         assertEquals("2 Approve", AndroidLiveUpdateBuilder.buildRenderSpec(multiWaiting).shortCriticalText)
-        assertEquals("待确认 2", AndroidLiveUpdateBuilder.buildRenderSpec(multiWaiting, isChinese = true).shortCriticalText)
-        assertEquals("待确认", AndroidLiveUpdateBuilder.buildRenderSpec(waiting, isChinese = true).shortCriticalText)
+        assertEquals("需要确认 2", AndroidLiveUpdateBuilder.buildRenderSpec(multiWaiting, isChinese = true).shortCriticalText)
+        assertEquals("需要确认", AndroidLiveUpdateBuilder.buildRenderSpec(waiting, isChinese = true).shortCriticalText)
 
         val multiDone = doneZeroDiff.copy(completedTaskCount = 3)
         assertEquals("3 done", AndroidLiveUpdateBuilder.buildRenderSpec(multiDone).shortCriticalText)
@@ -402,7 +402,7 @@ class DesignSystemAndPlatformUnitTest {
         )
         assertTrue(staleSpecZh.isStale)
         assertEquals("2 任务", staleSpecZh.shortCriticalText)
-        assertEquals("后台未实时同步 · 点击查看最新进度", staleSpecZh.subtitle)
+        assertEquals("后台未实时同步 · 点击查看", staleSpecZh.subtitle)
         val staleNotificationZh = AndroidLiveUpdateBuilder.buildNotification(
             context,
             staleRunning.copy(isStale = true),
@@ -410,7 +410,7 @@ class DesignSystemAndPlatformUnitTest {
         )
         assertNotNull(staleNotificationZh)
         assertEquals(
-            "后台未实时同步 · 点击查看最新进度",
+            "后台未实时同步 · 点击查看",
             staleNotificationZh.extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString(),
         )
 
@@ -513,7 +513,7 @@ class DesignSystemAndPlatformUnitTest {
         assertTrue(approvalSpecEn.notificationId != 4091)
 
         val approvalSpecZh = AndroidLiveUpdateBuilder.buildStatusAlertSpec(approvalEvent, isChinese = true)
-        assertTrue(approvalSpecZh.body.contains("需要你确认"))
+        assertTrue(approvalSpecZh.body.startsWith("需要确认："))
 
         val doneEvent = ConversationNotificationEvent(
             id = "notif-cas-2-2",
@@ -1406,29 +1406,38 @@ class DesignSystemAndPlatformUnitTest {
         assertEquals(PocketIonAccentSlot.AMBER, shown.hostStatusSlot())
         assertEquals("Reconnecting", shown.hostStatusText(AppLanguage.ENGLISH))
         val zh = AppLanguage.ZH_HANS
+        val mac = "MacBook Pro"
         val online = ConnectionState(hasPairedBackend = true)
-        assertEquals("正在重连", lost.connectionLostText(zh, online, null))
+        assertEquals("正在重连", lost.connectionLostText(zh, online, null, mac))
 
         val offline = HostBusinessSyncState.UNAVAILABLE
-        assertEquals("主机离线", offline.connectionLostText(zh, online, null))
-        assertEquals("无网络", offline.connectionLostText(zh, online.copy(isDeviceNetworkReachable = false), null))
+        assertEquals("MacBook Pro 已离线", offline.connectionLostText(zh, online, null, mac))
+        assertEquals("Your computer is offline", offline.connectionLostText(AppLanguage.ENGLISH, online, null, null))
+        assertEquals("无网络", offline.connectionLostText(zh, online.copy(isDeviceNetworkReachable = false), null, mac))
         val relayMac = RemoteHostInstance(instanceId = "a", hostname = "Desktop A", channel = RemoteConnectionChannel.CLOUD_RELAY,
             endpointUrl = "https://example.invalid/r/a", isOnline = true)
         val expired = online.copy(activeHost = relayMac, requiresCloudSignIn = true)
-        assertEquals("需要重新登录", offline.connectionLostText(zh, expired, null))
+        assertEquals("需要重新登录", offline.connectionLostText(zh, expired, null, mac))
         val directMac = relayMac.copy(channel = RemoteConnectionChannel.DIRECT_HOST)
-        assertEquals("主机离线", offline.connectionLostText(zh, expired.copy(activeHost = directMac), null))
-        assertEquals("需要重新登录", offline.connectionLostText(zh, online, HostSyncHealth("a", authInvalidated = true)))
-        assertNull(HostBusinessSyncState.DEGRADED.connectionLostText(zh, online, null))
+        assertEquals("MacBook Pro 已离线", offline.connectionLostText(zh, expired.copy(activeHost = directMac), null, mac))
+        assertEquals("需要重新登录", offline.connectionLostText(zh, online, HostSyncHealth("a", authInvalidated = true), mac))
+        assertNull(HostBusinessSyncState.DEGRADED.connectionLostText(zh, online, null, mac))
     }
 
     @Test
     fun approvalCheckSaysThatItRunsAndWhyItFailed() {
         val unknown: ApprovalCheckProgress? = null
-        assertEquals("审批结果待核对", unknown.text(AppLanguage.ZH_HANS))
-        assertEquals("正在核对审批结果…", ApprovalCheckProgress(isChecking = true).text(AppLanguage.ZH_HANS))
-        val reasons = ApprovalCheckFailure.entries.map { ApprovalCheckProgress(failure = it).text(AppLanguage.ZH_HANS) }
-        assertEquals(reasons.size, reasons.toSet().size)
-        assertTrue(reasons.all { it.startsWith("核对失败") })
+        assertEquals("审批结果待核对", unknown.text(AppLanguage.ZH_HANS, "MacBook Pro"))
+        assertEquals("正在核对审批结果…", ApprovalCheckProgress(isChecking = true).text(AppLanguage.ZH_HANS, "MacBook Pro"))
+        fun reasons(language: AppLanguage, computer: String?) =
+            ApprovalCheckFailure.entries.associateWith { ApprovalCheckProgress(failure = it).text(language, computer) }
+        val chinese = reasons(AppLanguage.ZH_HANS, "MacBook Pro")
+        assertEquals(chinese.size, chinese.values.toSet().size)
+        assertTrue(chinese.values.all { it.startsWith("无法核对") })
+        assertEquals("无法核对 · 连不上 MacBook Pro", chinese[ApprovalCheckFailure.HOST_UNREACHABLE])
+        val english = reasons(AppLanguage.ENGLISH, null)
+        assertEquals("Couldn’t check · Your computer can’t be reached", english[ApprovalCheckFailure.HOST_UNREACHABLE])
+        assertEquals("Couldn’t check · No answer from your computer yet", english[ApprovalCheckFailure.NO_RESULT])
+        assertEquals("Couldn’t check", english[ApprovalCheckFailure.OTHER])
     }
 }
