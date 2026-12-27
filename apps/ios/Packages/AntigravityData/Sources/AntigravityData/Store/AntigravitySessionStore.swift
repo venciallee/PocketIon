@@ -374,6 +374,7 @@ public final class AntigravitySessionStore {
             if oldValue != activeCascadeId {
                 clearStreamingIdleGrace()
                 reconcileStreamingIdleHysteresis()
+                refreshChatActivityButton()
             }
             guard !isApplyingPersistedDraftMutation else { return }
             let oldKey = Self.canonicalDraftCascadeKey(oldValue)
@@ -430,6 +431,9 @@ public final class AntigravitySessionStore {
             let before = oldValue[activeCascadeId] ?? []
             if let after = stepsByCascadeId[activeCascadeId], !Self.sameStepArrayBuffer(before, after) {
                 feelNewRequest(before: before, after: after, isFirstRead: before.isEmpty)
+            }
+            if !Self.sameStepArrayBuffer(oldValue[activeCascadeId], stepsByCascadeId[activeCascadeId]) {
+                refreshChatActivityButton()
             }
             guard !isApplyingPrecomputedSteps else { return }
             // O(1) Copy-on-Write buffer-identity diff across stored conversations:
@@ -924,8 +928,16 @@ public final class AntigravitySessionStore {
         PermissionRuleEntry(list: .ask, action: .command, target: "git push*"),
         PermissionRuleEntry(list: .deny, action: .readFile, target: "~/.ssh/**")
     ]
-    public var conversationOverview: ConversationOverviewSnapshot = ConversationOverviewSnapshot()
-    public var liveSwarmBoardByCascadeId: [String: SwarmBoardPayload] = [:]
+    public var conversationOverview: ConversationOverviewSnapshot = ConversationOverviewSnapshot() {
+        didSet { refreshChatActivityButton() }
+    }
+    public var liveSwarmBoardByCascadeId: [String: SwarmBoardPayload] = [:] {
+        didSet { refreshChatActivityButton() }
+    }
+    /// What `chatActivityButton` was last built from (`AntigravitySessionStore+ChatActivity.swift`).
+    internal var shownChatActivity: ShownChatActivity?
+    @ObservationIgnored internal var chatActivityTask: Task<Void, Never>?
+    @ObservationIgnored internal var isChatActivityOutdated = false
     public var isRefreshingSwarmBoard: Bool = false
     /// Of the open conversation. It stays until the next answer.
     public var swarmBoardFailure: SheetListFailure?
