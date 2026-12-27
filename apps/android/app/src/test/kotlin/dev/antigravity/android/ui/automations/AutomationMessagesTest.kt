@@ -17,6 +17,7 @@ import dev.antigravity.android.HapticsSpy
 import dev.antigravity.android.core.ui.haptics.LocalAntigravityHaptics
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.protocol.ProtobufStepCodec
 import io.ktor.http.HttpStatusCode
 import java.time.Duration
 import kotlinx.coroutines.CompletableDeferred
@@ -125,14 +126,10 @@ class AutomationMessagesTest {
         val relay = AutomationLiveHost()
         try {
             relay.sidecars = SIDECARS
+            relay.cloudAnswers["ListTriggers"] = ONE_WITH_EXPIRED_CREDENTIALS
             relay.cloudAnswers["RenewTriggerCredentials"] = ONE_OF_ONE_RENEWED
             openList(relay)
-            composeRule.runOnIdle {
-                relay.coordinator.showAutomations(
-                    relay.coordinator.workspaceStore.state.value.automations.map { it.copy(credentialExpirationTimeEpochMs = 1L) },
-                )
-            }
-            composeRule.waitForIdle()
+            composeRule.waitUntil(WAIT_MS) { isShown("btn-cloud-trigger-renew-credentials") }
             val gate = CompletableDeferred<Unit>()
             relay.gate = gate
             composeRule.onNodeWithTag("btn-cloud-trigger-renew-credentials").performClick()
@@ -183,14 +180,22 @@ class AutomationMessagesTest {
             """"displayName":"Nightly audit","args":["0 9 * * *","agentapi","new-conversation","--","Audit"]},""" +
             """"userConfig":{"enabled":true}}]}"""
 
+        /** A field of a protobuf message, for less than 128 bytes. */
+        fun field(number: Int, value: ByteArray): ByteArray = byteArrayOf((number * 8 + 2).toByte(), value.size.toByte()) + value
+        fun field(number: Int, value: String): ByteArray = field(number, value.encodeToByteArray())
+
+        /** `ListTriggers`: one automation of the Cloud. Its credentials ended in 2001. */
+        val ONE_WITH_EXPIRED_CREDENTIALS = field(
+            1,
+            field(1, "trig-nightly") + byteArrayOf(0x18, 1) + field(4, "Nightly in the Cloud") + field(5, "Audit") + field(11, "cron") +
+                field(14, byteArrayOf(0x08) + ProtobufStepCodec.encodeVarint(1_000_000_000uL)),
+        )
+
         /** `RenewTriggerCredentials`: one of one. */
         val ONE_OF_ONE_RENEWED = byteArrayOf(0x08, 1, 0x10, 1)
 
         /** `ListTriggerOptions`: a sign-in is needed, and the address of its page is missing. */
-        val SIGN_IN_WITHOUT_A_PAGE: ByteArray = run {
-            val option = byteArrayOf(0x0A, 4) + "cron".encodeToByteArray() + byteArrayOf(0x12, 8) + "Schedule".encodeToByteArray()
-            byteArrayOf(0x0A, option.size.toByte()) + option + byteArrayOf(0x10, 1)
-        }
+        val SIGN_IN_WITHOUT_A_PAGE = field(1, field(1, "cron") + field(2, "Schedule")) + byteArrayOf(0x10, 1)
 
         const val CARD = "automation-card-$NIGHTLY"
         const val BANNER = "automations-error-banner"

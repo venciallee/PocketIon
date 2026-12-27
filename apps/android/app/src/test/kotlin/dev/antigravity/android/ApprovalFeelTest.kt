@@ -220,7 +220,7 @@ class ApprovalFeelTest {
         const val HOST = "host-approval-feel"
         const val CHAT = "cas-approval-feel"
         const val INDEX = 4
-        const val ALLOW = "btn-command-allow-biometric"
+        const val ALLOW = "btn-generic-gate-allow-$INDEX"
         const val WAIT_MS = 20_000L
     }
 }
