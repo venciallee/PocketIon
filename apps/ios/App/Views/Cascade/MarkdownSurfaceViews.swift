@@ -41,9 +41,13 @@ internal struct MarkdownExpandCapsule: View {
     private static let leastHeight: CGFloat = 30
     private static let touchHeight: CGFloat = 44
 
+    static func height(at textSize: DynamicTypeSize) -> CGFloat {
+        max(leastHeight, MarkdownTextStyle.footnote.metrics(at: textSize).lineHeight + 12)
+    }
+
     var body: some View {
         let word = MarkdownTextStyle.footnote.metrics(at: textSize)
-        let height = max(Self.leastHeight, word.lineHeight + 12)
+        let height = Self.height(at: textSize)
         let touchHeight = max(Self.touchHeight, height)
         Button {
             action()

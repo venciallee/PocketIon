@@ -896,12 +896,16 @@ internal struct MarkdownTableFullScreenView: View {
         }
         .coordinateSpace(.named(Self.space))
         .overlay(alignment: .trailing) {
-            LinearGradient(
-                colors: [AntigravityTheme.canvasObsidian.opacity(0), AntigravityTheme.canvasObsidian],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
-            .frame(width: Self.fade)
+            // Gone before the edge of the screen, where the page has its margin.
+            HStack(spacing: 0) {
+                LinearGradient(
+                    colors: [AntigravityTheme.canvasObsidian.opacity(0), AntigravityTheme.canvasObsidian],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(width: Self.fade)
+                AntigravityTheme.canvasObsidian.frame(width: Self.sideMargin)
+            }
             .opacity(hasMoreAtRight ? 1 : 0)
             .allowsHitTesting(false)
         }

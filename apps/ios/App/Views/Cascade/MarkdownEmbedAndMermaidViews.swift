@@ -763,6 +763,37 @@ internal enum AntigravityEmbedHTMLWrapper {
         """
     }
 
+    /// Tells the app the colour of the page, for the fade at its end. A page that has its colour on `html` keeps it: ours
+    /// on the body would lie on top.
+    static let pageColorScript = """
+    window.__agyPostPageColor = function() {
+      try {
+        var root = getComputedStyle(document.documentElement);
+        var isBare = function(s) { return s.backgroundImage === 'none' && /^(transparent|rgba\\(.*, 0\\))$/.test(s.backgroundColor); };
+        if (!isBare(root)) {
+          var probe = document.createElement('div');
+          probe.style.background = 'var(--background)';
+          document.body.appendChild(probe);
+          if (getComputedStyle(document.body).backgroundColor === getComputedStyle(probe).backgroundColor) {
+            document.body.style.background = 'transparent';
+          }
+          probe.remove();
+        }
+        var shown = isBare(root) ? getComputedStyle(document.body) : root;
+        window.webkit.messageHandlers.embedHeight.postMessage(shown.backgroundColor);
+      } catch (e) {}
+    };
+    document.addEventListener('DOMContentLoaded', window.__agyPostPageColor);
+    """
+
+    /// The `rgb()` or `rgba()` the page answers with. `nil` for a page that shows through, and for anything else.
+    static func pageColor(fromCSS css: String) -> Color? {
+        let parts = css.split(whereSeparator: { !$0.isNumber && $0 != "." }).compactMap { Double($0) }
+        guard css.hasPrefix("rgb"), parts.count == 3 || (parts.count == 4 && parts[3] == 1) else { return nil }
+        // ui-standard-allow: ios-color what the page itself is painted with, not a colour of the app
+        return Color(red: parts[0] / 255, green: parts[1] / 255, blue: parts[2] / 255)
+    }
+
     private static func themeBridgeInjection(isDarkMode: Bool, scaleToFitWidth: Bool) -> String {
         let background = isDarkMode ? "#0E0F11" : "#F9FAFB"
         let card = isDarkMode ? "#131416" : "#FFFFFF"
@@ -806,10 +837,11 @@ internal enum AntigravityEmbedHTMLWrapper {
             --ring: \(primary);
             color-scheme: \(colorSchemeCSS);
           }
+          /* Only on the body, which gives it to the whole page: on html it would frame a page with a colour of its own. */
+          body { background: var(--background); }
           html, body {
             margin: 0;
             padding: 0;
-            background: var(--background);
             color: var(--foreground);
             font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
             max-width: 100%;
@@ -821,6 +853,7 @@ internal enum AntigravityEmbedHTMLWrapper {
         <script>
           window.__antigravityColorScheme = '\(colorSchemeCSS)';
           window.__antigravityMermaidTheme = '\(mermaidTheme)';
+          \(pageColorScript)
           \(layoutBridge)
         </script>
         """
@@ -1277,6 +1310,7 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
     var isScrollingActive: (@MainActor () -> Bool)? = nil
     /// The page is there (true) or could not be loaded (false).
     var onSettled: (@MainActor (Bool) -> Void)? = nil
+    var onPageColor: (@MainActor (Color) -> Void)? = nil
     @Binding var measuredHeight: CGFloat
     @Environment(\.openURL) private var openURL
 
@@ -1313,6 +1347,7 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
         )
         let webView = acquired.webView
         context.coordinator.onSettled = onSettled
+        context.coordinator.onPageColor = onPageColor
         // Solid opaque surface eliminates per-frame offscreen alpha compositing during chat scroll.
         webView.isOpaque = true
         webView.backgroundColor = AntigravityTheme.canvasObsidianUIColor
@@ -1324,6 +1359,9 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
         if acquired.matchedWarmSignature {
             // Re-attached already-rendered DOM & IOSurface with zero re-parse or white flash.
             context.coordinator.lastLoadedSignature = sig
+            if onPageColor != nil {
+                webView.evaluateJavaScript("window.__agyPostPageColor && window.__agyPostPageColor(); null", completionHandler: nil)
+            }
             if let onSettled {
                 Task { @MainActor in onSettled(true) }
             }
@@ -1347,6 +1385,7 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
             openURL(url)
         }
         context.coordinator.onSettled = onSettled
+        context.coordinator.onPageColor = onPageColor
         uiView.isOpaque = true
         uiView.backgroundColor = AntigravityTheme.canvasObsidianUIColor
         uiView.scrollView.backgroundColor = AntigravityTheme.canvasObsidianUIColor
@@ -1408,6 +1447,7 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
         var onHeightChange: @MainActor (CGFloat) -> Void
         var onExternalLink: @MainActor (URL) -> Void
         var onSettled: (@MainActor (Bool) -> Void)?
+        var onPageColor: (@MainActor (Color) -> Void)?
         fileprivate var lastLoadedSignature: ContentSignature? = nil
         fileprivate var pendingLoadTask: Task<Void, Never>? = nil
 
@@ -1425,6 +1465,10 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.name == "embedHeight", message.frameInfo.isMainFrame else { return }
+            if let css = message.body as? String {
+                if let color = AntigravityEmbedHTMLWrapper.pageColor(fromCSS: css) { onPageColor?(color) }
+                return
+            }
             if let num = message.body as? NSNumber {
                 let h = CGFloat(num.doubleValue)
                 if h.isFinite && h >= 40 {

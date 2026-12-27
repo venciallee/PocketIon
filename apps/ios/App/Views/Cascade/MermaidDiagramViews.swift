@@ -816,6 +816,7 @@ internal struct MarkdownMermaidCardView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appLanguage) private var lang
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.antigravityOpenMermaidFullScreen) private var parentOpenMermaidFullScreen
     @Environment(\.antigravityIsScrollingActive) private var isScrollingActive
     @State private var diagramHeight: CGFloat
@@ -911,6 +912,7 @@ internal struct MarkdownMermaidCardView: View {
                     MarkdownCaption(text: lang.t("This diagram couldn’t be drawn", "这张图表无法绘制"))
                 }
             } else {
+                let hasButton = diagram.map(isCut) ?? false
                 canvas(diagram, cacheKey: cacheKey)
                     .frame(height: shownHeight)
                     .overlay(alignment: .trailing) {
@@ -929,16 +931,16 @@ internal struct MarkdownMermaidCardView: View {
                             MarkdownLoadingSurface(name: PocketIonWords.diagram(lang), height: shownHeight)
                         }
                     }
+                    // The button stands under the diagram, not on its words.
+                    .padding(.bottom, hasButton ? MarkdownExpandCapsule.height(at: textSize) + PocketIonSpacing.s10 : 0)
                     .overlay(alignment: .bottomTrailing) {
-                        if let diagram, isCut(diagram) {
+                        if hasButton {
                             MarkdownExpandCapsule(
                                 accessibilityLabel: lang.t("Expand the diagram", "展开图表"),
                                 accessibilityIdentifier: "mermaid-expand-fullscreen-pill",
                                 action: { openFullScreen(.diagram) }
                             )
-                            // Lines of the diagram don't show through the button.
-                            .background(AntigravityTheme.surfaceCard, in: Capsule())
-                            .padding(10)
+                            .padding(PocketIonSpacing.s10)
                         }
                     }
                     .markdownSurface()

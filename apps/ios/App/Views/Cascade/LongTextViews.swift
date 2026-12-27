@@ -201,6 +201,10 @@ internal enum LongTextViewerChunker {
     struct TextChunk: Identifiable, Equatable {
         let id: Int
         let text: String
+
+        var startsWithHeading: Bool {
+            text.drop(while: \.isWhitespace).range(of: #"^#{1,6} "#, options: .regularExpression) != nil
+        }
     }
 
     /// Splits large plain/monospace text into fixed line-count chunks so `LazyVStack`
@@ -345,6 +349,8 @@ public struct LongTextViewerView: View {
 
     private var isChinese: Bool { lang == .zhHans }
 
+    private static let betweenParts: CGFloat = 12
+
     public var body: some View {
         PocketIonFullScreenFrame(
             title: card.title,
@@ -379,7 +385,7 @@ public struct LongTextViewerView: View {
         switch card.layout {
         case .markdown:
             let blocks = LongTextViewerChunker.markdownBlocks(card.text)
-            LazyVStack(alignment: .leading, spacing: 12) {
+            LazyVStack(alignment: .leading, spacing: Self.betweenParts) {
                 ForEach(blocks) { block in
                     AntigravityMarkdownView(
                         markdown: block.text,
@@ -387,6 +393,8 @@ public struct LongTextViewerView: View {
                         store: store
                     )
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    // A part that starts with a heading has the room above it that a heading has inside a part.
+                    .padding(.top, block.id > 0 && block.startsWithHeading ? MarkdownSpacing.aboveHeading - Self.betweenParts : 0)
                 }
             }
             .padding(.horizontal, 20)
