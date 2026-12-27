@@ -3,6 +3,7 @@ package dev.antigravity.android.ui.chat
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -18,6 +19,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -59,6 +61,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+/** Its content is in a window of its own, with the text size of the phone: another size is set inside of it. */
 @OptIn(ExperimentalTestApi::class)
 @Composable
 internal fun WithKeyboard(height: Dp, content: @Composable () -> Unit) {
@@ -97,8 +100,8 @@ class ChatAsksTest {
         coordinator.chatStore.applyLiveSteps(CONVERSATION, listOf(step))
         composeRule.setContent {
             AntigravityTheme {
-                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-                    WithKeyboard(keyboard) { Page() }
+                WithKeyboard(keyboard) {
+                    CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) { Page() }
                 }
             }
         }
@@ -363,7 +366,10 @@ class ChatAsksTest {
         assertTrue("two lines of the command are in sight, not $command", command >= (19 * 2 * fontScale).dp)
         composeRule.onNodeWithTag("composer-btn-model").assertDoesNotExist()
 
+        composeRule.onNodeWithTag("btn-approval-expand-4", useUnmergedTree = true).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
         composeRule.assertWholeCommandCanBeRead(4)
+        assertPageIsWhole(keyboard)
         composeRule.onNodeWithTag("menu-approval-allow-chat").performScrollTo().assertIsDisplayed()
         assertTrue("under the buttons", bounds("menu-approval-allow-chat").top >= bounds("btn-generic-gate-allow-4").bottom)
     }

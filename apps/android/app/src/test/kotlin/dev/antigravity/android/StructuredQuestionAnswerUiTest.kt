@@ -86,8 +86,8 @@ class StructuredQuestionAnswerUiTest {
         coordinator.chatStore.applyLiveSteps(cascadeId, listOf(question))
         composeRule.setContent {
             AntigravityTheme {
-                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-                    WithKeyboard(keyboard) {
+                WithKeyboard(keyboard) {
+                    CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
                         StructuredQuestionScreen(coordinator = coordinator, onBack = { backCount++ }, sendScope = sendScope)
                     }
                 }

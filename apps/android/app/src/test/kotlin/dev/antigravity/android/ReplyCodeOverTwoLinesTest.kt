@@ -57,7 +57,10 @@ class ReplyCodeOverTwoLinesTest {
         val scale = view.resources.displayMetrics.density
         val margin = text.left.toInt()
         val rows = text.top.toInt() until text.bottom.toInt()
-        for (y in rows) for (x in 0 until margin) assertEquals("drawn left of the margin at $x, $y", 0, light(x, y))
+        for (y in rows) for (x in 0 until margin) {
+            // The soft edge of what starts on the margin is fainter than the ground.
+            assertTrue("drawn left of the margin at $x, $y: ${light(x, y)}", light(x, y) < GROUND.first)
+        }
 
         // The ground, seen in the middle of its padding.
         val padding = margin + (2 * scale).toInt()

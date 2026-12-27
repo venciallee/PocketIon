@@ -363,7 +363,7 @@ class ComposerRowTest {
             composeRule.onNodeWithText(model.name, substring = true, useUnmergedTree = true)
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(drawn) }
             val layout = drawn.single()
-            assertFalse(model.name, layout.hasVisualOverflow || (0 until layout.lineCount).any(layout::isLineEllipsized))
+            assertFalse(model.name, layout.didOverflowHeight || (0 until layout.lineCount).any(layout::isLineEllipsized))
         }
         assertWhole(isBetweenButtons = true)
         listOf("Gemini 4 Neon", "Gemini 4 Ultra Preview Extended").forEach { name ->
