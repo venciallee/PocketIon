@@ -1,8 +1,13 @@
 package dev.antigravity.android.ui.chat
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.runtime.Composable
@@ -19,8 +24,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
+import dev.antigravity.android.core.ui.components.PocketIonLoadingState
 import dev.antigravity.android.core.ui.components.PocketIonSkeletonBar
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
+import dev.antigravity.android.core.ui.components.PocketIonWaitingRoom
+import dev.antigravity.android.core.ui.components.PocketIonWayOut
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -165,6 +173,25 @@ internal fun ChatMessagesSkeleton(modifier: Modifier = Modifier) {
 }
 
 private const val WAITING_TURNS = 2
+
+/** The whole page of a conversation whose messages aren't there yet. It takes the touches of what is composed under it. */
+@Composable
+internal fun ChatFirstLoadBars(loading: PocketIonLoadingState, says: String, onRetry: () -> Unit) {
+    val spacing = LocalPocketIonStyle.current.spacing
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = spacing.screenHorizontal, vertical = spacing.s16),
+    ) {
+        PocketIonWaitingRoom(
+            loading = loading,
+            says = says,
+            wayOut = PocketIonWayOut(UeWords.retry(LocalAppLanguage.current), onRetry),
+            placeholder = { ChatMessagesSkeleton() },
+        )
+    }
+}
 
 /** The computer answered, but with nothing that can be shown. */
 @Composable

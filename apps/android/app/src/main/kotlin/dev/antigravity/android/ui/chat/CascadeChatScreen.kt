@@ -61,6 +61,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -120,6 +121,7 @@ import dev.antigravity.android.core.ui.components.AntigravityFloatingLoadingPill
 import dev.antigravity.android.core.ui.components.AntigravityPullToRefreshIndicator
 import dev.antigravity.android.core.ui.components.AntigravityScrollOcclusionMetrics
 import dev.antigravity.android.core.ui.components.AntigravityScrollToBottomOverlay
+import dev.antigravity.android.core.ui.components.ComposedOnItsOwn
 import dev.antigravity.android.core.ui.components.EmbedHost
 import dev.antigravity.android.core.ui.components.KeyboardFriendlyBox
 import dev.antigravity.android.core.ui.components.LocalEmbedHost
@@ -139,8 +141,6 @@ import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
-import dev.antigravity.android.core.ui.components.PocketIonWaitingRoom
-import dev.antigravity.android.core.ui.components.PocketIonWayOut
 import dev.antigravity.android.core.ui.components.RemoteArtifactPreviewDialog
 import dev.antigravity.android.core.ui.components.animateScrollToBottom
 import dev.antigravity.android.core.ui.components.antigravityDismissKeyboardOnTap
@@ -620,7 +620,10 @@ fun CascadeChatScreen(
     var hasPendingLocalDraftEdit by remember(activeCascadeId) { mutableStateOf(false) }
     val boxId = activeCascadeId.ifBlank { NEW_CONVERSATION_BOX }
     val pickedCommands = chatState.pickedCommands(boxId)
-    val box = remember(localDraftText, pickedCommands) { ComposerBoxText.of(localDraftText, pickedCommands) }
+    // Neither the page nor its messages read the text itself, or each letter would compose all of them again.
+    val box by remember(activeCascadeId, pickedCommands) {
+        derivedStateOf { ComposerBoxText.of(localDraftText, pickedCommands) }
+    }
     // What this screen stored last. When it comes back, it must not undo a key pressed since.
     var ownStoredDraft by remember(activeCascadeId) { mutableStateOf<String?>(null) }
     fun storeLocalDraft() {
@@ -645,28 +648,30 @@ fun CascadeChatScreen(
             hasPendingLocalDraftEdit = false
         }
     }
-    LaunchedEffect(localDraftText, coordinator.isVerificationMode) {
-        val storedDraft = coordinator.chatState.value.draftInputText
-        if (localDraftText == storedDraft) {
-            hasPendingLocalDraftEdit = false
-            return@LaunchedEffect
-        }
-        if (!hasPendingLocalDraftEdit) {
-            // The message was refused before this page had shown the empty composer.
-            localDraftText = storedDraft
-            return@LaunchedEffect
-        }
-        if (localDraftText.isEmpty() || coordinator.isVerificationMode) {
-            storeLocalDraft()
-            hasPendingLocalDraftEdit = false
-        } else {
-            delay(180)
-            if (coordinator.chatState.value.activeCascadeId == activeCascadeId &&
-                localDraftText != coordinator.chatState.value.draftInputText
-            ) {
-                storeLocalDraft()
+    ComposedOnItsOwn {
+        LaunchedEffect(localDraftText, coordinator.isVerificationMode) {
+            val storedDraft = coordinator.chatState.value.draftInputText
+            if (localDraftText == storedDraft) {
+                hasPendingLocalDraftEdit = false
+                return@LaunchedEffect
             }
-            hasPendingLocalDraftEdit = false
+            if (!hasPendingLocalDraftEdit) {
+                // The message was refused before this page had shown the empty composer.
+                localDraftText = storedDraft
+                return@LaunchedEffect
+            }
+            if (localDraftText.isEmpty() || coordinator.isVerificationMode) {
+                storeLocalDraft()
+                hasPendingLocalDraftEdit = false
+            } else {
+                delay(180)
+                if (coordinator.chatState.value.activeCascadeId == activeCascadeId &&
+                    localDraftText != coordinator.chatState.value.draftInputText
+                ) {
+                    storeLocalDraft()
+                }
+                hasPendingLocalDraftEdit = false
+            }
         }
     }
     DisposableEffect(activeCascadeId) {
@@ -3208,8 +3213,8 @@ fun CascadeChatScreen(
             val isOfflineReconnecting = isOfflineReconnectingTopLevel ||
                 (delayedRead && timeoutSince != null && displayItems.isNotEmpty() && activeFailedSend == null)
 
-            val chatSlashMatches = remember(
-                localDraftText,
+            val chatSlashMatches by remember(
+                activeCascadeId,
                 isSlashPopupDismissed,
                 isSlashPopupForced,
                 resolvedIsCloud,
@@ -3220,37 +3225,35 @@ fun CascadeChatScreen(
                 connectionState.hasPairedBackend,
                 connectionState.isConnected,
             ) {
-                if (isSlashPopupDismissed) {
-                    emptyList()
-                } else if (isSlashPopupForced) {
-                    coordinator.filteredSlashCommands(
-                        draft = "/",
-                        isRemoteAgent = resolvedIsCloud,
-                        isNewConversation = isBrandNewEmpty,
-                    )
-                } else {
-                    coordinator.filteredSlashCommands(
-                        draft = localDraftText,
-                        isRemoteAgent = resolvedIsCloud,
-                        isNewConversation = isBrandNewEmpty,
-                    )
+                derivedStateOf {
+                    if (isSlashPopupDismissed) {
+                        emptyList<SlashCommandItem>()
+                    } else {
+                        coordinator.filteredSlashCommands(
+                            draft = if (isSlashPopupForced) "/" else localDraftText,
+                            isRemoteAgent = resolvedIsCloud,
+                            isNewConversation = isBrandNewEmpty,
+                        )
+                    }
                 }
             }
 
             // Stays open while a `/query` is typed on, also when nothing matches it.
-            val chatSlashQuery = if (isSlashPopupForced) {
-                ""
-            } else {
-                SlashCommandItem.activeSlashContext(localDraftText)?.query.orEmpty()
+            val chatSlashQuery by remember(activeCascadeId) {
+                derivedStateOf {
+                    if (isSlashPopupForced) "" else SlashCommandItem.activeSlashContext(localDraftText)?.query.orEmpty()
+                }
             }
             val isChatSlashPopupOpen = !isSlashPopupDismissed &&
                 (chatSlashMatches.isNotEmpty() || chatSlashQuery.isNotEmpty())
 
-            val chatMentionContext = remember(localDraftText, isMentionPopupDismissed, isChatSlashPopupOpen) {
-                if (isMentionPopupDismissed || isChatSlashPopupOpen) {
-                    null
-                } else {
-                    dev.antigravity.shared.model.MentionContextEngine.activeMentionContext(localDraftText)
+            val chatMentionContext by remember(activeCascadeId, isMentionPopupDismissed, isChatSlashPopupOpen) {
+                derivedStateOf {
+                    if (isMentionPopupDismissed || isChatSlashPopupOpen) {
+                        null
+                    } else {
+                        dev.antigravity.shared.model.MentionContextEngine.activeMentionContext(localDraftText)
+                    }
                 }
             }
             val isChatAutocompleteOpen = isChatSlashPopupOpen || chatMentionContext != null
@@ -3316,20 +3319,8 @@ fun CascadeChatScreen(
             }
             if (newPageMiddle != null) {
                 // NewConversationLayer below, which can outlast this place while it fades.
-            } else if (firstLoad.isWaiting) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = style.spacing.screenHorizontal, vertical = style.spacing.s16),
-                ) {
-                    PocketIonWaitingRoom(
-                        loading = firstLoad,
-                        says = ComputerWords.connectingTo(computerName, lang),
-                        wayOut = PocketIonWayOut(UeWords.retry(lang), readStepsAgain),
-                        placeholder = { ChatMessagesSkeleton() },
-                    )
-                }
+            } else if (firstLoad.isWaiting && displayItems.isEmpty()) {
+                // ChatFirstLoadBars below.
             } else if (displayItems.isEmpty() && activeFailedSend != null && !isShowingHistoryLoadPill) {
                 val missingSkill = MissingSkill.nameIn(activeFailedSend.errorMessage)
                 val trimmedReason = missingSkill?.let { UeWords.couldntFind(it, lang) }
@@ -3530,6 +3521,13 @@ fun CascadeChatScreen(
                     }
                 }
             } else {
+                // Messages that come while the bars have to stay are composed under them, so that they only have to be shown.
+                val isUnderBars = firstLoad.isWaiting
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (isUnderBars) Modifier.graphicsLayer { alpha = 0f } else Modifier),
+                ) {
                 val listState = rememberLazyListState(
                     initialFirstVisibleItemIndex = returnPlace?.listIndex ?: 0,
                     initialFirstVisibleItemScrollOffset = returnPlace?.listOffsetPx ?: 0,
@@ -4359,8 +4357,14 @@ fun CascadeChatScreen(
                 val coldRevealOffsetPx = remember(activeCascadeId) {
                     Animatable(if (coordinator.isVerificationMode || style.reducedMotion || !hadEmptyCanvasBeforeContent) 0f else 18f)
                 }
-                LaunchedEffect(activeCascadeId, renderedRows.isNotEmpty(), coordinator.isVerificationMode, style.reducedMotion) {
-                    if (renderedRows.isNotEmpty()) {
+                LaunchedEffect(
+                    activeCascadeId,
+                    renderedRows.isNotEmpty(),
+                    isUnderBars,
+                    coordinator.isVerificationMode,
+                    style.reducedMotion,
+                ) {
+                    if (renderedRows.isNotEmpty() && !isUnderBars) {
                         hadEmptyCanvasBeforeContent = false
                         if (coldRevealAlpha.value < 1f) {
                             if (coordinator.isVerificationMode || style.reducedMotion) {
@@ -5756,6 +5760,14 @@ fun CascadeChatScreen(
                             ),
                         ),
                 )
+                }
+            }
+            if (newPageMiddle == null && firstLoad.isWaiting) {
+                ChatFirstLoadBars(
+                    loading = firstLoad,
+                    says = ComputerWords.connectingTo(computerName, lang),
+                    onRetry = readStepsAgain,
+                )
             }
             NewConversationLayer(
                 middle = newPageMiddle,
@@ -5953,6 +5965,7 @@ fun CascadeChatScreen(
             }
 
             if (isChatAutocompleteOpen) {
+                val shownMention = chatMentionContext
                 val chatCanvasHeight = with(LocalDensity.current) { chatCanvasHeightPx.intValue.toDp() }
                 val chatPopupMaxHeight = (chatCanvasHeight - 16.dp).coerceAtLeast(120.dp)
                 Box(
@@ -6032,9 +6045,9 @@ fun CascadeChatScreen(
                             .align(Alignment.BottomCenter)
                             .padding(horizontal = style.spacing.screenHorizontal, vertical = 8.dp),
                     )
-                } else if (chatMentionContext != null) {
+                } else if (shownMention != null) {
                     MentionAutocompletePopup(
-                        query = chatMentionContext.query,
+                        query = shownMention.query,
                         candidates = chatMentionCandidates,
                         isCloudSession = resolvedIsCloud,
                         isSearchingHostFiles = isSearchingMentionHostFiles,
