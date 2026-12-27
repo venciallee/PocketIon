@@ -35,6 +35,7 @@ import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.SheetHeader
 import dev.antigravity.android.core.ui.components.SheetKind
 import dev.antigravity.android.core.ui.components.StatusDot
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -58,6 +59,7 @@ fun ConversationContextSheetScreen(
 ) {
     val colors = LocalPocketIonStyle.current.colors
     val clipboardManager = LocalClipboardManager.current
+    val haptics = rememberAntigravityHaptics()
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
     val workspaceState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
 
@@ -229,6 +231,7 @@ fun ConversationContextSheetScreen(
                     icon = LineGlyphs.Stop,
                     slot = PocketIonAccentSlot.AMBER,
                     onClick = {
+                        haptics.sent()
                         coordinator.stopConversation(targetCascadeId)
                         onDismiss()
                     },

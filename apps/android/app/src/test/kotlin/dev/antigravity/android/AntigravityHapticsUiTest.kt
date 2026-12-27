@@ -37,8 +37,10 @@ import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.AntigravityAppRoot
 import dev.antigravity.android.ui.ToastHaptics
 import dev.antigravity.android.ui.chat.AgentQuestionOptionRow
+import dev.antigravity.android.ui.chat.DraftTargetSelectorBar
 import dev.antigravity.android.ui.chat.FailedMessageHaptic
 import dev.antigravity.android.ui.chat.ParsedQuestionOption
+import dev.antigravity.android.ui.chat.VoiceLanguageDropdownMenu
 import dev.antigravity.android.ui.connectingFailed
 import dev.antigravity.android.ui.home.BranchRow
 import dev.antigravity.android.ui.home.DisplayOptionsSheet
@@ -47,12 +49,18 @@ import dev.antigravity.android.ui.pairing.SettingsAndCustomizationsScreen
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.domain.FailedSendRequest
+import dev.antigravity.shared.domain.HostShown
+import dev.antigravity.shared.domain.HostStatusShown
 import dev.antigravity.shared.model.ActionFeedback
 import dev.antigravity.shared.model.ActionFeedbackKind
 import dev.antigravity.shared.model.ActionFeedbackTone
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.EsddVerifySceneCase
+import dev.antigravity.shared.model.PendingDraftConversation
+import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.RepoBranchInfo
 import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.VoiceDictationLanguage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -191,6 +199,39 @@ class AntigravityHapticsUiTest {
         tap("home-branch-option-main")
         assertFelt()
         tap("home-branch-option-docs")
+        assertFelt("changed")
+    }
+
+    @Test
+    fun theComputerOfADraftPlaysWhenItIsAnotherOne() {
+        show {
+            DraftTargetSelectorBar(
+                draft = PendingDraftConversation(originInstanceUuid = "mbp"),
+                selectableProjects = emptyList(),
+                pairedLocalHosts = listOf(computer("mbp", "MacBook Pro"), computer("mini", "Mac mini")),
+                hostName = "MacBook Pro",
+                pickedHostStatus = HostStatusShown(HostShown.ONLINE),
+                hostStatus = { HostStatusShown(HostShown.ONLINE) },
+                onSelectProject = {},
+                onSelectHost = {},
+            )
+        }
+        tap("draft-host-selector")
+        tap("draft-host-option-mbp")
+        assertFelt()
+        tap("draft-host-selector")
+        tap("draft-host-option-mini")
+        assertFelt("changed")
+    }
+
+    @Test
+    fun theLanguageYouSpeakPlaysWhenItIsAnotherOne() {
+        show {
+            VoiceLanguageDropdownMenu(expanded = true, selectedLanguage = VoiceDictationLanguage.EN_US, onDismiss = {}, onSelect = {})
+        }
+        composeRule.onNodeWithText(VoiceDictationLanguage.EN_US.localizedTitle(AppLanguage.ENGLISH)).performClick()
+        assertFelt()
+        composeRule.onNodeWithText(VoiceDictationLanguage.ZH_CN.localizedTitle(AppLanguage.ENGLISH)).performClick()
         assertFelt("changed")
     }
 
@@ -418,6 +459,9 @@ class AntigravityHapticsUiTest {
         attemptCount = attempts,
         clientMessageId = "message-$message",
     )
+
+    private fun computer(id: String, name: String) =
+        RemoteHostInstance(instanceId = id, hostname = name, endpointUrl = "https://antigravity.google.com/r/$id")
 
     private fun toast(text: String, tone: ActionFeedbackTone, kind: ActionFeedbackKind = ActionFeedbackKind.ARCHIVE) =
         ActionFeedback(id = text, kind = kind, textEn = text, textZh = text, tone = tone)

@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -82,6 +83,7 @@ private fun DraftProjectPill(
     onSelect: (String) -> Unit,
 ) {
     val colors = LocalPocketIonStyle.current.colors
+    val haptics = rememberAntigravityHaptics()
     val hasProject = !AntigravityCloudDetector.isNoProjectSlug(draft.projectId)
     val language = LocalAppLanguage.current
     val noProject = UeWords.noProject(language)
@@ -105,6 +107,7 @@ private fun DraftProjectPill(
                 text = { Text(noProject, color = colors.inkReading) },
                 trailingIcon = { if (!hasProject) PickedMark() },
                 onClick = {
+                    if (hasProject) haptics.changed()
                     isOpen = false
                     onSelect(AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME)
                 },
@@ -116,6 +119,7 @@ private fun DraftProjectPill(
                     text = { Text(project.name, color = colors.inkReading) },
                     trailingIcon = { if (isPicked) PickedMark() },
                     onClick = {
+                        if (!isPicked) haptics.changed()
                         isOpen = false
                         onSelect(project.id)
                     },
@@ -137,6 +141,7 @@ private fun DraftComputerPill(
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
+    val haptics = rememberAntigravityHaptics()
     val language = LocalAppLanguage.current
     var isOpen by remember { mutableStateOf(false) }
     Box {
@@ -180,6 +185,7 @@ private fun DraftComputerPill(
                     },
                     trailingIcon = { if (isPicked(host)) PickedMark() },
                     onClick = {
+                        if (!isPicked(host)) haptics.changed()
                         isOpen = false
                         onSelect(host)
                     },

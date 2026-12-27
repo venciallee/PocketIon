@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.core.content.ContextCompat
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.shared.model.AppLanguage
@@ -1030,6 +1031,7 @@ internal fun VoiceLanguageDropdownMenu(
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
+    val haptics = rememberAntigravityHaptics()
     val appLanguage = LocalAppLanguage.current
     DropdownMenu(
         expanded = expanded,
@@ -1060,7 +1062,10 @@ internal fun VoiceLanguageDropdownMenu(
                 } else {
                     null
                 },
-                onClick = { onSelect(option) },
+                onClick = {
+                    if (option != selectedLanguage) haptics.changed()
+                    onSelect(option)
+                },
             )
         }
     }
