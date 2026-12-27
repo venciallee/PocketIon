@@ -1,7 +1,10 @@
 package dev.antigravity.android
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
@@ -13,10 +16,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.ApprovalCheckButton
 import dev.antigravity.android.ui.chat.GenericFallbackInteractionCard
 import dev.antigravity.android.ui.chat.OfflineReconnectingLiveLine
+import dev.antigravity.android.ui.chat.StepsRailWaitingRow
 import dev.antigravity.android.ui.chat.UserInputStepView
 import dev.antigravity.android.ui.pairing.WelcomeAndPairingScreen
 import dev.antigravity.shared.domain.ApprovalCheckFailure
@@ -26,6 +31,7 @@ import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
+import dev.antigravity.shared.model.EvidenceRowPosition
 import dev.antigravity.shared.model.InteractionDecision
 import dev.antigravity.shared.model.PermissionInteractionSpec
 import dev.antigravity.shared.model.RequestedInteraction
@@ -111,6 +117,25 @@ class ConversationWordsUiTest {
     @Test
     fun `both ways to allow are readable in full in Chinese`() =
         assertBothWaysToAllow(AppLanguage.ZH_HANS, here = "本对话内允许", always = "始终允许", needsTwoRows = false)
+
+    @Test
+    fun `the line that waits says what for in full with the largest text`() {
+        val step = CascadeStep(
+            cascadeId = "demo-chat",
+            stepIndex = 9,
+            type = CortexStepType.GENERIC,
+            status = CortexStepStatus.WAITING,
+            requestedInteraction = RequestedInteraction(
+                kind = RequestedInteraction.MemberKind.PERMISSION,
+                permission = PermissionInteractionSpec(action = "command", target = "echo hello"),
+                rawMemberKey = "permission",
+            ),
+        )
+        show(AppLanguage.ENGLISH) {
+            Box(Modifier.width(200.dp)) { StepsRailWaitingRow(step, EvidenceRowPosition.ONLY) }
+        }
+        assertNotCut("Waiting for you · Run a command")
+    }
 
     @Test
     fun `a command with a risk can be allowed here but not for ever`() {

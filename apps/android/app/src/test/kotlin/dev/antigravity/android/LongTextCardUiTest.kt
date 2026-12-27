@@ -26,6 +26,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
@@ -50,6 +51,7 @@ import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.LongText
 import dev.antigravity.shared.model.LongTextCard
+import dev.antigravity.shared.model.LongTextLayout
 import dev.antigravity.shared.model.UserInputItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -69,6 +71,35 @@ class LongTextCardUiTest {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    fun `a heading has the same room above it at the start of a part`() {
+        // The page draws a long text in parts: "Second" stands in the first one, "Third" starts the next.
+        val text = "## First\n\nIntro.\n\n## Second\n\nAlpha.\nBeta.\n\n## Third\n\nEnd."
+        composeRule.setContent {
+            AntigravityTheme {
+                LongTextViewerOverlay(
+                    presentation = LongTextViewerPresentation(
+                        sourceId = "headings",
+                        card = LongTextCard(
+                            index = 0,
+                            text = text,
+                            title = "Notes",
+                            size = LongText.size(text, lineThreshold = 40),
+                            layout = LongTextLayout.MARKDOWN,
+                        ),
+                    ),
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        fun bounds(words: String) =
+            composeRule.onNodeWithText(words, substring = true, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val inside = bounds("Second").top - bounds("Intro.").bottom
+        val atTheStart = bounds("Third").top - bounds("Beta.").bottom
+        assertEquals(inside.value, atTheStart.value, 1f)
+    }
 
     private fun build214LineSyntheticMessage(): String {
         val lines = mutableListOf("Synthetic Rollout Incident Log")
