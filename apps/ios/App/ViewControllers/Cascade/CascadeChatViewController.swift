@@ -3654,8 +3654,8 @@ public struct CascadeChatViewController: View {
                     .frame(width: 0, height: 0)
                     .sheet(item: $toolDetails) { step in
                         ToolDetailsSheetView(
-                            step: step,
-                            workspacePath: store.activeSummary?.workspaceUri ?? store.selectedWorkspaceUri,
+                            store: store,
+                            opened: step,
                             onClose: { toolDetails = nil }
                         )
                     }

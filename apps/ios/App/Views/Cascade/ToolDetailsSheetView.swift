@@ -13,8 +13,24 @@ extension EnvironmentValues {
     }
 }
 
-/// What a tool call was given and gave back, or which web page was read. In the conversation it is one line.
+/// What a tool call was given and gave back, or which web page was read. In the conversation it is one line. A call that
+/// still runs when it is opened ends here too.
 struct ToolDetailsSheetView: View {
+    let store: AntigravitySessionStore
+    let opened: CascadeStep
+    let onClose: () -> Void
+
+    var body: some View {
+        ToolDetailsPage(
+            step: store.currentStep(of: opened),
+            workspacePath: store.activeSummary?.workspaceUri ?? store.selectedWorkspaceUri,
+            onClose: onClose
+        )
+        .equatable()
+    }
+}
+
+private struct ToolDetailsPage: View, Equatable {
     let step: CascadeStep
     let workspacePath: String?
     let onClose: () -> Void
@@ -23,6 +39,11 @@ struct ToolDetailsSheetView: View {
     @Environment(\.openURL) private var openURL
     @State private var didCopy = false
     @State private var copyResetTask: Task<Void, Never>?
+
+    /// The conversation changes many times a second while the agent writes, this step seldom.
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.step == rhs.step && lhs.workspacePath == rhs.workspacePath
+    }
 
     private var answer: String {
         step.plannerResponse?.response.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -121,19 +142,35 @@ struct ToolDetailsSheetView: View {
     }
 
     private func section(_ title: String, _ content: String, color: Color = AntigravityTheme.inkReading) -> some View {
-        PocketIonSheetSection(title) {
-            text(content, color: color).textSelection(.enabled)
+        // In parts, of which only those in sight are laid out: a log has thousands of lines.
+        let parts = LongTextViewerChunker.lineChunks(content)
+        return PocketIonSheetSection(title) {
+            if parts.count > 1 {
+                ForEach(parts) { part in
+                    lines(part.text, color: color)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, PocketIonSpec.Distance.inset)
+                        .padding(.top, part.id == parts.first?.id ? PocketIonSpacing.s10 : 0)
+                        .padding(.bottom, part.id == parts.last?.id ? PocketIonSpacing.s10 : 0)
+                }
+            } else {
+                text(content, color: color).textSelection(.enabled)
+            }
         }
     }
 
     private func text(_ content: String, color: Color) -> some View {
+        lines(content, color: color)
+            .pocketIonSheetRow(lines: 1, hasIcon: false)
+    }
+
+    private func lines(_ content: String, color: Color) -> some View {
         Text(content)
             .pocketIonFont(.monoRegular)
             .foregroundStyle(color)
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .pocketIonSheetRow(lines: 1, hasIcon: false)
     }
 
     private func copy() {

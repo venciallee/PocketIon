@@ -168,14 +168,13 @@ internal enum CommandRiskAnalyzer {
             clauses.append(lang.t("runs a Docker container", "运行 Docker 容器"))
         }
 
-        if !clauses.isEmpty {
-            let shown = Array(clauses.prefix(2))
-            let joined: String
-            if shown.count == 2 {
-                joined = lang.t("\(shown[0]) and \(shown[1])", "\(shown[0])并\(shown[1])")
-            } else {
-                joined = shown[0]
-            }
+        if let last = clauses.last {
+            // All of them, as on Android: Allow allows the last one too.
+            let first = clauses.dropLast()
+            let joined = first.isEmpty ? last : lang.t(
+                "\(first.joined(separator: ", ")) and \(last)",
+                "\(first.joined(separator: "、"))并\(last)"
+            )
             if !lang.isChinese, let first = joined.first {
                 return first.uppercased() + joined.dropFirst()
             }
@@ -1129,18 +1128,18 @@ public struct StepInlineApprovalCardView: View {
                 .accessibilityIdentifier("label-approval-failure-\(step.stepIndex)")
             }
 
-            // 2. Single risk line (ONLY when classifier marks command risky or explicit risk warning exists)
+            // 2. Why it is risky, all of it (ONLY when classifier marks command risky or explicit risk warning exists)
             if let riskLine {
-                HStack(alignment: .center, spacing: PocketIonSpacing.s6) {
+                HStack(alignment: .top, spacing: PocketIonSpacing.s6) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(PocketIonAccentSlot.amber.swatchColor)
+                        .padding(.top, 1.5)
                         .accessibilityHidden(true)
                     Text(riskLine)
                         .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .lineLimit(dynamicTypeSize > .large ? nil : 1)
-                        .truncationMode(.tail)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .accessibilityIdentifier("label-approval-risk-\(step.stepIndex)")
             }
