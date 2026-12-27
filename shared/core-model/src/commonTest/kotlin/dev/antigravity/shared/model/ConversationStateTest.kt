@@ -144,7 +144,8 @@ class ConversationStateTest {
             "Idle · 1 step" to null,
             "" to null,
             "Done · Load test passed" to "Load test passed",
-            "Queued · Waiting for network" to "Queued · Waiting for network",
+            "Running in cloud · Step 2 of 5" to null,
+            "Queued · Waiting for network" to "Waiting for network",
         )
         assertEquals(lines, lines.mapValues { (line, _) -> statusNotesOf(line) })
     }

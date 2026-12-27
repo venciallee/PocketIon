@@ -63,9 +63,12 @@ public fun statusNotesOf(statusSubtitle: String): String? =
         .ifEmpty { null }
 
 private const val STATUS_SEPARATOR = " · "
-private val stateWords =
-    setOf("done", "idle", "new reply", "error", "failed", "running", "running...", "running…", "运行中")
-private val stepCount = Regex("""\d+ steps?""")
+private val stateWords = setOf(
+    "done", "idle", "new reply", "error", "failed", "stopped",
+    "running", "running...", "running…", "running in cloud", "运行中",
+    "queued", "waiting to start", "needs review", "waiting on you",
+)
+private val countOfWork = Regex("""\d+ steps?|\d+ tasks? running""")
 
 private fun saysOnlyTheState(part: String): Boolean =
-    part in stateWords || part.startsWith("step ") || stepCount.matches(part)
+    part in stateWords || part.startsWith("step ") || countOfWork.matches(part)

@@ -51,14 +51,17 @@ extension CascadeSummary {
     }
 
     private static let stateWords: Set<String> = [
-        "done", "idle", "new reply", "error", "failed", "running", "running...", "running…", "运行中",
+        "done", "idle", "new reply", "error", "failed", "stopped",
+        "running", "running...", "running…", "running in cloud", "运行中",
+        "queued", "waiting to start", "needs review", "waiting on you",
     ]
 
     private static func saysOnlyTheState(_ part: String) -> Bool {
         let part = part.lowercased()
         if stateWords.contains(part) || part.hasPrefix("step ") { return true }
-        let words = part.split(separator: " ")
-        return words.count == 2 && Int(words[0]) != nil && ["step", "steps"].contains(words[1])
+        let words = part.split(separator: " ", maxSplits: 1)
+        return words.count == 2 && Int(words[0]) != nil
+            && ["step", "steps", "task running", "tasks running"].contains(words[1])
     }
 
     /// `statusSubtitle` after your Deny, until the computer sends the next state.
