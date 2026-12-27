@@ -132,8 +132,8 @@ extension AntigravityInteractiveUITests {
         assertNowhere(["桌面端", "电脑端"], in: app)
     }
 
-    /// The refused answer names the computer, and the answer for the whole conversation is never cut: with large text
-    /// "Always allow" goes under it.
+    /// The refused answer names the computer, and the answer for the whole conversation is never cut: it takes the width
+    /// it needs, and where both have no room "Always allow" goes under it.
     @MainActor
     func testARequestSaysItsWholeAnswersAndWhoRefusedOne() throws {
         for (language, here, always, refused) in [
@@ -147,12 +147,10 @@ extension AntigravityInteractiveUITests {
                 XCTAssertTrue(first.waitForExistence(timeout: 10))
                 XCTAssertEqual(first.label, here)
                 XCTAssertEqual(second.label, always)
-                if !largeText {
-                    XCTAssertEqual(first.frame.minY, second.frame.minY, accuracy: 1, "Both have room on one line")
-                    XCTAssertLessThanOrEqual(first.frame.maxX, second.frame.minX)
-                    XCTAssertGreaterThanOrEqual(first.frame.width, second.frame.width - 1)
-                } else if language == "en" {
-                    XCTAssertGreaterThanOrEqual(second.frame.minY, first.frame.maxY - 1, "The second goes under the first")
+                let isUnder = second.frame.minY >= first.frame.maxY - 1
+                XCTAssertTrue(isUnder || first.frame.maxX <= second.frame.minX, "They don't lie on each other")
+                if !isUnder, language == "en" {
+                    XCTAssertGreaterThan(first.frame.width, second.frame.width + 40, "The longer one has its own width")
                 }
                 assertBannerSays([refused], in: app)
                 assertNowhere(["403", "HTTP", "host", "主机"], in: app)
