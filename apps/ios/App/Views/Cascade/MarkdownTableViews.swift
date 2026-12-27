@@ -863,7 +863,7 @@ internal struct MarkdownTableFullScreenView: View {
                         VStack(alignment: .leading, spacing: 0) {
                             if shown.name(row) != nil {
                                 MarkdownTableName(shown: shown, row: row, style: plan.style, identifier: "markdown-table-full-name-\(row)")
-                                    .frame(width: max(0, width - Self.sideMargin - Self.fade), alignment: .leading)
+                                    .frame(width: max(0, width - Self.sideMargin * 2 - Self.fade), alignment: .leading)
                                     .padding(.leading, Self.sideMargin)
                                     .holdsStillSideways(in: Self.space)
                             }

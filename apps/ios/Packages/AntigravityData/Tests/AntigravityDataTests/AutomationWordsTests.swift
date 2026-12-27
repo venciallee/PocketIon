@@ -17,6 +17,8 @@ struct AutomationWordsTests {
         ("0 * * * *", "Hourly", "每小时"),
         ("15 * * * *", "Hourly at :15", "每小时第 15 分钟"),
         ("*/15 * * * *", "Every 15m", "每 15 分钟"),
+        ("* * * * *", "* * * * *", "* * * * *"),
+        ("1,31 * * * *", "1,31 * * * *", "1,31 * * * *"),
         ("0 */2 * * *", "Every 2h", "每 2 小时"),
         ("0 9 1 * *", "0 9 1 * *", "0 9 1 * *"),
         ("", "Custom schedule", "自定义时间"),
@@ -81,6 +83,15 @@ struct AutomationWordsTests {
         #expect(item.nextRunText(for: .english, after: now) == "tomorrow, 9:00 AM (GMT-8)")
     }
 
+    @Test("The cloud sends the zone on its own: the next run is told in it, and the form keeps it")
+    func zoneBesideTheSchedule() {
+        let item = automation(cron: "0 9 * * *", zone: "America/Los_Angeles")
+        #expect(item.nextRunText(for: .english, after: now) == "tomorrow, 9:00 AM (GMT-8)")
+        #expect(AutomationSchedule(automation: item).zoneId == "America/Los_Angeles")
+        #expect(automation(cron: "CRON_TZ=UTC 0 9 * * *", zone: "America/Los_Angeles").zoneId == "UTC")
+        #expect(automation(cron: "0 9 * * *", zone: "Somewhere").zoneId == nil)
+    }
+
     @Test("A word for a state is no time", arguments: ["Scheduled", "Active (Cloud)", "Listening", ""])
     func nextRunUnknown(text: String) {
         #expect(automation(cron: "", next: text).nextRunText(for: .english, after: now) == nil)
@@ -88,11 +99,11 @@ struct AutomationWordsTests {
     }
 
     private func automation(
-        cron: String, summary: String = "", project: String = "ledger-svc", next: String = "Tonight, 02:00"
+        cron: String, summary: String = "", project: String = "ledger-svc", next: String = "Tonight, 02:00", zone: String = ""
     ) -> AutomationItem {
         AutomationItem(
             id: "a1", title: "Nightly audit", projectSlug: project, scheduleSummary: summary, section: .scheduled,
-            nextRunText: next, lastRunText: "", cronExpression: cron
+            nextRunText: next, lastRunText: "", cronExpression: cron, timezoneLabel: zone
         )
     }
 }

@@ -8,6 +8,7 @@ import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.UeConversationState
 import dev.antigravity.shared.model.UeWords
+import dev.antigravity.shared.model.statusNotesOf
 
 /**
  * The second line of a conversation in Home's lists: first its state or what it does now, then the computer, then the rest
@@ -17,8 +18,6 @@ import dev.antigravity.shared.model.UeWords
  */
 internal object HomeRowLine {
     private const val SEPARATOR = " · "
-    private val onlyTheState = setOf("done", "idle", "new reply", "error", "failed")
-    private val stepNumber = Regex("""step .*|\d+ steps?""")
 
     fun unread(summary: CascadeSummary, place: String?, language: AppLanguage): String {
         val state = if (summary.status == CortexStepStatus.ERROR) UeConversationState.FAILED else UeConversationState.UNREAD
@@ -30,17 +29,13 @@ internal object HomeRowLine {
     /** What was said last, else what the computer adds to the state, else the number of steps. */
     fun detail(summary: CascadeSummary, language: AppLanguage): String? {
         summary.lastMessagePreview?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
-        val notes = summary.statusSubtitle.split(SEPARATOR).map { it.trim() }.filter { it.isNotEmpty() && !saysOnlyTheState(it) }
+        val notes = statusNotesOf(summary.statusSubtitle)
         return when {
-            notes.isNotEmpty() -> notes.joinToString(SEPARATOR)
+            notes != null -> notes
             summary.status == CortexStepStatus.ERROR || summary.stepCount <= 0 -> null
             else -> UeWords.steps(summary.stepCount, language)
         }
     }
-
-    /** `Done · New reply · 18 steps`: the computer's line is English and names the state and the steps itself. */
-    private fun saysOnlyTheState(part: String): Boolean =
-        part.lowercase().let { it in onlyTheState || stepNumber.matches(it) }
 
     private fun joined(vararg parts: String?): String =
         parts.mapNotNull { part -> part?.trim()?.takeIf { it.isNotEmpty() } }.joinToString(SEPARATOR)

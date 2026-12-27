@@ -46,13 +46,14 @@ public struct AutomationSchedule: Equatable, Sendable {
         if automation.cronExpression.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             self.init(repeats: automation.repeatsLabel, time: automation.timeLabel)
         } else {
-            self.init(cron: automation.cronExpression)
+            self.init(cron: automation.cronExpression, zoneId: automation.zoneId)
         }
     }
 
-    public init(cron rawCron: String) {
+    /// `zoneId`: the zone when the cron line names none, the phone's own when nobody said it.
+    public init(cron rawCron: String, zoneId: String? = nil) {
         let explicitZone = AutomationScheduleCodec.extractExplicitTimeZoneIdentifier(from: rawCron)
-        let zone = explicitZone.isEmpty ? TimeZone.current.identifier : explicitZone
+        let zone = explicitZone.isEmpty ? (zoneId ?? TimeZone.current.identifier) : explicitZone
         let fields = AutomationScheduleCodec.splitCronAndTimeZone(rawCron).cron
             .split(whereSeparator: { $0.isWhitespace })
             .map(String.init)

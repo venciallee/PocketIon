@@ -749,12 +749,12 @@ public enum AutomationScheduleCodec: Sendable {
         return raw.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Strips optional `CRON_TZ=<IANA>` / `TZ=<IANA>` prefix and returns `(timeZone, fiveFieldCron)`.
-    public static func splitCronAndTimeZone(_ raw: String) -> (timeZone: TimeZone, cron: String) {
+    /// Strips optional `CRON_TZ=<IANA>` / `TZ=<IANA>` prefix and returns `(timeZone, fiveFieldCron)`; `zone` when it names none.
+    public static func splitCronAndTimeZone(_ raw: String, in zone: TimeZone = .current) -> (timeZone: TimeZone, cron: String) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let tokens = trimmed.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-        guard !tokens.isEmpty else { return (TimeZone.current, "") }
-        var tz = TimeZone.current
+        guard !tokens.isEmpty else { return (zone, "") }
+        var tz = zone
         var startIdx = 0
         if tokens[0].hasPrefix("CRON_TZ=") {
             let tzId = String(tokens[0].dropFirst("CRON_TZ=".count))
@@ -825,7 +825,9 @@ public enum AutomationScheduleCodec: Sendable {
                 let step = String(minF.dropFirst(2))
                 return language.t("Every \(step)m", "每 \(step) 分钟")
             }
-            guard let minute = Int(minF), minute != 0 else { return language.t("Hourly", "每小时") }
+            // `*` is every minute, `1,31` twice an hour: no words for these.
+            guard let minute = Int(minF) else { return expr }
+            if minute == 0 { return language.t("Hourly", "每小时") }
             return language.t(String(format: "Hourly at :%02d", minute), "每小时第 \(minute) 分钟")
         }
         if hourF.hasPrefix("*/"), dowF == "*" {
@@ -864,9 +866,9 @@ public enum AutomationScheduleCodec: Sendable {
         return language.t(english[weekday % 7], "每" + weekdayName(weekday, language))
     }
 
-    /// Computes the next matching firing `Date` for a standard 5-field cron expression.
-    public static func nextFireDate(from rawCron: String, after now: Date = Date()) -> Date? {
-        let (tz, expr) = splitCronAndTimeZone(rawCron)
+    /// Computes the next matching firing `Date` for a standard 5-field cron expression, in `zone` when it names none.
+    public static func nextFireDate(from rawCron: String, after now: Date = Date(), in zone: TimeZone = .current) -> Date? {
+        let (tz, expr) = splitCronAndTimeZone(rawCron, in: zone)
         let fields = expr.split(whereSeparator: { $0.isWhitespace }).map(String.init)
         guard fields.count == 5 else { return nil }
 

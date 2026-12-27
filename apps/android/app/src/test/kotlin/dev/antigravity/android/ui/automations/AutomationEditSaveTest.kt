@@ -22,7 +22,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextLayoutResult
 import dev.antigravity.android.HapticsSpy
 import dev.antigravity.android.core.ui.haptics.LocalAntigravityHaptics
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
@@ -43,6 +45,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /** What Edit automation lets you save, and what it says when the save did not work. */
@@ -190,6 +193,23 @@ class AutomationEditSaveTest {
         edit(fixtures(NIGHTLY) { it.copy(originInstanceUuid = DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID) }, NIGHTLY)
         composeRule.onNodeWithTag("picker-automation-model").assertDoesNotExist()
         composeRule.onNodeWithTag("picker-automation-project").performScrollTo().assertIsDisplayed()
+    }
+
+    // endregion
+
+    // region Large text
+
+    @Test
+    fun `with text twice as large the schedule is not cut`() {
+        RuntimeEnvironment.setFontScale(2f)
+        edit(fixtures(NIGHTLY) { it.copy(cronExpression = "CRON_TZ=UTC 0 9 * * 1") }, NIGHTLY)
+        composeRule.onNodeWithTag("picker-automation-repeat").performScrollTo()
+        listOf("Every week", "9:00 AM").forEach { words ->
+            val drawn = mutableListOf<TextLayoutResult>()
+            composeRule.onNodeWithText(words, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(drawn) }
+            assertFalse("$words is cut", drawn.single().isLineEllipsized(0))
+        }
     }
 
     // endregion

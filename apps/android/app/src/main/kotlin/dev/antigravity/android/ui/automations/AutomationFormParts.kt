@@ -8,10 +8,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -170,6 +172,7 @@ internal fun AutomationInstructionsSection(
 }
 
 /** `Every day ⌄ at 9:00 AM ⌄ GMT+8`, and the days of the week when it runs once a week. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AutomationScheduleSection(
     schedule: AutomationSchedule,
@@ -185,9 +188,11 @@ internal fun AutomationScheduleSection(
         modifier = Modifier.testTag("label-automation-trigger"),
     ) {
         PocketIonDrawnSizeLayout {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            // With large text the time and the zone go to the next line.
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(spacing.s8),
+                verticalArrangement = Arrangement.spacedBy(spacing.s8),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 SchedulePicker(
                     label = schedule.cadence?.label() ?: customLabel,
@@ -196,15 +201,19 @@ internal fun AutomationScheduleSection(
                     optionLabel = { it.label() },
                     isSelected = { it == schedule.cadence },
                     onSelect = { onScheduleChange(schedule.copy(cadence = it)) },
-                    modifier = Modifier.weight(1f, fill = false),
                 )
                 if (schedule.cadence != null) {
-                    Text(
-                        text = tr("at", "于"),
-                        style = style.typography.bodyMedium,
-                        color = style.colors.inkSecondary,
-                    )
-                    ScheduleTimePicker(schedule = schedule, onScheduleChange = onScheduleChange)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(spacing.s8),
+                    ) {
+                        Text(
+                            text = tr("at", "于"),
+                            style = style.typography.bodyMedium,
+                            color = style.colors.inkSecondary,
+                        )
+                        ScheduleTimePicker(schedule = schedule, onScheduleChange = onScheduleChange)
+                    }
                 }
                 Text(
                     text = zoneLabel,
@@ -277,7 +286,7 @@ private fun <T> SchedulePicker(
         ) {
             Row(
                 modifier = Modifier
-                    .height(PickerButtonHeight)
+                    .heightIn(min = PickerButtonHeight)
                     .padding(start = spacing.s16, end = spacing.s12),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(spacing.s6),
@@ -346,7 +355,7 @@ private fun WeekdayRow(selected: Int, onSelect: (Int) -> Unit) {
                 ),
                 modifier = Modifier
                     .weight(1f)
-                    .height(PickerButtonHeight)
+                    .heightIn(min = PickerButtonHeight)
                     .semantics { this.selected = isActive }
                     .testTag("weekday-automation-$day"),
             ) {

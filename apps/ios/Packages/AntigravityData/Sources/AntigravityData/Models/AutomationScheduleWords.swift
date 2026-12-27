@@ -42,7 +42,7 @@ public enum AutomationNextRun: Equatable, Sendable {
 
     /// `nil` when `cron` never runs or can't be read. Days begin and times are read in `zone`.
     public init?(cron: String, after now: Date, in zone: TimeZone = .current) {
-        guard let next = AutomationScheduleCodec.nextFireDate(from: cron, after: now) else { return nil }
+        guard let next = AutomationScheduleCodec.nextFireDate(from: cron, after: now, in: zone) else { return nil }
         let wait = next.timeIntervalSince(now)
         if wait > 0, wait < Self.secondsPerHour {
             self = .inMinutes(max(1, Int((wait / Self.secondsPerMinute).rounded(.up))))
@@ -97,6 +97,14 @@ public extension AutomationItem {
         !cronExpression.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    /// The zone its times are meant in, `nil` when nobody said it. It stands in front of the schedule. The cloud sends it on its own.
+    var zoneId: String? {
+        let explicit = AutomationScheduleCodec.extractExplicitTimeZoneIdentifier(from: cronExpression)
+        if !explicit.isEmpty { return explicit }
+        let sent = timezoneLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        return TimeZone(identifier: sent) == nil ? nil : sent
+    }
+
     /// For its row in a list: `Daily at 02:00 · ledger-svc · Flash`.
     func rowText(for language: AppLanguage) -> String {
         AutomationListPresentation.rowSubtitle(
@@ -118,7 +126,7 @@ public extension AutomationItem {
     /// After `Next run`: `tonight, 2:00 AM (GMT+8)`, in the time zone the automation runs in. `nil` when nobody knows it.
     func nextRunText(for language: AppLanguage, after now: Date) -> String? {
         guard hasCron else { return hostNextRunText(language) }
-        let schedule = AutomationSchedule(cron: cronExpression)
+        let schedule = AutomationSchedule(cron: cronExpression, zoneId: zoneId)
         let zone = TimeZone(identifier: schedule.zoneId) ?? .current
         guard let next = AutomationNextRun(cron: cronExpression, after: now, in: zone) else { return nil }
         let text = next.text(language, clock: .page, isInSentence: true)

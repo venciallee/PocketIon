@@ -48,3 +48,24 @@ internal fun conversationStateOf(
 
 /** Grey says that it can't be trusted to be up to date. A failure and a new reply can't get old, so they keep the mark's colours. */
 public fun UeConversationState.hasGreyMark(isConnected: Boolean): Boolean = !isConnected && accent == null
+
+/**
+ * What the computer's line adds to the state and the number of steps, or null. `Done · New reply · 18 steps` is English and
+ * names only what a page says itself, in its own language.
+ *
+ * Mirrored by `CascadeSummary.notes(in:)` in `ConversationState.swift`.
+ */
+public fun statusNotesOf(statusSubtitle: String): String? =
+    statusSubtitle.split(STATUS_SEPARATOR)
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && !saysOnlyTheState(it.lowercase()) }
+        .joinToString(STATUS_SEPARATOR)
+        .ifEmpty { null }
+
+private const val STATUS_SEPARATOR = " · "
+private val stateWords =
+    setOf("done", "idle", "new reply", "error", "failed", "running", "running...", "running…", "运行中")
+private val stepCount = Regex("""\d+ steps?""")
+
+private fun saysOnlyTheState(part: String): Boolean =
+    part in stateWords || part.startsWith("step ") || stepCount.matches(part)

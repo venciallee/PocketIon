@@ -52,6 +52,7 @@ import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.SemanticIcon
 import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -346,6 +347,10 @@ class DesignSystemAndPlatformUnitTest {
         assertEquals("13 项运行中", multiRunningZh.shortCriticalText)
         assertTrue(multiRunningZh.subtitle.contains("13 项运行中"))
         assertTrue(multiRunningZh.subtitle.contains("正在处理…"))
+        // The computer's line names only the state and the step: the card says it in the app's language.
+        val stepOnly = openEnded.copy(runningTaskCount = 1, activeToolAction = "Running · Step 3")
+        assertEquals("正在处理…", AndroidLiveUpdateBuilder.buildRenderSpec(stepOnly, isChinese = true).subtitle)
+        assertEquals(UeWords.nowWorking(AppLanguage.ENGLISH), AndroidLiveUpdateBuilder.buildRenderSpec(stepOnly).subtitle)
 
         // Multiple waiting confirmations & multiple completed tasks (EN + ZH)
         val multiWaiting = waiting.copy(waitingTaskCount = 2, runningTaskCount = 1)

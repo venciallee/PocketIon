@@ -84,7 +84,7 @@ extension AntigravitySessionStore {
 
     /// `false` when nobody could be asked. An answer that fails says so once, with Retry.
     @discardableResult
-    private func readAutomations(of computer: String) async -> Bool {
+    private func readAutomations(of computer: String, isUserWaiting: Bool = false) async -> Bool {
         guard !isNetworkingSuspended, isDeviceNetworkReachable else { return false }
         let askedAt = Date()
         let generation = automationsReadGeneration
@@ -94,7 +94,7 @@ extension AntigravitySessionStore {
                 client: rpcClient,
                 includeAllOnlineLocalHosts: false,
                 targetInstanceUuid: computer,
-                isUserWaiting: false
+                isUserWaiting: isUserWaiting
             )
             // Another set of computers since then: what was asked is no longer the question.
             guard let list = answer?.list, generation == automationsReadGeneration else { return false }
@@ -127,7 +127,14 @@ extension AntigravitySessionStore {
 
     private func postFailedAutomations(of computer: String) {
         postActionFeedback(.failedAutomations(), onAction: { [weak self] in
-            Task { @MainActor [weak self] in await self?.readAutomations(of: computer) }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let generation = automationsReadGeneration
+                // The phone or the computer is away: whoever taps Retry hears it again.
+                if await !readAutomations(of: computer, isUserWaiting: true), generation == automationsReadGeneration {
+                    postFailedAutomations(of: computer)
+                }
+            }
         })
     }
 }

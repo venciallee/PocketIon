@@ -138,6 +138,29 @@ struct NamedAutomationsRequestTests {
         #expect(store.currentActionFeedback?.action != nil)
     }
 
+    @Test("Retry while the phone is offline says it again; once it is online the computer is asked, as somebody waits")
+    func retryWhileAway() async throws {
+        let engine = AutomationEngineDouble(listOutcomes: [
+            .failure(AntigravityRPCError.httpError(statusCode: 500, body: "internal")),
+            .success(AutomationListResult(items: [Self.made])),
+        ])
+        let store = makeStore(engine)
+        say("I created the automation Nightly changelog.", in: store)
+        await store.readAutomationsNamedInReplies()
+        let first = try #require(store.currentActionFeedback)
+
+        store.isDeviceNetworkReachable = false
+        store.invokeCurrentActionFeedbackAction()
+        try await until { store.currentActionFeedback != nil && store.currentActionFeedback?.id != first.id }
+        #expect(store.currentActionFeedback?.textEn == first.textEn)
+        #expect(engine.loadTargets.count == 1)
+
+        store.isDeviceNetworkReachable = true
+        store.invokeCurrentActionFeedbackAction()
+        try await until { !store.automations.isEmpty }
+        #expect(engine.userWaits == [false, true])
+    }
+
     @Test("One that is known from a list older than the reply is asked for; after a newer list it isn't")
     func oldList() async {
         let engine = AutomationEngineDouble(listOutcomes: [.success(AutomationListResult(items: [Self.made]))])
@@ -155,6 +178,11 @@ struct NamedAutomationsRequestTests {
     }
 
     // MARK: - Helpers
+
+    private func until(_ holds: @MainActor () -> Bool) async throws {
+        for _ in 0..<400 where !holds() { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(holds())
+    }
 
     private func say(
         _ text: String, in store: AntigravitySessionStore, index: Int = 1, status: CortexStepStatus = .done,

@@ -132,4 +132,20 @@ class ConversationStateTest {
         assertEquals(listOf(UeConversationState.RUNNING, UeConversationState.READ, UeConversationState.NOT_CONNECTED), grey)
         assertEquals(emptyList(), UeConversationState.entries.filter { it.hasGreyMark(isConnected = true) })
     }
+
+    /** The same table as `ConversationStatusNotesTests.swift`. */
+    @Test
+    fun theComputersLineKeepsOnlyWhatItAddsToTheState() {
+        val lines = mapOf(
+            "Done · New reply · 18 steps" to null,
+            "Done · New reply" to null,
+            "Running · Step 3" to null,
+            "Running..." to null,
+            "Idle · 1 step" to null,
+            "" to null,
+            "Done · Load test passed" to "Load test passed",
+            "Queued · Waiting for network" to "Queued · Waiting for network",
+        )
+        assertEquals(lines, lines.mapValues { (line, _) -> statusNotesOf(line) })
+    }
 }

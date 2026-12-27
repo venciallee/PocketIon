@@ -272,6 +272,7 @@ import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.UserGreetingFormatter
+import dev.antigravity.shared.model.statusNotesOf
 import dev.antigravity.shared.protocol.ConnectionErrorWords
 import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
@@ -583,9 +584,7 @@ fun AgentsHomeScreen(
                 "$bgCount 个后台任务运行中",
             )
         }
-        val raw = (focus ?: summary.statusSubtitle).trim()
-        return if (raw.isBlank() || raw.equals("Running", true) || raw == "运行中" ||
-            raw.startsWith("Step ", true) || raw.contains(" · Step ", true)) workingLabel else raw
+        return statusNotesOf(focus ?: summary.statusSubtitle) ?: workingLabel
     }
     val scopedSummaries = remember(
         syncState.summaries,
