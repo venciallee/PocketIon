@@ -9556,6 +9556,8 @@ class AndroidInteractiveE2eTest {
         val server = java.net.ServerSocket(0, 16, java.net.InetAddress.getByName("127.0.0.1"))
         val serverRunning = java.util.concurrent.atomic.AtomicBoolean(true)
         val servePlugins = java.util.concurrent.atomic.AtomicBoolean(false)
+        // A computer that is offline says nothing at all. One that still answers is found again after a second.
+        val isComputerGone = java.util.concurrent.atomic.AtomicBoolean(false)
         Thread {
             while (serverRunning.get()) {
                 val socket = try {
@@ -9566,6 +9568,7 @@ class AndroidInteractiveE2eTest {
                 Thread {
                     socket.use { conn ->
                         try {
+                            if (isComputerGone.get()) return@use
                             conn.soTimeout = 5_000
                             val input = java.io.BufferedInputStream(conn.getInputStream())
                             val headerBytes = java.io.ByteArrayOutputStream()
@@ -9655,6 +9658,7 @@ class AndroidInteractiveE2eTest {
                 assertTrue("Direct LAN handshake must succeed", handshake.isSelectedHostOnline)
             }
             // Start in offline state so Plugins screen initially says that the computer is offline
+            isComputerGone.set(true)
             coordinator.connectionStore.markAllChannelHostsOffline(
                 errorMessage = "Mac Studio offline",
                 preserveCloudOnline = false,
@@ -9678,6 +9682,7 @@ class AndroidInteractiveE2eTest {
 
             // Host comes back online without leaving Plugins screen -> reactively reloads and renders GitHub plugin
             servePlugins.set(true)
+            isComputerGone.set(false)
             val onlineHost = coordinator.connectionState.value.activeHost!!.copy(isOnline = true)
             coordinator.connectionStore.seedVerificationConnection(
                 activeHost = onlineHost,
