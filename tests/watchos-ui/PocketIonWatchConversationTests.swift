@@ -36,7 +36,7 @@ final class PocketIonWatchConversationTests: PocketIonWatchTestCase {
         let app = open("chat")
         XCTAssertTrue(words("Burst limits are in", in: app).waitForExistence(timeout: 8))
         XCTAssertEqual(app.staticTexts["watch.frame.pageTitle"].label, "Add rate limiter")
-        XCTAssertEqual(app.buttons["watch.chat.voiceFab"].label, "Hold to reply")
+        XCTAssertEqual(app.buttons["watch.chat.voiceFab"].label, "Reply by voice")
         XCTAssertEqual(element("watch.chat.work", in: app).label, "Worked 39 seconds, 1 failed")
         XCTAssertEqual(element("watch.chat.lastStep", in: app).label, "Ran go test ./ratelimit")
         XCTAssertEqual(element("watch.chat.live", in: app).label, "Running load test…")
@@ -45,7 +45,7 @@ final class PocketIonWatchConversationTests: PocketIonWatchTestCase {
     func testConversationInChinese() {
         let app = open("chat", language: "zh-Hans")
         XCTAssertTrue(words("Burst limits are in", in: app).waitForExistence(timeout: 8))
-        XCTAssertEqual(app.buttons["watch.chat.voiceFab"].label, "按住回复")
+        XCTAssertEqual(app.buttons["watch.chat.voiceFab"].label, "用语音回复")
         XCTAssertTrue(element("watch.chat.work", in: app).label.contains("失败"))
     }
 
