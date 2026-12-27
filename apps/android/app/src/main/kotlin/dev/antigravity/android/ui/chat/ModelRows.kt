@@ -145,13 +145,17 @@ internal fun ChosenModelCard(
 
 @Composable
 internal fun ModelRow(model: CascadeModelConfig, onClick: () -> Unit) {
+    val haptics = rememberAntigravityHaptics()
     val spacing = LocalPocketIonStyle.current.spacing
     val height = if (model.subtitle.isBlank()) spacing.androidRowSingleLineHeight else spacing.androidRowTwoLineHeight
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = height)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(role = Role.Button) {
+                haptics.changed()
+                onClick()
+            }
             .testTag("model-row-${model.modelId}")
             .padding(horizontal = spacing.s16, vertical = spacing.s12),
         verticalAlignment = Alignment.CenterVertically,

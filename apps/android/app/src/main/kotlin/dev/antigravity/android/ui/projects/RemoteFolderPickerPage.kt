@@ -77,7 +77,8 @@ internal fun RemoteFolderPickerPage(
     val language = LocalAppLanguage.current
     val scope = rememberCoroutineScope()
     val connection by coordinator.connectionState.collectAsStateWithLifecycle()
-    val browser = remember(coordinator, hostId) { RemoteFolderBrowser(coordinator, hostId, hostName, language) }
+    val haptics = rememberAntigravityHaptics()
+    val browser = remember(coordinator, hostId) { RemoteFolderBrowser(coordinator, hostId, hostName, language, haptics) }
     LaunchedEffect(browser) { browser.start(initialPath) }
 
     val list = SheetListState.of(

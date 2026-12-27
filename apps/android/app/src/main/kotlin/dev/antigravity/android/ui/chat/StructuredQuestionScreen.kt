@@ -56,6 +56,7 @@ import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.isComputerThere
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.InteractionDecision
 import dev.antigravity.shared.model.StructuredQuestionStepItem
@@ -154,7 +155,7 @@ fun StructuredQuestionScreen(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                haptics.failed()
+                if (coordinator.isComputerThere) haptics.failed()
                 answerError = e.message?.takeIf { it.isNotBlank() }
                     ?: lang.t("Couldn't send your answer. Try again.", "回答发送失败，请重试。")
             } finally {

@@ -69,6 +69,7 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.LoadFailedCard
 import dev.antigravity.android.ui.StateCardRoom
 import dev.antigravity.android.ui.conversationPageContent
+import dev.antigravity.android.ui.isComputerThere
 import dev.antigravity.android.ui.isFailure
 import dev.antigravity.android.ui.rememberConversationComputer
 import dev.antigravity.android.ui.rememberPageRetry
@@ -426,7 +427,7 @@ fun ImplementationPlanReviewScreen(
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (t: Throwable) {
-                                    if (scope.isActive) haptics.failed()
+                                    if (scope.isActive && coordinator.isComputerThere) haptics.failed()
                                     approvalError = couldntBecause(
                                         what = lang.t("approve the plan", "批准计划"),
                                         error = t,

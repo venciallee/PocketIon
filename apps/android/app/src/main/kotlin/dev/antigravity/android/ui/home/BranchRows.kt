@@ -40,6 +40,7 @@ internal fun BranchRow(
     onClick: () -> Unit,
 ) {
     val colors = LocalPocketIonStyle.current.colors
+    val haptics = rememberAntigravityHaptics()
     val ink = if (canBeChosen) colors.inkReading else colors.inkMuted
     val quiet = if (canBeChosen) colors.inkSecondary else colors.inkMuted
     val name = remember(branch.name, query, ink, quiet) { drawnBranchName(branch.name, query, ink, quiet) }
@@ -57,7 +58,10 @@ internal fun BranchRow(
         enabled = canBeChosen,
         value = time.takeUnless { isChosen },
         spokenValue = spokenTime,
-        onClick = onClick,
+        onClick = {
+            if (!isChosen) haptics.changed()
+            onClick()
+        },
         modifier = Modifier.testTag("home-branch-option-${branch.name}"),
     )
 }

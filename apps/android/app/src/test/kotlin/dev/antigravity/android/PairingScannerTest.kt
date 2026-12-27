@@ -217,8 +217,10 @@ class PairingScannerTest {
         assertEquals(emptyList<String>(), submitted)
 
         composeRule.onNodeWithTag("input-remote-control-link").performTextReplacement(LINK)
+        assertEquals(listOf("failed"), haptics.felt)
         tapConnect()
         assertEquals(listOf(LINK), submitted)
+        assertEquals(listOf("failed", "worked"), haptics.felt)
         composeRule.onNodeWithTag("qr-notice").assertDoesNotExist()
     }
 
@@ -234,7 +236,7 @@ class PairingScannerTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("qr-notice").assertExists()
         assertEquals("still no network", emptyList<String>(), submitted)
-        assertEquals("both tries are answered", listOf("failed", "failed"), haptics.felt)
+        assertEquals("it was no try", emptyList<String>(), haptics.felt)
 
         isNetworkReachable = true
         composeRule.waitForIdle()

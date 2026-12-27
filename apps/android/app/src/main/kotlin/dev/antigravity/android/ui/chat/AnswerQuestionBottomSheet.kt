@@ -360,19 +360,18 @@ private fun AgentQuestionPanelContent(
                         parsed = parsed,
                         isSelected = isSelected,
                         isMultiSelect = activeStep.isMultiSelect,
+                        enabled = !isSubmitting,
                         onClick = {
-                            if (!isSubmitting) {
-                                if (activeStep.isMultiSelect) {
-                                    val updated = currentSelections.toMutableSet()
-                                    if (isSelected) {
-                                        updated.remove(rawOption)
-                                    } else {
-                                        updated.add(rawOption)
-                                    }
-                                    selectedByStep[safeIndex] = updated
+                            if (activeStep.isMultiSelect) {
+                                val updated = currentSelections.toMutableSet()
+                                if (isSelected) {
+                                    updated.remove(rawOption)
                                 } else {
-                                    selectedByStep[safeIndex] = setOf(rawOption)
+                                    updated.add(rawOption)
                                 }
+                                selectedByStep[safeIndex] = updated
+                            } else {
+                                selectedByStep[safeIndex] = setOf(rawOption)
                             }
                         },
                         modifier = Modifier.testTag("q-opt-live-$safeIndex-$optionIdx"),
@@ -494,8 +493,10 @@ internal fun AgentQuestionOptionRow(
     isMultiSelect: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val style = LocalPocketIonStyle.current
+    val haptics = rememberAntigravityHaptics()
     val colors = style.colors
     val selectedHighlight = if (colors.isDark) {
         Color.White.copy(alpha = 0.06f)
@@ -520,7 +521,11 @@ internal fun AgentQuestionOptionRow(
     }
 
     Surface(
-        onClick = onClick,
+        onClick = {
+            if (isMultiSelect || !isSelected) haptics.changed()
+            onClick()
+        },
+        enabled = enabled,
         shape = OptionRowShape,
         color = if (isSelected) selectedHighlight else Color.Transparent,
         shadowElevation = 0.dp,

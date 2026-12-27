@@ -42,6 +42,7 @@ import dev.antigravity.android.core.ui.components.SheetListScope
 import dev.antigravity.android.core.ui.components.SheetRowLineText
 import dev.antigravity.android.core.ui.components.SheetTab
 import dev.antigravity.android.core.ui.components.tabs
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -452,6 +453,7 @@ internal fun SwarmBoardPage(
     onSelectMember: (String?) -> Unit,
 ) {
     val language = LocalAppLanguage.current
+    val haptics = rememberAntigravityHaptics()
     val posts = remember(board?.posts, memberFilter) {
         board?.posts.orEmpty().filter { memberFilter == null || it.isAbout(memberFilter) }
     }
@@ -466,8 +468,11 @@ internal fun SwarmBoardPage(
                 tabs = listOf(SheetTab<String?>(null, "swarm-filter-all") { language.t("All", "全部") }) +
                     members.map { member -> SheetTab<String?>(member.name, "swarm-filter-${member.name}") { "@${member.name}" } },
                 selected = memberFilter,
-                // A second tap on an agent shows them all again.
-                onSelect = { name -> onSelectMember(name.takeIf { it != memberFilter }) },
+                // A second tap on an agent shows them all again. The tabs only feel a tap on another one.
+                onSelect = { name ->
+                    if (name != null && name == memberFilter) haptics.changed()
+                    onSelectMember(name.takeIf { it != memberFilter })
+                },
                 tag = "swarm-filter-strip",
             )
         }

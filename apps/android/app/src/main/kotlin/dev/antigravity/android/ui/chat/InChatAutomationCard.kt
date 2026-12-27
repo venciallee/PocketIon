@@ -43,6 +43,7 @@ import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.tonalFillOnCard
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -101,6 +102,7 @@ fun InChatAutomationCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalPocketIonStyle.current.colors
+    val haptics = rememberAntigravityHaptics()
     val isZh = lang == AppLanguage.ZH_HANS
     fun tr(en: String, zh: String): String = if (isZh) zh else en
     var isStartingLocally by remember(item.id) { mutableStateOf(false) }
@@ -250,6 +252,7 @@ fun InChatAutomationCard(
                             PocketIonDestructiveButton(
                                 text = UeWords.cancel(lang),
                                 onClick = {
+                                    haptics.sent()
                                     isStartingLocally = false
                                     onCancelRun()
                                 },

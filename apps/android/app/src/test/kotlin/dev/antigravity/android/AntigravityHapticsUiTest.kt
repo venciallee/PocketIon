@@ -3,6 +3,7 @@ package dev.antigravity.android
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.View
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -22,8 +23,10 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.components.AntigravityFloatingLoadingPill
+import dev.antigravity.android.core.ui.components.PocketIonChoiceMenuItem
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedControl
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.haptics.AntigravityHaptics
@@ -33,16 +36,28 @@ import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.AntigravityAppRoot
 import dev.antigravity.android.ui.ToastHaptics
+import dev.antigravity.android.ui.chat.AgentQuestionOptionRow
 import dev.antigravity.android.ui.chat.FailedMessageHaptic
+import dev.antigravity.android.ui.chat.ParsedQuestionOption
+import dev.antigravity.android.ui.connectingFailed
+import dev.antigravity.android.ui.home.BranchRow
 import dev.antigravity.android.ui.home.DisplayOptionsSheet
+import dev.antigravity.android.ui.isComputerThere
+import dev.antigravity.android.ui.pairing.SettingsAndCustomizationsScreen
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.domain.FailedSendRequest
 import dev.antigravity.shared.model.ActionFeedback
 import dev.antigravity.shared.model.ActionFeedbackKind
 import dev.antigravity.shared.model.ActionFeedbackTone
 import dev.antigravity.shared.model.EsddVerifySceneCase
+import dev.antigravity.shared.model.RepoBranchInfo
 import dev.antigravity.shared.model.UeSpec
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -143,6 +158,93 @@ class AntigravityHapticsUiTest {
     }
 
     @Test
+    fun aMenuPlaysWhenAnotherValueIsTaken() {
+        show {
+            Column {
+                PocketIonChoiceMenuItem(label = "Every day", selected = true, onClick = {})
+                PocketIonChoiceMenuItem(label = "Every week", selected = false, onClick = {}, modifier = Modifier.testTag("another"))
+            }
+        }
+        composeRule.onNodeWithText("Every day").performClick()
+        assertFelt()
+        tap("another")
+        assertFelt("changed")
+    }
+
+    @Test
+    fun aBranchPlaysWhenItIsAnotherOne() {
+        show {
+            Column {
+                listOf("main", "docs").forEach { name ->
+                    BranchRow(
+                        branch = RepoBranchInfo(name = name),
+                        query = "",
+                        isChosen = name == "main",
+                        canBeChosen = true,
+                        time = null,
+                        spokenTime = null,
+                        onClick = {},
+                    )
+                }
+            }
+        }
+        tap("home-branch-option-main")
+        assertFelt()
+        tap("home-branch-option-docs")
+        assertFelt("changed")
+    }
+
+    @Test
+    fun anAnswerPlaysWhenTheChoiceChanges() {
+        var isMultiSelect by mutableStateOf(false)
+        var isSending by mutableStateOf(false)
+        show {
+            AgentQuestionOptionRow(
+                parsed = ParsedQuestionOption(rawOption = "Tests", title = "Tests", subtitle = null, isRecommended = false),
+                isSelected = true,
+                isMultiSelect = isMultiSelect,
+                onClick = {},
+                modifier = Modifier.testTag("option"),
+                enabled = !isSending,
+            )
+        }
+        tap("option")
+        assertFelt()
+        // Here a second tap takes it away again.
+        isMultiSelect = true
+        tap("option")
+        assertFelt("changed")
+        isSending = true
+        tap("option")
+        assertFelt("changed")
+    }
+
+    @Test
+    fun theComputerOfTheListPlaysWhenItIsAnotherOne() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        show { AntigravityAppRoot(coordinator = coordinator, initialVerifyScene = EsddVerifySceneCase.AGENTS_HOME) }
+        tap("host-switcher-pill")
+        tap("host-option-cloud")
+        assertFelt("changed")
+        tap("host-switcher-pill")
+        tap("host-option-cloud")
+        assertFelt("changed")
+    }
+
+    @Test
+    fun aSettingWithRowsPlaysWhenItIsAnotherOne() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        show { SettingsAndCustomizationsScreen(coordinator = coordinator, onOpenPairing = {}) }
+        composeRule.onNodeWithTag("row-settings-midturn").performScrollTo()
+        tap("row-settings-midturn")
+        assertFelt()
+        tap("option-midturn-queue")
+        assertFelt()
+        tap("option-midturn-steer")
+        assertFelt("changed")
+    }
+
+    @Test
     fun aMessageThatFailsPlaysOnceHoweverOftenItIsTried() {
         var failed by mutableStateOf<FailedSendRequest?>(null)
         show { FailedMessageHaptic(cascadeId = CHAT, failedSend = failed) }
@@ -201,6 +303,31 @@ class AntigravityHapticsUiTest {
         assertFelt()
         toast = toast("not copied", ActionFeedbackTone.ERROR, ActionFeedbackKind.GENERAL)
         assertFelt("failed")
+    }
+
+    @Test
+    fun connectingThatFailsIsFeltWhereItWasATry() {
+        val refused = IllegalStateException("refused")
+        val said = ConnectionState(errorText = "MacBook Pro didn’t answer")
+        spy.connectingFailed(CancellationException("Cancel"), said)
+        spy.connectingFailed(refused, said.copy(isDeviceNetworkReachable = false))
+        // Nothing on the screen says so.
+        spy.connectingFailed(refused, said.copy(errorText = null))
+        assertEquals(emptyList<String>(), spy.felt)
+        spy.connectingFailed(refused, said)
+        assertEquals(listOf("failed"), spy.felt)
+    }
+
+    @Test
+    fun theComputerIsThereWhileItIsConnected() {
+        assertTrue(AntigravityCoreCoordinator.createEsddVerificationCoordinator().isComputerThere)
+        val coordinator = AntigravityCoreCoordinator(autoPreloadConversations = false, enableForegroundHeartbeatLoop = false)
+        try {
+            coordinator.isVerificationMode = false
+            assertFalse(coordinator.isComputerThere)
+        } finally {
+            runBlocking { coordinator.close() }
+        }
     }
 
     @Test

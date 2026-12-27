@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -96,6 +97,8 @@ import dev.antigravity.android.core.ui.components.PocketIonStatusPill
 import dev.antigravity.android.core.ui.components.PocketIonToast
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
+import dev.antigravity.android.core.ui.haptics.ended
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -262,6 +265,7 @@ fun AboutPocketIonScreen(
     var showFeaturesSubpage by rememberSaveable { mutableStateOf(false) }
     var showLicensesSubpage by rememberSaveable { mutableStateOf(false) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
+    val haptics = rememberAntigravityHaptics()
     var didPerformManualCheck by remember { mutableStateOf(false) }
     var activeSheet by remember { mutableStateOf(AboutActiveSheet.NONE) }
     var sheetUpdateResult by remember { mutableStateOf<AppUpdateCheckResult?>(null) }
@@ -288,6 +292,7 @@ fun AboutPocketIonScreen(
         if (isCheckingUpdate) return
         didPerformManualCheck = true
         isCheckingUpdate = true
+        val askedAtMs = SystemClock.elapsedRealtime()
         scope.launch {
             try {
                 val result = coordinator.checkForAppUpdate(
@@ -295,6 +300,10 @@ fun AboutPocketIonScreen(
                     channel = distributionChannel,
                     forceRefresh = true,
                 )
+                // One that failed is felt with its toast.
+                if (result.status != AppUpdateStatus.FAILED) {
+                    haptics.ended(hasWorked = true, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
+                }
                 when (result.status) {
                     AppUpdateStatus.UPDATE_AVAILABLE -> {
                         sheetUpdateResult = result

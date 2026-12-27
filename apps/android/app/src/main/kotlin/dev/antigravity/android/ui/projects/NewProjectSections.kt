@@ -33,6 +33,7 @@ import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.PocketIonStateCardPlace
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.SheetListScope
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -283,11 +284,15 @@ private fun ClearSourceButton(onClear: () -> Unit) {
 
 @Composable
 private fun SourceRow(form: NewProjectForm, kind: ProjectSourceKind, title: String, subtitle: String, tag: String) {
+    val haptics = rememberAntigravityHaptics()
     PocketIonListRow(
         title = title,
         subtitle = subtitle,
         selected = form.source == kind,
-        onClick = { form.toggle(kind) },
+        onClick = {
+            haptics.changed()
+            form.toggle(kind)
+        },
         leadingContent = {
             PocketIonLeadingIconBox(
                 icon = if (kind == ProjectSourceKind.GITHUB_REPO) Icons.Rounded.Code else SolidGlyphs.Drive,
@@ -323,11 +328,15 @@ private fun SheetListScope.repositories(form: NewProjectForm, repos: List<GitHub
     val typed = form.repoQuery.trim()
     section(key = "repositories") {
         items(repos.filter { it.fullName.contains(typed, ignoreCase = true) }, key = { it.id }) { repo ->
+            val haptics = rememberAntigravityHaptics()
             PocketIonListRow(
                 title = repo.fullName,
                 subtitle = repo.visibilityLabel,
                 selected = form.repo?.id == repo.id,
-                onClick = { form.toggle(repo) },
+                onClick = {
+                    haptics.changed()
+                    form.toggle(repo)
+                },
                 modifier = Modifier.testTag("repo-row-${repo.id}"),
             )
         }

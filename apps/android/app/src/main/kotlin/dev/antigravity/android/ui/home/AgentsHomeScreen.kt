@@ -209,6 +209,7 @@ import dev.antigravity.android.ui.hostPillWord
 import dev.antigravity.android.ui.hostStatusSlot
 import dev.antigravity.android.ui.hostStatusText
 import dev.antigravity.android.ui.hostStatusWord
+import dev.antigravity.android.ui.isComputerThere
 import dev.antigravity.android.ui.launch.LocalLaunchMotion
 import dev.antigravity.android.ui.launch.isFirstTryOpen
 import dev.antigravity.android.ui.launch.launchMark
@@ -1023,7 +1024,8 @@ fun AgentsHomeScreen(
             unanswered.forEach { approvals.answer(it, isApproved = false, isBatch = isBatch) }
             if (isBatch) approvals.finishBatch(isAllApproved = approvedIds.size == targetIds.size)
 
-            if (failedCount > 0 || approvedIds.isNotEmpty()) {
+            val isFelt = if (failedCount > 0) coordinator.isComputerThere else approvedIds.isNotEmpty()
+            if (isFelt) {
                 haptics.ended(hasWorked = failedCount == 0, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
             }
 
@@ -1613,6 +1615,7 @@ fun AgentsHomeScreen(
                                 },
                                 onClick = {
                                     val clickedAt = coordinator.deviceSwitchTelemetry.nowMs()
+                                    if (!isAllHostsSelected) haptics.changed()
                                     hostMenuExpanded = false
                                     coordinator.selectHostScope(
                                         targetScope = AgentsHostFilterScope.AllHosts,
@@ -1641,6 +1644,7 @@ fun AgentsHomeScreen(
                                 },
                                 onClick = {
                                     val clickedAt = coordinator.deviceSwitchTelemetry.nowMs()
+                                    if (!isCloudSelected) haptics.changed()
                                     hostMenuExpanded = false
                                     coordinator.selectHostScope(
                                         targetScope = AgentsHostFilterScope.AntigravityCloud,
@@ -1714,6 +1718,7 @@ fun AgentsHomeScreen(
                                     },
                                     onClick = {
                                         val clickedAt = coordinator.deviceSwitchTelemetry.nowMs()
+                                        if (!isSelectedHost) haptics.changed()
                                         hostMenuExpanded = false
                                         coordinator.selectHostScope(
                                             targetScope = AgentsHostFilterScope.LocalHost(host.instanceId, host.hostname),

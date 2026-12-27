@@ -197,6 +197,7 @@ fun SettingsAndCustomizationsScreen(
     val connectionState by coordinator.connectionState.collectAsStateWithLifecycle()
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
     val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
+    val haptics = rememberAntigravityHaptics()
     val latestAppUpdate by coordinator.latestAppUpdateResult.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
@@ -1057,6 +1058,7 @@ fun SettingsAndCustomizationsScreen(
                                                     },
                                                     onClick = {
                                                         val clickedAt = coordinator.deviceSwitchTelemetry.nowMs()
+                                                        if (!isCloudSelected) haptics.changed()
                                                         coordinator.selectHostScope(
                                                             targetScope = AgentsHostFilterScope.AntigravityCloud,
                                                             entryPoint = DeviceSwitchEntryPoint.SETTINGS_HOSTS,
@@ -1166,6 +1168,7 @@ fun SettingsAndCustomizationsScreen(
                                                     onClick = {
                                                         if (!isDeleting) {
                                                             val clickedAt = coordinator.deviceSwitchTelemetry.nowMs()
+                                                            if (!isSelected) haptics.changed()
                                                             coordinator.selectHostScope(
                                                                 targetScope = AgentsHostFilterScope.LocalHost(id = host.instanceId, name = host.hostname),
                                                                 entryPoint = DeviceSwitchEntryPoint.SETTINGS_HOSTS,
@@ -1920,6 +1923,7 @@ private fun SettingsPermissionsSubpage(
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
+    val haptics = rememberAntigravityHaptics()
     val spacing = style.spacing
     val lang = LocalAppLanguage.current
     val scope = rememberCoroutineScope()
@@ -2005,8 +2009,9 @@ private fun SettingsPermissionsSubpage(
         val defaultPresetForScope = AgentPermissionPreset.defaultPreset(isRemote = isRemoteScope)
         val presetTagPrefix = if (isRemoteScope) "permission-preset-remote-" else "permission-preset-"
 
+        val canChange = !isLivePaired || isDesktopOnlineForSync
         PocketIonSegmentedGroup(
-            modifier = Modifier.alpha(if (isLivePaired && !isDesktopOnlineForSync) 0.62f else 1f),
+            modifier = Modifier.alpha(if (canChange) 1f else 0.62f),
         ) {
             presets.forEachIndexed { idx, preset ->
                 val selected = activePermissionPreset == preset
@@ -2031,6 +2036,7 @@ private fun SettingsPermissionsSubpage(
                         }
                     } else null,
                     onClick = {
+                        if (!selected && canChange) haptics.changed()
                         scope.launch {
                             try {
                                 coordinator.updateGlobalPermissionPreset(
@@ -2318,6 +2324,7 @@ private fun SettingsMidTurnSubpage(
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
+    val haptics = rememberAntigravityHaptics()
     val spacing = style.spacing
     val lang = LocalAppLanguage.current
 
@@ -2358,6 +2365,7 @@ private fun SettingsMidTurnSubpage(
                         )
                     },
                     onClick = {
+                        if (!selected) haptics.changed()
                         coordinator.settingsStore.updateAppearance {
                             it.copy(queuedMessageDeliveryStrategy = strategy)
                         }

@@ -142,7 +142,8 @@ fun RemoteControlQrScannerDialog(
         if (code != null) {
             haptics.worked()
             onSubmitLink(code)
-        } else if (isAct && next.notice != null) {
+        } else if (isAct && next.notice != null && next.notice != PairingScan.Notice.NO_NETWORK) {
+            // Without a network it was no try: the line only says why it can't work now.
             haptics.failed()
         }
     }
@@ -169,7 +170,10 @@ fun RemoteControlQrScannerDialog(
         actions = PairingScannerActions(
             onClose = onDismiss,
             onRetry = { take(scan.retrying(isNetworkReachable), isAct = true) },
-            onToggleTorch = { isTorchOn = !isTorchOn },
+            onToggleTorch = {
+                haptics.changed(!isTorchOn)
+                isTorchOn = !isTorchOn
+            },
             onPickPicture = {
                 picturePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             },

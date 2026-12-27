@@ -63,6 +63,7 @@ import dev.antigravity.android.core.ui.components.SheetTags
 import dev.antigravity.android.core.ui.components.controlOutline
 import dev.antigravity.android.core.ui.components.fieldOutline
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -312,6 +313,7 @@ private fun <T> SchedulePicker(
 @Composable
 private fun WeekdayRow(selected: Int, onSelect: (Int) -> Unit) {
     val style = LocalPocketIonStyle.current
+    val haptics = rememberAntigravityHaptics()
     val colors = style.colors
     val days = listOf(
         1 to tr("Mon", "周一"),
@@ -329,7 +331,10 @@ private fun WeekdayRow(selected: Int, onSelect: (Int) -> Unit) {
         days.forEach { (day, label) ->
             val isActive = day == selected
             Surface(
-                onClick = { onSelect(day) },
+                onClick = {
+                    if (!isActive) haptics.changed()
+                    onSelect(day)
+                },
                 shape = RoundedCornerShape(style.radii.sm8),
                 color = if (isActive) colors.tonalButtonBackground else Color.Transparent,
                 border = BorderStroke(
