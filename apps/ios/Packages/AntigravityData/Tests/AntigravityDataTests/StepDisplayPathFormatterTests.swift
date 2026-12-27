@@ -434,4 +434,52 @@ final class StepDisplayPathFormatterTests: XCTestCase {
         )
         XCTAssertEqual(nounSummaryStep.stepSentence(isChinese: false).text, "Ran the race tests")
     }
+
+    func testAToolCallAndAReadPageAreLinesOfTheWorkAndNotCards() {
+        let url = "https://docs.example.dev/rate-limiting"
+        func tool(_ index: Int, summary: String? = nil, isError: Bool = false, status: CortexStepStatus = .done) -> CascadeStep {
+            var step = CascadeStep(cascadeId: "cas-tool", stepIndex: index, type: .mcpToolCall, status: status, toolSummary: summary)
+            step.mcpToolCall = McpToolCallPayload(serverName: "metrics", toolName: "query_p99", isError: isError)
+            return step
+        }
+        let page = CascadeStep(
+            cascadeId: "cas-tool", stepIndex: 2, type: .readUrlContent, status: .done,
+            plannerResponse: PlannerResponsePayload(response: url)
+        )
+        let command = CascadeStep(
+            cascadeId: "cas-tool", stepIndex: 1, type: .runCommand, status: .done,
+            runCommand: RunCommandPayload(commandId: "c-1", commandLine: "go test", cwd: ".")
+        )
+
+        let items = CascadeDisplayItem.buildDisplayItems(from: [command, page, tool(3)])
+        XCTAssertEqual(items.count, 1, "One piece of work, not a card between two")
+        guard case .evidenceGroup(_, let steps, _)? = items.first else { return XCTFail("Expected one piece of work") }
+        XCTAssertEqual(steps.map(\.stepIndex), [1, 2, 3])
+
+        XCTAssertEqual(tool(3).stepSentence(isChinese: false).text, "Ran query_p99 · metrics")
+        XCTAssertEqual(tool(3, status: .inProgress).stepSentence(isChinese: false).text, "Running query_p99 · metrics")
+        XCTAssertEqual(
+            tool(3, summary: "Queried p99 latency").stepSentence(isChinese: false).text, "Queried p99 latency · metrics"
+        )
+        XCTAssertTrue(tool(3, isError: true).isRailFailed, "A tool that answers with an error didn't do its work")
+        XCTAssertFalse(tool(3).isRailFailed)
+    }
+
+    func testTheNameInTheAgentsOwnSentenceStandsOut() {
+        for (summary, verb, name, rest) in [
+            ("Opened PR #42 on GitHub", "Opened", "PR #42", " on GitHub"),
+            ("Pushed feat/rate-limiter to origin", "Pushed", "feat/rate-limiter", " to origin"),
+            ("Pushed feat/rate-limiter", "Pushed", "feat/rate-limiter", nil),
+        ] as [(String, String, String, String?)] {
+            let sentence = StepSentence.fromSummary(summary)
+            XCTAssertEqual(sentence.text, summary, "The words stay")
+            XCTAssertEqual(sentence.verb, verb)
+            XCTAssertEqual(sentence.objectText, name)
+            XCTAssertEqual(sentence.metaSuffix, rest)
+        }
+        for plain in ["Checked the race tests", "PR #42 is open", "Looked at everything that has to do with the new limiter in bucket.go"] {
+            XCTAssertNil(StepSentence.fromSummary(plain).objectText, plain)
+            XCTAssertEqual(StepSentence.fromSummary(plain).text, plain)
+        }
+    }
 }

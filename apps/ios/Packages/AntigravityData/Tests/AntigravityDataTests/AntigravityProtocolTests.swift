@@ -3184,6 +3184,27 @@ final class AntigravityProtocolTests: XCTestCase {
     }
 
     @MainActor
+    func testATurnThatWaitsForAnAnswerCanBeStoppedFromTheComposer() {
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        let cid = "cid-stop-while-waiting"
+        store.activeCascadeId = cid
+        store.stepsByCascadeId[cid] = [
+            CascadeStep(cascadeId: cid, stepIndex: 0, type: .userInput, status: .done, userInput: "Run the load test")
+        ]
+        XCTAssertFalse(store.canStopTurnFromComposer, "Nothing goes on")
+
+        store.stepsByCascadeId[cid]?.append(CascadeStep(
+            cascadeId: cid, stepIndex: 1, type: .runCommand, status: .waiting,
+            runCommand: RunCommandPayload(commandId: "c-1", commandLine: "vegeta attack", cwd: ".")
+        ))
+        XCTAssertNotNil(store.pendingWaitingStep)
+        XCTAssertTrue(store.canStopTurnFromComposer, "It waits for you, so it isn't over")
+
+        store.manuallyCancelledCascadeIds.insert(cid)
+        XCTAssertFalse(store.canStopTurnFromComposer, "It is stopped")
+    }
+
+    @MainActor
     func testPerDeviceRelayOnlineOfflineReconciliation() {
         let store = AntigravitySessionStore.makeLiveStore()
         store.hasPairedBackend = true

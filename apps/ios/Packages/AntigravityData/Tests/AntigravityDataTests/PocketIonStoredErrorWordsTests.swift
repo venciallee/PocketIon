@@ -176,4 +176,21 @@ final class PocketIonStoredErrorWordsTests: XCTestCase {
         XCTAssertEqual(line("Could not load trajectory steps. Tap Retry to reload."), "Couldn’t load the messages")
         XCTAssertEqual(line("Could not load trajectory steps. Tap Retry to reload.", zh), "无法加载消息")
     }
+
+    func testOnlyThatTheComputerIsAwayIsSaidOnce() {
+        for note in [
+            "Could not load trajectory steps. Tap Retry to reload.",
+            "MacBook Pro is offline",
+        ] {
+            XCTAssertTrue(PocketIonStoredErrorWords.saysOnlyThatTheComputerIsAway(note), note)
+        }
+        for note in [
+            nil, "", "HTTP 401: Unauthorized", "disk is full",
+            "Approval failed: MacBook Pro is offline",
+            "Failed to send message: MacBook Pro is offline",
+            "MacBook Pro is offline. Your decision was not sent.",
+        ] {
+            XCTAssertFalse(PocketIonStoredErrorWords.saysOnlyThatTheComputerIsAway(note), note ?? "nil")
+        }
+    }
 }

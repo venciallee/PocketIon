@@ -68,6 +68,15 @@ public enum PocketIonStoredErrorWords: Sendable {
         return why(said, computer: computer, language, isCloudRelay: isCloudRelay) ?? notLoaded
     }
 
+    /// Whether the note only says that the computer is away and nothing new was loaded. Next to a line that says it already
+    /// it is one too many. A decision or a message that didn't go through is more than that, and so is a refusal.
+    public static func saysOnlyThatTheComputerIsAway(_ note: String?) -> Bool {
+        let said = trimmed(note)
+        guard !said.hasPrefix(approval), !said.hasPrefix(send), !said.lowercased().contains("your decision was not sent")
+        else { return false }
+        return matches(offline, said) || matches(stepsNotLoaded, said)
+    }
+
     /// The line on the request itself, when Allow or Deny didn't go through.
     public static func unanswered(
         _ note: String?,

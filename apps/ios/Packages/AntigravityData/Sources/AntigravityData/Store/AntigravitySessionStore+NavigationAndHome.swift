@@ -1713,6 +1713,16 @@ extension AntigravitySessionStore {
         isCascadeStreamingForDisplay && pendingWaitingStep == nil
     }
 
+    /// The empty composer has Stop. A turn that waits for an answer is not over, so it can be stopped like one that runs,
+    /// as long as its computer can be told.
+    public var canStopTurnFromComposer: Bool {
+        if isCascadeStreamingForDisplay { return true }
+        return pendingWaitingStep != nil
+            && !manuallyCancelledCascadeIds.contains(activeCascadeId)
+            && isDeviceNetworkReachable
+            && isOpenConversationHostOnline
+    }
+
     public var currentQuestionStep: StructuredQuestionStepItem? {
         guard questionSteps.indices.contains(activeQuestionStepIndex) else { return questionSteps.first }
         return questionSteps[activeQuestionStepIndex]

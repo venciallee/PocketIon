@@ -161,7 +161,7 @@ public enum CortexStepType: Int, Codable, Sendable, CaseIterable {
     public var isGroupableEvidenceStep: Bool {
         switch self {
         case .codeAction, .viewFile, .listDirectory, .search, .viewContentChunk,
-             .runCommand, .readUrlContent, .subagentInvocation, .generic:
+             .runCommand, .readUrlContent, .browserSubagent, .mcpToolCall, .subagentInvocation, .generic:
             return true
         default:
             return false
@@ -3559,7 +3559,7 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
 public extension CascadeStep {
     /// True when this step renders a visible row inside an expanded `CascadeDisplayItem.evidenceGroup`.
     var isRailFailed: Bool {
-        showsStepError || runCommand?.isFailedExit == true
+        showsStepError || runCommand?.isFailedExit == true || mcpToolCall?.isError == true
     }
 
     var isSkippedStep: Bool {
@@ -3575,10 +3575,11 @@ public extension CascadeStep {
         if isInternalHousekeepingStep {
             return false
         }
-        if codeAction != nil || viewFile != nil || search != nil || runCommand != nil || subagent != nil {
+        if codeAction != nil || viewFile != nil || search != nil || runCommand != nil || subagent != nil
+            || mcpToolCall != nil {
             return true
         }
-        if type == .readUrlContent || type == .subagentInvocation {
+        if type == .readUrlContent || type == .browserSubagent || type == .subagentInvocation {
             return true
         }
         if let summary = displayToolSummary, !summary.isEmpty {
