@@ -78,10 +78,16 @@ public extension View {
     }
 }
 
-/// On a page the two lines of a row grow with the text size up to here.
+/// On a page the text of a row grows with the text size up to 200 % (`STANDARD.md`, Large text).
 enum PocketIonRowText {
-    static let title: CGFloat = 20
-    static let subtitle: CGFloat = 16
+    static let largest: CGFloat = 2
+    static let title = PocketIonTypography.Style.callout.basePointSize * largest
+    static let subtitle = PocketIonTypography.Style.footnote.basePointSize * largest
+
+    /// Lines of a text that has `lines` at the normal size. Larger text gets one more before it is cut.
+    static func lines(_ lines: Int, at size: DynamicTypeSize) -> Int {
+        size > .large ? max(lines, 2) : lines
+    }
 }
 
 extension PocketIonWords {
@@ -94,7 +100,7 @@ extension PocketIonWords {
 
 /// The title of a section grows with the text size up to here.
 enum PocketIonSectionEyebrowSize {
-    static let max: CGFloat = 16
+    static let max = PocketIonTypography.Style.eyebrow.basePointSize * PocketIonRowText.largest
 }
 
 /// Section eyebrow label placed above grouped cards (`footnoteSemibold` `13pt`, secondary ink).
@@ -104,6 +110,7 @@ public struct PocketIonSectionEyebrow<Trailing: View>: View {
     public var horizontalPadding: CGFloat
     private let trailing: Trailing
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.pocketIonLargestText) private var largestText
 
     public init(
@@ -125,8 +132,8 @@ public struct PocketIonSectionEyebrow<Trailing: View>: View {
                         .largestPointSize(largestText, otherwise: PocketIonSectionEyebrowSize.max)
                 )
                 .foregroundStyle(AntigravityTheme.inkSecondary)
-                .lineLimit(largestText == nil ? 1 : 3)
-                .fixedSize(horizontal: false, vertical: largestText != nil)
+                .lineLimit(dynamicTypeSize > .large ? 3 : 1)
+                .fixedSize(horizontal: false, vertical: dynamicTypeSize > .large)
 
             Spacer(minLength: PocketIonSpacing.s8)
 
@@ -284,14 +291,28 @@ public struct PocketIonListRow<Trailing: View>: View {
         isDisabled || (isSheetRow && !isEnabled)
     }
 
-    /// In a sheet nothing is cut off at large text sizes: the lines wrap, and what stood at the right goes below.
+    /// Nothing is cut off at large text sizes: the lines wrap, and what stood at the right goes below.
     private var isStacked: Bool {
-        isSheetRow && dynamicTypeSize.isAccessibilitySize
+        dynamicTypeSize.isAccessibilitySize
+    }
+
+    private var isLargerText: Bool { dynamicTypeSize > .large }
+
+    private var hasValue: Bool { trailingValue?.isEmpty == false }
+
+    /// A row that opens something has only a label at the right, and that goes below. A switch stays where it is.
+    private var isTrailingBelow: Bool {
+        (showsChevron || isTrailingWide) && Trailing.self != EmptyView.self
     }
 
     /// A title that would be cut beside the value gets the whole width, and the value goes below.
     private var valueMayGoBelow: Bool {
-        isSheetRow && titleLines > 1 && trailingValue.map { !$0.isEmpty } == true
+        hasValue && (isLargerText || (isSheetRow && titleLines > 1))
+    }
+
+    /// Without anything at the right the text goes up to the row's own edge.
+    private var hasTrailingGroup: Bool {
+        Trailing.self != EmptyView.self || isSelected || showsChevron || (hasValue && !valueMayGoBelow)
     }
 
     private var resolvedMinHeight: CGFloat {
@@ -301,7 +322,7 @@ public struct PocketIonListRow<Trailing: View>: View {
     }
 
     private var verticalPadding: CGFloat {
-        if isSheetRow { return PocketIonSpacing.s10 }
+        if isSheetRow || isStacked { return PocketIonSpacing.s10 }
         guard hasSubtitle else { return PocketIonSpacing.s6 }
         return subtitleLineLimit > 1 ? PocketIonSpacing.s12 : PocketIonSpacing.s8
     }
@@ -321,12 +342,15 @@ public struct PocketIonListRow<Trailing: View>: View {
             if isStacked {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
                     texts
-                    trailingValueText
-                    // A row that opens something has only a label here. A switch stays at the right.
-                    if showsChevron || isTrailingWide { trailing }
+                    if hasValue || isTrailingBelow {
+                        HStack(spacing: PocketIonSpacing.s6) {
+                            trailingValueText
+                            if isTrailingBelow { trailing }
+                        }
+                    }
                 }
                 HStack(spacing: PocketIonSpacing.s6) {
-                    if !showsChevron && !isTrailingWide { trailing }
+                    if !isTrailingBelow { trailing }
                     accessories
                 }
                 .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
@@ -341,12 +365,14 @@ public struct PocketIonListRow<Trailing: View>: View {
                 } else {
                     texts
                 }
-                HStack(spacing: showsChevron ? PocketIonSpacing.s14 : PocketIonSpacing.s6) {
-                    if !valueMayGoBelow { trailingValueText }
-                    trailing
-                    accessories
+                if hasTrailingGroup {
+                    HStack(spacing: showsChevron ? PocketIonSpacing.s14 : PocketIonSpacing.s6) {
+                        if !valueMayGoBelow { trailingValueText }
+                        trailing
+                        accessories
+                    }
+                    .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
                 }
-                .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
             }
         }
         .padding(.leading, PocketIonSpacing.rowLeadingInset)
@@ -359,7 +385,11 @@ public struct PocketIonListRow<Trailing: View>: View {
     }
 
     private var texts: some View {
-        texts(titleLimit: isStacked ? nil : titleLines)
+        texts(titleLimit: isStacked ? nil : PocketIonRowText.lines(titleLines, at: dynamicTypeSize))
+    }
+
+    private var secondLineLimit: Int? {
+        isStacked ? nil : PocketIonRowText.lines(subtitleLineLimit, at: dynamicTypeSize)
     }
 
     private func texts(titleLimit: Int?) -> some View {
@@ -383,7 +413,7 @@ public struct PocketIonListRow<Trailing: View>: View {
 
             if let line {
                 PocketIonRowLineText(line: line)
-                    .lineLimit(isStacked ? nil : subtitleLineLimit)
+                    .lineLimit(secondLineLimit)
                     .multilineTextAlignment(.leading)
             } else if hasSubtitle {
                 HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s6) {
@@ -401,7 +431,7 @@ public struct PocketIonListRow<Trailing: View>: View {
                     )
                     .foregroundStyle(subtitleColor)
                     .lineSpacing(PocketIonSpacing.s2)
-                    .lineLimit(isStacked ? nil : subtitleLineLimit)
+                    .lineLimit(secondLineLimit)
                     .multilineTextAlignment(.leading)
                     .truncationMode(.tail)
                 }
@@ -429,17 +459,24 @@ public struct PocketIonListRow<Trailing: View>: View {
 
     @ViewBuilder
     private var trailingValueText: some View {
-        if let trailingValue, !trailingValue.isEmpty {
+        if let trailingValue, hasValue {
             Text(trailingValue)
                 .pocketIonFont(
-                    isSheetRow && trailingValueStyle == .subhead ? .footnote : trailingValueStyle,
-                    maxPointSize: isSheetRow ? nil : 18
+                    valueStyle,
+                    maxPointSize: isSheetRow
+                        ? nil
+                        : valueStyle.largestPointSize(largestText, otherwise: valueStyle.basePointSize * PocketIonRowText.largest)
                 )
                 .monospacedDigit()
                 .foregroundStyle(cannotBePicked ? AntigravityTheme.inkMuted : AntigravityTheme.inkSecondary)
-                .lineLimit(1)
+                .lineLimit(isStacked ? nil : 1)
                 .accessibilityLabel(trailingValueSpoken ?? trailingValue)
         }
+    }
+
+    /// In a sheet a time is smaller than a value. It is the one that is read aloud in other words.
+    private var valueStyle: PocketIonTypography.Style {
+        isSheetRow && trailingValueStyle == .subhead && trailingValueSpoken != nil ? .footnote : trailingValueStyle
     }
 
     @ViewBuilder

@@ -82,6 +82,7 @@ public struct RemotePairingViewController: View {
     public var onModalPresentationChanged: ((Bool) -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
     @Environment(\.openURL) private var openURL
     @Environment(\.requestReview) private var requestReview
@@ -578,16 +579,16 @@ public struct RemotePairingViewController: View {
 
             VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                 Text(PocketIonWords.computers(lang))
-                    .pocketIonFont(.calloutSemibold, maxPointSize: 20)
+                    .pocketIonFont(.calloutSemibold, maxPointSize: PocketIonRowText.title)
                     .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1)
+                    .lineLimit(PocketIonRowText.lines(1, at: dynamicTypeSize))
 
                 HStack(spacing: PocketIonSpacing.s6) {
                     PocketIonStatusDot(slot: slot, diameter: 7)
                     Text(subtitle)
-                        .pocketIonFont(.footnote, maxPointSize: 16)
+                        .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .lineLimit(1)
+                        .lineLimit(PocketIonRowText.lines(1, at: dynamicTypeSize))
                         .truncationMode(.tail)
                         .accessibilityLabel(spokenSubtitle)
                 }
@@ -941,7 +942,7 @@ public struct RemotePairingViewController: View {
                         return cloudStatus.hostStatusWord(lang) ?? PocketIonWords.online(lang)
                     }()
                     PocketIonListRow(
-                        leading: .badge(systemName: "cloud.fill", slot: cloudStatus.hostStatusSlot(cloud: true)),
+                        leading: .badge(systemName: "cloud.fill", slot: cloudStatus.hostStatusSlot()),
                         title: PocketIonWords.cloud(lang),
                         subtitle: cloudSubtitle
                     ) {
@@ -1611,7 +1612,8 @@ public struct RemotePairingViewController: View {
                 PocketIonListRow(
                     leading: .badge(systemName: "bell.fill", slot: .coral),
                     title: lang.t("Approvals & results", "审批与完成提醒"),
-                    subtitle: lang.t("Needs you, finished, or failed", "需要确认、运行完成或失败时提醒")
+                    subtitle: lang.t("Needs you, finished, or failed", "需要确认、运行完成或失败时提醒"),
+                    subtitleLineLimit: 2
                 ) {
                     Toggle("", isOn: $store.appearancePreferences.notificationsEnabled)
                         .labelsHidden()
@@ -1630,7 +1632,8 @@ public struct RemotePairingViewController: View {
                 PocketIonListRow(
                     leading: .badge(systemName: "bell.fill", slot: .neutral),
                     title: lang.t("Quiet on manual stop", "手动停止时不提醒"),
-                    subtitle: lang.t("Skip alert when you stop a run yourself", "由你主动停止运行时不发送提醒")
+                    subtitle: lang.t("Skip alert when you stop a run yourself", "由你主动停止运行时不发送提醒"),
+                    subtitleLineLimit: 2
                 ) {
                     Toggle("", isOn: $store.appearancePreferences.suppressManualStopNotification)
                         .labelsHidden()
@@ -1660,7 +1663,8 @@ public struct RemotePairingViewController: View {
                             )
                         ),
                         title: lang.t("Live Activities", "实时活动"),
-                        subtitle: lang.t("Lock Screen & Dynamic Island", "锁屏与灵动岛实时进度")
+                        subtitle: lang.t("Lock Screen & Dynamic Island", "锁屏与灵动岛实时进度"),
+                        subtitleLineLimit: 2
                     ) {
                         Toggle(
                             "",
@@ -1692,7 +1696,8 @@ public struct RemotePairingViewController: View {
                             )
                         ),
                         title: lang.t("Show commands", "灵动岛显示命令"),
-                        subtitle: lang.t("Dynamic Island only, never Lock Screen", "仅在灵动岛显示，锁屏始终隐藏")
+                        subtitle: lang.t("Dynamic Island only, never Lock Screen", "仅在灵动岛显示，锁屏始终隐藏"),
+                        subtitleLineLimit: 2
                     ) {
                         Toggle(
                             "",
@@ -1793,7 +1798,7 @@ public struct RemotePairingViewController: View {
             }
         }()
         // Colour only when something on the computer is missing; a match is a plain fact.
-        let isMatch = assessment.settingsStatus == .compatible
+        let statusStyle: PocketIonTypography.Style = assessment.settingsStatus == .compatible ? .subhead : .subheadSemibold
         let statusColor: Color = {
             switch assessment.settingsStatus {
             case .updatePC: return PocketIonAccentSlot.amber.textColor
@@ -1810,15 +1815,10 @@ public struct RemotePairingViewController: View {
                 subtitle: subtitle,
                 showsChevron: true
             ) {
-                HStack(spacing: 5) {
-                    if assessment.settingsStatus == .updatePC {
-                        PocketIonStatusDot(slot: .amber, diameter: 7)
-                    }
-                    Text(statusLabel)
-                        .pocketIonFont(isMatch ? .subhead : .footnoteSemibold, maxPointSize: 18)
-                        .foregroundStyle(statusColor)
-                        .lineLimit(1)
-                }
+                Text(statusLabel)
+                    .pocketIonFont(statusStyle, maxPointSize: statusStyle.basePointSize * PocketIonRowText.largest)
+                    .foregroundStyle(statusColor)
+                    .lineLimit(1)
             }
         }
         .buttonStyle(.plain)

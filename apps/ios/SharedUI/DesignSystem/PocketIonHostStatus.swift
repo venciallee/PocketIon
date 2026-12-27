@@ -34,9 +34,12 @@ extension HostStatusShown {
         return selectedHostStatusText(lang)
     }
 
-    func hostStatusSlot(cloud: Bool = false) -> PocketIonAccentSlot {
+    /// The cloud has the same colours: blue is only for what opens something (`STANDARD.md`, Colours).
+    func hostStatusSlot() -> PocketIonAccentSlot {
         if state == .offline { return .coral }
-        if state == .delayed || reason == .reconnecting { return .amber }
-        return cloud ? .ionBlue : .emerald
+        return state == .delayed || reason == .reconnecting ? .amber : .emerald
     }
+
+    /// For the callers that still say which one it is.
+    func hostStatusSlot(cloud _: Bool) -> PocketIonAccentSlot { hostStatusSlot() }
 }

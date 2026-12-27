@@ -43,6 +43,12 @@ extension AntigravityInteractiveUITests {
         attachScreenshot(named: "Settings_Large_Text")
         XCTAssertGreaterThan(hosts.frame.height, try XCTUnwrap(row["two"]), "Two lines of large text need more than the least height")
         XCTAssertGreaterThanOrEqual(app.buttons["row-settings-permissions"].frame.height, try XCTUnwrap(row["one"]), "A least height")
+        // At 200 % its title is 32 high. Beside the arrow it needs two lines, and all of it is there.
+        let title = app.buttons["row-settings-notifications"].staticTexts["Notifications & live progress"].firstMatch
+        XCTAssertGreaterThan(title.frame.height, 2 * 32, "The title wraps and isn't cut")
+        // This row is drawn apart from the others, and grows like them.
+        let computers = app.buttons["row-settings-hosts"].staticTexts["Computers"].firstMatch
+        XCTAssertGreaterThan(computers.frame.height, 30, "Computers grows to 200 %")
     }
 
     private func launchSettings(textSize: String) -> XCUIApplication {

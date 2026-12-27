@@ -58,7 +58,7 @@ public struct DisplayOptionsSheetView: View {
 
     private func localizedSortProjectsOrder(_ raw: String) -> String {
         switch raw {
-        case "Custom Order": return lang.t("Custom Order", "自定义顺序")
+        case "Custom Order": return lang.t("Custom order", "自定义顺序")
         case "Alphabetical": return lang.t("Alphabetical", "按字母排序")
         default: return raw
         }
@@ -176,7 +176,8 @@ public struct DisplayOptionsSheetView: View {
             PocketIonListRow(
                 leading: .badge(systemName: "pin.fill", slot: .neutral),
                 title: lang.t("Auto pin", "自动置顶"),
-                subtitle: PocketIonWords.autoPinLine(lang)
+                subtitle: PocketIonWords.autoPinLine(lang),
+                subtitleLineLimit: 2
             ) {
                 Toggle("", isOn: autoPinBinding)
                     .labelsHidden()
