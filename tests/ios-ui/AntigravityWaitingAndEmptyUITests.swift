@@ -147,12 +147,28 @@ extension AntigravityInteractiveUITests {
         XCTAssertLessThanOrEqual(capsule.frame.maxX, app.frame.width - 16)
         XCTAssertLessThan(retry.frame.maxX, capsule.frame.maxX)
         XCTAssertGreaterThanOrEqual(retry.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(retry.frame.width, 44)
         attachScreenshot(named: "Waiting_Capsule_Retry")
 
         tapOnScreen(retry.frame)
         XCTAssertTrue(waitForNonExistence(retry, timeout: 5), "It was used: the wait is counted anew")
         tapOnScreen(button.frame)
         XCTAssertTrue(waitForNonExistence(capsule, timeout: 5))
+    }
+
+    /// The word is only half as wide as in English.
+    @MainActor
+    func testRetryInTheCapsuleIsAsEasyToHitInChinese() throws {
+        let app = launchWaitingAndEmpty(language: "zh-Hans")
+        let button = app.buttons["showcase-btn-wait"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 10))
+        tapOnScreen(button.frame)
+        let retry = app.buttons["btn-pill-retry"].firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 16))
+        XCTAssertEqual(retry.label, "重试")
+        XCTAssertGreaterThanOrEqual(retry.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(retry.frame.width, 44)
+        attachScreenshot(named: "Waiting_Capsule_Retry_Chinese")
     }
 
     /// The ring says that something goes on, so it turns with Reduce Motion too. The bars then stand still.
@@ -619,11 +635,12 @@ extension AntigravityInteractiveUITests {
 
     private func launchWaitingAndEmpty(
         appearance: String = "dark",
-        text: String = AntigravityInteractiveUITests.normalText
+        text: String = AntigravityInteractiveUITests.normalText,
+        language: String = "en"
     ) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = [
-            "--ui-showcase", "waiting-and-empty", "--ui-appearance", appearance, "--ui-language", "en",
+            "--ui-showcase", "waiting-and-empty", "--ui-appearance", appearance, "--ui-language", language,
             "-UIPreferredContentSizeCategoryName", text,
         ]
         app.launchEnvironment["ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT"] = "1"

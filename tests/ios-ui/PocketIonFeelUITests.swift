@@ -112,10 +112,136 @@ final class PocketIonFeelUITests: XCTestCase {
         XCTAssertEqual(felt(app), "sent failed")
     }
 
-    private func messagesSent(to server: EmbeddedDesktopMockServer) -> Int {
-        server.requestLogSnapshot(matching: "SendUserCascadeMessage", last: 100)
-            .components(separatedBy: "SendUserCascadeMessage").count - 1
+    @MainActor
+    func testAMenuPlaysForAnotherValueOnly() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-showcase", "UE06_NEW_CONVERSATION", "--ui-language", "en", "--ui-feel-log"]
+        app.launch()
+        let project = app.buttons["draft-project-selector"].firstMatch
+        XCTAssertTrue(project.waitForExistence(timeout: 15))
+        pick("No project", from: project, in: app)
+        expect("changed", app)
+        pick("No project", from: project, in: app)
+        XCTAssertEqual(felt(app), "changed", "It has none already")
+
+        let computer = app.buttons["draft-host-selector"].firstMatch
+        pick("MacBook Pro", from: computer, in: app)
+        XCTAssertEqual(felt(app), "changed", "It runs there already")
+        pick("Office iMac", from: computer, in: app)
+        expect("changed changed", app)
     }
+
+    @MainActor
+    func testACodeThatIsReadPlaysNothingBeforeItIsConnected() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-showcase", "pair-qr-back-online", "--ui-language", "en", "--ui-feel-log"]
+        app.launchEnvironment["ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT"] = "1"
+        app.launch()
+        let retry = app.buttons["btn-qr-retry"].firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 15))
+        retry.tap()
+        XCTAssertTrue(app.staticTexts["showcase-accepted-code"].waitForExistence(timeout: 5))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertEqual(felt(app), "nothing")
+    }
+
+    @MainActor
+    func testAPermissionThatIsRefusedPlaysOnceHoweverOftenItIsTried() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        let app = launch(on: server)
+        let sidebar = app.buttons["btn-sidebar"]
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 15))
+        sidebar.tap()
+        let row = app.buttons["drawer-conv-cid-sample-review"]
+        XCTAssertTrue(row.waitForExistence(timeout: 15))
+        row.tap()
+        let add = app.descendants(matching: .any)["composer-btn-add-context"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 15))
+        add.tap()
+        let permission = app.buttons["ctx-menu-permission"]
+        XCTAssertTrue(permission.waitForExistence(timeout: 5))
+        permission.tap()
+        let turbo = app.buttons["preset-option-turbo"]
+        XCTAssertTrue(turbo.waitForExistence(timeout: 5))
+
+        let write = "UpdateConversationAnnotations"
+        server.setAnswer(to: write, status: 500)
+        let before = requests(write, to: server)
+        turbo.tap()
+        let failure = app.descendants(matching: .any)["permissions-sheet-sync-error"].firstMatch
+        XCTAssertTrue(failure.waitForExistence(timeout: 20))
+        expect("changed failed", app)
+
+        let tries = requests(write, to: server)
+        XCTAssertGreaterThan(tries, before)
+        app.buttons["Retry"].firstMatch.tap()
+        let end = Date().addingTimeInterval(20)
+        while requests(write, to: server) == tries, Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        XCTAssertGreaterThan(requests(write, to: server), tries, "Retry must send it again")
+        XCTAssertTrue(failure.waitForExistence(timeout: 20), "It failed again")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        XCTAssertEqual(felt(app), "changed failed")
+    }
+
+    @MainActor
+    func testAnAutomationPlaysForItsMenusAndForWhatTheComputerRefuses() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        // It is created, but stays off, so the list offers Resume.
+        server.setRefusingToEnableSidecars(true)
+        let app = launch(on: server)
+        let sidebar = app.buttons["btn-sidebar"]
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 15))
+        sidebar.tap()
+        let automations = app.buttons["drawer-nav-automations"]
+        XCTAssertTrue(automations.waitForExistence(timeout: 5))
+        automations.tap()
+        let new = app.buttons["btn-automations-new"]
+        XCTAssertTrue(new.waitForExistence(timeout: 6))
+        new.tap()
+        let instructions = app.descendants(matching: .any)["field-automation-editor-prompt"].firstMatch
+        XCTAssertTrue(instructions.waitForExistence(timeout: 6))
+        instructions.tap()
+        instructions.typeText("Summarize open reviews")
+        XCTAssertEqual(felt(app), "nothing")
+
+        let howOften = app.buttons["picker-automation-editor-repeat"]
+        pick("Every week", from: howOften, in: app)
+        expect("changed", app)
+        pick("Every week", from: howOften, in: app)
+        XCTAssertEqual(felt(app), "changed", "It was every week already")
+
+        let create = app.buttons["btn-automation-editor-submit"]
+        create.tap()
+        let resume = app.buttons["Resume"].firstMatch
+        XCTAssertTrue(resume.waitForExistence(timeout: 20))
+        // Whether creating it took long enough to be felt is up to the Mac.
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        let before = felt(app)
+        XCTAssertFalse(before.contains("failed"), before)
+        resume.tap()
+        expect(before + " failed", app)
+    }
+
+    @MainActor
+    private func pick(_ item: String, from menu: XCUIElement, in app: XCUIApplication) {
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.tap()
+        // The button of the menu has the chosen title too.
+        let choice = app.buttons.matching(
+            NSPredicate(format: "label == %@ AND identifier != %@", item, menu.identifier)
+        ).firstMatch
+        XCTAssertTrue(choice.waitForExistence(timeout: 5), item)
+        choice.tap()
+        XCTAssertTrue(choice.waitForNonExistence(timeout: 5), "The menu closes")
+    }
+
+    private func requests(_ method: String, to server: EmbeddedDesktopMockServer) -> Int {
+        server.requestLogSnapshot(matching: method, last: 400).components(separatedBy: method).count - 1
+    }
+
+    private func messagesSent(to server: EmbeddedDesktopMockServer) -> Int { requests("SendUserCascadeMessage", to: server) }
 
     @MainActor
     private func launch(on server: EmbeddedDesktopMockServer) -> XCUIApplication {

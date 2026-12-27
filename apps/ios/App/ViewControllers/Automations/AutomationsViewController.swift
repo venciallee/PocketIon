@@ -336,6 +336,7 @@ public struct AutomationsViewController: View {
     }
 
     private func selectHostScopeDeferred(_ scope: AgentsHostFilterScope) {
+        if store.selectedHostScope != scope { AntigravityHaptics.changed() }
         store.scheduleHostScopeSwitchFromMenu(scope, entryPoint: .automationsPicker)
     }
 

@@ -417,6 +417,7 @@ public struct AboutPocketIonView: View {
         let toast = ActionFeedback.failed(
             en: PocketIonWords.couldnt("check for updates", .english) + ". Check your connection.",
             zh: PocketIonWords.couldnt("检查更新", .zhHans) + "，请检查网络连接。",
+            needs: .network,
             retryActionId: "retry_update_check"
         )
         failedCheckToast = toast.id

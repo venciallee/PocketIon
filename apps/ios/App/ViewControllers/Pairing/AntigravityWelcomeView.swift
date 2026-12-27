@@ -722,21 +722,17 @@ public struct AntigravityWelcomeView: View {
             deepLinkedConversationId: parsed?.conversationId
         )
         onConnectedCallback?()
-        let start = ContinuousClock.now
         Task {
-            let ok = await activeStore.connectCloudRelay(
-                relayURLString: effectiveURL,
-                sessionCookie: payload.cookieHeader,
-                authUser: payload.authUser,
-                relayApiKey: payload.relayApiKey,
-                ignoreCachedRelayApiKey: (payload.relayApiKey?.isEmpty == false)
-            )
-            if ok {
-                AntigravityHaptics.ended(worked: true, since: start)
-                onConnectedCallback?()
-            } else if activeStore.connectionErrorText != nil {
-                AntigravityHaptics.failed()
+            let ok = await activeStore.feelConnecting {
+                await activeStore.connectCloudRelay(
+                    relayURLString: effectiveURL,
+                    sessionCookie: payload.cookieHeader,
+                    authUser: payload.authUser,
+                    relayApiKey: payload.relayApiKey,
+                    ignoreCachedRelayApiKey: (payload.relayApiKey?.isEmpty == false)
+                )
             }
+            if ok { onConnectedCallback?() }
         }
     }
 
@@ -758,12 +754,10 @@ public struct AntigravityWelcomeView: View {
                 onConnectedCallback?()
             }
             Task {
-                let ok = await activeStore.connectWithPairingURI(trimmed, fallbackCookie: "")
-                if ok {
-                    onConnectedCallback?()
-                } else if activeStore.connectionErrorText != nil {
-                    AntigravityHaptics.failed()
+                let ok = await activeStore.feelConnecting {
+                    await activeStore.connectWithPairingURI(trimmed, fallbackCookie: "")
                 }
+                if ok { onConnectedCallback?() }
             }
             return
         }
@@ -778,11 +772,13 @@ public struct AntigravityWelcomeView: View {
         let effectiveURL = target.isEmpty ? SAPISIDHashGenerator.defaultOrigin : target
 
         if let cached = await store.loadSavedSessionCookie(), !cached.cookie.isEmpty {
-            let ok = await store.connectCloudRelay(
-                relayURLString: effectiveURL,
-                sessionCookie: cached.cookie,
-                authUser: cached.authUser
-            )
+            let ok = await store.feelConnecting(asksToSignIn: true) {
+                await store.connectCloudRelay(
+                    relayURLString: effectiveURL,
+                    sessionCookie: cached.cookie,
+                    authUser: cached.authUser
+                )
+            }
             if ok {
                 onConnected?()
                 return
@@ -793,8 +789,6 @@ public struct AntigravityWelcomeView: View {
             ) {
                 shouldClearGoogleCookiesOnSignIn = false
                 presentModalSheet(.googleSignIn)
-            } else if store.connectionErrorText != nil {
-                AntigravityHaptics.failed()
             }
             return
         }

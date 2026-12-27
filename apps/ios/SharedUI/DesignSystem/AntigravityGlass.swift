@@ -425,7 +425,10 @@ public struct AntigravityFloatingLoadingPill: View {
                         .fontWeight(.semibold)
                         .foregroundStyle(AntigravityTheme.accentPeriwinkle)
                         .lineLimit(1)
-                        .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
+                        .frame(
+                            minWidth: PocketIonMetrics.minTouchTargetPt,
+                            minHeight: PocketIonMetrics.minTouchTargetPt
+                        )
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(AntigravityTactileButtonStyle())

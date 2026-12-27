@@ -617,7 +617,9 @@ public struct AntigravityApp: App {
                     }.value
                 }
                 let webCookie = await CloudRelayCookieExtractor.readGoogleCookieHeader() ?? ""
-                let ok = await activeStore.connectWithPairingURI(rawURL, fallbackCookie: webCookie)
+                let ok = await activeStore.feelConnecting {
+                    await activeStore.connectWithPairingURI(rawURL, fallbackCookie: webCookie)
+                }
                 if ok {
                     if case .cascadeChat = activeStore.activeRoute {
                         // Keep deep-linked conversation open (`?p=c%2F<cascadeId>`)

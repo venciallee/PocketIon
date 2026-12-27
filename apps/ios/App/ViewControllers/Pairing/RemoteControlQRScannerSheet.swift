@@ -250,7 +250,7 @@ public struct RemoteControlQRScannerSheet: View {
         let isNew = next != scan
         scan = next
         if let code = next.codeToPair {
-            AntigravityHaptics.worked()
+            // Nothing is connected yet: the page behind plays how that ends.
             onScannedQR(code)
         } else if let notice = next.notice, isAct || isNew {
             // Also when it is the same as before: without it a second try seems to do nothing.

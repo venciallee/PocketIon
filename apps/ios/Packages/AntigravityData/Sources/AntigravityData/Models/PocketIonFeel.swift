@@ -22,6 +22,14 @@ public enum PocketIonFeel: String, CaseIterable, Sendable {
         guard worked else { return .failed }
         return waited >= PocketIonSpec.Wait.show ? .worked : nil
     }
+
+    /// What runs now was started by the Retry of an act that failed.
+    @TaskLocal static var isTryingAgain = false
+
+    /// Runs what Retry does. It is the same act, so when it fails again and the first time was felt, nothing is.
+    @MainActor public static func tryingAgain(_ act: () -> Void) {
+        $isTryingAgain.withValue(true) { act() }
+    }
 }
 
 /// The time a wait is measured with. A test sets its own.

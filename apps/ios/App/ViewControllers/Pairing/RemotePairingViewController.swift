@@ -2022,21 +2022,17 @@ public struct RemotePairingViewController: View {
         )
         let activeStore = store
         let onConnectedCallback = onConnected
-        let start = ContinuousClock.now
         Task {
-            let ok = await activeStore.connectCloudRelay(
-                relayURLString: effectiveURL,
-                sessionCookie: payload.cookieHeader,
-                authUser: payload.authUser,
-                relayApiKey: payload.relayApiKey,
-                ignoreCachedRelayApiKey: (payload.relayApiKey?.isEmpty == false)
-            )
-            if ok {
-                AntigravityHaptics.ended(worked: true, since: start)
-                onConnectedCallback?()
-            } else if activeStore.connectionErrorText != nil {
-                AntigravityHaptics.failed()
+            let ok = await activeStore.feelConnecting {
+                await activeStore.connectCloudRelay(
+                    relayURLString: effectiveURL,
+                    sessionCookie: payload.cookieHeader,
+                    authUser: payload.authUser,
+                    relayApiKey: payload.relayApiKey,
+                    ignoreCachedRelayApiKey: (payload.relayApiKey?.isEmpty == false)
+                )
             }
+            if ok { onConnectedCallback?() }
         }
     }
 
@@ -2046,12 +2042,10 @@ public struct RemotePairingViewController: View {
         store.connectionErrorText = nil
         if RemoteHostInstance.isDirectLANPairingURI(trimmed) {
             Task {
-                let ok = await store.connectWithPairingURI(trimmed, fallbackCookie: "")
-                if ok {
-                    onConnected?()
-                } else if store.connectionErrorText != nil {
-                    AntigravityHaptics.failed()
+                let ok = await store.feelConnecting {
+                    await store.connectWithPairingURI(trimmed, fallbackCookie: "")
                 }
+                if ok { onConnected?() }
             }
             return
         }
@@ -2074,11 +2068,13 @@ public struct RemotePairingViewController: View {
 
         // 1. Reuse existing saved Keychain Google session cookie if already signed in and not expired
         if let cached = await store.loadSavedSessionCookie(), !cached.cookie.isEmpty {
-            let ok = await store.connectCloudRelay(
-                relayURLString: effectiveURL,
-                sessionCookie: cached.cookie,
-                authUser: cached.authUser
-            )
+            let ok = await store.feelConnecting(asksToSignIn: true) {
+                await store.connectCloudRelay(
+                    relayURLString: effectiveURL,
+                    sessionCookie: cached.cookie,
+                    authUser: cached.authUser
+                )
+            }
             if ok {
                 onConnected?()
                 return
@@ -2090,8 +2086,6 @@ public struct RemotePairingViewController: View {
                 errorText: store.connectionErrorText
             ) {
                 presentModalSheet(.googleSignIn)
-            } else if store.connectionErrorText != nil {
-                AntigravityHaptics.failed()
             }
             return
         }

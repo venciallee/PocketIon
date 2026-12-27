@@ -8,13 +8,27 @@ extension AntigravitySessionStore {
         _ feedback: ActionFeedback,
         onAction: (@MainActor () -> Void)? = nil
     ) {
-        actionFeedbackHoldTask?.cancel()
-        actionFeedbackHoldTask = nil
-        guard feedback.tone != .progress else { return showActionFeedback(feedback, onAction: onAction) }
-        afterActionFeedbackRing { [weak self] in self?.showActionFeedback(feedback, onAction: onAction) }
+        // What worked is on the page as well. Only its toast says that something failed, so that one keeps its turn.
+        for id in waitingToasts.filter({ $0.value.tone != .error }).keys { cancelWaitingToast(id: id) }
+        // A ring that was seen stays for `Wait.hold` before what came of it takes its place.
+        let left = LoadingPhase.hold(shown: actionFeedbackRingShownAt.map { waitClock.now() - $0 })
+        guard feedback.tone != .progress, waitingToasts.isEmpty, left > 0 else {
+            return showActionFeedback(feedback, onAction: onAction)
+        }
+        waitingToasts[feedback.id] = (feedback.tone, Task { @MainActor [weak self] in
+            await self?.waitClock.sleep(left)
+            guard !Task.isCancelled, let self else { return }
+            self.waitingToasts[feedback.id] = nil
+            self.showActionFeedback(feedback, onAction: onAction)
+        })
+    }
+
+    private func cancelWaitingToast(id: String) {
+        waitingToasts.removeValue(forKey: id)?.task.cancel()
     }
 
     private func showActionFeedback(_ feedback: ActionFeedback, onAction: (@MainActor () -> Void)?) {
+        if feedback.tone == .error, !PocketIonFeel.isTryingAgain { isLastFailureFelt = false }
         unfeltToast = feelOfToast(feedback, replacing: currentActionFeedback)
         if let isToastCovered { isActionFeedbackHeld = isToastCovered() }
         currentActionFeedback = feedback
@@ -22,17 +36,6 @@ extension AntigravitySessionStore {
         actionFeedbackRingShownAt = feedback.tone == .progress ? waitClock.now() : nil
         restartActionFeedbackTimer()
         if !isActionFeedbackHeld { feelToastNow() }
-    }
-
-    /// A ring that was seen stays for `Wait.hold` before what came of it takes its place. Without one, at once.
-    private func afterActionFeedbackRing(_ next: @escaping @MainActor () -> Void) {
-        let left = LoadingPhase.hold(shown: actionFeedbackRingShownAt.map { waitClock.now() - $0 })
-        guard left > 0 else { return next() }
-        actionFeedbackHoldTask = Task { @MainActor [weak self] in
-            await self?.waitClock.sleep(left)
-            guard !Task.isCancelled else { return }
-            next()
-        }
     }
 
     /// VoiceOver. While it is on, a toast with a button stays until it is closed.
@@ -68,7 +71,9 @@ extension AntigravitySessionStore {
 
     internal func noticeFeedbackId(_ revision: UInt64) -> String { "notice-\(revision)" }
 
+    /// - Parameter id: also of a toast that still waits. Without one, the toast that is shown.
     public func dismissActionFeedback(id: String? = nil) {
+        if let id { cancelWaitingToast(id: id) }
         let closedId = currentActionFeedback?.id
         if let id, closedId != id {
             return
@@ -85,9 +90,10 @@ extension AntigravitySessionStore {
     }
 
     public func invokeCurrentActionFeedbackAction() {
-        let handler = actionFeedbackActionHandler
+        guard let handler = actionFeedbackActionHandler else { return dismissActionFeedback() }
+        let isRetry = currentActionFeedback?.tone == .error
         dismissActionFeedback()
-        handler?()
+        if isRetry { PocketIonFeel.tryingAgain(handler) } else { handler() }
     }
 
     public func notifyConversationIdCopied(_ cascadeId: String) {
@@ -174,63 +180,5 @@ extension AntigravitySessionStore {
             failure.message(computer: hostName, language: .english),
             failure.message(computer: hostName, language: .zhHans)
         )
-    }
-
-    /// Runs "Sync latest messages" from the conversation menu with unified toast feedback:
-    /// shows "Syncing…" once that takes a moment, clears it if new messages arrive, or posts "Up to date"
-    /// when nothing new arrived.
-    public func syncLatestMessagesWithFeedback(_ cascadeId: String) async {
-        guard !cascadeId.isEmpty else { return }
-        let beforeSteps = stepsByCascadeId[cascadeId] ?? []
-        let beforeCount = beforeSteps.count
-        let beforeLastIndex = beforeSteps.last?.stepIndex ?? -1
-        let operationKey = "sync:\(cascadeId)"
-
-        if !isVerificationMode && (hasPairedBackend || isLiveBackendConnected) && !activeHost.isOnline && rpcClient == nil {
-            let reason = resolveActionFailureReason(nil)
-            postActionFeedback(
-                .failedSync(reasonEn: reason.en, reasonZh: reason.zh),
-                onAction: { [weak self] in
-                    guard let self else { return }
-                    Task { @MainActor in
-                        await self.syncLatestMessagesWithFeedback(cascadeId)
-                    }
-                }
-            )
-            return
-        }
-
-        let syncingFeedback = ActionFeedback.syncing()
-        schedulePendingActionFeedback(operationKey: operationKey, feedback: syncingFeedback)
-        await refreshStepsForCascade(cascadeId)
-        cancelPendingActionFeedback(operationKey: operationKey)
-        guard !Task.isCancelled else { return dismissActionFeedback(id: syncingFeedback.id) }
-
-        if let errorText = stepLoadErrorText, !errorText.isEmpty {
-            let reason = resolveActionFailureReason(nil)
-            postActionFeedback(
-                .failedSync(reasonEn: reason.en, reasonZh: reason.zh),
-                onAction: { [weak self] in
-                    guard let self else { return }
-                    Task { @MainActor in
-                        await self.syncLatestMessagesWithFeedback(cascadeId)
-                    }
-                }
-            )
-            return
-        }
-
-        let afterSteps = stepsByCascadeId[cascadeId] ?? []
-        let afterCount = afterSteps.count
-        let afterLastIndex = afterSteps.last?.stepIndex ?? -1
-        if afterCount > beforeCount || afterLastIndex > beforeLastIndex {
-            guard currentActionFeedback?.id == syncingFeedback.id else { return }
-            afterActionFeedbackRing { [weak self] in
-                self?.dismissActionFeedback(id: syncingFeedback.id)
-                self?.feel(.worked)
-            }
-        } else {
-            postActionFeedback(.upToDate())
-        }
     }
 }

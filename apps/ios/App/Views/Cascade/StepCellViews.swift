@@ -415,6 +415,7 @@ public struct UserPromptContextBubbleView: View {
 
                         if canSendNow, let store {
                             Button {
+                                AntigravityHaptics.sent()
                                 Task { await store.replayPendingOutboxNow() }
                             } label: {
                                 Text(lang.t("Send now", "立即发送"))

@@ -849,11 +849,16 @@ public struct AutomationEditSheetView: View {
         .accessibilityIdentifier("label-automation-trigger")
     }
 
+    private func pickModel(_ modelArg: String?, label: String) {
+        if modelArg != selectedModelArg { AntigravityHaptics.changed() }
+        selectedModelArg = modelArg
+        selectedModelLabel = label
+    }
+
     private var modelMenu: some View {
         Menu {
             Button {
-                selectedModelArg = nil
-                selectedModelLabel = store.selectedModelConfig.displayName
+                pickModel(nil, label: store.selectedModelConfig.displayName)
             } label: {
                 let defaultTitle = lang.t(
                     "\(store.selectedModelConfig.displayName) (Default)",
@@ -868,8 +873,7 @@ public struct AutomationEditSheetView: View {
             Divider()
             ForEach(enabledModels) { model in
                 Button {
-                    selectedModelArg = model.modelId
-                    selectedModelLabel = model.displayName
+                    pickModel(model.modelId, label: model.displayName)
                 } label: {
                     if selectedModelArg == model.modelId {
                         Label(model.displayName, systemImage: "checkmark")
@@ -951,7 +955,6 @@ public struct AutomationEditSheetView: View {
         // The verification scenes have no host to save to.
         guard didSave || store.isVerificationMode else {
             saveError = store.automationsErrorText ?? PocketIonWords.couldnt(lang.t("save the automation", "保存自动化"), lang)
-            AntigravityHaptics.failed()
             return
         }
         AntigravityHaptics.ended(worked: true, since: start)

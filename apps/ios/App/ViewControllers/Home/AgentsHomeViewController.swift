@@ -1067,7 +1067,7 @@ public struct AgentsHomeViewController: View {
             }
             guard !Task.isCancelled else { return }
             presentation.endRequests(allApproved: approvedCount == targets.count)
-            if failedCount + approvedCount > 0 {
+            if failedCount == 0 ? approvedCount > 0 : isCurrentHostOnline {
                 AntigravityHaptics.ended(worked: failedCount == 0, since: start)
             }
             await presentation.leave(batch: batch, isButtonBatch: true)
@@ -1092,9 +1092,8 @@ public struct AgentsHomeViewController: View {
             case .approved:
                 AntigravityHaptics.ended(worked: true, since: start)
                 await presentation.leave(batch: batch, isButtonBatch: false)
-            case .failed, .changed:
-                AntigravityHaptics.failed()
-            case .checking, .skippedQuestion:
+            // The first time was felt with the others.
+            case .failed, .changed, .checking, .skippedQuestion:
                 break
             }
         }
@@ -1810,6 +1809,7 @@ private struct HomeHostSwitcherMenuView: View {
     /// delegating to a store-owned task so navigating away never drops the host switch.
     private func selectHostScopeAfterMenuCollapse(_ target: AgentsHostFilterScope) {
         guard store.selectedHostScope != target else { return }
+        AntigravityHaptics.changed()
         store.scheduleHostScopeSwitchFromMenu(target, entryPoint: .homeMenu)
     }
 

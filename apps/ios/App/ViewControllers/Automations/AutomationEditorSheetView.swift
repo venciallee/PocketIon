@@ -146,19 +146,28 @@ struct AutomationEditorSheetView: View {
         .googleSignInSheet(isPresented: $isShowingSignIn, store: store) { submitError = nil }
     }
 
+    private func pickModel(_ modelArg: String?, label: String) {
+        if modelArg != selectedModelArg { AntigravityHaptics.changed() }
+        selectedModelArg = modelArg
+        selectedModelLabel = label
+    }
+
+    private func pickProject(_ token: String) {
+        if token != selectedProjectToken { AntigravityHaptics.changed() }
+        selectedProjectToken = token
+    }
+
     private var modelMenu: some View {
         Menu {
             Button {
-                selectedModelArg = nil
-                selectedModelLabel = store.selectedModelConfig.displayName
+                pickModel(nil, label: store.selectedModelConfig.displayName)
             } label: {
                 Text(lang.t("\(store.selectedModelConfig.displayName) (Default)", "\(store.selectedModelConfig.displayName)（默认）"))
             }
             Divider()
             ForEach(store.availableModels.filter { !$0.isDisabled }) { model in
                 Button {
-                    selectedModelArg = model.modelId
-                    selectedModelLabel = model.displayName
+                    pickModel(model.modelId, label: model.displayName)
                 } label: {
                     if selectedModelArg == model.modelId {
                         Label(model.displayName, systemImage: "checkmark")
@@ -182,18 +191,18 @@ struct AutomationEditorSheetView: View {
     private var projectMenu: some View {
         Menu {
             Button(lang.t("None", "无")) {
-                selectedProjectToken = Self.defaultProjectToken
+                pickProject(Self.defaultProjectToken)
             }
             if !runsInCloud {
                 Button(lang.t("All projects", "所有项目")) {
-                    selectedProjectToken = Self.allProjectsToken
+                    pickProject(Self.allProjectsToken)
                 }
             }
             if !projects.isEmpty {
                 Divider()
                 ForEach(projects) { proj in
                     Button(proj.name) {
-                        selectedProjectToken = proj.name
+                        pickProject(proj.name)
                     }
                 }
             }
@@ -233,8 +242,9 @@ struct AutomationEditorSheetView: View {
             enableImmediately: true,
             instanceUuidOverride: runsInCloud ? DirectOnePlatformCodec.cloudTriggerOriginUuid : nil
         )
-        AntigravityHaptics.ended(worked: success, since: start)
+        // The store plays what was refused.
         if success {
+            AntigravityHaptics.ended(worked: true, since: start)
             onDismiss()
         } else {
             submitError = store.automationsErrorText ?? PocketIonWords.couldnt(lang.t("save the automation", "保存自动化"), lang)

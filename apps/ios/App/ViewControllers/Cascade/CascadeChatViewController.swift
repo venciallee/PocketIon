@@ -3422,7 +3422,7 @@ public struct CascadeChatViewController: View {
                 reconnectingReadSince = nil
                 guard let since = activeReadTimeout else { return }
                 do {
-                    try await Task.sleep(for: .seconds(max(0, 10 + since.timeIntervalSinceNow)))
+                    try await Task.sleep(for: .seconds(max(0, PocketIonSpec.Wait.wayOut + since.timeIntervalSinceNow)))
                     try Task.checkCancellation()
                     reconnectingReadSince = since
                 } catch { return }
@@ -4852,6 +4852,7 @@ private struct CascadeDraftTargetSelectorBarView: View {
         HomeSelectorPillRowLayout(spacing: PocketIonSpec.NewPage.pills) {
             Menu {
                 Button {
+                    if !isNoProj { AntigravityHaptics.changed() }
                     performAfterMenuCollapse {
                         store.updatePendingDraftProject(AntigravityCloudDetector.noProjectDisplayName)
                     }
@@ -4865,12 +4866,14 @@ private struct CascadeDraftTargetSelectorBarView: View {
                 if !projects.isEmpty {
                     Divider()
                     ForEach(projects) { proj in
+                        let isSelected = !isNoProj && (draft.projectSlug == proj.id || draft.projectSlug == proj.name)
                         Button {
+                            if !isSelected { AntigravityHaptics.changed() }
                             performAfterMenuCollapse {
                                 store.updatePendingDraftProject(proj.id)
                             }
                         } label: {
-                            if !isNoProj && (draft.projectSlug == proj.id || draft.projectSlug == proj.name) {
+                            if isSelected {
                                 Label(proj.name, systemImage: "checkmark")
                             } else {
                                 Text(proj.name)
@@ -4899,6 +4902,7 @@ private struct CascadeDraftTargetSelectorBarView: View {
                             let status = store.shownHostStatus(for: .localHost(id: host.instanceId, name: host.hostname))
                             let hostOnline = status.state != .offline
                             Button {
+                                if !isSelected { AntigravityHaptics.changed() }
                                 performAfterMenuCollapse {
                                     store.updatePendingDraftHost(instanceId: host.instanceId, hostname: host.hostname)
                                 }

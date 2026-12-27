@@ -593,8 +593,7 @@ struct RemoteFolderPickerPage: View {
                 pendingMissingPathToCreate = normalized
             }
         } catch {
-            createFolderError = failureSentence(error)
-            AntigravityHaptics.failed()
+            sayThatItFailed(error)
         }
     }
 
@@ -618,8 +617,7 @@ struct RemoteFolderPickerPage: View {
             AntigravityHaptics.ended(worked: true, since: start)
             await loadDirectory(path: created)
         } catch {
-            createFolderError = failureSentence(error)
-            AntigravityHaptics.failed()
+            sayThatItFailed(error)
         }
     }
 
@@ -635,9 +633,13 @@ struct RemoteFolderPickerPage: View {
             AntigravityHaptics.ended(worked: true, since: start)
             onSelectFolder(created)
         } catch {
-            createFolderError = failureSentence(error)
-            AntigravityHaptics.failed()
+            sayThatItFailed(error)
         }
+    }
+
+    private func sayThatItFailed(_ error: Error) {
+        createFolderError = failureSentence(error)
+        if store.isComputerThere(targetHostId) { AntigravityHaptics.failed() }
     }
 
     private func failureSentence(_ error: Error) -> String {

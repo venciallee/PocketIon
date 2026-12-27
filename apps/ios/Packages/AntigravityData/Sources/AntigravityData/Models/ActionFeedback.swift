@@ -20,6 +20,13 @@ public enum ActionFeedbackTone: String, Sendable, Equatable, Hashable {
     case error
 }
 
+/// What an act can't do without. While that isn't there it is no try, and its toast only says why it can't work now.
+public enum ActionFeedbackNeed: Sendable, Equatable, Hashable {
+    case nothing
+    case network
+    case computer
+}
+
 public struct ActionFeedbackAction: Sendable, Equatable, Hashable, Identifiable {
     public let id: String
     public let labelEn: String
@@ -86,6 +93,7 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
     public let action: ActionFeedbackAction?
     public let tone: ActionFeedbackTone
     public let autoDismissMilliseconds: UInt64?
+    public let needs: ActionFeedbackNeed
 
     public init(
         id: String = UUID().uuidString,
@@ -94,7 +102,8 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
         textZh: String,
         action: ActionFeedbackAction? = nil,
         tone: ActionFeedbackTone = .neutral,
-        autoDismissMilliseconds: UInt64? = nil
+        autoDismissMilliseconds: UInt64? = nil,
+        needs: ActionFeedbackNeed? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -102,6 +111,7 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
         self.textZh = textZh
         self.action = action
         self.tone = tone
+        self.needs = needs ?? Self.defaultNeed(of: kind)
         if let autoDismissMilliseconds {
             self.autoDismissMilliseconds = autoDismissMilliseconds
         } else {
@@ -117,6 +127,13 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
             return nil
         }
         return hasAction ? autoDismissWithActionMilliseconds : autoDismissNoActionMilliseconds
+    }
+
+    private static func defaultNeed(of kind: ActionFeedbackKind) -> ActionFeedbackNeed {
+        switch kind {
+        case .pin, .unpin, .archive, .unarchive, .markRead, .sync, .notice: return .computer
+        case .copyID, .general: return .nothing
+        }
     }
 
     /// How long it stays, `nil` until it is closed. With VoiceOver nobody reaches a button in three seconds,
@@ -256,42 +273,6 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
         )
     }
 
-    public static func syncing(id: String = UUID().uuidString) -> ActionFeedback {
-        ActionFeedback(
-            id: id,
-            kind: .sync,
-            textEn: "Syncing\u{2026}",
-            textZh: "正在同步\u{2026}",
-            tone: .progress
-        )
-    }
-
-    public static func upToDate(id: String = UUID().uuidString) -> ActionFeedback {
-        ActionFeedback(
-            id: id,
-            kind: .sync,
-            textEn: "Up to date",
-            textZh: "已是最新",
-            tone: .success
-        )
-    }
-
-    public static func failedSync(
-        id: String = UUID().uuidString,
-        reasonEn: String,
-        reasonZh: String,
-        retryActionId: String = "retry_sync"
-    ) -> ActionFeedback {
-        ActionFeedback(
-            id: id,
-            kind: .sync,
-            textEn: "Couldn’t sync \u{00B7} \(reasonEn)",
-            textZh: "无法同步 \u{00B7} \(reasonZh)",
-            action: ActionFeedbackAction(id: retryActionId, labelEn: PocketIonWords.retry(.english), labelZh: PocketIonWords.retry(.zhHans)),
-            tone: .error
-        )
-    }
-
     /// A list that was pulled and got nothing.
     public static func failedRefresh(
         id: String = UUID().uuidString,
@@ -326,7 +307,8 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
             action: failure.canRetry
                 ? ActionFeedbackAction(id: retryActionId, labelEn: PocketIonWords.retry(.english), labelZh: PocketIonWords.retry(.zhHans))
                 : nil,
-            tone: .error
+            tone: .error,
+            needs: .network
         )
     }
 
@@ -369,6 +351,7 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
         id: String = UUID().uuidString,
         en: String,
         zh: String,
+        needs: ActionFeedbackNeed,
         retryActionId: String?
     ) -> ActionFeedback {
         ActionFeedback(
@@ -384,7 +367,8 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
                 )
             },
             tone: .error,
-            autoDismissMilliseconds: retryActionId == nil ? autoDismissNoticeMilliseconds : nil
+            autoDismissMilliseconds: retryActionId == nil ? autoDismissNoticeMilliseconds : nil,
+            needs: needs
         )
     }
 

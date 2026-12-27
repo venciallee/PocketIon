@@ -669,6 +669,7 @@ final class ActionFeedbackTests: XCTestCase {
         let failed = ActionFeedback.failed(
             en: "Couldn’t share the diagram",
             zh: "无法分享这张图表",
+            needs: .nothing,
             retryActionId: "retry_share_diagram"
         )
         XCTAssertEqual(failed.tone, .error)
@@ -677,7 +678,7 @@ final class ActionFeedbackTests: XCTestCase {
         XCTAssertEqual(failed.autoDismissMilliseconds, PocketIonSpec.Toast.withAction)
 
         // Where the button is on the page there is none in the toast, and more time to read.
-        let withoutButton = ActionFeedback.failed(en: "Couldn’t share", zh: "无法分享", retryActionId: nil)
+        let withoutButton = ActionFeedback.failed(en: "Couldn’t share", zh: "无法分享", needs: .nothing, retryActionId: nil)
         XCTAssertNil(withoutButton.action)
         XCTAssertEqual(withoutButton.autoDismissMilliseconds, PocketIonSpec.Toast.notice)
     }

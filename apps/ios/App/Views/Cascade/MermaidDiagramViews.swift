@@ -1183,6 +1183,7 @@ internal struct MermaidFullScreenModalView: View {
         let toast = ActionFeedback.failed(
             en: "Couldn’t share the diagram",
             zh: "无法分享这张图表",
+            needs: .nothing,
             retryActionId: "retry_share_diagram"
         )
         failedShareToast = toast.id

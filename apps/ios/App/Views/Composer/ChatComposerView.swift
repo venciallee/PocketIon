@@ -1527,6 +1527,7 @@ public struct ChatComposerView: View {
                 Section(lang.t("Voice Dictation Language", "语音识别语言")) {
                     ForEach(VoiceDictationLanguage.allCases) { option in
                         Button {
+                            if voiceManager.preferredLanguage != option { AntigravityHaptics.changed() }
                             voiceManager.selectLanguage(
                                 option,
                                 existingDraft: currentDraftText,

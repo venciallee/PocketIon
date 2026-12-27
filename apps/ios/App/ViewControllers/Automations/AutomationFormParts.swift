@@ -179,7 +179,10 @@ struct AutomationMenuChoice: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            if !isSelected { AntigravityHaptics.changed() }
+            action()
+        } label: {
             if isSelected {
                 Label(title, systemImage: "checkmark")
             } else {
