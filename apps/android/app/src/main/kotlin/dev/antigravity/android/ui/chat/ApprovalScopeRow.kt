@@ -40,10 +40,11 @@ internal fun ApprovalScopeAnswers(
     onAlwaysAllow: (() -> Unit)?,
     remembers: String?,
     enabled: Boolean,
+    modifier: Modifier = Modifier,
 ) {
     if (onAllowInConversation == null && onAlwaysAllow == null) return
     val style = LocalPocketIonStyle.current
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = modifier.fillMaxWidth()) {
         HalvesOrRows(spacing = style.spacing.s8) {
             onAllowInConversation?.let {
                 ScopeAnswer(UeWords.allowHere(LocalAppLanguage.current), "menu-approval-allow-chat", enabled, it)

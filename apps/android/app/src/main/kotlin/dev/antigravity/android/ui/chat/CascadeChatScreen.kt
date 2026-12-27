@@ -20,11 +20,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -1047,7 +1049,7 @@ fun CascadeChatScreen(
         val hasMessage = trimmedFeedback.isNotEmpty() || attachments.isNotEmpty()
         if (!takesAnswer(step)) return
         if (coordinator.isVerificationMode) {
-            coordinator.chatStore.resolveWaitingInteractionLocally(
+            coordinator.answerRequestLocally(
                 cascadeId = activeCascadeId,
                 stepIndex = step.stepIndex,
                 approved = decision != InteractionDecision.Reject,
@@ -2706,7 +2708,7 @@ fun CascadeChatScreen(
             isContentScrollable = isTimelineContentScrollable,
         )
         val pullToRefreshPolicy = evaluateChatPullToRefreshPolicy(
-            isVerificationMode = coordinator.isVerificationMode,
+            isVerificationMode = coordinator.isPictureMode,
             hasPendingDraft = activePendingDraft != null,
             activeCascadeId = activeCascadeId,
             isUnsentLocalNewConversation = isUnsentLocalDraft,
@@ -4004,7 +4006,7 @@ fun CascadeChatScreen(
                             delay(KEYBOARD_REST_MS)
                             previousViewportHeight = currentHeight
                             if (AntigravityScrollOcclusionMetrics.lazyListDistanceFromBottomPx(listState.layoutInfo) > 1 &&
-                                !coordinator.isVerificationMode &&
+                                !coordinator.isPictureMode &&
                                 isAutoScrollPinnedToBottom &&
                                 !isUserDragging &&
                                 !isPreparingLocalBatch &&
@@ -4369,22 +4371,22 @@ fun CascadeChatScreen(
                 }
 
                 val coldRevealAlpha = remember(activeCascadeId) {
-                    Animatable(if (coordinator.isVerificationMode || style.reducedMotion || !hadEmptyCanvasBeforeContent) 1f else 0f)
+                    Animatable(if (coordinator.isPictureMode || style.reducedMotion || !hadEmptyCanvasBeforeContent) 1f else 0f)
                 }
                 val coldRevealOffsetPx = remember(activeCascadeId) {
-                    Animatable(if (coordinator.isVerificationMode || style.reducedMotion || !hadEmptyCanvasBeforeContent) 0f else 18f)
+                    Animatable(if (coordinator.isPictureMode || style.reducedMotion || !hadEmptyCanvasBeforeContent) 0f else 18f)
                 }
                 LaunchedEffect(
                     activeCascadeId,
                     renderedRows.isNotEmpty(),
                     isUnderBars,
-                    coordinator.isVerificationMode,
+                    coordinator.isPictureMode,
                     style.reducedMotion,
                 ) {
                     if (renderedRows.isNotEmpty() && !isUnderBars) {
                         hadEmptyCanvasBeforeContent = false
                         if (coldRevealAlpha.value < 1f) {
-                            if (coordinator.isVerificationMode || style.reducedMotion) {
+                            if (coordinator.isPictureMode || style.reducedMotion) {
                                 coldRevealAlpha.snapTo(1f)
                                 coldRevealOffsetPx.snapTo(0f)
                             } else {
@@ -4426,10 +4428,10 @@ fun CascadeChatScreen(
                         isReturningToPlace = false
                     }
 
-                    if (!coordinator.isVerificationMode && renderedRows.isNotEmpty()) {
+                    if (!coordinator.isPictureMode && renderedRows.isNotEmpty()) {
                         val isInitialAnchor = anchoredCascadeId != activeCascadeId
                         if (shouldSnapListToBottomOnTailFollow(
-                                isVerificationMode = coordinator.isVerificationMode,
+                                isVerificationMode = coordinator.isPictureMode,
                                 hasRenderedRows = renderedRows.isNotEmpty(),
                                 isInitialAnchor = isInitialAnchor,
                                 didBackfillHistoryPrepend = didBackfillHistoryPrepend,
@@ -4476,7 +4478,7 @@ fun CascadeChatScreen(
                 }
 
                 val opensAtInlineDemoApproval = shouldOpenDemoChatAtInlineApproval(
-                    isVerificationMode = coordinator.isVerificationMode,
+                    isVerificationMode = coordinator.isPictureMode,
                     hasPendingApproval = pendingWaitingStep != null,
                     hasRenderedRows = renderedRows.isNotEmpty(),
                 )
@@ -4995,7 +4997,7 @@ fun CascadeChatScreen(
                     LocalOpenSwarmBoardHandler provides onOpenSwarmBoard,
                     LocalIsParentListScrolling provides isChatListScrollingForMedia,
                 ) {
-                val allowTailRowFadeIn = !coordinator.isVerificationMode &&
+                val allowTailRowFadeIn = !coordinator.isPictureMode &&
                     !style.reducedMotion &&
                     hasSettledInitialScroll &&
                     isAutoScrollPinnedToBottom &&
@@ -5014,7 +5016,7 @@ fun CascadeChatScreen(
                             translationY = coldRevealOffsetPx.value
                         }
                         .keepsEndInView(listState) {
-                            !coordinator.isVerificationMode && isAutoScrollPinnedToBottom && !isUserDragging && !isPreparingLocalBatch
+                            !coordinator.isPictureMode && isAutoScrollPinnedToBottom && !isUserDragging && !isPreparingLocalBatch
                         }
                         .antigravityInteractiveScrollDismissIme()
                         .testTag("chat-steps-list"),
@@ -5130,7 +5132,7 @@ fun CascadeChatScreen(
                                     isOpen = isOpen || row.isExpanded,
                                     isTrailingItem = row.isTrailingItem,
                                     isSessionStreaming = isGroupStreaming,
-                                    isVerificationMode = coordinator.isVerificationMode,
+                                    isVerificationMode = coordinator.isPictureMode,
                                     resolvedOutcome = resolvedOutcome,
                                     workspacePath = activeSummary?.workspaceUri,
                                     onToggle = {
@@ -5151,7 +5153,7 @@ fun CascadeChatScreen(
                             is CascadeTimelineRow.ToolGroup -> {
                                 StepsRailToolGroupRow(
                                     row = row,
-                                    animated = !coordinator.isVerificationMode,
+                                    animated = !coordinator.isPictureMode,
                                     onToggle = {
                                         coordinator.chatStore.toggleEvidenceGroupExpanded(row.id)
                                     },
@@ -5171,7 +5173,7 @@ fun CascadeChatScreen(
                                     position = row.position,
                                     isLiveTail = row.isLiveTail,
                                     turnStartedAtEpochMs = null,
-                                    animated = !coordinator.isVerificationMode,
+                                    animated = !coordinator.isPictureMode,
                                     onOpenFileDiff = onOpenFileDiff,
                                     onOpenPlanReview = onOpenPlanReview,
                                     onOpenArtifactPreview = { uri -> inspectedArtifactUri = uri },
@@ -5225,7 +5227,7 @@ fun CascadeChatScreen(
                                     label = row.label,
                                     position = row.position,
                                     turnStartedAtEpochMs = activeTurnStartedAtEpochMs,
-                                    animated = !coordinator.isVerificationMode,
+                                    animated = !coordinator.isPictureMode,
                                 )
                             }
 
@@ -5318,7 +5320,7 @@ fun CascadeChatScreen(
                                     canRetryError = !isCascadeStreaming &&
                                         (step.isErrorMessageStep || step.showsStepError) &&
                                         terminalErrorStepIndex == step.stepIndex,
-                                    isVerificationMode = coordinator.isVerificationMode,
+                                    isVerificationMode = coordinator.isPictureMode,
                                     isSupersededWaiting = step.id in supersededWaitingStepIds,
                                     isDockedLiveApproval = !coordinator.isVerificationMode &&
                                         step.effectiveRequestedInteraction != null,
@@ -5651,7 +5653,7 @@ fun CascadeChatScreen(
                                     null
                                 },
                                 showClock = trailingLiveStatus.showsClock,
-                                animated = !coordinator.isVerificationMode,
+                                animated = !coordinator.isPictureMode,
                                 modifier = Modifier.testTag("row-live-running-turn"),
                             )
                         }
@@ -5708,7 +5710,7 @@ fun CascadeChatScreen(
                                 isNoInternet = isNoInternet,
                                 pendingOutboxCount = chatState.pendingOutboxCount,
                                 lastSyncedAtMs = lastSyncedAtMs(chatState.activeSteps, activeSummary),
-                                animated = !coordinator.isVerificationMode,
+                                animated = !coordinator.isPictureMode,
                                 modifier = Modifier.padding(
                                     top = ChatRowSpacingPolicy.WORK_LINE_TOP_DP.dp,
                                     bottom = ChatRowSpacingPolicy.WORK_LINE_BOTTOM_DP.dp,
@@ -5722,7 +5724,7 @@ fun CascadeChatScreen(
                             BackgroundTasksLine(
                                 count = runningTaskCount,
                                 isUnderLiveLine = trailingLiveStatus != null && !hasTrailingQueuedBubbles && !isOfflineReconnecting,
-                                animated = !coordinator.isVerificationMode,
+                                animated = !coordinator.isPictureMode,
                                 onClick = onOpenActivityCenter,
                                 modifier = Modifier.testTag("row-background-tasks"),
                             )
@@ -5762,7 +5764,7 @@ fun CascadeChatScreen(
                 }
 
                 AntigravityScrollToBottomOverlay(
-                    visible = (coordinator.isVerificationMode || hasSettledInitialScroll || !isAutoScrollPinnedToBottom) &&
+                    visible = (coordinator.isPictureMode || hasSettledInitialScroll || !isAutoScrollPinnedToBottom) &&
                         (isContentOccludedBelowComposer || boundedWindow.trimmedSuffixCount > 0) &&
                         renderedItems.isNotEmpty(),
                     onClick = {
@@ -5803,7 +5805,7 @@ fun CascadeChatScreen(
                         }
                     },
                     modifier = Modifier.align(Alignment.BottomCenter),
-                    animated = !coordinator.isVerificationMode,
+                    animated = !coordinator.isPictureMode,
                     unreadCount = activeUnreadCount,
                     unreadBadgeLabel = activeUnreadBadgeLabel,
                     contentDescription = tr("Scroll to bottom", "滚动到底部"),
@@ -5855,7 +5857,7 @@ fun CascadeChatScreen(
                 AntigravityFloatingLoadingPill(
                     title = pillKind.words(computerName).orEmpty(),
                     showsTitle = pillPhase >= LoadingPhase.SAYS,
-                    animated = !coordinator.isVerificationMode,
+                    animated = !coordinator.isPictureMode,
                     onRetry = if (pillPhase == LoadingPhase.WAY_OUT) {
                         {
                             pillWait.startAgain()
@@ -5876,7 +5878,7 @@ fun CascadeChatScreen(
                 AntigravityPullToRefreshIndicator(
                     state = pullRefreshState,
                     isRefreshing = isPullRefreshing,
-                    animated = !coordinator.isVerificationMode,
+                    animated = !coordinator.isPictureMode,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .testTag("chat-pull-refresh-indicator"),
@@ -6634,6 +6636,15 @@ private class Kept<T>(var value: T)
 private val RequestedInteraction.isQuestion: Boolean
     get() = kind == RequestedInteraction.MemberKind.ASK_QUESTION || kind == RequestedInteraction.MemberKind.ELICITATION
 
+@Composable
+private fun isKeyboardUp(): Boolean {
+    val keyboard = WindowInsets.ime
+    val density = LocalDensity.current
+    // Its height changes with every frame while it slides.
+    val isUp by remember(keyboard, density) { derivedStateOf { keyboard.getBottom(density) > 0 } }
+    return isUp
+}
+
 /** What stands at the bottom grows as far as the bar at the top and no further, so the composer never goes behind the keyboard. */
 private fun Modifier.endBelow(barHeight: () -> Int): Modifier = layout { measurable, constraints ->
     val room = if (constraints.hasBoundedHeight) {
@@ -6949,7 +6960,9 @@ private fun ChatComposerCard(
                 },
             )
         }
-        if (isComposerExpanded && !isVoiceActive) {
+        // What the agent asks needs the room over the keyboard more than the model does.
+        val isRoomForAsk = (isWaitingForApproval || isWaitingForQuestion) && isKeyboardUp()
+        if (isComposerExpanded && !isVoiceActive && !isRoomForAsk) {
             ComposerModelLine(modelPillParts, modelTestTag = "composer-btn-model", onOpenModel = openModel)
         }
     }

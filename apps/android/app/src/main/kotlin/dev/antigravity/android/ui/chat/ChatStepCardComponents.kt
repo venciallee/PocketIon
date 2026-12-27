@@ -3115,7 +3115,7 @@ private fun CommandApprovalCard(
             )
 
             if (isWaiting) {
-                ChatApprovalActionRow(
+                DenyAndAllow(
                     denyText = UeWords.deny(LocalAppLanguage.current),
                     allowText = UeWords.allow(LocalAppLanguage.current),
                     onDeny = onDeny,
@@ -3317,7 +3317,11 @@ internal fun GenericFallbackInteractionCard(
         border = if (colors.isDark) null else BorderStroke(1.dp, colors.cardBorder),
         shadowElevation = if (colors.isDark) 0.dp else 2.dp,
     ) {
-        ApprovalCardParts(isRoomLimited = isRoomLimited, request = Triple(step.cascadeId, step.stepIndex, detail)) {
+        ApprovalCardParts(
+            isRoomLimited = isRoomLimited,
+            request = Triple(step.cascadeId, step.stepIndex, detail),
+            ground = colors.surfacePopover,
+        ) {
             ApprovalSubagentSourceRow(step = step)
 
             ApprovalPanelHeaderRow(
@@ -3338,7 +3342,7 @@ internal fun GenericFallbackInteractionCard(
                     lineCount = lineCount,
                     isExpanded = isExpanded,
                     stepIndex = step.stepIndex,
-                    modifier = Modifier.layoutId(CommandPart),
+                    modifier = Modifier.layoutId(ApprovalCardPart.COMMAND),
                     isRoomLimited = isRoomLimited,
                     onToggleExpand = {
                         val next = !isExpanded
@@ -3356,11 +3360,19 @@ internal fun GenericFallbackInteractionCard(
                 )
             }
 
-            ChatApprovalActionRow(
+            DenyAndAllow(
                 denyText = UeWords.deny(LocalAppLanguage.current),
                 allowText = UeWords.allow(LocalAppLanguage.current),
                 onDeny = { onResolve(InteractionDecision.Reject) },
                 onAllow = { onResolve(InteractionDecision.AllowOnce) },
+                modifier = Modifier.layoutId(ApprovalCardPart.ANSWERS),
+                enabled = !isSubmitting,
+                isDenyLoading = isSubmitting && isDenying,
+                isAllowLoading = isSubmitting && !isDenying,
+                denyTestTag = "btn-generic-gate-deny-${step.stepIndex}",
+                allowTestTag = "btn-generic-gate-allow-${step.stepIndex}",
+            )
+            ApprovalScopeAnswers(
                 onAllowInConversation = if (supportsScopedAllow) {
                     { onResolve(InteractionDecision.AllowInConversation) }
                 } else {
@@ -3374,10 +3386,7 @@ internal fun GenericFallbackInteractionCard(
                 },
                 remembers = ApprovalDisplayFormatter.remembersPatternLabel(permSpec, displayedSubject = detail),
                 enabled = !isSubmitting,
-                isDenyLoading = isSubmitting && isDenying,
-                isAllowLoading = isSubmitting && !isDenying,
-                denyTestTag = "btn-generic-gate-deny-${step.stepIndex}",
-                allowTestTag = "btn-generic-gate-allow-${step.stepIndex}",
+                modifier = Modifier.layoutId(ApprovalCardPart.LASTING_ANSWERS),
             )
         }
     }
@@ -4853,15 +4862,12 @@ private fun VoiceSummaryCard(summary: VoiceCallTranscriptSummary) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ChatApprovalActionRow(
+private fun DenyAndAllow(
     denyText: String,
     allowText: String,
     onDeny: () -> Unit,
     onAllow: () -> Unit,
-    onAllowInConversation: (() -> Unit)? = null,
-    onAlwaysAllow: (() -> Unit)? = null,
-    /** What the answers that last longer cover, if that is more than what is shown. */
-    remembers: String? = null,
+    modifier: Modifier = Modifier,
     enabled: Boolean = true,
     isDenyLoading: Boolean = false,
     isAllowLoading: Boolean = false,
@@ -4880,42 +4886,81 @@ private fun ChatApprovalActionRow(
     val allowContainerColor = if (isAllowGrey) colors.surfaceWell else colors.monochromeCtaBackground
     val allowContentColor = if (isAllowGrey) colors.inkMuted else colors.monochromeCtaForeground
 
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            modifier = Modifier
+                .width(120.dp)
+                .height(48.dp),
+            shape = pillShape,
+            color = Color.Transparent,
+            border = BorderStroke(1.dp, denyBorderColor),
+            shadowElevation = 0.dp,
         ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pocketIonWorking(isDenyLoading, tr("Denying…", "正在拒绝…"))
+                    .clickable(
+                        enabled = WorkingButton.takesTaps(enabled, isDenyLoading),
+                        role = Role.Button,
+                        onClickLabel = denyText,
+                        onClick = onDeny,
+                    )
+                    .then(if (denyTestTag != null) Modifier.testTag(denyTestTag) else Modifier),
+                contentAlignment = Alignment.Center,
+            ) {
+                PocketIonWorkingContent(showsRing = showsDenyRing, color = denyContentColor) { contentModifier ->
+                    Text(
+                        text = denyText,
+                        style = style.typography.labelLarge.copy(
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        color = denyContentColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = contentModifier,
+                    )
+                }
+            }
+        }
+
+        Box(modifier = Modifier.weight(1f)) {
             Surface(
                 modifier = Modifier
-                    .width(120.dp)
+                    .fillMaxWidth()
                     .height(48.dp),
                 shape = pillShape,
-                color = Color.Transparent,
-                border = BorderStroke(1.dp, denyBorderColor),
+                color = allowContainerColor,
+                contentColor = allowContentColor,
                 shadowElevation = 0.dp,
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pocketIonWorking(isDenyLoading, tr("Denying…", "正在拒绝…"))
+                        .pocketIonWorking(isAllowLoading, tr("Allowing…", "正在允许…"))
                         .clickable(
-                            enabled = WorkingButton.takesTaps(enabled, isDenyLoading),
+                            enabled = WorkingButton.takesTaps(enabled, isAllowLoading),
                             role = Role.Button,
-                            onClickLabel = denyText,
-                            onClick = onDeny,
+                            onClickLabel = allowText,
+                            onClick = onAllow,
                         )
-                        .then(if (denyTestTag != null) Modifier.testTag(denyTestTag) else Modifier),
+                        .then(if (allowTestTag != null) Modifier.testTag(allowTestTag) else Modifier),
                     contentAlignment = Alignment.Center,
                 ) {
-                    PocketIonWorkingContent(showsRing = showsDenyRing, color = denyContentColor) { contentModifier ->
+                    PocketIonWorkingContent(showsRing = showsAllowRing, color = allowContentColor) { contentModifier ->
                         Text(
-                            text = denyText,
+                            text = allowText,
                             style = style.typography.labelLarge.copy(
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Medium,
                             ),
-                            color = denyContentColor,
+                            color = allowContentColor,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
@@ -4924,54 +4969,7 @@ private fun ChatApprovalActionRow(
                     }
                 }
             }
-
-            Box(modifier = Modifier.weight(1f)) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    shape = pillShape,
-                    color = allowContainerColor,
-                    contentColor = allowContentColor,
-                    shadowElevation = 0.dp,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .pocketIonWorking(isAllowLoading, tr("Allowing…", "正在允许…"))
-                            .clickable(
-                                enabled = WorkingButton.takesTaps(enabled, isAllowLoading),
-                                role = Role.Button,
-                                onClickLabel = allowText,
-                                onClick = onAllow,
-                            )
-                            .then(if (allowTestTag != null) Modifier.testTag(allowTestTag) else Modifier),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        PocketIonWorkingContent(showsRing = showsAllowRing, color = allowContentColor) { contentModifier ->
-                            Text(
-                                text = allowText,
-                                style = style.typography.labelLarge.copy(
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                                color = allowContentColor,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = contentModifier,
-                            )
-                        }
-                    }
-                }
-            }
         }
-        ApprovalScopeAnswers(
-            onAllowInConversation = onAllowInConversation,
-            onAlwaysAllow = onAlwaysAllow,
-            remembers = remembers,
-            enabled = enabled && !isAllowLoading && !isDenyLoading,
-        )
     }
 }
 

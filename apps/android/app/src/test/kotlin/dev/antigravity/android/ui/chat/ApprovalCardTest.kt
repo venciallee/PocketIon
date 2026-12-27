@@ -177,6 +177,27 @@ class ApprovalCardTest {
     }
 
     @Test
+    fun `Deny and Allow stay at the foot while the rest scrolls under them`() {
+        show(permission("command", (1..60).joinToString("\n") { "echo step $it" }), room = 280.dp, fontScale = 2f)
+        val before = node("btn-generic-gate-allow-4").getUnclippedBoundsInRoot()
+        assertEquals("the margin under them", 16f, (280.dp - before.bottom).value, 1f)
+        node("approval-card-scroll").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 40f) }
+        composeRule.waitForIdle()
+        assertTrue("the rest is moved", composeRule.verticalScroll("approval-card-scroll").value() > 0f)
+        assertEquals(before, node("btn-generic-gate-allow-4").getUnclippedBoundsInRoot())
+    }
+
+    @Test
+    fun `without room for the command over them the buttons scroll along`() {
+        show(permission("command", "rm -rf build", pattern = "rm *"), room = 120.dp, fontScale = 2f)
+        val command = node("approval-command-scroll-4").getUnclippedBoundsInRoot()
+        assertTrue("under the command", command.bottom <= node("btn-generic-gate-allow-4").getUnclippedBoundsInRoot().top)
+        listOf("approval-command-scroll-4", "btn-generic-gate-allow-4", "menu-approval-allow-chat").forEach {
+            node(it).performScrollTo().assertIsDisplayed()
+        }
+    }
+
+    @Test
     fun `the next request starts at its first line`() {
         fun command(name: String) = permission("command", (1..60).joinToString("\n") { "echo $name $it" })
         show(command("first"), room = 200.dp)

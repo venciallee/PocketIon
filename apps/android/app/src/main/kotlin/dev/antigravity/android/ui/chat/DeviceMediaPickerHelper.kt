@@ -62,8 +62,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -208,7 +210,7 @@ internal fun isComposerExpandedState(
  * (`v2-ds-composer-model` / `v2-and-typing`):
  * - Hugs its text with no fixed max width cap; only when the toolbar row runs out of room does
  *   the model name shorten in the middle (`Gemini…4 Neon`), keeping the version, while the effort
- *   level never shortens.
+ *   level never shortens. With larger text it isn't cut: it [wraps] on a line of its own, see [ComposerModelRoom].
  * - Animates label transitions (`150ms`) and width changes (`spring 0.30 / 0.82`).
  */
 @Composable
@@ -217,6 +219,7 @@ internal fun ComposerModelAssistChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    wraps: Boolean = isAccessibilityTextSize(),
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -224,7 +227,7 @@ internal fun ComposerModelAssistChip(
     val chipCd = remember(parts, lang) {
         formatComposerModelChipAccessibilityLabel(parts, lang)
     }
-    if (isAccessibilityTextSize()) {
+    if (wraps) {
         ComposerModelWrappingChip(parts, chipCd, onClick, modifier, enabled)
         return
     }
@@ -267,7 +270,7 @@ internal fun ComposerModelAssistChip(
                 )
                 if (!targetParts.effort.isNullOrBlank()) {
                     Text(
-                        text = "· ${targetParts.effort}",
+                        text = effortBehindName(targetParts.effort),
                         style = style.typography.bodyMedium,
                         color = colors.inkSecondary,
                         maxLines = 1,
@@ -285,7 +288,28 @@ internal fun ComposerModelAssistChip(
     }
 }
 
-/** At the largest text sizes it has a line of its own under the text, and wraps there: nothing is cut. */
+private fun effortBehindName(effort: String): String = "· $effort"
+
+/** How wide [ComposerModelAssistChip] is on one line when nothing of it is cut. */
+@Composable
+internal fun composerModelChipWidth(parts: ComposerModelPillParts): Int {
+    val style = LocalPocketIonStyle.current
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(parts, style, measurer, density) {
+        fun width(text: String, textStyle: TextStyle) = measurer.measure(text, textStyle, softWrap = false, maxLines = 1).size.width
+        val texts = listOfNotNull(
+            width(parts.name, style.typography.labelLarge),
+            parts.effort?.takeIf(String::isNotBlank)?.let { width(effortBehindName(it), style.typography.bodyMedium) },
+        )
+        with(density) {
+            val around = style.spacing.s12.roundToPx() + style.iconSizes.row.roundToPx() + style.spacing.s8.roundToPx()
+            texts.sum() + texts.size * style.spacing.s6.roundToPx() + around
+        }
+    }
+}
+
+/** On a line of its own under the text it wraps: nothing is cut. */
 @Composable
 private fun ComposerModelWrappingChip(
     parts: ComposerModelPillParts,

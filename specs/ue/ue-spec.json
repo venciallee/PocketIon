@@ -172,7 +172,7 @@
   },
   "limit": {
     "pinned": ["Pinned conversations in the sidebar, then “9 more”. One more than this shows all", 5],
-    "largeText": ["Text size in per cent from which a name in the sidebar has two lines, its time or its number a line of its own, and the model a line of its own in the composer. On iPhone the accessibility sizes", 150],
+    "largeText": ["Text size in per cent from which a name in the sidebar has two lines, its time or its number a line of its own, and the model a line of its own in the composer. With larger text than usual the model has it as soon as it would be cut. On iPhone the accessibility sizes", 150],
     "skeletonRows": ["Grey rows while a list comes, each as high as the one it stands for", 5],
     "toastLines": ["Lines of a toast", 2],
     "toastLinesLargeText": ["Lines of a toast in the accessibility text sizes, on Android from 150 %", 3],

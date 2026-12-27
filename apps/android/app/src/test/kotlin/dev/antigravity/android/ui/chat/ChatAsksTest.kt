@@ -344,15 +344,32 @@ class ChatAsksTest {
         assertPageIsWhole(keyboard = 0.dp)
     }
 
-    @Test
-    fun `at the largest text over the keyboard the command comes before Allow`() {
-        openChat(command(lines = 9), fontScale = 2f, keyboard = 360.dp)
-        composeRule.assertWholeCommandCanBeRead(4)
-        assertTrue("above Allow", bounds("approval-command-scroll-4").bottom <= bounds("btn-generic-gate-allow-4").top)
-        listOf("approval-command-scroll-4", "btn-generic-gate-allow-4").forEach {
-            composeRule.onNodeWithTag(it, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+    /** Deny and Allow are whole, and Allow is never there without the first lines of the command. */
+    private fun assertRequestCanBeAnsweredOverTheKeyboard(fontScale: Float) {
+        val keyboard = 340.dp
+        openChat(command(lines = 60), fontScale, keyboard)
+        type("Use git mv instead")
+        assertPageIsWhole(keyboard)
+        val card = bounds("card-generic-gate-4")
+        val allow = bounds("btn-generic-gate-allow-4")
+        listOf(bounds("btn-generic-gate-deny-4"), allow).forEach {
+            assertEquals("whole", 48f, (it.bottom - it.top).value, 0.5f)
+            assertTrue("on the card", it.bottom <= card.bottom)
         }
+        val command = allow.top - maxOf(bounds("approval-command-scroll-4").top, card.top)
+        assertTrue("two lines of the command are in sight, not $command", command >= (19 * 2 * fontScale).dp)
+        composeRule.onNodeWithTag("composer-btn-model").assertDoesNotExist()
+
+        composeRule.assertWholeCommandCanBeRead(4)
+        composeRule.onNodeWithTag("menu-approval-allow-chat").performScrollTo().assertIsDisplayed()
+        assertTrue("under the buttons", bounds("menu-approval-allow-chat").top >= bounds("btn-generic-gate-allow-4").bottom)
     }
+
+    @Test
+    fun `at 150 per cent a request can be answered over the keyboard`() = assertRequestCanBeAnsweredOverTheKeyboard(fontScale = 1.5f)
+
+    @Test
+    fun `at 200 per cent a request can be answered over the keyboard`() = assertRequestCanBeAnsweredOverTheKeyboard(fontScale = 2f)
 
     private companion object {
         const val CONVERSATION = "chat-that-asks"

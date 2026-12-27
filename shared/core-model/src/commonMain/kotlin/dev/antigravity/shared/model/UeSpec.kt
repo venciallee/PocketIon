@@ -281,7 +281,7 @@ public object UeSpec {
     public object Limit {
         /** Pinned conversations in the sidebar, then “9 more”. One more than this shows all */
         public const val PINNED: Int = 5
-        /** Text size in per cent from which a name in the sidebar has two lines, its time or its number a line of its own, and the model a line of its own in the composer. On iPhone the accessibility sizes */
+        /** Text size in per cent from which a name in the sidebar has two lines, its time or its number a line of its own, and the model a line of its own in the composer. With larger text than usual the model has it as soon as it would be cut. On iPhone the accessibility sizes */
         public const val LARGE_TEXT: Int = 150
         /** Grey rows while a list comes, each as high as the one it stands for */
         public const val SKELETON_ROWS: Int = 5

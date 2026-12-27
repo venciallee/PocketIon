@@ -76,11 +76,11 @@ import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
-import dev.antigravity.android.core.ui.theme.isAccessibilityTextSize
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.chat.ComposerAttachmentsStrip
 import dev.antigravity.android.ui.chat.ComposerModelAssistChip
 import dev.antigravity.android.ui.chat.ComposerModelLine
+import dev.antigravity.android.ui.chat.ComposerModelRoom
 import dev.antigravity.android.ui.chat.ModelAndModeSheetScreen
 import dev.antigravity.android.ui.chat.formatComposerModelPillParts
 import dev.antigravity.android.ui.chat.loadMediaAttachments
@@ -599,12 +599,14 @@ fun AndroidShareIntakeScreen(
                 )
             },
             middle = {
-                if (!isAccessibilityTextSize()) {
-                    ComposerModelAssistChip(
-                        parts = modelParts,
-                        onClick = { isModelListOpen = true },
-                        modifier = Modifier.testTag("share-btn-model"),
-                    )
+                ComposerModelRoom(modelParts) { isModelHere ->
+                    if (isModelHere) {
+                        ComposerModelAssistChip(
+                            parts = modelParts,
+                            onClick = { isModelListOpen = true },
+                            modifier = Modifier.testTag("share-btn-model"),
+                        )
+                    }
                 }
             },
             action = {

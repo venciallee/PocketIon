@@ -2,7 +2,9 @@ package dev.antigravity.android
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.CompositionLocalProvider
@@ -36,6 +38,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.android.core.ui.components.PocketIonComposerActionMode
+import dev.antigravity.android.core.ui.components.PocketIonComposerChrome
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -47,7 +50,9 @@ import dev.antigravity.android.ui.chat.ComposerActionSlot
 import dev.antigravity.android.ui.chat.ComposerActionState
 import dev.antigravity.android.ui.chat.ComposerLeadingSlot
 import dev.antigravity.android.ui.chat.ComposerModelAssistChip
+import dev.antigravity.android.ui.chat.ComposerModelLine
 import dev.antigravity.android.ui.chat.ComposerModelPillParts
+import dev.antigravity.android.ui.chat.ComposerRowMiddle
 import dev.antigravity.android.ui.chat.ComposerTextArea
 import dev.antigravity.android.ui.chat.DictationHandoff
 import dev.antigravity.android.ui.chat.VoiceDictationController
@@ -327,6 +332,44 @@ class ComposerRowTest {
         val layout = drawn.single()
         assertTrue("it needs more than a line", layout.lineCount > 1)
         assertFalse(layout.hasVisualOverflow || (0 until layout.lineCount).any(layout::isLineEllipsized))
+    }
+
+    @Test
+    fun `with larger text the model has its own line as soon as it would be cut`() {
+        var model by mutableStateOf(ComposerModelPillParts(name = "Neon", effort = "Low"))
+        val voice = VoiceDictationController(ApplicationProvider.getApplicationContext())
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.3f)) {
+                AntigravityTheme {
+                    PocketIonComposerChrome(
+                        isExpanded = true,
+                        isActive = true,
+                        onTapEmptySpace = {},
+                        leading = { Spacer(Modifier.size(48.dp)) },
+                        action = { Spacer(Modifier.size(48.dp)) },
+                        modifier = Modifier.width(360.dp).testTag("box"),
+                        middle = { ComposerRowMiddle(isExpanded = true, voice, model, modelTestTag = "model", onOpenModel = {}) },
+                    ) {
+                        ComposerModelLine(model, modelTestTag = "model", onOpenModel = {})
+                    }
+                }
+            }
+        }
+        fun assertWhole(isBetweenButtons: Boolean) {
+            composeRule.waitForIdle()
+            val row = bounds("box").bottom - 56.dp
+            assertEquals(model.name, isBetweenButtons, bounds("model").top >= row)
+            val drawn = mutableListOf<TextLayoutResult>()
+            composeRule.onNodeWithText(model.name, substring = true, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(drawn) }
+            val layout = drawn.single()
+            assertFalse(model.name, layout.hasVisualOverflow || (0 until layout.lineCount).any(layout::isLineEllipsized))
+        }
+        assertWhole(isBetweenButtons = true)
+        listOf("Gemini 4 Neon", "Gemini 4 Ultra Preview Extended").forEach { name ->
+            model = ComposerModelPillParts(name = name, effort = "Extra High")
+            assertWhole(isBetweenButtons = false)
+        }
     }
 
     @Test
