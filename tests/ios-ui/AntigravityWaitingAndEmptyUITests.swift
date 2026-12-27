@@ -457,9 +457,49 @@ extension AntigravityInteractiveUITests {
         attachScreenshot(named: "Artifacts_Refused")
 
         server.setArtifacts([])
-        retry.tap()
+        server.setAnswer(to: "GetArtifactSnapshots", status: 200, after: 3)
+        tapRetryAndSeeItWork("btn-sheet-retry", in: app)
+        XCTAssertTrue(part("artifacts-failed", in: app).exists, "The card stays while it is tried again")
+        XCTAssertFalse(part("sheet-skeleton", in: app).exists, "Never the card and the bars")
         XCTAssertTrue(empty.waitForExistence(timeout: 15), "An answer without artifacts is an empty list")
         XCTAssertFalse(retry.exists)
+    }
+
+    /// Typing cuts the read after Retry short. Then the next answer ends the wait.
+    func testRetryInAddContextAlsoEndsWhenYouTypeMeanwhile() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.setAnswer(to: "ReadDir", "SearchWorkspaceFiles", status: 500)
+        let app = launchLiveApp(serverPort: server.port)
+        let project = part("home-project-selector", in: app)
+        XCTAssertTrue(project.waitForExistence(timeout: 30))
+        // No computer is asked about a cloud project.
+        selectHomeProject("sample_app_ai", selector: project, in: app)
+        XCTAssertTrue(openAddContextMenu(part(PocketIonAccessibilityID.Composer.addContext, in: app), in: app))
+        app.buttons[PocketIonAccessibilityID.AddContext.files].tap()
+        let card = part("ctx-workspace-error-banner", in: app)
+        XCTAssertTrue(card.waitForExistence(timeout: 30), server.requestLogSnapshot(last: 12))
+
+        // XCTest only types when nothing moves, and the ring does. So the key is tapped where it was.
+        app.textFields["context-search-input"].firstMatch.tap()
+        let key = app.keyboards.keys.matching(NSPredicate(format: "label ==[c] 'z'")).firstMatch
+        XCTAssertTrue(key.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitUntilResting(key))
+        let place = key.frame
+        server.setAnswer(to: "ReadDir", "SearchWorkspaceFiles", status: 200, after: 4)
+        tapRetryAndSeeItWork("btn-ctx-workspace-retry", in: app)
+        tapOnScreen(place)
+        let empty = part("ctx-workspace-empty-state", in: app)
+        XCTAssertTrue(empty.waitForExistence(timeout: 20), server.requestLogSnapshot(last: 12))
+        XCTAssertTrue(text(beginningWith: "No matches for", in: empty).exists)
+        XCTAssertFalse(card.exists)
+
+        server.setAnswer(to: "ReadDir", "SearchWorkspaceFiles", status: 500)
+        tapOnScreen(place)
+        XCTAssertTrue(card.waitForExistence(timeout: 20), server.requestLogSnapshot(last: 12))
+        server.setAnswer(to: "ReadDir", "SearchWorkspaceFiles", status: 200, after: 3)
+        tapRetryAndSeeItWork("btn-ctx-workspace-retry", in: app)
+        XCTAssertTrue(empty.waitForExistence(timeout: 20), "Retry takes the next tap, too")
     }
 
     func testASearchWithoutMatchesNamesWhatWasTypedAndCanBeCleared() throws {

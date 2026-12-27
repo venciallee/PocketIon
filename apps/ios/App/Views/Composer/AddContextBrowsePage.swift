@@ -330,8 +330,8 @@ struct AddContextBrowsePage: View {
 
     private func load() async {
         isLoading = true
-        let isRetry = retries != answeredRetries
-        answeredRetries = retries
+        let asked = retries
+        let isRetry = asked != answeredRetries
         let grey = Task {
             do {
                 try await Task.sleep(for: .seconds(PocketIonSpec.Wait.show))
@@ -345,7 +345,11 @@ struct AddContextBrowsePage: View {
             if !Task.isCancelled {
                 isLoading = false
                 showsGrey = false
-                if isRetry { isRetrying = false }
+                // Typing cuts a read short, and then the next one is the answer to Retry.
+                if isRetry {
+                    answeredRetries = asked
+                    isRetrying = false
+                }
             }
         }
         if isSearching {
