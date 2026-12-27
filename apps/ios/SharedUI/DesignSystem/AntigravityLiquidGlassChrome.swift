@@ -434,7 +434,6 @@ public struct PocketIonGlassDiffPill: View {
 
     public var body: some View {
         Button {
-            AntigravityHaptics.selection()
             action()
         } label: {
             HStack(spacing: PocketIonMetrics.GlassControl.pillContentGap) {

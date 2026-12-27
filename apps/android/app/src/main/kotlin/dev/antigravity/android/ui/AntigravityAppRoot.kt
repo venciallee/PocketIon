@@ -62,6 +62,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.platform.CloudRelayCookieBridge
 import dev.antigravity.android.core.ui.components.LocalPocketIonToast
+import dev.antigravity.android.core.ui.haptics.ended
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.rememberInteractiveImeScrubber
 import dev.antigravity.android.core.ui.theme.AntigravityDesignProfile
@@ -328,6 +330,7 @@ private fun AntigravityAppShell(
     }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.syncState.value.projects })
     val workspaceState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    val haptics = rememberAntigravityHaptics()
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val appContext = LocalContext.current
@@ -1781,14 +1784,14 @@ private fun AntigravityAppShell(
                             },
                             onBack = { navigateBack() },
                             onRequestNotificationPermission = { onRequestNotificationPermission(true) },
+                            onSignInToGoogle = openReSignIn,
                         )
                     }
 
                     AppRoute.Pairing -> {
-                        val isWelcomeSessionExpired = connectionState.requiresCloudSignIn ||
-                            connectionState.statusText.contains("Expired", ignoreCase = true) ||
-                            (connectionState.errorText?.contains("unauthorized", ignoreCase = true) == true) ||
-                            (connectionState.errorText?.contains("expired", ignoreCase = true) == true)
+                        // Only this flag means Google. A computer on the local network that refuses the phone also
+                        // leaves "Auth Expired" and "unauthorized" behind.
+                        val isWelcomeSessionExpired = connectionState.requiresCloudSignIn
                         val retryTargetUrl = lastCloudRelayTargetUrl
                             ?.takeIf { it.isNotBlank() }
                             ?: connectionState.activeHost?.endpointUrl?.takeIf { it.startsWith("https://") }
@@ -1808,8 +1811,8 @@ private fun AntigravityAppShell(
                                 navigateTo(AppRoute.NewConversationHome)
                             },
                             isConnecting = connectionState.isConnecting,
-                            statusText = connectionState.statusText,
                             errorText = connectionState.errorText,
+                            isDeviceNetworkReachable = connectionState.isDeviceNetworkReachable,
                             isSessionExpired = isWelcomeSessionExpired,
                             onCancelConnecting = { coordinator.cancelPendingConnectionAttempt() },
                             onRetryConnection = if (canDirectRetry) {
@@ -1835,6 +1838,7 @@ private fun AntigravityAppShell(
                                             )
                                             userExplicitlyOpenedPairing = false
                                             navigateTo(AppRoute.NewConversationHome)
+                                            val askedAtMs = SystemClock.elapsedRealtime()
                                             val result = runCatching {
                                                 coordinator.connectCloudRelay(
                                                     relayUrlString = canonicalUrl,
@@ -1846,13 +1850,15 @@ private fun AntigravityAppShell(
                                             val isApiKeyFailure = failure is dev.antigravity.shared.protocol.AntigravityRpcError.HttpError &&
                                                 SapisidHashGenerator.isInvalidApiKeyError(failure.statusCode, failure.body)
                                             if (result.isSuccess) {
+                                                haptics.ended(hasWorked = true, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
                                                 if (currentRoute is AppRoute.Pairing) {
                                                     navigateTo(AppRoute.NewConversationHome)
                                                 }
                                             } else if (failure is dev.antigravity.shared.protocol.AntigravityRpcError.Unauthorized || isApiKeyFailure) {
                                                 navigateTo(AppRoute.CloudRelaySignIn(canonicalUrl))
-                                            } else if (!coordinator.connectionState.value.hasPairedBackend) {
-                                                navigateTo(AppRoute.Pairing)
+                                            } else {
+                                                haptics.connectingFailed(failure, coordinator.connectionState.value)
+                                                if (!coordinator.connectionState.value.hasPairedBackend) navigateTo(AppRoute.Pairing)
                                             }
                                         }
                                     }
@@ -1891,6 +1897,7 @@ private fun AntigravityAppShell(
                                 userExplicitlyOpenedPairing = false
                                 navigateTo(pageBehindSignIn ?: AppRoute.NewConversationHome)
                                 scope.launch {
+                                    val askedAtMs = SystemClock.elapsedRealtime()
                                     val result = runCatching {
                                         coordinator.connectCloudRelay(
                                             relayUrlString = effectiveUrl,
@@ -1900,6 +1907,7 @@ private fun AntigravityAppShell(
                                         )
                                     }
                                     if (result.isSuccess) {
+                                        haptics.ended(hasWorked = true, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
                                         val hs = result.getOrNull()
                                         Log.i(
                                             "CloudRelay",
@@ -1913,6 +1921,7 @@ private fun AntigravityAppShell(
                                             "CloudRelay",
                                             "Android handshake failed: ${result.exceptionOrNull()?.message}",
                                         )
+                                        haptics.connectingFailed(result.exceptionOrNull(), coordinator.connectionState.value)
                                         if (!coordinator.connectionState.value.hasPairedBackend) {
                                             navigateTo(AppRoute.Pairing)
                                         }
@@ -2060,6 +2069,7 @@ private fun AntigravityAppShell(
                 }
 
                 AppToastHost(modifier = Modifier.align(Alignment.BottomCenter))
+                ToastHaptics(coordinator)
 
                 if (showRemoteLinkDialog) {
                     // After signing out nothing watches the network any more, and the scanner has to know.
@@ -2090,6 +2100,7 @@ private fun AntigravityAppShell(
                                         )
                                         userExplicitlyOpenedPairing = false
                                         navigateTo(AppRoute.NewConversationHome)
+                                        val askedAtMs = SystemClock.elapsedRealtime()
                                         val result = runCatching {
                                             coordinator.connectCloudRelay(
                                                 relayUrlString = relayTarget.canonicalRelayUrlString,
@@ -2098,22 +2109,27 @@ private fun AntigravityAppShell(
                                             )
                                         }
                                         if (result.isSuccess) {
+                                            haptics.ended(hasWorked = true, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
                                             if (currentRoute is AppRoute.Pairing) {
                                                 navigateTo(AppRoute.NewConversationHome)
                                             }
                                         } else if (result.exceptionOrNull() is dev.antigravity.shared.protocol.AntigravityRpcError.Unauthorized) {
                                             navigateTo(AppRoute.CloudRelaySignIn(relayTarget.canonicalRelayUrlString))
-                                        } else if (!coordinator.connectionState.value.hasPairedBackend) {
-                                            navigateTo(AppRoute.Pairing)
+                                        } else {
+                                            haptics.connectingFailed(result.exceptionOrNull(), coordinator.connectionState.value)
+                                            if (!coordinator.connectionState.value.hasPairedBackend) navigateTo(AppRoute.Pairing)
                                         }
                                     }
                                 }
                             } else {
                                 scope.launch {
-                                    runCatching {
-                                        coordinator.connectWithPairingUri(trimmed)
-                                        navigateTo(AppRoute.NewConversationHome)
-                                    }
+                                    val askedAtMs = SystemClock.elapsedRealtime()
+                                    runCatching { coordinator.connectWithPairingUri(trimmed) }
+                                        .onSuccess {
+                                            haptics.ended(hasWorked = true, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
+                                            navigateTo(AppRoute.NewConversationHome)
+                                        }
+                                        .onFailure { haptics.connectingFailed(it, coordinator.connectionState.value) }
                                 }
                             }
                         },

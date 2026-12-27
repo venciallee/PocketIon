@@ -169,7 +169,7 @@ public struct ModelAndModeSheetView: View {
 
     private func report(isNew: Bool) {
         let selected = selected
-        if isNew { AntigravityHaptics.selection() }
+        if isNew { AntigravityHaptics.changed() }
         onSelectConfiguration?(selected.mode.rawValue, selected.displayName, selected.agentPersona)
     }
 

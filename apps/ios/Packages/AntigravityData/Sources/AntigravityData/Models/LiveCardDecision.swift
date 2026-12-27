@@ -166,7 +166,8 @@ extension AntigravityActivityAttributes.ContentState {
     /// The word beside the mark on the small card (Smart Stack on the Watch). `isAnswer`: it answers a tap and is green,
     /// like the check elsewhere. Otherwise it has the colour of the state.
     public func smallCardBadge(isChinese: Bool, isStale: Bool) -> (word: String, isAnswer: Bool) {
-        if isStale { return (isChinese ? "离线" : "Offline", false) }
+        let language: AppLanguage = isChinese ? .zhHans : .english
+        if isStale { return (PocketIonWords.offline(language), false) }
         if isJustRead == true {
             return (AntigravityActivityAttributes.UserActionKind.markRead.confirmationLabel(isChinese: isChinese), true)
         }
@@ -175,11 +176,10 @@ extension AntigravityActivityAttributes.ContentState {
             return (AntigravityActivityAttributes.UserActionKind.approve.confirmationLabel(isChinese: isChinese), true)
         }
         switch phase {
-        case .waitingApproval: return (isChinese ? "等你处理" : "Needs you", false)
-        case .unread: return (isChinese ? "新回复" : "New reply", false)
-        case .completed: return (isChinese ? "已完成" : "Done", true)
-        case .failed: return (isChinese ? "失败" : "Failed", false)
-        case .running: return (compactTrailingText(isChinese: isChinese) ?? (isChinese ? "运行中" : "Running"), false)
+        case .waitingApproval: return (PocketIonWords.needsYou(language), false)
+        case .running: return (compactTrailingText(isChinese: isChinese) ?? phase.word(language), false)
+        case .unread, .failed: return (phase.word(language), false)
+        case .completed: return (phase.word(language), true)
         }
     }
 
@@ -241,10 +241,10 @@ extension AntigravityActivityAttributes.UserActionKind {
 
     fileprivate func failureLabel(isChinese: Bool) -> String {
         switch self {
-        case .approve: return isChinese ? "确认失败 · 打开 App 重试" : "Approval failed · Open app to retry"
-        case .deny: return isChinese ? "拒绝失败 · 打开 App 重试" : "Deny failed · Open app to retry"
-        case .stop: return isChinese ? "停止失败 · 打开 App 重试" : "Stop failed · Open app to retry"
-        case .markRead, .next: return isChinese ? "同步失败 · 打开 App 重试" : "Sync failed · Open app to retry"
+        case .approve: return isChinese ? "无法批准 · 打开应用重试" : "Couldn’t approve · Open the app to retry"
+        case .deny: return isChinese ? "无法拒绝 · 打开应用重试" : "Couldn’t deny · Open the app to retry"
+        case .stop: return isChinese ? "无法停止 · 打开应用重试" : "Couldn’t stop · Open the app to retry"
+        case .markRead, .next: return isChinese ? "无法同步 · 打开应用重试" : "Couldn’t sync · Open the app to retry"
         }
     }
 }

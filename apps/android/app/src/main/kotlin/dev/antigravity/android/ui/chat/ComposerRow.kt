@@ -1,6 +1,5 @@
 package dev.antigravity.android.ui.chat
 
-import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
@@ -22,7 +21,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -33,6 +31,7 @@ import dev.antigravity.android.core.ui.components.PocketIonComposerActionMode
 import dev.antigravity.android.core.ui.components.PocketIonComposerLeadingButton
 import dev.antigravity.android.core.ui.components.PocketIonComposerLeadingMode
 import dev.antigravity.android.core.ui.components.PocketIonFloatingMenuRow
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.isAccessibilityTextSize
@@ -91,7 +90,7 @@ internal fun ComposerActionSlot(
     dictateTestTag: String = "composer-btn-voice",
     sendTestTag: String = "composer-btn-send",
 ) {
-    val view = LocalView.current
+    val haptics = rememberAntigravityHaptics()
     val mode = state.mode
     val queuesOnTap = state.queuesOnTap
     var isSendNowMenuOpen by remember { mutableStateOf(false) }
@@ -107,7 +106,8 @@ internal fun ComposerActionSlot(
             contentDescription = composerActionDescription(state),
             enabled = state.isEnabled,
             onClick = {
-                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                // Saving a queued message again sends nothing.
+                if (mode != PocketIonComposerActionMode.CONFIRM_EDIT) haptics.sent()
                 when (mode) {
                     PocketIonComposerActionMode.MIC -> onDictate()
                     PocketIonComposerActionMode.SEND -> if (queuesOnTap) onQueueSend() else onSend()
@@ -120,10 +120,7 @@ internal fun ComposerActionSlot(
             onLongClickLabel = if (queuesOnTap) sendNowLabel else null,
             onLongClick = when {
                 queuesOnTap -> {
-                    {
-                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                        isSendNowMenuOpen = true
-                    }
+                    { isSendNowMenuOpen = true }
                 }
 
                 mode == PocketIonComposerActionMode.MIC -> {
@@ -149,6 +146,7 @@ internal fun ComposerActionSlot(
                         customActions = listOf(
                             CustomAccessibilityAction(label = sendNowLabel) {
                                 isSendNowMenuOpen = false
+                                haptics.sent()
                                 onSendNow()
                                 true
                             },
@@ -162,7 +160,7 @@ internal fun ComposerActionSlot(
             onDismiss = { isSendNowMenuOpen = false },
             onSendNow = {
                 isSendNowMenuOpen = false
-                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                haptics.sent()
                 onSendNow()
             },
         )
@@ -231,7 +229,7 @@ internal fun ComposerLeadingSlot(
     isHighlighted: Boolean = false,
 ) {
     val colors = LocalPocketIonStyle.current.colors
-    val view = LocalView.current
+    val haptics = rememberAntigravityHaptics()
     PocketIonComposerLeadingButton(
         mode = if (isVoiceActive) PocketIonComposerLeadingMode.CANCEL_VOICE else PocketIonComposerLeadingMode.ADD,
         contentDescription = if (isVoiceActive) {
@@ -241,7 +239,7 @@ internal fun ComposerLeadingSlot(
         },
         onClick = {
             if (isVoiceActive) {
-                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                haptics.sent()
                 onCancelVoice()
             } else {
                 onAddContext()

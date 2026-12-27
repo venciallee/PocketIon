@@ -56,7 +56,13 @@ class ConversationRowActivityTest {
 
     @Test
     fun labelsFollowTheLanguage() {
-        assertEquals("Background task running", ConversationRowActivity.BACKGROUND_TASK.localizedLabel(isChinese = false))
-        assertEquals("后台任务运行中", ConversationRowActivity.BACKGROUND_TASK.localizedLabel(isChinese = true))
+        val words = ConversationRowActivity.entries.map { it.label(AppLanguage.ENGLISH) to it.label(AppLanguage.ZH_HANS) }
+        assertEquals(
+            listOf(
+                "Couldn’t send" to "无法发送", "Sending again" to "正在重新发送", "Needs approval" to "需要确认", "Failed" to "失败",
+                "Background task running" to "后台任务运行中", "Running" to "运行中", "New reply" to "新回复",
+            ),
+            words,
+        )
     }
 }

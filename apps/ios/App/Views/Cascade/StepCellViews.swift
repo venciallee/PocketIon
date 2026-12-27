@@ -383,7 +383,6 @@ public struct UserPromptContextBubbleView: View {
                         ForEach(nonImageMedia) { file in
                             let address = file.uri ?? ""
                             SentFileButton(name: file.label, address: address, foregroundOpacity: bubbleOpacity) {
-                                AntigravityHaptics.selection()
                                 openArtifactURI(address)
                             }
                         }
@@ -416,6 +415,7 @@ public struct UserPromptContextBubbleView: View {
 
                         if canSendNow, let store {
                             Button {
+                                AntigravityHaptics.sent()
                                 Task { await store.replayPendingOutboxNow() }
                             } label: {
                                 Text(lang.t("Send now", "立即发送"))
@@ -457,10 +457,15 @@ public struct UserPromptContextBubbleView: View {
         let missingSkill = MissingSkill.name(in: trimmedReason)
         let summaryLabel: String = if let missingSkill {
             PocketIonWords.couldntFind(missingSkill, lang)
-        } else if trimmedReason.isEmpty {
-            lang.t("Couldn’t send\(retrySuffix)", "发送失败\(retrySuffix)")
         } else {
-            lang.t("Couldn’t send · \(trimmedReason)\(retrySuffix)", "发送失败 · \(trimmedReason)\(retrySuffix)")
+            [PocketIonWords.couldntSend(lang), PocketIonStoredErrorWords.why(
+                reason,
+                computer: store?.openConversationComputerName(lang),
+                lang,
+                isCloudRelay: store?.isOverRelay == true
+            )]
+                .compactMap { $0 }
+                .joined(separator: " · ") + retrySuffix
         }
 
         VStack(alignment: .trailing, spacing: PocketIonSpacing.s6) {
@@ -481,7 +486,7 @@ public struct UserPromptContextBubbleView: View {
             HStack(spacing: PocketIonSpacing.s8) {
                 if let onDismissFailedSend {
                     PocketIonCapsuleButton(
-                        lang.t("Delete", "删除"),
+                        PocketIonWords.delete(lang),
                         role: .quietDestructive,
                         size: .compact,
                         accessibilityIdentifier: "btn-user-failed-dismiss",
@@ -492,7 +497,7 @@ public struct UserPromptContextBubbleView: View {
                 // Sent again, it would fail again: a message with a skill that is gone is edited instead.
                 if let sendAgain = missingSkill == nil ? onRetryFailedSend : onEditFailedSend {
                     PocketIonCapsuleButton(
-                        missingSkill == nil ? lang.t("Retry", "重试") : PocketIonWords.edit(lang),
+                        missingSkill == nil ? PocketIonWords.retry(lang) : PocketIonWords.edit(lang),
                         systemImage: missingSkill == nil ? "arrow.clockwise" : "pencil",
                         role: .secondary,
                         size: .compact,
@@ -528,20 +533,14 @@ private struct AssistantMessageFooterRow: View {
     @State private var showFeedbackToast: Bool = false
     @State private var feedbackToastTask: Task<Void, Never>? = nil
 
-    private func triggerHaptic() {
-        #if canImport(UIKit)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        #endif
-    }
-
     private func forkTargetTitle(_ target: ForkConversationTarget) -> String {
         switch target {
         case .newWorktree:
-            return lang.t("Fork in New Git Worktree", "在新的 Git Worktree 中分叉")
+            return lang.t("Fork in new worktree", "在新的 Worktree 中分叉")
         case .newWorkspace:
-            return lang.t("Fork in New Workspace", "在新的工作区中分叉")
+            return lang.t("Fork in new project", "在新的项目中分叉")
         case .currentWorkspace, .unspecified:
-            return lang.t("Fork in Current Folder", "在当前文件夹中分叉")
+            return lang.t("Fork in current folder", "在当前文件夹中分叉")
         }
     }
 
@@ -555,12 +554,12 @@ private struct AssistantMessageFooterRow: View {
         case .newWorkspace:
             return isHistoricalFork
                 ? lang.t(
-                    "A copy of the workspace snapshot recorded at this step.",
-                    "复制此步骤记录的工作区快照。"
+                    "A copy of the project as it was at this step.",
+                    "复制项目在此步骤时的状态。"
                 )
                 : lang.t(
-                    "A full copy of this workspace, uncommitted changes included.",
-                    "完整复制当前工作区，包括未提交的改动。"
+                    "A full copy of this project, uncommitted changes included.",
+                    "完整复制当前项目，包括未提交的改动。"
                 )
         case .currentWorkspace, .unspecified:
             return isHistoricalFork
@@ -630,7 +629,7 @@ private struct AssistantMessageFooterRow: View {
                             size: PocketIonSpec.Ring.inline,
                             tint: AntigravityTheme.inkSecondary,
                             respectsShowDelay: false,
-                            label: lang.t("Creating Fork...", "正在分叉对话…")
+                            label: lang.t("Creating the forked conversation", "正在创建分叉对话")
                         )
                         .frame(width: Self.hitWidth, height: Self.buttonSize)
                         .accessibilityIdentifier("btn-assistant-fork-\(stepIndex)")
@@ -638,7 +637,6 @@ private struct AssistantMessageFooterRow: View {
                         Menu {
                             ForEach(forkTargets, id: \.self) { target in
                                 Button {
-                                    triggerHaptic()
                                     onFork(target)
                                 } label: {
                                     Text(forkTargetTitle(target))
@@ -650,13 +648,12 @@ private struct AssistantMessageFooterRow: View {
                             actionIcon("arrow.triangle.branch", color: AntigravityTheme.inkSecondary)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(lang.t("Fork Conversation", "分叉对话"))
+                        .accessibilityLabel(lang.t("Fork conversation", "分叉对话"))
                         .accessibilityIdentifier("btn-assistant-fork-\(stepIndex)")
                     }
                 }
 
                 Button {
-                    triggerHaptic()
                     onSelectFeedback(.positive)
                 } label: {
                     let isSelected = selectedFeedback == .positive
@@ -673,7 +670,6 @@ private struct AssistantMessageFooterRow: View {
                 .accessibilityIdentifier("btn-assistant-thumbs-up-\(stepIndex)")
 
                 Button {
-                    triggerHaptic()
                     onSelectFeedback(.negative)
                 } label: {
                     let isSelected = selectedFeedback == .negative
@@ -706,7 +702,7 @@ private struct AssistantMessageFooterRow: View {
             .padding(.leading, Self.leadingOffset - (Self.hitWidth - Self.buttonSize) / 2)
 
             if showFeedbackToast {
-                Text(lang.t("Thanks for your feedback!", "感谢您的反馈！"))
+                Text(lang.t("Thanks for your feedback!", "感谢你的反馈！"))
                     .font(.system(size: 12.5, weight: .regular))
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .padding(.horizontal, 12)
@@ -776,14 +772,12 @@ public struct CollapsibleThoughtRowView: View {
     }
 
     private var thoughtLabel: String {
-        let took = PocketIonTime.took(durationSeconds, lang)
-        return lang.t("Thought for \(took)", "思考了 \(took)")
+        PocketIonWords.thoughtFor(PocketIonTime.took(durationSeconds, lang), lang)
     }
 
     public var body: some View {
         PocketIonGroupedCard {
             Button {
-                AntigravityHaptics.selection()
                 let nextExpanded = !isExpanded
                 let anim = nextExpanded
                     ? AntigravityMotion.expandHeight(reduceMotion: reduceMotion)
@@ -809,7 +803,7 @@ public struct CollapsibleThoughtRowView: View {
                     .frame(width: PocketIonSpacing.rowLeadSlotWidth, alignment: .center)
 
                     if isStreaming {
-                        Text(lang.t("Thinking…", "思考中…"))
+                        Text(PocketIonWords.nowThinking(lang))
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(AntigravityTheme.inkReading)
                     } else {
@@ -845,7 +839,7 @@ public struct CollapsibleThoughtRowView: View {
                     if !trimmed.isEmpty {
                         AntigravityMarkdownView(markdown: reasoningSummary, variant: .thought, store: store)
                     } else if isStreaming {
-                        Text(lang.t("Analyzing workspace context and planning next steps…", "正在分析工作区上下文并规划下一步…"))
+                        Text(lang.t("Reading the project and planning the next steps…", "正在阅读项目并规划下一步…"))
                             .font(.system(size: 13.5))
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                     }
@@ -880,7 +874,6 @@ public struct EmbeddedImplementationPlanCardView: View {
 
     public var body: some View {
         Button {
-            AntigravityHaptics.selection()
             onTap()
         } label: {
             PocketIonGroupedCard {
@@ -1183,8 +1176,8 @@ public struct InlineCommandApprovalCardView: View {
             )
 
             PocketIonApprovalActionPair(
-                denyTitle: lang.t("Deny", "拒绝"),
-                allowTitle: lang.t("Allow", "允许"),
+                denyTitle: PocketIonWords.deny(lang),
+                allowTitle: PocketIonWords.allow(lang),
                 allowSystemImage: nil,
                 denyWidth: 104,
                 denyRole: .glass,
@@ -1809,7 +1802,6 @@ public struct ChatBackgroundTasksLineView: View, Equatable {
     public var body: some View {
         let type = MarkdownTextStyle.cell.metrics(at: textSize)
         Button {
-            AntigravityHaptics.selection()
             onOpen()
         } label: {
             HStack(alignment: .center, spacing: StepsRailMetrics.lineRingGap) {
@@ -1832,7 +1824,7 @@ public struct ChatBackgroundTasksLineView: View, Equatable {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityHint(lang.t("Opens Tasks", "打开任务"))
+        .accessibilityHint(PocketIonWords.openTasks(lang))
         .accessibilityIdentifier("chat-background-tasks-line")
     }
 }
@@ -1875,7 +1867,6 @@ public struct StepsRailWorkRowView: View, Equatable {
         let isZh = (lang == .zhHans)
         let failedSuffix = summary.formatFailedSuffix(isChinese: isZh)
         Button {
-            AntigravityHaptics.selection()
             onToggle()
         } label: {
             StepsRailRowContainer(
@@ -1981,7 +1972,6 @@ public struct StepsRailToolGroupRowView: View, Equatable {
     public var body: some View {
         let title = summary.formatTitle(isChinese: lang == .zhHans)
         Button {
-            AntigravityHaptics.selection()
             onToggle()
         } label: {
             StepsRailRowContainer(
@@ -2054,7 +2044,7 @@ public struct StepsRailLiveStatusRowView: View, Equatable {
 
     public var body: some View {
         let displayLabel = label?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let text = (displayLabel?.isEmpty == false) ? displayLabel! : lang.t("Working…", "执行中…")
+        let text = (displayLabel?.isEmpty == false) ? displayLabel! : PocketIonWords.nowWorking(lang)
         StepsRailRowContainer(
             mark: .live,
             position: position,
@@ -2241,7 +2231,6 @@ private struct ExecutedCommandExpandableView: View {
 
                 HStack(spacing: 14) {
                     Button {
-                        AntigravityHaptics.selection()
                         MarkdownClipboardHelper.copyText(command.commandLine)
                         didCopyCommand = true
                         Task { @MainActor in
@@ -2265,7 +2254,6 @@ private struct ExecutedCommandExpandableView: View {
 
                     if let onOpenFullScreen {
                         Button {
-                            AntigravityHaptics.selection()
                             onOpenFullScreen()
                         } label: {
                             HStack(spacing: 4) {
@@ -2304,7 +2292,6 @@ private struct ExecutedCommandExpandableView: View {
             shouldAnimateLive: shouldAnimateLive
         ) {
             Button {
-                AntigravityHaptics.selection()
                 withAnimation(expandAnimation) {
                     onToggleExpanded()
                 }
@@ -2595,7 +2582,7 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
             return StepSentence(text: cleanFocus)
         }
         if isOpen && canOpen {
-            return StepSentence(text: lang.t("Working…", "执行中…"))
+            return StepSentence(text: PocketIonWords.nowWorking(lang))
         }
         guard let step else {
             let currentItem = plan?.steps.first { $0.status == .inProgress }?.title
@@ -2603,7 +2590,7 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
             if let currentItem, !currentItem.isEmpty {
                 return StepSentence(text: currentItem)
             }
-            return StepSentence(text: lang.t("Thinking…", "思考中…"))
+            return StepSentence(text: PocketIonWords.nowThinking(lang))
         }
         return step.stepSentence(workspacePath: workspacePath, isChinese: isZh)
     }
@@ -2623,7 +2610,6 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
 
         if canOpen {
             Button {
-                AntigravityHaptics.selection()
                 triggerToggleExpanded()
             } label: {
                 content
@@ -2715,13 +2701,12 @@ private struct StepPlanListView: View {
 
         if let onOpenPlanReview {
             Button {
-                AntigravityHaptics.selection()
                 onOpenPlanReview()
             } label: {
                 rows
             }
             .buttonStyle(.plain)
-            .accessibilityHint(lang.t("Opens plan review", "打开计划详情"))
+            .accessibilityHint(PocketIonWords.openPlan(lang))
             .accessibilityIdentifier("card-step-plan-\(groupId)")
         } else {
             rows
@@ -2775,11 +2760,11 @@ private struct StepPlanListView: View {
 
     private func statusLabel(for status: StepPlanStatus) -> String {
         switch status {
-        case .done: return lang.t("Done", "已完成")
+        case .done: return PocketIonWords.finished(lang)
         case .inProgress where isRunning: return lang.t("In progress", "进行中")
         case .inProgress, .pending: return lang.t("Not done", "未完成")
         case .skipped: return lang.t("Skipped", "已跳过")
-        case .failed: return lang.t("Failed", "失败")
+        case .failed: return PocketIonConversationState.failed.word(lang) ?? ""
         }
     }
 }
@@ -2817,7 +2802,6 @@ public struct CascadeEvidenceShowMoreRowView: View, Equatable {
 
     public var body: some View {
         Button {
-            AntigravityHaptics.selection()
             guard !revealing else { return }
             revealing = true
         } label: {
@@ -3041,7 +3025,6 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
             )
             StepsRailRowContainer(mark: railMark, position: position, shouldAnimateLive: shouldAnimateLive) {
                 Button {
-                    AntigravityHaptics.selection()
                     onWillToggleInlineDetail()
                     withAnimation(inlineExpandAnimation) {
                         isInlineDetailExpanded.toggle()
@@ -3105,7 +3088,6 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
                   !thinking.isEmpty {
             StepsRailRowContainer(mark: railMark, position: position, shouldAnimateLive: shouldAnimateLive) {
                 Button {
-                    AntigravityHaptics.selection()
                     onWillToggleInlineDetail()
                     withAnimation(inlineExpandAnimation) {
                         isInlineDetailExpanded.toggle()
@@ -3462,7 +3444,6 @@ public struct CascadeStepCellView: View {
                         return parts.isEmpty ? nil : parts.joined(separator: "/") + "/"
                     }()
                     Button {
-                        AntigravityHaptics.selection()
                         let embedKind = MarkdownEmbedKind.detect(from: ca.targetFileUri)
                         if ca.isArtifactFile || embedKind.isBinaryRichPreview {
                             openArtifactPreview(ca.targetFileUri)
@@ -3565,6 +3546,7 @@ public struct CascadeStepCellView: View {
             case .subagentInvocation:
                 if let sub = step.subagent {
                     SubagentStepCardView(subagent: sub, onStop: {
+                        AntigravityHaptics.sent()
                         store.stopSubagent(sub.subagentId)
                     })
                 }
@@ -3593,7 +3575,7 @@ public struct CascadeStepCellView: View {
 
             case .readUrlContent, .browserSubagent:
                 let title = step.type == .browserSubagent
-                    ? lang.t("Browser subagent", "浏览器子代理")
+                    ? PocketIonWords.browserSubagent(lang)
                     : lang.t("Read web page", "读取网页")
                 let urlSubtitle = step.plannerResponse?.response.trimmingCharacters(in: .whitespacesAndNewlines)
                 PocketIonGroupedCard {
@@ -3779,9 +3761,10 @@ private struct ErrorMessageStepCardView: View {
     }
 
     private var fallbackErrorText: String {
-        lang.t(
-            "Antigravity Desktop encountered an error while processing this turn.",
-            "Antigravity 桌面端在处理本轮请求时遇到错误。"
+        PocketIonComputerWords.fill(
+            PocketIonWords.ranIntoProblem(PocketIonComputerWords.place, lang),
+            store.openConversationComputerName(lang),
+            lang
         )
     }
 
@@ -3956,10 +3939,9 @@ private struct ErrorMessageStepCardView: View {
 
                 if canRetryThisError {
                     Button {
-                        AntigravityHaptics.selection()
                         store.retryErrorTurn(forErrorStepIndex: step.stepIndex)
                     } label: {
-                        Text(lang.t("Retry", "重试"))
+                        Text(PocketIonWords.retry(lang))
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(AntigravityTheme.inkReading)
                             .frame(minHeight: 28)
@@ -3980,7 +3962,7 @@ private struct ErrorMessageStepCardView: View {
                     }
 
                     if let errId = errorIdLabel {
-                        Text("Error ID: \(errId)")
+                        Text(lang.t("Error ID: \(errId)", "错误 ID：\(errId)"))
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(AntigravityTheme.inkMuted)
                             .textSelection(.enabled)
@@ -4064,7 +4046,7 @@ private struct ErrorMessageStepCardView: View {
                     .font(.system(size: 10.5, weight: .semibold))
                 Text(didCopyDebugInfo
                      ? lang.t("Copied", "已复制")
-                     : lang.t("Copy debug info", "复制调试信息"))
+                     : lang.t("Copy debug info", "复制诊断信息"))
                     .font(.system(size: 11.5, weight: .medium))
             }
             .foregroundStyle(AntigravityTheme.inkSecondary)

@@ -299,6 +299,8 @@ public struct V3DockedQuestionPanelView: View {
     @State private var currentStepIndex: Int = 0
     @State private var selectedByStep: [Int: Set<String>] = [:]
     @State private var hydratedIdentity: String = ""
+    /// Somebody answered it elsewhere, or the run went on.
+    @State private var isNoLongerWaiting = false
 
     private static let showcaseSteps: [V3QuestionStepModel] = [
         V3QuestionStepModel.make(
@@ -416,7 +418,7 @@ public struct V3DockedQuestionPanelView: View {
                     V3QuestionStepModel.make(
                         index: 0,
                         questionTitle: (fallbackPrompt?.isEmpty == false ? fallbackPrompt! : nil)
-                            ?? lang.t("The agent needs your input", "Agent 需要你的回复"),
+                            ?? PocketIonWords.agentNeedsInput(lang),
                         rawOptions: [],
                         existingSelections: [],
                         isMultiSelect: false,
@@ -529,10 +531,19 @@ public struct V3DockedQuestionPanelView: View {
                     .frame(maxHeight: 280)
                 }
             } else {
-                Text(lang.t("Type your answer in the field below.", "请在下方输入框中直接回复。"))
+                Text(PocketIonWords.answerBelow(lang))
                     .pocketIonFont(.footnote, maxPointSize: 16)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .padding(.horizontal, PocketIonSpacing.s16)
+            }
+
+            if isNoLongerWaiting {
+                Text(lang.t("This question is no longer waiting for an answer.", "这个问题已不再等待回答。"))
+                    .pocketIonFont(.footnote, maxPointSize: 16)
+                    .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .accessibilityIdentifier("q-not-waiting")
             }
 
             // Primary CTA: full-width 50pt (25pt radius) prominent monochrome Submit button
@@ -605,7 +616,7 @@ public struct V3DockedQuestionPanelView: View {
             : Color(red: 12.0 / 255.0, green: 13.0 / 255.0, blue: 16.0 / 255.0, opacity: 0.04)
 
         return Button {
-            AntigravityHaptics.selection()
+            if step.isMultiSelect || !isSelected { AntigravityHaptics.changed() }
             withAnimation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion)) {
                 if hydratedIdentity != questionIdentity {
                     hydrateSelectionStateIfNeeded()
@@ -715,6 +726,7 @@ public struct V3DockedQuestionPanelView: View {
         let identity = questionIdentity
         guard hydratedIdentity != identity else { return }
         hydratedIdentity = identity
+        isNoLongerWaiting = false
         currentStepIndex = 0
         var defaults: [Int: Set<String>] = [:]
         for step in displayedSteps where !step.preselectedRawTitles.isEmpty {
@@ -725,7 +737,6 @@ public struct V3DockedQuestionPanelView: View {
 
     private func advanceOrSubmit(steps: [V3QuestionStepModel]) {
         guard !isSubmitting else { return }
-        AntigravityHaptics.lightImpact()
         if currentStepIndex < steps.count - 1 {
             withAnimation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion)) {
                 currentStepIndex += 1
@@ -736,6 +747,14 @@ public struct V3DockedQuestionPanelView: View {
     }
 
     private func submitSelectedAnswers(steps: [V3QuestionStepModel]) {
+        let waiting = store.waitingStep(at: stepIndex)
+        // A verification scene has nobody who waits.
+        guard waiting != nil || store.isVerificationMode else {
+            isNoLongerWaiting = true
+            AntigravityHaptics.failed()
+            return
+        }
+        AntigravityHaptics.sent()
         var answers: [String] = []
         for step in steps {
             let chosen = selectedByStep[step.index] ?? step.preselectedRawTitles
@@ -746,7 +765,7 @@ public struct V3DockedQuestionPanelView: View {
                 answers.append(contentsOf: orderedForStep)
             }
         }
-        if let waiting = store.waitingStep(at: stepIndex) {
+        if let waiting {
             store.resolveWaitingStep(
                 stepIndex: waiting.stepIndex,
                 decision: .answerQuestion(selectedOptions: answers, customWriteIn: nil),

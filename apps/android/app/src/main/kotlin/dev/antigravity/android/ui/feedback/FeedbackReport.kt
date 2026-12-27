@@ -1,6 +1,7 @@
 package dev.antigravity.android.ui.feedback
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -8,6 +9,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import dev.antigravity.android.core.ui.haptics.AntigravityHaptics
+import dev.antigravity.android.core.ui.haptics.ended
 import dev.antigravity.android.ui.links.LinkOpener
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.FeedbackDeviceFlowCode
@@ -34,6 +37,7 @@ internal class FeedbackReport(
     private val links: LinkOpener,
     private val firstDraft: FeedbackDraft,
     environment: FeedbackEnvironmentSnapshot,
+    private val haptics: AntigravityHaptics,
     private val onSent: (FeedbackSubmissionOutcome) -> Unit,
 ) {
     var environment by mutableStateOf(environment)
@@ -85,11 +89,15 @@ internal class FeedbackReport(
     private fun post() {
         isSubmitting = true
         work?.cancel()
+        val askedAtMs = SystemClock.elapsedRealtime()
         work = scope.launch {
             try {
                 GitHubFeedbackClient.postIssue(context, draft, environment)
-                    .onSuccess { posted -> onSent(FeedbackSubmissionOutcome.Posted(posted)) }
-                    .onFailure { error = it.asFeedbackError() }
+                    .onSuccess { posted ->
+                        haptics.ended(hasWorked = true, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
+                        onSent(FeedbackSubmissionOutcome.Posted(posted))
+                    }
+                    .onFailure(::showFailure)
             } finally {
                 isSubmitting = false
             }
@@ -103,7 +111,7 @@ internal class FeedbackReport(
         work = scope.launch {
             try {
                 val received = GitHubFeedbackClient.startDeviceFlow(context).getOrElse { failure ->
-                    error = failure.asFeedbackError()
+                    showFailure(failure)
                     page = FeedbackPage.FORM
                     return@launch
                 }
@@ -111,11 +119,16 @@ internal class FeedbackReport(
                 countDown(from = received.expiresInSeconds)
                 val approval = GitHubFeedbackClient.pollForAuthorization(context, received)
                 page = FeedbackPage.FORM
-                approval.onSuccess { post() }.onFailure { error = it.asFeedbackError() }
+                approval.onSuccess { post() }.onFailure(::showFailure)
             } finally {
                 countdown?.cancel()
             }
         }
+    }
+
+    private fun showFailure(failure: Throwable) {
+        error = failure.asFeedbackError()
+        haptics.failed()
     }
 
     private fun countDown(from: Int) {

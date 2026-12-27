@@ -10,8 +10,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
@@ -134,7 +132,6 @@ fun ArtifactsSheet(
     modifier: Modifier = Modifier,
 ) {
     val lang = LocalAppLanguage.current
-    val haptics = LocalHapticFeedback.current
     val links = rememberLinkOpener()
 
     val orchState by coordinator.orchestrationStore.state.collectAsStateWithLifecycle()
@@ -204,10 +201,7 @@ fun ArtifactsSheet(
             tabs(
                 tabs = made.tabs.map { kind -> SheetTab(kind, kind.tag) { showsCount -> kind.label(made.countOf(kind), showsCount, lang) } },
                 selected = tab,
-                onSelect = {
-                    if (selectedTab != it) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    selectedTab = it
-                },
+                onSelect = { selectedTab = it },
                 tag = "artifacts-filter-strip",
             )
         }

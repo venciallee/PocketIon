@@ -107,6 +107,7 @@ public struct AntigravityApp: App {
         if launchCase != nil || showcaseCase != nil, let language = DebugSceneFactory.launchLanguageOverride() {
             initialStore.appearancePreferences.language = language
         }
+        initialStore.onFeel = { AntigravityHaptics.play($0) }
         self._store = State(initialValue: initialStore)
         self._activeVerifyCase = State(initialValue: launchCase)
         self._activeShowcaseCase = State(initialValue: showcaseCase)
@@ -187,6 +188,9 @@ public struct AntigravityApp: App {
                 .preferredColorScheme(resolvedColorScheme)
                 .onAppear {
                     applyUIKitWindowInterfaceStyle(resolvedColorScheme)
+                    #if DEBUG
+                    DebugFeelLog.startIfAsked()
+                    #endif
                 }
                 .onChange(of: resolvedColorScheme) { _, newScheme in
                     applyUIKitWindowInterfaceStyle(newScheme)
@@ -613,7 +617,9 @@ public struct AntigravityApp: App {
                     }.value
                 }
                 let webCookie = await CloudRelayCookieExtractor.readGoogleCookieHeader() ?? ""
-                let ok = await activeStore.connectWithPairingURI(rawURL, fallbackCookie: webCookie)
+                let ok = await activeStore.feelConnecting {
+                    await activeStore.connectWithPairingURI(rawURL, fallbackCookie: webCookie)
+                }
                 if ok {
                     if case .cascadeChat = activeStore.activeRoute {
                         // Keep deep-linked conversation open (`?p=c%2F<cascadeId>`)

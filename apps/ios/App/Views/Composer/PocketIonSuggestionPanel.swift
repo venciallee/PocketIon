@@ -267,7 +267,6 @@ struct PocketIonSuggestionRow<Sign: View>: View {
 
     var body: some View {
         Button {
-            AntigravityHaptics.selection()
             action()
         } label: {
             HStack(spacing: PocketIonSpec.Distance.iconGap) {

@@ -10,6 +10,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import dev.antigravity.android.core.ui.components.SheetLastRow
+import dev.antigravity.android.core.ui.haptics.AntigravityHaptics
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.ActionFeedback
 import dev.antigravity.shared.model.ActionFeedbackKind
@@ -19,7 +21,7 @@ import dev.antigravity.shared.model.UeWords
 
 /** Opens links from a sheet, and keeps the one that no app on this phone could open, so that the sheet can say so. */
 @Stable
-internal class LinkOpener(private val handler: UriHandler) {
+internal class LinkOpener(private val handler: UriHandler, private val haptics: AntigravityHaptics) {
     private var failed by mutableStateOf<Link?>(null)
 
     /**
@@ -29,6 +31,8 @@ internal class LinkOpener(private val handler: UriHandler) {
      */
     fun open(url: String, name: String, retry: (() -> Unit)? = null): Boolean {
         val isOpen = handler.tryOpen(url)
+        // When the line comes, not at every try.
+        if (!isOpen && failed?.url != url) haptics.failed()
         failed = if (isOpen) null else Link(url, name, retry)
         return isOpen
     }
@@ -44,7 +48,8 @@ internal class LinkOpener(private val handler: UriHandler) {
 @Composable
 internal fun rememberLinkOpener(): LinkOpener {
     val handler = LocalUriHandler.current
-    return remember(handler) { LinkOpener(handler) }
+    val haptics = rememberAntigravityHaptics()
+    return remember(handler, haptics) { LinkOpener(handler, haptics) }
 }
 
 /** Where there is no sheet to say it: a toast tells that no app on this phone could open the link. */

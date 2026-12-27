@@ -394,9 +394,9 @@ private struct StatusComplicationView: View {
             return t("Not live · Tap to check", "未实时同步 · 点击查看")
         case .needsApproval:
             if entry.waitingCount > 1 {
-                return t("Needs approval · \(entry.waitingCount)", "待确认 · \(entry.waitingCount)")
+                return t("Needs approval · \(entry.waitingCount)", "需要确认 · \(entry.waitingCount)")
             }
-            return t("Needs approval", "待确认")
+            return t("Needs approval", "需要确认")
         case .running:
             if let steps = entry.stepProgress {
                 return t("Running · \(steps.current)/\(steps.total)", "进行中 · \(steps.current)/\(steps.total)")
@@ -516,9 +516,9 @@ private struct StatusComplicationView: View {
             return t("Tap to check", "点击查看")
         case .needsApproval:
             if let steps = entry.stepProgress {
-                return t("\(steps.current)/\(steps.total) · Needs you", "\(steps.current)/\(steps.total) · 待确认")
+                return t("\(steps.current)/\(steps.total) · Needs you", "\(steps.current)/\(steps.total) · 需要确认")
             }
-            return t("Needs you", "待确认")
+            return t("Needs you", "需要确认")
         case .running:
             if let steps = entry.stepProgress {
                 return t("\(steps.current)/\(steps.total) · Running", "\(steps.current)/\(steps.total) · 进行中")
@@ -552,11 +552,11 @@ private struct StatusComplicationView: View {
         case .needsApproval:
             if let steps = entry.stepProgress {
                 Label(
-                    t("\(primaryTitle) · \(steps.current)/\(steps.total) · needs you", "\(primaryTitle) · \(steps.current)/\(steps.total) · 待确认"),
+                    t("\(primaryTitle) · \(steps.current)/\(steps.total) · needs you", "\(primaryTitle) · \(steps.current)/\(steps.total) · 需要确认"),
                     systemImage: "terminal"
                 )
             } else {
-                Label(t("\(primaryTitle) · needs you", "\(primaryTitle) · 待确认"), systemImage: "terminal")
+                Label(t("\(primaryTitle) · needs you", "\(primaryTitle) · 需要确认"), systemImage: "terminal")
             }
         case .running:
             if let steps = entry.stepProgress {

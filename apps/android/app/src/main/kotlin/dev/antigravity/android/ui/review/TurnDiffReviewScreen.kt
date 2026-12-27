@@ -102,6 +102,7 @@ import dev.antigravity.shared.domain.DiffLoadFailure
 import dev.antigravity.shared.model.ActionFeedbackKind
 import dev.antigravity.shared.model.AlertWords
 import dev.antigravity.shared.model.AntigravityCloudDetector
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ArtifactKind
 import dev.antigravity.shared.model.ArtifactSnapshot
 import dev.antigravity.shared.model.ComputerWords
@@ -175,7 +176,7 @@ fun TurnDiffReviewScreen(
     val headerSubtitle = if (isVerify) {
         "Add rate limiter"
     } else {
-        activeSummary?.title?.trim()?.takeIf { it.isNotEmpty() } ?: tr("Conversation changes", "当前对话变更")
+        activeSummary?.title?.trim()?.takeIf { it.isNotEmpty() } ?: tr("Conversation changes", "本次对话的改动")
     }
 
     // Revert File (`GitDiscard` / `GitDiscardFile`) requires `HostCapability.GIT_VCS` (not `TURN_DIFF`).
@@ -318,7 +319,11 @@ fun TurnDiffReviewScreen(
         val clean = FilePatchDiff.cleanDisplayFilePath(path)
         val mgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         mgr?.setPrimaryClip(ClipData.newPlainText(clean, clean))
-        toast.showDone(textEn = "Copied $clean", textZh = "已复制 $clean", kind = ActionFeedbackKind.COPY_ID)
+        toast.showDone(
+            textEn = UeWords.copied("Path", AppLanguage.ENGLISH),
+            textZh = UeWords.copied("路径", AppLanguage.ZH_HANS),
+            kind = ActionFeedbackKind.COPY_ID,
+        )
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -988,7 +993,7 @@ private fun DiffCollapsibleFileHeader(
                 Icon(
                     imageVector = LineGlyphs.ChevronDown,
                     contentDescription = if (isExpanded) {
-                        tr("Collapse $fileName", "折叠 $fileName")
+                        tr("Collapse $fileName", "收起 $fileName")
                     } else {
                         tr("Expand $fileName", "展开 $fileName")
                     },

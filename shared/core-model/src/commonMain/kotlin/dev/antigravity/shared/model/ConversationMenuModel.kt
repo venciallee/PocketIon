@@ -196,8 +196,8 @@ public object ConversationMenuModel {
                 add(
                     ConversationMenuItem(
                         id = ConversationMenuItemId.STOP,
-                        labelEn = "Stop",
-                        labelZh = "停止",
+                        labelEn = UeWords.stop(AppLanguage.ENGLISH),
+                        labelZh = UeWords.stop(AppLanguage.ZH_HANS),
                         iconKey = ConversationMenuIconKey.STOP,
                     ),
                 )
@@ -259,8 +259,8 @@ public object ConversationMenuModel {
                 add(
                     ConversationMenuItem(
                         id = ConversationMenuItemId.DELETE,
-                        labelEn = "Delete",
-                        labelZh = "删除",
+                        labelEn = UeWords.delete(AppLanguage.ENGLISH),
+                        labelZh = UeWords.delete(AppLanguage.ZH_HANS),
                         iconKey = ConversationMenuIconKey.DELETE,
                         isDestructive = true,
                         needsConfirm = true,

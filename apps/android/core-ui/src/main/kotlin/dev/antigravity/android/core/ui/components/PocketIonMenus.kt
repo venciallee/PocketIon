@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.core.ui.icons.LineGlyphs
@@ -112,6 +113,7 @@ fun PocketIonChoiceMenuItem(
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
+    val haptics = rememberAntigravityHaptics()
     PocketIonMenuItem(
         label = label,
         trailing = if (selected) {
@@ -126,7 +128,10 @@ fun PocketIonChoiceMenuItem(
         } else {
             null
         },
-        onClick = onClick,
+        onClick = {
+            if (!selected) haptics.changed()
+            onClick()
+        },
         modifier = modifier,
     )
 }

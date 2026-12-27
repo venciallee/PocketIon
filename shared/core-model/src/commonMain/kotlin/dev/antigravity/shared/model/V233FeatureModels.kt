@@ -713,7 +713,7 @@ public enum class MessageDeliveryStrategy(
 
     public fun localizedTitle(lang: AppLanguage): String = when (this) {
         NEXT_INVOCATION -> lang.t("Steer (Send Immediately)", "即时引导 (Steer)")
-        WHEN_IDLE -> lang.t("Queue", "排队等待 (Queue)")
+        WHEN_IDLE -> lang.t("Queue", "排队等待")
         UNSPECIFIED -> lang.t("Default", "默认")
     }
 
@@ -1038,7 +1038,7 @@ public enum class RevertCodeActionType(
 
     public fun localizedBadge(lang: AppLanguage): String = when (this) {
         CREATE -> lang.t("Create", "还原新建")
-        DELETE -> lang.t("Delete", "删除")
+        DELETE -> UeWords.delete(lang)
         MODIFY, UNSPECIFIED -> lang.t("Modified", "还原修改")
     }
 

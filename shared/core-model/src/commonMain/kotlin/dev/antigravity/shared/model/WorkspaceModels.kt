@@ -1051,10 +1051,10 @@ public object DeviceGroupingHelper {
         hostName: String?,
         language: AppLanguage,
     ): String {
-        if (isCloud) return language.t("Cloud", "云端")
+        if (isCloud) return UeWords.cloud(language)
         val cleaned = cleanDeviceLabel(hostName, fallback = "")
         if (cleaned.isEmpty() || cleaned.equals("Desktop", ignoreCase = true) || cleaned.equals("Local", ignoreCase = true)) {
-            return language.t("Local", "本地")
+            return UeWords.local(language)
         }
         return cleaned
     }

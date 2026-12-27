@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -28,16 +29,19 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.android.core.ui.components.PocketIonMarkdownContentView
+import dev.antigravity.android.core.ui.haptics.LocalAntigravityHaptics
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.pairing.AboutPocketIonScreen
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.platform.NetworkReachabilityStatus
 import dev.antigravity.shared.protocol.AppReleaseUpdateChecker
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respondError
 import io.ktor.http.HttpStatusCode
 import java.util.concurrent.atomic.AtomicInteger
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -63,13 +67,22 @@ class FailureToastUiTest {
         enablePostConnectHydration = false,
     )
 
+    private val haptics = HapticsSpy()
+
+    private fun assertFelt(vararg expected: String) {
+        composeRule.waitForIdle()
+        assertEquals(expected.toList(), haptics.felt)
+    }
+
     @Before
     fun attachProvider() = attachArtifactPreviewProvider()
 
     private fun show(language: AppLanguage = AppLanguage.ENGLISH, content: @Composable () -> Unit) {
         composeRule.setContent {
-            AntigravityTheme(language = language) {
-                AppToastTestHost(coordinator) { Box(Modifier.fillMaxSize()) { content() } }
+            CompositionLocalProvider(LocalAntigravityHaptics provides haptics) {
+                AntigravityTheme(language = language) {
+                    AppToastTestHost(coordinator) { Box(Modifier.fillMaxSize()) { content() } }
+                }
             }
         }
         composeRule.waitForIdle()
@@ -112,9 +125,21 @@ class FailureToastUiTest {
         awaitToast(CHECK_FAILED)
         val first = asked.get()
         assertTrue(first > 0)
+        assertFelt("failed")
 
         composeRule.onNodeWithTag(ACTION).assertTextEquals("Retry").performClick()
         composeRule.waitUntil(WAIT_MS) { asked.get() > first }
+        awaitToast(CHECK_FAILED)
+        assertFelt("failed")
+    }
+
+    @Test
+    fun `without a network an update check only says why it can't work`() {
+        coordinator.connectionStore.onNetworkStatusChanged(NetworkReachabilityStatus.Unsatisfied)
+        openAbout()
+        composeRule.onNodeWithTag("row-about-check-update").performScrollTo().performClick()
+        awaitToast(CHECK_FAILED)
+        assertFelt()
     }
 
     @Test
@@ -131,7 +156,7 @@ class FailureToastUiTest {
     fun `the version is copied with the same toast, in Chinese too`() {
         openAbout(AppLanguage.ZH_HANS)
         composeRule.onNodeWithTag("btn-about-copy-version").performClick()
-        awaitToast("已复制：PocketIon v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+        awaitToast("已复制 PocketIon v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
         composeRule.onNodeWithTag(ACTION).assertDoesNotExist()
     }
 
@@ -150,6 +175,7 @@ class FailureToastUiTest {
 
         composeRule.onNodeWithTag(ACTION).assertTextEquals("Retry").performClick()
         awaitToast("Couldn’t share this table")
+        assertFelt("failed")
     }
 
     private val picture = SemanticsMatcher("a picture in a reply") {
@@ -161,7 +187,7 @@ class FailureToastUiTest {
         show { PocketIonMarkdownContentView(markdown = "![Load test](data:image/png;base64,$PIXEL)") }
         composeRule.waitUntil(WAIT_MS) { composeRule.onAllNodes(picture).fetchSemanticsNodes().isNotEmpty() }
         composeRule.onNode(picture).performTouchInput { longClick() }
-        composeRule.onNodeWithText("Copy picture").performClick()
+        composeRule.onNodeWithText("Copy image").performClick()
         awaitToast("Image copied")
         composeRule.onNodeWithTag(ACTION).assertDoesNotExist()
     }
@@ -174,7 +200,7 @@ class FailureToastUiTest {
         composeRule.waitUntil(WAIT_MS) { composeRule.onAllNodes(picture).fetchSemanticsNodes().isNotEmpty() }
 
         composeRule.onNode(picture).performTouchInput { longClick() }
-        composeRule.onNodeWithText("Copy picture").performClick()
+        composeRule.onNodeWithText("Copy image").performClick()
         awaitToast("Couldn’t copy this picture")
 
         composeRule.onNode(picture).performTouchInput { longClick() }

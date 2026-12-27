@@ -1418,13 +1418,13 @@ class AndroidInteractiveE2eTest {
 
         composeRule.onNodeWithTag("welcome-pairing-screen").assertIsDisplayed()
         composeRule.onNodeWithText("Your Personal Dev Agent with Antigravity.").assertIsDisplayed()
-        composeRule.onNodeWithText("Connect to Antigravity on your Mac or PC to continue your sessions.").assertIsDisplayed()
+        composeRule.onNodeWithText("Connect to Antigravity on your computer to go on with your conversations.").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-welcome-direct-lan").assertDoesNotExist()
         composeRule.onNodeWithTag("btn-welcome-get-started").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("sheet-connect-remote-host").assertIsDisplayed()
-        composeRule.onNodeWithText("Connect to Remote Host").assertIsDisplayed()
+        composeRule.onNodeWithText("Connect to a computer").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-welcome-scan-qr").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
@@ -2687,7 +2687,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("step-error-102").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("row-step-error-collapsed-102", useUnmergedTree = true).fetchSemanticsNodes().size)
         composeRule.onNodeWithText(
-            "Antigravity Desktop encountered an error while processing this turn.",
+            "Antigravity ran into a problem on ",
             substring = true,
             useUnmergedTree = true,
         ).assertIsDisplayed()
@@ -3351,7 +3351,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("chat-step-load-error-banner").assertIsDisplayed()
         composeRule.onNodeWithTag("chat-inline-error-retry").assertIsDisplayed()
         composeRule.onNodeWithTag("chat-inline-error-dismiss").assertIsDisplayed()
-        composeRule.onNodeWithText("session not found", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("doesn’t have this conversation any more", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
         composeRule.onNodeWithTag("chat-inline-error-retry").performClick()
         composeRule.waitForIdle()
@@ -3506,7 +3506,7 @@ class AndroidInteractiveE2eTest {
 
         // Home switcher pill must truthfully show Offline when all paired hosts are offline
         composeRule.onNodeWithTag("host-switcher-pill").assertIsDisplayed().assert(hasStateDescription("Offline"))
-        composeRule.onNodeWithText("All Hosts", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("All computers", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("host-switcher-word", useUnmergedTree = true).assertIsDisplayed()
 
         // Navigate into Settings via Sidebar -> Offline alert banner + the Computers subpage must name the offline computer and offer Reconnect
@@ -4129,6 +4129,7 @@ class AndroidInteractiveE2eTest {
         // 4. Even if setLoadingSteps(draftId, true) is triggered (e.g. lifecycle resume), both stay hidden
         coordinator.chatStore.setLoadingSteps(draftId, true)
         composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(dev.antigravity.shared.model.UeSpec.Wait.SAY)
         assertFalse(coordinator.chatState.value.isLoadingSteps)
         composeRule.mainClock.advanceTimeBy(500)
         composeRule.onNodeWithTag("chat-loading-steps").assertDoesNotExist()
@@ -5458,9 +5459,10 @@ class AndroidInteractiveE2eTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Home host pill in AllHosts shows "Cloud Only" (NOT "Mac Mini · Offline").
+        // 1. Home host pill in AllHosts shows "Cloud" (NOT "Mac Mini · Offline").
         composeRule.onNodeWithTag("host-switcher-pill").assertIsDisplayed()
-        composeRule.onNodeWithText("Cloud Only", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNode(hasText("Cloud") and hasAnyAncestor(hasTestTag("host-switcher-pill")), useUnmergedTree = true)
+            .assertIsDisplayed()
 
         // 2. Switching to local Mac scope truthfully shows "Mac Mini" with the word "Offline".
         composeRule.runOnIdle {
@@ -5717,7 +5719,7 @@ class AndroidInteractiveE2eTest {
         composeRule.scrollSheetTo("btn-view-usage").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("model-usage-page").assertIsDisplayed()
-        composeRule.onNodeWithText("Gemini Models", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Gemini models", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Claude and GPT models", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("usage-gemini-weekly").assertIsDisplayed()
         composeRule.onNodeWithTag("usage-gemini-5h").assertIsDisplayed()
@@ -6048,7 +6050,7 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("sheet-connect-remote-host").assertIsDisplayed()
-        composeRule.onNodeWithText("Session expired").assertIsDisplayed()
+        composeRule.onNodeWithText("Sign in needed").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-welcome-google-signin").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
@@ -6486,6 +6488,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("composer-workflow-chip").assertIsDisplayed()
         composeRule.onNodeWithTag("draft-project-selector").assertIsDisplayed()
         composeRule.onNodeWithTag("draft-host-selector").assertIsDisplayed()
+        composeRule.mainClock.advanceTimeBy(dev.antigravity.shared.model.UeSpec.Wait.SAY)
         composeRule.onNodeWithTag("chat-loading-steps").assertDoesNotExist()
 
         // 3. Selected device (Mac mini) is offline -> Send is disabled and offline hint is visible.
@@ -8478,6 +8481,7 @@ class AndroidInteractiveE2eTest {
             // UE v3 Simple: no top status strip; running state uses live line + Stop composer action
             composeRule.onNodeWithTag("chat-top-status-strip").assertDoesNotExist()
             composeRule.onNodeWithTag("composer-btn-stop").assertIsDisplayed()
+            composeRule.mainClock.advanceTimeBy(dev.antigravity.shared.model.UeSpec.Wait.SAY)
             assertEquals(0, composeRule.onAllNodesWithTag("chat-loading-steps").fetchSemanticsNodes().size)
             assertEquals(0, composeRule.onAllNodesWithTag("chat-empty-history-card").fetchSemanticsNodes().size)
         } finally {
@@ -9853,7 +9857,11 @@ class AndroidInteractiveE2eTest {
                 composeRule.onAllNodesWithTag("chat-syncing-latest-pill").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithTag("chat-syncing-latest-pill").assertIsDisplayed()
-            composeRule.onNodeWithText("Syncing latest messages...", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.mainClock.advanceTimeBy(dev.antigravity.shared.model.UeSpec.Wait.SAY)
+            composeRule.onNodeWithText("Syncing", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("btn-pill-retry", useUnmergedTree = true).assertDoesNotExist()
+            composeRule.mainClock.advanceTimeBy(UeSpec.Wait.WAY_OUT - UeSpec.Wait.SAY)
+            composeRule.onNodeWithTag("btn-pill-retry", useUnmergedTree = true).assertIsDisplayed()
 
             // Release fresh server response -> pill clears and latest message appears
             stepGate.countDown()
@@ -10979,7 +10987,7 @@ class AndroidInteractiveE2eTest {
             }
             composeRule.onNodeWithTag("btn-retry-approval-cas-rate-limiter").assertIsDisplayed()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithText("Failed · host didn’t answer", substring = true)
+                composeRule.onAllNodesWithText("Failed · MacBook Pro didn’t answer", substring = true)
                     .fetchSemanticsNodes()
                     .isNotEmpty()
             }
@@ -11418,7 +11426,7 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("dialog-desktop-only-link").assertIsDisplayed()
-        composeRule.onNodeWithText("View Swarm UI on Desktop").assertIsDisplayed()
+        composeRule.onNodeWithText("View Swarm UI on your computer").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-desktop-only-link-ok").performClick()
         composeRule.waitForIdle()
 
@@ -11556,9 +11564,9 @@ class AndroidInteractiveE2eTest {
             composeRule.waitForIdle()
 
             // 1. Steered follow-up must NOT supersede the active WAITING approval dock,
-            //    and UE v3 Simple never duplicates a "Waiting for user input." row inside the transcript.
+            //    and UE v3 Simple never duplicates a "Needs approval" row inside the transcript.
             composeRule.onNodeWithText("Run this command?", useUnmergedTree = true).assertIsDisplayed()
-            composeRule.onNodeWithText("Waiting for user input.", useUnmergedTree = true).assertDoesNotExist()
+            composeRule.onNodeWithText("Needs approval", useUnmergedTree = true).assertDoesNotExist()
 
             // 2. Once superseded by a real server planner response, the unexecuted WAITING command
             //    must NOT render as a standalone command card under Worked for.
@@ -13086,13 +13094,13 @@ class AndroidInteractiveE2eTest {
             // 2. Composer placeholder invites typing an alternative while waiting
             composeRule.onNodeWithText("Or tell the agent what to do instead…", useUnmergedTree = true).assertIsDisplayed()
 
-            // 3. Long-pressing Allow opens the scoped menu ("Allow for this chat" / "Always allow")
+            // 3. Long-pressing Allow opens the scoped menu ("Allow in this conversation" / "Always allow")
             composeRule.onNodeWithTag("btn-generic-gate-allow-20", useUnmergedTree = true).performTouchInput {
                 longClick()
             }
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("menu-approval-allow-chat", useUnmergedTree = true).assertIsDisplayed()
-            composeRule.onNodeWithText("Allow for this chat", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Allow in this conversation", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithText("Always allow", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithTag("menu-approval-allow-chat", useUnmergedTree = true).performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {

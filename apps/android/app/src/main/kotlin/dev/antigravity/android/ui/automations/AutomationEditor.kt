@@ -1,5 +1,6 @@
 package dev.antigravity.android.ui.automations
 
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
@@ -28,6 +29,9 @@ import dev.antigravity.android.core.ui.components.PocketIonPageNote
 import dev.antigravity.android.core.ui.components.PocketIonPageSection
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
+import dev.antigravity.android.core.ui.haptics.AntigravityHaptics
+import dev.antigravity.android.core.ui.haptics.ended
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -92,6 +96,7 @@ fun AutomationNewScreen(
     val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
     val connectionState by coordinator.connectionState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    val haptics = rememberAntigravityHaptics()
     val models = rememberAutomationModels(settingsState.models, settingsState.selectedModelId)
 
     var name by rememberSaveable { mutableStateOf("") }
@@ -124,12 +129,14 @@ fun AutomationNewScreen(
         isSubmitting = true
         submitError = null
         val draft = AutomationDraft(name, prompt.trim(), projectSlug, schedule, pickedModel ?: models.default)
+        val askedAtMs = SystemClock.elapsedRealtime()
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val error = saveScope.async(start = CoroutineStart.UNDISPATCHED) {
                 createAutomation(coordinator, draft, projects, runsIn, lang)
             }.await()
             isSubmitting = false
             submitError = error
+            haptics.saved(error, askedAtMs, coordinator)
             if (error == null) onCreated()
         }
     }
@@ -199,6 +206,7 @@ fun AutomationEditScreen(
     val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
     val connectionState by coordinator.connectionState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    val haptics = rememberAntigravityHaptics()
     val models = rememberAutomationModels(settingsState.models, settingsState.selectedModelId)
 
     // What the form was opened with: a background refresh of the list must not change it under the user's fingers.
@@ -234,12 +242,14 @@ fun AutomationEditScreen(
         isSubmitting = true
         submitError = null
         val draft = AutomationDraft(name, prompt.trim(), projectSlug, schedule, pickedModel ?: models.default)
+        val askedAtMs = SystemClock.elapsedRealtime()
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val error = saveScope.async(start = CoroutineStart.UNDISPATCHED) {
                 updateAutomation(coordinator, target, originalSchedule, draft, projects, runsIn.computerName(), lang)
             }.await()
             isSubmitting = false
             submitError = error
+            haptics.saved(error, askedAtMs, coordinator)
             if (error == null) onDismiss()
         }
     }
@@ -527,6 +537,12 @@ private val AutomationItemSaver = Saver<AutomationItem?, String>(
 private fun editZoneLabel(original: AutomationItem?, schedule: AutomationSchedule): String {
     val hostLabel = original?.timezoneLabel?.takeIf { original.cronExpression.isBlank() && it.startsWith("GMT") }
     return hostLabel?.removeSuffix(":00") ?: shortZoneLabel(schedule.zoneId, currentTimeMillis())
+}
+
+private fun AntigravityHaptics.saved(error: AutomationSaveError?, askedAtMs: Long, coordinator: AntigravityCoreCoordinator) {
+    if (error == null || coordinator.isComputerThere) {
+        ended(hasWorked = error == null, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
+    }
 }
 
 /** Returns what to tell the user when it failed, `null` when the automation exists. */

@@ -98,7 +98,7 @@ internal fun AutomationsNothing(
 ) {
     val language = LocalAppLanguage.current
     val names = ComputerWords.joined(computers, language)
-    PocketIonPageSection(title = tr("Scheduled", "定时运行"), trailing = hostAccessory) {
+    PocketIonPageSection(title = tr("Scheduled", "定时"), trailing = hostAccessory) {
         if (loading.isWaiting) {
             PocketIonWaitingRoom(
                 loading = loading,

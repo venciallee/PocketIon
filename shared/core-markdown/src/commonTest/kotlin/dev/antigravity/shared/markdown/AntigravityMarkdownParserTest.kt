@@ -352,9 +352,14 @@ class AntigravityMarkdownParserTest {
         assertEquals(null, MarkdownDesktopOnlyLinkKind.detect("mailto:dev@example.com"))
         assertEquals(null, MarkdownDesktopOnlyLinkKind.detect("#overview"))
 
-        assertTrue(MarkdownDesktopOnlyLinkKind.SWARM_UI.alertTitle(dev.antigravity.shared.model.AppLanguage.ENGLISH).contains("Desktop"))
-        assertTrue(MarkdownDesktopOnlyLinkKind.SWARM_UI.alertTitle(dev.antigravity.shared.model.AppLanguage.ZH_HANS).contains("电脑端"))
-        assertTrue(MarkdownDesktopOnlyLinkKind.SWARM_UI.alertMessage(dev.antigravity.shared.model.AppLanguage.ZH_HANS).contains("电脑端"))
+        MarkdownDesktopOnlyLinkKind.entries.forEach { kind ->
+            val english = dev.antigravity.shared.model.AppLanguage.ENGLISH
+            val chinese = dev.antigravity.shared.model.AppLanguage.ZH_HANS
+            assertTrue(kind.alertTitle(english).endsWith("on your computer"))
+            assertTrue(kind.alertMessage(english).contains("on your computer"))
+            assertTrue(kind.alertTitle(chinese).startsWith("请在电脑上查看"))
+            assertTrue(kind.alertMessage(chinese).contains("电脑上的 Antigravity"))
+        }
     }
 
     @Test

@@ -46,6 +46,7 @@ import dev.antigravity.android.core.ui.components.PocketIonPageSection
 import dev.antigravity.android.ui.chat.DesktopCompatUpdateGuideSheet
 import dev.antigravity.android.ui.chat.whereAutoRuns
 import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.protocol.ConnectionErrorWords
 import dev.antigravity.shared.protocol.DesktopVersionCompatibilityEvaluator
 import dev.antigravity.shared.protocol.DesktopVersionSettingsStatus
 import androidx.compose.material.icons.rounded.Language
@@ -108,6 +109,7 @@ import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.StatusDot
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.icons.toAccentSlot
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
@@ -186,6 +188,7 @@ fun SettingsAndCustomizationsScreen(
     onExitDemoMode: () -> Unit = onOpenPairing,
     onBack: () -> Unit = {},
     onRequestNotificationPermission: () -> Unit = {},
+    onSignInToGoogle: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
@@ -196,6 +199,7 @@ fun SettingsAndCustomizationsScreen(
     val connectionState by coordinator.connectionState.collectAsStateWithLifecycle()
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
     val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
+    val haptics = rememberAntigravityHaptics()
     val latestAppUpdate by coordinator.latestAppUpdateResult.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
@@ -456,7 +460,7 @@ fun SettingsAndCustomizationsScreen(
                 val activePermissionSummary = settingsState.permissionPresetFor(isRemote = false).localizedTitle(lang)
                 val notificationsSummary = if (appearance.notificationsEnabled) tr("On", "已开启") else tr("Off", "已关闭")
                 val midTurnSummary = if (appearance.queuedMessageDeliveryStrategy == MessageDeliveryStrategy.NEXT_INVOCATION) {
-                    tr("Steer", "立即插话")
+                    tr("Steer now", "立即插话")
                 } else {
                     tr("Queue", "排队等待")
                 }
@@ -503,20 +507,20 @@ fun SettingsAndCustomizationsScreen(
                                 connectionState.isCloudOnlyOnline -> tr("Connected to Cloud", "已连接云端")
                                 isGoogleAuthExpired -> tr(
                                     "Google sign-in expired · Tap to sign in again",
-                                    "Google 登录已过期 · 点按重新登录",
+                                    "Google 登录已过期 · 点击重新登录",
                                 )
                                 isNoInternet -> tr(
                                     "No internet connection · Tap to inspect diagnostics",
-                                    "无网络连接 · 点按查看诊断",
+                                    "无网络连接 · 点击查看诊断",
                                 )
                                 isUnpaired -> tr(
                                     "Not paired yet · Tap to scan the QR code on your computer",
-                                    "尚未配对电脑 · 点按扫描电脑上的二维码",
+                                    "尚未配对电脑 · 点击扫描电脑上的二维码",
                                 )
                                 else -> ComputerWords.fill(
                                     tr(
                                         "{name} is offline · Tap to retry or switch computer",
-                                        "{name} 已离线 · 点按重试或切换电脑",
+                                        "{name} 已离线 · 点击重试或切换电脑",
                                     ),
                                     offlineComputerName,
                                     lang,
@@ -608,7 +612,7 @@ fun SettingsAndCustomizationsScreen(
                         // 2. Agent (Permissions, Mid-turn messages)
                         PocketIonPageSection(title = tr("Agent", "Agent")) { PocketIonSegmentedGroup {
                             PocketIonListRow(
-                                title = tr("Permissions", "权限策略"),
+                                title = tr("Permissions", "权限"),
                                 titleWeight = FontWeight.Normal,
                                 trailingValue = activePermissionSummary,
                                 segmentPosition = PocketIonSegmentedPosition.TOP,
@@ -649,7 +653,7 @@ fun SettingsAndCustomizationsScreen(
                         val versionStatusText = when (versionAssessment.settingsStatus) {
                             DesktopVersionSettingsStatus.COMPATIBLE -> tr("Compatible", "兼容")
                             DesktopVersionSettingsStatus.UPDATE_PC -> UeWords.update(lang)
-                            DesktopVersionSettingsStatus.UPDATE_APP -> tr("Update app", "更新 App")
+                            DesktopVersionSettingsStatus.UPDATE_APP -> UeWords.updateApp(lang)
                             DesktopVersionSettingsStatus.CHECK_VERSIONS -> tr("Check versions", "检查版本")
                         }
                         // Colour only when something on the computer is missing; a match is a plain fact.
@@ -675,7 +679,7 @@ fun SettingsAndCustomizationsScreen(
                                 modifier = Modifier.testTag("row-settings-hosts"),
                             )
                             PocketIonListRow(
-                                title = tr("Versions", "版本兼容"),
+                                title = UeWords.versions(lang),
                                 titleWeight = FontWeight.Normal,
                                 subtitle = versionSubtitle,
                                 subtitleMaxLines = 1,
@@ -881,7 +885,7 @@ fun SettingsAndCustomizationsScreen(
                                         "本地示例项目 · 零网络请求",
                                     ),
                                     tone = PocketIonBannerTone.INFO,
-                                    actionText = tr("Exit demo", "退出演示"),
+                                    actionText = UeWords.exitDemo(lang),
                                     onActionClick = onExitDemoMode,
                                     modifier = Modifier.padding(bottom = untilNextSection).testTag("btn-settings-exit-demo"),
                                 )
@@ -921,11 +925,11 @@ fun SettingsAndCustomizationsScreen(
                                         "请重新登录 Google 以恢复同步",
                                     )
                                     else -> {
-                                        val baseReason = ConnectionPowerPolicy.formatConciseOfflineReason(
+                                        val baseReason = ConnectionErrorWords.reason(
+                                            note = connectionState.errorText,
                                             isDeviceNetworkReachable = connectionState.isDeviceNetworkReachable,
                                             requiresCloudSignIn = connectionState.requiresCloudSignIn,
-                                            errorText = connectionState.errorText,
-                                            isChinese = isZh,
+                                            language = lang,
                                         )
                                         val remSec = countdownRemainingSec
                                             ?: (connectionState.lifecyclePhase as? ConnectionLifecyclePhase.OfflineBackoff)?.let { phase ->
@@ -942,7 +946,7 @@ fun SettingsAndCustomizationsScreen(
                                     title = when {
                                         isConnectingHero -> "${UeWords.connecting(lang)}…"
                                         isNoInternet -> UeWords.noInternet(lang)
-                                        isGoogleAuthExpired -> UeWords.signInNeeded(lang)
+                                        isGoogleAuthExpired -> tr("Google sign-in expired", "Google 登录已过期")
                                         connectionState.isCloudOnlyOnline -> tr("Connected to Cloud", "已连接云端")
                                         else -> ComputerWords.isOffline(offlineComputerName, lang)
                                     },
@@ -954,9 +958,15 @@ fun SettingsAndCustomizationsScreen(
                                         else -> PocketIonBannerTone.OFFLINE
                                     },
                                     actionText = if (!isConnectingHero && !isNoInternet) {
-                                        if (connectionState.isCloudOnlyOnline) tr("Reconnect computer", "重连电脑") else tr("Reconnect", "重连")
+                                        when {
+                                            isGoogleAuthExpired -> UeWords.signInToGoogle(lang)
+                                            connectionState.isCloudOnlyOnline -> tr("Reconnect computer", "重新连接电脑")
+                                            else -> UeWords.reconnect(lang)
+                                        }
                                     } else null,
-                                    onActionClick = if (!isConnectingHero && !isNoInternet) {
+                                    onActionClick = if (isGoogleAuthExpired && !isNoInternet) {
+                                        onSignInToGoogle
+                                    } else if (!isConnectingHero && !isNoInternet) {
                                         {
                                             scope.launch {
                                                 try {
@@ -974,14 +984,11 @@ fun SettingsAndCustomizationsScreen(
                             }
 
                             // 1. Section header (Board 135: "Paired" | "Pull to refresh")
-                            val refreshLabel = when {
-                                connectionState.isRefreshingRelayHosts || isPullRefreshingHosts -> tr("Probing…", "探测中…")
-                                didRefreshHosts -> tr("Refreshed", "已刷新")
-                                else -> UeWords.pullToRefresh(lang)
-                            }
                             SettingsSectionHeader(
                                 label = tr("Paired", "已配对"),
-                                trailingText = refreshLabel,
+                                trailingText = if (didRefreshHosts) tr("Refreshed", "已刷新") else UeWords.pullToRefresh(lang),
+                                isRefreshing = connectionState.isRefreshingRelayHosts || isPullRefreshingHosts,
+                                animated = !coordinator.isVerificationMode,
                                 onTrailingClick = refreshHosts,
                                 trailingTestTag = "btn-refresh-hosts",
                             )
@@ -1056,6 +1063,7 @@ fun SettingsAndCustomizationsScreen(
                                                     },
                                                     onClick = {
                                                         val clickedAt = coordinator.deviceSwitchTelemetry.nowMs()
+                                                        if (!isCloudSelected) haptics.changed()
                                                         coordinator.selectHostScope(
                                                             targetScope = AgentsHostFilterScope.AntigravityCloud,
                                                             entryPoint = DeviceSwitchEntryPoint.SETTINGS_HOSTS,
@@ -1165,6 +1173,7 @@ fun SettingsAndCustomizationsScreen(
                                                     onClick = {
                                                         if (!isDeleting) {
                                                             val clickedAt = coordinator.deviceSwitchTelemetry.nowMs()
+                                                            if (!isSelected) haptics.changed()
                                                             coordinator.selectHostScope(
                                                                 targetScope = AgentsHostFilterScope.LocalHost(id = host.instanceId, name = host.hostname),
                                                                 entryPoint = DeviceSwitchEntryPoint.SETTINGS_HOSTS,
@@ -1232,13 +1241,13 @@ fun SettingsAndCustomizationsScreen(
                             val diagnosticsSubtitle = when {
                                 syncState.isUsingShortPollingFallback -> tr(
                                     "Using a slower connection · Tap to inspect",
-                                    "正在使用较慢的连接 · 点按查看",
+                                    "正在使用较慢的连接 · 点击查看",
                                 )
                                 recentEventCount > 0 -> tr(
                                     "$recentEventCount recent connection events",
                                     "最近 $recentEventCount 条连接事件",
                                 )
-                                else -> tr("No recent connection events", "暂无近期连接事件")
+                                else -> UeWords.noConnectionEvents(lang)
                             }
 
                             PocketIonSegmentedGroup(
@@ -1329,7 +1338,7 @@ fun SettingsAndCustomizationsScreen(
                                         verticalArrangement = Arrangement.spacedBy(spacing.s10),
                                     ) {
                                         Text(
-                                            text = report.ifBlank { tr("No recent connection events.", "暂无近期连接事件。") },
+                                            text = report.ifBlank { UeWords.noConnectionEvents(lang) },
                                             style = style.typography.mono12,
                                             color = colors.inkSecondary,
                                         )
@@ -1494,6 +1503,9 @@ private sealed interface HostListEntry {
 private fun SettingsSectionHeader(
     label: String,
     trailingText: String? = null,
+    /** A ring stands in place of [trailingText]. */
+    isRefreshing: Boolean = false,
+    animated: Boolean = true,
     onTrailingClick: (() -> Unit)? = null,
     trailingTestTag: String? = null,
 ) {
@@ -1510,7 +1522,17 @@ private fun SettingsSectionHeader(
             style = style.typography.titleSmall,
             color = style.colors.inkSecondary,
         )
-        if (!trailingText.isNullOrBlank()) {
+        if (isRefreshing) {
+            PocketIonBrandRingSpinner(
+                size = UeSpec.Ring.INLINE.dp,
+                tint = style.colors.inkSecondary,
+                label = UeWords.refreshing(LocalAppLanguage.current),
+                animated = animated,
+                modifier = Modifier
+                    .then(if (trailingTestTag != null) Modifier.testTag(trailingTestTag) else Modifier)
+                    .padding(horizontal = style.spacing.s4),
+            )
+        } else if (!trailingText.isNullOrBlank()) {
             val trailingMod = Modifier
                 .clip(RoundedCornerShape(style.radii.sm8))
                 .then(
@@ -1661,6 +1683,7 @@ private fun SettingsAppearanceSubpage(
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
+    val haptics = rememberAntigravityHaptics()
     val colors = style.colors
     val spacing = style.spacing
     val lang = LocalAppLanguage.current
@@ -1701,7 +1724,7 @@ private fun SettingsAppearanceSubpage(
         Text(
             text = tr(
                 "Follow system or lock Dark / Light mode. Obsidian (dark) and Ion Porcelain (light) share the same accent slots.",
-                "跟随系统或锁定深色 / 浅色模式。黑曜石深色与青瓷浅色共享同一套强调色槽位。",
+                "跟随系统或锁定深色 / 浅色模式。Obsidian 深色与 Ion Porcelain 瓷白浅色共享同一套强调色槽位。",
             ),
             style = style.typography.secondary,
             color = colors.inkSecondary,
@@ -1719,6 +1742,7 @@ private fun SettingsAppearanceSubpage(
                     ),
                     segmentPosition = PocketIonSegmentedPosition.SINGLE,
                     onClick = {
+                        haptics.changed(!appearance.useDynamicColor)
                         coordinator.settingsStore.updateAppearance {
                             it.copy(useDynamicColor = !it.useDynamicColor)
                         }
@@ -1749,6 +1773,7 @@ private fun AppearancePreviewCard(
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
+    val haptics = rememberAntigravityHaptics()
     val colors = style.colors
     val spacing = style.spacing
     val lightPalette = remember { AntigravityDesignTokens.extendedColors(darkTheme = false) }
@@ -1767,7 +1792,10 @@ private fun AppearancePreviewCard(
                 interactionSource = null,
                 indication = ripple(),
                 role = Role.RadioButton,
-                onClick = onClick,
+                onClick = {
+                    if (!selected) haptics.changed()
+                    onClick()
+                },
             )
             .semantics { this.selected = selected },
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1842,7 +1870,7 @@ private fun AppearancePreviewCard(
             if (selected) {
                 Icon(
                     imageVector = Icons.Rounded.Check,
-                    contentDescription = tr("Selected", "已选"),
+                    contentDescription = tr("Selected", "已选中"),
                     tint = colors.inkReading,
                     modifier = Modifier.size(style.iconSizes.row),
                 )
@@ -1913,6 +1941,7 @@ private fun SettingsPermissionsSubpage(
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
+    val haptics = rememberAntigravityHaptics()
     val spacing = style.spacing
     val lang = LocalAppLanguage.current
     val scope = rememberCoroutineScope()
@@ -1998,8 +2027,9 @@ private fun SettingsPermissionsSubpage(
         val defaultPresetForScope = AgentPermissionPreset.defaultPreset(isRemote = isRemoteScope)
         val presetTagPrefix = if (isRemoteScope) "permission-preset-remote-" else "permission-preset-"
 
+        val canChange = !isLivePaired || isDesktopOnlineForSync
         PocketIonSegmentedGroup(
-            modifier = Modifier.alpha(if (isLivePaired && !isDesktopOnlineForSync) 0.62f else 1f),
+            modifier = Modifier.alpha(if (canChange) 1f else 0.62f),
         ) {
             presets.forEachIndexed { idx, preset ->
                 val selected = activePermissionPreset == preset
@@ -2024,17 +2054,20 @@ private fun SettingsPermissionsSubpage(
                         }
                     } else null,
                     onClick = {
+                        if (!selected && canChange) haptics.changed()
                         scope.launch {
-                            try {
+                            val isSaved = try {
                                 coordinator.updateGlobalPermissionPreset(
                                     preset = preset,
                                     isRemote = isRemoteScope,
-                                )
+                                ).succeeded
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (_: Throwable) {
                                 // Rolled back & surfaced in settingsState.permissionSyncError
+                                false
                             }
+                            if (!isSaved && coordinator.isComputerThere) haptics.failed()
                         }
                     },
                     modifier = Modifier.testTag("$presetTagPrefix${preset.rawValue}"),
@@ -2103,6 +2136,7 @@ private fun PermissionScopeSegmentedControl(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val metrics = style.metrics
+    val haptics = rememberAntigravityHaptics()
     val shape = RoundedCornerShape(style.radii.buttonSmall)
     val lang = LocalAppLanguage.current
     val options = listOf(
@@ -2151,7 +2185,10 @@ private fun PermissionScopeSegmentedControl(
                     .background(segBg)
                     .clickable(
                         role = Role.RadioButton,
-                        onClick = { onSelectScope(remoteFlag) },
+                        onClick = {
+                            if (!isSelected) haptics.changed()
+                            onSelectScope(remoteFlag)
+                        },
                     )
                     .semantics { selected = isSelected }
                     .testTag(tag),
@@ -2196,6 +2233,7 @@ private fun SettingsNotificationsSubpage(
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
+    val haptics = rememberAntigravityHaptics()
     val colors = style.colors
 
     SettingsSubpageScaffold(
@@ -2218,6 +2256,7 @@ private fun SettingsNotificationsSubpage(
                 },
                 onClick = {
                     val next = !appearance.notificationsEnabled
+                    haptics.changed(next)
                     coordinator.settingsStore.updateAppearance { it.copy(notificationsEnabled = next) }
                     if (next) onRequestNotificationPermission()
                 },
@@ -2233,7 +2272,7 @@ private fun SettingsNotificationsSubpage(
                 },
             )
             PocketIonListRow(
-                title = tr("Quiet on manual stop", "手动停止时静音"),
+                title = tr("Quiet on manual stop", "手动停止时不提醒"),
                 subtitle = tr("Skip alert when you stop a run yourself", "由你主动停止运行时不发送提醒"),
                 segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                 leadingContent = {
@@ -2243,6 +2282,7 @@ private fun SettingsNotificationsSubpage(
                     )
                 },
                 onClick = {
+                    haptics.changed(!appearance.suppressManualStopNotification)
                     coordinator.settingsStore.updateAppearance {
                         it.copy(suppressManualStopNotification = !it.suppressManualStopNotification)
                     }
@@ -2275,6 +2315,7 @@ private fun SettingsNotificationsSubpage(
                     },
                     onClick = {
                         val next = !appearance.liveUpdatesEnabled
+                        haptics.changed(next)
                         coordinator.settingsStore.updateAppearance { it.copy(liveUpdatesEnabled = next) }
                         if (next) onRequestNotificationPermission()
                     },
@@ -2303,6 +2344,7 @@ private fun SettingsMidTurnSubpage(
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
+    val haptics = rememberAntigravityHaptics()
     val spacing = style.spacing
     val lang = LocalAppLanguage.current
 
@@ -2343,6 +2385,7 @@ private fun SettingsMidTurnSubpage(
                         )
                     },
                     onClick = {
+                        if (!selected) haptics.changed()
                         coordinator.settingsStore.updateAppearance {
                             it.copy(queuedMessageDeliveryStrategy = strategy)
                         }

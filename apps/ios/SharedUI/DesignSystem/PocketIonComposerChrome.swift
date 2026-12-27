@@ -168,10 +168,7 @@ public struct PocketIonComposerPlusButton: View {
 
     public var body: some View {
         Button {
-            switch mode {
-            case .add: AntigravityHaptics.selection()
-            case .cancelVoice: AntigravityHaptics.lightImpact()
-            }
+            if mode == .cancelVoice { AntigravityHaptics.sent() }
             action()
         } label: {
             ZStack {
@@ -224,7 +221,9 @@ public struct PocketIonComposerActionButton: View {
     public var body: some View {
         Button {
             guard !isDisabled else { return }
-            AntigravityHaptics.lightImpact()
+            // Send, stop, speaking starts or ends. Whoever uses this button plays nothing more.
+            // Saving a queued message again sends nothing.
+            if mode != .confirmEdit { AntigravityHaptics.sent() }
             action()
         } label: {
             ZStack {
@@ -341,7 +340,6 @@ public struct PocketIonComposerQueuedEditBar: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             Button {
-                AntigravityHaptics.selection()
                 onCancel()
             } label: {
                 Image(systemName: "xmark")

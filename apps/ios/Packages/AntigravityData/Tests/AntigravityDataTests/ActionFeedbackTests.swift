@@ -251,6 +251,8 @@ final class ActionFeedbackTests: XCTestCase {
         }
         XCTAssertTrue(showedPending, "Expected pending spinner toast after delay")
         XCTAssertEqual(store.currentActionFeedback?.textEn, "Pinning\u{2026}")
+        var felt: [PocketIonFeel] = []
+        store.onFeel = { felt.append($0) }
 
         engine.resolvePin()
         let confirmed = try await waitUntil {
@@ -258,6 +260,7 @@ final class ActionFeedbackTests: XCTestCase {
         }
         XCTAssertTrue(confirmed, "Expected confirmed pin toast after host confirmation")
         XCTAssertEqual(store.currentActionFeedback?.textEn, "Pinned to the top")
+        XCTAssertEqual(felt, [.worked], "It worked, after a wait that could be seen")
     }
 
     func testFailedPinRollsBackAndPostsToastWithTryAgainAndNoTopBanner() async throws {
@@ -666,6 +669,7 @@ final class ActionFeedbackTests: XCTestCase {
         let failed = ActionFeedback.failed(
             en: "Couldn’t share the diagram",
             zh: "无法分享这张图表",
+            needs: .nothing,
             retryActionId: "retry_share_diagram"
         )
         XCTAssertEqual(failed.tone, .error)
@@ -674,7 +678,7 @@ final class ActionFeedbackTests: XCTestCase {
         XCTAssertEqual(failed.autoDismissMilliseconds, PocketIonSpec.Toast.withAction)
 
         // Where the button is on the page there is none in the toast, and more time to read.
-        let withoutButton = ActionFeedback.failed(en: "Couldn’t share", zh: "无法分享", retryActionId: nil)
+        let withoutButton = ActionFeedback.failed(en: "Couldn’t share", zh: "无法分享", needs: .nothing, retryActionId: nil)
         XCTAssertNil(withoutButton.action)
         XCTAssertEqual(withoutButton.autoDismissMilliseconds, PocketIonSpec.Toast.notice)
     }

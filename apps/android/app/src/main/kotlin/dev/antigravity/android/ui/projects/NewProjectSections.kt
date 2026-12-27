@@ -20,8 +20,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import dev.antigravity.android.core.ui.components.PocketIonChoiceMenuItem
@@ -35,8 +33,10 @@ import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.PocketIonStateCardPlace
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.SheetListScope
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
@@ -87,7 +87,6 @@ private fun NowhereToRun() {
 
 @Composable
 private fun PlaceSwitch(form: NewProjectForm, language: AppLanguage) {
-    val haptic = LocalHapticFeedback.current
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(LocalPocketIonStyle.current.spacing.s8),
@@ -101,7 +100,6 @@ private fun PlaceSwitch(form: NewProjectForm, language: AppLanguage) {
             selectedOption = form.place,
             labelFor = { if (it == ProjectRuntimeTarget.CLOUD) UeWords.cloud(language) else form.hostLabel(language) },
             onSelect = { target ->
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 form.runOn(target)
             },
             optionTestTag = { if (it == ProjectRuntimeTarget.CLOUD) "runtime-cloud" else "runtime-local" },
@@ -179,7 +177,6 @@ private fun ClearFolderButton(onClear: () -> Unit) {
 @Composable
 private fun ComputerRow(form: NewProjectForm, language: AppLanguage) {
     val style = LocalPocketIonStyle.current
-    val haptic = LocalHapticFeedback.current
     val hosts = form.targets.onlineHosts
     var isOpen by remember { mutableStateOf(false) }
     Box(modifier = Modifier.fillMaxWidth()) {
@@ -205,7 +202,6 @@ private fun ComputerRow(form: NewProjectForm, language: AppLanguage) {
                         label = ComputerWords.label(computer.displayName, language),
                         selected = computer.instanceId == form.host?.instanceId,
                         onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             form.runOn(computer)
                             isOpen = false
                         },
@@ -228,7 +224,7 @@ internal fun SheetListScope.cloudSource(
     onConfigure: () -> Unit,
 ) {
     section(
-        title = language.t("Source · Optional", "资源 · 可选"),
+        title = UeWords.sourceOptional(language),
         trailing = if (form.source == ProjectSourceKind.NONE) null else ({ ClearSourceButton(form::clearSource) }),
     ) {
         item(key = "github") {
@@ -245,7 +241,7 @@ internal fun SheetListScope.cloudSource(
                 form = form,
                 kind = ProjectSourceKind.DRIVE_FOLDER,
                 title = tr("Google Drive folder", "Google Drive 文件夹"),
-                subtitle = form.driveLink.trim().ifEmpty { tr("Mount a Drive folder in Cloud", "挂载到云端的 Drive 文件夹") },
+                subtitle = form.driveLink.trim().ifEmpty { UeWords.mountDrive(language) },
                 tag = "source-drive",
             )
         }
@@ -289,11 +285,15 @@ private fun ClearSourceButton(onClear: () -> Unit) {
 
 @Composable
 private fun SourceRow(form: NewProjectForm, kind: ProjectSourceKind, title: String, subtitle: String, tag: String) {
+    val haptics = rememberAntigravityHaptics()
     PocketIonListRow(
         title = title,
         subtitle = subtitle,
         selected = form.source == kind,
-        onClick = { form.toggle(kind) },
+        onClick = {
+            haptics.changed()
+            form.toggle(kind)
+        },
         leadingContent = {
             PocketIonLeadingIconBox(
                 icon = if (kind == ProjectSourceKind.GITHUB_REPO) Icons.Rounded.Code else SolidGlyphs.Drive,
@@ -309,7 +309,7 @@ private fun SheetListScope.repositories(form: NewProjectForm, repos: List<GitHub
         section(key = "repositories") {
             item(key = "none") {
                 PocketIonListRow(
-                    title = tr("No GitHub repositories connected", "暂未连接 GitHub 仓库"),
+                    title = UeWords.noRepositories(LocalAppLanguage.current),
                     subtitle = tr("Configure on GitHub", "前往 GitHub 配置"),
                     showChevron = true,
                     onClick = onConfigure,
@@ -329,11 +329,15 @@ private fun SheetListScope.repositories(form: NewProjectForm, repos: List<GitHub
     val typed = form.repoQuery.trim()
     section(key = "repositories") {
         items(repos.filter { it.fullName.contains(typed, ignoreCase = true) }, key = { it.id }) { repo ->
+            val haptics = rememberAntigravityHaptics()
             PocketIonListRow(
                 title = repo.fullName,
                 subtitle = repo.visibilityLabel,
                 selected = form.repo?.id == repo.id,
-                onClick = { form.toggle(repo) },
+                onClick = {
+                    haptics.changed()
+                    form.toggle(repo)
+                },
                 modifier = Modifier.testTag("repo-row-${repo.id}"),
             )
         }

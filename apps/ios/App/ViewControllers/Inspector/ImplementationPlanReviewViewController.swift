@@ -354,7 +354,6 @@ public struct ImplementationPlanReviewViewController: View {
                     accessibilityLabel: lang.t("Back", "返回"),
                     accessibilityIdentifier: "btn-back-from-plan"
                 ) {
-                    AntigravityHaptics.selection()
                     dismiss()
                 }
             } else {
@@ -365,7 +364,6 @@ public struct ImplementationPlanReviewViewController: View {
                     accessibilityLabel: PocketIonWords.close(lang),
                     accessibilityIdentifier: "btn-back-from-plan"
                 ) {
-                    AntigravityHaptics.selection()
                     store.currentRoute = .chatAndComposer
                 }
             }

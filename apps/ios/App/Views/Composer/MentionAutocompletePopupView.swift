@@ -107,7 +107,7 @@ public struct MentionAutocompletePopupView: View {
     private var emptyLine: PocketIonSuggestionEmptyLine {
         if isSearchingHostFiles {
             return .says(
-                language.t("Searching workspace files…", "正在搜索主机文件…"),
+                language.t("Searching project files…", "正在搜索项目文件…"),
                 identifier: "composer-mention-searching"
             )
         }

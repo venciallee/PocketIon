@@ -159,7 +159,7 @@ struct StoredTimesTests {
             == ["已运行", "已暂停", "已创建", "已恢复", "已触发", "成功", "失败"])
         #expect(words("Succeeded", .english) == "Succeeded")
         #expect(words("Error · timed out", .zhHans) == "错误 · timed out")
-        #expect(words("Failed · Needs review", .zhHans) == "失败 · 待审核")
+        #expect(words("Failed · Needs review", .zhHans) == "失败 · 待审查")
         #expect(words("Sidecar is disabled", .zhHans) == "Sidecar is disabled")
     }
 
@@ -167,7 +167,7 @@ struct StoredTimesTests {
     func deniedApprovalNote() {
         #expect(AutomationRunStatus.deniedApprovalNote(for: .english)
             == "Anything that needs approval is denied and marked Needs review.")
-        #expect(AutomationRunStatus.deniedApprovalNote(for: .zhHans) == "需要确认的操作会被拒绝，并标记为“待审核”。")
+        #expect(AutomationRunStatus.deniedApprovalNote(for: .zhHans) == "需要确认的操作会被拒绝，并标记为“待审查”。")
     }
 }
 

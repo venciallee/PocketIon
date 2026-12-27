@@ -35,8 +35,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -47,11 +45,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.LongText
 import dev.antigravity.shared.model.QueuedMessageItem
+import dev.antigravity.shared.model.UeWords
 
 private const val QUEUED_BUBBLE_DIMMED_ALPHA = 0.58f
 private const val QUEUED_BUBBLE_EDITING_ALPHA = 0.85f
@@ -212,10 +214,9 @@ fun QueuedInlineMessageBubble(
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    val haptics = LocalHapticFeedback.current
     var menuExpanded by remember(item.id) { mutableStateOf(false) }
 
-    val editLabel = tr("Edit", "编辑")
+    val editLabel = UeWords.edit(LocalAppLanguage.current)
     val unsendLabel = tr("Unsend", "撤回")
     val actionsLabel = tr("Queued message actions", "排队消息操作")
     val queuedStateDesc = if (isEditing) {
@@ -263,7 +264,6 @@ fun QueuedInlineMessageBubble(
                             alpha = bubbleAlpha,
                             borderOverride = bubbleBorder,
                             onLongClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 menuExpanded = true
                             },
                             onClick = { bounds ->
@@ -301,7 +301,6 @@ fun QueuedInlineMessageBubble(
                                 onLongClickLabel = actionsLabel,
                                 onClick = { menuExpanded = true },
                                 onLongClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     menuExpanded = true
                                 },
                             )
@@ -407,6 +406,7 @@ fun QueuedInlineCaptionRow(
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
+    val haptics = rememberAntigravityHaptics()
     val captionStyle = style.typography.bodySmall.copy(
         fontSize = 13.sp,
         lineHeight = 18.sp,
@@ -430,14 +430,9 @@ fun QueuedInlineCaptionRow(
             }
 
             !isHostOnline -> {
-                val cleanHost = hostDisplayName?.trim()?.takeIf { it.isNotEmpty() }
-                val offlineCaption = if (cleanHost != null) {
-                    tr("Sends when $cleanHost is back", "$cleanHost 恢复连接后发送")
-                } else {
-                    tr("Sends when host is back", "主机恢复连接后发送")
-                }
+                val language = LocalAppLanguage.current
                 Text(
-                    text = offlineCaption,
+                    text = ComputerWords.fill(UeWords.sendsWhenBack(ComputerWords.PLACE, language), hostDisplayName, language),
                     style = captionStyle,
                     color = colors.inkMuted,
                     modifier = Modifier.padding(vertical = 2.dp),
@@ -458,7 +453,10 @@ fun QueuedInlineCaptionRow(
                         .clip(RoundedCornerShape(6.dp))
                         .clickable(
                             role = Role.Button,
-                            onClick = onSendAllNow,
+                            onClick = {
+                                haptics.sent()
+                                onSendAllNow()
+                            },
                         )
                         .padding(horizontal = 4.dp, vertical = 2.dp)
                         .testTag("btn-queued-send-now"),

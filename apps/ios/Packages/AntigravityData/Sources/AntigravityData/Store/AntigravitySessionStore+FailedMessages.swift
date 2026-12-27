@@ -4,7 +4,7 @@ import Foundation
 extension AntigravitySessionStore {
     /// What the list says about a conversation whose last message wasn't sent.
     internal nonisolated static func failedSendSubtitle(for error: String?) -> String {
-        guard let error, MissingSkill.name(in: error) != nil else { return "Send failed · Tap to retry" }
+        guard let error, MissingSkill.name(in: error) != nil else { return "\(PocketIonWords.couldntSend(.english)) · Tap to retry" }
         return error
     }
 

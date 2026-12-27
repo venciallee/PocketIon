@@ -40,7 +40,7 @@ public struct DisplayOptionsSheetView: View {
         Binding(
             get: { store.displayOptions.autoPinOnMessage },
             set: { newValue in
-                AntigravityHaptics.selection()
+                AntigravityHaptics.changed()
                 store.updateDisplayOptions { $0.autoPinOnMessage = newValue }
             }
         )
@@ -50,7 +50,7 @@ public struct DisplayOptionsSheetView: View {
         Binding(
             get: { store.displayOptions.archivedOnly },
             set: { newValue in
-                AntigravityHaptics.selection()
+                AntigravityHaptics.changed()
                 store.updateDisplayOptions { $0.archivedOnly = newValue }
             }
         )
@@ -151,7 +151,7 @@ public struct DisplayOptionsSheetView: View {
 
     private var sortDirection: some View {
         Button {
-            AntigravityHaptics.selection()
+            AntigravityHaptics.changed()
             store.updateDisplayOptions { $0.newestFirst.toggle() }
         } label: {
             HStack(spacing: PocketIonSpacing.s4) {
@@ -176,7 +176,7 @@ public struct DisplayOptionsSheetView: View {
             PocketIonListRow(
                 leading: .badge(systemName: "pin.fill", slot: .neutral),
                 title: lang.t("Auto pin", "自动置顶"),
-                subtitle: lang.t("Pin when you send a message", "发送消息后自动置顶")
+                subtitle: PocketIonWords.autoPinLine(lang)
             ) {
                 Toggle("", isOn: autoPinBinding)
                     .labelsHidden()
@@ -187,18 +187,18 @@ public struct DisplayOptionsSheetView: View {
 
             PocketIonListRow(
                 leading: .badge(systemName: "archivebox.fill", slot: .neutral),
-                title: lang.t("Archived only", "仅显示已归档"),
+                title: PocketIonWords.archivedOnly(lang),
                 subtitle: lang.t("Show archived conversations", "只展示已归档的对话")
             ) {
                 Toggle("", isOn: archivedOnlyBinding)
                     .labelsHidden()
                     .tint(AntigravityTheme.switchOn)
-                    .accessibilityLabel(lang.t("Archived only", "仅显示已归档"))
+                    .accessibilityLabel(PocketIonWords.archivedOnly(lang))
                     .accessibilityIdentifier("toggle-archived-only")
             }
 
             Button {
-                AntigravityHaptics.selection()
+                AntigravityHaptics.changed()
                 let nextOrder = (store.displayOptions.sortProjectsOrder == "Custom Order")
                     ? "Alphabetical"
                     : "Custom Order"
@@ -215,7 +215,7 @@ public struct DisplayOptionsSheetView: View {
             .accessibilityIdentifier("row-sort-projects")
 
             Button {
-                AntigravityHaptics.selection()
+                AntigravityHaptics.changed()
                 let nextFilter = (store.displayOptions.filterScopeLabel == "All conversations")
                     ? "Active only"
                     : "All conversations"

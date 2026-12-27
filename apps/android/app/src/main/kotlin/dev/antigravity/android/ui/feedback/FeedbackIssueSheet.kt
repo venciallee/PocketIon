@@ -40,6 +40,7 @@ import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.components.SheetHeader
 import dev.antigravity.android.core.ui.components.SheetKind
 import dev.antigravity.android.core.ui.components.SheetListScope
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
@@ -92,8 +93,9 @@ private fun FeedbackIssueSheetContent(
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val links = rememberLinkOpener()
+    val haptics = rememberAntigravityHaptics()
     val currentOnSent by rememberUpdatedState(onSent)
-    val report = remember(initialTitle, environment.hasLastError) {
+    val report = remember(initialTitle, environment.hasLastError, haptics) {
         FeedbackReport(
             context = context,
             scope = scope,
@@ -107,6 +109,7 @@ private fun FeedbackIssueSheetContent(
                 includeLastError = environment.hasLastError,
             ),
             environment = environment,
+            haptics = haptics,
             onSent = { currentOnSent(it) },
         )
     }
@@ -181,7 +184,7 @@ private fun SheetListScope.writing(report: FeedbackReport) {
         PocketIonOutlinedField(
             value = report.draft.details,
             onValueChange = { report.draft = report.draft.copy(details = it) },
-            label = tr("What happened (optional)", "详细说明（可选）"),
+            label = UeWords.whatHappened(LocalAppLanguage.current),
             singleLine = false,
             minLines = 3,
             modifier = Modifier.testTag("input-feedback-details"),
@@ -225,10 +228,14 @@ private fun SheetListScope.included(report: FeedbackReport, language: AppLanguag
 
 @Composable
 private fun IncludedRow(title: String, summary: String, isIncluded: Boolean, tag: String, onChange: (Boolean) -> Unit) {
+    val haptics = rememberAntigravityHaptics()
     PocketIonListRow(
         title = title,
         subtitle = summary,
-        onClick = { onChange(!isIncluded) },
+        onClick = {
+            haptics.changed(!isIncluded)
+            onChange(!isIncluded)
+        },
         trailingContent = {
             PocketIonSwitch(checked = isIncluded, onCheckedChange = onChange, modifier = Modifier.testTag(tag))
         },

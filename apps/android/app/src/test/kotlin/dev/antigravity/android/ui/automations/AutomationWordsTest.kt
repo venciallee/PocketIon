@@ -44,7 +44,7 @@ class AutomationWordsTest {
         )
         val twoDays = now.nowMs - 2 * 86_400_000L
         assertEquals("Needs review · 2d ago", automationLastRun(item("Needs review", twoDays), now, AppLanguage.ENGLISH))
-        assertEquals("待审核 · 2 天前", automationLastRun(item("Needs review", twoDays), now, AppLanguage.ZH_HANS))
+        assertEquals("待审查 · 2 天前", automationLastRun(item("Needs review", twoDays), now, AppLanguage.ZH_HANS))
         assertEquals("错误 · no such file", automationLastRun(item("Error · no such file", 0L), now, AppLanguage.ZH_HANS))
         assertEquals("", automationLastRun(item("", 0L), now, AppLanguage.ZH_HANS))
     }
@@ -52,7 +52,7 @@ class AutomationWordsTest {
     @Test
     fun everyWordOfARunHasItsChinese() {
         val chinese = mapOf(
-            "Succeeded" to "成功", "Needs review" to "待审核", "Failed" to "失败", "Starting" to "正在启动", "Running" to "运行中",
+            "Succeeded" to "成功", "Needs review" to "待审查", "Failed" to "失败", "Starting" to "正在启动", "Running" to "运行中",
             "Ran" to "已运行", "Paused" to "已暂停", "Created" to "已创建", "Resumed" to "已恢复", "Triggered" to "已触发",
         )
         for ((english, word) in chinese) {
@@ -68,7 +68,7 @@ class AutomationWordsTest {
     fun theWordsOnBothSidesOfADotAreTranslatedAndAReasonStaysAsItCame() {
         assertEquals("Error · timed out", automationWord("Error · timed out", AppLanguage.ENGLISH))
         assertEquals("错误 · timed out", automationWord("Error · timed out", AppLanguage.ZH_HANS))
-        assertEquals("失败 · 待审核", automationWord("Failed · Needs review", AppLanguage.ZH_HANS))
+        assertEquals("失败 · 待审查", automationWord("Failed · Needs review", AppLanguage.ZH_HANS))
         assertEquals("Sidecar is disabled", automationWord("Sidecar is disabled", AppLanguage.ZH_HANS))
         assertEquals("正在重启…", automationWord("Restarting...", AppLanguage.ZH_HANS))
     }

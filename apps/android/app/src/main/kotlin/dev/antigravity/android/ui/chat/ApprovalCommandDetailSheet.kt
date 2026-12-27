@@ -26,6 +26,7 @@ import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.RunCommandPayload
 import dev.antigravity.shared.model.UeTime
+import dev.antigravity.shared.model.UeWords
 
 internal data class CommandRiskFinding(
     val token: String,
@@ -69,10 +70,10 @@ internal object CommandRiskAnalyzer {
         ),
         RiskRule(
             regex = Regex("""--network(?:=|\s+)host|--privileged\b"""),
-            titleEn = "Host network or privileged container",
-            titleZh = "宿主机网络或特权容器",
-            detailEn = "Bypasses container network or device isolation on the paired host.",
-            detailZh = "绕过容器网络或设备隔离，直接访问宿主机。",
+            titleEn = "The computer’s own network, or a privileged container",
+            titleZh = "电脑自身网络或特权容器",
+            detailEn = "Bypasses the container’s network or device isolation on your computer.",
+            detailZh = "绕过容器的网络或设备隔离，直接访问你的电脑。",
             isHighRisk = true,
         ),
         RiskRule(
@@ -125,10 +126,10 @@ internal object CommandRiskAnalyzer {
         ),
         RiskRule(
             regex = Regex("""\b(?:docker\s+run|docker\s+exec|podman\s+run)\b"""),
-            titleEn = "Runs container command",
-            titleZh = "运行容器命令",
-            detailEn = "Starts or executes a command inside a container on the host.",
-            detailZh = "在宿主机容器中启动或执行命令。",
+            titleEn = UeWords.runsContainer(AppLanguage.ENGLISH),
+            titleZh = UeWords.runsContainer(AppLanguage.ZH_HANS),
+            detailEn = UeWords.runsContainerLine(AppLanguage.ENGLISH),
+            detailZh = UeWords.runsContainerLine(AppLanguage.ZH_HANS),
             isHighRisk = false,
         ),
         RiskRule(

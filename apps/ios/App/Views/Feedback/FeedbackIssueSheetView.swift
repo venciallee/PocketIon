@@ -112,6 +112,7 @@ public struct FeedbackIssueSheetView: View {
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("picker-feedback-kind")
+            .onChange(of: draft.kind) { _, _ in AntigravityHaptics.changed() }
 
             PocketIonSheetSection(language.t("Title", "标题")) {
                 TextField(
@@ -124,7 +125,7 @@ public struct FeedbackIssueSheetView: View {
                 .accessibilityIdentifier("input-feedback-title")
             }
 
-            PocketIonSheetSection(language.t("What happened", "详细说明（可选）")) {
+            PocketIonSheetSection(PocketIonWords.whatHappened(language)) {
                 TextEditor(text: $draft.details)
                     .pocketIonFont(.callout)
                     .foregroundStyle(AntigravityTheme.inkReading)
@@ -133,7 +134,7 @@ public struct FeedbackIssueSheetView: View {
                     // The editor has a margin of its own inside.
                     .padding(.horizontal, -5)
                     .pocketIonSheetRow(hasIcon: false)
-                    .accessibilityLabel(language.t("What happened", "详细说明（可选）"))
+                    .accessibilityLabel(PocketIonWords.whatHappened(language))
                     .accessibilityIdentifier("input-feedback-details")
             }
 
@@ -141,10 +142,11 @@ public struct FeedbackIssueSheetView: View {
             VStack(alignment: .leading, spacing: PocketIonPopupSpec.underTitle) {
                 PocketIonSheetSection(language.t("Also included", "同时附带")) {
                     Toggle(isOn: $draft.includeVersions) {
-                        included(language.t("Versions", "版本信息"), environment.versionsSummaryLine)
+                        included(PocketIonWords.versions(language), environment.versionsSummaryLine)
                     }
                     .pocketIonSheetRow(hasIcon: false)
                     .accessibilityIdentifier("switch-feedback-versions")
+                    .onChange(of: draft.includeVersions) { _, _ in AntigravityHaptics.changed() }
 
                     if let errorSummary = environment.lastErrorSummaryLine {
                         Toggle(isOn: $draft.includeLastError) {
@@ -152,10 +154,10 @@ public struct FeedbackIssueSheetView: View {
                         }
                         .pocketIonSheetRow(hasIcon: false)
                         .accessibilityIdentifier("switch-feedback-last-error")
+                        .onChange(of: draft.includeLastError) { _, _ in AntigravityHaptics.changed() }
                     }
 
                     Button {
-                        AntigravityHaptics.selection()
                         path = [.preview]
                     } label: {
                         PocketIonListRow(
@@ -249,7 +251,6 @@ public struct FeedbackIssueSheetView: View {
 
                 if usesDirectBrowserSubmit {
                     Button {
-                        AntigravityHaptics.selection()
                         copyFullReport()
                     } label: {
                         Text(language.t("Copy report", "复制反馈内容"))
@@ -263,7 +264,6 @@ public struct FeedbackIssueSheetView: View {
                     .accessibilityIdentifier("btn-feedback-copy-report")
                 } else {
                     Button {
-                        AntigravityHaptics.selection()
                         openInBrowserFallback()
                     } label: {
                         Text(language.t("Open in browser instead", "改在浏览器中打开"))
@@ -424,7 +424,7 @@ public struct FeedbackIssueSheetView: View {
                         .textSelection(.enabled)
                     Spacer()
                     Button {
-                        copyText(code.userCode, notice: language.t("Code copied", "验证码已复制"))
+                        copyText(code.userCode, notice: PocketIonWords.copied(language.t("Code", "验证码"), language))
                     } label: {
                         Label(language.t("Copy", "复制"), systemImage: "doc.on.doc")
                             .pocketIonFont(.caption1, maxPointSize: 14)
@@ -501,7 +501,7 @@ public struct FeedbackIssueSheetView: View {
                     isFullWidth: true,
                     accessibilityIdentifier: "btn-feedback-open-github-device"
                 ) {
-                    copyText(code.userCode, notice: language.t("Code copied", "验证码已复制"))
+                    copyText(code.userCode, notice: PocketIonWords.copied(language.t("Code", "验证码"), language))
                     if let url = URL(string: code.verificationUri) {
                         openURL(url)
                     }
@@ -537,23 +537,26 @@ public struct FeedbackIssueSheetView: View {
     private func submitIssueNow() {
         isSubmitting = true
         authTask?.cancel()
+        let start = ContinuousClock.now
         authTask = Task {
             do {
                 let posted = try await githubService.postIssue(draft: draft, environment: environment)
                 isSubmitting = false
                 activeError = nil
                 cancelAuthTasks()
-                AntigravityHaptics.successNotification()
+                AntigravityHaptics.ended(worked: true, since: start)
                 onCompleted(.posted(posted))
                 onClose()
             } catch let err as FeedbackGitHubError {
                 isSubmitting = false
                 activeError = err
+                AntigravityHaptics.failed()
             } catch is CancellationError {
                 isSubmitting = false
             } catch {
                 isSubmitting = false
                 activeError = .unknown(error.localizedDescription)
+                AntigravityHaptics.failed()
             }
         }
     }
@@ -579,6 +582,7 @@ public struct FeedbackIssueSheetView: View {
                 countdownTask?.cancel()
                 activeError = err
                 isAwaitingApproval = false
+                AntigravityHaptics.failed()
                 path = []
             } catch is CancellationError {
                 countdownTask?.cancel()
@@ -586,6 +590,7 @@ public struct FeedbackIssueSheetView: View {
                 countdownTask?.cancel()
                 activeError = .unknown(error.localizedDescription)
                 isAwaitingApproval = false
+                AntigravityHaptics.failed()
                 path = []
             }
         }
@@ -630,14 +635,13 @@ public struct FeedbackIssueSheetView: View {
     private func copyFullReport() {
         let title = FeedbackMarkdownBuilder.issueTitle(for: draft)
         let body = FeedbackMarkdownBuilder.issueBody(for: draft, environment: environment)
-        copyText("\(title)\n\n\(body)", notice: language.t("Report copied", "已复制反馈内容"))
+        copyText("\(title)\n\n\(body)", notice: PocketIonWords.copied(language.t("Report", "反馈内容"), language))
     }
 
     private func copyText(_ text: String, notice: String) {
         #if canImport(UIKit)
         UIPasteboard.general.string = text
         #endif
-        AntigravityHaptics.selection()
         copiedNotice = notice
     }
 

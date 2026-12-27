@@ -223,6 +223,16 @@ class MentionContextEngineTest {
         )
         assertEquals("Couldn’t search files on MacBook Pro", genericErr?.message)
         assertTrue(genericErr?.isRetryable == true)
+
+        // Without a name it is your computer, never a host.
+        fun unnamed(unsupported: String?, error: String?, language: AppLanguage) =
+            MentionContextEngine.formatHostNotice("Desktop", unsupported, error, language)?.message
+        assertEquals("Your computer is offline · files and rules aren’t searchable", unnamed(null, "offline", AppLanguage.ENGLISH))
+        assertEquals("你的电脑已离线 · 无法搜索文件和规则", unnamed(null, "offline", AppLanguage.ZH_HANS))
+        assertEquals("Couldn’t search files on your computer", unnamed(null, "HTTP 500", AppLanguage.ENGLISH))
+        assertEquals("无法搜索你的电脑上的文件", unnamed(null, "HTTP 500", AppLanguage.ZH_HANS))
+        assertEquals("Update Antigravity on your computer to search files", unnamed("UNIMPLEMENTED", null, AppLanguage.ENGLISH))
+        assertEquals("更新你的电脑上的 Antigravity 以搜索文件", unnamed("UNIMPLEMENTED", null, AppLanguage.ZH_HANS))
         assertFalse(genericErr?.message?.contains("500") == true)
 
         assertNull(

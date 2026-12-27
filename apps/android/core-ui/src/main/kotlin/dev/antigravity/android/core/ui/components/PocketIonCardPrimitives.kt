@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -857,6 +858,7 @@ private fun PocketIonSegment(
     modifier: Modifier,
 ) {
     val style = LocalPocketIonStyle.current
+    val haptics = rememberAntigravityHaptics()
     val colors = style.colors
     val spacing = style.spacing
     val colorSpec = AntigravityMotion.Springs.fastEffects<Color>(reducedMotion = style.reducedMotion)
@@ -873,7 +875,10 @@ private fun PocketIonSegment(
     Row(
         modifier = modifier
             .background(background)
-            .clickable(role = Role.RadioButton, onClick = onClick)
+            .clickable(role = Role.RadioButton) {
+                if (!isSelected) haptics.changed()
+                onClick()
+            }
             .semantics { selected = isSelected }
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
             .padding(horizontal = if (isTight) 0.dp else spacing.s2),

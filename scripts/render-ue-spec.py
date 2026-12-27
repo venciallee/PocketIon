@@ -137,6 +137,13 @@ def sq(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def beside(zh: str, call: str) -> str:
+    """How {what} is written into a Chinese sentence: with `call` where it touches a Chinese character."""
+    before, after = zh.split("{what}")
+    is_han = [bool(re.search(p, s)) for p, s in ((r"[\u4e00-\u9fff]$", before), (r"^[\u4e00-\u9fff]", after))]
+    return call.format(*(str(x).lower() for x in is_han)) if any(is_han) else "what"
+
+
 def num(value: float | None) -> str:
     """None: this platform's own part decides, so it has no number of ours."""
     return "the system’s" if value is None else f"{value:g}"
@@ -208,8 +215,11 @@ def swift(d: dict) -> str:
         f = lambda s: sq(s).replace("{n}", "\\(count)")
         o.append(f"    public static func {k}(_ count: Int, _ language: AppLanguage) -> String {{ language.t(" + (f(one) if one == many else f"count == 1 ? {f(one)} : {f(many)}") + f", {f(zh)}) }}")
     for k, (en, zh, use, never) in d["words"]["patterns"].items():
-        f = lambda s: sq(s).replace("{what}", "\\(what)")
-        o += [f"    /// {use}. Not: {never}", f"    public static func {k}(_ what: String, _ language: AppLanguage) -> String {{ language.t({f(en)}, {f(zh)}) }}"]
+        f = lambda s, call="what": sq(s).replace("{what}", f"\\({call})")
+        o += [f"    /// {use}. Not: {never}", f"    public static func {k}(_ what: String, _ language: AppLanguage) -> String {{ language.t({f(en)}, {f(zh, beside(zh, 'spaced(what, before: {}, after: {})'))}) }}"]
+    o += ["    /// In Chinese a space stands between a Chinese word and a Latin letter or a number.", "    private static func spaced(_ what: String, before: Bool, after: Bool) -> String {",
+          "        func isLatin(_ character: Character?) -> Bool { character.map { $0.isASCII && ($0.isLetter || $0.isNumber) } ?? false }",
+          "        return (before && isLatin(what.first) ? \" \" : \"\") + what + (after && isLatin(what.last) ? \" \" : \"\")", "    }"]
     o += ["    /// 7, 99+", "    public static func short(_ count: Int) -> String { count > 99 ? \"99+\" : \"\\(count)\" }", "}", "", timed(SWIFT_TIME, d), ""]
     return "\n".join(o)
 
@@ -401,8 +411,11 @@ def kotlin(d: dict) -> str:
         f = lambda s: q(s).replace("{n}", "$count")
         o.append(f"    public fun {k}(count: Int, language: AppLanguage): String = language.t(" + (f(one) if one == many else f"if (count == 1) {f(one)} else {f(many)}") + f", {f(zh)})")
     for k, (en, zh, use, never) in d["words"]["patterns"].items():
-        f = lambda s: q(s).replace("{what}", "${what}")
-        o += [f"    /** {use}. Not: {never} */", f"    public fun {k}(what: String, language: AppLanguage): String = language.t({f(en)}, {f(zh)})"]
+        f = lambda s, call="what": q(s).replace("{what}", "${" + call + "}")
+        o += [f"    /** {use}. Not: {never} */", f"    public fun {k}(what: String, language: AppLanguage): String = language.t({f(en)}, {f(zh, beside(zh, 'spaced(what, before = {}, after = {})'))})"]
+    o += ["    /** In Chinese a space stands between a Chinese word and a Latin letter or a number. */", "    private fun spaced(what: String, before: Boolean, after: Boolean): String {",
+          "        fun isLatin(character: Char?) = character != null && character.code < 128 && character.isLetterOrDigit()",
+          "        return (if (before && isLatin(what.firstOrNull())) \" \" else \"\") + what + (if (after && isLatin(what.lastOrNull())) \" \" else \"\")", "    }"]
     o += ["    /** 7, 99+ */", "    public fun short(count: Int): String = if (count > 99) \"99+\" else \"$count\"", "}", "", timed(KOTLIN_TIME, d), ""]
     return "\n".join(o)
 

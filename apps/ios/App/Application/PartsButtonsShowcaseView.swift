@@ -12,12 +12,12 @@ struct PartsButtonsShowcaseView: View {
                 ForEach(Self.sizes, id: \.name) { size in
                     save(size.value, name: size.name)
                 }
-                small(lang.t("Retry", "重试"), role: .secondary, name: "retry")
-                small(lang.t("Delete", "删除"), role: .destructive, name: "delete")
+                small(PocketIonWords.retry(lang), role: .secondary, name: "retry")
+                small(PocketIonWords.delete(lang), role: .destructive, name: "delete")
                 refresh
                 runNow
-                small(lang.t("Edit", "编辑"), role: .quiet, name: "quiet")
-                small(lang.t("Delete", "删除"), role: .quietDestructive, name: "quiet-delete")
+                small(PocketIonWords.edit(lang), role: .quiet, name: "quiet")
+                small(PocketIonWords.delete(lang), role: .quietDestructive, name: "quiet-delete")
                 pressed
                 answers
                 PocketIonCapsuleButton(
@@ -101,7 +101,7 @@ struct PartsButtonsShowcaseView: View {
     private var runNow: some View {
         ForEach([false, true], id: \.self) { isWorking in
             PocketIonCapsuleButton(
-                lang.t("Run now", "立即运行"),
+                PocketIonWords.runNow(lang),
                 systemImage: "play.fill",
                 size: .large,
                 isFullWidth: true,
@@ -136,8 +136,8 @@ struct PartsButtonsShowcaseView: View {
     private var answers: some View {
         ForEach([("deny", InteractionDecision.reject), ("allow", .allowOnce)], id: \.0) { name, decision in
             PocketIonApprovalActionPair(
-                denyTitle: lang.t("Deny", "拒绝"),
-                allowTitle: lang.t("Allow", "允许"),
+                denyTitle: PocketIonWords.deny(lang),
+                allowTitle: PocketIonWords.allow(lang),
                 submitting: decision,
                 denyWorkingLabel: lang.t("Denying…", "拒绝中…"),
                 allowWorkingLabel: lang.t("Allowing…", "允许中…"),
@@ -161,7 +161,7 @@ struct PartsButtonsShowcaseView: View {
                     .accessibilityIdentifier("parts-buttons-taps")
                 Spacer(minLength: PocketIonSpacing.s8)
                 PocketIonCapsuleButton(
-                    lang.t("Retry", "重试"),
+                    PocketIonWords.retry(lang),
                     role: .secondary,
                     size: .compact,
                     isLoading: true,

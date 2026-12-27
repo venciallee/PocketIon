@@ -48,6 +48,7 @@ import dev.antigravity.android.core.ui.components.SheetSkeleton
 import dev.antigravity.android.core.ui.components.SheetTags
 import dev.antigravity.android.core.ui.components.toContentState
 import dev.antigravity.android.core.ui.components.toLastRow
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -76,7 +77,8 @@ internal fun RemoteFolderPickerPage(
     val language = LocalAppLanguage.current
     val scope = rememberCoroutineScope()
     val connection by coordinator.connectionState.collectAsStateWithLifecycle()
-    val browser = remember(coordinator, hostId) { RemoteFolderBrowser(coordinator, hostId, hostName, language) }
+    val haptics = rememberAntigravityHaptics()
+    val browser = remember(coordinator, hostId) { RemoteFolderBrowser(coordinator, hostId, hostName, language, haptics) }
     LaunchedEffect(browser) { browser.start(initialPath) }
 
     val list = SheetListState.of(
@@ -205,11 +207,15 @@ private fun SheetListScope.folders(browser: RemoteFolderBrowser, onOpen: (String
     }
     section(key = "hidden") {
         item(key = "hidden") {
+            val haptics = rememberAntigravityHaptics()
             val hidden = browser.hiddenCount
             PocketIonListRow(
                 title = tr("Show hidden folders", "显示隐藏文件夹"),
                 subtitle = tr("$hidden hidden in this folder", "此文件夹含 $hidden 个隐藏项").takeIf { hidden > 0 },
-                onClick = { browser.showsHidden = !browser.showsHidden },
+                onClick = {
+                    haptics.changed(!browser.showsHidden)
+                    browser.showsHidden = !browser.showsHidden
+                },
                 leadingContent = { PocketIonLeadingIconBox(SolidGlyphs.Eye, PocketIonAccentSlot.NEUTRAL) },
                 trailingContent = {
                     PocketIonSwitch(

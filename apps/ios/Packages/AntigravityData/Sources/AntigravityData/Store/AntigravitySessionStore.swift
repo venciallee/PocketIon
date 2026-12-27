@@ -427,6 +427,10 @@ public final class AntigravitySessionStore {
                 reconcileStreamingIdleHysteresis()
             }
             noteReplacedRequest(before: oldValue[activeCascadeId], after: stepsByCascadeId[activeCascadeId])
+            let before = oldValue[activeCascadeId] ?? []
+            if let after = stepsByCascadeId[activeCascadeId], !Self.sameStepArrayBuffer(before, after) {
+                feelNewRequest(before: before, after: after, isFirstRead: before.isEmpty)
+            }
             guard !isApplyingPrecomputedSteps else { return }
             // O(1) Copy-on-Write buffer-identity diff across stored conversations:
             // detects ANY mid-array mutation regardless of list size (39/40/41, 63/64/65, 218, 1000+)
@@ -504,6 +508,9 @@ public final class AntigravitySessionStore {
                 before: oldValue[activeCascadeId],
                 after: pendingSubagentWaitingStepsByCascadeId[activeCascadeId]
             )
+            if let after = pendingSubagentWaitingStepsByCascadeId[activeCascadeId] {
+                feelNewRequest(before: oldValue[activeCascadeId] ?? [], after: after)
+            }
         }
     }
     /// Approval interaction keys currently submitting (`"\(cascadeId)|\(step.waitingInteractionKey)"`).
@@ -993,6 +1000,15 @@ public final class AntigravitySessionStore {
     /// contextually instead of interrupting cold launch.
     public var onUserTaskDispatched: (@MainActor () -> Void)? = nil
 
+    /// Says on `MainActor` what has happened, once for each act, so that the app can play it.
+    @ObservationIgnored public var onFeel: (@MainActor (PocketIonFeel) -> Void)? = nil
+    /// Failed messages and requests that were noticed already, played or not.
+    @ObservationIgnored internal var feltFailedMessages: Set<String> = []
+    @ObservationIgnored internal var feltRequests: Set<String> = []
+    /// Conversations that are known to ask although their steps don't show it yet. Seeing that request is no news.
+    @ObservationIgnored internal var conversationsKnownToAsk: Set<String> = []
+    @ObservationIgnored internal let createdAt = Date()
+
     /// Optional hook fired whenever Watch-relevant state (`summaries` or `stepsByCascadeId`) changes.
     /// `immediate == true` signals a waiting-approval transition or resolution that should bypass coalescing.
     @ObservationIgnored public var onWatchCompanionStateDidChange: (@MainActor (_ immediate: Bool) -> Void)? = nil
@@ -1388,7 +1404,9 @@ public final class AntigravitySessionStore {
     public internal(set) var stepLoadFailure: SheetListFailure? = nil
     public internal(set) var stepReadTimeoutSince: Date?
     public internal(set) var stepReadTimeoutCascadeId: String?
-    public var lastFailedSendByCascadeId: [String: FailedSendSnapshot] = [:]
+    public var lastFailedSendByCascadeId: [String: FailedSendSnapshot] = [:] {
+        didSet { feelFailedMessages(before: oldValue) }
+    }
     public var retryingOutboxByCascadeId: [String: KmpOutboxRetryInfo] = [:]
     public var activeFailedSend: FailedSendSnapshot? {
         lastFailedSendByCascadeId[activeCascadeId]
@@ -1768,6 +1786,7 @@ public final class AntigravitySessionStore {
             .failed(
                 en: PocketIonComputerFailureWords.couldnt(what.en, error, why: reason.en, language: .english),
                 zh: PocketIonComputerFailureWords.couldnt(what.zh, error, why: reason.zh, language: .zhHans),
+                needs: .computer,
                 retryActionId: retry == nil ? nil : "retry_write"
             ),
             onAction: retry
@@ -1863,6 +1882,16 @@ public final class AntigravitySessionStore {
     public var currentActionFeedback: ActionFeedback? = nil
     @ObservationIgnored internal var actionFeedbackActionHandler: (@MainActor () -> Void)? = nil
     @ObservationIgnored internal var actionFeedbackDismissTask: Task<Void, Never>? = nil
+    /// Results that wait until the ring was there long enough to be seen, by the id of their toast.
+    @ObservationIgnored internal var waitingToasts: [String: (tone: ActionFeedbackTone, task: Task<Void, Never>)] = [:]
+    @ObservationIgnored internal var actionFeedbackRingShownAt: TimeInterval? = nil
+    /// What the toast feels like, until it was played.
+    @ObservationIgnored internal var unfeltToast: PocketIonFeel? = nil
+    /// The act that failed last was felt. What its Retry brings isn't.
+    @ObservationIgnored internal var isLastFailureFelt = false
+    /// Whether a sheet covers a toast that comes now. The app sets it.
+    @ObservationIgnored public var isToastCovered: (@MainActor () -> Bool)? = nil
+    @ObservationIgnored internal var waitClock: WaitClock = .system
     @ObservationIgnored internal var pendingActionFeedbackTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored internal var actionFeedbackPendingDelayNanoseconds: UInt64 = ActionFeedback.pendingSpinnerDelayMilliseconds * 1_000_000
     @ObservationIgnored public var actionFeedbackAutoDismissEnabled: Bool = true

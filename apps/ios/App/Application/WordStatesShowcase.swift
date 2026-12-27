@@ -74,6 +74,25 @@ struct WordStatesShowcase: View {
             SideQuestionSheetView(store: store)
         case .projectOffline, .projectComputer:
             CreateProjectSheetView(store: store)
+        case .approvals:
+            approvals
+        case .chatNotLoaded:
+            CascadeChatViewController(store: store)
+        case .pairingFailed, .pairingWithoutSignIn:
+            AntigravityWelcomeView(store: store)
+        }
+    }
+
+    private var approvals: some View {
+        ScrollView {
+            VStack(spacing: PocketIonSpacing.s12) {
+                ForEach(WordStateScene.approvalSteps, id: \.stepIndex) { step in
+                    if let requested = step.requestedInteraction {
+                        StepInlineApprovalCardView(store: store, step: step, requested: requested, presentationStyle: .inlineCard)
+                    }
+                }
+            }
+            .padding(PocketIonSpacing.s12)
         }
     }
 

@@ -38,6 +38,7 @@ targets:
         excludes:
           - "**/*Bundle*"
           - "**/Info.plist"
+          - "**/*.lproj"
       - path: assets/vendor/mermaid.min.js
         buildPhase: resources
     dependencies:
@@ -78,10 +79,10 @@ targets:
           UIApplicationSupportsMultipleScenes: false
         NSUserActivityTypes:
           - com.thousandtimes.pocketion.handoff
-        NSCameraUsageDescription: "Scan the Remote Control QR code from your paired desktop host."
+        NSCameraUsageDescription: "Scan the Remote Control QR code on your computer."
         NSMicrophoneUsageDescription: "Dictate prompts in PocketIon using real-time voice transcription."
         NSSpeechRecognitionUsageDescription: "Transcribe spoken voice prompts and live dictation directly into PocketIon."
-        NSLocalNetworkUsageDescription: "Connect directly to your paired desktop host or Companion Bridge over LAN and Tailscale."
+        NSLocalNetworkUsageDescription: "Connect directly to your computer in the local network or over Tailscale."
         NSPhotoLibraryAddUsageDescription: "Save pictures and diagrams from your conversations to your photo library."
         NSSupportsLiveActivities: true
         UIBackgroundModes:

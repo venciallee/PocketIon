@@ -1766,6 +1766,7 @@ extension AntigravitySessionStore {
     }
 
     /// `what` continues "Couldn’t …", and `originUuid` is the place that was asked: the automation's own, or the cloud.
+    /// Its line is where the automation is, so what somebody did with one is felt here.
     internal func recordAutomationError(
         _ error: Error,
         silent: Bool = false,
@@ -1776,6 +1777,7 @@ extension AntigravitySessionStore {
         if Self.isAutomationCancellationError(error) {
             return
         }
+        defer { if automationId != nil, !silent { feelRefused(by: originUuid) } }
         let message = automationFailureMessage(error, couldnt: what, originUuid: originUuid)
         if recordExpiredSignIn(error) {
             isAutomationsAuthExpired = true
@@ -2137,6 +2139,8 @@ extension AntigravitySessionStore {
         cloudTriggerOAuthPollTask?.cancel()
         cloudTriggerOAuthPollTask = nil
         isAuthorizingCloudTriggers = true
+        let start = waitClock.now()
+        let hadFailed = cloudTriggerAuthNoticeIsError
         cloudTriggerAuthNotice = nil
         cloudTriggerAuthNoticeIsError = false
         defer { isAuthorizingCloudTriggers = false }
@@ -2162,8 +2166,7 @@ extension AntigravitySessionStore {
             } catch {
                 isAwaitingCloudTriggerOAuthReturn = false
                 pendingCloudTriggerOAuthOptionId = nil
-                cloudTriggerAuthNotice = "Failed to refresh credentials"
-                cloudTriggerAuthNoticeIsError = true
+                sayThatCredentialsFailed("Failed to refresh credentials", isAgain: hadFailed)
                 return nil
             }
 
@@ -2180,7 +2183,7 @@ extension AntigravitySessionStore {
             if !stillRequired {
                 isAwaitingCloudTriggerOAuthReturn = false
                 pendingCloudTriggerOAuthOptionId = nil
-                reportRenewedCredentials()
+                reportRenewedCredentials(since: start)
                 return nil
             }
             candidateUri = snapshot.resolveAuthorizeUri(optionId: refreshedTarget)
@@ -2192,8 +2195,7 @@ extension AntigravitySessionStore {
         guard let validatedURL = CloudTriggerOAuthValidator.validateAuthorizeURL(candidateUri) else {
             isAwaitingCloudTriggerOAuthReturn = false
             pendingCloudTriggerOAuthOptionId = nil
-            cloudTriggerAuthNotice = "OAuth authorization URL is not available for remote automations."
-            cloudTriggerAuthNoticeIsError = true
+            sayThatCredentialsFailed("OAuth authorization URL is not available for remote automations.", isAgain: hadFailed)
             return nil
         }
 
@@ -2224,6 +2226,7 @@ extension AntigravitySessionStore {
     ) async -> Bool {
         guard isAwaitingCloudTriggerOAuthReturn else { return false }
         let targetOptionId = pendingCloudTriggerOAuthOptionId
+        let start = waitClock.now()
         isAuthorizingCloudTriggers = true
         defer { isAuthorizingCloudTriggers = false }
 
@@ -2262,7 +2265,7 @@ extension AntigravitySessionStore {
                         } catch {
                             isAwaitingCloudTriggerOAuthReturn = false
                             pendingCloudTriggerOAuthOptionId = nil
-                            await reportFailedCredentialRenewal(error)
+                            await reportFailedCredentialRenewal(error, isAgain: false)
                             return false
                         }
                     }
@@ -2270,7 +2273,7 @@ extension AntigravitySessionStore {
                 await refreshAutomations(silent: true, isScreenVisible: true)
                 isAwaitingCloudTriggerOAuthReturn = false
                 pendingCloudTriggerOAuthOptionId = nil
-                reportRenewedCredentials()
+                reportRenewedCredentials(since: start)
                 return true
             }
         }
@@ -2286,6 +2289,8 @@ extension AntigravitySessionStore {
         guard !isRenewingTriggerCredentials else { return }
         guard kmpEngine != nil || rpcClient != nil else { return }
         isRenewingTriggerCredentials = true
+        let start = waitClock.now()
+        let hadFailed = cloudTriggerAuthNoticeIsError
         cloudTriggerAuthNotice = nil
         cloudTriggerAuthNoticeIsError = false
         defer { isRenewingTriggerCredentials = false }
@@ -2300,13 +2305,15 @@ extension AntigravitySessionStore {
                 return
             }
             await refreshAutomations(silent: true, isScreenVisible: true)
-            reportRenewedCredentials()
+            reportRenewedCredentials(since: start)
         } catch {
-            await reportFailedCredentialRenewal(error)
+            await reportFailedCredentialRenewal(error, isAgain: hadFailed)
         }
     }
 
-    private func reportRenewedCredentials() {
+    private func reportRenewedCredentials(since start: TimeInterval) {
+        // The ring was in the banner, so the toast doesn't take its place.
+        feelWorked(since: start)
         postActionFeedback(
             ActionFeedback(
                 kind: .general,
@@ -2318,10 +2325,16 @@ extension AntigravitySessionStore {
     }
 
     /// The page of the automations says it, with its button to try again, so there is no toast.
-    private func reportFailedCredentialRenewal(_ error: Error) async {
+    private func reportFailedCredentialRenewal(_ error: Error, isAgain: Bool) async {
         await noteFailedWrite(error)
-        cloudTriggerAuthNotice = "Failed to refresh credentials"
+        sayThatCredentialsFailed("Failed to refresh credentials", isAgain: isAgain)
+    }
+
+    /// - Parameter isAgain: the page said so already when the button was tapped
+    private func sayThatCredentialsFailed(_ notice: String, isAgain: Bool) {
+        cloudTriggerAuthNotice = notice
         cloudTriggerAuthNoticeIsError = true
+        if !isAgain { feelRefused(by: DirectOnePlatformCodec.cloudTriggerOriginUuid) }
     }
 
     public func clearCloudTriggerAuthNotice() {

@@ -238,7 +238,7 @@ struct InChatAutomationCardView: View {
                     isOn: Binding(
                         get: { item.isEnabled },
                         set: { enabled in
-                            AntigravityHaptics.selection()
+                            AntigravityHaptics.changed()
                             if enabled {
                                 store.resumeAutomation(item.id)
                             } else {
@@ -262,6 +262,7 @@ struct InChatAutomationCardView: View {
                 Spacer()
 
                 PocketIonCapsuleButton(PocketIonWords.cancel(lang), role: .quietDestructive, size: .compact) {
+                    AntigravityHaptics.sent()
                     isStartingLocally = false
                     if let cid = item.lastRunCascadeId, !cid.isEmpty {
                         store.stopCascadeStreaming(cid)

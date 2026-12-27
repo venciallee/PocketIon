@@ -388,7 +388,6 @@ public struct TurnDiffReviewViewController: View {
     }
 
     private func goToFile(_ file: DiffFileItem) {
-        AntigravityHaptics.selection()
         presentedSheet = nil
         expandedFileIds.insert(file.id)
         scrollTargetFileId = file.id
@@ -407,7 +406,6 @@ public struct TurnDiffReviewViewController: View {
     }
 
     private func toggleFileExpanded(_ fileId: String) {
-        AntigravityHaptics.selection()
         let isCurrentlyExpanded = expandedFileIds.contains(fileId)
         let anim = isCurrentlyExpanded
             ? AntigravityMotion.collapseHeight(reduceMotion: reduceMotion)
@@ -464,7 +462,6 @@ public struct TurnDiffReviewViewController: View {
                 accessibilityLabel: lang.t("Back", "返回"),
                 accessibilityIdentifier: "btn-back-from-diff"
             ) {
-                AntigravityHaptics.selection()
                 store.currentRoute = .chatAndComposer
             }
         } trailing: {
@@ -476,7 +473,6 @@ public struct TurnDiffReviewViewController: View {
                     accessibilityLabel: lang.t("Go to file", "跳转到文件"),
                     accessibilityIdentifier: "diff-summary-pill"
                 ) {
-                    AntigravityHaptics.selection()
                     presentedSheet = .goToFile
                 }
             }
@@ -905,7 +901,7 @@ public struct TurnDiffReviewViewController: View {
         let countText = fileCount == 1
             ? lang.t("1 file", "1 个文件")
             : lang.t("\(fileCount) files", "\(fileCount) 个文件")
-        let scopeText = lang.t("since your first message", "自首条消息以来")
+        let scopeText = lang.t("since your first message", "自首条消息起")
 
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
             HStack(spacing: PocketIonSpacing.s4) {
@@ -1025,25 +1021,16 @@ public struct TurnDiffReviewViewController: View {
             Menu {
                 Section {
                     Button {
-                        AntigravityHaptics.selection()
                         presentedSheet = .file(file)
                     } label: {
                         Label(lang.t("Open file", "打开文件"), systemImage: "arrow.up.right")
                     }
 
                     Button {
-                        AntigravityHaptics.selection()
                         #if canImport(UIKit)
                         UIPasteboard.general.string = file.displayPath
                         #endif
-                        store.postActionFeedback(
-                            ActionFeedback(
-                                kind: .general,
-                                textEn: "Path copied",
-                                textZh: "已复制路径",
-                                tone: .success
-                            )
-                        )
+                        store.postActionFeedback(.copied(what: "Path", "路径"))
                     } label: {
                         Label(lang.t("Copy path", "复制路径"), systemImage: "doc.on.doc")
                     }
@@ -1080,8 +1067,8 @@ public struct TurnDiffReviewViewController: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(lang.t("Toggle \(file.fileName)", "展开或折叠 \(file.fileName)"))
-            .accessibilityValue(isExpanded ? lang.t("Expanded", "已展开") : lang.t("Collapsed", "已折叠"))
+            .accessibilityLabel(lang.t("Toggle \(file.fileName)", "展开或收起 \(file.fileName)"))
+            .accessibilityValue(isExpanded ? lang.t("Expanded", "已展开") : lang.t("Collapsed", "已收起"))
             .accessibilityIdentifier("btn-open-file-\(index)")
         }
         .padding(.leading, PocketIonSpacing.s12)

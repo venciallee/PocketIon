@@ -58,7 +58,7 @@ internal fun SearchConversationRow(
 private fun SearchConversationState(cascadeId: String, activity: ConversationRowActivity?, project: String) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    val word = activity?.localizedLabel(LocalAppLanguage.current.isChinese)
+    val word = activity?.label(LocalAppLanguage.current)
     val dot = activity?.dotColor(colors)
     Row(
         verticalAlignment = Alignment.CenterVertically,

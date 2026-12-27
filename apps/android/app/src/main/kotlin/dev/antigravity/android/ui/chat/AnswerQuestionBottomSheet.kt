@@ -45,6 +45,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.CascadeStep
@@ -52,6 +54,7 @@ import dev.antigravity.shared.model.InteractionDecision
 import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.StructuredQuestionStepItem
 import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 
 /** Composer placeholder while an agent question panel is docked (`v2-and-ask-question`). */
 internal const val AGENT_QUESTION_COMPOSER_PLACEHOLDER_EN: String = "Or type your own answer…"
@@ -203,7 +206,7 @@ private fun AgentQuestionPanelContent(
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    val fallbackQuestionPrompt = tr("Agent needs your input to continue.", "Agent 需要你的确认才能继续。")
+    val fallbackQuestionPrompt = UeWords.agentNeedsInput(LocalAppLanguage.current)
 
     val modalSteps = remember(step.waitingInteractionKey, requested, structuredSteps, fallbackQuestionPrompt) {
         val askSpec = requested.askQuestion
@@ -279,7 +282,10 @@ private fun AgentQuestionPanelContent(
         parts[0].trim() to parts.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
     }
 
+    val haptics = rememberAntigravityHaptics()
+
     fun submitAllAnswers() {
+        haptics.sent()
         val orderedAnswers = buildList {
             for (item in modalSteps) {
                 val chosen = selectedByStep[item.index].orEmpty()
@@ -355,19 +361,18 @@ private fun AgentQuestionPanelContent(
                         parsed = parsed,
                         isSelected = isSelected,
                         isMultiSelect = activeStep.isMultiSelect,
+                        enabled = !isSubmitting,
                         onClick = {
-                            if (!isSubmitting) {
-                                if (activeStep.isMultiSelect) {
-                                    val updated = currentSelections.toMutableSet()
-                                    if (isSelected) {
-                                        updated.remove(rawOption)
-                                    } else {
-                                        updated.add(rawOption)
-                                    }
-                                    selectedByStep[safeIndex] = updated
+                            if (activeStep.isMultiSelect) {
+                                val updated = currentSelections.toMutableSet()
+                                if (isSelected) {
+                                    updated.remove(rawOption)
                                 } else {
-                                    selectedByStep[safeIndex] = setOf(rawOption)
+                                    updated.add(rawOption)
                                 }
+                                selectedByStep[safeIndex] = updated
+                            } else {
+                                selectedByStep[safeIndex] = setOf(rawOption)
                             }
                         },
                         modifier = Modifier.testTag("q-opt-live-$safeIndex-$optionIdx"),
@@ -376,10 +381,7 @@ private fun AgentQuestionPanelContent(
             }
         } else {
             Text(
-                text = tr(
-                    "Type your answer in the composer below.",
-                    "请在下方输入框直接输入你的回答。",
-                ),
+                text = UeWords.answerBelow(LocalAppLanguage.current),
                 style = style.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),
                 color = colors.inkSecondary,
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -489,8 +491,10 @@ internal fun AgentQuestionOptionRow(
     isMultiSelect: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val style = LocalPocketIonStyle.current
+    val haptics = rememberAntigravityHaptics()
     val colors = style.colors
     val selectedHighlight = if (colors.isDark) {
         Color.White.copy(alpha = 0.06f)
@@ -515,7 +519,11 @@ internal fun AgentQuestionOptionRow(
     }
 
     Surface(
-        onClick = onClick,
+        onClick = {
+            if (isMultiSelect || !isSelected) haptics.changed()
+            onClick()
+        },
+        enabled = enabled,
         shape = OptionRowShape,
         color = if (isSelected) selectedHighlight else Color.Transparent,
         shadowElevation = 0.dp,

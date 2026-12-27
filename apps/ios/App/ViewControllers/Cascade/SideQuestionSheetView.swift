@@ -137,7 +137,7 @@ public struct SideQuestionSheetView: View {
     private var thinking: some View {
         HStack(spacing: PocketIonSpacing.s8) {
             PocketIonRingSpinner(size: PocketIonSpec.Ring.inline)
-            Text(lang.t("Thinking…", "正在思考…"))
+            Text(PocketIonWords.nowThinking(lang))
                 .pocketIonFont(.footnote)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
         }
@@ -169,7 +169,7 @@ public struct SideQuestionSheetView: View {
 
             if hasText && !isLiveDesktopUnsupported {
                 Button {
-                    AntigravityHaptics.lightImpact()
+                    AntigravityHaptics.sent()
                     sendCurrentSideQuestion()
                 } label: {
                     Image(systemName: "arrow.up")
@@ -184,7 +184,7 @@ public struct SideQuestionSheetView: View {
             } else {
                 Button {
                     guard !isLiveDesktopUnsupported else { return }
-                    AntigravityHaptics.selection()
+                    AntigravityHaptics.sent()
                     voiceManager.toggleRecording(
                         existingDraft: draftText,
                         appLanguage: lang,

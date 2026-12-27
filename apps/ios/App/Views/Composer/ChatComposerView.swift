@@ -479,7 +479,7 @@ public struct ChatComposerView: View {
                 return lang.t("Or type your own answer…", "或输入你的回答…")
             }
             if resolvedIsWaitingForApproval {
-                return lang.t("Or tell the agent what to do instead…", "或者告诉 agent 改做什么…")
+                return lang.t("Or tell the agent what to do instead…", "或者告诉 Agent 改做什么…")
             }
             if isMidTurnStreaming {
                 return lang.t("Queue for after this turn…", "本轮结束后发送…")
@@ -918,7 +918,7 @@ public struct ChatComposerView: View {
                 if voiceManager.isVoiceSessionUIActive,
                    value.translation.width < -52,
                    abs(value.translation.height) < 48 {
-                    AntigravityHaptics.lightImpact()
+                    AntigravityHaptics.sent()
                     voiceManager.cancelRecordingAndRestoreDraft()
                 }
             }
@@ -1325,7 +1325,6 @@ public struct ChatComposerView: View {
         let subtitle = cardSize.subtitle(isChinese: lang == .zhHans)
         return ZStack(alignment: .topTrailing) {
             Button {
-                AntigravityHaptics.selection()
                 dismissComposerKeyboard()
                 viewingPastedTextChip = chip
             } label: {
@@ -1457,7 +1456,6 @@ public struct ChatComposerView: View {
         let items = imageChips.map(ImagePreviewItem.fromComposerChip)
         guard !items.isEmpty else { return }
         let startIndex = imageChips.firstIndex(where: { $0.id == tappedChip.id || $0.label == tappedChip.label }) ?? 0
-        AntigravityHaptics.selection()
         dismissComposerKeyboard()
         imagePreviewPresentation = ImagePreviewPresentation(items: items, initialIndex: startIndex)
     }
@@ -1526,9 +1524,10 @@ public struct ChatComposerView: View {
         .contentShape(.contextMenuPreview, Circle())
         .contextMenu {
             if mode == .mic {
-                Section(lang.t("Voice Dictation Language", "语音识别语言")) {
+                Section(lang.t("Voice dictation language", "语音识别语言")) {
                     ForEach(VoiceDictationLanguage.allCases) { option in
                         Button {
+                            if voiceManager.preferredLanguage != option { AntigravityHaptics.changed() }
                             voiceManager.selectLanguage(
                                 option,
                                 existingDraft: currentDraftText,
@@ -1549,7 +1548,7 @@ public struct ChatComposerView: View {
             } else if isMidTurn && !effectiveIsSendBlocked {
                 // v3 Simple (`v2-ios-typing`): tap Send queues; long-press offers single "Send now" action.
                 Button {
-                    AntigravityHaptics.lightImpact()
+                    AntigravityHaptics.sent()
                     submitMessage(deliveryStrategyOverride: .nextInvocation, isSendNowAction: true)
                 } label: {
                     Label(
@@ -1734,8 +1733,8 @@ public struct ChatComposerView: View {
         await store.rebalanceAttachedImages()
         if failedCount > 0 {
             mediaErrorMessage = failedCount == 1
-                ? lang.t("Could not load 1 selected photo.", "无法加载 1 张所选照片。")
-                : lang.t("Could not load \(failedCount) selected photos.", "无法加载 \(failedCount) 张所选照片。")
+                ? PocketIonWords.couldnt(lang.t("load 1 selected photo", "加载 1 张所选照片"), lang)
+                : PocketIonWords.couldnt(lang.t("load \(failedCount) selected photos", "加载 \(failedCount) 张所选照片"), lang)
         }
     }
 
@@ -1998,7 +1997,6 @@ private struct ComposerModelChipView: View {
         let animationKey = "\(parts.modelName)|\(parts.effortLabel ?? "")"
 
         Button {
-            AntigravityHaptics.selection()
             onTap()
         } label: {
             HStack(spacing: 5) {

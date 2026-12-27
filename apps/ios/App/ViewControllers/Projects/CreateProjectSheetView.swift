@@ -352,7 +352,7 @@ struct NewProjectPage: View {
     ) -> some View {
         Button {
             guard !isSelected else { return }
-            AntigravityHaptics.selection()
+            AntigravityHaptics.changed()
             action()
         } label: {
             Text(title)
@@ -395,7 +395,7 @@ struct NewProjectPage: View {
                     Menu {
                         ForEach(targetResolution.onlineHosts) { host in
                             Button {
-                                AntigravityHaptics.selection()
+                                if host.instanceId != selectedOnlineHost?.instanceId { AntigravityHaptics.changed() }
                                 selectedHostId = host.instanceId
                                 runsOn = .macBookPro
                             } label: {
@@ -424,7 +424,6 @@ struct NewProjectPage: View {
                 }
 
                 Button {
-                    AntigravityHaptics.selection()
                     chooseFolder()
                 } label: {
                     PocketIonListRow(
@@ -461,7 +460,6 @@ struct NewProjectPage: View {
 
                     if !trimmedFolder.isEmpty {
                         Button {
-                            AntigravityHaptics.selection()
                             localFolderPath = ""
                         } label: {
                             Image(systemName: "xmark")
@@ -484,10 +482,9 @@ struct NewProjectPage: View {
 
     private var cloudSourceSection: some View {
         VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
-            PocketIonSectionEyebrow(lang.t("Source · optional", "来源 · 可选")) {
+            PocketIonSectionEyebrow(PocketIonWords.sourceOptional(lang)) {
                 if sourceKind != .noResource {
                     Button {
-                        AntigravityHaptics.selection()
                         sourceKind = .noResource
                         selectedRepoId = ""
                         driveFolderURL = ""
@@ -503,7 +500,7 @@ struct NewProjectPage: View {
 
             PocketIonSheetSection {
                 Button {
-                    AntigravityHaptics.selection()
+                    AntigravityHaptics.changed()
                     withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                         sourceKind = (sourceKind == .githubRepo) ? .noResource : .githubRepo
                     }
@@ -527,7 +524,7 @@ struct NewProjectPage: View {
                 .accessibilityIdentifier("source-card-github")
 
                 Button {
-                    AntigravityHaptics.selection()
+                    AntigravityHaptics.changed()
                     withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                         sourceKind = (sourceKind == .driveFolder) ? .noResource : .driveFolder
                     }
@@ -536,7 +533,7 @@ struct NewProjectPage: View {
                         leading: .badge(systemName: "folder.fill", slot: .neutral),
                         title: "Google Drive",
                         subtitle: driveFolderURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            ? lang.t("Mount a Drive folder", "挂载 Drive 文件夹")
+                            ? PocketIonWords.mountDrive(lang)
                             : driveFolderURL
                     ) {
                         if sourceKind == .driveFolder {
@@ -564,7 +561,7 @@ struct NewProjectPage: View {
             PocketIonSheetSection {
                 PocketIonListRow(
                     leading: .bareSymbol(systemName: "arrow.triangle.branch", color: AntigravityTheme.inkSecondary),
-                    title: lang.t("No GitHub repos connected", "暂未连接 GitHub 仓库")
+                    title: PocketIonWords.noRepositories(lang)
                 ) {
                     if let url = URL(string: "https://github.com/settings/installations") {
                         Link(lang.t("Configure", "去配置"), destination: url)
@@ -609,7 +606,7 @@ struct NewProjectPage: View {
                             ForEach(visibleRepos) { repo in
                                 let isSelected = (selectedRepoId == repo.id)
                                 Button {
-                                    AntigravityHaptics.selection()
+                                    AntigravityHaptics.changed()
                                     if isSelected {
                                         selectedRepoId = ""
                                     } else {
@@ -645,7 +642,7 @@ struct NewProjectPage: View {
     private var cloudDriveURLField: some View {
         PocketIonSheetSection {
             TextField(
-                lang.t("Google Drive folder link", "粘贴 Google Drive 文件夹链接"),
+                lang.t("Google Drive folder link", "Google Drive 文件夹链接"),
                 text: $driveFolderURL
             )
             .pocketIonFont(.subhead, maxPointSize: 18)
@@ -669,7 +666,7 @@ struct NewProjectPage: View {
 
                 TextField(
                     derivedNameFromFolderPath.isEmpty
-                        ? lang.t("Project name", "输入项目名称")
+                        ? lang.t("Project name", "项目名称")
                         : derivedNameFromFolderPath,
                     text: $projectName
                 )

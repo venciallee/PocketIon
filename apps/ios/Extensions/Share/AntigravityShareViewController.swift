@@ -181,7 +181,9 @@ public struct AntigravityShareSheetView: View {
                             PocketIonInsetDivider(leadingInset: PocketIonSpacing.s16)
                         }
                         Button {
-                            AntigravityHaptics.selection()
+                            if option.workspaceName != targetWorkspaceName || option.hostName != targetHostName {
+                                AntigravityHaptics.changed()
+                            }
                             onSelectTarget(option)
                             withAnimation(AntigravityMotion.disclosure()) {
                                 isTargetPickerExpanded = false
@@ -193,7 +195,7 @@ public struct AntigravityShareSheetView: View {
                                         .pocketIonFont(.subheadSemibold)
                                         .foregroundStyle(AntigravityTheme.inkReading)
                                         .lineLimit(1)
-                                    Text(option.hostName)
+                                    Text(option.isCloud ? PocketIonWords.cloud(lang) : PocketIonComputerWords.label(option.hostName, lang))
                                         .pocketIonFont(.caption1)
                                         .foregroundStyle(AntigravityTheme.inkSecondary)
                                         .lineLimit(1)
@@ -277,7 +279,6 @@ public struct AntigravityShareSheetView: View {
             // Bottom CTA pair (`v2-ios-share.png` & `v2-ds-standard`: 120pt .glass Cancel + flex .glassProminent Open in PocketIon, 50pt high)
             HStack(spacing: PocketIonSpacing.s8) {
                 Button {
-                    AntigravityHaptics.lightImpact()
                     onCancel()
                 } label: {
                     Text(PocketIonWords.cancel(lang))
@@ -297,7 +298,6 @@ public struct AntigravityShareSheetView: View {
                 .buttonStyle(.plain)
 
                 Button {
-                    AntigravityHaptics.lightImpact()
                     onSend()
                 } label: {
                     Text(t("Open in PocketIon", "在 PocketIon 中打开"))
@@ -339,12 +339,11 @@ public struct AntigravityShareSheetView: View {
         let canPickTarget = availableTargets.count > 1
         let displayHost = PocketIonComputerWords.label(targetHostName, lang)
         let displayWorkspace = targetWorkspaceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? t("No project", "无项目")
+            ? PocketIonWords.noProject(lang)
             : targetWorkspaceName
-        let subtitle = "\(displayHost) · \(t("new conversation", "新对话"))"
+        let subtitle = "\(displayHost) · \(PocketIonWords.newConversation(lang))"
         return Button {
             guard canPickTarget else { return }
-            AntigravityHaptics.selection()
             withAnimation(AntigravityMotion.disclosure()) {
                 isTargetPickerExpanded.toggle()
             }

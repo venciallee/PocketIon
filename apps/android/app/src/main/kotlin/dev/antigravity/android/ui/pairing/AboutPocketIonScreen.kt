@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -96,6 +97,8 @@ import dev.antigravity.android.core.ui.components.PocketIonStatusPill
 import dev.antigravity.android.core.ui.components.PocketIonToast
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
+import dev.antigravity.android.core.ui.haptics.ended
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -104,6 +107,7 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.links.openOrTell
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.ActionFeedbackKind
+import dev.antigravity.shared.model.ActionFeedbackNeed
 import dev.antigravity.shared.model.AppDistributionChannel
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AppUpdateCheckResult
@@ -225,9 +229,11 @@ private enum class AboutActiveSheet {
     UPDATE_AVAILABLE,
 }
 
-private fun PocketIonToast.showUpdateCheckFailed(onRetry: () -> Unit): String = showError(
+private fun PocketIonToast.showUpdateCheckFailed(isAgain: Boolean, onRetry: () -> Unit): String = showError(
     textEn = UeWords.couldnt("check for updates", AppLanguage.ENGLISH) + ". Check your connection.",
     textZh = UeWords.couldnt("检查更新", AppLanguage.ZH_HANS) + "，请检查网络连接。",
+    needs = ActionFeedbackNeed.NETWORK,
+    isAgain = isAgain,
     onRetry = onRetry,
 )
 
@@ -262,6 +268,7 @@ fun AboutPocketIonScreen(
     var showFeaturesSubpage by rememberSaveable { mutableStateOf(false) }
     var showLicensesSubpage by rememberSaveable { mutableStateOf(false) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
+    val haptics = rememberAntigravityHaptics()
     var didPerformManualCheck by remember { mutableStateOf(false) }
     var activeSheet by remember { mutableStateOf(AboutActiveSheet.NONE) }
     var sheetUpdateResult by remember { mutableStateOf<AppUpdateCheckResult?>(null) }
@@ -284,10 +291,11 @@ fun AboutPocketIonScreen(
         onDispose { failedCheckToast?.let(toast::dismiss) }
     }
 
-    fun checkForUpdate() {
+    fun checkForUpdate(isAgain: Boolean = false) {
         if (isCheckingUpdate) return
         didPerformManualCheck = true
         isCheckingUpdate = true
+        val askedAtMs = SystemClock.elapsedRealtime()
         scope.launch {
             try {
                 val result = coordinator.checkForAppUpdate(
@@ -295,6 +303,10 @@ fun AboutPocketIonScreen(
                     channel = distributionChannel,
                     forceRefresh = true,
                 )
+                // One that failed is felt with its toast.
+                if (result.status != AppUpdateStatus.FAILED) {
+                    haptics.ended(hasWorked = true, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
+                }
                 when (result.status) {
                     AppUpdateStatus.UPDATE_AVAILABLE -> {
                         sheetUpdateResult = result
@@ -305,13 +317,13 @@ fun AboutPocketIonScreen(
                         textZh = "当前已是最新版本 v${result.currentVersion}",
                     )
                     AppUpdateStatus.FAILED -> {
-                        failedCheckToast = toast.showUpdateCheckFailed(onRetry = ::checkForUpdate)
+                        failedCheckToast = toast.showUpdateCheckFailed(isAgain) { checkForUpdate(isAgain = true) }
                     }
                 }
             } catch (c: CancellationException) {
                 throw c
             } catch (_: Throwable) {
-                failedCheckToast = toast.showUpdateCheckFailed(onRetry = ::checkForUpdate)
+                failedCheckToast = toast.showUpdateCheckFailed(isAgain) { checkForUpdate(isAgain = true) }
             } finally {
                 isCheckingUpdate = false
             }
@@ -414,8 +426,8 @@ fun AboutPocketIonScreen(
                                         .clickable {
                                             clipboardManager.setText(AnnotatedString(versionName))
                                             toast.showDone(
-                                                textEn = "Copied $versionName",
-                                                textZh = "已复制：$versionName",
+                                                textEn = UeWords.copied(versionName, AppLanguage.ENGLISH),
+                                                textZh = UeWords.copied(versionName, AppLanguage.ZH_HANS),
                                                 kind = ActionFeedbackKind.COPY_ID,
                                             )
                                         }
@@ -459,7 +471,7 @@ fun AboutPocketIonScreen(
                                     modifier = Modifier.testTag("btn-privacy-policy"),
                                 )
                                 PocketIonListRow(
-                                    title = tr("Source on GitHub", "GitHub 开源仓库"),
+                                    title = tr("Source on GitHub", "GitHub 源码仓库"),
                                     subtitle = "${PocketIonAppMetadata.GITHUB_OWNER}/${PocketIonAppMetadata.GITHUB_REPO}",
                                     segmentPosition = PocketIonSegmentedPosition.MIDDLE,
                                     showChevron = true,

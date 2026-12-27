@@ -158,14 +158,22 @@ public struct PermissionsSheetView: View {
 
     private func pick(_ preset: AgentPermissionPreset) {
         guard saving == nil else { return }
-        failed = nil
         guard preset != selectedPreset else { return close() }
-        AntigravityHaptics.selection()
+        AntigravityHaptics.changed()
+        send(preset)
+    }
+
+    private func send(_ preset: AgentPermissionPreset) {
+        guard saving == nil else { return }
+        failed = nil
         saving = preset
         Task {
             let isSaved = await save(preset)
             saving = nil
-            if isSaved { close() } else { failed = preset }
+            guard !isSaved else { return close() }
+            failed = preset
+            // The toast under this sheet says the same.
+            store.feelToastNow()
         }
     }
 
@@ -182,7 +190,9 @@ public struct PermissionsSheetView: View {
 
     private var failure: PocketIonSheetLastRow? {
         guard let failed else { return nil }
-        return .failed(store.permissionSyncError ?? PocketIonWords.couldntSavePermissions(lang)) { pick(failed) }
+        return .failed(store.permissionSyncError ?? PocketIonWords.couldntSavePermissions(lang)) {
+            PocketIonFeel.tryingAgain { send(failed) }
+        }
     }
 
     // MARK: - Words

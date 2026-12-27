@@ -7,15 +7,19 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import dev.antigravity.android.HapticsSpy
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.SheetHeader
 import dev.antigravity.android.core.ui.components.SheetKind
+import dev.antigravity.android.core.ui.haptics.AntigravityHaptics
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.LocalGoogleSignIn
 import dev.antigravity.android.ui.automations.AutomationLiveHost
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.platform.NetworkReachabilityStatus
 import io.ktor.http.HttpStatusCode
+import java.time.Duration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -24,6 +28,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -31,6 +36,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
 
 /** A folder that was not read is never shown as an empty one, and the card says why it was not. */
 @RunWith(RobolectricTestRunner::class)
@@ -111,7 +117,7 @@ class FolderPickerRefusedTest {
     @Test
     fun `the answer for a folder that was left says nothing about the one that is open`() = runBlocking {
         host.answers["ReadDir"] = DOCS
-        val browser = RemoteFolderBrowser(host.coordinator, AutomationLiveHost.HOST_UUID, "MacBook Pro", AppLanguage.ENGLISH)
+        val browser = browser()
         val first = CompletableDeferred<Unit>()
         host.gate = first
         val left = launch { browser.load("/Users/dev/left") }
@@ -136,8 +142,45 @@ class FolderPickerRefusedTest {
         assertFalse(browser.isLoading)
     }
 
-    private suspend fun waitForReads(count: Int) = withTimeout(WAIT_MS) {
-        while (host.calls.count { it == "ReadDir" } < count) delay(POLL_MS)
+    @Test
+    fun `a new folder is felt when it took a while, and when it could not be made`() = runBlocking {
+        val haptics = HapticsSpy()
+        val browser = browser(haptics)
+        val gate = CompletableDeferred<Unit>()
+        host.gate = gate
+        val making = launch { browser.makeFolder("notes") }
+        waitForCalls("CreateDirectory", 1)
+        ShadowSystemClock.advanceBy(Duration.ofMillis(UeSpec.Wait.SHOW))
+        host.gate = null
+        gate.complete(Unit)
+        making.join()
+        assertNull(browser.problem)
+        assertEquals(listOf("worked"), haptics.felt)
+
+        host.failsWith = HttpStatusCode.InternalServerError
+        browser.makeFolder("notes")
+        assertNotNull(browser.problem)
+        assertEquals(listOf("worked", "failed"), haptics.felt)
+    }
+
+    @Test
+    fun `without the computer a folder that could not be made is only said`() = runBlocking {
+        val haptics = HapticsSpy()
+        val browser = browser(haptics)
+        host.failsWith = HttpStatusCode.GatewayTimeout
+        host.coordinator.connectionStore.onNetworkStatusChanged(NetworkReachabilityStatus.Unsatisfied)
+        browser.makeFolder("notes")
+        assertNotNull(browser.problem)
+        assertEquals(emptyList<String>(), haptics.felt)
+    }
+
+    private fun browser(haptics: AntigravityHaptics = HapticsSpy()) =
+        RemoteFolderBrowser(host.coordinator, AutomationLiveHost.HOST_UUID, "MacBook Pro", AppLanguage.ENGLISH, haptics)
+
+    private suspend fun waitForReads(count: Int) = waitForCalls("ReadDir", count)
+
+    private suspend fun waitForCalls(method: String, count: Int) = withTimeout(WAIT_MS) {
+        while (host.calls.count { it == method } < count) delay(POLL_MS)
     }
 
     private companion object {

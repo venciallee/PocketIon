@@ -1,6 +1,7 @@
 package dev.antigravity.android.ui.automations
 
 import android.view.inspector.WindowInspector
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.ViewRootForTest
@@ -22,6 +23,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import dev.antigravity.android.HapticsSpy
+import dev.antigravity.android.core.ui.haptics.LocalAntigravityHaptics
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AgentsHostFilterScope
@@ -52,16 +55,19 @@ class AutomationEditSaveTest {
 
     private var signInRequests = 0
     private var closed = false
+    private val haptics = HapticsSpy()
 
     private fun edit(coordinator: AntigravityCoreCoordinator, automationId: String) {
         composeRule.setContent {
-            AntigravityTheme {
-                AutomationEditScreen(
-                    coordinator = coordinator,
-                    automationId = automationId,
-                    onDismiss = { closed = true },
-                    onRequestSignIn = { signInRequests += 1 },
-                )
+            CompositionLocalProvider(LocalAntigravityHaptics provides haptics) {
+                AntigravityTheme {
+                    AutomationEditScreen(
+                        coordinator = coordinator,
+                        automationId = automationId,
+                        onDismiss = { closed = true },
+                        onRequestSignIn = { signInRequests += 1 },
+                    )
+                }
             }
         }
         composeRule.waitForIdle()
@@ -346,6 +352,7 @@ class AutomationEditSaveTest {
             composeRule.onNodeWithText("Couldn’t save the automation · ", substring = true).assertIsDisplayed()
             composeRule.onNodeWithText("Sign in").assertDoesNotExist()
             assertNotSaved(relay)
+            assertEquals(listOf("failed"), haptics.felt)
         } finally {
             relay.close()
         }
@@ -363,6 +370,7 @@ class AutomationEditSaveTest {
             edit(coordinator, NIGHTLY)
             composeRule.onNodeWithTag("btn-save-automation").performClick()
             composeRule.onNodeWithText("Not connected to your computer. Reconnect, then retry.").assertIsDisplayed()
+            assertEquals("it was no try", emptyList<String>(), haptics.felt)
             assertFalse(closed)
         } finally {
             runBlocking { coordinator.close() }

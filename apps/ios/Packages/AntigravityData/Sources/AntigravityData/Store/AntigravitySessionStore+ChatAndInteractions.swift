@@ -1587,7 +1587,7 @@ extension AntigravitySessionStore {
                     // The newest steps alone do not show the place where the message would be.
                     guard Self.coversEverything(since: failed.earliestStepIndex, in: existingConfirmed + probeSteps) else {
                         if self.activeCascadeId == cid {
-                            self.stepLoadErrorText = Self.formatSendBannerMessage("Waiting to verify delivery on server before retrying")
+                            self.stepLoadErrorText = Self.formatSendBannerMessage(PocketIonAppNotes.checkingArrival)
                         }
                         return
                     }
@@ -1610,7 +1610,7 @@ extension AntigravitySessionStore {
                 } catch {
                     // Fail-safe: verification probe failed; keep UNKNOWN state and NEVER blindly duplicate.
                     if self.activeCascadeId == cid {
-                        self.stepLoadErrorText = Self.formatSendBannerMessage("Waiting to verify delivery on server before retrying")
+                        self.stepLoadErrorText = Self.formatSendBannerMessage(PocketIonAppNotes.checkingArrival)
                     }
                 }
             }
@@ -2372,7 +2372,7 @@ extension AntigravitySessionStore {
                 let reason: String = {
                     if targetReachable { return entry.lastErrorMessage ?? "Not sent in time" }
                     if !isDeviceNetworkReachable { return "No internet connection" }
-                    if summaryIsCloud { return "Antigravity Cloud is unreachable" }
+                    if summaryIsCloud { return PocketIonAppNotes.cloudUnreachable }
                     let hostName = resolvedHostName(forInstanceUuid: entry.instanceUuidOverride, fallback: currentSummary?.originHostName)
                     return "\(hostName) is offline"
                 }()
@@ -2583,7 +2583,7 @@ extension AntigravitySessionStore {
                 } else if verificationProbeFailed {
                     throw AntigravityRPCError.httpError(
                         statusCode: 503,
-                        body: "Waiting to verify delivery on host before retrying"
+                        body: PocketIonAppNotes.checkingArrival
                     )
                 } else if alreadyCommittedOnServer {
                     // Server already committed this turn (e.g., original send succeeded before response dropped);
@@ -3122,7 +3122,7 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .backgroundTaskControl,
-                    what: ("stop the agent", "停止 Agent"),
+                    what: ("stop the conversation", "停止对话"),
                     retry: { [weak self] in self?.stopCascadeStreaming(cid) }
                 )
             }
@@ -3466,11 +3466,29 @@ extension AntigravitySessionStore {
         return WatchApprovalRiskClassifier.classify(commandLine: extracted.preview).level == .high
     }
 
+    /// A newer Antigravity asks for something this app can't answer yet.
+    private func sayRequestIsNotKnown() {
+        let language = appearancePreferences.language
+        presentCompatibilityNotice(PocketIonComputerWords.fill(
+            PocketIonWords.onlyAnsweredOn(PocketIonComputerWords.place, language),
+            openConversationComputerName(language),
+            language
+        ))
+    }
+
     /// Formats a batch approval failure reason into a concise single-line detail for the Home row.
-    public static func conciseBatchApprovalFailureReason(_ rawReason: String, isChinese: Bool = false) -> String {
+    /// `computer` is the name of the one that was asked. Empty when nobody knows why.
+    public static func conciseBatchApprovalFailureReason(
+        _ rawReason: String,
+        computer: String?,
+        _ language: AppLanguage,
+        isCloudRelay: Bool = false
+    ) -> String {
+        let noAnswer = PocketIonComputerWords.didntAnswer(computer, language)
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".。"))
         let trimmed = rawReason.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            return isChinese ? "主机未响应" : "host didn’t answer"
+            return noAnswer
         }
         let lower = trimmed.lowercased()
         if lower.contains("timed out")
@@ -3486,16 +3504,14 @@ extension AntigravitySessionStore {
             || lower.contains("connection refused")
             || lower.contains("network connection was lost")
         {
-            return isChinese ? "主机未响应" : "host didn’t answer"
+            return noAnswer
         }
         let firstLine = trimmed
             .components(separatedBy: .newlines)
             .first?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? trimmed
-        if firstLine.hasSuffix(".") {
-            return String(firstLine.dropLast())
-        }
-        return firstLine
+        let reason = PocketIonStoredErrorWords.why(firstLine, computer: computer, language, isCloudRelay: isCloudRelay) ?? ""
+        return reason.hasSuffix(".") || reason.hasSuffix("。") ? String(reason.dropLast()) : reason
     }
 
     /// Builds the oldest-first snapshot of pending conversations for Home batch approval.
@@ -3730,7 +3746,7 @@ extension AntigravitySessionStore {
             if step.effectiveRequestedInteraction?.isUnrecognizedWireMember == true,
                (step.effectiveRequestedInteraction?.rawMemberKey?.isEmpty != false),
                isLive {
-                presentCompatibilityNotice("This approval type uses a newer Antigravity Desktop schema. Approve or deny it directly in Antigravity Desktop, then refresh.")
+                sayRequestIsNotKnown()
                 return false
             }
         } else if isLive {
@@ -4230,7 +4246,9 @@ extension AntigravitySessionStore {
         decision: InteractionDecision,
         stepOverride: CascadeStep? = nil,
         denialFeedback: String? = nil,
-        denialFeedbackAttachments: [ComposerAttachmentChip] = []
+        denialFeedbackAttachments: [ComposerAttachmentChip] = [],
+        // The answer to another request covers this one too: it is one act with it.
+        followsAnother: Bool = false
     ) {
         let trimmedFeedback = (decision == .reject)
             ? (denialFeedback?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
@@ -4272,7 +4290,7 @@ extension AntigravitySessionStore {
         let approvalKey = Self.approvalStateKey(cascadeId: cid, step: targetStep)
         guard submittingApprovals[approvalKey] == nil else { return }
         guard !allowsUnreadRequest(decision, step: targetStep, cascadeId: cid) else {
-            approvalFailureByKey[approvalKey] = "The request has just changed. Read it, then tap Allow again."
+            approvalFailureByKey[approvalKey] = PocketIonAppNotes.requestChanged
             return
         }
 
@@ -4287,7 +4305,7 @@ extension AntigravitySessionStore {
         if payload == nil,
            targetStep.effectiveRequestedInteraction?.isUnrecognizedWireMember == true,
            (hasPairedBackend || isLiveBackendConnected) {
-            presentCompatibilityNotice("This approval type uses a newer Antigravity Desktop schema. Approve or deny it directly in Antigravity Desktop, then refresh.")
+            sayRequestIsNotKnown()
             return
         }
         lastDispatchedInteraction = payload
@@ -4328,6 +4346,9 @@ extension AntigravitySessionStore {
             let isRejection = (decision == .reject)
             let usesSwiftApprovalOutbox = (engineRef?.supportsNativeDurableOutbox != true)
             let entry = OutboxEntry(cascadeId: cid, kind: .interactionApproval, messageText: "\(payload.stepIndex)")
+            let askedAt = waitClock.now()
+            // What is said in words was felt when it was sent.
+            let isPlainAnswer = if case .answerQuestion = decision { false } else { trimmedFeedback.isEmpty }
             Task { [weak self] in
                 if usesSwiftApprovalOutbox {
                     await storeRef.enqueueOutbox(entry)
@@ -4381,7 +4402,11 @@ extension AntigravitySessionStore {
                     if self.activeCascadeId == cid {
                         self.stepLoadErrorText = "Approval failed: \(interactionError)"
                     }
+                    if !followsAnother { self.feelEnd(in: cid, worked: false, since: askedAt) }
                 } else {
+                    if !followsAnother, !interactionExpiredOnHost, isPlainAnswer {
+                        self.feelEnd(in: cid, worked: true, since: askedAt)
+                    }
                     self.stepConfirmedWaitingCascadeIds.remove(cid)
                     self.approvalSyncCoordinator.markSubmissionConfirmed(identity: approvalIdentity)
                     self.hostSyncHealthTracker.recordApprovalVerified(hostId: approvalHostId, fromCache: false)
@@ -4415,7 +4440,8 @@ extension AntigravitySessionStore {
                             self.resolveWaitingStep(
                                 stepIndex: sibling.stepIndex,
                                 decision: .allowOnce,
-                                stepOverride: sibling
+                                stepOverride: sibling,
+                                followsAnother: true
                             )
                         }
                     }
@@ -4445,7 +4471,7 @@ extension AntigravitySessionStore {
         }
 
         if shouldSyncLive && !isVerificationMode {
-            approvalFailureByKey[approvalKey] = "Cannot submit this approval. Reconnect or review it on Desktop."
+            approvalFailureByKey[approvalKey] = PocketIonAppNotes.reconnectToAnswer
             return
         }
 
@@ -5664,6 +5690,7 @@ extension AntigravitySessionStore {
         let storeRef = projectionStore
         let isLive = !isVerificationMode && (hasPairedBackend || isLiveBackendConnected)
         let sourceStepsSnapshot = stepsByCascadeId[trimmedCid] ?? []
+        let askedAt = waitClock.now()
 
         Task { [weak self] in
             defer {
@@ -5773,6 +5800,7 @@ extension AntigravitySessionStore {
                     self.forkWarningBannerText = forkResult.warnings.joined(separator: "\n")
                 }
 
+                self.feelEnd(in: trimmedCid, worked: true, since: askedAt)
                 self.selectCascade(newId, prioritizeLatestRefresh: true)
 
                 if isLive {

@@ -1,6 +1,7 @@
 package dev.antigravity.shared.protocol
 
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.AppNotes
 import dev.antigravity.shared.model.UeWords
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -40,6 +41,7 @@ class ComputerFailureWordsTest {
     @Test
     fun passesOnWhatTheComputerSaidWithoutTheCode() {
         assertEquals("Sidecar is disabled", en(AntigravityRpcError.InteractionRejected("Sidecar is disabled")))
+        assertEquals(UeWords.requestChanged(AppLanguage.ENGLISH), en(AntigravityRpcError.InteractionRejected(AppNotes.REQUEST_CHANGED)))
         assertEquals("disk is full", en(AntigravityRpcError.HttpError(500, """{"message":"disk is full"}""")))
         assertEquals("Plan is empty", en(IllegalStateException("Plan is empty")))
         assertNull(ComputerFailureWords.computersOwnWords(AntigravityRpcError.HttpError(502, "<html>Bad gateway</html>")))

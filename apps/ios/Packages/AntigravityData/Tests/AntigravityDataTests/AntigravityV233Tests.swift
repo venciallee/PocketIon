@@ -3457,9 +3457,9 @@ final class AntigravityV233Tests: XCTestCase {
         XCTAssertNil(MarkdownDesktopOnlyLinkKind.detect(destination: "mailto:dev@example.com"))
         XCTAssertNil(MarkdownDesktopOnlyLinkKind.detect(destination: "#overview"))
 
-        XCTAssertTrue(MarkdownDesktopOnlyLinkKind.swarmUI.alertTitle(language: .english).contains("Desktop"))
-        XCTAssertTrue(MarkdownDesktopOnlyLinkKind.swarmUI.alertTitle(language: .zhHans).contains("电脑端"))
-        XCTAssertTrue(MarkdownDesktopOnlyLinkKind.swarmUI.alertMessage(language: .zhHans).contains("电脑端"))
+        XCTAssertTrue(MarkdownDesktopOnlyLinkKind.swarmUI.alertTitle(language: .english).contains("your computer"))
+        XCTAssertTrue(MarkdownDesktopOnlyLinkKind.swarmUI.alertTitle(language: .zhHans).contains("电脑上"))
+        XCTAssertTrue(MarkdownDesktopOnlyLinkKind.swarmUI.alertMessage(language: .zhHans).contains("电脑上"))
     }
 
     // MARK: - Persistent Composer Drafts (Home + Per-Conversation Across Restarts)

@@ -131,7 +131,6 @@ public struct LongTextCardView: View, Equatable {
 
     public var body: some View {
         let button = Button {
-            AntigravityHaptics.selection()
             onTap()
         } label: {
             cardSurface

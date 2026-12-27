@@ -371,7 +371,7 @@ def check_ios_source(rel_path: str, text: str) -> list[Violation]:
                         line=idx + 1,
                         message=(
                             "Avoid `.sensoryFeedback(..., trigger: store.*)` on view bodies (broadens "
-                            "@Observable invalidation); call `AntigravityHaptics.selection()` in the tap handler."
+                            "@Observable invalidation); call `AntigravityHaptics.changed()` where the value changes."
                         ),
                     )
                 )

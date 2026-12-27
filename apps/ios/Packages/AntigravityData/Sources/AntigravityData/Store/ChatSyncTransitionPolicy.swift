@@ -67,46 +67,6 @@ public enum ChatTimelineTransitionMode: Equatable, Sendable {
     }
 }
 
-/// Board 154 hysteresis rules for the chat top floating sync pill (`AntigravityFloatingLoadingPill`).
-///
-/// - When cached messages are already visible, a sync shorter than `Wait.show` remains completely silent;
-///   once shown, the pill dwells for at least `Wait.hold` so it never flashes in and out.
-/// - When the canvas is empty (cold open) or verification mode is active, the pill shows and
-///   dismisses synchronously so the user never stares at an unexplained blank viewport.
-public enum ChatFloatingPillHysteresisPolicy: Sendable {
-    public static let showDelaySeconds: Double = PocketIonSpec.Wait.show
-    public static let minVisibleSeconds: Double = PocketIonSpec.Wait.hold
-
-    public static func shouldDelayShow(
-        hasVisibleContent: Bool,
-        isVerificationMode: Bool
-    ) -> Bool {
-        hasVisibleContent && !isVerificationMode
-    }
-
-    public static func shouldEnforceMinDwell(
-        hasVisibleContent: Bool,
-        isVerificationMode: Bool
-    ) -> Bool {
-        hasVisibleContent && !isVerificationMode
-    }
-
-    /// Resolves the synchronous pill to render without waiting for an async hysteresis task.
-    /// Cold-open empty canvases and verification mode render `targetPill` immediately so the user
-    /// never sees a blank viewport; cached-content syncs defer to `hysteresisDisplayedPill`.
-    public static func effectivePill<Pill>(
-        targetPill: Pill?,
-        hysteresisDisplayedPill: Pill?,
-        hasVisibleContent: Bool,
-        isVerificationMode: Bool
-    ) -> Pill? {
-        if !shouldDelayShow(hasVisibleContent: hasVisibleContent, isVerificationMode: isVerificationMode) {
-            return targetPill
-        }
-        return hysteresisDisplayedPill
-    }
-}
-
 /// Counts newly arrived readable conversational messages at the tail while the user is reading
 /// earlier history (`!isAutoScrollPinnedToBottom`), ignoring internal tool-call / thinking steps
 /// so the scroll-to-bottom capsule never inflates with noisy step counts.

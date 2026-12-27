@@ -24,6 +24,7 @@ import dev.antigravity.android.core.ui.components.SheetHeader
 import dev.antigravity.android.core.ui.components.SheetKind
 import dev.antigravity.android.core.ui.components.SheetListScope
 import dev.antigravity.android.core.ui.components.SheetTags
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -122,10 +123,10 @@ internal fun HomeProjectPickerSheet(
         if (sheet.showsNoProject) {
             section(key = "no-project") {
                 item {
-                    PickRow(
+                    ProjectPickRow(
                         title = UeWords.noProject(lang),
                         isChosen = choice is ProjectChoice.NoProject,
-                        onClick = onSelectNoProject,
+                        onPick = onSelectNoProject,
                         modifier = Modifier.testTag("home-project-option-no-project"),
                     )
                 }
@@ -148,14 +149,35 @@ private fun SheetListScope.projects(
     onSelect: (id: String) -> Unit,
 ) = section(title = title, key = key, tag = "home-project-section-$key") {
     items(rows, key = { it.project.id }) { row ->
-        PickRow(
+        ProjectPickRow(
             title = row.project.name,
             subtitle = row.path,
             isChosen = row.project.id == chosenId,
-            onClick = { onSelect(row.project.id) },
+            onPick = { onSelect(row.project.id) },
             modifier = Modifier.testTag("home-project-option-${row.project.id}"),
         )
     }
+}
+
+@Composable
+private fun ProjectPickRow(
+    title: String,
+    isChosen: Boolean,
+    onPick: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+) {
+    val haptics = rememberAntigravityHaptics()
+    PickRow(
+        title = title,
+        subtitle = subtitle,
+        isChosen = isChosen,
+        onClick = {
+            if (!isChosen) haptics.changed()
+            onPick()
+        },
+        modifier = modifier,
+    )
 }
 
 /** One quiet row instead of an empty list. */
@@ -175,7 +197,7 @@ private fun NoRepositoriesRow(noRepositories: NoRepositories) {
             text = if (noRepositories.isSyncing) {
                 tr("Syncing repositories…", "正在同步仓库…")
             } else {
-                tr("No repositories on ${noRepositories.computer}", "${noRepositories.computer} 上暂无仓库")
+                UeWords.noRepositoriesOn(noRepositories.computer, LocalAppLanguage.current)
             },
             style = style.typography.rowSubtitle.wholeLines(),
             color = style.colors.inkSecondary,

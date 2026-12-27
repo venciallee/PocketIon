@@ -17,6 +17,7 @@ import androidx.compose.ui.text.withStyle
 import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.shared.model.BranchSheet
@@ -39,6 +40,7 @@ internal fun BranchRow(
     onClick: () -> Unit,
 ) {
     val colors = LocalPocketIonStyle.current.colors
+    val haptics = rememberAntigravityHaptics()
     val ink = if (canBeChosen) colors.inkReading else colors.inkMuted
     val quiet = if (canBeChosen) colors.inkSecondary else colors.inkMuted
     val name = remember(branch.name, query, ink, quiet) { drawnBranchName(branch.name, query, ink, quiet) }
@@ -56,7 +58,10 @@ internal fun BranchRow(
         enabled = canBeChosen,
         value = time.takeUnless { isChosen },
         spokenValue = spokenTime,
-        onClick = onClick,
+        onClick = {
+            if (!isChosen) haptics.changed()
+            onClick()
+        },
         modifier = Modifier.testTag("home-branch-option-${branch.name}"),
     )
 }
@@ -79,6 +84,7 @@ private fun drawnBranchName(name: String, query: String, ink: Color, quiet: Colo
 @Composable
 internal fun NewWorktreeSwitch(isOn: Boolean, onChange: (Boolean) -> Unit) {
     val lang = LocalAppLanguage.current
+    val haptics = rememberAntigravityHaptics()
     val touches = remember { MutableInteractionSource() }
     Box(modifier = Modifier.testTag("home-branch-new-worktree-row")) {
         PocketIonListRow(
@@ -92,7 +98,10 @@ internal fun NewWorktreeSwitch(isOn: Boolean, onChange: (Boolean) -> Unit) {
                     interactionSource = touches,
                     indication = null,
                     role = Role.Switch,
-                    onValueChange = onChange,
+                    onValueChange = { turnsOn ->
+                        haptics.changed(turnsOn)
+                        onChange(turnsOn)
+                    },
                 ),
             trailingContent = { PocketIonSwitch(checked = isOn, onCheckedChange = null) },
         )

@@ -129,7 +129,7 @@ struct HomeProjectPickerSheet: View {
     }
 
     private func select(_ project: String, workspaceUri: String, isNew: Bool) {
-        if isNew { AntigravityHaptics.selection() }
+        if isNew { AntigravityHaptics.changed() }
         store.selectHomeProject(project, workspaceUri: workspaceUri)
         onDismiss()
     }
@@ -166,7 +166,9 @@ private struct HomeNoRepositoriesRow: View {
                 Text(
                     isSyncing
                         ? lang.t("Syncing repositories…", "正在同步仓库…")
-                        : lang.t("No repositories on \(hostName)", "\(hostName) 上暂无仓库")
+                        : PocketIonComputerWords.fill(
+                            PocketIonWords.noRepositoriesOn(PocketIonComputerWords.place, lang), hostName, lang
+                        )
                 )
                 .pocketIonFont(.footnote)
                 .foregroundStyle(AntigravityTheme.inkSecondary)

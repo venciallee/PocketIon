@@ -113,22 +113,14 @@ public enum MentionAutocompleteEngine: Sendable {
         errorMessage: String?,
         language: AppLanguage
     ) -> MentionHostNotice? {
-        let cleanedHost = DeviceGroupingHelper.cleanDeviceLabel(hostDisplayName, fallback: "")
-        let isZh = language == .zhHans
-
         if let unsupported = unsupportedMessage?.trimmingCharacters(in: .whitespacesAndNewlines),
            !unsupported.isEmpty {
-            let msg: String
-            if cleanedHost.isEmpty {
-                msg = isZh
-                    ? "当前主机暂不支持文件搜索"
-                    : "This host doesn’t support file search yet"
-            } else {
-                msg = isZh
-                    ? "更新 \(cleanedHost) 上的 Antigravity 以搜索文件"
-                    : "Update Antigravity on \(cleanedHost) to search files"
-            }
-            return MentionHostNotice(message: msg, isRetryable: false, isUnsupported: true)
+            let sentence = language.t("Update Antigravity on {name} to search files", "更新 {name} 上的 Antigravity 以搜索文件")
+            return MentionHostNotice(
+                message: PocketIonComputerWords.fill(sentence, hostDisplayName, language),
+                isRetryable: false,
+                isUnsupported: true
+            )
         }
 
         if let err = errorMessage?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -143,29 +135,17 @@ public enum MentionAutocompleteEngine: Sendable {
                 || lower.contains("not connected")
                 || lower.contains("离线")
                 || lower.contains("未连接")
-            let msg: String
-            if isOffline {
-                if cleanedHost.isEmpty {
-                    msg = isZh
-                        ? "主机已离线 · 无法搜索文件和规则"
-                        : "Host is offline · files and rules aren’t searchable"
-                } else {
-                    msg = isZh
-                        ? "\(cleanedHost) 已离线 · 无法搜索文件和规则"
-                        : "\(cleanedHost) is offline · files and rules aren’t searchable"
-                }
-            } else {
-                if cleanedHost.isEmpty {
-                    msg = isZh
-                        ? "暂时无法搜索主机文件"
-                        : "Couldn’t search host files"
-                } else {
-                    msg = isZh
-                        ? "暂时无法搜索 \(cleanedHost) 上的文件"
-                        : "Couldn’t search files on \(cleanedHost)"
-                }
-            }
-            return MentionHostNotice(message: msg, isRetryable: true, isUnsupported: false)
+            let sentence = isOffline
+                ? language.t(
+                    "{name} is offline · files and rules aren’t searchable",
+                    "{name} 已离线 · 无法搜索文件和规则"
+                )
+                : PocketIonWords.couldnt(language.t("search files on {name}", "搜索 {name} 上的文件"), language)
+            return MentionHostNotice(
+                message: PocketIonComputerWords.fill(sentence, hostDisplayName, language),
+                isRetryable: true,
+                isUnsupported: false
+            )
         }
 
         return nil

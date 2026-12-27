@@ -94,7 +94,7 @@ final class AntigravityCompatibilityTests: XCTestCase {
         )
         XCTAssertEqual(
             profile.userFacingUnsupportedMessage(for: .turnDiff, language: .zhHans),
-            "文件变更需要 Antigravity \(needed) 或更高版本。你的电脑上是 2.31.0。"
+            "变更文件需要 Antigravity \(needed) 或更高版本。你的电脑上是 2.31.0。"
         )
         XCTAssertEqual(
             HostCapabilityProfile(hostKey: "host-b", reportedVersion: nil).userFacingUnsupportedMessage(for: .turnDiff),

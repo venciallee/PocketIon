@@ -52,7 +52,6 @@ class WelcomeConnectingUiTest {
                 AntigravityTheme(darkTheme = dark, language = language, reducedMotionOverride = reducedMotion) {
                     WelcomeAndPairingScreen(
                         isConnecting = true,
-                        statusText = "Connecting",
                         hostName = hostName,
                         onCancelConnecting = { cancelled += 1 },
                     )

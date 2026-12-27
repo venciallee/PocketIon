@@ -197,7 +197,7 @@ public enum CloudRelaySignInWords {
         language.t("Sign in with Google", "使用 Google 登录")
     }
 
-    public static func reload(_ language: AppLanguage) -> String { language.t("Reload", "刷新") }
+    public static func reload(_ language: AppLanguage) -> String { language.t("Reload", "重新加载") }
 
     public static func anotherAccount(_ language: AppLanguage) -> String {
         language.t("Use another account", "换个账号")

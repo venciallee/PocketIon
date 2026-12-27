@@ -20,6 +20,7 @@ import dev.antigravity.android.core.ui.components.SheetAction
 import dev.antigravity.android.core.ui.components.SheetHeader
 import dev.antigravity.android.core.ui.components.SheetKind
 import dev.antigravity.android.core.ui.components.SheetTags
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
@@ -28,6 +29,7 @@ import dev.antigravity.shared.model.AgentDisplayOptions
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ConversationSortField
 import dev.antigravity.shared.model.DisplayGroupBy
+import dev.antigravity.shared.model.UeWords
 
 /** How the list of conversations is grouped and sorted, over the drawer that shows it. Every choice applies when it is tapped. */
 @Composable
@@ -99,7 +101,7 @@ internal fun DisplayOptionsSheet(coordinator: AntigravityCoreCoordinator, onDism
             item(key = "auto-pin") {
                 SwitchRow(
                     title = tr("Auto pin", "自动置顶"),
-                    subtitle = tr("Pin a conversation when you message it", "发送消息后自动置顶该对话"),
+                    subtitle = UeWords.autoPinLine(LocalAppLanguage.current),
                     isOn = options.autoPinOnMessage,
                     onChange = { isOn -> change { it.copy(autoPinOnMessage = isOn) } },
                     tag = "switch-auto-pin",
@@ -107,7 +109,7 @@ internal fun DisplayOptionsSheet(coordinator: AntigravityCoreCoordinator, onDism
             }
             item(key = "archived") {
                 SwitchRow(
-                    title = tr("Show archived", "仅看已归档"),
+                    title = UeWords.archivedOnly(LocalAppLanguage.current),
                     isOn = options.archivedOnly,
                     onChange = { isOn -> change { it.copy(archivedOnly = isOn) } },
                     tag = "switch-archived-only",
@@ -168,10 +170,14 @@ private fun <T : Enum<T>> Choice(
 
 @Composable
 private fun SwitchRow(title: String, isOn: Boolean, onChange: (Boolean) -> Unit, tag: String, subtitle: String? = null) {
+    val haptics = rememberAntigravityHaptics()
     PocketIonListRow(
         title = title,
         subtitle = subtitle,
-        onClick = { onChange(!isOn) },
+        onClick = {
+            haptics.changed(!isOn)
+            onChange(!isOn)
+        },
         trailingContent = { PocketIonSwitch(checked = isOn, onCheckedChange = onChange, modifier = Modifier.testTag(tag)) },
     )
 }
