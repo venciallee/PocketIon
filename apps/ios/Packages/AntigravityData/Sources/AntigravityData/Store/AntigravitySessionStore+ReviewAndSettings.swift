@@ -2591,9 +2591,7 @@ extension AntigravitySessionStore {
         let wasManualStop = manuallyCancelledCascadeIds.contains(cascadeId)
             || manuallyCancelledCascadeIds.contains(where: { AntigravityCloudDetector.matchesCascadeIdentifier($0, cascadeId) })
         if wasManualStop && (newStatus == .cancelled || newStatus == .done || newStatus == .unspecified) {
-            manuallyCancelledCascadeIds = manuallyCancelledCascadeIds.filter {
-                $0 != cascadeId && !AntigravityCloudDetector.matchesCascadeIdentifier($0, cascadeId)
-            }
+            forgetManualStop(of: cascadeId)
         }
         guard NotificationPolicy.shouldNotify(
             previousStatus: previousStatus,

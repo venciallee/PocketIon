@@ -549,6 +549,8 @@ extension AntigravitySessionStore {
             displayItemsRevisionByCascadeId[activeCascadeId] = (displayItemsRevisionByCascadeId[activeCascadeId] ?? 0) &+ 1
         }
         locallyCreatedEmptyCascadeIds.remove(activeCascadeId)
+        // Another turn begins, and it can be stopped too.
+        forgetManualStop(of: activeCascadeId)
         if let pendingCid = pendingPrioritizedRefreshCascadeId,
            !pendingCid.isEmpty,
            (pendingCid == activeCascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(pendingCid, activeCascadeId)) {
@@ -3077,20 +3079,26 @@ extension AntigravitySessionStore {
         clearStreamingIdleGrace(for: cascadeId)
         lastNotifiedAlertSignatureByCascadeId.removeValue(forKey: cascadeId)
         clearUnsentQueuedMessages(for: cascadeId)
-        let previousSteps = stepsByCascadeId[cascadeId]
+        let stepsBefore = stepsByCascadeId[cascadeId]
         if var currentSteps = stepsByCascadeId[cascadeId] {
             for i in currentSteps.indices where currentSteps[i].status == .inProgress || currentSteps[i].status == .pending || currentSteps[i].status == .waiting {
                 currentSteps[i].status = .cancelled
             }
             stepsByCascadeId[cascadeId] = currentSteps
         }
-        let previousSummary = summaries.first(where: { $0.cascadeId == cascadeId })
-        let originUuid = previousSummary?.originInstanceUuid
+        let summaryBefore = summaries.first(where: { $0.cascadeId == cascadeId })
+        let originUuid = summaryBefore?.originInstanceUuid
         if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == cascadeId }) {
             summaries[sumIdx].status = .cancelled
             summaries[sumIdx].statusSubtitle = "Stopped"
         }
         let cid = cascadeId
+        let stop = StopToUndo(
+            cascadeId: cid,
+            stepsBefore: stepsBefore,
+            stepsShown: stepsByCascadeId[cid],
+            summaryBefore: summaryBefore
+        )
         let clientRef = rpcClient
         let engineRef = kmpEngine
         let isLive = isLiveBackendActive
@@ -3111,14 +3119,7 @@ extension AntigravitySessionStore {
                 }
             } catch {
                 guard let self, isLive else { return }
-                self.manuallyCancelledCascadeIds.remove(cid)
-                if let previousSteps {
-                    self.stepsByCascadeId[cid] = previousSteps
-                }
-                if let previousSummary,
-                   let rIdx = self.summaries.firstIndex(where: { $0.cascadeId == cid }) {
-                    self.summaries[rIdx] = previousSummary
-                }
+                self.undo(stop)
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .backgroundTaskControl,
@@ -3146,15 +3147,15 @@ extension AntigravitySessionStore {
         manuallyCancelledCascadeIds.insert(cid)
         clearStreamingIdleGrace(for: cid)
         lastNotifiedAlertSignatureByCascadeId.removeValue(forKey: cid)
-        let previousSteps = stepsByCascadeId[cid]
-        if var currentSteps = previousSteps {
+        let stepsBefore = stepsByCascadeId[cid]
+        if var currentSteps = stepsBefore {
             for i in currentSteps.indices where currentSteps[i].status == .inProgress || currentSteps[i].status == .pending || currentSteps[i].status == .waiting {
                 currentSteps[i].status = .cancelled
             }
             stepsByCascadeId[cid] = currentSteps
         }
-        let previousSummary = summaries.first(where: { $0.cascadeId == cid })
-        let originUuid = previousSummary?.originInstanceUuid
+        let summaryBefore = summaries.first(where: { $0.cascadeId == cid })
+        let originUuid = summaryBefore?.originInstanceUuid
         if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == cid }) {
             summaries[sumIdx].status = .cancelled
             summaries[sumIdx].statusSubtitle = "Stopped"
@@ -3162,6 +3163,12 @@ extension AntigravitySessionStore {
             summaries[sumIdx].pendingWaitingSteps = []
             summaries[sumIdx].blockedSubagentCount = 0
         }
+        let stop = StopToUndo(
+            cascadeId: cid,
+            stepsBefore: stepsBefore,
+            stepsShown: stepsByCascadeId[cid],
+            summaryBefore: summaryBefore
+        )
         guard !isVerificationMode else { return true }
         do {
             if let engineRef = kmpEngine {
@@ -3174,14 +3181,41 @@ extension AntigravitySessionStore {
             await refreshHostCapabilitiesFromClient()
             return true
         } catch {
-            if let previousSteps {
-                stepsByCascadeId[cid] = previousSteps
-            }
-            if let previousSummary,
-               let rIdx = summaries.firstIndex(where: { $0.cascadeId == cid }) {
-                summaries[rIdx] = previousSummary
-            }
+            undo(stop)
             return false
+        }
+    }
+
+    /// What a Stop found, and which steps it left on the page.
+    private struct StopToUndo {
+        let cascadeId: String
+        let stepsBefore: [CascadeStep]?
+        let stepsShown: [CascadeStep]?
+        let summaryBefore: CascadeSummary?
+    }
+
+    /// The computer didn't take the Stop and goes on, so the conversation does too, unless something newer has come since.
+    private func undo(_ stop: StopToUndo) {
+        forgetManualStop(of: stop.cascadeId)
+        if let stepsBefore = stop.stepsBefore, stepsByCascadeId[stop.cascadeId] == stop.stepsShown {
+            stepsByCascadeId[stop.cascadeId] = stepsBefore
+        }
+        // Only what the Stop changed: it may have been read or pinned meanwhile.
+        if let before = stop.summaryBefore,
+           let index = summaries.firstIndex(where: { $0.cascadeId == stop.cascadeId }),
+           summaries[index].status == .cancelled, summaries[index].updatedAt == before.updatedAt {
+            summaries[index].status = before.status
+            summaries[index].statusSubtitle = before.statusSubtitle
+            summaries[index].pendingInteractionTitle = before.pendingInteractionTitle
+            summaries[index].pendingWaitingSteps = before.pendingWaitingSteps
+            summaries[index].blockedSubagentCount = before.blockedSubagentCount
+        }
+    }
+
+    /// The conversation goes on after a Stop, or the Stop failed.
+    internal func forgetManualStop(of cascadeId: String) {
+        manuallyCancelledCascadeIds = manuallyCancelledCascadeIds.filter {
+            $0 != cascadeId && !AntigravityCloudDetector.matchesCascadeIdentifier($0, cascadeId)
         }
     }
 
