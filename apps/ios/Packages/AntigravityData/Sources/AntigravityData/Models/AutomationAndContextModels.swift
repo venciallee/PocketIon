@@ -822,28 +822,29 @@ public enum AutomationScheduleCodec: Sendable {
 
         if hourF == "*", dowF == "*" {
             if minF.hasPrefix("*/") {
-                let step = String(minF.dropFirst(2))
+                guard let step = Int(minF.dropFirst(2)) else { return expr }
                 return language.t("Every \(step)m", "每 \(step) 分钟")
             }
             // `*` is every minute, `1,31` twice an hour: no words for these.
-            guard let minute = Int(minF) else { return expr }
+            guard let minute = Int(minF), (0...59).contains(minute) else { return expr }
             if minute == 0 { return language.t("Hourly", "每小时") }
             return language.t(String(format: "Hourly at :%02d", minute), "每小时第 \(minute) 分钟")
         }
         if hourF.hasPrefix("*/"), dowF == "*" {
-            let step = String(hourF.dropFirst(2))
+            guard let step = Int(hourF.dropFirst(2)) else { return expr }
             return language.t("Every \(step)h", "每 \(step) 小时")
         }
-        guard let minute = Int(minF), let hour = Int(hourF) else { return expr }
+        guard let minute = Int(minF), (0...59).contains(minute),
+              let hour = Int(hourF), (0...23).contains(hour),
+              let days = runDays(dowF, language) else { return expr }
         let time = clock.time(hour: hour, minute: minute, language)
-        let days = runDays(dowF, language)
         return language.t("\(days) at \(time)", "\(days) \(time)")
     }
 
-    /// `Daily`, `Weekdays`, `Mondays` for the weekday field of a cron expression.
-    private static func runDays(_ field: String, _ language: AppLanguage) -> String {
+    /// `Daily`, `Weekdays`, `Mondays` for the weekday field of a cron expression, `nil` when it can't be read.
+    private static func runDays(_ field: String, _ language: AppLanguage) -> String? {
         if field == "*" { return language.t("Daily", "每天") }
-        guard let days = parseCronWeekdayField(field) else { return field }
+        guard let days = parseCronWeekdayField(field) else { return nil }
         if days == Set(1...5) { return language.t("Weekdays", "工作日") }
         if days == [0, 6] { return language.t("Weekends", "周末") }
         if days.count == 1, let day = days.first { return weekdayPlural(day, language) }

@@ -43,6 +43,10 @@ public enum AutomationNextRun: Equatable, Sendable {
     /// `nil` when `cron` never runs or can't be read. Days begin and times are read in `zone`.
     public init?(cron: String, after now: Date, in zone: TimeZone = .current) {
         guard let next = AutomationScheduleCodec.nextFireDate(from: cron, after: now, in: zone) else { return nil }
+        self.init(at: next, after: now, in: zone)
+    }
+
+    init(at next: Date, after now: Date, in zone: TimeZone) {
         let wait = next.timeIntervalSince(now)
         if wait > 0, wait < Self.secondsPerHour {
             self = .inMinutes(max(1, Int((wait / Self.secondsPerMinute).rounded(.up))))
@@ -128,10 +132,12 @@ public extension AutomationItem {
         guard hasCron else { return hostNextRunText(language) }
         let schedule = AutomationSchedule(cron: cronExpression, zoneId: zoneId)
         let zone = TimeZone(identifier: schedule.zoneId) ?? .current
-        guard let next = AutomationNextRun(cron: cronExpression, after: now, in: zone) else { return nil }
+        guard let runsAt = AutomationScheduleCodec.nextFireDate(from: cronExpression, after: now, in: zone) else { return nil }
+        let next = AutomationNextRun(at: runsAt, after: now, in: zone)
         let text = next.text(language, clock: .page, isInSentence: true)
         if case .inMinutes = next { return text }
-        let label = schedule.zoneLabel(at: now)
+        // The clocks may change until then.
+        let label = schedule.zoneLabel(at: runsAt)
         return language.t("\(text) (\(label))", "\(text)（\(label)）")
     }
 

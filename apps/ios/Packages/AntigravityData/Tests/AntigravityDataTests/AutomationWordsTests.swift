@@ -21,6 +21,15 @@ struct AutomationWordsTests {
         ("1,31 * * * *", "1,31 * * * *", "1,31 * * * *"),
         ("0 */2 * * *", "Every 2h", "每 2 小时"),
         ("0 9 1 * *", "0 9 1 * *", "0 9 1 * *"),
+        ("0 9 * 6 *", "0 9 * 6 *", "0 9 * 6 *"),
+        ("0 9 * * FOO", "0 9 * * FOO", "0 9 * * FOO"),
+        ("0 9 * * 1#2", "0 9 * * 1#2", "0 9 * * 1#2"),
+        ("99 9 * * *", "99 9 * * *", "99 9 * * *"),
+        ("0 24 * * *", "0 24 * * *", "0 24 * * *"),
+        ("99 * * * *", "99 * * * *", "99 * * * *"),
+        ("*/x * * * *", "*/x * * * *", "*/x * * * *"),
+        ("0 */x * * *", "0 */x * * *", "0 */x * * *"),
+        ("@daily", "@daily", "@daily"),
         ("", "Custom schedule", "自定义时间"),
     ])
     func schedule(cron: String, english: String, chinese: String) {
@@ -81,6 +90,17 @@ struct AutomationWordsTests {
         // 08:30 in Shanghai is 16:30 of the day before in Los Angeles.
         let item = automation(cron: "CRON_TZ=America/Los_Angeles 0 9 * * *")
         #expect(item.nextRunText(for: .english, after: now) == "tomorrow, 9:00 AM (GMT-8)")
+    }
+
+    @Test("The zone behind the next run is the one at that time, not the one of now", arguments: [
+        ("30 2 * * *", "Mon, 2:30 AM (GMT-7)"),
+        ("30 3 * * *", "tonight, 3:30 AM (GMT-7)"),
+        ("30 1 * * *", "tonight, 1:30 AM (GMT-8)"),
+    ])
+    func nextRunAfterTheClocksChange(fields: String, english: String) {
+        // 13 March 2027, 12:00 in Los Angeles. Summer time begins in the night after it, so 2:30 is skipped once.
+        let noon = Date(timeIntervalSince1970: 1_804_968_000)
+        #expect(automation(cron: "CRON_TZ=America/Los_Angeles \(fields)").nextRunText(for: .english, after: noon) == english)
     }
 
     @Test("The cloud sends the zone on its own: the next run is told in it, and the form keeps it")
