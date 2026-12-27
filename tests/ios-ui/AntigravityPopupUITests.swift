@@ -136,19 +136,24 @@ extension AntigravityInteractiveUITests {
         let row = app.buttons["home-unread-cid-sample-review"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 45), "Home must list the conversation")
         _ = app.buttons["home-running-cid-arch-research"].firstMatch.waitForExistence(timeout: 10)
-        _ = waitUntilCondition(timeout: 2) { row.isHittable }
+        XCTAssertTrue(waitUntilResting(row))
         row.press(forDuration: 1.2)
         let pin = app.buttons["Pin"].firstMatch
         XCTAssertTrue(pin.waitForExistence(timeout: 5))
         settle()
         pin.tap()
 
+        // It stays for three seconds, and the tap waits until nothing moves: measured at once, and only once.
         let toast = app.descendants(matching: .any)["pocketion-action-toast"].firstMatch
-        XCTAssertTrue(toast.waitForExistence(timeout: 5))
-        settle()
+        var place = CGRect.null
+        XCTAssertTrue(waitUntilCondition(timeout: 5) {
+            guard let shown = try? toast.snapshot() else { return false }
+            place = shown.frame
+            return true
+        })
         let box = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.box].firstMatch
         XCTAssertTrue(box.exists)
-        XCTAssertLessThan(toast.frame.maxY, box.frame.minY, "The toast must not cover the composer")
+        XCTAssertLessThan(place.maxY, box.frame.minY, "The toast must not cover the composer")
         attachScreenshot(named: "Popup_Toast_On_Home")
     }
 
