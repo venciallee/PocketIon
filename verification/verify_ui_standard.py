@@ -308,7 +308,14 @@ def _word_rules() -> dict[str, list[tuple[re.Pattern[str], str]]]:
     return rules
 
 
+def _shared_words() -> dict[tuple[str, str], str]:
+    """Both languages of a word that has a name, and that name."""
+    states = {(said[0], said[1]): f"ConversationState.{state['key']}" for state in SPEC["states"] for said in (state["word"], state["voice"]) if said}
+    return states | {(said[0], said[1]): f"Words.{name}" for name, said in SPEC["words"]["fixed"].items()}
+
+
 WORDS = _word_rules()
+SHARED_WORDS = _shared_words()
 TIMES = {k: re.compile(v) for k, v in SPEC["time"]["catch"].items()}
 PARTS = {k: [(re.compile(p["catch"][k]), p[k]) for p in SPEC["parts"] if k in p.get("catch", {})] for k in ("ios", "android")}
 
@@ -325,6 +332,8 @@ def check_words(rel: str, text: str) -> list[Finding]:
             out.append(Finding(rule, rel, i + 1, value, use))
 
     for m in SAID_RE.finditer(text):
+        if name := SHARED_WORDS.get((m.group(1), m.group(2))):
+            add(f"{os_}-typed-word", m.start(), m.group(1), ("PocketIon" if os_ == "ios" else "Ue") + name)
         for lang, said in (("en", m.group(1)), ("zh", m.group(2))):
             plain = FILLED_RE.sub(" ", said)
             for rx, use in WORDS[lang]:
@@ -441,7 +450,8 @@ def scan(root: Path) -> list[Finding]:
 
 
 def counts(found: list[Finding]) -> dict[str, dict[str, int]]:
-    table: dict[str, dict[str, int]] = defaultdict(dict)
+    # These two may reach nothing, and the baseline must know them then too.
+    table: dict[str, dict[str, int]] = defaultdict(dict, {"ios-typed-word": {}, "android-typed-word": {}})
     for (rule, file), n in Counter((f.rule, f.file) for f in found).items():
         table[rule][file] = n
     return {rule: dict(sorted(files.items())) for rule, files in sorted(table.items())}
@@ -510,10 +520,13 @@ def self_test() -> int:
         let id = "host"
         // ui-standard-allow: ios-word the name of Antigravity's own setting
         Text(lang.t("Desktop", "桌面端"))
+        Button(lang.t(
+            "Retry", "重试")) {}
+        Text(LiveActivityLocale.t("Failed", "失败", isChinese: isZh))
     '''
     got = [(f.rule, f.line, f.value) for f in check_words("x.swift", said)]
     want = [("ios-word", 2, "host"), ("ios-word", 2, "Failed to"), ("ios-word", 2, "主机"), ("ios-word", 5, "..."), ("ios-word", 5, "Loading"), ("ios-word", 5, "加载中"),
-            ("ios-time", 4, "\\(minutes) min ago"), ("ios-time", 4, "分钟前")]
+            ("ios-typed-word", 13, "Retry"), ("ios-typed-word", 15, "Failed"), ("ios-time", 4, "\\(minutes) min ago"), ("ios-time", 4, "分钟前")]
     assert got == want, got
     got = [f.value for f in check_words("x.kt", 'Text(tr("${host.name}: $n sessions", "$n 个会话")); val a = "$n min ago"')]
     assert got == ["sessions", "会话", "$n min ago"], got
