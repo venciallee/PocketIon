@@ -21,7 +21,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -4930,7 +4929,6 @@ private fun ChatApprovalActionRow(
     val allowContentColor = if (isAllowGrey) colors.inkMuted else colors.monochromeCtaForeground
     val hasScopedAllowMenu = onAllowInConversation != null || onAlwaysAllow != null
     val allowMoreOptionsLabel = tr("More allow options", "更多允许选项")
-    val allowingLabel = tr("Allowing", "正在允许")
     val allowAccessibilityDesc = if (hasScopedAllowMenu) {
         tr("$allowText. Long-press for more", "$allowText，长按查看更多选项")
     } else {
@@ -5012,7 +5010,6 @@ private fun ChatApprovalActionRow(
                         )
                         .semantics {
                             allowAccessibilityDesc?.let { contentDescription = it }
-                            if (isAllowLoading) stateDescription = allowingLabel
                         }
                         .then(if (allowTestTag != null) Modifier.testTag(allowTestTag) else Modifier),
                     contentAlignment = Alignment.Center,

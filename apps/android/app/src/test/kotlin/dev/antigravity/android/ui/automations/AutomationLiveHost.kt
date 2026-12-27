@@ -81,7 +81,8 @@ internal class AutomationLiveHost(name: String = "demo-mac-studio") {
                     respond("""["$encoded",[["content-type","application/json"]]]""", HttpStatusCode.OK, headers)
                 }
             }
-            else -> respond("", HttpStatusCode.NotFound)
+            // The way past the relay has nothing. A Google sign-in that ran out is refused there, too.
+            else -> respond("", failsWith?.takeIf { it == HttpStatusCode.Unauthorized } ?: HttpStatusCode.NotFound)
         }
     }
 

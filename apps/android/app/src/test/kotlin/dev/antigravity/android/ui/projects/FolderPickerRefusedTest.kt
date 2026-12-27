@@ -8,6 +8,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import dev.antigravity.android.HapticsSpy
+import dev.antigravity.android.core.ui.components.PocketIonModalSheet
+import dev.antigravity.android.core.ui.components.SheetHeader
+import dev.antigravity.android.core.ui.components.SheetKind
 import dev.antigravity.android.core.ui.haptics.AntigravityHaptics
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.LocalGoogleSignIn
@@ -52,14 +55,21 @@ class FolderPickerRefusedTest {
     private fun open() = composeRule.setContent {
         AntigravityTheme {
             CompositionLocalProvider(LocalGoogleSignIn provides { signIns += 1 }) {
-                RemoteFolderPickerPage(
-                    coordinator = host.coordinator,
-                    hostId = AutomationLiveHost.HOST_UUID,
-                    hostName = "MacBook Pro",
-                    initialPath = "/Users/dev/sample-repo",
-                    onSelectFolder = {},
-                    onBack = {},
-                )
+                PocketIonModalSheet(
+                    kind = SheetKind.Form,
+                    header = SheetHeader.Title("New project"),
+                    onDismiss = {},
+                    page = {
+                        RemoteFolderPickerPage(
+                            coordinator = host.coordinator,
+                            hostId = AutomationLiveHost.HOST_UUID,
+                            hostName = "MacBook Pro",
+                            initialPath = "/Users/dev/sample-repo",
+                            onSelectFolder = {},
+                            onBack = {},
+                        )
+                    },
+                ) {}
             }
         }
     }

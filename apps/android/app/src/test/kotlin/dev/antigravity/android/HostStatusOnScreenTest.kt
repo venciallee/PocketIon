@@ -111,7 +111,7 @@ class HostStatusOnScreenTest {
 
         coordinator.setAppForeground(true)
         composeRule.waitUntil(5_000L) { shownOfAll() == HostShown.OFFLINE }
-        composeRule.waitForIdle()
+        composeRule.waitUntil(5_000L) { has("banner-settings-connection-alert") }
         composeRule.onNodeWithTag("banner-settings-connection-alert").assertIsDisplayed()
     }
 

@@ -44,11 +44,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
 import kotlin.math.PI
@@ -364,14 +367,23 @@ fun PocketIonSkeletonRow(
 private fun skeletonRowHeight(lines: Int, atLeast: Dp?): Dp {
     val style = LocalPocketIonStyle.current
     val spacing = style.spacing
-    return with(LocalDensity.current) {
-        val title = style.typography.rowTitle.lineHeight.toDp()
-        if (lines > 1) {
-            val subtitle = style.typography.rowSubtitle.lineHeight.toDp()
-            maxOf(atLeast ?: spacing.androidRowTwoLineHeight, title + subtitle + spacing.s12 * 2)
-        } else {
-            maxOf(atLeast ?: spacing.androidRowSingleLineHeight, title + spacing.s8 * 2)
-        }
+    val title = lineHeightInARow(style.typography.rowTitle)
+    val subtitle = lineHeightInARow(style.typography.rowSubtitle)
+    return if (lines > 1) {
+        maxOf(atLeast ?: spacing.androidRowTwoLineHeight, title + subtitle + spacing.s12 * 2)
+    } else {
+        maxOf(atLeast ?: spacing.androidRowSingleLineHeight, title + spacing.s8 * 2)
+    }
+}
+
+/** Measured the way a [PocketIonListRow] draws it: on a sheet its lines are higher, and large text doesn't grow evenly. */
+@Composable
+private fun lineHeightInARow(text: TextStyle): Dp {
+    val measurer = rememberTextMeasurer(cacheSize = 1)
+    val density = LocalDensity.current
+    val drawn = if (LocalIsOnSheet.current) text.wholeLines() else text
+    return remember(measurer, density, drawn) {
+        with(density) { measurer.measure(text = " ", style = drawn, maxLines = 1).size.height.toDp() }
     }
 }
 

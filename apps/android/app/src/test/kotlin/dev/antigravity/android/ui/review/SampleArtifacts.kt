@@ -42,8 +42,14 @@ internal val sampleDiffs: List<FilePatchDiff> = listOf("TransferLedger.kt" to 48
     )
 }
 
+private const val CONVERSATION = "cas-ledger-outbox"
+
 internal fun AutomationLiveHost.openSampleConversation() =
-    coordinator.chatStore.setActiveCascade("cas-ledger-outbox", markLoadingIfEmpty = false)
+    coordinator.chatStore.setActiveCascade(CONVERSATION, markLoadingIfEmpty = false)
+
+/** Reads the list the way a page does when it opens. */
+internal suspend fun AutomationLiveHost.readArtifacts() =
+    coordinator.reviewStore.refreshArtifacts(client = coordinator.connectionStore.activeClient(), cascadeId = CONVERSATION)
 
 /** What the phone still knows from last time. */
 internal fun AutomationLiveHost.storeSampleArtifacts() = coordinator.reviewStore.seedFixture(
