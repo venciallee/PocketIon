@@ -13,6 +13,7 @@ import SwiftUI
 ///     PocketIonSheetSection("Finished · 5", isOpen: $showsFinished, toggleIdentifier: "…") { rows }
 public struct PocketIonSheetSection<Rows: View, Trailing: View>: View {
     private let title: String?
+    private let isLazy: Bool
     private let rows: Rows
     private let trailing: Trailing
     private var isOpen: Binding<Bool>?
@@ -20,10 +21,12 @@ public struct PocketIonSheetSection<Rows: View, Trailing: View>: View {
 
     public init(
         _ title: String? = nil,
+        isLazy: Bool = true,
         @ViewBuilder rows: () -> Rows,
         @ViewBuilder trailing: () -> Trailing
     ) {
         self.title = title
+        self.isLazy = isLazy
         self.rows = rows()
         self.trailing = trailing()
     }
@@ -31,8 +34,14 @@ public struct PocketIonSheetSection<Rows: View, Trailing: View>: View {
     public var body: some View {
         PocketIonSheetBoxes(title, isOpen: isOpen, toggleIdentifier: toggleIdentifier) {
             PocketIonGroupedCard(cornerRadius: PocketIonRadii.groupInSheet) {
-                LazyVStack(alignment: .leading, spacing: 0) { rows }
-                    .environment(\.pocketIonIsSheetRow, true)
+                Group {
+                    if isLazy {
+                        LazyVStack(alignment: .leading, spacing: 0) { rows }
+                    } else {
+                        VStack(alignment: .leading, spacing: 0) { rows }
+                    }
+                }
+                .environment(\.pocketIonIsSheetRow, true)
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("sheet-section-box")
@@ -43,12 +52,12 @@ public struct PocketIonSheetSection<Rows: View, Trailing: View>: View {
 }
 
 public extension PocketIonSheetSection where Trailing == EmptyView {
-    init(_ title: String? = nil, @ViewBuilder rows: () -> Rows) {
-        self.init(title, rows: rows, trailing: { EmptyView() })
+    init(_ title: String? = nil, isLazy: Bool = true, @ViewBuilder rows: () -> Rows) {
+        self.init(title, isLazy: isLazy, rows: rows, trailing: { EmptyView() })
     }
 
-    init(_ title: String, isOpen: Binding<Bool>, toggleIdentifier: String, @ViewBuilder rows: () -> Rows) {
-        self.init(title, rows: rows, trailing: { EmptyView() })
+    init(_ title: String, isOpen: Binding<Bool>, toggleIdentifier: String, isLazy: Bool = true, @ViewBuilder rows: () -> Rows) {
+        self.init(title, isLazy: isLazy, rows: rows, trailing: { EmptyView() })
         self.isOpen = isOpen
         self.toggleIdentifier = toggleIdentifier
     }

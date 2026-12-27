@@ -21,23 +21,39 @@ struct PocketIonSheetFrame<Header: View, Middle: View, Pinned: View>: View {
     /// What is pinned to the sheet's edge. nil: it stays above the home indicator, as every sheet does that is still to be
     /// moved to `PocketIonModalSheet`.
     var underPinned: CGFloat?
-    @Binding var measured: PocketIonSheetMeasures
+    let measuresHeight: Bool
+    let onHeaderHeightChange: (CGFloat) -> Void
+    let onPinnedHeightChange: (CGFloat) -> Void
     @ViewBuilder let header: Header
     @ViewBuilder let content: Middle
     @ViewBuilder let pinned: Pinned
 
+    private var hasPinnedContent: Bool { Pinned.self != EmptyView.self }
+
     var body: some View {
         VStack(spacing: 0) {
-            header
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured.header = $0 }
+            if measuresHeight {
+                header
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeaderHeightChange($0) }
+            } else {
+                header
+            }
 
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            VStack(spacing: 0) { pinned }
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured.pinned = $0 }
-                .padding(.bottom, underPinned ?? 0)
-                .animation(.easeOut(duration: PocketIonPopupSpec.contentFade), value: underPinned)
+            if hasPinnedContent {
+                if measuresHeight {
+                    VStack(spacing: 0) { pinned }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onPinnedHeightChange($0) }
+                        .padding(.bottom, underPinned ?? 0)
+                        .animation(.easeOut(duration: PocketIonPopupSpec.contentFade), value: underPinned)
+                } else {
+                    VStack(spacing: 0) { pinned }
+                        .padding(.bottom, underPinned ?? 0)
+                        .animation(.easeOut(duration: PocketIonPopupSpec.contentFade), value: underPinned)
+                }
+            }
         }
         .ignoresSafeArea(.container, edges: underPinned == nil ? [] : .bottom)
         .modifier(PocketIonSheetSurface(isPage: isPage, isFull: isFull, isNativeSheet: isNativeSheet))
@@ -90,62 +106,91 @@ struct PocketIonSheetScroll<Content: View>: View {
 @Observable
 final class PocketIonSheetHeight {
     /// Where the sheet stands. The grabber writes it too.
-    var selection: PresentationDetent
-    var isKeyboardUp = false
+    var selection: PresentationDetent {
+        didSet {
+            if selection != oldValue { syncPublished() }
+        }
+    }
+    /// Published detent derived from `rest` — mutated ONLY when the resolved detent actually changes
+    /// so intermediate geometry reads (`header`, `rows`, `room`, `homeIndicatorInset`) never trigger
+    /// redundant SwiftUI body invalidations or `UISheetPresentationController` updates.
+    private(set) var resting: PresentationDetent
+    private(set) var kind: PocketIonSheetKind
+    private(set) var isFull: Bool
+    private(set) var underPinned: CGFloat
+    private(set) var isDirty: Bool = false
 
+    @ObservationIgnored var isKeyboardUp = false {
+        didSet {
+            if isKeyboardUp != oldValue { syncPublished() }
+        }
+    }
     /// Where it stands before anything made it go full.
-    private var rest: PocketIonSheetRest
-    private var dirtyPages: Set<PocketIonSheetPage> = []
+    @ObservationIgnored private var rest: PocketIonSheetRest
+    @ObservationIgnored private var dirtyPages: Set<PocketIonSheetPage> = []
 
     init(kind: PocketIonSheetKind = .list) {
-        self.rest = PocketIonSheetRest(kind: kind)
-        self.selection = kind == .form ? .large : .medium
+        let initialRest = PocketIonSheetRest(kind: kind)
+        self.rest = initialRest
+        self.kind = kind
+        self.resting = initialRest.height.detent
+        let initialSelection: PresentationDetent = kind == .form ? .large : .medium
+        self.selection = initialSelection
+        self.isFull = kind == .form || initialSelection == .large
+        self.underPinned = PocketIonPopupSpec.pinnedBottom
     }
 
-    var kind: PocketIonSheetKind {
-        get { rest.kind }
-        set { rest.kind = newValue }
+    func setKind(_ newKind: PocketIonSheetKind) {
+        guard rest.kind != newKind else { return }
+        rest.kind = newKind
+        syncPublished()
     }
 
     var homeIndicatorInset: CGFloat {
         get { rest.homeIndicatorInset }
-        set { rest.homeIndicatorInset = newValue }
+        set {
+            guard abs(rest.homeIndicatorInset - newValue) > 0.5 else { return }
+            rest.homeIndicatorInset = newValue
+            syncPublished()
+        }
     }
 
     /// Known once the sheet is in its window.
     var room: CGFloat? {
         get { rest.room }
-        set { rest.room = newValue }
-    }
-
-    var resting: PresentationDetent { rest.height.detent }
-
-    var isFull: Bool { kind == .form || selection == .large }
-
-    /// From what is pinned down to the sheet's edge, or to the keyboard.
-    var underPinned: CGFloat {
-        guard isFull, !isKeyboardUp else { return PocketIonPopupSpec.pinnedBottom }
-        return max(PocketIonPopupSpec.pinnedBottom, homeIndicatorInset)
+        set {
+            guard rest.room != newValue else { return }
+            rest.room = newValue
+            syncPublished()
+        }
     }
 
     func fit(to fit: PocketIonSheetRest.Fit) {
+        let before = rest
         rest.fit(to: fit)
+        guard rest != before else { return }
+        syncPublished()
     }
 
     /// For a tap on the search field and for what opens inside. A pull is the system's: the sheet follows the finger.
     func openFully() {
         guard selection != .large else { return }
-        if kind == .list { selection = .large } else { rest.openUp() }
+        if kind == .list {
+            selection = .large
+        } else {
+            rest.openUp()
+            syncPublished()
+        }
     }
 
     // MARK: Something typed
 
-    var isDirty: Bool { !dirtyPages.isEmpty }
-
     /// Counts until the page says otherwise or is gone. A page that another one covers is still there.
-    func setDirty(_ isDirty: Bool, page: PocketIonSheetPage) {
-        guard isDirty != dirtyPages.contains(page) else { return }
-        if isDirty { dirtyPages.insert(page) } else { dirtyPages.remove(page) }
+    func setDirty(_ dirty: Bool, page: PocketIonSheetPage) {
+        guard dirty != dirtyPages.contains(page) else { return }
+        if dirty { dirtyPages.insert(page) } else { dirtyPages.remove(page) }
+        let nextDirty = !dirtyPages.isEmpty
+        if isDirty != nextDirty { isDirty = nextDirty }
     }
 
     /// What was typed on a page is dropped when the page goes.
@@ -156,7 +201,24 @@ final class PocketIonSheetHeight {
             case .deeper(let route): open.contains(route)
             }
         }
-        if left != dirtyPages { dirtyPages = left }
+        if left != dirtyPages {
+            dirtyPages = left
+            let nextDirty = !dirtyPages.isEmpty
+            if isDirty != nextDirty { isDirty = nextDirty }
+        }
+    }
+
+    private func syncPublished() {
+        let nextKind = rest.kind
+        if kind != nextKind { kind = nextKind }
+        let nextResting = rest.height.detent
+        if resting != nextResting { resting = nextResting }
+        let nextFull = nextKind == .form || selection == .large
+        if isFull != nextFull { isFull = nextFull }
+        let nextUnderPinned: CGFloat = (nextFull && !isKeyboardUp)
+            ? max(PocketIonPopupSpec.pinnedBottom, rest.homeIndicatorInset)
+            : PocketIonPopupSpec.pinnedBottom
+        if underPinned != nextUnderPinned { underPinned = nextUnderPinned }
     }
 }
 
@@ -224,8 +286,10 @@ struct PocketIonSheetPresentation: ViewModifier {
                 if !isKeyboardUp { height.homeIndicatorInset = inset }
             }
             .background {
-                PocketIonSheetRoomReader { height.room = $0 }
-                    .accessibilityHidden(true)
+                if height.kind != .form {
+                    PocketIonSheetRoomReader { height.room = $0 }
+                        .accessibilityHidden(true)
+                }
             }
             .modifier(
                 AntigravityLiquidGlassSheetPresentationModifier(
