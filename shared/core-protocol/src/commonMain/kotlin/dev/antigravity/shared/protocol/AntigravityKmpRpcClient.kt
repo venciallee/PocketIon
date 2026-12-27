@@ -1900,6 +1900,17 @@ public class AntigravityKmpRpcClient(
     private val activeTargetStreamWaiters = linkedMapOf<String, MutableList<CompletableDeferred<Long>>>()
 
     /**
+     * The call of the sign-in to [uuid] that a sync may join. A finished one stays in [calls] until somebody tidies up;
+     * what it brought is from before, and must not stand in for a read that would fail now.
+     */
+    private suspend fun <T> callStillInFlight(calls: Map<String, Pair<Long, Deferred<T>>>, uuid: String): Deferred<T>? {
+        val currentGen = currentReadConnectionGeneration()
+        return primarySyncCoalesceMutex.withLock {
+            calls[uuid]?.takeIf { (generation, call) -> generation == currentGen && !call.isCompleted }?.second
+        }
+    }
+
+    /**
      * Notifies any in-flight target verification race that a real stream frame arrived from
      * [instanceUuid], satisfying target reachability immediately without waiting for slow unary RPCs.
      */
@@ -7706,10 +7717,7 @@ public class AntigravityKmpRpcClient(
     ): List<WorkspaceInfo> {
         val effectiveUuid = instanceUuidOverride ?: currentResolvedInstanceUuid()
         if (reuseInFlightPrimary && effectiveUuid != null) {
-            val currentGen = currentReadConnectionGeneration()
-            val inFlight = primarySyncCoalesceMutex.withLock {
-                inFlightPrimaryWsByUuid[effectiveUuid]?.takeIf { it.first == currentGen }?.second
-            }
+            val inFlight = callStillInFlight(inFlightPrimaryWsByUuid, effectiveUuid)
             if (inFlight != null) {
                 operationTrace.recordSharedReadHit()
                 val res = if (perCallTimeoutMs != null) {
@@ -7759,10 +7767,7 @@ public class AntigravityKmpRpcClient(
     ): List<CascadeSummary> {
         val effectiveUuid = instanceUuidOverride ?: currentResolvedInstanceUuid()
         if (reuseInFlightPrimary && effectiveUuid != null) {
-            val currentGen = currentReadConnectionGeneration()
-            val inFlight = primarySyncCoalesceMutex.withLock {
-                inFlightPrimaryTrajByUuid[effectiveUuid]?.takeIf { it.first == currentGen }?.second
-            }
+            val inFlight = callStillInFlight(inFlightPrimaryTrajByUuid, effectiveUuid)
             if (inFlight != null) {
                 operationTrace.recordSharedReadHit()
                 val res = if (perCallTimeoutMs != null) {
