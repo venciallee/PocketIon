@@ -18,12 +18,12 @@ import dev.antigravity.shared.model.SwarmBoardPayload
  * every conversation has something in it, and files belong to their project.
  */
 internal class OfflineDemo(nowEpochMs: Long) {
-    private val shiftMs = nowEpochMs - EsddVerificationFixtures.BASE_NOW_EPOCH_MS
+    private val shiftMs = nowEpochMs - EsddVerificationFixtures.BASE_NOW_EPOCH_MS // Only in the offline demo. no-prod-mock-leak: allow
 
     val summaries: List<CascadeSummary> =
         EsddVerificationFixtures.summaries.map { it.copy(updatedAtEpochMs = moved(it.updatedAtEpochMs)) }
 
-    val automations: List<AutomationItem> = EsddVerificationFixtures.automations.map { automation ->
+    val automations: List<AutomationItem> = EsddVerificationFixtures.automations.map { automation -> // Only in the offline demo. no-prod-mock-leak: allow
         automation.copy(
             lastRunAtEpochMs = moved(automation.lastRunAtEpochMs),
             recentRuns = automation.recentRuns.map { it.copy(atEpochMs = moved(it.atEpochMs)) },
@@ -33,7 +33,7 @@ internal class OfflineDemo(nowEpochMs: Long) {
     val artifacts: List<ArtifactSnapshot> =
         EsddVerificationFixtures.artifacts.map { it.copy(updatedAtEpochMs = moved(it.updatedAtEpochMs)) }
 
-    val swarmBoard: SwarmBoardPayload = EsddVerificationFixtures.swarmBoard.let { board ->
+    val swarmBoard: SwarmBoardPayload = EsddVerificationFixtures.swarmBoard.let { board -> // Only in the offline demo. no-prod-mock-leak: allow
         board.copy(posts = board.posts.map { it.copy(createdAtEpochMs = moved(it.createdAtEpochMs)) })
     }
 
@@ -91,7 +91,7 @@ internal class OfflineDemo(nowEpochMs: Long) {
 
     companion object {
         private const val SHORT_TURN_MS = 240_000L
-        private const val LEDGER = "file:///Users/dev/code/ledger-svc"
+        private const val LEDGER = "file:///Users/dev/code/ledger-svc" // Only in the offline demo. no-prod-mock-leak: allow
         private const val WEB_CONSOLE = "cloud://acme/web-console"
         private const val TOKENS_FILE = "src/theme/tokens.ts"
 
