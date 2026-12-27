@@ -635,6 +635,14 @@ private fun readBoundedBytes(stream: java.io.InputStream, maxBytes: Int): ByteAr
     return buffer.toByteArray()
 }
 
+/** For files that were read while others came in: no two have the same name. */
+internal fun List<ComposerAttachmentChip>.withUniqueLabels(taken: List<ComposerAttachmentChip>): List<ComposerAttachmentChip> =
+    fold(emptyList()) { added, chip ->
+        val existing = (taken + added).mapTo(mutableSetOf()) { it.label }
+        val label = makeUniqueLabel(chip.label, chip.label.substringAfterLast('.', "bin"), existing)
+        added + chip.copy(label = label, targetUri = chip.targetUri?.let { it.removeSuffix(chip.label) + label })
+    }
+
 private fun makeUniqueLabel(preferred: String, ext: String, existing: Set<String>): String {
     if (preferred !in existing) return preferred
     val stem = preferred.substringBeforeLast('.').ifBlank { "photo" }

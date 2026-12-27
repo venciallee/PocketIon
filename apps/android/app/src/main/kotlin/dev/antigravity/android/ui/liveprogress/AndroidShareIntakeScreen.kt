@@ -84,14 +84,12 @@ import dev.antigravity.android.ui.chat.ComposerModelLine
 import dev.antigravity.android.ui.chat.ModelAndModeSheetScreen
 import dev.antigravity.android.ui.chat.formatComposerModelPillParts
 import dev.antigravity.android.ui.chat.loadMediaAttachments
-import dev.antigravity.android.ui.chat.rebalanceInlineImageChipsIfNeeded
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.DeviceSwitchEntryPoint
 import dev.antigravity.shared.domain.defaultProject
 import dev.antigravity.shared.model.ActionFeedback
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AntigravityCloudDetector
-import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
@@ -153,9 +151,7 @@ fun AndroidShareIntakeScreen(
     val hasSubject = !payload.subject.isNullOrBlank()
     var draftText by remember(payload) { mutableStateOf(formatSharedPayloadForDraft(payload)) }
     // The shared files only: what is attached to the draft of another conversation stays there.
-    var attachments by remember(payload) { mutableStateOf(emptyList<ComposerAttachmentChip>()) }
-    var isLoadingFiles by remember(payload) { mutableStateOf(payload.uris.isNotEmpty()) }
-    var failedNames by remember(payload) { mutableStateOf(emptyList<String>()) }
+    val files = remember(payload) { SharedFiles(awaitsSharedFiles = payload.uris.isNotEmpty()) }
     var hostMenuExpanded by remember { mutableStateOf(false) }
     var projectMenuExpanded by remember { mutableStateOf(false) }
     var branchMenuExpanded by remember { mutableStateOf(false) }
@@ -212,25 +208,20 @@ fun AndroidShareIntakeScreen(
     val context = LocalContext.current
     LaunchedEffect(payload) {
         if (payload.uris.isEmpty()) return@LaunchedEffect
-        val loaded = loadMediaAttachments(
-            context = context,
-            uris = payload.uris.map(Uri::parse),
-            existing = emptyList(),
-            preferImageKind = payload.mimeType?.startsWith("image/") == true,
-        )
-        attachments = rebalanceInlineImageChipsIfNeeded(loaded.chips)
-        failedNames = loaded.failedNames
-        isLoadingFiles = false
+        files.addShared { existing ->
+            loadMediaAttachments(
+                context = context,
+                uris = payload.uris.map(Uri::parse),
+                existing = existing,
+                preferImageKind = payload.mimeType?.startsWith("image/") == true,
+            )
+        }
     }
-    val failedFileCount = failedNames.size + payload.refusedFileCount
+    val failedFileCount = files.failedNames.size + payload.refusedFileCount
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
-            isLoadingFiles = true
-            val loaded = loadMediaAttachments(context = context, uris = uris, existing = attachments)
-            attachments = rebalanceInlineImageChipsIfNeeded(attachments + loaded.chips)
-            failedNames = failedNames + loaded.failedNames
-            isLoadingFiles = false
+            files.addPicked { existing -> loadMediaAttachments(context = context, uris = uris, existing = existing) }
         }
     }
 
@@ -252,13 +243,13 @@ fun AndroidShareIntakeScreen(
         )
     }
 
-    val canSend = !isSending && !isLoadingFiles && (draftText.isNotBlank() || attachments.isNotEmpty())
+    val canSend = !isSending && !files.isLoading && (draftText.isNotBlank() || files.chips.isNotEmpty())
 
     fun submitSharedConversation() {
         if (!canSend) return
         haptics.sent()
         isSending = true
-        val filesToSend = attachments
+        val filesToSend = files.chips
         val titleCandidate = payload.subject?.trim()?.takeIf { it.isNotEmpty() }
             ?: draftText.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(60)
             ?: filesToSend.first().label
@@ -627,16 +618,16 @@ fun AndroidShareIntakeScreen(
             },
         ) {
             ComposerAttachmentsStrip(
-                chips = attachments,
-                onRemoveChip = { id -> attachments = attachments.filterNot { it.id == id } },
-                isImporting = isLoadingFiles,
+                chips = files.chips,
+                onRemoveChip = files::remove,
+                isImporting = files.isLoading,
                 modifier = Modifier
                     .padding(horizontal = style.metrics.composerTextInset)
                     .padding(top = style.metrics.composerTextInset),
             )
             if (failedFileCount > 0) {
-                val failure = remember(failedNames, failedFileCount) {
-                    ActionFeedback.failedAttachments(id = "", names = failedNames, count = failedFileCount)
+                val failure = remember(files.failedNames, failedFileCount) {
+                    ActionFeedback.failedAttachments(id = "", names = files.failedNames, count = failedFileCount)
                 }
                 ShareProblem(tr(failure.textEn, failure.textZh), Modifier.testTag("share-files-failed"))
             }
@@ -646,7 +637,7 @@ fun AndroidShareIntakeScreen(
             }
             PocketIonComposerTextLine(
                 isExpanded = true,
-                isUnderChips = attachments.isNotEmpty() || isLoadingFiles,
+                isUnderChips = files.chips.isNotEmpty() || files.isLoading,
             ) {
                 BasicTextField(
                     value = draftText,

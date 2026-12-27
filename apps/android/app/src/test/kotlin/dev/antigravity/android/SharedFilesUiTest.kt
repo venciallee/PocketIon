@@ -10,6 +10,11 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -20,11 +25,13 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.android.core.platform.AndroidSharePayloadParser
 import dev.antigravity.android.core.platform.SharedIncomingPayload
@@ -45,6 +52,8 @@ import io.ktor.http.headersOf
 import java.io.ByteArrayInputStream
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -225,6 +234,34 @@ class SharedFilesUiTest {
     }
 
     @Test
+    fun aPictureAddedWhileTheSharedOneIsStillReadKeepsSendOffUntilBothAreThere() {
+        val mayBeRead = CountDownLatch(1)
+        val slow = Uri.parse("content://$GALLERY/slow.png")
+        shadowOf(context.contentResolver).registerInputStreamSupplier(slow) {
+            mayBeRead.await(WAIT_MS, TimeUnit.MILLISECONDS)
+            ByteArrayInputStream(picture)
+        }
+        val picker = PickerReturning(listOf(shareable("added.png", picture)))
+        composeRule.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) {
+                SharePage(listOf(slow), text = "What is wrong here?")
+            }
+        }
+
+        composeRule.onNodeWithTag("share-btn-send").assertIsNotEnabled()
+        composeRule.onNodeWithTag("share-btn-add-context").performClick()
+        composeRule.waitUntil("the added picture to be there", WAIT_MS) {
+            composeRule.onAllNodesWithContentDescription("Preview added.png").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("share-btn-send").assertIsNotEnabled()
+
+        mayBeRead.countDown()
+        waitForSendButton()
+        composeRule.onNodeWithContentDescription("Preview added.png").assertExists()
+        composeRule.onNodeWithContentDescription("Preview slow.png").assertExists()
+    }
+
+    @Test
     fun withNothingLeftToSendTheButtonStaysOff() {
         composeRule.setContent { SharePage(listOf(shareable("broken.png", "not a picture".encodeToByteArray()))) }
 
@@ -340,6 +377,20 @@ class SharedFilesUiTest {
         val outer = Json.parseToJsonElement(body.decodeToString()) as JsonArray
         val payload = Base64.getDecoder().decode((outer[2] as JsonPrimitive).content)
         return Json.parseToJsonElement(payload.decodeToString()) as JsonObject
+    }
+
+    /** The file picker of the phone, in which somebody chose [uris] at once. */
+    private class PickerReturning(private val uris: List<Uri>) : ActivityResultRegistryOwner {
+        override val activityResultRegistry = object : ActivityResultRegistry() {
+            override fun <I, O> onLaunch(
+                requestCode: Int,
+                contract: ActivityResultContract<I, O>,
+                input: I,
+                options: ActivityOptionsCompat?,
+            ) {
+                dispatchResult(requestCode, uris)
+            }
+        }
     }
 
     /** Tells the type and the name of a file, like the photo app does. */
