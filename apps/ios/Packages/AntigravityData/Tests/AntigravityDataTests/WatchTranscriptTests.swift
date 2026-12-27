@@ -151,16 +151,13 @@ struct WatchTranscriptTests {
         #expect(WatchConnectivityCodec.decodeCommand(from: legacy)?.beforeStepIndex == nil)
     }
 
-    private func said(_ index: Int, _ text: String) -> CascadeStep {
-        CascadeStep(cascadeId: "c", stepIndex: index, type: .userInput, status: .done, userInput: text)
-    }
-
-    @Test("The preview of a long conversation has the last messages, in their order")
-    func previewOfALongConversation() {
+    @Test("The preview of a long conversation has only the last messages, in their order")
+    func previewHasTheLastMessages() {
         let steps = (0..<500).map { index in
-            index.isMultiple(of: 2)
-                ? said(index, "m\(index)")
-                : CascadeStep(cascadeId: "c", stepIndex: index, type: .runCommand, status: .done)
+            CascadeStep(
+                cascadeId: "c", stepIndex: index, type: index.isMultiple(of: 2) ? .userInput : .runCommand, status: .done,
+                userInput: index.isMultiple(of: 2) ? "m\(index)" : nil
+            )
         }
         let newest = WatchTranscriptProjector().preview(of: steps, count: 8)
         #expect(newest.compactMap(\.stepIndex) == Array(stride(from: 484, through: 498, by: 2)))
@@ -168,6 +165,9 @@ struct WatchTranscriptTests {
 
     @Test("The preview takes the last version of a step that came twice, wherever it stands")
     func previewMergesSteps() {
+        func said(_ index: Int, _ text: String) -> CascadeStep {
+            CascadeStep(cascadeId: "c", stepIndex: index, type: .userInput, status: .done, userInput: text)
+        }
         let steps = [said(2, "two"), said(1, "one"), said(2, "two, longer"), said(0, "zero")]
         #expect(WatchTranscriptProjector().preview(of: steps, count: 2).map(\.text) == ["one", "two, longer"])
     }
