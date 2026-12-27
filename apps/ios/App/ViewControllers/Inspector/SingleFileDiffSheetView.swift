@@ -528,20 +528,24 @@ public struct SingleFileDiffSheetView: View {
     private var noLinesCard: some View {
         PocketIonStateCard(
             title: fileName,
-            message: PocketIonComputerWords.fill(
-                isBinaryMediaFile
-                    ? lang.t("{name} didn’t send a preview of this file.", "{name} 没有返回此文件的预览。")
-                    : lang.t("{name} didn’t send the line changes for this step.", "{name} 没有返回此步骤的逐行变更。"),
-                computer,
-                lang
-            ),
+            message: noLinesMessage,
             actionTitle: canRetryPreview ? PocketIonWords.retry(lang) : nil,
             place: .sheet,
             isWorking: isRetrying,
             actionIdentifier: "btn-single-file-no-lines",
-            onAction: canRetryPreview ? retryLoad : nil
+            onAction: canRetryPreview ? { retryLoad() } : nil
         )
         .accessibilityIdentifier("single-file-no-lines")
+    }
+
+    private var noLinesMessage: String {
+        PocketIonComputerWords.fill(
+            isBinaryMediaFile
+                ? lang.t("{name} didn’t send a preview of this file.", "{name} 没有返回此文件的预览。")
+                : lang.t("{name} didn’t send the line changes for this step.", "{name} 没有返回此步骤的逐行变更。"),
+            computer,
+            lang
+        )
     }
 
     private var canRetryPreview: Bool {
