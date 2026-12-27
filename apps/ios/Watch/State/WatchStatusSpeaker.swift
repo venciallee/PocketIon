@@ -15,8 +15,10 @@ actor WatchStatusSpeaker {
 
     /// The latest news counts, so it takes the place of what is still being said.
     func say(_ words: String, in language: AppLanguage) {
-        ending.onEnd = { [weak self] in Task { await self?.giveSoundBack() } }
-        synthesizer.delegate = ending
+        if synthesizer.delegate == nil {
+            ending.onEnd = { [weak self] in Task { await self?.giveSoundBack() } }
+            synthesizer.delegate = ending
+        }
         if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
         do {
             let session = AVAudioSession.sharedInstance()

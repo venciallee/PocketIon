@@ -233,6 +233,7 @@ public final class WatchAppStore {
         case .approval(let approval, let progress):
             sampleHoldProgress = progress
             activeApprovalSheet = approval
+            changeSampleAsks()
         }
         if let spoken = sample.voice { voice.show(spoken.phase, spoken.target) }
     }

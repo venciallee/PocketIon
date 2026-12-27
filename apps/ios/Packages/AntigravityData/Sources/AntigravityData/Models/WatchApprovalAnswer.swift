@@ -2,8 +2,11 @@ import Foundation
 
 public extension WatchPendingApproval {
     /// The same request, also when the iPhone has sent it again.
+    /// One page belongs to one request. An older iPhone doesn't name the request.
+    var requestKey: String { requestId ?? id }
+
     func isSameRequest(as other: WatchPendingApproval) -> Bool {
-        (requestId ?? id) == (other.requestId ?? other.id)
+        requestKey == other.requestKey
     }
 }
 

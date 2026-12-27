@@ -384,15 +384,16 @@ public final class WatchApprovalNotificationState {
 
 public struct WatchApprovalNotificationSceneView: View {
     @Bindable public var state: WatchApprovalNotificationState
-    public var onAllow: @MainActor () async -> Bool
-    public var onDeny: @MainActor () async -> Bool
+    /// With the request that was on the page: another notification can take its place at any time.
+    public var onAllow: @MainActor (WatchPendingApproval) async -> Bool
+    public var onDeny: @MainActor (WatchPendingApproval) async -> Bool
     public var onOpenOnPhone: @MainActor () -> Void
     public var onDismiss: @MainActor () -> Void
 
     public init(
         state: WatchApprovalNotificationState,
-        onAllow: @MainActor @escaping () async -> Bool,
-        onDeny: @MainActor @escaping () async -> Bool,
+        onAllow: @MainActor @escaping (WatchPendingApproval) async -> Bool,
+        onDeny: @MainActor @escaping (WatchPendingApproval) async -> Bool,
         onOpenOnPhone: @MainActor @escaping () -> Void = {},
         onDismiss: @MainActor @escaping () -> Void = {}
     ) {
@@ -412,10 +413,11 @@ public struct WatchApprovalNotificationSceneView: View {
                     approval: approval,
                     linkState: state.linkState,
                     onDismiss: onDismiss,
-                    onAllow: onAllow,
-                    onDeny: onDeny,
+                    onAllow: { await onAllow(approval) },
+                    onDeny: { await onDeny(approval) },
                     onOpenOnPhone: onOpenOnPhone
                 )
+                .id(approval.requestKey)
             } else {
                 awaitingPayloadView
             }
@@ -547,8 +549,8 @@ public final class WatchApprovalNotificationController: WKUserNotificationHostin
     public override var body: WatchApprovalNotificationSceneView {
         WatchApprovalNotificationSceneView(
             state: state,
-            onAllow: { [state] in await Self.allow(state) },
-            onDeny: { [state] in await Self.deny(state) },
+            onAllow: { [state] in await Self.allow($0, state) },
+            onDeny: { [state] in await Self.deny($0, state) },
             onOpenOnPhone: { [state] in
                 guard state.resolvedOutcome == nil, let approval = state.approval else { return }
                 state.resolvedOutcome = .handedOffToPhone
@@ -564,13 +566,12 @@ public final class WatchApprovalNotificationController: WKUserNotificationHostin
         )
     }
 
-    private static func allow(_ state: WatchApprovalNotificationState) async -> Bool {
-        guard !state.isAuthorizing, state.resolvedOutcome == nil, let approval = state.approval,
-              approval.canAllowOnWatch else { return false }
+    private static func allow(_ approval: WatchPendingApproval, _ state: WatchApprovalNotificationState) async -> Bool {
+        guard canAnswer(approval, state), approval.canAllowOnWatch else { return false }
         state.isAuthorizing = true
         defer { state.isAuthorizing = false }
         guard await WatchWristUnlockGuard().verifyUnlockedOnWrist(reason: approval.question(state.language)) else {
-            return refuse(PocketIonWords.unlockWatch(state.language), state)
+            return refuse(PocketIonWords.unlockWatch(state.language), approval, state)
         }
         let ack = await dispatchLiveApprovalCommand(
             WatchRemoteCommand(
@@ -583,14 +584,14 @@ public final class WatchApprovalNotificationController: WKUserNotificationHostin
             ),
             state.language
         )
-        guard ack.accepted else { return refuse(ack.reason ?? PocketIonWords.notSent(state.language), state) }
+        guard ack.accepted else { return refuse(ack.reason ?? PocketIonWords.notSent(state.language), approval, state) }
         WatchHaptics.success()
-        state.resolvedOutcome = .allowed
+        finish(.allowed, approval, state)
         return true
     }
 
-    private static func deny(_ state: WatchApprovalNotificationState) async -> Bool {
-        guard !state.isAuthorizing, state.resolvedOutcome == nil, let approval = state.approval else { return false }
+    private static func deny(_ approval: WatchPendingApproval, _ state: WatchApprovalNotificationState) async -> Bool {
+        guard canAnswer(approval, state) else { return false }
         state.isAuthorizing = true
         defer { state.isAuthorizing = false }
         let ack = await dispatchLiveApprovalCommand(
@@ -602,14 +603,36 @@ public final class WatchApprovalNotificationController: WKUserNotificationHostin
             ),
             state.language
         )
-        guard ack.accepted else { return refuse(ack.reason ?? PocketIonWords.notSent(state.language), state) }
-        state.resolvedOutcome = .denied
+        guard ack.accepted else { return refuse(ack.reason ?? PocketIonWords.notSent(state.language), approval, state) }
+        finish(.denied, approval, state)
         return true
     }
 
-    private static func refuse(_ words: String, _ state: WatchApprovalNotificationState) -> Bool {
+    private static func canAnswer(_ approval: WatchPendingApproval, _ state: WatchApprovalNotificationState) -> Bool {
+        !state.isAuthorizing && state.resolvedOutcome == nil && isShown(approval, state)
+    }
+
+    private static func isShown(_ approval: WatchPendingApproval, _ state: WatchApprovalNotificationState) -> Bool {
+        state.approval?.isSameRequest(as: approval) == true
+    }
+
+    /// The answer can come when the next request is already on the page. That one is still open.
+    private static func finish(
+        _ outcome: WatchApprovalResolutionOutcome,
+        _ approval: WatchPendingApproval,
+        _ state: WatchApprovalNotificationState
+    ) {
+        if isShown(approval, state) { state.resolvedOutcome = outcome }
+    }
+
+    /// Over the page of the next request it says which one it was.
+    private static func refuse(
+        _ words: String,
+        _ approval: WatchPendingApproval,
+        _ state: WatchApprovalNotificationState
+    ) -> Bool {
         WatchHaptics.failure()
-        state.statusMessage = words
+        state.statusMessage = isShown(approval, state) ? words : "\(approval.cascadeTitle) · \(words)"
         return false
     }
 

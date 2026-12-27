@@ -63,6 +63,8 @@ public struct WatchRootContainerView: View {
                     onAllow: { await store.approveCommand(approval) },
                     onDeny: { await store.denyCommand(approval) }
                 )
+                // The next request gets a page of its own. A hold, or an answer on its way, doesn't go over to it.
+                .id(approval.requestKey)
                 .environment(\.watchOpenOnPhone) { @MainActor in
                     store.openOnPhone(cascadeId: approval.cascadeId, target: .chat)
                 }

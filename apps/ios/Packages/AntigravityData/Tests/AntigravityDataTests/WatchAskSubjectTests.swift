@@ -39,6 +39,40 @@ struct WatchAskSubjectTests {
         #expect(ask(step(file(""), type: .viewFile))?.subject.isWhole == false)
     }
 
+    private func command(_ request: RequestedInteraction?) -> CascadeStep {
+        CascadeStep(
+            cascadeId: "c", stepIndex: 3, type: .runCommand, status: .waiting,
+            runCommand: RunCommandPayload(commandId: "1", commandLine: "make deploy", cwd: "/w"),
+            requestedInteraction: request
+        )
+    }
+
+    private func permission(_ action: String, _ target: String = "make deploy") -> RequestedInteraction {
+        RequestedInteraction(kind: .permission, permission: PermissionInteractionSpec(action: action, target: target))
+    }
+
+    @Test("A command that asks to be run is the whole command")
+    func runsACommand() {
+        #expect(WatchAskProjector.command(in: command(nil)) == "make deploy")
+        #expect(WatchAskProjector.command(in: command(permission("command"))) == "make deploy")
+    }
+
+    @Test("What a command wants besides being run is not hidden behind the command", arguments: [
+        ("unsandboxed", "make deploy"), ("write_file", "/etc/hosts"), ("mcp", "tickets"), ("execute_url", "https://example.com")
+    ])
+    func wantsMore(action: String, target: String) {
+        let step = command(permission(action, target))
+        #expect(WatchAskProjector.command(in: step) == nil)
+        #expect(ask(step)?.subject.isWhole == false)
+        #expect(ask(step)?.question != PocketIonWords.runThisCommand(.english))
+    }
+
+    @Test("Leaving the sandbox says so")
+    func unsandboxed() {
+        #expect(ask(command(permission("unsandboxed")))?.question == "Allow running outside sandbox?")
+        #expect(ask(command(permission("unsandboxed")))?.text == "make deploy")
+    }
+
     @Test("A web page with its whole address", arguments: [
         ("https://docs.example.com/rest", true, "docs.example.com/rest"),
         ("http://docs.example.com", true, "http://docs.example.com"),

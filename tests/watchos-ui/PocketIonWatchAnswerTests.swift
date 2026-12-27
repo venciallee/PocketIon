@@ -45,6 +45,42 @@ final class PocketIonWatchAnswerTests: PocketIonWatchTestCase {
         XCTAssertTrue(allow.waitForNonExistence(timeout: 6), "A whole hold does")
     }
 
+    /// The answer brings the next request of the same conversation. Nobody has allowed that one.
+    func testTheNextRequestStartsFresh() throws {
+        let app = openForARealHold("approve", ["--watch-next-ask"])
+        let allow = app.buttons["watch.approval.allow"]
+        XCTAssertTrue(allow.waitForExistence(timeout: 8))
+        allow.press(forDuration: 1.4)
+        let next = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "make step-1")).firstMatch
+        XCTAssertTrue(next.waitForExistence(timeout: 6), "The next request has its own command")
+        XCTAssertTrue(waitForValue("0%", of: allow), "Its button is not green")
+        XCTAssertTrue(try isWhite(allow, of: app))
+        XCTAssertTrue(app.buttons["watch.approval.deny"].isEnabled)
+        allow.press(forDuration: 1.4)
+        XCTAssertTrue(allow.waitForNonExistence(timeout: 6), "It can be answered, too")
+    }
+
+    func testDenyOfOneIsNotTheDenyOfTheNext() {
+        let app = openForARealHold("approve", ["--watch-next-ask"])
+        let deny = app.buttons["watch.approval.deny"]
+        XCTAssertTrue(deny.waitForExistence(timeout: 8))
+        deny.tap()
+        let next = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "make step-1")).firstMatch
+        XCTAssertTrue(next.waitForExistence(timeout: 6))
+        XCTAssertTrue(deny.waitForExistence(timeout: 4))
+        XCTAssertTrue(deny.isEnabled, "It is not being sent")
+    }
+
+    /// Under a finger that holds, another request takes the page. Neither is allowed.
+    func testAHoldDoesNotGoOverToAnotherRequest() {
+        let app = openForARealHold("approve", ["--watch-asks-change", "0.5"])
+        let allow = app.buttons["watch.approval.allow"]
+        XCTAssertTrue(allow.waitForExistence(timeout: 8))
+        allow.press(forDuration: 1.6)
+        XCTAssertFalse(app.staticTexts["watch.toast.banner"].waitForExistence(timeout: 1.5), "Nothing was allowed")
+        XCTAssertTrue(allow.exists)
+    }
+
     func testDenyShowsThatItIsOnItsWay() {
         let app = launchWatchApp(verifyScene: "W08_APPROVAL_NOTIFICATION", extraArguments: ["--watch-answer-delay", "3"])
         let deny = app.buttons["watch.approval.deny"]

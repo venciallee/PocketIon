@@ -60,6 +60,8 @@ public enum WatchAskProjector {
         guard let step else { return nil }
         let request = step.effectiveRequestedInteraction
         if let kind = request?.kind, ![.runCommand, .permission, .approvalInteraction].contains(kind) { return nil }
+        // Leaving the sandbox, or a file that a command wants, is more than running it.
+        if request?.kind == .permission, trimmed(request?.permission?.action)?.lowercased() != "command" { return nil }
         return [step.runCommand?.proposedCommandLine, step.runCommand?.commandLine, request?.runCommand?.proposedCommandLine]
             .compactMap { $0 }
             .first { trimmed($0) != nil }
@@ -133,7 +135,7 @@ public enum WatchAskProjector {
         return Ask(.download, text, name: file, isWhole: host != nil && folder != nil)
     }
 
-    static func trimmed(_ text: String?) -> String? {
+    public static func trimmed(_ text: String?) -> String? {
         let text = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return text.isEmpty ? nil : text
     }

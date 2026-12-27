@@ -153,21 +153,15 @@ public final class NotificationCoordinator: NSObject {
             let permSpec = waitingStep?.effectiveRequestedInteraction?.permission
             let wholeCommand = WatchAskProjector.command(in: waitingStep)
             let ask = WatchAskProjector.ask(in: waitingStep, lang)
-            let lowerPermAction = permSpec?.action.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+            // The same question as on the page of the Watch. The agent's own words come only when there is none.
             let dynamicPromptTitle: String = {
-                if let desc = permSpec?.actionDescription?.trimmingCharacters(in: .whitespacesAndNewlines), !desc.isEmpty {
-                    return desc
-                }
-                if lowerPermAction == "execute_url" {
+                if wholeCommand != nil { return PocketIonWords.runThisCommand(lang) }
+                let description = WatchAskProjector.trimmed(permSpec?.actionDescription)
+                let action = WatchAskProjector.trimmed(permSpec?.action)?.lowercased()
+                if action == "execute_url", description == nil {
                     return lang.t("Allow executing actions on this URL?", "允许在此网址执行操作？")
                 }
-                if lowerPermAction == "unsandboxed" {
-                    return lang.t("Allow running outside sandbox?", "允许在沙箱外运行此命令？")
-                }
-                if wholeCommand != nil || lowerPermAction == "command" {
-                    return PocketIonWords.runThisCommand(lang)
-                }
-                return ask?.question ?? PocketIonConversationState.needsYou.word(lang) ?? ""
+                return ask?.question ?? description ?? PocketIonConversationState.needsYou.word(lang) ?? ""
             }()
             info["promptTitle"] = dynamicPromptTitle
             if let wholeCommand {
