@@ -219,8 +219,8 @@ class ConversationMenuModelTest {
         assertEquals("无法还原 limiter.go \u00B7 MacBook 已离线", notReverted.textZh)
         assertEquals("Retry", notReverted.action?.labelEn)
 
-        val syncing = ActionFeedback.syncing("5")
-        assertNull(syncing.autoDismissMs)
-        assertEquals("Syncing\u2026", syncing.textEn)
+        val pinning = ActionFeedback.pendingPin("5", isPinning = true)
+        assertNull(pinning.autoDismissMs)
+        assertEquals("Pinning\u2026", pinning.textEn)
     }
 }
