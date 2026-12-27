@@ -5800,10 +5800,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         attachScreenshot(named: "Host_Delayed")
 
-        // Home has a Retry of its own beside the list that is missing.
-        let retry = app.buttons.matching(
-            NSPredicate(format: "label == %@ AND identifier != %@", "Retry", "btn-missing-conversation-list-retry")
-        ).firstMatch
+        let retry = app.buttons["Retry"].firstMatch
         // On a busy Mac the simulator can miss the end of the pull above. The first tap then only ends the pull.
         hostPill.tap()
         if !retry.waitForExistence(timeout: 5) { hostPill.tap() }
@@ -6007,9 +6004,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
         attachScreenshot(named: "Long_Turn_Open")
     }
 
-    /// A computer that is online but whose conversation list does not load: the sidebar and Home say so and
-    /// offer Retry, and both notices leave once the list arrives, without another tap.
-    func testMissingConversationListIsShownUntilItArrives() throws {
+    /// A computer that is online but whose conversation list does not load stays quiet (no redundant red banner;
+    /// pull-to-refresh and the Delayed capsule menu handle manual retry), keeps loaded conversations readable, and
+    /// pulls the list again in the background once it answers.
+    func testFailedConversationListStaysQuietAndRecoversInBackground() throws {
         let server = try EmbeddedDesktopMockServer()
         defer { server.stop() }
 
@@ -6019,45 +6017,33 @@ final class AntigravityInteractiveUITests: XCTestCase {
             waitUntilCondition(timeout: 20) { hostPill.exists && (hostPill.value as? String) == "Online" },
             "The computer must be online before its list starts to fail"
         )
-        let notices = app.descendants(matching: .any).matching(identifier: "missing-conversation-list-notice")
-        let retryButtons = app.buttons.matching(identifier: "btn-missing-conversation-list-retry")
-        XCTAssertFalse(notices.firstMatch.exists, "A list that has arrived must not be reported as missing")
+        let noticeText = app.staticTexts["Couldn't load conversations"].firstMatch
 
         // Opening the sidebar refreshes the list, which now fails.
+        let requestsBeforeFailure = server.trajectoriesRefreshRequestCount()
         server.setConversationListFailing(true)
         app.buttons[PocketIonAccessibilityID.Home.sidebarButton].firstMatch.tap()
         XCTAssertTrue(app.buttons["drawer-conv-cid-sample-review"].waitForExistence(timeout: 12))
-        // Home keeps its own notice behind the sidebar, so look for the button that can be tapped. While the app
-        // asks for the list the button stays, says so in its value and takes no tap.
-        func visibleRetryButton() -> XCUIElement? {
-            retryButtons.allElementsBoundByIndex.first {
-                $0.exists && $0.isHittable && ($0.value as? String ?? "").isEmpty
-            }
-        }
         XCTAssertTrue(
-            waitUntilCondition(timeout: 20) { visibleRetryButton() != nil },
-            "The sidebar must say that the conversations could not be loaded (\(server.requestLogSnapshot(last: 12)))"
+            waitUntilCondition(timeout: 15) { server.trajectoriesRefreshRequestCount() > requestsBeforeFailure },
+            "Opening the sidebar must trigger a list refresh"
         )
-        attachScreenshot(named: "Missing_Conversation_List_Sidebar")
-
-        // Retry asks again. The list still fails, so the notice stays.
-        let requestsBeforeRetry = server.trajectoriesRefreshRequestCount()
-        visibleRetryButton()?.tap()
-        XCTAssertTrue(
-            waitUntilCondition(timeout: 10) { server.trajectoriesRefreshRequestCount() > requestsBeforeRetry },
-            "Retry must ask for the conversation list again"
+        XCTAssertFalse(
+            noticeText.exists,
+            "Home and sidebar must not show a redundant red missing-conversation-list banner"
         )
-        XCTAssertTrue(notices.firstMatch.exists, "The notice must stay while the list is still missing")
         XCTAssertTrue(
             app.buttons["drawer-conv-cid-sample-review"].exists,
             "Conversations loaded earlier must stay readable"
         )
 
+        let requestsBeforeRecovery = server.trajectoriesRefreshRequestCount()
         server.setConversationListFailing(false)
         XCTAssertTrue(
-            waitUntilCondition(timeout: 45) { !notices.firstMatch.exists },
-            "The app must pull the list again by itself and remove the notice (\(server.requestLogSnapshot(last: 12)))"
+            waitUntilCondition(timeout: 45) { server.trajectoriesRefreshRequestCount() > requestsBeforeRecovery },
+            "The app must pull the list again by itself once the computer recovers (\(server.requestLogSnapshot(last: 12)))"
         )
+        XCTAssertFalse(noticeText.exists)
     }
 
     /// Every other test starts the app without its launch motion. Here the starts are the ones people have: with a computer

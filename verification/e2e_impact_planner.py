@@ -74,7 +74,7 @@ ALL_XCUITESTS: list[str] = [
     "testCapsuleKeepsItsHeightAndIsAsWideForSyncingAsForDelayed",
     "testHomeHostMenuHidesSyncNowAndPullToRefreshSyncsHome",
     "testLongRunningTurnKeepsStatusAtTheTopAndToDoUnderTheSteps",
-    "testMissingConversationListIsShownUntilItArrives",
+    "testFailedConversationListStaysQuietAndRecoversInBackground",
     "testLaunchOpensIntoHomeAndLeavesNothingOverIt",
     "testHomeUnreadSectionMarkAllReadAndUndo",
     "testLongTextMessageCardOpenCopyAndPreserveScroll",
@@ -852,7 +852,7 @@ def classify_file(path: str) -> dict[str, Any]:
             "testTopHostSwitcherMenuHorizontalStability",
             "testHomeHostMenuHidesSyncNowAndPullToRefreshSyncsHome",
             "testPullOnHomeSaysOnlyThatItFailed",
-            "testMissingConversationListIsShownUntilItArrives",
+            "testFailedConversationListStaysQuietAndRecoversInBackground",
             "testConversationRowShowsATimeOnlyWhenItIsKnown",
             "testAnswerSaysItsAgeAndRunningRowCountsFromTheStartOfItsTurn",
         ]
