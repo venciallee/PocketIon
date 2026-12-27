@@ -1,11 +1,14 @@
 package dev.antigravity.android
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -13,7 +16,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -27,9 +32,14 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.antigravity.android.core.ui.components.PocketIonPageSectionHeader
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.home.HomeApproveButton
 import dev.antigravity.android.ui.home.HomeApproveState
@@ -43,12 +53,14 @@ import dev.antigravity.android.ui.home.HomeMotion
 import dev.antigravity.shared.model.TopBarPolicy
 import dev.antigravity.shared.model.UeSpec
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
@@ -137,6 +149,29 @@ class HomeListsAndGreetingUiTest {
         composeRule.onNodeWithTag("read").assertTextEquals("Mark all read").assertHeightIsAtLeast(48.dp)
         val head = composeRule.onNodeWithTag("head").getUnclippedBoundsInRoot()
         assertNear(56.dp, head.bottom - head.top)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun largeTextWrapsATitleInsteadOfCuttingIt() {
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+                AntigravityTheme(darkTheme = true) {
+                    Column(Modifier.width(230.dp)) {
+                        HomeListHead(title = "Needs you", count = 3, countColor = Color.Green, action = { Box(Modifier.size(80.dp, 48.dp)) })
+                        PocketIonPageSectionHeader(title = "Notifications and sounds")
+                    }
+                }
+            }
+        }
+        for (title in listOf("Needs you", "Notifications and sounds")) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            composeRule.onNodeWithText(title, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val layout = layouts.single()
+            assertTrue("$title has ${layout.lineCount} line", layout.lineCount > 1)
+            assertFalse("$title is cut", layout.isLineEllipsized(layout.lineCount - 1))
+        }
     }
 
     @Test

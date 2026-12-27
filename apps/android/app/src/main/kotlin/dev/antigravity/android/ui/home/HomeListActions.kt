@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import dev.antigravity.android.core.ui.components.isLargeText
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.withUnscaledMotion
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -279,7 +280,7 @@ internal fun HomeListHead(
                 text = title,
                 style = textStyle,
                 color = style.colors.inkReading,
-                maxLines = 1,
+                maxLines = if (isLargeText()) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false).alignByBaseline(),
             )

@@ -83,7 +83,7 @@ fun PocketIonPageSectionHeader(
             text = title,
             style = style.typography.titleSmall,
             color = style.colors.inkSecondary,
-            maxLines = titleMaxLines,
+            maxLines = if (isLargeText()) Int.MAX_VALUE else titleMaxLines,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .weight(1f)
