@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -149,7 +150,7 @@ fun AndroidShareIntakeScreen(
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
 
     val hasSubject = !payload.subject.isNullOrBlank()
-    var draftText by remember(payload) { mutableStateOf(formatSharedPayloadForDraft(payload)) }
+    var draftText by rememberSaveable(payload) { mutableStateOf(formatSharedPayloadForDraft(payload)) }
     // The shared files only: what is attached to the draft of another conversation stays there.
     val files = remember(payload) { SharedFiles(awaitsSharedFiles = payload.uris.isNotEmpty()) }
     var hostMenuExpanded by remember { mutableStateOf(false) }

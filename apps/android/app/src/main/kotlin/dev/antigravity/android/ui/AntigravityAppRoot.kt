@@ -41,6 +41,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -119,6 +120,7 @@ import dev.antigravity.shared.domain.connectingComputerName
 import dev.antigravity.shared.domain.signInComputerName
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.AppAppearanceMode
+import dev.antigravity.shared.model.ArtifactSnapshot
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.EsddVerifySceneCase
@@ -133,22 +135,33 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
 
 private class DrawerAnimationJobHolder(var job: Job? = null)
 
+@Serializable
 private sealed interface AppRoute {
+    @Serializable
     data object NewConversationHome : AppRoute
+    @Serializable
     data class DisplayOptions(val expandSortMenu: Boolean = false) : AppRoute
+    @Serializable
     data class ContextMenu(val cascadeId: String) : AppRoute
+    @Serializable
     data object CreateProject : AppRoute
+    @Serializable
     data class Automations(val expandedMenuId: String? = null) : AppRoute
 
     /** Two computers can have an automation with the same id, so [originInstanceUuid] says which one is shown. */
+    @Serializable
     data class AutomationDetail(
         val automationId: String,
         val originInstanceUuid: String?,
         val openedInChat: OpenedInChat? = null,
     ) : AppRoute
+    @Serializable
     data class AutomationEdit(
         val automationId: String,
         val originInstanceUuid: String?,
@@ -156,16 +169,27 @@ private sealed interface AppRoute {
         /** Its page is behind it, not the conversation. */
         val isOverDetail: Boolean = true,
     ) : AppRoute
+    @Serializable
     data object AutomationNew : AppRoute
+    @Serializable
     data class CascadeChat(val cascadeId: String) : AppRoute
+    @Serializable
     data class PermissionsPreset(val isRemote: Boolean = false) : AppRoute
+    @Serializable
     data object AddContext : AppRoute
+    @Serializable
     data class SlashMenu(val includeSideQuestionPreview: Boolean = false) : AppRoute
+    @Serializable
     data object ModelAndMode : AppRoute
+    @Serializable
     data object StructuredQuestion : AppRoute
+    @Serializable
     data object PlanReview : AppRoute
+    @Serializable
     data object TurnDiffReview : AppRoute
+    @Serializable
     data object LiveUpdatesSpec : AppRoute
+    @Serializable
     data class RulesAndSkills(
         val projectName: String = "",
         val workspaceUri: String? = null,
@@ -173,9 +197,13 @@ private sealed interface AppRoute {
         val isCloudProject: Boolean = false,
         val isGlobalCustomizations: Boolean = false,
     ) : AppRoute
+    @Serializable
     data object Settings : AppRoute
+    @Serializable
     data object Pairing : AppRoute
+    @Serializable
     data class CloudRelaySignIn(val targetRelayUrl: String = SapisidHashGenerator.DEFAULT_ORIGIN) : AppRoute
+    @Serializable
     data object TopBarShowcase : AppRoute
 
     val isAutomationForm: Boolean get() = this == AutomationNew || this is AutomationEdit
@@ -199,7 +227,25 @@ private sealed interface AppRoute {
 }
 
 /** The conversation whose card opened an automation, and the page behind that conversation. */
+@Serializable
 private data class OpenedInChat(val cascadeId: String, val chatOrigin: AppRoute)
+
+/** Keeps a page while the phone turns, or changes its look or its text size. After an update it can be one the app no longer has. */
+private val AppRouteSaver: Saver<AppRoute, String> = Saver(
+    save = { Json.encodeToString(AppRoute.serializer(), it) },
+    restore = { saved ->
+        try {
+            Json.decodeFromString(AppRoute.serializer(), saved)
+        } catch (_: SerializationException) {
+            AppRoute.NewConversationHome
+        }
+    },
+)
+
+private val OptionalAppRouteSaver: Saver<AppRoute?, String> = Saver(
+    save = { route -> route?.let { with(AppRouteSaver) { save(it) } } },
+    restore = AppRouteSaver::restore,
+)
 
 private fun AppRoute.chatPlaceScreen(): ChatPlaceScreen = when (this) {
     is AppRoute.CascadeChat -> ChatPlaceScreen.Chat(cascadeId)
@@ -419,12 +465,22 @@ private fun AntigravityAppShell(
         }
     }
 
-    var currentRoute by remember(initialVerifyScene, initialShowcaseScene) { mutableStateOf(defaultStartRoute) }
-    var previousRoute by remember(initialVerifyScene, initialShowcaseScene) { mutableStateOf<AppRoute>(AppRoute.NewConversationHome) }
-    var chatOriginRoute by remember(initialVerifyScene, initialShowcaseScene) { mutableStateOf<AppRoute>(AppRoute.NewConversationHome) }
-    var settingsOriginRoute by remember(initialVerifyScene, initialShowcaseScene) { mutableStateOf<AppRoute>(AppRoute.NewConversationHome) }
-    var rulesAndSkillsOriginRoute by remember(initialVerifyScene, initialShowcaseScene) { mutableStateOf<AppRoute>(AppRoute.NewConversationHome) }
-    var activeChatOverlay by remember(initialVerifyScene, initialShowcaseScene) {
+    var currentRoute by rememberSaveable(initialVerifyScene, initialShowcaseScene, stateSaver = AppRouteSaver) {
+        mutableStateOf(defaultStartRoute)
+    }
+    var previousRoute by rememberSaveable(initialVerifyScene, initialShowcaseScene, stateSaver = AppRouteSaver) {
+        mutableStateOf<AppRoute>(AppRoute.NewConversationHome)
+    }
+    var chatOriginRoute by rememberSaveable(initialVerifyScene, initialShowcaseScene, stateSaver = AppRouteSaver) {
+        mutableStateOf<AppRoute>(AppRoute.NewConversationHome)
+    }
+    var settingsOriginRoute by rememberSaveable(initialVerifyScene, initialShowcaseScene, stateSaver = AppRouteSaver) {
+        mutableStateOf<AppRoute>(AppRoute.NewConversationHome)
+    }
+    var rulesAndSkillsOriginRoute by rememberSaveable(initialVerifyScene, initialShowcaseScene, stateSaver = AppRouteSaver) {
+        mutableStateOf<AppRoute>(AppRoute.NewConversationHome)
+    }
+    var activeChatOverlay by rememberSaveable(initialVerifyScene, initialShowcaseScene) {
         mutableStateOf(
             if (initialShowcaseScene == AndroidShowcaseScene.CONVERSATION_OVERVIEW) {
                 ChatOverlaySheet.OVERVIEW
@@ -441,12 +497,21 @@ private fun AntigravityAppShell(
     var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
     var chatSlashTriggerNonce by remember { mutableStateOf(0) }
     var chatForceSlashPopupNonce by remember { mutableStateOf(0) }
-    var previewFileDiffTarget by remember(initialVerifyScene, initialShowcaseScene) { mutableStateOf<Pair<String, Int?>?>(null) }
-    var previewArtifactSnapshot by remember(initialVerifyScene, initialShowcaseScene) { mutableStateOf<dev.antigravity.shared.model.ArtifactSnapshot?>(null) }
-    var isDrawerOpen by remember(initialVerifyScene, initialShowcaseScene) { mutableStateOf(startsWithSidebarOpen) }
-    val drawerProgress = remember(initialVerifyScene, initialShowcaseScene) { Animatable(if (startsWithSidebarOpen) 1f else 0f) }
+    var previewFileDiffTarget by rememberSaveable(initialVerifyScene, initialShowcaseScene) { mutableStateOf<Pair<String, Int?>?>(null) }
+    // Its text can be longer than what Android keeps for a page, so only its path is kept.
+    val artifactSaver = remember(coordinator) {
+        Saver<ArtifactSnapshot?, String>(
+            save = { it?.artifactPath },
+            restore = { path -> coordinator.reviewStore.state.value.artifacts.firstOrNull { it.artifactPath == path } },
+        )
+    }
+    var previewArtifactSnapshot by rememberSaveable(initialVerifyScene, initialShowcaseScene, stateSaver = artifactSaver) {
+        mutableStateOf<ArtifactSnapshot?>(null)
+    }
+    var isDrawerOpen by rememberSaveable(initialVerifyScene, initialShowcaseScene) { mutableStateOf(startsWithSidebarOpen) }
+    val drawerProgress = remember(initialVerifyScene, initialShowcaseScene) { Animatable(if (isDrawerOpen) 1f else 0f) }
     var isDraggingDrawer by remember(initialVerifyScene, initialShowcaseScene) { mutableStateOf(false) }
-    var dragDrawerProgressValue by remember(initialVerifyScene, initialShowcaseScene) { mutableFloatStateOf(if (startsWithSidebarOpen) 1f else 0f) }
+    var dragDrawerProgressValue by remember(initialVerifyScene, initialShowcaseScene) { mutableFloatStateOf(if (isDrawerOpen) 1f else 0f) }
     val drawerAnimJobHolder = remember(initialVerifyScene, initialShowcaseScene) {
         DrawerAnimationJobHolder()
     }
@@ -454,13 +519,43 @@ private fun AntigravityAppShell(
     val chatPlaceScreen = currentRoute.chatPlaceScreen()
     // The chat that is being covered is still there when this runs, so it can say where the reader is.
     SideEffect { chatReadingPlaceKeeper.onScreen(chatPlaceScreen) }
-    var showRemoteLinkDialog by remember { mutableStateOf(false) }
-    var userExplicitlyOpenedPairing by remember { mutableStateOf(false) }
-    var hasAutoOpenedCloudReauth by remember { mutableStateOf(false) }
+    var showRemoteLinkDialog by rememberSaveable { mutableStateOf(false) }
+    var userExplicitlyOpenedPairing by rememberSaveable { mutableStateOf(false) }
+    var hasAutoOpenedCloudReauth by rememberSaveable { mutableStateOf(false) }
     var stepSyncRetryNonce by remember { mutableStateOf(0) }
 
+    // Android can end the process behind a page and bring the page back later. Then its conversation is opened again, and
+    // the welcome page stands where the demo was.
+    var wasOnScreen by rememberSaveable { mutableStateOf(false) }
+    val isBackAgain = remember { wasOnScreen }
+    SideEffect { wasOnScreen = true }
+    LaunchedEffect(coordinator) {
+        if (!isBackAgain || coordinator.isVerificationMode) return@LaunchedEffect
+        if (coordinator.chatState.value.activeCascadeId.isBlank()) {
+            val route = currentRoute
+            // A conversation without a message, a question and a review were known to the last process only.
+            val isLost = route == AppRoute.StructuredQuestion || route == AppRoute.PlanReview || route == AppRoute.TurnDiffReview ||
+                (route is AppRoute.CascadeChat && route.cascadeId.startsWith("cascade-new-"))
+            if (isLost) {
+                activeChatOverlay = ChatOverlaySheet.NONE
+                currentRoute = AppRoute.NewConversationHome
+            } else if (route is AppRoute.CascadeChat) {
+                coordinator.chatStore.setActiveCascade(route.cascadeId)
+            }
+        }
+        coordinator.isLaunchDataReady.first { it }
+        val hasComputer = coordinator.connectionState.value.let { it.hasPairedBackend || it.isConnected }
+        val needsNoComputer = currentRoute == AppRoute.Pairing || currentRoute is AppRoute.CloudRelaySignIn || currentRoute == AppRoute.Settings
+        if (!hasComputer && !needsNoComputer && coordinator.syncState.value.summaries.isEmpty()) {
+            activeChatOverlay = ChatOverlaySheet.NONE
+            isDrawerOpen = false
+            drawerProgress.snapTo(0f)
+            currentRoute = AppRoute.Pairing
+        }
+    }
+
     // The page that asked for the sign-in waits behind it. An automation that is being written is forgotten once it is left for anything else.
-    var pageBehindSignIn by remember { mutableStateOf<AppRoute?>(null) }
+    var pageBehindSignIn by rememberSaveable(stateSaver = OptionalAppRouteSaver) { mutableStateOf<AppRoute?>(null) }
     val automationForms = rememberSaveableStateHolder()
     val openAutomationForm = (if (currentRoute is AppRoute.CloudRelaySignIn) pageBehindSignIn else currentRoute)
         ?.takeIf { it.isAutomationForm }
@@ -1222,7 +1317,7 @@ private fun AntigravityAppShell(
     val latestCanSwipeOpen by rememberUpdatedState(canSwipeOpenDrawer)
 
     AntigravityThemeAndClock(
-        isVerificationMode = coordinator.isVerificationMode,
+        standsStill = coordinator.isPictureMode,
         darkTheme = resolvedDark,
         useDynamicColor = appearance.useDynamicColor,
         language = appearance.language,
@@ -2209,16 +2304,16 @@ private fun AntigravityAppShell(
 /** The theme, and one clock for the page on the screen, its drawer and its sheets. */
 @Composable
 private fun AntigravityThemeAndClock(
-    isVerificationMode: Boolean,
+    standsStill: Boolean,
     darkTheme: Boolean,
     useDynamicColor: Boolean,
     language: AppLanguage,
     openGoogleSignIn: (() -> Unit)?,
     content: @Composable () -> Unit,
 ) {
-    // Made-up data has a time of its own and stands still at it, so that `1h` is the same on every picture.
-    val clock: () -> Long = remember(isVerificationMode) {
-        if (isVerificationMode) ({ EsddVerificationFixtures.BASE_NOW_EPOCH_MS }) else System::currentTimeMillis
+    // The pictures have a time of their own and stand still at it, so that `1h` is the same on every one.
+    val clock: () -> Long = remember(standsStill) {
+        if (standsStill) ({ EsddVerificationFixtures.BASE_NOW_EPOCH_MS }) else System::currentTimeMillis
     }
     ProvidePageNow(clock = clock) {
         AntigravityTheme(darkTheme = darkTheme, useDynamicColor = useDynamicColor, language = language) {

@@ -330,7 +330,7 @@ fun AutomationsScreen(
     }
 
     fun triggerPullRefresh() {
-        if (isPullRefreshing || coordinator.isVerificationMode) return
+        if (isPullRefreshing || coordinator.isPictureMode) return
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             isPullRefreshing = true
             try {
@@ -358,7 +358,7 @@ fun AutomationsScreen(
                 AntigravityPullToRefreshIndicator(
                     state = pullRefreshState,
                     isRefreshing = isPullRefreshing,
-                    animated = !coordinator.isVerificationMode,
+                    animated = !coordinator.isPictureMode,
                     modifier = Modifier.align(Alignment.TopCenter),
                 )
             },
@@ -579,7 +579,7 @@ fun AutomationsScreen(
                                         segmentPosition = PocketIonSegmentedPosition.forIndex(index, items.size),
                                         isMenuExpanded = expandedMenuAutomationId == item.id,
                                         onMenuExpandedChange = { expandedMenuAutomationId = if (it) item.id else null },
-                                        animated = !coordinator.isVerificationMode,
+                                        animated = !coordinator.isPictureMode,
                                         actions = actionsFor(item),
                                     )
                                 }
@@ -1248,7 +1248,7 @@ fun AutomationDetailScreen(
                                             )
                                             AutomationRunStatus.STARTING -> PocketIonBrandRingSpinner(
                                                 size = UeSpec.Ring.INLINE.dp,
-                                                animated = !coordinator.isVerificationMode,
+                                                animated = !coordinator.isPictureMode,
                                             )
                                             AutomationRunStatus.RUNNING -> StatusDot(
                                                 color = colors.statusRunning,

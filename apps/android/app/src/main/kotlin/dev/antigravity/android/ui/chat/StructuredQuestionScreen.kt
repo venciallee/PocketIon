@@ -133,6 +133,11 @@ fun StructuredQuestionScreen(
             haptics.sent()
             submittedBanner = sentText
             onSent()
+            if (coordinator.isInteractiveDemoMode) {
+                chatState.activePendingWaitingStep?.let {
+                    coordinator.answerRequestLocally(chatState.activeCascadeId, it.stepIndex, approved = true, it.waitingInteractionKey)
+                }
+            }
             return true
         }
         val waiting = chatState.activePendingWaitingStep

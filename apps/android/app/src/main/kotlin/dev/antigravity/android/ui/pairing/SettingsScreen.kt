@@ -855,7 +855,7 @@ fun SettingsAndCustomizationsScreen(
                             AntigravityPullToRefreshIndicator(
                                 state = pullRefreshState,
                                 isRefreshing = isPullRefreshingHosts || connectionState.isRefreshingRelayHosts,
-                                animated = !coordinator.isVerificationMode,
+                                animated = !coordinator.isPictureMode,
                                 modifier = Modifier.align(Alignment.TopCenter),
                             )
                         },
@@ -987,7 +987,7 @@ fun SettingsAndCustomizationsScreen(
                                 label = tr("Paired", "已配对"),
                                 trailingText = if (didRefreshHosts) tr("Refreshed", "已刷新") else UeWords.pullToRefresh(lang),
                                 isRefreshing = connectionState.isRefreshingRelayHosts || isPullRefreshingHosts,
-                                animated = !coordinator.isVerificationMode,
+                                animated = !coordinator.isPictureMode,
                                 onTrailingClick = refreshHosts,
                                 trailingTestTag = "btn-refresh-hosts",
                             )

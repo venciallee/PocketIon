@@ -496,6 +496,35 @@ class DesignSystemAndPlatformUnitTest {
         )
     }
 
+    /** Up to Android 15 a bar takes the place of the line, closed and on the lock screen. While somebody is needed the line says so. */
+    @Test
+    @Config(sdk = [33, 35])
+    fun aCardThatNeedsSomebodyHasNoBarInPlaceOfItsLine() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val waiting = LiveProgressSnapshot(
+            cascadeId = "cas-1",
+            cascadeTitle = "Fix flaky CI retry",
+            hostName = "MacBook Pro",
+            workspaceName = "pocketion",
+            branchName = "main",
+            phase = LiveProgressPhase.WAITING_APPROVAL,
+            currentStepIndex = 3,
+            totalSteps = 7,
+            activeToolAction = "",
+        )
+        fun barsOf(snapshot: LiveProgressSnapshot): List<Int> {
+            val card = AndroidLiveUpdateBuilder.buildNotification(context, snapshot)
+            return listOf(card, card.publicVersion).map { it.extras.getInt(android.app.Notification.EXTRA_PROGRESS_MAX) }
+        }
+        assertEquals(listOf(0, 0), barsOf(waiting))
+        assertEquals(listOf(7, 7), barsOf(waiting.copy(phase = LiveProgressPhase.RUNNING)))
+
+        val line = AndroidLiveUpdateBuilder.buildNotification(context, waiting).extras
+            .getCharSequence(android.app.Notification.EXTRA_TEXT).toString()
+        assertEquals(AndroidLiveUpdateBuilder.buildRenderSpec(waiting).subtitle, line)
+        assertTrue(line.isNotBlank())
+    }
+
     @Test
     fun statusAlertNotificationSpecAndActionsMatchPlatformPolicy() {
         // Standalone status alert specs & deterministic per-cascade notification IDs

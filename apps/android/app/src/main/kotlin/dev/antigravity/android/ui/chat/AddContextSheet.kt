@@ -121,7 +121,10 @@ fun AddContextSheetScreen(
         coordinator.chatState.map { it.activeCascadeId }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.chatState.value.activeCascadeId })
     val sync by coordinator.syncState.collectAsStateWithLifecycle()
-    val conversation = remember(sync.summaries, activeCascadeId) { sync.summaries.firstOrNull { it.cascadeId == activeCascadeId } }
+    // A new conversation begins in the project chosen on Home, not in that of the last conversation.
+    val conversation = remember(sync.summaries, activeCascadeId, isNewConversationContext) {
+        if (isNewConversationContext) null else sync.summaries.firstOrNull { it.cascadeId == activeCascadeId }
+    }
     val place = rememberAddContextPlace(coordinator, conversation, workspaceUriOverride, isCloudSessionOverride, instanceUuidOverride)
     val permissionTarget = PermissionTarget(
         isRemote = place.isCloud,

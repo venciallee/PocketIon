@@ -384,6 +384,14 @@ fun ImplementationPlanReviewScreen(
                             if (isApproving) return@PocketIonPrimaryButton
                             approvalError = null
                             if (isVerify) {
+                                if (coordinator.isInteractiveDemoMode && waitingStep != null) {
+                                    coordinator.answerRequestLocally(
+                                        cascadeId = activeCascadeId,
+                                        stepIndex = waitingStep.stepIndex,
+                                        approved = true,
+                                        waitingInteractionKey = waitingStep.waitingInteractionKey,
+                                    )
+                                }
                                 coordinator.reviewStore.proceedPlan()
                                 onProceed()
                                 return@PocketIonPrimaryButton

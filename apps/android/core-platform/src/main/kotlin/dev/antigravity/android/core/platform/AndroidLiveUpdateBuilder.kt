@@ -1021,9 +1021,11 @@ object AndroidLiveUpdateBuilder {
                     snapshot.phase == LiveProgressPhase.RUNNING &&
                     snapshot.totalSteps <= 0 &&
                     snapshot.completedTaskCount == 0
+                // Closed and on the lock screen, a bar takes the place of the line that says that somebody is needed.
+                val isAsking = !snapshot.isJustRead && snapshot.phase == LiveProgressPhase.WAITING_APPROVAL
                 if (isIndeterminate) {
                     target.setProgress(0, 0, true)
-                } else {
+                } else if (!isAsking) {
                     target.setProgress(spec.totalSegments, spec.completedSegments, false)
                 }
                 target.setStyle(

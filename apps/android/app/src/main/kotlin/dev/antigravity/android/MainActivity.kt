@@ -99,7 +99,8 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        applyLaunchIntent(intent)
+        val isShareOpen = savedInstanceState?.getBoolean(KEY_IS_SHARE_OPEN)
+        applyLaunchIntent(intent, isShareOpenAgain = isShareOpen)
 
         val isFromIcon = isFromIcon()
         val launchClock = LaunchClock()
@@ -265,6 +266,11 @@ class MainActivity : FragmentActivity() {
         applyLaunchIntent(intent)
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_IS_SHARE_OPEN, pendingSharedPayload != null)
+    }
+
     override fun onStart() {
         super.onStart()
         AppGraph.isAppInForeground = true
@@ -393,7 +399,12 @@ class MainActivity : FragmentActivity() {
         )
     }
 
-    private fun applyLaunchIntent(incomingIntent: Intent?) {
+    /**
+     * @param isShareOpenAgain null for a new intent. A page that is made again, because the phone was turned for example,
+     * has the same intent, which was followed then: the page keeps its own place, and what was shared stays only if it was
+     * still open.
+     */
+    private fun applyLaunchIntent(incomingIntent: Intent?, isShareOpenAgain: Boolean? = null) {
         val dataUri = incomingIntent?.data
 
         // 1. Deterministic ESDD verification deep link (`pocketion://verify/<case>`)
@@ -437,6 +448,10 @@ class MainActivity : FragmentActivity() {
         darkThemeOverride = resolveAppearanceOverride(dataUri)
 
         // 3. Incoming Android Share Intent (`ACTION_SEND` / `ACTION_SEND_MULTIPLE`)
+        if (isShareOpenAgain != null) {
+            pendingSharedPayload = if (isShareOpenAgain) AndroidSharePayloadParser.parse(this, incomingIntent) else null
+            return
+        }
         // Always route into a fresh Share-into-new-conversation intake screen (`v2-and-share.png`)
         // without hijacking or overwriting an existing open conversation's draft.
         val sharedPayload = AndroidSharePayloadParser.parse(this, incomingIntent)
@@ -616,6 +631,7 @@ class MainActivity : FragmentActivity() {
             return slug == "stop-live-notification" || slug == "stop_live_notification"
         }
 
+        private const val KEY_IS_SHARE_OPEN = "is_share_open"
         private const val NOTIFICATION_PERMISSION_PREFS_NAME = "pocket_ion_permission_prompts"
         private const val KEY_AUTO_REQUESTED_NOTIFICATION_PERMISSION = "notification_permission_auto_requested"
     }

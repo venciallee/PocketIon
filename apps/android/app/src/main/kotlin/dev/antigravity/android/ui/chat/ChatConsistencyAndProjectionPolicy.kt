@@ -192,9 +192,8 @@ internal fun shouldSnapListToBottomOnTailFollow(
 }
 
 /**
- * Verification / offline-demo chats never tail-follow, and they render the approval card inline
- * (live chats dock it above the composer). Open those chats at the bottom so neither the composer
- * nor the scroll-to-bottom arrow covers Deny / Allow.
+ * The chats of the pictures never tail-follow, and they render the approval card inline (live chats dock it above the
+ * composer). Open those chats at the bottom so neither the composer nor the scroll-to-bottom arrow covers Deny / Allow.
  */
 internal fun shouldOpenDemoChatAtInlineApproval(
     isVerificationMode: Boolean,

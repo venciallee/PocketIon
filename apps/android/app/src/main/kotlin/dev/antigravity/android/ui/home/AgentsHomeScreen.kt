@@ -392,7 +392,7 @@ fun AgentsHomeScreen(
     val launchMotion = LocalLaunchMotion.current
     val isStoreRead by coordinator.isLaunchDataReady.collectAsStateWithLifecycle()
     val homeMotion = when {
-        coordinator.isVerificationMode -> HomeMotion.NONE
+        coordinator.isPictureMode -> HomeMotion.NONE
         style.reducedMotion -> HomeMotion.FADE
         else -> HomeMotion.FULL
     }
@@ -527,7 +527,7 @@ fun AgentsHomeScreen(
 
     var isHomePullRefreshing by remember { mutableStateOf(false) }
     val homePullRefreshState = rememberPullToRefreshState()
-    val isHomePullToRefreshEnabled = !coordinator.isVerificationMode && connectionState.hasPairedBackend
+    val isHomePullToRefreshEnabled = !coordinator.isPictureMode && connectionState.hasPairedBackend
 
     fun triggerHomePullRefresh() {
         if (isHomePullRefreshing || !isHomePullToRefreshEnabled) return
@@ -813,11 +813,20 @@ fun AgentsHomeScreen(
         if (coordinator.isVerificationMode) {
             updateHomeDraft("")
             coordinator.workspaceStore.clearComposerChips()
-            coordinator.chatStore.setActiveCascade("cas-rate-limiter")
+            val target = if (coordinator.isInteractiveDemoMode) {
+                coordinator.startDemoConversation(
+                    title = text.take(48).ifBlank { attachments.firstOrNull()?.label.orEmpty() },
+                    project = selectedProject,
+                    isCloud = isSelectedProjectCloud,
+                )
+            } else {
+                "cas-rate-limiter"
+            }
+            coordinator.chatStore.setActiveCascade(target)
             effectiveSendScope.launch(start = CoroutineStart.UNDISPATCHED) {
                 try {
                     coordinator.sendMessage(
-                        cascadeId = "cas-rate-limiter",
+                        cascadeId = target,
                         message = text,
                         attachments = attachments,
                         modelId = settingsState.selectedModelId,
@@ -834,7 +843,7 @@ fun AgentsHomeScreen(
                     // Surfaced via chatStore.stepLoadErrorText
                 }
             }
-            onOpenConversation("cas-rate-limiter")
+            onOpenConversation(target)
             return
         }
         val titleCandidate = text.take(48).ifBlank { attachments.firstOrNull()?.label ?: "New Conversation" }
@@ -1232,7 +1241,7 @@ fun AgentsHomeScreen(
                             PocketIonBrandRingSpinner(
                                 size = UeSpec.Ring.ROW.dp,
                                 tint = colors.inkSecondary,
-                                animated = !coordinator.isVerificationMode && more.rows.any { runningRowState(it).isAnimated },
+                                animated = !coordinator.isPictureMode && more.rows.any { runningRowState(it).isAnimated },
                             )
                         }
                     }
@@ -1435,7 +1444,7 @@ fun AgentsHomeScreen(
                                 steadyWords = steadyHostPillWords(lang),
                                 switchLabel = if (showHostChevron) UeWords.switchComputer(lang) else null,
                                 allowsHalo = !rememberIsSavingPower().value,
-                                animated = !coordinator.isVerificationMode,
+                                animated = !coordinator.isPictureMode,
                             )
                         }
 
@@ -2001,7 +2010,7 @@ fun AgentsHomeScreen(
                             AntigravityPullToRefreshIndicator(
                                 state = homePullRefreshState,
                                 isRefreshing = isHomePullRefreshing,
-                                animated = !coordinator.isVerificationMode,
+                                animated = !coordinator.isPictureMode,
                                 modifier = Modifier
                                     .align(Alignment.TopCenter)
                                     .testTag("home-pull-refresh-indicator"),
@@ -3372,7 +3381,7 @@ fun AgentsSidebarDrawerContent(
         (connectionState.isConnecting || syncState.isRefreshing || isPullRefreshing)
 
     fun triggerDrawerPullRefresh() {
-        if (isPullRefreshing || coordinator.isVerificationMode || !connectionState.hasPairedBackend) return
+        if (isPullRefreshing || coordinator.isPictureMode || !connectionState.hasPairedBackend) return
         scope.launch {
             isPullRefreshing = true
             try {
@@ -4038,7 +4047,7 @@ fun AgentsSidebarDrawerContent(
                 AntigravityPullToRefreshIndicator(
                     state = pullRefreshState,
                     isRefreshing = isPullRefreshing,
-                    animated = !coordinator.isVerificationMode,
+                    animated = !coordinator.isPictureMode,
                     modifier = Modifier.align(Alignment.TopCenter),
                 )
             },
@@ -4090,7 +4099,7 @@ fun AgentsSidebarDrawerContent(
                                 hasFailedSend = entry.summary.cascadeId in failedCascadeIds,
                                 isRetryingSend = entry.summary.cascadeId in retryingCascadeIds,
                                 displayTitle = coordinator.displayTitleForSummary(entry.summary),
-                                animated = !coordinator.isVerificationMode,
+                                animated = !coordinator.isPictureMode,
                                 modifier = rowMotion,
                                 nameStart = DrawerNameStart.Section,
                                 isNotLive = entry.summary.cascadeId in notLiveIds,
@@ -4209,7 +4218,7 @@ fun AgentsSidebarDrawerContent(
                                 hasFailedSend = entry.summary.cascadeId in failedCascadeIds,
                                 isRetryingSend = entry.summary.cascadeId in retryingCascadeIds,
                                 displayTitle = coordinator.displayTitleForSummary(entry.summary),
-                                animated = !coordinator.isVerificationMode,
+                                animated = !coordinator.isPictureMode,
                                 modifier = rowMotion,
                                 nameStart = DrawerNameStart.Project,
                                 isNotLive = entry.summary.cascadeId in notLiveIds,
@@ -4229,7 +4238,7 @@ fun AgentsSidebarDrawerContent(
                                 hasFailedSend = entry.summary.cascadeId in failedCascadeIds,
                                 isRetryingSend = entry.summary.cascadeId in retryingCascadeIds,
                                 displayTitle = coordinator.displayTitleForSummary(entry.summary),
-                                animated = !coordinator.isVerificationMode,
+                                animated = !coordinator.isPictureMode,
                                 modifier = rowMotion,
                                 nameStart = DrawerNameStart.Section,
                                 isNotLive = entry.summary.cascadeId in notLiveIds,
@@ -4267,7 +4276,7 @@ fun AgentsSidebarDrawerContent(
                                 hasFailedSend = entry.summary.cascadeId in failedCascadeIds,
                                 isRetryingSend = entry.summary.cascadeId in retryingCascadeIds,
                                 displayTitle = coordinator.displayTitleForSummary(entry.summary),
-                                animated = !coordinator.isVerificationMode,
+                                animated = !coordinator.isPictureMode,
                                 modifier = rowMotion,
                                 nameStart = DrawerNameStart.Section,
                                 isNotLive = entry.summary.cascadeId in notLiveIds,
