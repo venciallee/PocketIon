@@ -283,7 +283,7 @@ internal fun AutomationPromptField(
                 innerTextField = {
                     if (text.isEmpty()) {
                         Text(
-                            text = tr("Every weekday at 9, summarize…", "每个工作日 9 点总结…"),
+                            text = tr("Every weekday at 9, summarize…", "每个工作日 9 点汇总变更…"),
                             style = style.typography.bodyLarge,
                             color = colors.inkMuted,
                             maxLines = 1,
@@ -298,7 +298,7 @@ internal fun AutomationPromptField(
                 interactionSource = interactionSource,
                 label = {
                     Text(
-                        text = tr("Create with Prompt", "用提示词创建"),
+                        text = tr("Create with a prompt", "用提示词创建"),
                         style = style.typography.bodySmall,
                         color = if (isFocused) colors.slotIonBlue else colors.inkSecondary,
                     )

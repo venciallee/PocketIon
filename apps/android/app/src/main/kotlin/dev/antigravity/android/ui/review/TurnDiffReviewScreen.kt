@@ -175,7 +175,7 @@ fun TurnDiffReviewScreen(
     val headerSubtitle = if (isVerify) {
         "Add rate limiter"
     } else {
-        activeSummary?.title?.trim()?.takeIf { it.isNotEmpty() } ?: tr("Conversation changes", "当前对话变更")
+        activeSummary?.title?.trim()?.takeIf { it.isNotEmpty() } ?: tr("Conversation changes", "本次对话的改动")
     }
 
     // Revert File (`GitDiscard` / `GitDiscardFile`) requires `HostCapability.GIT_VCS` (not `TURN_DIFF`).
@@ -988,7 +988,7 @@ private fun DiffCollapsibleFileHeader(
                 Icon(
                     imageVector = LineGlyphs.ChevronDown,
                     contentDescription = if (isExpanded) {
-                        tr("Collapse $fileName", "折叠 $fileName")
+                        tr("Collapse $fileName", "收起 $fileName")
                     } else {
                         tr("Expand $fileName", "展开 $fileName")
                     },

@@ -1212,7 +1212,7 @@ private fun PictureMenu(item: ImagePreviewItem, onResetZoom: () -> Unit, onReloa
     Box {
         PocketIonFrameButton(
             icon = ReplyGlyphs.More,
-            label = tr("More options", "更多选项"),
+            label = UeWords.moreOptions(LocalAppLanguage.current),
             onClick = { isOpen = true },
             modifier = Modifier.testTag("image-preview-more"),
         )

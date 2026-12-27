@@ -131,7 +131,7 @@ class FailureToastUiTest {
     fun `the version is copied with the same toast, in Chinese too`() {
         openAbout(AppLanguage.ZH_HANS)
         composeRule.onNodeWithTag("btn-about-copy-version").performClick()
-        awaitToast("已复制：PocketIon v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+        awaitToast("已复制 PocketIon v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
         composeRule.onNodeWithTag(ACTION).assertDoesNotExist()
     }
 

@@ -1810,6 +1810,7 @@ private fun AntigravityAppShell(
                             isConnecting = connectionState.isConnecting,
                             statusText = connectionState.statusText,
                             errorText = connectionState.errorText,
+                            isDeviceNetworkReachable = connectionState.isDeviceNetworkReachable,
                             isSessionExpired = isWelcomeSessionExpired,
                             onCancelConnecting = { coordinator.cancelPendingConnectionAttempt() },
                             onRetryConnection = if (canDirectRetry) {

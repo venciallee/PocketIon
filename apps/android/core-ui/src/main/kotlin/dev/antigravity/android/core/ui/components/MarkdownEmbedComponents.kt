@@ -974,7 +974,7 @@ private fun EmbedFullScreen(load: EmbedLoad, uri: String, explicitTitle: String?
             Box {
                 PocketIonFrameButton(
                     icon = ReplyGlyphs.More,
-                    label = tr("More options", "更多选项"),
+                    label = UeWords.moreOptions(LocalAppLanguage.current),
                     onClick = { showsMenu = true },
                     modifier = Modifier.testTag("embed-more"),
                 )

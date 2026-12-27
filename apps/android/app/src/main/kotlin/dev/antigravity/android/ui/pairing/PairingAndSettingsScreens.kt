@@ -1,10 +1,8 @@
 package dev.antigravity.android.ui.pairing
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,7 +31,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -61,7 +58,6 @@ import dev.antigravity.android.core.ui.components.SheetHeader
 import dev.antigravity.android.core.ui.components.SheetKind
 import dev.antigravity.android.core.ui.components.TurningBrandRing
 import dev.antigravity.android.core.ui.components.UsualRingUnderStillMark
-import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -69,9 +65,11 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.CloudRelaySignInWords
+import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.RemoteControlPairingGuide
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
+import dev.antigravity.shared.protocol.ConnectionLifecyclePolicy
 
 /**
  * PocketIon v2 Android Welcome & Onboarding Screen (UE Boards 012, 013, 014, 015):
@@ -94,6 +92,7 @@ fun WelcomeAndPairingScreen(
     isConnecting: Boolean = false,
     statusText: String? = null,
     errorText: String? = null,
+    isDeviceNetworkReachable: Boolean = true,
     isSessionExpired: Boolean = false,
     onCancelConnecting: () -> Unit = {},
     onRetryConnection: (() -> Unit)? = null,
@@ -115,7 +114,7 @@ fun WelcomeAndPairingScreen(
         (errorText?.contains("unauthorized", ignoreCase = true) == true) ||
         (errorText?.contains("expired", ignoreCase = true) == true)
 
-    val cleanedHostName = hostName?.trim()?.takeIf { it.isNotEmpty() }
+    val cleanedHostName = ComputerWords.name(hostName)
     val expiredHeadline = if (cleanedHostName != null) {
         tr(
             "Google sign-in for $cleanedHostName expired",
@@ -127,17 +126,13 @@ fun WelcomeAndPairingScreen(
     val errorBannerTitle = if (resolvedExpired) {
         expiredHeadline
     } else {
-        errorText?.trim().orEmpty()
-    }
-    val errorTechnicalDetail = remember(resolvedExpired, errorText, statusText, errorBannerTitle) {
-        val rawError = errorText?.trim()?.takeIf { it.isNotEmpty() && it != errorBannerTitle }
-        val rawStatus = statusText?.trim()?.takeIf {
-            resolvedExpired && it.isNotEmpty() && it != errorBannerTitle && !it.equals("Session expired", ignoreCase = true)
-        }
-        rawError ?: rawStatus
-    }
-    var isErrorExpanded by rememberSaveable(resolvedExpired, errorTechnicalDetail) {
-        mutableStateOf(resolvedExpired && !errorTechnicalDetail.isNullOrBlank())
+        // The text itself is English and carries codes.
+        ConnectionLifecyclePolicy.formatConciseOfflineReason(
+            isDeviceNetworkReachable = isDeviceNetworkReachable,
+            requiresCloudSignIn = false,
+            errorText = errorText,
+            isChinese = lang.isChinese,
+        )
     }
 
     LaunchedEffect(isConnecting) {
@@ -227,10 +222,7 @@ fun WelcomeAndPairingScreen(
                 )
 
                 Text(
-                    text = tr(
-                        "Connect to Antigravity on your Mac or PC to continue your sessions.",
-                        "连接电脑端的 Antigravity，随时继续你的会话。",
-                    ),
+                    text = UeWords.welcomeLine(lang),
                     style = style.typography.bodyMedium.copy(
                         fontSize = 15.sp,
                         lineHeight = 22.sp,
@@ -276,7 +268,7 @@ fun WelcomeAndPairingScreen(
                 ) {
                     if (resolvedExpired) {
                         PocketIonStatusPill(
-                            text = tr("Session expired", "登录已过期"),
+                            text = UeWords.signInNeeded(lang),
                             slot = PocketIonAccentSlot.CORAL,
                             leadingIcon = Icons.Rounded.Info,
                             onClick = { showConnectSheet = true },
@@ -285,11 +277,8 @@ fun WelcomeAndPairingScreen(
                                 .testTag("badge-welcome-session-expired"),
                         )
                     } else if (!errorText.isNullOrBlank() && !showConnectSheet) {
-                        WelcomeCollapsibleErrorCard(
+                        WelcomeErrorCard(
                             title = errorBannerTitle,
-                            technicalDetail = errorTechnicalDetail,
-                            expanded = isErrorExpanded,
-                            onToggleExpand = { isErrorExpanded = !isErrorExpanded },
                             onRetryConnection = onRetryConnection,
                             modifier = Modifier.widthIn(max = 328.dp),
                         )
@@ -298,7 +287,7 @@ fun WelcomeAndPairingScreen(
                     // Board 014: Hide Get Started behind expired connect sheet; keep accessible when idle or sheet closed
                     if (!resolvedExpired || !showConnectSheet) {
                         PocketIonPrimaryButton(
-                            text = tr("Get Started", "开始使用"),
+                            text = tr("Get started", "开始使用"),
                             onClick = { showConnectSheet = true },
                             size = PocketIonButtonSize.MEDIUM_56,
                             modifier = Modifier
@@ -340,7 +329,7 @@ fun WelcomeAndPairingScreen(
         if (showConnectSheet) {
             PocketIonModalSheet(
                 kind = SheetKind.Short,
-                header = SheetHeader.Title(tr("Connect to Remote Host", "连接远程主机")),
+                header = SheetHeader.Title(UeWords.connectComputer(lang)),
                 onDismiss = { showConnectSheet = false },
                 modifier = Modifier.testTag("sheet-connect-remote-host"),
             ) {
@@ -367,13 +356,10 @@ fun WelcomeAndPairingScreen(
                             modifier = Modifier.semantics { contentDescription = RemoteControlPairingGuide.spoken(whatToDo) },
                         )
 
-                        // Board 014: Collapsible coral error card inside the sheet for expired or error states
+                        // Board 014: Coral error card inside the sheet for expired or error states
                         if (resolvedExpired || !errorText.isNullOrBlank()) {
-                            WelcomeCollapsibleErrorCard(
+                            WelcomeErrorCard(
                                 title = errorBannerTitle,
-                                technicalDetail = errorTechnicalDetail,
-                                expanded = isErrorExpanded,
-                                onToggleExpand = { isErrorExpanded = !isErrorExpanded },
                                 onRetryConnection = onRetryConnection,
                                 modifier = Modifier.fillMaxWidth(),
                             )
@@ -385,7 +371,7 @@ fun WelcomeAndPairingScreen(
                                 verticalArrangement = Arrangement.spacedBy(spacing.s10),
                             ) {
                                 PocketIonPrimaryButton(
-                                    text = tr("Sign in with Google", "使用 Google 登录"),
+                                    text = UeWords.signInToGoogle(lang),
                                     onClick = {
                                         showConnectSheet = false
                                         onCloudRelaySignIn()
@@ -397,7 +383,7 @@ fun WelcomeAndPairingScreen(
                                 )
 
                                 PocketIonSecondaryButton(
-                                    text = tr("Pair via QR Code", "扫描二维码配对"),
+                                    text = tr("Pair via QR code", "扫描二维码配对"),
                                     onClick = {
                                         showConnectSheet = false
                                         onScanQr()
@@ -416,7 +402,7 @@ fun WelcomeAndPairingScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 PocketIonPrimaryButton(
-                                    text = tr("Pair via QR Code", "扫描二维码配对"),
+                                    text = tr("Pair via QR code", "扫描二维码配对"),
                                     onClick = {
                                         showConnectSheet = false
                                         onScanQr()
@@ -429,7 +415,7 @@ fun WelcomeAndPairingScreen(
                                 )
 
                                 PocketIonTextActionButton(
-                                    text = tr("Try Offline Demo", "体验离线演示模式"),
+                                    text = tr("Try offline demo", "体验离线演示"),
                                     onClick = {
                                         showConnectSheet = false
                                         onContinueDemo()
@@ -449,30 +435,16 @@ fun WelcomeAndPairingScreen(
     }
 }
 
-/**
- * Collapsible coral error/expiry diagnostic card (Board 014) with rotating disclosure chevron,
- * optional monospace technical detail (only real state — never fabricated timestamps), and
- * tonal `Retry Connection` pill when direct retry is available.
- */
+/** Coral card with the reason in words (Board 014), and Retry when there is a computer to try again. */
 @Composable
-private fun WelcomeCollapsibleErrorCard(
+private fun WelcomeErrorCard(
     title: String,
-    technicalDetail: String?,
-    expanded: Boolean,
-    onToggleExpand: () -> Unit,
     onRetryConnection: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
-    val reducedMotion = style.reducedMotion
-    val hasExpandableContent = !technicalDetail.isNullOrBlank() || title.length > 48
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        animationSpec = AntigravityMotion.Disclosure.chevronSpec(reducedMotion),
-        label = "welcomeErrorChevron",
-    )
 
     Surface(
         shape = RoundedCornerShape(style.radii.card),
@@ -486,15 +458,7 @@ private fun WelcomeCollapsibleErrorCard(
             verticalArrangement = Arrangement.spacedBy(spacing.s8),
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(
-                        if (hasExpandableContent) {
-                            Modifier.clickable(onClick = onToggleExpand)
-                        } else {
-                            Modifier
-                        },
-                    ),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(spacing.s8),
             ) {
@@ -511,35 +475,8 @@ private fun WelcomeCollapsibleErrorCard(
                         fontWeight = FontWeight.SemiBold,
                     ),
                     color = colors.destructiveForeground,
-                    maxLines = if (expanded) Int.MAX_VALUE else 2,
-                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                if (hasExpandableContent) {
-                    Icon(
-                        imageVector = LineGlyphs.ChevronDown,
-                        contentDescription = null,
-                        tint = colors.destructiveForeground,
-                        modifier = Modifier
-                            .size(style.iconSizes.badge + 1.dp)
-                            .graphicsLayer { rotationZ = chevronRotation },
-                    )
-                }
-            }
-
-            if (!technicalDetail.isNullOrBlank()) {
-                AnimatedVisibility(
-                    visible = expanded,
-                    enter = AntigravityMotion.Disclosure.expandEnterTransition(style.profile, reducedMotion),
-                    exit = AntigravityMotion.Disclosure.collapseExitTransition(reducedMotion),
-                ) {
-                    Text(
-                        text = technicalDetail,
-                        style = style.typography.mono12,
-                        color = colors.inkSecondary,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
             }
 
             if (onRetryConnection != null) {
@@ -565,7 +502,7 @@ private fun WelcomeCollapsibleErrorCard(
                             modifier = Modifier.size(style.iconSizes.row - 1.dp),
                         )
                         Text(
-                            text = tr("Retry Connection", "重试连接"),
+                            text = UeWords.retry(LocalAppLanguage.current),
                             style = style.typography.eyebrow,
                             color = colors.tonalButtonForeground,
                         )

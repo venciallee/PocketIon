@@ -93,6 +93,7 @@ import dev.antigravity.shared.model.CloudRelaySignInPage
 import dev.antigravity.shared.model.CloudRelaySignInPage.Stage
 import dev.antigravity.shared.model.CloudRelaySignInWords
 import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
@@ -229,7 +230,7 @@ private fun SignInBar(address: String, actions: SignInPageActions) {
             Box {
                 PocketIonTopBarIconButton(
                     icon = Icons.Rounded.MoreVert,
-                    contentDescription = tr("More options", "更多选项"),
+                    contentDescription = UeWords.moreOptions(LocalAppLanguage.current),
                     onClick = { isMenuOpen = true },
                     iconSize = style.iconSizes.androidBar,
                     modifier = Modifier.testTag("btn-relay-signin-menu"),

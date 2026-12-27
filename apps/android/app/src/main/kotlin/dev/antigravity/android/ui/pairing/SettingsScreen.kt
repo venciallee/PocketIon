@@ -503,20 +503,20 @@ fun SettingsAndCustomizationsScreen(
                                 connectionState.isCloudOnlyOnline -> tr("Connected to Cloud", "已连接云端")
                                 isGoogleAuthExpired -> tr(
                                     "Google sign-in expired · Tap to sign in again",
-                                    "Google 登录已过期 · 点按重新登录",
+                                    "Google 登录已过期 · 点击重新登录",
                                 )
                                 isNoInternet -> tr(
                                     "No internet connection · Tap to inspect diagnostics",
-                                    "无网络连接 · 点按查看诊断",
+                                    "无网络连接 · 点击查看诊断",
                                 )
                                 isUnpaired -> tr(
                                     "Not paired yet · Tap to scan the QR code on your computer",
-                                    "尚未配对电脑 · 点按扫描电脑上的二维码",
+                                    "尚未配对电脑 · 点击扫描电脑上的二维码",
                                 )
                                 else -> ComputerWords.fill(
                                     tr(
                                         "{name} is offline · Tap to retry or switch computer",
-                                        "{name} 已离线 · 点按重试或切换电脑",
+                                        "{name} 已离线 · 点击重试或切换电脑",
                                     ),
                                     offlineComputerName,
                                     lang,
@@ -608,7 +608,7 @@ fun SettingsAndCustomizationsScreen(
                         // 2. Agent (Permissions, Mid-turn messages)
                         PocketIonPageSection(title = tr("Agent", "Agent")) { PocketIonSegmentedGroup {
                             PocketIonListRow(
-                                title = tr("Permissions", "权限策略"),
+                                title = tr("Permissions", "权限"),
                                 titleWeight = FontWeight.Normal,
                                 trailingValue = activePermissionSummary,
                                 segmentPosition = PocketIonSegmentedPosition.TOP,
@@ -675,7 +675,7 @@ fun SettingsAndCustomizationsScreen(
                                 modifier = Modifier.testTag("row-settings-hosts"),
                             )
                             PocketIonListRow(
-                                title = tr("Versions", "版本兼容"),
+                                title = UeWords.versions(lang),
                                 titleWeight = FontWeight.Normal,
                                 subtitle = versionSubtitle,
                                 subtitleMaxLines = 1,
@@ -954,7 +954,7 @@ fun SettingsAndCustomizationsScreen(
                                         else -> PocketIonBannerTone.OFFLINE
                                     },
                                     actionText = if (!isConnectingHero && !isNoInternet) {
-                                        if (connectionState.isCloudOnlyOnline) tr("Reconnect computer", "重连电脑") else tr("Reconnect", "重连")
+                                        if (connectionState.isCloudOnlyOnline) tr("Reconnect computer", "重新连接电脑") else UeWords.reconnect(lang)
                                     } else null,
                                     onActionClick = if (!isConnectingHero && !isNoInternet) {
                                         {
@@ -1232,7 +1232,7 @@ fun SettingsAndCustomizationsScreen(
                             val diagnosticsSubtitle = when {
                                 syncState.isUsingShortPollingFallback -> tr(
                                     "Using a slower connection · Tap to inspect",
-                                    "正在使用较慢的连接 · 点按查看",
+                                    "正在使用较慢的连接 · 点击查看",
                                 )
                                 recentEventCount > 0 -> tr(
                                     "$recentEventCount recent connection events",
@@ -1842,7 +1842,7 @@ private fun AppearancePreviewCard(
             if (selected) {
                 Icon(
                     imageVector = Icons.Rounded.Check,
-                    contentDescription = tr("Selected", "已选"),
+                    contentDescription = tr("Selected", "已选中"),
                     tint = colors.inkReading,
                     modifier = Modifier.size(style.iconSizes.row),
                 )
@@ -2233,7 +2233,7 @@ private fun SettingsNotificationsSubpage(
                 },
             )
             PocketIonListRow(
-                title = tr("Quiet on manual stop", "手动停止时静音"),
+                title = tr("Quiet on manual stop", "手动停止时不提醒"),
                 subtitle = tr("Skip alert when you stop a run yourself", "由你主动停止运行时不发送提醒"),
                 segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                 leadingContent = {

@@ -527,7 +527,7 @@ fun ProjectRulesAndSkillsScreen(
                     // Plugins in this project section (shown below Skills and on Plugins tab)
                     if ((selectedTabIndex == 0 || selectedTabIndex == 2) && catalog.plugins.isNotEmpty()) {
                         PluginSection(
-                            title = tr("Plugins in this project", "此项目中的插件"),
+                            title = tr("Plugins in this project", "当前项目中的插件"),
                             plugins = catalog.plugins,
                             supportsToggle = catalog.supportsPluginToggle,
                             onToggle = onTogglePlugin,

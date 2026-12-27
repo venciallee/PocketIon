@@ -122,7 +122,7 @@ internal fun PairingScannerPage(
     picture: @Composable BoxScope.() -> Unit = {},
 ) {
     val style = LocalPocketIonStyle.current
-    val title = tr("Pair via QR Code", "扫码配对")
+    val title = tr("Pair via QR code", "扫描二维码配对")
     val enter = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         enter.animateTo(
@@ -226,7 +226,7 @@ private fun CameraPicture(
 @Composable
 private fun PictureButtons(state: PairingScannerState, actions: PairingScannerActions, modifier: Modifier) {
     val spacing = LocalPocketIonStyle.current.spacing
-    val torchState = if (state.isTorchOn) tr("On", "已打开") else tr("Off", "已关闭")
+    val torchState = if (state.isTorchOn) tr("On", "已开启") else tr("Off", "已关闭")
     Row(
         // Each button has 4 of air around it, so the circles end 16 from the sides and 12 from the bottom.
         modifier = modifier.fillMaxWidth().padding(horizontal = spacing.s12, vertical = spacing.s8),

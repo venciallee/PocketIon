@@ -86,6 +86,7 @@ import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 import kotlin.math.ceil
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
@@ -534,7 +535,7 @@ fun HostSwitcherPill(
             }
             Icon(
                 imageVector = LineGlyphs.ChevronDown,
-                contentDescription = tr("Switch host", "切换主机"),
+                contentDescription = UeWords.switchComputer(LocalAppLanguage.current),
                 tint = colors.inkSecondary,
                 modifier = Modifier.size(18.dp),
             )

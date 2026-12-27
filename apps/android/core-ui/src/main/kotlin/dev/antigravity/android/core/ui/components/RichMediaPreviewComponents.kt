@@ -1493,7 +1493,7 @@ internal fun ProgressiveCodePreviewBox(
                     Text(
                         text = tr(
                             "Couldn’t load more. Tap Load more to retry.",
-                            "无法加载更多，点按“加载更多”重试。",
+                            "无法加载更多，点击“加载更多”重试。",
                         ),
                         style = style.typography.bodySmall,
                         color = colors.statusError,
