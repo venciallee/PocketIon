@@ -6026,7 +6026,7 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("sheet-connect-remote-host").assertIsDisplayed()
-        composeRule.onNodeWithText("Sign-in needed").assertIsDisplayed()
+        composeRule.onNodeWithText("Sign in needed").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-welcome-google-signin").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
@@ -11388,7 +11388,7 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("dialog-desktop-only-link").assertIsDisplayed()
-        composeRule.onNodeWithText("View Swarm UI on Desktop").assertIsDisplayed()
+        composeRule.onNodeWithText("View Swarm UI on your computer").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-desktop-only-link-ok").performClick()
         composeRule.waitForIdle()
 
@@ -11528,7 +11528,7 @@ class AndroidInteractiveE2eTest {
             // 1. Steered follow-up must NOT supersede the active WAITING approval dock,
             //    and UE v3 Simple never duplicates a "Needs approval" row inside the transcript.
             composeRule.onNodeWithText("Run this command?", useUnmergedTree = true).assertIsDisplayed()
-            composeRule.onNodeWithText("Waiting for user input.", useUnmergedTree = true).assertDoesNotExist()
+            composeRule.onNodeWithText("Needs approval", useUnmergedTree = true).assertDoesNotExist()
 
             // 2. Once superseded by a real server planner response, the unexecuted WAITING command
             //    must NOT render as a standalone command card under Worked for.
