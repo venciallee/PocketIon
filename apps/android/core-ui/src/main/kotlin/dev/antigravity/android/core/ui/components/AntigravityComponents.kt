@@ -113,7 +113,6 @@ import dev.antigravity.shared.markdown.MarkdownListMarker
 import dev.antigravity.shared.markdown.MarkdownTableAlignment
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.ResolvedEmbedResource
-import dev.antigravity.shared.model.UeWords
 
 /**
  * Resolves the locked semantic status color for a KMP [CortexStepStatus].
