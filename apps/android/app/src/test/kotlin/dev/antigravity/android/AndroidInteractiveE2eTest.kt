@@ -32,6 +32,7 @@ import androidx.compose.ui.test.hasAnyChild
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -1360,7 +1361,7 @@ class AndroidInteractiveE2eTest {
         composeRule.waitUntil(timeoutMillis = 5_000) {
             coordinator.connectionState.value.knownHosts.none { it.instanceId == "demo-offline-3" }
         }
-        composeRule.waitForIdle()
+        waitUntilTagIsGone("settings-host-demo-offline-3")
         composeRule.onNodeWithTag("settings-host-demo-offline-3").assertDoesNotExist()
         composeRule.onNodeWithTag("settings-host-demo-online-mac").assertIsDisplayed()
     }
@@ -1401,7 +1402,7 @@ class AndroidInteractiveE2eTest {
         composeRule.waitUntil(timeoutMillis = 5_000) {
             coordinator.connectionState.value.knownHosts.none { it.instanceId == directHost.instanceId }
         }
-        composeRule.waitForIdle()
+        waitUntilTagIsGone("settings-host-direct-127.0.0.1")
         composeRule.onNodeWithTag("settings-host-direct-127.0.0.1").assertDoesNotExist()
     }
 
@@ -3358,6 +3359,18 @@ class AndroidInteractiveE2eTest {
         assertEquals(0, composeRule.onAllNodesWithTag("chat-step-load-error-banner").fetchSemanticsNodes().size)
     }
 
+    /** What a thread of its own brings is in the store a moment before it is on the page. */
+    private fun waitForTag(tag: String) = composeRule.waitUntil(timeoutMillis = 5_000L) {
+        composeRule.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    private fun waitUntilTagIsGone(tag: String) = composeRule.waitUntil(timeoutMillis = 5_000L) {
+        composeRule.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+    }
+
+    /** The sheet closes when the choice is saved. The store knows it earlier, and a tap in between can get lost. */
+    private fun waitUntilPermissionsClosed() = waitUntilTagIsGone("permissions-preset-popover")
+
     @Test
     fun atc32_localProjectAutoPermissionModeAndRemoteIsolation() {
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
@@ -3383,6 +3396,7 @@ class AndroidInteractiveE2eTest {
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             coordinator.settingsStore.state.value.localPermissionPreset == AgentPermissionPreset.AUTO
         }
+        waitUntilPermissionsClosed()
 
         assertEquals(
             AgentPermissionPreset.AUTO,
@@ -3409,6 +3423,7 @@ class AndroidInteractiveE2eTest {
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             coordinator.settingsStore.state.value.remotePermissionPreset == AgentPermissionPreset.REQUEST_REVIEW
         }
+        waitUntilPermissionsClosed()
 
         assertEquals(
             AgentPermissionPreset.REQUEST_REVIEW,
@@ -3419,7 +3434,6 @@ class AndroidInteractiveE2eTest {
             AgentPermissionPreset.AUTO,
             coordinator.settingsStore.state.value.effectivePermissionPresetFor(cascadeId = null, isRemote = false),
         )
-        composeRule.waitForIdle()
         composeRule.onNodeWithTag("btn-add-context").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("ctx-menu-permission").assertIsDisplayed().performClick()
@@ -3446,6 +3460,9 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("permission-preset-auto").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             coordinator.settingsStore.state.value.localPermissionPreset == AgentPermissionPreset.AUTO
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasTestTag("permission-preset-auto") and isSelected()).fetchSemanticsNodes().isNotEmpty()
         }
         assertEquals(AgentPermissionPreset.AUTO, coordinator.settingsStore.state.value.localPermissionPreset)
 
@@ -3669,6 +3686,11 @@ class AndroidInteractiveE2eTest {
             composeRule.waitUntil(timeoutMillis = 5_000) {
                 coordinator.chatState.value.stepsByCascadeId[cid]?.size == 2 &&
                     !coordinator.chatState.value.isLoadingSteps
+            }
+            // Grey bars that have shown stay for half a second, so the page has the answer later than the store.
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithText("Loaded cleanly on Android", substring = true, useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithText("Loaded cleanly on Android", substring = true, useUnmergedTree = true).assertIsDisplayed()
             assertFalse(coordinator.chatState.value.isLoadingSteps)
@@ -7011,6 +7033,7 @@ class AndroidInteractiveE2eTest {
         composeRule.waitUntil(timeoutMillis = 5_000) {
             coordinator.settingsStore.state.value.effectivePermissionPresetFor(cascadeId = cid, isRemote = false) == AgentPermissionPreset.AUTO
         }
+        waitUntilPermissionsClosed()
         assertEquals(
             AgentPermissionPreset.REQUEST_REVIEW,
             coordinator.settingsStore.state.value.localPermissionPreset,
@@ -7026,6 +7049,7 @@ class AndroidInteractiveE2eTest {
         composeRule.waitUntil(timeoutMillis = 5_000) {
             coordinator.settingsStore.state.value.effectivePermissionPresetFor(cascadeId = cid, isRemote = false) == AgentPermissionPreset.TURBO
         }
+        waitUntilPermissionsClosed()
 
         // Switch back to Request Review via `+` -> Permissions
         composeRule.onNodeWithTag("composer-btn-add-context").performClick()
@@ -7385,7 +7409,7 @@ class AndroidInteractiveE2eTest {
                 getSidecarsCalls.get() > callsBeforePull &&
                     coordinator.workspaceStore.state.value.automations.any { it.id == "auto-pull-digest" }
             }
-            composeRule.waitForIdle()
+            waitForTag("automation-card-auto-pull-digest")
 
             composeRule.onNodeWithTag("automation-card-auto-pull-digest").assertIsDisplayed()
             composeRule.onNodeWithText("Morning PR digest", substring = true).assertIsDisplayed()
@@ -8229,6 +8253,7 @@ class AndroidInteractiveE2eTest {
 
             // 4b. While `cas-live-mention-e2e` is actively streaming: attach a FOLDER mention (`@auth/`),
             // queue the follow-up mid-turn, then Steer it -> verifies FOLDER chip + queued strip + NEXT_INVOCATION wire payload
+            waitForTag("composer-text-input")
             composeRule.onNodeWithTag("composer-text-input").assertIsDisplayed()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 coordinator.isMidTurnStreamingForComposer("cas-live-mention-e2e")
@@ -9163,7 +9188,7 @@ class AndroidInteractiveE2eTest {
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 coordinator.chatState.value.lastFailedSendByCascadeId[failedCid] == null
             }
-            composeRule.waitForIdle()
+            waitUntilTagIsGone("drawer-failed-dot-$failedCid")
 
             assertEquals(null, coordinator.chatState.value.lastFailedSendByCascadeId[failedCid])
             assertEquals(
@@ -10567,7 +10592,7 @@ class AndroidInteractiveE2eTest {
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 coordinator.workspaceStore.state.value.cloudTriggerAuthState.isGlobalOAuthConsentRequired
             }
-            composeRule.waitForIdle()
+            waitForTag("banner-cloud-trigger-oauth-consent")
 
             // 1. Offline OAuth consent callout & Connect CTA render in live mode
             composeRule.onNodeWithTag("banner-cloud-trigger-oauth-consent").assertIsDisplayed()
@@ -13496,7 +13521,7 @@ class AndroidInteractiveE2eTest {
                 trajectoryCalls.get() > callsBeforePull &&
                     coordinator.syncState.value.summaries.any { it.cascadeId == "cascade-home-pull-1" }
             }
-            composeRule.waitForIdle()
+            waitForTag("home-running-item-cascade-home-pull-1")
 
             composeRule.onNodeWithTag("home-running-item-cascade-home-pull-1").assertIsDisplayed()
             composeRule.onNodeWithText("Home pull synced task", substring = true, useUnmergedTree = true).assertIsDisplayed()

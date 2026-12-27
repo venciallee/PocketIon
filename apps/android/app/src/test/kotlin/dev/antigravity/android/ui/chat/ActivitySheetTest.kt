@@ -403,6 +403,7 @@ class ActivitySheetTest {
         host.gate = answer
         val asked = host.calls.size
         composeRule.onNodeWithTag("btn-sheet-retry").performClick()
+        composeRule.waitForIdle()
         composeRule.waitUntil("nobody is asked again", WAIT_MS) { host.calls.size > asked }
         composeRule.onNodeWithTag("activity-failed").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-sheet-retry").assertIsNotEnabled()
