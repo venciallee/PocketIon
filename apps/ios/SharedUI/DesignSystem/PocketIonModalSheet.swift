@@ -124,9 +124,10 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
             .onChange(of: isGrey, initial: true) { _, isGrey in
                 if isGrey { greySince = greySince ?? .now }
             }
-            .onChange(of: RetryRun(isLoading: state.isLoading, retries: retries)) { _, run in
-                if !run.isLoading { retried = nil }
+            .onChange(of: state.isLoading) { _, isLoading in
+                if !isLoading { retried = nil }
             }
+            .task(id: RetryRun(isLoading: state.isLoading, retries: retries)) { await endRetryThatLoadsNothing() }
             .task(id: state.isLoading) { await letGreyRowsGo() }
             .accessibilityAction(.escape) { leave(by: header.wayOut) }
     }
@@ -168,6 +169,18 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
             }
         }
         withAnimation(.easeOut(duration: PocketIonPopupSpec.contentFade)) { self.greySince = nil }
+    }
+
+    /// The list may start to load a moment after the tap: the first page of a stack hears of it one update later. Kotlin has
+    /// the same rule in `PocketIonSheetBody.kt`.
+    private func endRetryThatLoadsNothing() async {
+        guard retried != nil, !state.isLoading else { return }
+        do {
+            try await Task.sleep(for: .seconds(PocketIonSpec.Wait.hold))
+        } catch {
+            return // It loads, or Retry was tapped once more.
+        }
+        retried = nil
     }
 
     private func retry(_ action: () -> Void) {
@@ -315,7 +328,7 @@ public extension PocketIonModalSheet where Pinned == EmptyView {
     }
 }
 
-/// A Retry is over when nothing loads any more, also when it never began to.
+/// Starts the wait for a list to load again: with every Retry, and it ends when the list does.
 private struct RetryRun: Equatable {
     let isLoading: Bool
     let retries: Int
