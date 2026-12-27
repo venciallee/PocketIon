@@ -237,7 +237,7 @@ public enum class HostCapability(
         JETBOX_SUMMARIES -> language.t("Live conversation list", "实时对话列表")
         SIDECAR_AUTOMATIONS -> language.t("Automations", "自动化")
         CONVERSATION_ANNOTATIONS -> language.t("Conversation settings", "对话设置")
-        TURN_DIFF -> language.t("Changed files", "文件变更")
+        TURN_DIFF -> language.t("Changed files", "变更文件")
         GIT_VCS -> language.t("Commit and push", "提交与推送")
         BACKGROUND_TASK_LIST -> language.t("Background tasks", "后台任务")
         CONVERSATION_OVERVIEW -> language.t("Conversation overview", "对话概览")

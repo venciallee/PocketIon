@@ -183,7 +183,7 @@ public data class CloudRelaySignInPage(
 public object CloudRelaySignInWords {
     public fun title(language: AppLanguage): String = language.t("Sign in with Google", "使用 Google 登录")
 
-    public fun reload(language: AppLanguage): String = language.t("Reload", "刷新")
+    public fun reload(language: AppLanguage): String = language.t("Reload", "重新加载")
 
     public fun anotherAccount(language: AppLanguage): String = language.t("Use another account", "换个账号")
 

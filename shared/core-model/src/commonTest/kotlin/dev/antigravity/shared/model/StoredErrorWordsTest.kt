@@ -22,6 +22,7 @@ class StoredErrorWordsTest {
         assertEquals("MacBook Pro 已离线", why("Host is offline", zh))
         assertEquals("MacBook Pro is offline", why("HTTP 503: Selected Antigravity Desktop host is offline"))
         assertEquals("你的电脑已离线", why("Antigravity Desktop is offline or disconnected. Ensure it is open.", zh, computer = null))
+        assertEquals("MacBook Pro is offline", why("Host offline (failed after 5 retries)"))
         // The note knows which computer was asked.
         assertEquals("dev-mac is offline", why("dev-mac is offline"))
         assertEquals("MacBook Pro didn’t answer", why("Request timed out (504). Check whether it arrived before retrying."))
@@ -70,6 +71,9 @@ class StoredErrorWordsTest {
         assertEquals("Couldn’t send", line("Failed to send message."))
         assertEquals("Couldn’t answer the request · disk is full", line("Approval failed: disk is full"))
         assertEquals("无法回应这条请求 · MacBook Pro 没有回应", line("Approval failed: HTTP 504", zh))
+        // The request itself keeps its line when nobody knows a reason.
+        assertEquals("Couldn’t answer the request", StoredErrorWords.unanswered("Could not approve pending action", "MacBook Pro", en))
+        assertEquals("无法回应这条请求 · MacBook Pro 已离线", StoredErrorWords.unanswered("Host is offline", "MacBook Pro", zh))
         assertEquals("Couldn’t load the messages", line("Could not load trajectory steps. Tap retry to reload."))
         assertEquals("无法加载消息", line("Could not load trajectory steps. Tap Retry to reload.", zh))
     }
