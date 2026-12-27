@@ -221,24 +221,25 @@ internal fun ColumnScope.QuestionOverOptions(
     question: @Composable () -> Unit,
     options: (@Composable ColumnScope.() -> Unit)?,
 ) {
+    val spacing = LocalPocketIonStyle.current.spacing
     val scroll = remember(questionKey) { ScrollState(0) }
     val inRoomLeft = Modifier.weight(1f, fill = false).fillMaxWidth()
     // 6dp outer + 10dp inner horizontal padding aligns the radio circles at 16dp with the title and Submit.
-    val inset = Modifier.padding(horizontal = 6.dp)
+    val inset = Modifier.padding(horizontal = spacing.s6)
     if (isAccessibilityTextSize()) {
         Column(
             modifier = inRoomLeft.testTag("question-scroll").verticalScroll(scroll),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(spacing.s12),
         ) {
             question()
-            if (options != null) Column(modifier = inset, verticalArrangement = Arrangement.spacedBy(2.dp), content = options)
+            if (options != null) Column(modifier = inset, verticalArrangement = Arrangement.spacedBy(spacing.s2), content = options)
         }
     } else {
         question()
         if (options != null) {
             Column(
                 modifier = inRoomLeft.heightIn(max = optionsHeight).verticalScroll(scroll).then(inset),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(spacing.s2),
                 content = options,
             )
         }
