@@ -1250,6 +1250,7 @@ public object UeWords {
     public fun pickAnyOf(count: Int, language: AppLanguage): String = language.t("Pick any of $count", "$count 项中任选")
     public fun subagentsBlocked(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count subagent blocked" else "$count subagents blocked", "$count 个子 Agent 受阻")
     public fun pickOneOf(count: Int, language: AppLanguage): String = language.t("Pick one of $count", "$count 项中选一项")
+    public fun steps(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count step" else "$count steps", "$count 步")
     public fun commands(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count command" else "$count commands", "$count 条命令")
     public fun filesRead(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count file read" else "$count files read", "读取 $count 个文件")
     public fun searches(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count search" else "$count searches", "$count 次搜索")

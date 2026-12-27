@@ -1268,6 +1268,7 @@ public enum PocketIonWords {
     public static func pickAnyOf(_ count: Int, _ language: AppLanguage) -> String { language.t("Pick any of \(count)", "\(count) 项中任选") }
     public static func subagentsBlocked(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) subagent blocked" : "\(count) subagents blocked", "\(count) 个子 Agent 受阻") }
     public static func pickOneOf(_ count: Int, _ language: AppLanguage) -> String { language.t("Pick one of \(count)", "\(count) 项中选一项") }
+    public static func steps(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) step" : "\(count) steps", "\(count) 步") }
     public static func commands(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) command" : "\(count) commands", "\(count) 条命令") }
     public static func filesRead(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) file read" : "\(count) files read", "读取 \(count) 个文件") }
     public static func searches(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) search" : "\(count) searches", "\(count) 次搜索") }

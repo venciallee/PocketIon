@@ -896,6 +896,7 @@
       "pickAnyOf": ["Pick any of {n}", "Pick any of {n}", "{n} 项中任选"],
       "subagentsBlocked": ["{n} subagent blocked", "{n} subagents blocked", "{n} 个子 Agent 受阻"],
       "pickOneOf": ["Pick one of {n}", "Pick one of {n}", "{n} 项中选一项"],
+      "steps": ["{n} step", "{n} steps", "{n} 步"],
       "commands": ["{n} command", "{n} commands", "{n} 条命令"],
       "filesRead": ["{n} file read", "{n} files read", "读取 {n} 个文件"],
       "searches": ["{n} search", "{n} searches", "{n} 次搜索"],
