@@ -9347,7 +9347,10 @@ class AndroidInteractiveE2eTest {
             composeRule.waitForIdle()
 
             // UE v3 Simple: full subject renders inline (no divider, no badge, no host/mode line, no Details/Edit)
-            composeRule.onNodeWithText("gh pr create", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("gh pr create -R", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            // "Always allow" covers more than this command, and says what.
+            composeRule.onNodeWithTag("approval-remembers").assertIsDisplayed()
+            composeRule.onNodeWithText("gh pr create", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithTag("approval-command-detail-sheet").assertDoesNotExist()
             composeRule.onNodeWithText("Waiting for your approval below", substring = true, useUnmergedTree = true).assertDoesNotExist()
             composeRule.onNodeWithText("Auto mode", substring = true, useUnmergedTree = true).assertDoesNotExist()
