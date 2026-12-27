@@ -168,7 +168,7 @@ fun WelcomeAndPairingScreen(
                 .graphicsLayer { alpha = heroDimAlpha },
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(modifier = Modifier.weight(0.86f))
+            Spacer(modifier = Modifier.weight(0.6f))
 
             TurningBrandRing(turning = isConnecting) { angle ->
                 PocketIonBrandTile(size = UeSpec.Tile.WELCOME.dp, cornerRadius = radii.xl20, ringRotation = angle)
@@ -197,22 +197,14 @@ fun WelcomeAndPairingScreen(
                         "Your Personal Dev Agent with Antigravity.",
                         "使用 Antigravity 成为你的个人开发助理。",
                     ),
-                    style = style.typography.headline.copy(
-                        fontSize = 18.sp,
-                        lineHeight = 24.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
+                    style = style.typography.titleMedium,
                     color = colors.inkReading,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.widthIn(max = 312.dp),
                 )
 
                 Text(
                     text = UeWords.welcomeLine(lang),
-                    style = style.typography.bodyMedium.copy(
-                        fontSize = 15.sp,
-                        lineHeight = 22.sp,
-                    ),
+                    style = style.typography.bodyLarge,
                     color = colors.inkSecondary,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.widthIn(max = 304.dp),
@@ -255,7 +247,7 @@ fun WelcomeAndPairingScreen(
                     if (isSessionExpired) {
                         PocketIonStatusPill(
                             text = UeWords.signInNeeded(lang),
-                            slot = PocketIonAccentSlot.CORAL,
+                            slot = PocketIonAccentSlot.AMBER,
                             leadingIcon = Icons.Rounded.Info,
                             onClick = { showConnectSheet = true },
                             modifier = Modifier

@@ -6,7 +6,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -65,21 +64,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.BuildConfig
@@ -154,73 +147,6 @@ internal fun openPlayStoreListing(context: Context, openWebFallback: (String) ->
     }.getOrDefault(false)
     if (!openedMarket) {
         openWebFallback(PocketIonAppMetadata.GOOGLE_PLAY_STORE_URL)
-    }
-}
-
-/**
- * Reusable PocketIon wordmark with custom geometric serif capital `I` (distinct from `l`)
- * and unified screen-reader/UI-test text semantics.
- */
-@Composable
-fun PocketIonWordmark(
-    fontSize: TextUnit = LocalPocketIonStyle.current.typography.titleLarge.fontSize,
-    fontWeight: FontWeight = FontWeight.Bold,
-    color: Color = LocalPocketIonStyle.current.colors.inkReading,
-    modifier: Modifier = Modifier,
-) {
-    val style = LocalPocketIonStyle.current
-    val stemWidthDp = (fontSize.value * 0.46f).coerceAtLeast(6.8f).dp
-    val stemHeightDp = (fontSize.value * 0.72f).coerceAtLeast(10.5f).dp
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.clearAndSetSemantics {
-            text = AnnotatedString(PocketIonAppMetadata.DISPLAY_NAME)
-        },
-    ) {
-        Text(
-            text = "Pocket",
-            style = style.typography.titleLarge.copy(
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-            ),
-            color = color,
-        )
-        Canvas(
-            modifier = Modifier
-                .padding(horizontal = 0.8.dp)
-                .size(width = stemWidthDp, height = stemHeightDp),
-        ) {
-            val barH = (size.height * 0.145f).coerceAtLeast(1.6f)
-            val stemW = (size.width * 0.27f).coerceAtLeast(1.8f)
-            val barW = size.width * 0.88f
-            val barX = (size.width - barW) / 2f
-            val stemX = (size.width - stemW) / 2f
-            drawRoundRect(
-                color = color,
-                topLeft = Offset(barX, 0f),
-                size = Size(barW, barH),
-                cornerRadius = CornerRadius(1f, 1f),
-            )
-            drawRect(
-                color = color,
-                topLeft = Offset(stemX, 0f),
-                size = Size(stemW, size.height),
-            )
-            drawRoundRect(
-                color = color,
-                topLeft = Offset(barX, size.height - barH),
-                size = Size(barW, barH),
-                cornerRadius = CornerRadius(1f, 1f),
-            )
-        }
-        Text(
-            text = "on",
-            style = style.typography.titleLarge.copy(
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-            ),
-            color = color,
-        )
     }
 }
 
@@ -392,7 +318,7 @@ fun AboutPocketIonScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = minViewportHeight)
-                            .padding(horizontal = spacing.s12)
+                            .padding(horizontal = spacing.s16)
                             .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s24),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.SpaceBetween,
@@ -411,9 +337,9 @@ fun AboutPocketIonScreen(
                                 verticalArrangement = Arrangement.spacedBy(spacing.s10),
                             ) {
                                 PocketIonBrandTile(size = UeSpec.Tile.ABOUT.dp, cornerRadius = radii.lg16)
-                                PocketIonWordmark(
-                                    fontSize = style.typography.titleLarge.fontSize,
-                                    fontWeight = FontWeight.Bold,
+                                Text(
+                                    text = PocketIonAppMetadata.DISPLAY_NAME,
+                                    style = style.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                                     color = colors.inkReading,
                                 )
                                 Text(
@@ -673,7 +599,7 @@ fun AboutFeaturesScreen(
                 .padding(innerPadding)
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = spacing.s12)
+                .padding(horizontal = spacing.s16)
                 .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s28),
             verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
         ) {
@@ -682,7 +608,7 @@ fun AboutFeaturesScreen(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(radii.card),
-                    color = colors.surfaceElevated,
+                    color = colors.surfaceRowBox,
                 ) {
                     Column(
                         modifier = Modifier.padding(spacing.s16),
@@ -741,7 +667,7 @@ fun AboutFeaturesScreen(
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = pocketIonSegmentedShape(pos),
-                            color = colors.surfaceElevated,
+                            color = colors.surfaceRowBox,
                         ) {
                             Row(
                                 modifier = Modifier
@@ -861,7 +787,7 @@ fun OpenSourceLicensesScreen(
                     .padding(innerPadding)
                     .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = spacing.s12)
+                    .padding(horizontal = spacing.s16)
                     .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s28),
                 verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
             ) {
@@ -872,7 +798,6 @@ fun OpenSourceLicensesScreen(
                     ),
                     style = style.typography.secondary,
                     color = colors.inkSecondary,
-                    modifier = Modifier.padding(horizontal = spacing.s4),
                 )
 
                 sections.forEach { section ->
