@@ -34,6 +34,18 @@ class AutomationMentionsTest {
     }
 
     @Test
+    fun aNameInsideAnotherWordIsNotNamed() {
+        val sync = item("auto-1", "Sync")
+        mapOf(
+            "The files are synchronized." to false,
+            "I ran the async job." to false,
+            "Resync done, then Sync ran." to true,
+            "`Sync` runs at nine." to true,
+            "已创建Sync自动化" to true,
+        ).forEach { (prose, isNamed) -> assertEquals(isNamed, AutomationMentions.isNamed(sync, prose), prose) }
+    }
+
+    @Test
     fun aReplySpeaksOfTheAutomationOnItsOwnComputer() {
         // The config was copied, so id and title are the same. The other computer is first in the list.
         val there = item("auto-new", "Nightly changelog", "mac-b")

@@ -351,6 +351,8 @@ class DesignSystemAndPlatformUnitTest {
         val stepOnly = openEnded.copy(runningTaskCount = 1, activeToolAction = "Running · Step 3")
         assertEquals("正在处理…", AndroidLiveUpdateBuilder.buildRenderSpec(stepOnly, isChinese = true).subtitle)
         assertEquals(UeWords.nowWorking(AppLanguage.ENGLISH), AndroidLiveUpdateBuilder.buildRenderSpec(stepOnly).subtitle)
+        val queued = stepOnly.copy(activeToolAction = "Queued · Will send when back online")
+        assertEquals("已排队", AndroidLiveUpdateBuilder.buildRenderSpec(queued, isChinese = true).subtitle)
 
         // Multiple waiting confirmations & multiple completed tasks (EN + ZH)
         val multiWaiting = waiting.copy(waitingTaskCount = 2, runningTaskCount = 1)

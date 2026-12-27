@@ -8,7 +8,7 @@ import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.UeConversationState
 import dev.antigravity.shared.model.UeWords
-import dev.antigravity.shared.model.statusNotesOf
+import dev.antigravity.shared.model.statusNoteOf
 
 /**
  * The second line of a conversation in Home's lists: first its state or what it does now, then the computer, then the rest
@@ -29,7 +29,7 @@ internal object HomeRowLine {
     /** What was said last, else what the computer adds to the state, else the number of steps. */
     fun detail(summary: CascadeSummary, language: AppLanguage): String? {
         summary.lastMessagePreview?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
-        val notes = statusNotesOf(summary.statusSubtitle)
+        val notes = statusNoteOf(summary.statusSubtitle, language)
         return when {
             notes != null -> notes
             summary.status == CortexStepStatus.ERROR || summary.stepCount <= 0 -> null

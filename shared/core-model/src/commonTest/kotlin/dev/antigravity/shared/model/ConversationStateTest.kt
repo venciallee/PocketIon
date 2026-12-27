@@ -149,4 +149,36 @@ class ConversationStateTest {
         )
         assertEquals(lines, lines.mapValues { (line, _) -> statusNotesOf(line) })
     }
+
+    /** The same tables as `ConversationNoteTests.swift`. */
+    @Test
+    fun waitingStoppedAndDeniedHaveWordsOfTheirOwn() {
+        val notes = mapOf(
+            "Queued · Waiting to start" to ("Queued" to "已排队"),
+            "Queued · Will send when back online" to ("Queued" to "已排队"),
+            "Stopped · 12 steps" to ("Stopped" to "已停止"),
+            "Denied · Awaiting instructions" to ("Denied" to "已拒绝"),
+            "Done · 6 files changed" to ("6 files changed" to "6 files changed"),
+            "Done · 18 steps" to (null to null),
+            "" to (null to null),
+        )
+        assertEquals(
+            notes,
+            notes.mapValues { (line, _) -> statusNoteOf(line, AppLanguage.ENGLISH) to statusNoteOf(line, AppLanguage.ZH_HANS) },
+        )
+    }
+
+    @Test
+    fun aRunningConversationSaysThatItWaitsOnlyWhenItDoes() {
+        val work = mapOf(
+            "Queued · Will send when back online" to "已排队",
+            "Running · Step 3" to "正在处理…",
+            "" to "正在处理…",
+            "Stopped · 12 steps" to "正在处理…",
+            "Denied · Awaiting instructions" to "正在处理…",
+            "Reading the settings pages" to "Reading the settings pages",
+            "Stopped the old server" to "Stopped the old server",
+        )
+        assertEquals(work, work.mapValues { (line, _) -> workOf(line, AppLanguage.ZH_HANS) })
+    }
 }

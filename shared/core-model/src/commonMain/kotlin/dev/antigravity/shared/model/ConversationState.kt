@@ -62,6 +62,28 @@ public fun statusNotesOf(statusSubtitle: String): String? =
         .joinToString(STATUS_SEPARATOR)
         .ifEmpty { null }
 
+/**
+ * What a conversation says beside its state, in the app's language: that it waits, that you ended it, else what the
+ * computer adds. The computer's line and the lines the app writes itself are English, so no page shows them as they are.
+ *
+ * Mirrored by `ConversationNote.swift`.
+ */
+public fun statusNoteOf(line: String, language: AppLanguage): String? = when (firstWordsOf(line)) {
+    "queued" -> UeWords.queued(language)
+    "stopped" -> UeWords.stopped(language)
+    "denied" -> UeWords.denied(language)
+    else -> statusNotesOf(line)
+}
+
+/** What a running conversation does now. [line] is the agent's own sentence or the computer's line. */
+public fun workOf(line: String, language: AppLanguage): String {
+    // Its helpers can go on after your Stop or Deny.
+    val wasEnded = firstWordsOf(line) in setOf("stopped", "denied")
+    return (if (wasEnded) null else statusNoteOf(line, language)) ?: UeWords.nowWorking(language)
+}
+
+private fun firstWordsOf(line: String): String = line.substringBefore(STATUS_SEPARATOR).trim().lowercase()
+
 private const val STATUS_SEPARATOR = " · "
 private val stateWords = setOf(
     "done", "idle", "new reply", "error", "failed", "stopped",

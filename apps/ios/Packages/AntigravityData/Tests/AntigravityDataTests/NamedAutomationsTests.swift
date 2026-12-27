@@ -73,6 +73,20 @@ struct AutomationMentionsTests {
         #expect(named([unnamed], on: "mac-b").isEmpty)
     }
 
+    @Test("A name inside another word is not named", arguments: [
+        ("The files are synchronized.", false),
+        ("I ran the async job.", false),
+        ("Resync done, then Sync ran.", true),
+        ("`Sync` runs at nine.", true),
+        ("已创建Sync自动化", true),
+    ])
+    func wholeWords(_ prose: String, _ isNamed: Bool) {
+        let sync = AutomationItem(
+            id: "auto-1", title: "Sync", projectSlug: "", scheduleSummary: "", section: .scheduled, nextRunText: "", lastRunText: ""
+        )
+        #expect(AutomationMentions.allNamed(in: prose, from: [sync]).isEmpty != isNamed)
+    }
+
     @Test("Words for something that runs by itself, in both languages", arguments: [
         ("I created an automation for you.", true),
         ("It runs every weekday at 9:00.", true),

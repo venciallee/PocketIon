@@ -21,7 +21,7 @@ import dev.antigravity.shared.model.NotificationTransitionPolicy
 import dev.antigravity.shared.model.UeConversationState
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.conversationState
-import dev.antigravity.shared.model.statusNotesOf
+import dev.antigravity.shared.model.workOf
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
@@ -922,10 +922,9 @@ object AndroidLiveUpdateBuilder {
         phase: LiveProgressPhase,
         isChinese: Boolean,
     ): String {
-        val trimmed = rawAction.trim()
-        // `Running · Step 3`: the card says itself that it works, in its own language.
-        if (phase == LiveProgressPhase.RUNNING && trimmed.isNotEmpty() && statusNotesOf(trimmed) == null) {
-            return UeWords.nowWorking(language(isChinese))
+        // `Running · Step 3`, `Queued · Waiting to start`: the card says it itself, in its own language.
+        val trimmed = rawAction.trim().let { line ->
+            if (phase == LiveProgressPhase.RUNNING && line.isNotEmpty()) workOf(line, language(isChinese)) else line
         }
         if (!isChinese) return trimmed
         val lower = trimmed.lowercase()

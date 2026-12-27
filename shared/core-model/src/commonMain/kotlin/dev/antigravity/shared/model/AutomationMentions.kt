@@ -9,6 +9,7 @@ public object AutomationMentions {
     /** A shorter id or title is a word like any other. */
     private const val LEAST_ID_LENGTH = 6
     private const val LEAST_TITLE_LENGTH = 4
+    private const val FIRST_OF_EAST_ASIA = '\u2E80'
 
     private val words = Regex(
         listOf(
@@ -46,9 +47,22 @@ public object AutomationMentions {
     public fun isNamed(automation: AutomationItem, prose: String): Boolean {
         val id = automation.id
         val title = automation.title.trim()
-        return (id.length >= LEAST_ID_LENGTH && prose.contains(id, ignoreCase = true)) ||
-            (title.length >= LEAST_TITLE_LENGTH && prose.contains(title, ignoreCase = true))
+        return (id.length >= LEAST_ID_LENGTH && prose.says(id)) || (title.length >= LEAST_TITLE_LENGTH && prose.says(title))
     }
+
+    /** As words of its own: `Sync` is not named by "synchronized". */
+    private fun String.says(name: String): Boolean {
+        var at = indexOf(name, ignoreCase = true)
+        while (at >= 0) {
+            if (!isOneWord(getOrNull(at - 1), name.first()) && !isOneWord(name.last(), getOrNull(at + name.length))) return true
+            at = indexOf(name, at + 1, ignoreCase = true)
+        }
+        return false
+    }
+
+    /** Chinese puts nothing between its words, so its characters never go on with a name. */
+    private fun isOneWord(left: Char?, right: Char?): Boolean =
+        listOf(left, right).all { it != null && it.isLetterOrDigit() && it < FIRST_OF_EAST_ASIA }
 
     /**
      * What [named] finds, without those an earlier reply named already: there is one card for each automation, never one

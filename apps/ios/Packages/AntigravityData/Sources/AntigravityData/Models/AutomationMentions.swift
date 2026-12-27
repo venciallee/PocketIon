@@ -32,10 +32,33 @@ public enum AutomationMentions {
         let prose = prose.lowercased()
         return automations.filter { item in
             let title = item.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            return (item.id.count >= leastIdLength && prose.contains(item.id.lowercased()))
-                || (title.count >= leastTitleLength && prose.contains(title))
+            return (item.id.count >= leastIdLength && says(item.id.lowercased(), in: prose))
+                || (title.count >= leastTitleLength && says(title, in: prose))
         }
     }
+
+    /// As words of its own: `Sync` is not named by "synchronized".
+    private static func says(_ name: String, in prose: String) -> Bool {
+        guard let first = name.first, let last = name.last else { return false }
+        var from = prose.startIndex
+        while let found = prose.range(of: name, options: .literal, range: from..<prose.endIndex) {
+            let before = found.lowerBound > prose.startIndex ? prose[prose.index(before: found.lowerBound)] : nil
+            let after = found.upperBound < prose.endIndex ? prose[found.upperBound] : nil
+            if !isOneWord(before, first), !isOneWord(last, after) { return true }
+            from = prose.index(after: found.lowerBound)
+        }
+        return false
+    }
+
+    /// Chinese puts nothing between its words, so its characters never go on with a name.
+    private static func isOneWord(_ left: Character?, _ right: Character?) -> Bool {
+        [left, right].allSatisfy { character in
+            guard let character, let scalar = character.unicodeScalars.first else { return false }
+            return (character.isLetter || character.isNumber) && scalar.value < firstOfEastAsia
+        }
+    }
+
+    private static let firstOfEastAsia: UInt32 = 0x2E80
 
     /// What `named` finds, without those an earlier reply named already: there is one card for each automation, never one
     /// further down.

@@ -1242,15 +1242,15 @@ public struct StepInlineApprovalCardView: View {
                         }
 
                         if let remembers = info.remembersPattern, !remembers.isEmpty {
-                            HStack(spacing: 4) {
+                            HStack(alignment: .firstTextBaseline, spacing: 4) {
                                 Text(lang.t("Remembers", "将记住"))
                                     .pocketIonFont(.caption1, maxPointSize: PocketIonRowText.caption)
                                     .foregroundStyle(AntigravityTheme.inkMuted)
                                 Text(remembers)
                                     .pocketIonFont(.monoSmall, maxPointSize: PocketIonRowText.caption)
                                     .foregroundStyle(AntigravityTheme.inkSecondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
+                                    // All of it: this is what the computer will allow without a question.
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                             .frame(maxWidth: .infinity, alignment: .center)
                             .accessibilityIdentifier("label-approval-remembers-\(step.stepIndex)")

@@ -272,7 +272,7 @@ import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.UserGreetingFormatter
-import dev.antigravity.shared.model.statusNotesOf
+import dev.antigravity.shared.model.workOf
 import dev.antigravity.shared.protocol.ConnectionErrorWords
 import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
@@ -575,7 +575,6 @@ fun AgentsHomeScreen(
             onOpenConversation(id)
         }
     }
-    val workingLabel = UeWords.nowWorking(lang)
     fun runningWork(summary: CascadeSummary, focus: String?): String {
         if (summary.isBackgroundWorking) {
             val bgCount = summary.effectiveRunningBackgroundTaskCount
@@ -584,7 +583,7 @@ fun AgentsHomeScreen(
                 "$bgCount 个后台任务运行中",
             )
         }
-        return statusNotesOf(focus ?: summary.statusSubtitle) ?: workingLabel
+        return workOf(focus ?: summary.statusSubtitle, lang)
     }
     val scopedSummaries = remember(
         syncState.summaries,

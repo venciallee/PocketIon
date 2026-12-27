@@ -11520,7 +11520,7 @@ public class AntigravityCoreCoordinator(
                 conversationSyncStore.upsertSummary(
                     summary.copy(
                         status = if (allow) CortexStepStatus.IN_PROGRESS else CortexStepStatus.CANCELLED,
-                        statusSubtitle = if (allow) "Running · Approved action" else "Denied · Awaiting instructions",
+                        statusSubtitle = if (allow) "Running" else "Denied · Awaiting instructions",
                         pendingInteractionTitle = null,
                         pendingWaitingSteps = emptyList(),
                         blockedSubagentCount = 0,
