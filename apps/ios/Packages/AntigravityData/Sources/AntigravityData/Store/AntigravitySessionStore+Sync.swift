@@ -5604,7 +5604,7 @@ extension AntigravitySessionStore {
 
         let effective = stepsByCascadeId[cascadeId] ?? commitOutcome.steps
         if !isVerificationMode && effective.count > 40 {
-            await activeDisplayProjectionTasks[cascadeId]?.value
+            await waitForProjection(of: cascadeId)
         } else {
             harvestEmbedResources(from: effective)
         }
@@ -6402,7 +6402,7 @@ extension AntigravitySessionStore {
                 }
 
                 if !self.isVerificationMode && effective.count > 40 {
-                    await self.activeDisplayProjectionTasks[cascadeId]?.value
+                    await self.waitForProjection(of: cascadeId)
                 } else {
                     self.harvestEmbedResources(from: effective)
                 }

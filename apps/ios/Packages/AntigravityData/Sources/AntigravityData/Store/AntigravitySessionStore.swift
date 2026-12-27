@@ -474,16 +474,12 @@ public final class AntigravitySessionStore {
                             continue
                         }
                     } else {
-                        activeDisplayProjectionTasks[cid]?.cancel()
-                        activeDisplayProjectionTasks.removeValue(forKey: cid)
-                        projectionEpochByCascadeId[cid] = (projectionEpochByCascadeId[cid] ?? 0) &+ 1
+                        cancelChatProjection(of: cid)
                         displayItemsCacheByCascadeId.removeValue(forKey: cid)
                         lastProjectionIdentityByCascadeId[cid] = identityKey
                     }
                 } else {
-                    activeDisplayProjectionTasks[cid]?.cancel()
-                    activeDisplayProjectionTasks.removeValue(forKey: cid)
-                    projectionEpochByCascadeId[cid] = (projectionEpochByCascadeId[cid] ?? 0) &+ 1
+                    cancelChatProjection(of: cid)
                     displayItemsCacheByCascadeId.removeValue(forKey: cid)
                     foldedTimelineByCascadeId.removeValue(forKey: cid)
                     lastProjectionIdentityByCascadeId.removeValue(forKey: cid)
@@ -2247,8 +2243,16 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var lastProjectionIdentityByCascadeId: [String: String] = [:]
     @ObservationIgnored public internal(set) var stepContentRevisionByCascadeId: [String: UInt64] = [:]
     @ObservationIgnored internal var stepsStreamingDigestCacheByCascadeId: [String: StepsStreamingDigest] = [:]
+    /// Grows with every projection that starts, and when the running one lost its conversation.
     @ObservationIgnored internal var projectionEpochByCascadeId: [String: UInt64] = [:]
+    /// The one projection that runs per conversation (`AntigravitySessionStore+ChatProjection.swift`).
     @ObservationIgnored internal var activeDisplayProjectionTasks: [String: Task<Void, Never>] = [:]
+    /// The newest request made while another projection runs. It starts when that one is done.
+    @ObservationIgnored internal var waitingProjectionByCascadeId: [String: ChatProjectionRequest] = [:]
+    /// Content revision the last finished projection was made from, shown or not.
+    @ObservationIgnored internal var projectedContentRevisionByCascadeId: [String: UInt64] = [:]
+    /// Content revision of the items that are on screen: older ones never replace them.
+    @ObservationIgnored internal var shownContentRevisionByCascadeId: [String: UInt64] = [:]
     @ObservationIgnored internal var isApplyingPrecomputedSteps: Bool = false
     @ObservationIgnored internal var detailRepairTasksByCascadeId: [String: Task<Void, Never>] = [:]
     @ObservationIgnored public internal(set) var repairingStepDetailCascadeIds: Set<String> = []
@@ -2584,98 +2588,6 @@ public final class AntigravitySessionStore {
         return merged
     }
 
-    /// Schedules off-main canonicalization, `buildDisplayItems`, and embed harvesting via `SessionProjectionEngine`,
-    /// publishing the immutable snapshot back on `@MainActor` only if no newer epoch or content revision has superseded it.
-    internal func scheduleOffMainChatProjection(
-        cascadeId: String,
-        steps: [CascadeStep],
-        includeEmbedHarvest: Bool = true,
-        applyStepsToStore: Bool = true,
-        expectedContentRevision: UInt64? = nil,
-        expectedIdentityKey: String? = nil
-    ) {
-        guard !cascadeId.isEmpty else { return }
-        let nextEpoch = (projectionEpochByCascadeId[cascadeId] ?? 0) &+ 1
-        projectionEpochByCascadeId[cascadeId] = nextEpoch
-        let capturedRevision = expectedContentRevision ?? (stepContentRevisionByCascadeId[cascadeId] ?? 0)
-        let capturedIdentity = expectedIdentityKey ?? currentProjectionIdentityKey(for: cascadeId)
-        activeDisplayProjectionTasks[cascadeId]?.cancel()
-        let engine = projectionEngine
-        let foldInput = turnFoldInputForNextItems(of: cascadeId)
-        let foldGeneration = turnFoldTracker.generation
-        let delayHook = projectionDelayHookForTesting
-        activeDisplayProjectionTasks[cascadeId] = Task(priority: .userInitiated) { [weak self] in
-            if let delayHook {
-                await delayHook(cascadeId)
-            }
-            let projection = await engine.buildChatProjection(
-                cascadeId: cascadeId,
-                steps: steps,
-                epoch: nextEpoch,
-                includeEmbedHarvest: includeEmbedHarvest,
-                foldInput: foldInput
-            )
-            await MainActor.run { [weak self] in
-                guard let self else { return }
-                defer {
-                    if self.projectionEpochByCascadeId[cascadeId] == nextEpoch {
-                        self.activeDisplayProjectionTasks.removeValue(forKey: cascadeId)
-                    }
-                }
-                guard !Task.isCancelled,
-                      let projection,
-                      self.projectionEpochByCascadeId[cascadeId] == nextEpoch,
-                      self.currentProjectionIdentityKey(for: cascadeId) == capturedIdentity else {
-                    return
-                }
-                let latestRev = self.stepContentRevisionByCascadeId[cascadeId] ?? 0
-                if latestRev != capturedRevision {
-                    // Content revision advanced while off-main projection was running:
-                    // NEVER overwrite `stepsByCascadeId` or `displayItemsCacheByCascadeId` with stale data!
-                    // Re-schedule projection from the latest committed steps instead.
-                    if let latestSteps = self.stepsByCascadeId[cascadeId], !latestSteps.isEmpty {
-                        self.scheduleOffMainChatProjection(
-                            cascadeId: cascadeId,
-                            steps: latestSteps,
-                            includeEmbedHarvest: includeEmbedHarvest,
-                            applyStepsToStore: false,
-                            expectedContentRevision: latestRev,
-                            expectedIdentityKey: capturedIdentity
-                        )
-                    }
-                    return
-                }
-                self.displayItemsCacheByCascadeId[cascadeId] = projection.displayItems
-                self.publishFoldedTimeline(projection.foldedTimeline, for: cascadeId, generation: foldGeneration)
-                self.lastProjectionIdentityByCascadeId[cascadeId] = capturedIdentity
-                if applyStepsToStore {
-                    let oldWaiting = (self.stepsByCascadeId[cascadeId] ?? []).filter(\.isWaitingForUser).map(\.stepIndex)
-                    self.isApplyingPrecomputedSteps = true
-                    self.stepsByCascadeId[cascadeId] = projection.canonicalSteps
-                    self.isApplyingPrecomputedSteps = false
-                    if let onWatchCompanionStateDidChange = self.onWatchCompanionStateDidChange {
-                        let newWaiting = projection.canonicalSteps.filter(\.isWaitingForUser).map(\.stepIndex)
-                        onWatchCompanionStateDidChange(oldWaiting != newWaiting)
-                    }
-                }
-                for embed in projection.harvestedEmbeds {
-                    if self.resolvedEmbedCache[embed.normalizedPath]?.textContent != embed.textContent {
-                        self.storeResolvedEmbedInCache(embed)
-                    }
-                }
-                self.displayItemsRevisionByCascadeId[cascadeId] = (self.displayItemsRevisionByCascadeId[cascadeId] ?? 0) &+ 1
-                self.recordConsistencyCheckpoint(
-                    cascadeId: cascadeId,
-                    layer: .displayItems,
-                    writeSemantics: self.lastWriteSemanticsByCascadeId[cascadeId] ?? "PROJECTION",
-                    readSource: self.lastReadSourceByCascadeId[cascadeId],
-                    coveredIntervals: CascadeStep.coveredStepIntervals(in: projection.canonicalSteps),
-                    missingGaps: [],
-                    reason: "projection_published_rev:\(capturedRevision)"
-                )
-            }
-        }
-    }
     @ObservationIgnored internal var activeStepSyncCascadeId: String? = nil
     @ObservationIgnored internal var activeStepSyncPollsUntilIdle: Bool = false
     @ObservationIgnored internal var activeForegroundStepSyncCount: Int = 0

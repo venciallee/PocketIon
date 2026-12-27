@@ -1224,6 +1224,7 @@ extension AntigravitySessionStore {
                 from: CascadeStep.canonicalizeSteps(Array(steps.suffix(40)))
             )
             displayItemsCacheByCascadeId[cid] = tailFallback
+            shownContentRevisionByCascadeId[cid] = stepContentRevisionByCascadeId[cid] ?? 0
             lastProjectionIdentityByCascadeId[cid] = identityKey
             return tailFallback
         }
