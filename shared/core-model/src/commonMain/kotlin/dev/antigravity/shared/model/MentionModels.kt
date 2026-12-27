@@ -512,8 +512,8 @@ public object MentionContextEngine {
         if (titleLower.startsWith(queryLower)) return 1
         if (titleLower.contains(queryLower)) return 2
         if (hay.contains(queryLower)) return 3
+        // Only the name: the letters of nearly every word are somewhere in a long path, in that order.
         if (isSubsequence(queryLower, titleLower)) return 4
-        if (isSubsequence(queryLower, hay)) return 5
         return null
     }
 
