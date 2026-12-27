@@ -23,6 +23,7 @@ actor WatchSyncEngineDouble: AntigravityKmpEnginePort {
     private var landsFailedWrites = false
     private var earlierPageCap = Int.max
     private var sendError: AntigravityRPCError?
+    private var losesAnswersToSends = false
     private(set) var tailReads = 0
     private(set) var earlierReads: [Range<Int>] = []
     private(set) var approvalReads = 0
@@ -45,6 +46,11 @@ actor WatchSyncEngineDouble: AntigravityKmpEnginePort {
 
     func failSends(with error: AntigravityRPCError?) {
         sendError = error
+    }
+
+    /// Nobody can say whether a message arrived.
+    func loseAnswersToSends() {
+        losesAnswersToSends = true
     }
 
     func append(_ step: CascadeStep) {
@@ -197,6 +203,15 @@ actor WatchSyncEngineDouble: AntigravityKmpEnginePort {
         clientMessageId: String?
     ) async throws -> KmpSendMessageResult {
         if let sendError { throw sendError }
+        if losesAnswersToSends {
+            return KmpSendMessageResult(
+                resolvedCascadeId: cascadeId,
+                dispatchedLive: false,
+                queuedInOutbox: false,
+                errorMessage: "SendUserCascadeMessage timed out",
+                deliveryOutcomeUnknown: true
+            )
+        }
         return record(cascadeId, message, attachments.count, deliveryStrategy, clientMessageId)
     }
 

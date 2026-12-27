@@ -651,6 +651,28 @@ struct P0TopLoadingFeedbackTests {
         #expect(store.earlierHistoryLoadFailureByCascadeId[cid] == nil)
     }
 
+    @Test("The phone is online and the computer of the conversation is not: nobody is asked, and the top says so")
+    @MainActor
+    func offlineComputerIsNotAskedForEarlierMessages() {
+        let cid = "cas-offline-computer"
+        let store = makeTestStore(cascadeId: cid, initialRange: 50..<100, knownTotalStepCount: 100, engine: TopFeedbackMockKmpEngine())
+        store.isVerificationMode = false
+        store.hasPairedBackend = true
+        let computer = RelayInstanceInfo(uuid: "host-topfb-1", name: "Demo Mac", version: "2.38.0", status: .connected)
+
+        store.availableRelayInstances = [computer.withStatus(.disconnected)]
+        #expect(store.isDeviceNetworkReachable)
+        #expect(!store.canAskForEarlierMessages(of: cid))
+        #expect(store.canAskForEarlierMessages(of: "cas-other"), "Only the open conversation is known to be on that computer")
+        let decision = evaluateAtTop(store, cascadeId: cid, oldest: 50, total: 100)
+        #expect(decision.remotePrefetchPlan.action == .none)
+        #expect(decision.topState.phase == .offlineCachedOnly)
+
+        store.availableRelayInstances = [computer]
+        #expect(store.canAskForEarlierMessages(of: cid))
+        #expect(evaluateAtTop(store, cascadeId: cid, oldest: 50, total: 100).topState.phase == .loadingRemote)
+    }
+
     @Test("Strict state isolation: initial load, latest sync, and earlier pagination never clobber one another")
     @MainActor
     func strictIndependenceBetweenInitialLoadLatestSyncAndEarlierPaging() async {

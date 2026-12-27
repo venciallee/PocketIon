@@ -1,14 +1,12 @@
 package dev.antigravity.android.core.ui.components
 
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,23 +34,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.IndeterminateCheckBox
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -64,14 +56,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -97,6 +90,7 @@ import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
+import dev.antigravity.shared.model.UeSpec
 import kotlin.math.ceil
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
@@ -107,14 +101,7 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
-import kotlinx.coroutines.delay
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import dev.antigravity.shared.markdown.AntigravityMarkdownParser
 import dev.antigravity.shared.markdown.MarkdownAlertKind
 import dev.antigravity.shared.markdown.MarkdownBlock
@@ -609,42 +596,7 @@ fun MarkdownContentView(
         )
     }
 
-    desktopOnlyLinkNotice?.let { kind ->
-        AlertDialog(
-            onDismissRequest = { desktopOnlyLinkNotice = null },
-            modifier = Modifier.testTag("dialog-desktop-only-link"),
-            containerColor = colors.surfaceElevated,
-            titleContentColor = colors.inkReading,
-            textContentColor = colors.inkSecondary,
-            icon = {
-                Icon(
-                    imageVector = SolidGlyphs.Laptop,
-                    contentDescription = null,
-                    tint = colors.accentPeriwinkle,
-                )
-            },
-            title = {
-                Text(
-                    text = kind.alertTitle(language),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-            },
-            text = {
-                Text(
-                    text = kind.alertMessage(language),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = { desktopOnlyLinkNotice = null },
-                    modifier = Modifier.testTag("btn-desktop-only-link-ok"),
-                ) {
-                    Text(tr("OK", "知道了"))
-                }
-            },
-        )
-    }
+    desktopOnlyLinkNotice?.let { DesktopOnlyLinkDialog(kind = it, onDismiss = { desktopOnlyLinkNotice = null }) }
 
     val effectiveLinkClick: (String, String?) -> Unit = remember(onLinkClick, embedResolver, openSwarmBoardHandler, uriHandler) {
         { target, label ->
@@ -1935,59 +1887,6 @@ private fun AnnotatedString.Builder.appendMarkdownInlines(
 }
 
 /**
- * Minimal open-arc rotating spinner matching Board 154 unified brand ring timing.
- */
-@Composable
-fun AntigravityThinSpinner(
-    modifier: Modifier = Modifier,
-    animated: Boolean = true,
-    size: Dp = LocalPocketIonStyle.current.metrics.progressRingInlineSize,
-    strokeWidth: Dp = LocalPocketIonStyle.current.metrics.progressRingStrokeWidth,
-    tint: Color = LocalAntigravityColors.current.brandRingStroke,
-) {
-    val reducedMotion = LocalPocketIonStyle.current.reducedMotion
-    val allowMotion = animated && !reducedMotion
-    val startAngle = if (allowMotion) {
-        val transition = rememberInfiniteTransition(label = "antigravity-thin-spinner")
-        val animatedAngle by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = AntigravityMotion.Loading.ringRotateSpec(),
-            label = "antigravity-thin-spinner-angle",
-        )
-        animatedAngle - 90f
-    } else {
-        -90f
-    }
-    val effectiveAlpha = if (animated && reducedMotion) {
-        val transition = rememberInfiniteTransition(label = "antigravity-thin-spinner-pulse")
-        val value by transition.animateFloat(
-            initialValue = AntigravityMotion.Loading.SEGMENT_PULSE_MIN_ALPHA,
-            targetValue = AntigravityMotion.Loading.SEGMENT_PULSE_MAX_ALPHA,
-            animationSpec = AntigravityMotion.Loading.activeSegmentPulseSpec(),
-            label = "antigravity-thin-spinner-alpha",
-        )
-        value
-    } else {
-        1f
-    }
-
-    Canvas(modifier = modifier.size(size)) {
-        val strokePx = strokeWidth.toPx()
-        val inset = strokePx / 2f
-        drawArc(
-            color = tint.copy(alpha = tint.alpha * effectiveAlpha),
-            startAngle = startAngle,
-            sweepAngle = 245f,
-            useCenter = false,
-            topLeft = Offset(inset, inset),
-            size = Size(this.size.width - strokePx, this.size.height - strokePx),
-            style = Stroke(width = strokePx, cap = StrokeCap.Round),
-        )
-    }
-}
-
-/**
  * Floating top-center capsule pill overlaid over the chat viewport while loading historical or older messages.
  * First only a ring, then [title], and [onRetry] once it takes very long.
  */
@@ -2020,10 +1919,10 @@ fun AntigravityFloatingLoadingPill(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s8),
         ) {
-            AntigravityRunningArcIndicator(
-                animated = animated,
-                size = style.metrics.progressRingInlineSize,
+            PocketIonBrandRingSpinner(
                 modifier = Modifier.padding(vertical = spacing.s8),
+                size = UeSpec.Ring.INLINE.dp,
+                animated = animated,
             )
             if (title != null) {
                 Text(
@@ -2054,270 +1953,6 @@ fun AntigravityFloatingLoadingPill(
                         maxLines = 1,
                     )
                 }
-            }
-        }
-    }
-}
-
-/**
- * Precision monochrome breathing brand ring indicator matching Board 002 & Board 154 (`1000ms`
- * linear rotation + `1400ms` ease-in-out arc length breathe `5/60 → 24/60 → 5/60`).
- * Under Reduce Motion, stops rotating and gently pulses opacity.
- */
-@Composable
-fun AntigravityRunningArcIndicator(
-    modifier: Modifier = Modifier,
-    animated: Boolean = true,
-    size: Dp = LocalPocketIonStyle.current.metrics.progressRingInlineSize,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val reducedMotion = style.reducedMotion
-    val allowMotion = animated && !reducedMotion
-    val startAngle: Float
-    val sweepAngle: Float
-    val alphaFactor: Float
-    if (allowMotion) {
-        val transition = rememberInfiniteTransition(label = "antigravity-running-arc")
-        val animatedAngle by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = AntigravityMotion.Loading.ringRotateSpec(),
-            label = "antigravity-running-arc-angle",
-        )
-        val arcFraction by transition.animateFloat(
-            initialValue = AntigravityMotion.Loading.RING_ARC_MIN_FRACTION,
-            targetValue = AntigravityMotion.Loading.RING_ARC_MAX_FRACTION,
-            animationSpec = AntigravityMotion.Loading.ringArcBreatheSpec(),
-            label = "antigravity-running-arc-sweep",
-        )
-        startAngle = animatedAngle - 90f
-        sweepAngle = (arcFraction * 360f).coerceIn(30f, 220f)
-        alphaFactor = 1f
-    } else if (animated && reducedMotion) {
-        val transition = rememberInfiniteTransition(label = "antigravity-running-arc-reduced")
-        val pulse by transition.animateFloat(
-            initialValue = AntigravityMotion.Loading.SEGMENT_PULSE_MIN_ALPHA,
-            targetValue = AntigravityMotion.Loading.SEGMENT_PULSE_MAX_ALPHA,
-            animationSpec = AntigravityMotion.Loading.activeSegmentPulseSpec(),
-            label = "antigravity-running-arc-pulse",
-        )
-        startAngle = -90f
-        sweepAngle = 144f
-        alphaFactor = pulse
-    } else {
-        startAngle = -90f
-        sweepAngle = 144f
-        alphaFactor = 1f
-    }
-
-    Canvas(modifier = modifier.size(size)) {
-        val strokePx = (size.value * (style.metrics.progressRingStrokeWidth.value / 15f))
-            .coerceAtLeast(1.4f).dp.toPx()
-        val inset = strokePx / 2f
-        drawCircle(
-            color = colors.brandRingTrack,
-            radius = (this.size.minDimension - strokePx) / 2f,
-            style = Stroke(width = strokePx),
-        )
-        drawArc(
-            color = colors.brandRingStroke.copy(alpha = alphaFactor),
-            startAngle = startAngle,
-            sweepAngle = sweepAngle,
-            useCenter = false,
-            topLeft = Offset(inset, inset),
-            size = Size(this.size.width - strokePx, this.size.height - strokePx),
-            style = Stroke(width = strokePx, cap = StrokeCap.Round),
-        )
-    }
-}
-
-/**
- * Minimal leading-aligned shimmering `Working…` indicator paired with the monochrome brand running ring,
- * shared by standalone chat progress rows and live evidence group headers.
- */
-@Composable
-fun AntigravityWorkingIndicator(
-    text: String = "Working…",
-    modifier: Modifier = Modifier,
-    animated: Boolean = true,
-    showsLeadingIndicator: Boolean = true,
-    fontSize: TextUnit = LocalPocketIonStyle.current.typography.secondary.fontSize,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val reducedMotion = style.reducedMotion
-    val baseColor = colors.inkSecondary
-    val highlightColor = colors.inkReading
-
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(style.spacing.s6),
-    ) {
-        if (showsLeadingIndicator) {
-            AntigravityRunningArcIndicator(
-                animated = animated,
-                size = style.metrics.progressRingInlineSize,
-            )
-        }
-        if (animated && !reducedMotion) {
-            val infiniteTransition = rememberInfiniteTransition(label = "workingShimmer")
-            val progress by infiniteTransition.animateFloat(
-                initialValue = -0.35f,
-                targetValue = 1.35f,
-                animationSpec = AntigravityMotion.Loading.shimmerSpec(),
-                label = "workingShimmerProgress",
-            )
-            val startX = (progress - 0.35f) * 240f
-            val endX = (progress + 0.35f) * 240f
-            val shimmerBrush = Brush.linearGradient(
-                colors = listOf(baseColor, highlightColor, baseColor),
-                start = Offset(startX, 0f),
-                end = Offset(endX, 0f),
-            )
-            Text(
-                text = text,
-                style = style.typography.secondary.copy(
-                    fontSize = fontSize,
-                    brush = shimmerBrush,
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        } else {
-            Text(
-                text = text,
-                style = style.typography.secondary.copy(
-                    fontSize = fontSize,
-                ),
-                color = baseColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-const val DEFAULT_TOP_NOTICE_AUTO_DISMISS_MS: Long = 6_000L
-val DefaultTopBarNoticeClearance: Dp = 72.dp
-
-/**
- * Auto-dismissing floating notice toast positioned cleanly below top app bars so titles,
- * navigation icons, and header controls remain unobstructed.
- *
- * Stays visible long enough to read multi-line error/compatibility notices ([DEFAULT_TOP_NOTICE_AUTO_DISMISS_MS]),
- * then auto-dismisses cleanly while supporting immediate tap-to-close or upward swipe.
- */
-@Composable
-fun AntigravityTopNoticeBanner(
-    message: String,
-    revision: Long,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
-    autoDismissMs: Long = DEFAULT_TOP_NOTICE_AUTO_DISMISS_MS,
-    dismissContentDescription: String = "Dismiss notice",
-    onAutoDismiss: (Long) -> Unit = { onDismiss() },
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val profile = style.profile
-    val spacing = style.spacing
-    val reducedMotion = style.reducedMotion
-    val density = LocalDensity.current
-    val dismissThresholdPx = remember(density, spacing) { with(density) { spacing.s24.toPx() } }
-    val maxRubberBandPx = remember(density, spacing) { with(density) { spacing.s12.toPx() } }
-
-    var dragOffsetPx by remember(revision) { mutableFloatStateOf(0f) }
-    var isDragging by remember(revision) { mutableStateOf(false) }
-
-    val animatedOffsetY by animateFloatAsState(
-        targetValue = if (isDragging) dragOffsetPx else 0f,
-        animationSpec = AntigravityMotion.Springs.defaultSpatial(reducedMotion = reducedMotion),
-        label = "topNoticeDragOffsetY",
-    )
-
-    LaunchedEffect(revision, autoDismissMs) {
-        if (autoDismissMs > 0L) {
-            delay(autoDismissMs)
-            onAutoDismiss(revision)
-        }
-    }
-
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-                translationY = animatedOffsetY
-            }
-            .pointerInput(revision, dismissThresholdPx, maxRubberBandPx) {
-                detectVerticalDragGestures(
-                    onDragStart = { isDragging = true },
-                    onDragCancel = {
-                        isDragging = false
-                        dragOffsetPx = 0f
-                    },
-                    onDragEnd = {
-                        val shouldDismiss = dragOffsetPx < -dismissThresholdPx
-                        isDragging = false
-                        if (shouldDismiss) {
-                            onDismiss()
-                        } else {
-                            dragOffsetPx = 0f
-                        }
-                    },
-                    onVerticalDrag = { _, dragAmount ->
-                        val next = dragOffsetPx + dragAmount
-                        dragOffsetPx = if (next > 0f) {
-                            (next * 0.25f).coerceAtMost(maxRubberBandPx)
-                        } else {
-                            next
-                        }
-                    },
-                )
-            }
-            .testTag("banner-compatibility-notice"),
-        shape = RoundedCornerShape(style.radii.lg16),
-        color = colors.surfaceCard,
-        border = BorderStroke(style.metrics.dividerThickness, colors.slotAmber.copy(alpha = 0.42f)),
-        shadowElevation = if (profile.supportsSurfaceBlur) spacing.s6 else spacing.s4,
-        tonalElevation = 0.dp,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = spacing.s12, vertical = spacing.s10),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(spacing.s10),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Warning,
-                contentDescription = null,
-                tint = colors.slotAmber,
-                modifier = Modifier
-                    .padding(top = spacing.s2)
-                    .size(style.iconSizes.row),
-            )
-            Text(
-                text = message,
-                style = style.typography.secondary.copy(fontWeight = FontWeight.Medium),
-                color = colors.inkReading,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .size(style.spacing.s32)
-                    .testTag("btn-dismiss-compat-notice"),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = dismissContentDescription,
-                    tint = colors.inkSecondary,
-                    modifier = Modifier.size(style.iconSizes.badge),
-                )
             }
         }
     }

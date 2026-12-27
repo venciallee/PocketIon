@@ -441,8 +441,10 @@ final class DuplicateSendPreventionTests: XCTestCase {
         let firstClientId = store.lastFailedSendByCascadeId["demo-live-cid"]?.clientMessageId
         XCTAssertNotNil(firstClientId)
         XCTAssertEqual(persistedFailed?.clientMessageId, firstClientId, "Failed send persistence must keep clientMessageId")
+        XCTAssertEqual(store.composerDraftText, "retryable prompt", "What was typed is not lost")
 
         store.retryLastFailedSend(for: "demo-live-cid")
+        XCTAssertEqual(store.composerDraftText, "", "Retry sends the message that stands in the composer")
         for _ in 0..<Self.waitSteps {
             let calls = await engine.sendCalls
             if calls.count >= 2 { break }

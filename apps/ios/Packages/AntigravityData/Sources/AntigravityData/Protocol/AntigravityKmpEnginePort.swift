@@ -595,7 +595,12 @@ public protocol AntigravityKmpEnginePort: Sendable {
     func listAutomations(includeAllOnlineLocalHosts: Bool, targetInstanceUuid: String?) async throws -> [AutomationItem]?
 
     /// Like `listAutomations`, but also names the hosts whose automations could not be read.
-    func loadAutomations(includeAllOnlineLocalHosts: Bool, targetInstanceUuid: String?) async throws -> AutomationListResult?
+    /// `isUserWaiting` asks also while a host recovers. A quiet read is left out then.
+    func loadAutomations(
+        includeAllOnlineLocalHosts: Bool,
+        targetInstanceUuid: String?,
+        isUserWaiting: Bool
+    ) async throws -> AutomationListResult?
 
     func createAutomation(
         displayName: String,
@@ -763,6 +768,9 @@ public protocol AntigravityKmpEnginePort: Sendable {
         forceRefresh: Bool
     ) async -> SwarmBoardPayload?
 
+    /// Why the last `refreshSwarmBoard` of this conversation didn't get an answer. `nil`: it got one, with a swarm or without.
+    func swarmBoardFailure(cascadeId: String) async -> SheetListFailure?
+
     /// Zero-network L1 projection when activating a conversation's cached Swarm board.
     func activateSwarmForConversation(cascadeId: String) async
 
@@ -909,6 +917,9 @@ public protocol AntigravityKmpEnginePort: Sendable {
         forceRefresh: Bool
     ) async throws -> RepoBranchesSnapshot?
 
+    /// Why the last `fetchRepoBranches` brought nothing. `nil`: it did, or the folder has no repository.
+    func repoBranchFailure(repoUri: String, instanceUuid: String?) -> SheetListFailure?
+
     /// Creates an isolated Git worktree from `baseBranchName` (`CreateWorktree`).
     func createWorktree(
         repoUri: String,
@@ -966,6 +977,9 @@ public protocol AntigravityKmpEnginePort: Sendable {
     func fetchSyncedPermissionSettings(
         instanceUuidOverride: String?
     ) async throws -> SyncedPermissionSettingsSnapshot?
+
+    /// The language the engine puts its own failures into (`PermissionPresetWriteResult.errorMessage`).
+    func setAppLanguage(_ language: AppLanguage)
 
     /// Writes the synced global permission preset (`JetboxWriteState` / `UpdatePermissionSettings`).
     func updateGlobalPermissionPreset(
@@ -1042,6 +1056,7 @@ public extension AntigravityKmpEnginePort {
     var supportsNativeDurableOutbox: Bool { false }
     var supportsNativeCustomizations: Bool { false }
     var supportsNativePermissionSync: Bool { false }
+    func setAppLanguage(_ language: AppLanguage) { _ = language }
     func fetchSyncedPermissionSettings(
         instanceUuidOverride: String?
     ) async throws -> SyncedPermissionSettingsSnapshot? { nil }
@@ -1248,6 +1263,7 @@ public extension AntigravityKmpEnginePort {
         instanceUuidOverride: String?,
         forceRefresh: Bool
     ) async throws -> RepoBranchesSnapshot? { nil }
+    func repoBranchFailure(repoUri: String, instanceUuid: String?) -> SheetListFailure? { nil }
     func createWorktree(
         repoUri: String,
         baseBranchName: String,
@@ -1659,7 +1675,11 @@ public extension AntigravityKmpEnginePort {
         return try await listAutomations(includeAllOnlineLocalHosts: includeAllOnlineLocalHosts)
     }
 
-    func loadAutomations(includeAllOnlineLocalHosts: Bool, targetInstanceUuid: String?) async throws -> AutomationListResult? {
+    func loadAutomations(
+        includeAllOnlineLocalHosts: Bool,
+        targetInstanceUuid: String?,
+        isUserWaiting: Bool
+    ) async throws -> AutomationListResult? {
         try await listAutomations(
             includeAllOnlineLocalHosts: includeAllOnlineLocalHosts,
             targetInstanceUuid: targetInstanceUuid
@@ -1704,6 +1724,10 @@ public extension AntigravityKmpEnginePort {
     }
 
     func refreshSwarmBoard(cascadeId: String, forceRefresh: Bool) async -> SwarmBoardPayload? {
+        nil
+    }
+
+    func swarmBoardFailure(cascadeId: String) async -> SheetListFailure? {
         nil
     }
 

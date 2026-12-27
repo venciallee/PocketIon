@@ -72,13 +72,11 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import dev.antigravity.android.core.ui.icons.ReplyGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
@@ -86,6 +84,7 @@ import dev.antigravity.shared.markdown.MarkdownBlock
 import dev.antigravity.shared.markdown.MarkdownInline
 import dev.antigravity.shared.markdown.MarkdownTableAlignment
 import dev.antigravity.shared.markdown.MarkdownTableLayoutPolicy
+import dev.antigravity.shared.model.TopBarPolicy
 import dev.antigravity.shared.model.UeSpec
 import kotlin.math.max
 import kotlin.math.min
@@ -834,56 +833,40 @@ internal fun ReplyTableFullScreen(
     onLinkClick: (String, String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
     val context = LocalContext.current
     val columns = model.columnCount
     val rows = model.rowCount
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-    ) {
-        PocketIonFullScreenZoomContainer(
-            // It opens once, also if rows are still being written meanwhile.
-            transitionKey = Unit,
-            onDismiss = onDismiss,
-        ) { dismissWithTransition ->
-            PocketIonDocumentViewerFrame(
-                title = title,
-                subtitle = tr("$columns columns, $rows ${if (rows == 1) "row" else "rows"}", "$columns 列，$rows 行"),
-                onDismiss = dismissWithTransition,
-                containerColor = colors.canvasObsidian,
-                containerTestTag = "markdown-table-full-screen",
-                closeTestTag = "markdown-table-close",
-                topBarActions = {
-                    val chooser = tr("Share table", "分享表格")
-                    ReplyBarButton(
-                        icon = ReplyGlyphs.Share,
-                        label = tr("Share", "分享"),
-                        onClick = { shareText(context, model.plainText(), chooser) },
-                        modifier = Modifier.testTag("markdown-table-share"),
-                    )
-                },
-            ) { innerPadding ->
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                        .padding(top = style.spacing.s12),
-                ) {
-                    WideTable(model, maxWidth, onLinkClick)
-                }
+    val toast = LocalPocketIonToast.current
+    val chooser = tr("Share table", "分享表格")
+    PocketIonFullScreenFrame(
+        title = title,
+        subtitle = tr("$columns columns, $rows ${if (rows == 1) "row" else "rows"}", "$columns 列，$rows 行"),
+        titleOverflow = TextOverflow.MiddleEllipsis,
+        onClose = onDismiss,
+        closeTag = "markdown-table-close",
+        containerTag = "markdown-table-full-screen",
+        onShare = {
+            toast.attempt(whatEn = "share this table", whatZh = "分享这个表格") {
+                shareText(context, model.plainText(), chooser)
             }
+        },
+        shareTag = "markdown-table-share",
+    ) { innerPadding ->
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = innerPadding.calculateTopPadding() + TopBarPolicy.contentTop().dp),
+        ) {
+            WideTable(model, maxWidth, onLinkClick)
         }
     }
 }
 
-internal fun shareText(context: Context, text: String, chooserTitle: String) {
+/** Hands text to another app. False when there is none to hand it to. */
+fun shareText(context: Context, text: String, chooserTitle: String, subject: String? = null): Boolean {
     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
-    val chooser = Intent.createChooser(send, chooserTitle)
-    val activity = context.findActivity()
-    if (activity == null) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    runCatching { (activity ?: context).startActivity(chooser) }
+    if (subject != null) send.putExtra(Intent.EXTRA_SUBJECT, subject)
+    return runCatching { context.startFromPage(Intent.createChooser(send, chooserTitle)) }.isSuccess
 }
 
 @Composable

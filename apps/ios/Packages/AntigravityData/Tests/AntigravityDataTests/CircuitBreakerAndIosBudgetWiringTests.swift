@@ -24,6 +24,13 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         var userDisplayNames: [String?] = []
         var onFetchUserDisplayName: (@MainActor () -> Void)? = nil
         var repoBranchesErrorToThrow: Error? = nil
+        var repoBranchFailureToReport: SheetListFailure? = nil
+        var repoBranchesToReturn: RepoBranchesSnapshot? = nil
+        var swarmBoardFailureToReport: SheetListFailure? = nil
+
+        func refreshSwarmBoard(cascadeId: String, forceRefresh: Bool) async -> SwarmBoardPayload? { nil }
+
+        func swarmBoardFailure(cascadeId: String) async -> SheetListFailure? { swarmBoardFailureToReport }
 
         func connectDirectLan(endpointURLString: String, csrfToken: String, certSHA256: String?, hostName: String, isRestoringSavedSession: Bool) async throws -> BackendHandshakeResult {
             throw AntigravityRPCError.invalidEndpoint
@@ -84,16 +91,24 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         func notifyExplicitUserReconnect(hostId: String?) {
             lock.withLock {
                 explicitReconnectHostIds.append(hostId)
+                // As the shared core does: the next request is let through to see whether the computer answers.
+                for (id, state) in circuitStateByHost where state == "circuit-open" && (hostId == nil || hostId == id) {
+                    circuitStateByHost[id] = "half-open"
+                }
             }
         }
 
         func fetchRepoBranches(repoUri: String, instanceUuidOverride: String?, forceRefresh: Bool) async throws -> RepoBranchesSnapshot? {
-            let err: Error? = lock.withLock {
+            let (err, stored) = lock.withLock {
                 repoBranchesCalls += 1
-                return repoBranchesErrorToThrow
+                return (repoBranchesErrorToThrow, repoBranchesToReturn)
             }
             if let err { throw err }
-            return nil // EMPTY_DATA
+            return stored // nil: EMPTY_DATA
+        }
+
+        func repoBranchFailure(repoUri: String, instanceUuid: String?) -> SheetListFailure? {
+            lock.withLock { repoBranchFailureToReport }
         }
 
         func fetchModelCatalog(forceRefresh: Bool, preferCloud: Bool) async -> AntigravityRPCClient.LiveModelCatalogResult? {
@@ -322,6 +337,31 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         XCTAssertFalse(store.shouldShedAuxiliaryMetadata(forTarget: "demo-mac-b"))
     }
 
+    /// After a load that failed the engine answers with the rows it has. The sheet shows them and still says why they
+    /// aren't new.
+    @MainActor
+    func testRowsTheEngineHadAnywayDoNotHideThatTheLoadFailed() async {
+        let engine = MockKmpTelemetryAndFallbackEngine()
+        let store = makeTestStore(kmpEngine: engine)
+        store.isLiveBackendConnected = true
+        let repo = "file:///Users/dev/workspace/demo-repo"
+        engine.repoBranchesToReturn = RepoBranchesSnapshot(
+            repoUri: repo, branches: [RepoBranchInfo(name: "main", isCurrentBranch: true), RepoBranchInfo(name: "feat/a")]
+        )
+        let key = RepoBranchesSnapshot.cacheKey(repoUri: repo, instanceUuid: "demo-mac-a")
+        for kind in [SheetListFailure.Kind.noAnswer, .signIn] {
+            engine.repoBranchFailureToReport = SheetListFailure(kind: kind)
+            let rows = await store.refreshRepoBranches(
+                repoUri: repo, instanceUuidOverride: "demo-mac-a", forceRefresh: true
+            )
+            XCTAssertEqual(rows?.branches.count, 2)
+            XCTAssertEqual(store.repoBranchFailureByKey[key]?.kind, kind)
+        }
+        engine.repoBranchFailureToReport = nil
+        await store.refreshRepoBranches(repoUri: repo, instanceUuidOverride: "demo-mac-a", forceRefresh: true)
+        XCTAssertNil(store.repoBranchFailureByKey[key])
+    }
+
     @MainActor
     func testEmptyKmpResultOrTimeoutDoesNotTriggerDuplicateSwiftRpcFallback() async {
         CountingURLProtocol.reset()
@@ -356,6 +396,17 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         )
         XCTAssertEqual(mockEngine.repoBranchesCalls, 1)
         XCTAssertEqual(CountingURLProtocol.currentCount(), 0, "EMPTY_DATA from KMP must NOT trigger duplicate Swift GetRepoInfos RPC")
+        let branchKey = RepoBranchesSnapshot.cacheKey(repoUri: "file:///Users/dev/workspace/demo-repo", instanceUuid: "demo-mac-a")
+        XCTAssertNil(store.repoBranchFailureByKey[branchKey], "A folder without a repository isn't a failure")
+
+        // The engine swallows a refused session and answers nothing: the sheet still has to hear about it.
+        mockEngine.repoBranchFailureToReport = SheetListFailure(kind: .signIn)
+        _ = await store.refreshRepoBranches(
+            repoUri: "file:///Users/dev/workspace/demo-repo",
+            instanceUuidOverride: "demo-mac-a",
+            forceRefresh: true
+        )
+        XCTAssertEqual(store.repoBranchFailureByKey[branchKey]?.kind, .signIn)
 
         // 2. KMP throws TEMPORARY_FAILURE (504 timeout) -> ZERO duplicate Swift RPCs & host stays online!
         mockEngine.repoBranchesErrorToThrow = AntigravityRPCError.httpError(statusCode: 504, body: "Gateway Timeout")
@@ -364,7 +415,8 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
             instanceUuidOverride: "demo-mac-a",
             forceRefresh: true
         )
-        XCTAssertEqual(mockEngine.repoBranchesCalls, 2)
+        XCTAssertEqual(mockEngine.repoBranchesCalls, 3)
+        XCTAssertEqual(store.repoBranchFailureByKey[branchKey]?.kind, .noAnswer)
         XCTAssertEqual(CountingURLProtocol.currentCount(), 0, "TEMPORARY_FAILURE from KMP must NOT trigger duplicate Swift GetRepoInfos RPC")
         XCTAssertTrue(store.isLiveBackendConnected, "GetRepoInfos timeout must NEVER vote host offline")
 
@@ -479,7 +531,7 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         XCTAssertTrue(store.isLocalHostOnline(instanceId: "demo-mac-a", hostname: "Demo Mac A"))
 
         // Current single-host failure marks ONLY Host A offline (Host B stays online) and updates running copy.
-        store.repoBranchErrorByKey["demo-mac-a|demo-repo"] = "Timed out"
+        store.repoBranchFailureByKey["demo-mac-a|demo-repo"] = SheetListFailure(kind: .noAnswer)
         store.markLocalHostOffline(
             instanceUuid: "demo-mac-a",
             hostname: "Demo Mac A",
@@ -499,7 +551,71 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         store.markBackendReconnected()
         XCTAssertNil(store.connectionErrorText)
         XCTAssertNil(store.automationsErrorText)
-        XCTAssertTrue(store.repoBranchErrorByKey.isEmpty)
+        XCTAssertTrue(store.repoBranchFailureByKey.isEmpty)
+        XCTAssertFalse(store.adaptiveNetworkTracker.isTargetTemporarilyUnreachable(targetId: "demo-mac-a"))
+    }
+
+    @MainActor
+    func testBranchesRefusedThroughTheKmpEngineAreMarkedAsRefused() async {
+        let repo = "file:///Users/dev/workspace/sample-svc"
+        let key = RepoBranchesSnapshot.cacheKey(repoUri: repo, instanceUuid: nil)
+        for refusal in [
+            AntigravityRPCError.unauthorized("sign in again"),
+            AntigravityRPCError.httpError(statusCode: 401, body: ""),
+            AntigravityRPCError.httpError(statusCode: 403, body: "")
+        ] {
+            let engine = MockKmpTelemetryAndFallbackEngine()
+            engine.repoBranchesErrorToThrow = refusal
+            let store = makeTestStore(kmpEngine: engine)
+            await store.refreshRepoBranches(repoUri: repo, forceRefresh: true)
+            XCTAssertEqual(store.repoBranchFailureByKey[key]?.kind, .signIn, "\(refusal)")
+
+            engine.repoBranchesErrorToThrow = AntigravityRPCError.httpError(statusCode: 502, body: "")
+            await store.refreshRepoBranches(repoUri: repo, forceRefresh: true)
+            XCTAssertEqual(store.repoBranchFailureByKey[key]?.kind, .noAnswer)
+        }
+    }
+
+    /// “No Swarm yet” may only be said once the computer has answered. Which answer is which decides the shared store
+    /// (`ListLoadFailureTest.kt`).
+    @MainActor
+    func testASwarmThatCouldNotBeReadIsNotAMissingSwarm() async {
+        let engine = MockKmpTelemetryAndFallbackEngine()
+        let store = makeTestStore(kmpEngine: engine)
+        store.activeCascadeId = "cas-swarm"
+
+        for kind in [SheetListFailure.Kind.signIn, .other, .noAnswer] {
+            let failure = SheetListFailure(kind: kind, detail: "host error", isHostRefusal: false)
+            engine.swarmBoardFailureToReport = failure
+            await store.refreshSwarmBoard(forceRefresh: true)
+            XCTAssertEqual(store.swarmBoardFailure, failure, "As the engine wrote it down")
+            XCTAssertFalse(store.isRefreshingSwarmBoard)
+        }
+
+        engine.swarmBoardFailureToReport = nil
+        await store.refreshSwarmBoard(forceRefresh: true)
+        XCTAssertNil(store.swarmBoardFailure)
+    }
+
+    @MainActor
+    func testRetryAsksForTheBranchesOfAComputerThatWasNotAskedForAWhile() async {
+        let repo = "file:///Users/dev/workspace/sample-svc"
+        let engine = MockKmpTelemetryAndFallbackEngine()
+        engine.circuitStateByHost = ["demo-mac-a": "circuit-open", "demo-mac-b": "circuit-open"]
+        let store = makeOnlineStore(kmpEngine: engine)
+        store.adaptiveNetworkTracker.setTargetTemporarilyUnreachable(targetId: "demo-mac-a", unreachable: true)
+
+        await store.refreshRepoBranches(repoUri: repo, instanceUuidOverride: "demo-mac-a", forceRefresh: true)
+        XCTAssertEqual(engine.repoBranchesCalls, 0)
+
+        store.askAgainNow(instanceId: "demo-mac-a")
+        await store.refreshRepoBranches(repoUri: repo, instanceUuidOverride: "demo-mac-a", forceRefresh: true)
+        XCTAssertEqual(engine.repoBranchesCalls, 1)
+        XCTAssertEqual(engine.hostCircuitStateLabel(hostId: "demo-mac-b"), "circuit-open", "Nobody asked for that one")
+
+        store.adaptiveNetworkTracker.setTargetTemporarilyUnreachable(targetId: "demo-mac-a", unreachable: true)
+        store.askAgainNow()
+        XCTAssertEqual(engine.hostCircuitStateLabel(hostId: "demo-mac-b"), "half-open", "Without a name it is all of them")
         XCTAssertFalse(store.adaptiveNetworkTracker.isTargetTemporarilyUnreachable(targetId: "demo-mac-a"))
     }
 

@@ -226,11 +226,23 @@ class SavedSkillListTest {
 
             val app = desktop.connect(desktop.startApp())
             app.prewarmComposerContext(workspaceUri = repo.single())
-            app.send("/demo-skill go")
-            assertEquals(1, desktop.skillDownloads(), "The saved list knows this one")
-
             app.send("/new-skill go")
             assertEquals(2, desktop.skillDownloads())
+        }
+    }
+
+    @Test
+    fun `a saved skill is looked for once when its message goes out`() = runTest {
+        withContext(Dispatchers.Default) {
+            desktop.connect(desktop.startApp()).refreshSlashCommands(repo, userInitiated = true)
+
+            val app = desktop.connect(desktop.startApp())
+            app.prewarmComposerContext(workspaceUri = repo.single())
+            app.send("/demo-skill go")
+            assertEquals(2, desktop.skillDownloads(), "The saved list can't say whether the skill is still there")
+
+            app.send("/demo-skill again")
+            assertEquals(2, desktop.skillDownloads(), "The computer was asked a moment ago")
         }
     }
 
@@ -331,5 +343,23 @@ class SavedSkillListTest {
 
         FileBackedProjectionStorage(files).saveSkillInventories(emptyList())
         assertFalse(name in files.files, "An empty list leaves no file behind")
+    }
+
+    @Test
+    fun `a saved-only read that fails late leaves the computer offline on the page`() = runTest {
+        withContext(Dispatchers.Default) {
+            val app = desktop.connect(desktop.startApp())
+            val gate = CompletableDeferred<Unit>().also { desktop.firstPluginsGate = it }
+            val connecting = async { app.refreshCustomizations(skillRead = SkillRead.SAVED_ONLY) }
+            withTimeout(20_000L) { while (desktop.calls("GetAllPlugins") == 0) delay(10) }
+
+            app.settingsStore.setCustomizationsDisconnected(scopeKey = "global", hostName = "demo-mac", message = "demo-mac is offline")
+            gate.complete(Unit)
+            connecting.await()
+
+            val state = app.settingsStore.state.value
+            assertEquals(CustomizationsLoadPhase.DISCONNECTED, state.customizationsLoadPhase)
+            assertEquals("demo-mac is offline", state.customizationsErrorMessage)
+        }
     }
 }

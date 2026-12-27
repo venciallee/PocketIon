@@ -1,10 +1,12 @@
 package dev.antigravity.shared.domain
 
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationSectionKind
 import dev.antigravity.shared.model.AutomationSetupIssue
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.DirectOnePlatformCodec
 import dev.antigravity.shared.protocol.AntigravityRpcError
@@ -155,15 +157,37 @@ class AutomationFailureReportingTest {
             store.refreshAutomations(client = rejectingClient(), silent = true)
 
             assertTrue(!store.state.value.automationsLoadError.isNullOrBlank())
+            assertEquals(
+                SheetListFailure.Kind.SIGN_IN,
+                store.state.value.automationsLoadFailure?.kind,
+                "Signing in helps, reading again does not",
+            )
             assertEquals(setOf("auto-a"), store.automationIds())
             assertFalse(store.state.value.hasCompleteAutomationList)
         }
     }
 
     @Test
-    fun anActionErrorBelongsToItsAutomationOnly() = runTest {
+    fun aPulledListLeavesOnlyAnExpiredSignInToThePage() = runTest {
         withContext(Dispatchers.Default) {
             val store = WorkspaceAndAutomationStore()
+            store.seedAutomation("auto-a")
+            var timesTold = 0
+
+            store.readAutomations(client = null, onFailureBesideList = { timesTold += 1 })
+            assertEquals(1, timesTold)
+
+            store.readAutomations(client = rejectingClient(), onFailureBesideList = { timesTold += 1 })
+            assertEquals(1, timesTold)
+            assertFalse(store.state.value.automationsLoadError.isNullOrBlank())
+        }
+    }
+
+    @Test
+    fun anActionErrorBelongsToItsAutomationOnly() = runTest {
+        withContext(Dispatchers.Default) {
+            val toasts = mutableListOf<String>()
+            val store = WorkspaceAndAutomationStore(onCapabilityError = toasts::add)
             store.seedAutomation("auto-a")
 
             store.runAutomationNow(client = rejectingClient(), automationId = "auto-a", followUpPollDelaysMs = listOf(1L))
@@ -171,6 +195,39 @@ class AutomationFailureReportingTest {
             assertTrue(!store.state.value.automationActionError("auto-a").isNullOrBlank())
             assertEquals(null, store.state.value.automationActionError("auto-b"))
             assertEquals(null, store.state.value.automationsLoadError)
+            assertEquals(emptyList<String>(), toasts, "The page says it, so no toast as well")
+
+            // What another toast has said doesn't take it from the page.
+            store.clearToldCapabilityError()
+            assertTrue(!store.state.value.anyAutomationActionError.isNullOrBlank())
+        }
+    }
+
+    @Test
+    fun aFailedActionSaysWhatItWasAndWhichComputerRefused() = runTest {
+        withContext(Dispatchers.Default) {
+            suspend fun failure(language: AppLanguage, act: suspend WorkspaceAndAutomationStore.() -> Unit): String? {
+                val store = WorkspaceAndAutomationStore(
+                    language = { language },
+                    computerName = { uuid -> "beta-mac".takeIf { uuid == HOST_A } },
+                )
+                store.seedAutomation("auto-a")
+                store.act()
+                return store.state.value.automationActionError("auto-a")
+            }
+            val refused = "beta-mac refused this device. Check the pairing token or pair again."
+            assertEquals(
+                "Couldn’t run the automation · $refused",
+                failure(AppLanguage.ENGLISH) { runAutomationNow(rejectingClient(), "auto-a", followUpPollDelaysMs = listOf(1L)) },
+            )
+            assertEquals(
+                "Couldn’t pause the automation · $refused",
+                failure(AppLanguage.ENGLISH) { pauseAutomation(rejectingClient(), "auto-a") },
+            )
+            assertEquals(
+                "无法删除自动化 · beta-mac 拒绝了这台设备。请检查配对令牌或重新配对。",
+                failure(AppLanguage.ZH_HANS) { deleteAutomation(rejectingClient(), "auto-a") },
+            )
         }
     }
 

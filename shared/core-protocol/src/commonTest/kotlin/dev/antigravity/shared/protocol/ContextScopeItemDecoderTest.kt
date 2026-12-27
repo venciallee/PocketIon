@@ -69,7 +69,7 @@ class ContextScopeItemDecoderTest {
             24 to (protoString(1, "act-1") + protoString(2, "feat/inline-tags")),
             25 to (protoString(1, "pid-1") + protoString(2, "zsh-main")),
             26 to (protoString(1, "git-mcp") + protoString(2, "review-prompt") + protoString(3, "Long desc")),
-            27 to protoBytes(1, protoString(1, "go-testing") + protoString(2, "LONG_MODEL_FACING_TEXT") + protoVarint(3, 2)),
+            27 to protoBytes(1, protoString(1, "go-testing") + protoString(2, "LONG_MODEL_FACING_TEXT") + protoVarint(3, 2) + protoString(6, "Go Tests")),
             28 to (protoString(1, "Provider") + protoString(3, "Active Selection")),
             29 to (protoString(1, linkUrl) + protoString(3, "Long description")),
             30 to (protoString(1, "swarm") + protoString(2, "Swarm Plugin") + protoString(4, "logo-url")),
@@ -151,7 +151,7 @@ class ContextScopeItemDecoderTest {
                   {"item": {"textBlock": {"label": "code_block", "fileUri": "file:///Users/dev/Foo.kt"}}},
                   {"item": {"textBlock": {"label": "MCP App: Linear"}}},
                   {"item": {"textBlock": {"fileUri": "file:///Users/dev/Bar.kt", "startLine": 3, "endLine": 9}}},
-                  {"item": {"slashCommand": {"info": {"name": "plan", "source": "WORKFLOW"}}}},
+                  {"item": {"slashCommand": {"info": {"name": "browser", "displayName": "Browser Subagent", "source": "WORKFLOW"}}}},
                   {"item": {"slashCommand": {"info": {"name": "go-testing", "source": "SKILL"}}}}
                 ]
               }
@@ -172,7 +172,7 @@ class ContextScopeItemDecoderTest {
         assertEquals(ContextScopeKind.FILE_LINE_RANGE, items[5].scopeKind)
         assertEquals("Bar.kt #L3-9", items[5].label)
         assertEquals(ContextScopeKind.SLASH_COMMAND, items[6].scopeKind)
-        assertEquals("/plan", items[6].label)
+        assertEquals("/browser", items[6].label, "The name that was sent, not the title")
         assertEquals(ContextScopeKind.SKILL, items[7].scopeKind)
         assertEquals("go-testing", items[7].label)
     }

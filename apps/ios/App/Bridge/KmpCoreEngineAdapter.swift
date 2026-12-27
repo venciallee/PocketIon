@@ -579,7 +579,7 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                 isOptimisticDraft: isOptimisticDraft,
                 localProjectId: localProjectId,
                 deliveryStrategy: kmpDelivery,
-                preserveDraftInput: false,
+                preserveDraftInput: true,
                 clientMessageId: clientMessageId,
                 selectedBranchName: selectedBranchName,
                 createNewWorktree: createNewWorktree
@@ -762,12 +762,14 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
 
     public func loadAutomations(
         includeAllOnlineLocalHosts: Bool,
-        targetInstanceUuid: String?
+        targetInstanceUuid: String?,
+        isUserWaiting: Bool
     ) async throws -> AntigravityData.AutomationListResult? {
         do {
             guard let kmpResult = try await coordinator.loadAutomations(
                 includeAllOnlineLocalHosts: includeAllOnlineLocalHosts,
-                targetInstanceUuid: targetInstanceUuid
+                targetInstanceUuid: targetInstanceUuid,
+                isUserWaiting: isUserWaiting
             ) else {
                 return nil
             }
@@ -1266,6 +1268,9 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         forceRefresh: Bool,
         preferCloud: Bool
     ) async -> AntigravityData.AntigravityRPCClient.LiveModelCatalogResult? {
+        let isCloudRelay = coordinator.connectionState.value.activeHost.map {
+            KmpBridgeHelpers.shared.isCloudRelayChannel(channel: $0.channel)
+        } ?? false
         do {
             guard let kmpResult = try await coordinator.refreshModelCatalog(
                 forceRefresh: forceRefresh,
@@ -1273,9 +1278,15 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
             ) else {
                 return nil
             }
-            return KmpModelConverters.toSwiftModelCatalog(kmpResult)
+            return KmpModelConverters.toSwiftModelCatalog(kmpResult, isCloudRelay: isCloudRelay)
         } catch {
-            return nil
+            let mapped = KmpModelConverters.mapKmpError(error)
+            guard !AntigravityData.SheetListFailure.isCancellation(mapped) else { return nil }
+            return AntigravityData.AntigravityRPCClient.LiveModelCatalogResult(
+                models: [],
+                isFromLiveServer: false,
+                failure: AntigravityData.SheetListFailure.from(mapped, channel: isCloudRelay ? .cloudRelay : .directHost)
+            )
         }
     }
 
@@ -1729,7 +1740,8 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
             },
             isHostUnsupported: result.isHostUnsupported,
             unsupportedMessage: result.unsupportedMessage,
-            errorMessage: result.errorMessage
+            errorMessage: result.errorMessage,
+            failure: result.failure.map(KmpModelConverters.toSwiftListFailure)
         )
     }
 
@@ -1850,6 +1862,11 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         }
     }
 
+    public func repoBranchFailure(repoUri: String, instanceUuid: String?) -> AntigravityData.SheetListFailure? {
+        coordinator.workspaceStore.repoBranchFailure(repoUri: repoUri, instanceUuid: instanceUuid)
+            .map(KmpModelConverters.toSwiftListFailure)
+    }
+
     public func createWorktree(
         repoUri: String,
         baseBranchName: String,
@@ -1891,6 +1908,10 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         }
     }
 
+    public func setAppLanguage(_ language: AntigravityData.AppLanguage) {
+        coordinator.settingsStore.setAppLanguage(language: language.isChinese ? .zhHans : .english)
+    }
+
     public func updateGlobalPermissionPreset(
         _ preset: AntigravityData.AgentPermissionPreset,
         isRemote: Bool,
@@ -1907,7 +1928,9 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
             )
             return AntigravityData.PermissionPresetWriteResult(
                 succeeded: res.succeeded,
-                errorMessage: res.errorMessage
+                errorMessage: res.errorMessage,
+                isOffline: res.isOffline,
+                detail: res.detail
             )
         } catch {
             throw KmpModelConverters.mapKmpError(error)
@@ -1932,7 +1955,9 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
             )
             return AntigravityData.PermissionPresetWriteResult(
                 succeeded: res.succeeded,
-                errorMessage: res.errorMessage
+                errorMessage: res.errorMessage,
+                isOffline: res.isOffline,
+                detail: res.detail
             )
         } catch {
             throw KmpModelConverters.mapKmpError(error)
@@ -1982,6 +2007,12 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
             return nil
         }
         return KmpModelConverters.convertSwarmBoard(kmp)
+    }
+
+    public func swarmBoardFailure(cascadeId: String) async -> AntigravityData.SheetListFailure? {
+        let state = coordinator.orchestrationStore.state.value
+        guard state.swarmBoardCascadeId == cascadeId else { return nil }
+        return state.swarmBoardFailure.map(KmpModelConverters.toSwiftListFailure)
     }
 
     public func activateSwarmForConversation(cascadeId: String) async {

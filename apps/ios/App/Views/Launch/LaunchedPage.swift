@@ -1,0 +1,116 @@
+import AntigravityData
+import SwiftUI
+import UIKit
+
+extension View {
+    /// The first page of the app under the launch picture: tells the launch what it has to know, and grows out of the
+    /// middle of the screen when the ring opens it. Nothing inside it moves.
+    func launchedPage(_ page: LaunchPage, isDataReady: Bool) -> some View {
+        modifier(LaunchedPageModifier(page: page, isDataReady: isDataReady))
+    }
+}
+
+private struct LaunchedPageModifier: ViewModifier {
+    @Environment(LaunchMotion.self) private var launch: LaunchMotion?
+
+    let page: LaunchPage
+    let isDataReady: Bool
+
+    nonisolated private struct Place: Equatable, Sendable {
+        let screen: CGRect
+        let origin: CGPoint
+    }
+
+    func body(content: Content) -> some View {
+        let flight = launch?.flight
+        // In the window, like the marks, and like them only until go: from then on the page is scaled.
+        let isMeasured = launch?.isWaiting == true
+
+        content
+            .onGeometryChange(for: Place?.self) { proxy in
+                guard isMeasured else { return nil }
+                let page = proxy.frame(in: .global)
+                let edges = proxy.safeAreaInsets
+                return Place(
+                    screen: CGRect(
+                        x: page.minX - edges.leading,
+                        y: page.minY - edges.top,
+                        width: page.width + edges.leading + edges.trailing,
+                        height: page.height + edges.top + edges.bottom
+                    ),
+                    origin: page.origin
+                )
+            } action: { place in
+                guard let place else { return }
+                launch?.measured(
+                    screen: place.screen,
+                    origin: place.origin,
+                    startRadius: LaunchPicture.ringRadius,
+                    startLine: LaunchPicture.ringLine
+                )
+            }
+            .launchAnimated(flight) { LaunchedPageScale(flight: flight, sinceGo: $0) }
+            .onChange(of: page) { _, page in launch?.pageChanged(to: page) }
+            .onChange(of: isDataReady, initial: true) { _, isReady in
+                guard isReady, let launch, launch.isWaiting else { return }
+                // One frame later Home has its lists, and its marks are where they stay.
+                LaunchFrame.next { launch.dataReady() }
+            }
+    }
+}
+
+nonisolated private struct LaunchedPageScale: GeometryEffect {
+    let flight: LaunchFlight?
+    var sinceGo: Double
+
+    var animatableData: Double {
+        get { sinceGo }
+        set { sinceGo = newValue }
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        guard let flight else { return ProjectionTransform() }
+        return ProjectionTransform(LaunchPlan.scaling(by: LaunchPlan.homeScale(sinceGo), around: flight.middle))
+    }
+}
+
+/// Calls once, with the next frame.
+@MainActor
+final class LaunchFrame: NSObject {
+    private let call: @MainActor () -> Void
+
+    static func next(_ call: @escaping @MainActor () -> Void) {
+        let frame = LaunchFrame(call)
+        // The link holds its target until it is stopped.
+        CADisplayLink(target: frame, selector: #selector(tick)).add(to: .main, forMode: .common)
+    }
+
+    private init(_ call: @escaping @MainActor () -> Void) {
+        self.call = call
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        link.invalidate()
+        call()
+    }
+}
+
+/// The mark over Home's greeting. Its ring comes round into its place while the launch's ring opens the page.
+struct LaunchedBadge: View {
+    @Environment(LaunchMotion.self) private var launch: LaunchMotion?
+
+    let size: CGFloat
+    let cornerRadius: CGFloat
+
+    var body: some View {
+        // One whole round: where it begins and ends it looks the same, so it can stop at any time.
+        let flight = launch?.flight
+        let isTurning = flight != nil
+        AntigravityBrandVectorBadge(
+            size: size,
+            cornerRadius: cornerRadius,
+            ringRotation: .degrees(isTurning ? 360 : 0)
+        )
+        .animation(flight.map(Animation.launchBadge), value: isTurning)
+    }
+}

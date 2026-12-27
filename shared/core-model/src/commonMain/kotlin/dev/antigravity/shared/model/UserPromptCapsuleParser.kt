@@ -165,33 +165,6 @@ public enum class PromptCapsuleKind {
     ACTIVITY,
     DYNAMIC_CONTEXT,
     MENTION,
-    ;
-
-    /**
-     * `true` for `/` slash command tokens (`/swarm`, `/plan`) rendered with slash accent styling.
-     */
-    public val isSlashStyle: Boolean
-        get() = this == SLASH_COMMAND || this == SKILL
-
-    /**
-     * `true` for navigable context references styled in Antigravity Browser's `text-link`
-     * (`accentPeriwinkle`) inline style (files, folders, repositories, conversations, links,
-     * Google Drive docs, skills, knowledge/workflows). `false` for non-navigable context items
-     * rendered in `inkReading` with an `inkSecondary` icon.
-     */
-    public val isNavigable: Boolean
-        get() = when (this) {
-            FILE,
-            FOLDER,
-            REPOSITORY,
-            CONVERSATION,
-            LINK,
-            GOOGLE_DRIVE,
-            SKILL,
-            KNOWLEDGE,
-            -> true
-            else -> false
-        }
 }
 
 public object PromptCapsuleKindSerializer : ResilientEnumSerializer<PromptCapsuleKind>(
@@ -210,7 +183,94 @@ public data class PromptCapsule(
     public val rawToken: String = label,
     public val targetUri: String? = null,
     public val scopeKind: ContextScopeKind? = null,
-)
+) {
+    /** What stands in front of the name. It is the same before and after the computer has the message. */
+    public val glyph: PromptCapsuleGlyph
+        get() = when (kind) {
+            PromptCapsuleKind.SKILL -> PromptCapsuleGlyph.SKILL
+            PromptCapsuleKind.PLUGIN -> PromptCapsuleGlyph.PLUGIN
+            PromptCapsuleKind.BROWSER -> PromptCapsuleGlyph.BROWSER
+            PromptCapsuleKind.FILE, PromptCapsuleKind.FOLDER -> PromptCapsuleGlyph.FILE
+            PromptCapsuleKind.SLASH_COMMAND -> commandGlyph()
+            else -> PromptCapsuleGlyph.OTHER
+        }
+
+    /** A name nobody knows may be a workflow or a prompt of a server, so only what is known as a skill looks like one. */
+    private fun commandGlyph(): PromptCapsuleGlyph = when {
+        label.trim().removePrefix("/").equals("automation", ignoreCase = true) -> PromptCapsuleGlyph.AUTOMATION
+        label.trim().removePrefix("/").equals("browser", ignoreCase = true) -> PromptCapsuleGlyph.BROWSER
+        KnownCommands.BUILT_IN.isSkill(label) -> PromptCapsuleGlyph.SKILL
+        else -> PromptCapsuleGlyph.COMMAND
+    }
+
+    /** The name for the middle of a sentence. It is one word, so no line ends behind a `-` or a `/` in it. */
+    public val unbrokenLabel: String
+        get() = label.replace("-", "-$WORD_JOINER").replace("/", "/$WORD_JOINER")
+
+    /** What is read aloud: the name, then what it is. */
+    public fun spokenName(language: AppLanguage): String = when (kind) {
+        PromptCapsuleKind.SLASH_COMMAND ->
+            if (glyph == PromptCapsuleGlyph.SKILL) UeWords.skill(label, language) else UeWords.command(label, language)
+        PromptCapsuleKind.SKILL -> UeWords.skill(label, language)
+        PromptCapsuleKind.PLUGIN -> UeWords.plugin(label, language)
+        PromptCapsuleKind.FILE -> UeWords.file(label, language)
+        PromptCapsuleKind.FOLDER -> UeWords.folder(label, language)
+        else -> label
+    }
+
+    public companion object {
+        /** Keeps what stands before and behind it on the same line. */
+        public const val WORD_JOINER: String = "\u2060"
+
+        /** The chip of a command that was picked for the whole message, null without one. */
+        public fun ofCommand(command: String?, known: KnownCommands = KnownCommands.BUILT_IN): PromptCapsule? {
+            val name = command?.trim()?.removePrefix("/").orEmpty()
+            return if (name.isEmpty()) null else called("/$name", known)
+        }
+
+        /** The `/name` in [token]. A skill goes by its name alone, as it does when the computer sends the message back. */
+        internal fun called(token: String, known: KnownCommands): PromptCapsule =
+            if (known.isSkill(token)) {
+                PromptCapsule(kind = PromptCapsuleKind.SKILL, label = token.removePrefix("/"), rawToken = token)
+            } else {
+                PromptCapsule(kind = PromptCapsuleKind.SLASH_COMMAND, label = token, rawToken = token)
+            }
+
+        /** What goes out when [command] was picked for the whole message and [text] was typed. */
+        public fun messageOf(command: String?, text: String): String {
+            val picked = command?.trim().orEmpty()
+            return when {
+                picked.isEmpty() || text.startsWith(picked, ignoreCase = true) -> text
+                text.isEmpty() -> picked
+                else -> "$picked $text"
+            }
+        }
+    }
+}
+
+/** The glyph in front of a chip's name, the only thing on it that has a colour. */
+public enum class PromptCapsuleGlyph {
+    /** A clock, violet. */
+    AUTOMATION,
+
+    /** A sparkle, cyan. */
+    SKILL,
+
+    /** A puzzle piece, cyan. */
+    PLUGIN,
+
+    /** A globe, green. */
+    BROWSER,
+
+    /** A terminal in ink. */
+    COMMAND,
+
+    /** The icon of the file or folder in its own colours. */
+    FILE,
+
+    /** The icon of its kind, grey. */
+    OTHER,
+}
 
 /**
  * Inline run inside a parsed user prompt bubble.
@@ -231,23 +291,26 @@ public data class ParsedUserPrompt(
     public val hasInlineCapsules: Boolean
         get() = segments.any { it is UserPromptInlineSegment.Capsule }
 
+    /** The message as it is shown. */
     public val accessibilityText: String
-        get() = buildString {
-            for (seg in segments) {
-                when (seg) {
-                    is UserPromptInlineSegment.Text -> append(seg.value)
-                    is UserPromptInlineSegment.Capsule -> {
-                        val c = seg.capsule
-                        if (c.kind == PromptCapsuleKind.SLASH_COMMAND) {
-                            append(c.label)
-                        } else {
-                            append("@")
-                            append(c.label)
-                        }
-                    }
-                }
+        get() = joined { it.label }
+
+    /** The message as it can be sent again: `/name` calls a command or a skill, `@name` stands for anything else. */
+    public val copyText: String
+        get() = joined { capsule ->
+            when (capsule.kind) {
+                PromptCapsuleKind.SLASH_COMMAND -> capsule.label
+                PromptCapsuleKind.SKILL -> "/" + capsule.label.removePrefix("/")
+                else -> "@" + capsule.label
             }
         }
+
+    private fun joined(name: (PromptCapsule) -> String): String = segments.joinToString("") { segment ->
+        when (segment) {
+            is UserPromptInlineSegment.Text -> segment.value
+            is UserPromptInlineSegment.Capsule -> name(segment.capsule)
+        }
+    }
 }
 
 /**
@@ -287,16 +350,25 @@ public object UserPromptCapsuleParser {
             idx += 1
         }
         if (idx < len && text[idx] == '/') return true
-        return text.indexOf('@', startIndex = idx) >= 0
+        return text.indexOf('@', startIndex = idx) >= 0 || mayCallCommand(text, from = idx)
     }
 
+    /** Whether a `/` stands behind a blank somewhere. */
+    private fun mayCallCommand(text: String, from: Int): Boolean {
+        var slash = text.indexOf('/', startIndex = from)
+        while (slash > 0 && !text[slash - 1].isWhitespace()) slash = text.indexOf('/', startIndex = slash + 1)
+        return slash >= 0
+    }
+
+    /** [known] tells a skill from a command, and a command further on in the message from a path. */
     public fun parse(
         promptText: String?,
         attachedMentions: List<String> = emptyList(),
         userInputItems: List<UserInputItem> = emptyList(),
+        known: KnownCommands = KnownCommands.BUILT_IN,
     ): ParsedUserPrompt {
         if (userInputItems.isNotEmpty()) {
-            return parseFromStructuredItems(userInputItems, attachedMentions)
+            return parseFromStructuredItems(userInputItems, attachedMentions, known)
         }
         val text = promptText.orEmpty()
         if (text.isEmpty() && attachedMentions.isEmpty()) {
@@ -340,11 +412,7 @@ public object UserPromptCapsuleParser {
                     appendTextSegment(segments, leadingWs)
                 }
                 consumedAnySlash = true
-                val capsule = PromptCapsule(
-                    kind = PromptCapsuleKind.SLASH_COMMAND,
-                    label = token,
-                    rawToken = token,
-                )
+                val capsule = PromptCapsule.called(token, known)
                 segments.add(UserPromptInlineSegment.Capsule(capsule))
                 recordConsumed(capsule)
                 scan = tokenEnd
@@ -374,14 +442,14 @@ public object UserPromptCapsuleParser {
                     val trimmed = raw.trim()
                     if (trimmed.isEmpty() || trimmed.startsWith("/")) return@mapNotNull null
                     val capsule = classifyChip(trimmed)
-                    if (capsule.kind.isSlashStyle) return@mapNotNull null
+                    if (capsule.kind == PromptCapsuleKind.SLASH_COMMAND || capsule.kind == PromptCapsuleKind.SKILL) return@mapNotNull null
                     val matchTarget = if (trimmed.startsWith("@")) trimmed else "@${capsule.label}"
                     matchTarget to capsule
                 }
                 .distinctBy { it.first.lowercase() }
                 .sortedByDescending { it.first.length }
 
-            // 2. Scan remaining body for `@[kind:"label"]`, explicit `@prefix:name`, and known `@mention`
+            // 2. Scan remaining body for known `/command`, `@[kind:"label"]`, explicit `@prefix:name`, and known `@mention`
             val plainBuffer = StringBuilder()
             fun flushPlain() {
                 if (plainBuffer.isNotEmpty()) {
@@ -393,6 +461,15 @@ public object UserPromptCapsuleParser {
             var i = bodyStart
             while (i < len) {
                 val ch = text[i]
+                val commandEnd = if (ch == '/') knownCommandEnd(text, i, known) else null
+                if (commandEnd != null) {
+                    flushPlain()
+                    val capsule = PromptCapsule.called(text.substring(i, commandEnd), known)
+                    segments.add(UserPromptInlineSegment.Capsule(capsule))
+                    recordConsumed(capsule)
+                    i = commandEnd
+                    continue
+                }
                 if (ch == '@') {
                     // 2a. Structured `@[kind:"label"]` / `@[kind:label]` / `@[label]`
                     if (i + 1 < len && text[i + 1] == '[') {
@@ -445,6 +522,7 @@ public object UserPromptCapsuleParser {
     private fun parseFromStructuredItems(
         items: List<UserInputItem>,
         attachedMentions: List<String>,
+        known: KnownCommands,
     ): ParsedUserPrompt {
         val segments = mutableListOf<UserPromptInlineSegment>()
         val consumedKeys = mutableSetOf<String>()
@@ -458,7 +536,9 @@ public object UserPromptCapsuleParser {
         var atStartBeforeAnyCapsule = true
         for (item in items) {
             if (item.isScopeItem) {
-                val capsule = item.toPromptCapsule() ?: continue
+                val sent = item.toPromptCapsule() ?: continue
+                val isSkill = sent.kind == PromptCapsuleKind.SLASH_COMMAND && known.isSkill(sent.label)
+                val capsule = if (isSkill) PromptCapsule.called(sent.label, known) else sent
                 segments.add(UserPromptInlineSegment.Capsule(capsule))
                 recordConsumed(capsule)
                 atStartBeforeAnyCapsule = false
@@ -466,7 +546,7 @@ public object UserPromptCapsuleParser {
                 val chunk = item.text.orEmpty()
                 if (chunk.isEmpty()) continue
                 if (atStartBeforeAnyCapsule && mayContainInlineCapsuleSyntax(chunk)) {
-                    val sub = parse(promptText = chunk, attachedMentions = emptyList())
+                    val sub = parse(promptText = chunk, known = known)
                     for (seg in sub.segments) {
                         when (seg) {
                             is UserPromptInlineSegment.Text -> appendTextSegment(segments, seg.value)
@@ -539,7 +619,11 @@ public object UserPromptCapsuleParser {
         }
         if (lower.startsWith("workflow · ") || lower.startsWith("workflow:")) {
             val clean = trimmed.substringAfter("·").substringAfter(":").trim().ifEmpty { trimmed }
-            return PromptCapsule(kind = PromptCapsuleKind.SKILL, label = clean, rawToken = trimmed)
+            return PromptCapsule(
+                kind = PromptCapsuleKind.SLASH_COMMAND,
+                label = cleanDisplayLabel(PromptCapsuleKind.SLASH_COMMAND, clean),
+                rawToken = trimmed,
+            )
         }
 
         for ((prefix, kind) in explicitPrefixes) {
@@ -622,22 +706,17 @@ public object UserPromptCapsuleParser {
             ComposerAttachmentChip.Kind.RULE_MENTION -> PromptCapsuleKind.RULE
             ComposerAttachmentChip.Kind.PLUGIN_MENTION -> PromptCapsuleKind.PLUGIN
             ComposerAttachmentChip.Kind.TERMINAL_LOG -> PromptCapsuleKind.TERMINAL
-            ComposerAttachmentChip.Kind.SKILL,
-            ComposerAttachmentChip.Kind.WORKFLOW,
-            -> if (trimmed.startsWith("/") && isValidSlashCommandToken(trimmed)) PromptCapsuleKind.SLASH_COMMAND else PromptCapsuleKind.SKILL
+            ComposerAttachmentChip.Kind.SKILL -> PromptCapsuleKind.SKILL
+            ComposerAttachmentChip.Kind.WORKFLOW -> PromptCapsuleKind.SLASH_COMMAND
             ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT,
             ComposerAttachmentChip.Kind.AUDIO_CLIP,
             ComposerAttachmentChip.Kind.VIDEO_CLIP,
             ComposerAttachmentChip.Kind.PASTED_TEXT,
             -> PromptCapsuleKind.FILE
         }
-        val cleanLabel = when {
-            kind == PromptCapsuleKind.SLASH_COMMAND -> trimmed
-            else -> {
-                val stripped = stripKnownPrefix(trimmed)
-                cleanDisplayLabel(kind, stripped).ifEmpty { trimmed.removePrefix("@") }
-            }
-        }
+        val stripped = stripKnownPrefix(trimmed)
+        val name = if (kind == PromptCapsuleKind.SKILL) stripped.removePrefix("/") else stripped
+        val cleanLabel = cleanDisplayLabel(kind, name).ifEmpty { trimmed.removePrefix("@") }
         return PromptCapsule(
             kind = kind,
             label = cleanLabel,
@@ -675,6 +754,53 @@ public object UserPromptCapsuleParser {
         }
         return ranges
     }
+
+    /** Every `/command` a [message] calls: the ones at its start, and the ones further on that are [known]. */
+    public fun commandRanges(message: String, known: KnownCommands = KnownCommands.BUILT_IN): List<IntRange> {
+        val ranges = leadingSlashCommandRanges(message).toMutableList()
+        var slash = message.indexOf('/', startIndex = ranges.lastOrNull()?.let { it.last + 1 } ?: 0)
+        while (slash >= 0) {
+            val end = knownCommandEnd(message, slash, known)
+            if (end != null) ranges.add(slash until end)
+            slash = message.indexOf('/', startIndex = end ?: (slash + 1))
+        }
+        return ranges
+    }
+
+    /** Where a [known] `/command` at [start] ends. The mark behind it isn't part of it, as in the message that goes out. */
+    private fun knownCommandEnd(text: String, start: Int, known: KnownCommands): Int? {
+        if (start > 0 && !text[start - 1].isWhitespace()) return null
+        var end = findWhitespaceEnd(text, start)
+        if (text.substring(start, end) in known) return end
+        while (end > start + 1 && text[end - 1] in ",.;!?)]}") end -= 1
+        return end.takeIf { text.substring(start, it) in known }
+    }
+
+    /**
+     * Everything that is blue while it is typed: each `/command`, the `/` or `/name` that is being typed right now, and
+     * every `@name`. The same on both platforms.
+     */
+    public fun typedTokenRanges(draft: String, known: KnownCommands = KnownCommands.BUILT_IN): List<IntRange> {
+        val commands = commandRanges(draft, known)
+        val typedNow = SlashCommandItem.activeSlashContext(draft)?.let { it.tokenStartIndex until draft.length }
+        return (commands.filter { it.first != typedNow?.first } + listOfNotNull(typedNow) + typedMentionRanges(draft))
+    }
+
+    private fun typedMentionRanges(draft: String): List<IntRange> {
+        val ranges = mutableListOf<IntRange>()
+        var index = draft.indexOf('@')
+        while (index >= 0) {
+            var end = index + 1
+            if (index == 0 || draft[index - 1].isWhitespace()) {
+                while (end < draft.length && isTypedMentionChar(draft[end])) end += 1
+                ranges.add(index until end)
+            }
+            index = draft.indexOf('@', startIndex = end)
+        }
+        return ranges
+    }
+
+    private fun isTypedMentionChar(c: Char): Boolean = isAsciiWordChar(c) || c in "./:-"
 
     private data class InlineMatch(
         val capsule: PromptCapsule,

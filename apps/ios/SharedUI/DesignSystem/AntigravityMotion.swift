@@ -34,16 +34,12 @@ public enum PocketIonMotionSpec {
     public static let loadingShowDelaySeconds: Double = PocketIonSpec.Wait.show
     public static let loadingFadeInDuration: Double = 0.15
     public static let loadingMinVisibleSeconds: Double = PocketIonSpec.Wait.hold
-    public static let ringRotateDuration: Double = 1.00
+    public static let ringRotateDuration: Double = PocketIonSpec.Motion.Ring.turn
     public static let ringArcBreatheDuration: Double = 1.40
     public static let ringArcMinFraction: Double = 5.0 / 60.0
     public static let ringArcMaxFraction: Double = 24.0 / 60.0
     public static let skeletonShimmerDuration: Double = 1.20
     public static let skeletonShimmerHighlightOpacity: Double = 0.06
-    public static let skeletonReduceMotionTintOpacity: Double = 0.04
-    /// On a sheet's glass the bars are a wash of the ink: a solid grey is lighter than the glass in light mode.
-    public static let skeletonOnSheetLightOpacity: Double = 0.08
-    public static let skeletonOnSheetDarkOpacity: Double = 0.10
     public static let stepSegmentFillDuration: Double = 0.45
     public static let stepSegmentPulseDuration: Double = 1.60
     public static let stepSegmentPulseMinOpacity: Double = 0.60
@@ -94,28 +90,19 @@ public enum PocketIonMotionSpec {
     public static let composerModelChipWidthSpringDamping: Double = 0.82
     public static let composerActionMorphDuration: Double = 0.16
     public static let composerActionInitialScale: CGFloat = 0.70
-    public static let composerStopMorphDuration: Double = 0.18
     public static let composerChipSpringResponse: Double = 0.30
     public static let composerChipSpringDamping: Double = 0.80
     public static let composerSendSpringResponse: Double = 0.35
     public static let composerSendSpringDamping: Double = 0.85
-    public static let composerQueueSpringResponse: Double = 0.30
-    public static let composerQueueSpringDamping: Double = 0.90
 
     // MARK: Motion 07 — Voice Input (Board 159)
-    public static let voiceStartSpringResponse: Double = 0.30
-    public static let voiceStartSpringDamping: Double = 0.85
     public static let voiceWaveformFPS: Double = 30.0
     public static let voiceWaveformBarWidthPt: CGFloat = 3.0
     public static let voiceWaveformFadeTailCount: Int = 7
     public static let voiceWordFadeDuration: Double = 0.12
-    public static let voiceStopSpringResponse: Double = 0.25
-    public static let voiceStopSpringDamping: Double = 1.00
     public static let voiceCancelFadeDuration: Double = 0.15
 
     // MARK: Motion 08 — Model Switch (Board 160)
-    public static let modelPressScale: CGFloat = 0.98
-    public static let modelPressDuration: Double = 0.09
     public static let modelOldCheckFadeDuration: Double = 0.09
     public static let modelCardMoveSpringResponse: Double = 0.35
     public static let modelCardMoveSpringDamping: Double = 0.86
@@ -192,27 +179,7 @@ public enum AntigravityMotion {
 
     // MARK: - Motion 02: Loading & Progress (Board 154)
 
-    /// Brand open-ring continuous rotation (`1000ms linear ∞`; opacity pulse when Reduce Motion is on).
-    public static func ringRotate(reduceMotion: Bool = false) -> Animation {
-        if reduceMotion {
-            return .easeInOut(duration: PocketIonMotionSpec.stepSegmentPulseDuration)
-                .repeatForever(autoreverses: true)
-        }
-        return .linear(duration: PocketIonMotionSpec.ringRotateDuration)
-            .repeatForever(autoreverses: false)
-    }
-
-    /// Brand open-ring breathing arc sweep (`1400ms ease-in-out ∞`, `5/60 ↔ 24/60`).
-    public static func ringArcBreathe(reduceMotion: Bool = false) -> Animation {
-        if reduceMotion {
-            return .easeInOut(duration: PocketIonMotionSpec.stepSegmentPulseDuration)
-                .repeatForever(autoreverses: true)
-        }
-        return .easeInOut(duration: PocketIonMotionSpec.ringArcBreatheDuration)
-            .repeatForever(autoreverses: true)
-    }
-
-    /// Skeleton list shimmer sweep (`1200ms linear ∞`). Callers should render static 4% tint when `reduceMotion == true`.
+    /// Skeleton list shimmer sweep (`1200ms linear ∞`).
     public static func skeletonShimmer(reduceMotion: Bool = false) -> Animation {
         reduceMotion
             ? .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
@@ -424,10 +391,10 @@ public enum AntigravityMotion {
 
     // MARK: - Motion 06: Composer (Board 158)
 
-    /// Composer height growth per line (the `composer` spring).
-    public static func composerHeight(reduceMotion: Bool = false) -> Animation {
+    /// The composer grows (the `composer` spring). Under Reduce Motion it is as high as it has to be at once.
+    public static func composerHeight(reduceMotion: Bool = false) -> Animation? {
         reduceMotion
-            ? .linear(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
+            ? nil
             : .spring(
                 response: PocketIonMotionSpec.composerHeightSpringResponse,
                 dampingFraction: PocketIonMotionSpec.composerHeightSpringDamping
@@ -452,14 +419,14 @@ public enum AntigravityMotion {
             )
     }
 
-    /// Trailing action slot morph (`mic → send`: `160ms ease-out`, scale `0.7 → 1`).
+    /// One glyph of the composer gives way to the next (`160ms`, from `70 %` to its size; Reduce Motion: a fade of `200ms`).
     public static func composerActionMorph(reduceMotion: Bool = false) -> Animation {
         .easeOut(duration: reduceMotion ? PocketIonMotionSpec.reduceMotionCrossfadeDuration : PocketIonMotionSpec.composerActionMorphDuration)
     }
 
-    /// Trailing action shape morph (`send → stop`: `180ms ease-in-out`).
-    public static func composerStopMorph(reduceMotion: Bool = false) -> Animation {
-        .easeInOut(duration: reduceMotion ? PocketIonMotionSpec.reduceMotionCrossfadeDuration : PocketIonMotionSpec.composerStopMorphDuration)
+    /// How a glyph of the composer comes and goes, together with `composerActionMorph`.
+    public static func composerGlyphTransition(reduceMotion: Bool = false) -> AnyTransition {
+        reduceMotion ? .opacity : .scale(scale: PocketIonMotionSpec.composerActionInitialScale).combined(with: .opacity)
     }
 
     /// Attachment chip scaling out of `+` into the chip row (`spring 0.30 / 0.80`).
@@ -482,41 +449,11 @@ public enum AntigravityMotion {
             )
     }
 
-    /// Queued message collapsing into the "Queued · N" pill while agent runs (`spring 0.30 / 0.90`).
-    public static func composerQueuePill(reduceMotion: Bool = false) -> Animation {
-        reduceMotion
-            ? .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
-            : .spring(
-                response: PocketIonMotionSpec.composerQueueSpringResponse,
-                dampingFraction: PocketIonMotionSpec.composerQueueSpringDamping
-            )
-    }
-
     // MARK: - Motion 07: Voice Input (Board 159)
-
-    /// Voice dictation bar morph (`mic → 38pt stop`, grows to 2 rows: `spring 0.30 / 0.85`).
-    public static func voiceStartMorph(reduceMotion: Bool = false) -> Animation {
-        reduceMotion
-            ? .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
-            : .spring(
-                response: PocketIonMotionSpec.voiceStartSpringResponse,
-                dampingFraction: PocketIonMotionSpec.voiceStartSpringDamping
-            )
-    }
 
     /// Streaming transcript word fade-in (`120ms ease-out`).
     public static func voiceWordFade(reduceMotion: Bool = false) -> Animation {
         .easeOut(duration: reduceMotion ? PocketIonMotionSpec.reduceMotionCrossfadeDuration : PocketIonMotionSpec.voiceWordFadeDuration)
-    }
-
-    /// Voice stop returning to editable typing state (`spring 0.25 / 1.0`).
-    public static func voiceStopMorph(reduceMotion: Bool = false) -> Animation {
-        reduceMotion
-            ? .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
-            : .spring(
-                response: PocketIonMotionSpec.voiceStopSpringResponse,
-                dampingFraction: PocketIonMotionSpec.voiceStopSpringDamping
-            )
     }
 
     /// Voice cancel (`×` or swipe left) fading out (`150ms ease-in`).
@@ -525,11 +462,6 @@ public enum AntigravityMotion {
     }
 
     // MARK: - Motion 08: Model Switch (Board 160)
-
-    /// Model row press compression (`scale 0.98`, `90ms ease-out`).
-    public static func modelPressScale(reduceMotion: Bool = false) -> Animation {
-        .easeOut(duration: PocketIonMotionSpec.modelPressDuration)
-    }
 
     /// Previous checkmark exit (`90ms ease-in`).
     public static func modelOldCheckFade(reduceMotion: Bool = false) -> Animation {

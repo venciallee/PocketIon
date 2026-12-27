@@ -395,8 +395,11 @@ public enum AntigravityTheme {
     )
     public static let surfaceInput = dynamicColor(dark: PocketIonPalette.cardDark, light: PocketIonPalette.cardLight)
     public static let surfaceBadge = surfaceWell
-    /// Stop button well & coral square inside 3-part composer (Board 002).
-    public static let composerStopBackground = surfaceWell
+    /// The grey circle of Stop and its square. The dark well can hardly be seen on the dark box.
+    public static let composerStopBackground = dynamicColor(
+        dark: RGB(PocketIonSpec.Palette.inkDark, alpha: 0.10),
+        light: PocketIonPalette.wellLight
+    )
     public static let composerStopIcon = statusError
     public static let composerOuterRim = glassControlBorder
     public static let composerUserBubble = surfaceBubble
@@ -453,7 +456,6 @@ public enum AntigravityTheme {
     public static let cardCornerRadiusPt: CGFloat = PocketIonRadii.card
     public static let sheetCornerRadiusPt: CGFloat = PocketIonRadii.sheet
     public static let floatingSheetCornerRadiusPt: CGFloat = PocketIonRadii.floatingSheet
-    public static let composerCornerRadiusPt: CGFloat = PocketIonRadii.composer
     public static let chipCornerRadiusPt: CGFloat = PocketIonRadii.chip
     public static let floatingTabBarCornerRadiusPt: CGFloat = PocketIonRadii.floatingTabBar
     public static let fabDiameterPt: CGFloat = 56.0

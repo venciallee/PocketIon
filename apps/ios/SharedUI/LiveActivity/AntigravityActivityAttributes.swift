@@ -77,6 +77,9 @@ public struct PocketIonWidgetConversationItem: Codable, Sendable, Hashable, Iden
     public var title: String
     public var shortTitle: String
     public var phase: AntigravityActivityAttributes.Phase
+    /// Opening a failed conversation puts its dot out (`.completed`), but it still didn't get done. Snapshots of
+    /// older versions don't have it.
+    public var hasFailed: Bool?
     public var currentStepIndex: Int
     public var totalSteps: Int
     public var isCloud: Bool
@@ -89,6 +92,7 @@ public struct PocketIonWidgetConversationItem: Codable, Sendable, Hashable, Iden
         title: String,
         shortTitle: String? = nil,
         phase: AntigravityActivityAttributes.Phase,
+        hasFailed: Bool? = nil,
         currentStepIndex: Int,
         totalSteps: Int,
         isCloud: Bool,
@@ -100,6 +104,7 @@ public struct PocketIonWidgetConversationItem: Codable, Sendable, Hashable, Iden
         self.title = title
         self.shortTitle = shortTitle ?? title
         self.phase = phase
+        self.hasFailed = hasFailed
         self.currentStepIndex = currentStepIndex
         self.totalSteps = totalSteps
         self.isCloud = isCloud
@@ -207,7 +212,7 @@ public struct PocketIonWidgetSnapshot: Codable, Sendable, Hashable {
                     id: "cas-flaky-test",
                     title: "Fix flaky test",
                     shortTitle: "Flaky test",
-                    phase: .completed,
+                    phase: .unread,
                     currentStepIndex: 5,
                     totalSteps: 5,
                     isCloud: false,

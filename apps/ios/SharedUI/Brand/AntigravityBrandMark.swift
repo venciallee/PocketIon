@@ -88,6 +88,29 @@ public struct AntigravityBrandRing: Shape {
     }
 }
 
+/// The prompt inside the ring, `>_`, drawn with the ring's own line. The launch moves it without the ring.
+public struct AntigravityBrandPrompt: Shape {
+    public init() {}
+
+    public static func tint(isDark: Bool) -> Color {
+        isDark
+            ? Color(red: 0.9569, green: 0.9608, blue: 0.9647)
+            : Color(red: 0.0471, green: 0.0510, blue: 0.0627)
+    }
+
+    public func path(in rect: CGRect) -> Path {
+        let size = min(rect.width, rect.height)
+        return Path { path in
+            path.move(to: CGPoint(x: size * 0.32269, y: size * 0.36584))
+            path.addLine(to: CGPoint(x: size * 0.45710, y: size * 0.50025))
+            path.addLine(to: CGPoint(x: size * 0.32269, y: size * 0.63466))
+            path.move(to: CGPoint(x: size * 0.53237, y: size * 0.64541))
+            path.addLine(to: CGPoint(x: size * 0.69366, y: size * 0.64541))
+        }
+        .offsetBy(dx: rect.minX, dy: rect.minY)
+    }
+}
+
 /// The mark in its colors: the ring blue, and gold on both sides of its gap; the prompt in ink.
 /// The ring never changes its color for a state. What is going on is said by `statusDotColor` alone: amber needs you,
 /// emerald unread, coral failed. None while it runs and once it is read.
@@ -118,9 +141,6 @@ public struct AntigravityBrandMark: View {
         .init(color: Color(red: 0.9686, green: 0.7804, blue: 0.3137), location: 1),
     ]
 
-    private static let darkGlyph = Color(red: 0.9569, green: 0.9608, blue: 0.9647)
-    private static let lightGlyph = Color(red: 0.0471, green: 0.0510, blue: 0.0627)
-
     public init(
         size: CGFloat,
         statusDotColor: Color? = nil,
@@ -146,7 +166,8 @@ public struct AntigravityBrandMark: View {
                     .stroke(Color.black, style: AntigravityBrandRing.style(size: size))
             )
             .rotationEffect(ringRotation, anchor: UnitPoint(x: 0.50011, y: 0.50025))
-            prompt(tint: isDark ? Self.darkGlyph : Self.lightGlyph)
+            AntigravityBrandPrompt()
+                .stroke(AntigravityBrandPrompt.tint(isDark: isDark), style: AntigravityBrandRing.style(size: size))
             if let statusDotColor {
                 Circle()
                     .fill(statusDotColor)
@@ -155,36 +176,6 @@ public struct AntigravityBrandMark: View {
             }
         }
         .frame(width: size, height: size)
-    }
-
-    private func prompt(tint: Color) -> some View {
-        ZStack {
-            Path { path in
-                path.move(to: CGPoint(x: size * 0.32269, y: size * 0.36584))
-                path.addLine(to: CGPoint(x: size * 0.45710, y: size * 0.50025))
-                path.addLine(to: CGPoint(x: size * 0.32269, y: size * 0.63466))
-            }
-            .stroke(
-                tint,
-                style: StrokeStyle(
-                    lineWidth: max(1.25, size * 0.11828),
-                    lineCap: .round,
-                    lineJoin: .round
-                )
-            )
-            Path { path in
-                path.move(to: CGPoint(x: size * 0.53237, y: size * 0.64541))
-                path.addLine(to: CGPoint(x: size * 0.69366, y: size * 0.64541))
-            }
-            .stroke(
-                tint,
-                style: StrokeStyle(
-                    lineWidth: max(1.25, size * 0.11828),
-                    lineCap: .round,
-                    lineJoin: .round
-                )
-            )
-        }
     }
 }
 

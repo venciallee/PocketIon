@@ -345,6 +345,7 @@ public final class WatchConnectivityBridge: NSObject {
         now: Date = Date()
     ) async -> WatchCommandAck {
         #if canImport(UIKit) && os(iOS)
+        LaunchMotion.appWorks()
         let bgTaskBox = BackgroundTaskBox()
         let startedId = UIApplication.shared.beginBackgroundTask(withName: "PocketIonWatchCommand") {
             bgTaskBox.endIfNeeded()
@@ -593,6 +594,16 @@ public final class WatchConnectivityBridge: NSObject {
                 detailFailure: reply.failure
             )
 
+        case .markRead:
+            guard let cascadeId = command.cascadeId, !cascadeId.isEmpty else {
+                return WatchCommandAck(accepted: false, reason: "Missing session id")
+            }
+            let isRead = await store.markReadFromWatch(cascadeId, upToStep: command.stepIndex)
+            pushSnapshotNow(from: store, immediate: true)
+            // In the background nothing else tells the island and the widgets.
+            LiveActivityCoordinator.shared.sync(with: store)
+            return WatchCommandAck(accepted: isRead)
+
         case .selectDevice, .sendVoiceReply, .createVoiceTask, .acceptAllChanges, .openOnPhone:
             if command.kind == .sendVoiceReply, let cascadeId = command.cascadeId, !cascadeId.isEmpty {
                 await store.prepareReplyFromWatch(to: cascadeId)
@@ -659,8 +670,8 @@ public final class WatchConnectivityBridge: NSObject {
         case .selectDevice:
             applyDeviceSelection(command.deviceId, in: store)
 
-        case .approveCommand, .denyCommand:
-            // Decisions wait for the host's answer; only `handleIncomingCommandAsync` can report it.
+        case .approveCommand, .denyCommand, .markRead:
+            // These wait for the host's answer; only `handleIncomingCommandAsync` can report it.
             return WatchCommandAck(accepted: false, reason: "Not sent · Try again")
 
         case .sendVoiceReply:
@@ -888,6 +899,7 @@ extension WatchConnectivityBridge: WCSessionDelegate {
     public nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
         if let audioRequest = WatchConnectivityCodec.decodeVoiceAudioRequestPayload(message) {
             Task {
+                await LaunchMotion.appWorks()
                 let response = await WatchVoiceTranscriptionService.shared.transcribe(audioRequest)
                 guard let payload = WatchConnectivityCodec.encodeVoiceTranscriptResponsePayload(response) else { return }
                 let activeSession = WCSession.default
@@ -915,6 +927,7 @@ extension WatchConnectivityBridge: WCSessionDelegate {
         if let audioRequest = WatchConnectivityCodec.decodeVoiceAudioRequestPayload(message) {
             let replyBox = WatchReplyHandlerBox(replyHandler)
             Task {
+                await LaunchMotion.appWorks()
                 let response = await WatchVoiceTranscriptionService.shared.transcribe(audioRequest)
                 if let payload = WatchConnectivityCodec.encodeVoiceTranscriptResponsePayload(response) {
                     replyBox.send(payload)
@@ -960,6 +973,7 @@ extension WatchConnectivityBridge: WCSessionDelegate {
 
         Task {
             defer { try? FileManager.default.removeItem(at: stagedURL) }
+            await LaunchMotion.appWorks()
             let response = await WatchVoiceTranscriptionService.shared.transcribeAudioFile(
                 at: stagedURL,
                 sessionId: sessionId,

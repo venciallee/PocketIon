@@ -4,61 +4,25 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Archive
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.Unarchive
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.sp
 import kotlin.math.abs
-import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -79,6 +43,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,22 +58,16 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.platform.CloudRelayCookieBridge
-import dev.antigravity.android.core.ui.components.AntigravityTopNoticeBanner
-import dev.antigravity.android.core.ui.components.DEFAULT_TOP_NOTICE_AUTO_DISMISS_MS
-import dev.antigravity.android.core.ui.components.DefaultTopBarNoticeClearance
-import dev.antigravity.android.core.ui.components.LocalOpenSheets
-import dev.antigravity.android.core.ui.components.OpenSheets
+import dev.antigravity.android.core.ui.components.LocalPocketIonToast
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.rememberInteractiveImeScrubber
 import dev.antigravity.android.core.ui.theme.AntigravityDesignProfile
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.automations.AutomationDetailScreen
 import dev.antigravity.android.ui.automations.AutomationEditScreen
 import dev.antigravity.android.ui.automations.AutomationNewScreen
@@ -123,6 +82,7 @@ import dev.antigravity.android.ui.chat.ChatReadingPlaceKeeper
 import dev.antigravity.android.ui.chat.evaluateAndroidChatSyncTrigger
 import dev.antigravity.android.ui.chat.ConversationActivitySheet
 import dev.antigravity.android.ui.chat.ConversationOverviewSheet
+import dev.antigravity.android.ui.chat.LocalKnownCommands
 import dev.antigravity.android.ui.chat.ModelAndModeSheetScreen
 import dev.antigravity.android.ui.chat.PermissionsPresetOverlayScreen
 import dev.antigravity.android.ui.chat.SideQuestionSheet
@@ -134,6 +94,7 @@ import dev.antigravity.android.ui.home.AgentsSidebarDrawerContent
 import dev.antigravity.android.ui.home.ConversationContextSheetScreen
 import dev.antigravity.android.ui.home.DisplayOptionsOverlayScreen
 import dev.antigravity.android.ui.home.sidebarDrawerWidth
+import dev.antigravity.android.ui.launch.LocalLaunchMotion
 import dev.antigravity.android.ui.liveprogress.AndroidLiveUpdatesSpecGallery
 import dev.antigravity.android.ui.liveprogress.AndroidNotificationDispatcher
 import dev.antigravity.android.ui.liveprogress.defaultLiveProgressSpecSnapshot
@@ -146,12 +107,9 @@ import dev.antigravity.android.ui.projects.ProjectRulesAndSkillsScreen
 import dev.antigravity.android.ui.review.ImplementationPlanReviewScreen
 import dev.antigravity.android.ui.review.SingleFileDiffSheet
 import dev.antigravity.android.ui.review.TurnDiffReviewScreen
+import dev.antigravity.android.ui.showcase.TopBarShowcase
 import dev.antigravity.android.ui.time.ProvidePageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
-import dev.antigravity.shared.domain.CapabilityNoticeEvent
-import dev.antigravity.shared.model.ActionFeedback
-import dev.antigravity.shared.model.ActionFeedbackKind
-import dev.antigravity.shared.model.ActionFeedbackTone
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.domain.EsddVerificationFixtures
 import dev.antigravity.shared.domain.connectingComputerName
@@ -161,6 +119,7 @@ import dev.antigravity.shared.model.AppAppearanceMode
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.EsddVerifySceneCase
+import dev.antigravity.shared.model.LaunchPage
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RemoteHostInstance
@@ -202,8 +161,14 @@ private sealed interface AppRoute {
     data object Settings : AppRoute
     data object Pairing : AppRoute
     data class CloudRelaySignIn(val targetRelayUrl: String = SapisidHashGenerator.DEFAULT_ORIGIN) : AppRoute
+    data object TopBarShowcase : AppRoute
 
     val isAutomationForm: Boolean get() = this == AutomationNew || this is AutomationEdit
+
+    /** It can say that the Google sign-in has expired, so it comes back after the next one. */
+    val waitsBehindSignIn: Boolean
+        get() = isAutomationForm || this is Automations || this is RulesAndSkills || this is CascadeChat ||
+            this == PlanReview || this == TurnDiffReview
 }
 
 private fun AppRoute.chatPlaceScreen(): ChatPlaceScreen = when (this) {
@@ -214,6 +179,12 @@ private fun AppRoute.chatPlaceScreen(): ChatPlaceScreen = when (this) {
     is AppRoute.RulesAndSkills,
     -> ChatPlaceScreen.OnTopOfChat
     else -> ChatPlaceScreen.Elsewhere
+}
+
+private fun AppRoute.launchPage(): LaunchPage = when (this) {
+    AppRoute.NewConversationHome -> LaunchPage.HOME
+    AppRoute.Pairing -> LaunchPage.WELCOME
+    else -> LaunchPage.OTHER
 }
 
 private enum class ChatOverlaySheet {
@@ -240,6 +211,17 @@ enum class AndroidShowcaseScene(val rawValue: String) {
     STEPS_RAIL_DONE("UE07F_STEPS_RAIL_DONE"),
     STEPS_RAIL_OPEN("UE07G_STEPS_RAIL_OPEN"),
     STEPS_RAIL_WAITING("UE07H_STEPS_RAIL_WAITING"),
+    TOP_BAR("UE18_TOP_BAR"),
+    PICK_HOME("UE21_HOME"),
+    PICK_SEARCH_NO_MATCHES("UE21_SEARCH_EMPTY"),
+    PICK_SEARCH_NOTHING("UE21_SEARCH_NOTHING"),
+    PICK_BRANCH("UE21_BRANCH"),
+    PICK_BRANCH_LOADING("UE21_BRANCH_LOADING"),
+    PICK_BRANCH_FAILED("UE21_BRANCH_ERROR"),
+    PICK_BRANCH_OFFLINE("UE21_BRANCH_OFFLINE"),
+    PICK_PROJECT("UE21_PROJECT"),
+    PICK_MODEL("UE21_MODEL"),
+    PICK_MODEL_LOCKED("UE21_MODEL_LOCKED"),
 }
 
 /**
@@ -255,12 +237,18 @@ fun AntigravityAppRoot(
     darkThemeOverride: Boolean? = null,
     deepLinkCascadeId: String? = null,
     deepLinkNavigationNonce: Int = 0,
-    noticeAutoDismissMs: Long = DEFAULT_TOP_NOTICE_AUTO_DISMISS_MS,
     onResolvedDarkThemeChanged: (Boolean) -> Unit = {},
     onBiometricPrompt: (title: String, onSuccess: () -> Unit) -> Unit = { _, onSuccess -> onSuccess() },
     onRequestNotificationPermission: (forceFromUserToggle: Boolean) -> Unit = {},
+    onLaunchPageChanged: (LaunchPage) -> Unit = {},
 ) {
-    CompositionLocalProvider(LocalOpenSheets provides remember { OpenSheets() }) {
+    val knownCommands by remember(coordinator) {
+        coordinator.settingsStore.state.map { coordinator.knownCommands() }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.knownCommands() })
+    CompositionLocalProvider(
+        LocalPocketIonToast provides rememberPocketIonToast(coordinator),
+        LocalKnownCommands provides knownCommands,
+    ) {
         AntigravityAppShell(
             coordinator = coordinator,
             initialVerifyScene = initialVerifyScene,
@@ -268,10 +256,10 @@ fun AntigravityAppRoot(
             darkThemeOverride = darkThemeOverride,
             deepLinkCascadeId = deepLinkCascadeId,
             deepLinkNavigationNonce = deepLinkNavigationNonce,
-            noticeAutoDismissMs = noticeAutoDismissMs,
             onResolvedDarkThemeChanged = onResolvedDarkThemeChanged,
             onBiometricPrompt = onBiometricPrompt,
             onRequestNotificationPermission = onRequestNotificationPermission,
+            onLaunchPageChanged = onLaunchPageChanged,
         )
     }
 }
@@ -284,10 +272,10 @@ private fun AntigravityAppShell(
     darkThemeOverride: Boolean?,
     deepLinkCascadeId: String?,
     deepLinkNavigationNonce: Int,
-    noticeAutoDismissMs: Long,
     onResolvedDarkThemeChanged: (Boolean) -> Unit,
     onBiometricPrompt: (title: String, onSuccess: () -> Unit) -> Unit,
     onRequestNotificationPermission: (forceFromUserToggle: Boolean) -> Unit,
+    onLaunchPageChanged: (LaunchPage) -> Unit,
 ) {
     // Synchronously configure coordinator for deterministic ESDD verification scenes before Frame 0
     remember(coordinator, initialVerifyScene, initialShowcaseScene) {
@@ -308,6 +296,7 @@ private fun AntigravityAppShell(
                         else -> EsddVerifySceneCase.AGENTS_HOME
                     }
                     EsddVerificationFixtures.configureCoordinatorForVerifyScene(coordinator, baseScene)
+                    if (initialShowcaseScene.isPickSheet) initialShowcaseScene.setUpPickSheet(coordinator)
                 }
             }
         }
@@ -338,9 +327,6 @@ private fun AntigravityAppShell(
         coordinator.syncState.map { it.projects }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.syncState.value.projects })
     val workspaceState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
-    val capabilityNotice by coordinator.capabilityNotice.collectAsStateWithLifecycle()
-    val currentActionFeedback by coordinator.currentActionFeedback.collectAsStateWithLifecycle()
-    val actionSnackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -414,6 +400,9 @@ private fun AntigravityAppShell(
             },
         )
     }
+    val launchPage = if (activeChatOverlay == ChatOverlaySheet.NONE) currentRoute.launchPage() else LaunchPage.OTHER
+    SideEffect { onLaunchPageChanged(launchPage) }
+    val launchMotion = LocalLaunchMotion.current
     var chatMentionTriggerNonce by remember { mutableStateOf(0) }
     var homeSearchOpenTriggerNonce by remember { mutableIntStateOf(0) }
     var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
@@ -437,10 +426,10 @@ private fun AntigravityAppShell(
     var hasAutoOpenedCloudReauth by remember { mutableStateOf(false) }
     var stepSyncRetryNonce by remember { mutableStateOf(0) }
 
-    // An automation that is being written waits behind the sign-in page, and is forgotten once it is left for anything else.
-    var formBehindSignIn by remember { mutableStateOf<AppRoute?>(null) }
+    // The page that asked for the sign-in waits behind it. An automation that is being written is forgotten once it is left for anything else.
+    var pageBehindSignIn by remember { mutableStateOf<AppRoute?>(null) }
     val automationForms = rememberSaveableStateHolder()
-    val openAutomationForm = (if (currentRoute is AppRoute.CloudRelaySignIn) formBehindSignIn else currentRoute)
+    val openAutomationForm = (if (currentRoute is AppRoute.CloudRelaySignIn) pageBehindSignIn else currentRoute)
         ?.takeIf { it.isAutomationForm }
     DisposableEffect(openAutomationForm) {
         onDispose { openAutomationForm?.let { automationForms.removeState(it.toString()) } }
@@ -475,7 +464,7 @@ private fun AntigravityAppShell(
                 ?.takeIf { it.startsWith("https://") }
                 ?: SapisidHashGenerator.DEFAULT_ORIGIN
             previousRoute = currentRoute
-            formBehindSignIn = currentRoute.takeIf { it.isAutomationForm }
+            pageBehindSignIn = currentRoute.takeIf { it.waitsBehindSignIn }
             currentRoute = AppRoute.CloudRelaySignIn(relayUrl)
         }
     }
@@ -957,7 +946,7 @@ private fun AntigravityAppShell(
             userExplicitlyOpenedPairing = false
         }
         if (destination is AppRoute.CloudRelaySignIn && currentRoute !is AppRoute.CloudRelaySignIn) {
-            formBehindSignIn = currentRoute.takeIf { it.isAutomationForm }
+            pageBehindSignIn = currentRoute.takeIf { it.waitsBehindSignIn }
         }
         currentRoute = destination
     }
@@ -1078,6 +1067,7 @@ private fun AntigravityAppShell(
             is AppRoute.SlashMenu,
             AppRoute.ModelAndMode,
             AppRoute.LiveUpdatesSpec,
+            AppRoute.TopBarShowcase,
             -> AppRoute.NewConversationHome
 
             AppRoute.Pairing,
@@ -1093,7 +1083,7 @@ private fun AntigravityAppShell(
 
             is AppRoute.RulesAndSkills -> rulesAndSkillsOriginRoute
 
-            is AppRoute.CloudRelaySignIn -> formBehindSignIn ?: AppRoute.Pairing
+            is AppRoute.CloudRelaySignIn -> pageBehindSignIn ?: AppRoute.Pairing
 
             is AppRoute.CascadeChat,
             AppRoute.StructuredQuestion,
@@ -1180,6 +1170,7 @@ private fun AntigravityAppShell(
         darkTheme = resolvedDark,
         useDynamicColor = appearance.useDynamicColor,
         language = appearance.language,
+        openGoogleSignIn = openReSignIn.takeIf { connectionState.isDeviceNetworkReachable },
     ) {
         val style = LocalPocketIonStyle.current
         val colors = LocalAntigravityColors.current
@@ -1314,7 +1305,14 @@ private fun AntigravityAppShell(
             ) {
                 AnimatedContent(
                     targetState = currentRoute,
-                    transitionSpec = { AntigravityMotion.routeTransition(designProfile, style.reducedMotion) },
+                    transitionSpec = {
+                        // Under the launch picture Home takes Welcome's place at once, or both would be there when it opens.
+                        if (Snapshot.withoutReadObservation { launchMotion?.isCovering == true }) {
+                            ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null)
+                        } else {
+                            AntigravityMotion.routeTransition(designProfile, style.reducedMotion)
+                        }
+                    },
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
@@ -1350,6 +1348,7 @@ private fun AntigravityAppShell(
                                     ),
                                 )
                             },
+                            onOpenSettings = { navigateTo(AppRoute.Settings) },
                             onOpenReSignIn = openReSignIn,
                             onExitDemoMode = {
                                 scope.launch {
@@ -1363,6 +1362,7 @@ private fun AntigravityAppShell(
                             searchOpenTriggerNonce = homeSearchOpenTriggerNonce,
                             sendScope = scope,
                         )
+                        if (initialShowcaseScene?.isPickSheet == true) PickSheetShowcase(initialShowcaseScene, coordinator)
                     }
 
                     is AppRoute.DisplayOptions -> {
@@ -1493,27 +1493,7 @@ private fun AntigravityAppShell(
                                 slashTriggerNonce = chatSlashTriggerNonce,
                                 forceSlashPopupNonce = chatForceSlashPopupNonce,
                                 onBiometricPrompt = onBiometricPrompt,
-                                onRetryLoadSteps = {
-                                    if (coordinator.chatState.value.pendingDraftConversation != null &&
-                                        coordinator.chatState.value.activeCascadeId.isBlank()
-                                    ) {
-                                        scope.launch {
-                                            val conn = coordinator.connectionState.value
-                                            val probed = if (conn.activeHost?.channel == dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY &&
-                                                conn.isDeviceNetworkReachable
-                                            ) {
-                                                runCatching { coordinator.refreshAvailableRelayHosts(verifyEndToEnd = false) }.getOrNull()
-                                            } else {
-                                                null
-                                            }
-                                            if (probed == null) {
-                                                runCatching { coordinator.reconnectNow() }
-                                            }
-                                        }
-                                    } else {
-                                        stepSyncRetryNonce += 1
-                                    }
-                                },
+                                onRetryLoadSteps = { stepSyncRetryNonce += 1 },
                                 sendScope = scope,
                             )
 
@@ -1560,12 +1540,8 @@ private fun AntigravityAppShell(
                                                 ),
                                             )
                                         },
-                                        onOpenModelSheet = {
-                                            activeChatOverlay = ChatOverlaySheet.MODEL_AND_MODE
-                                        },
-                                        onOpenPermissionsSheet = {
-                                            activeChatOverlay = ChatOverlaySheet.PERMISSIONS_PRESET
-                                        },
+                                        onOpenSettings = { navigateTo(AppRoute.Settings) },
+                                        actionScope = scope,
                                     )
                                 }
 
@@ -1573,7 +1549,6 @@ private fun AntigravityAppShell(
                                     ModelAndModeSheetScreen(
                                         coordinator = coordinator,
                                         onDismiss = { activeChatOverlay = ChatOverlaySheet.NONE },
-                                        showHomeBackdrop = false,
                                         conversationCascadeId = route.cascadeId,
                                     )
                                 }
@@ -1663,6 +1638,7 @@ private fun AntigravityAppShell(
 
                             previewArtifactSnapshot?.let { artifact ->
                                 dev.antigravity.android.ui.review.RichArtifactViewerSheet(
+                                    coordinator = coordinator,
                                     artifact = artifact,
                                     onDismiss = { previewArtifactSnapshot = null },
                                 )
@@ -1701,10 +1677,8 @@ private fun AntigravityAppShell(
                                     ),
                                 )
                             },
-                            onOpenModelSheet = { navigateTo(AppRoute.ModelAndMode) },
-                            onOpenPermissionsSheet = {
-                                navigateTo(AppRoute.PermissionsPreset(isRemote = isSelectedHomeProjectCloud))
-                            },
+                            onOpenSettings = { navigateTo(AppRoute.Settings) },
+                            actionScope = scope,
                         )
                     }
 
@@ -1723,10 +1697,19 @@ private fun AntigravityAppShell(
                     }
 
                     AppRoute.ModelAndMode -> {
+                        // The sheet is a route of its own, so Home behind it is drawn here.
+                        AgentsHomeScreen(
+                            coordinator = coordinator,
+                            onOpenSidebar = {},
+                            onOpenConversation = {},
+                            showGreeting = false,
+                            showNeedsApprovalBanner = false,
+                            showSearchAction = false,
+                            showHostChevron = false,
+                        )
                         ModelAndModeSheetScreen(
                             coordinator = coordinator,
                             onDismiss = { navigateTo(AppRoute.NewConversationHome) },
-                            showHomeBackdrop = true,
                             initialShowUsagePage = initialShowcaseScene == AndroidShowcaseScene.MODEL_USAGE,
                         )
                     }
@@ -1766,6 +1749,8 @@ private fun AntigravityAppShell(
                         }
                         AndroidLiveUpdatesSpecGallery(snapshot = liveSnapshot)
                     }
+
+                    AppRoute.TopBarShowcase -> TopBarShowcase()
 
                     is AppRoute.RulesAndSkills -> {
                         ProjectRulesAndSkillsScreen(
@@ -1904,7 +1889,7 @@ private fun AntigravityAppShell(
                                     instanceId = parsedTarget?.instanceId,
                                 )
                                 userExplicitlyOpenedPairing = false
-                                navigateTo(formBehindSignIn ?: AppRoute.NewConversationHome)
+                                navigateTo(pageBehindSignIn ?: AppRoute.NewConversationHome)
                                 scope.launch {
                                     val result = runCatching {
                                         coordinator.connectCloudRelay(
@@ -1936,7 +1921,7 @@ private fun AntigravityAppShell(
                             },
                             onCancel = {
                                 if (isPairedOrVerifyMode) {
-                                    navigateTo(formBehindSignIn ?: AppRoute.NewConversationHome)
+                                    navigateTo(pageBehindSignIn ?: AppRoute.NewConversationHome)
                                 } else {
                                     navigateTo(AppRoute.Pairing)
                                 }
@@ -2074,193 +2059,11 @@ private fun AntigravityAppShell(
                     }
                 }
 
-                // A sheet is a window over the page: what the page says under it waits until it is closed, with its whole time.
-                val isUnderSheet = LocalOpenSheets.current.isAnyOpen
-                DisposableEffect(coordinator, isUnderSheet) {
-                    coordinator.setActionFeedbackHeld(isUnderSheet)
-                    onDispose { coordinator.setActionFeedbackHeld(false) }
-                }
-                ToastsWaitForScreenReader(coordinator)
+                AppToastHost(modifier = Modifier.align(Alignment.BottomCenter))
                 ToastHaptics(
-                    toast = currentActionFeedback?.takeIf { !isUnderSheet },
+                    toast = LocalPocketIonToast.current.visible,
                     isComputerThere = connectionState.isConnected,
                 )
-
-                // Auto-dismissing floating notice toast positioned cleanly below top navigation bars
-                val visibleNotice = capabilityNotice?.takeIf {
-                    !isUnderSheet && !coordinator.isVerificationMode && it.message.isNotBlank()
-                }
-                var lastRenderedNotice by remember { mutableStateOf<CapabilityNoticeEvent?>(null) }
-                if (visibleNotice != null) {
-                    lastRenderedNotice = visibleNotice
-                }
-                AnimatedVisibility(
-                    visible = visibleNotice != null,
-                    enter = slideInVertically(
-                        initialOffsetY = { -it / 2 },
-                        animationSpec = tween(durationMillis = if (designProfile.usesExpressiveMotion) 240 else 190),
-                    ) + fadeIn(animationSpec = tween(durationMillis = 180)),
-                    exit = slideOutVertically(
-                        targetOffsetY = { -it / 2 },
-                        animationSpec = tween(durationMillis = if (designProfile.usesExpressiveMotion) 200 else 160),
-                    ) + fadeOut(animationSpec = tween(durationMillis = 150)),
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(top = DefaultTopBarNoticeClearance, start = 14.dp, end = 14.dp),
-                ) {
-                    val rendered = visibleNotice ?: lastRenderedNotice
-                    if (rendered != null) {
-                        AntigravityTopNoticeBanner(
-                            message = rendered.message,
-                            revision = rendered.revision,
-                            autoDismissMs = noticeAutoDismissMs,
-                            dismissContentDescription = tr("Dismiss notice", "关闭提示"),
-                            onDismiss = { coordinator.dismissCapabilityError() },
-                            onAutoDismiss = { finishedRevision ->
-                                coordinator.dismissCapabilityErrorIfRevision(finishedRevision)
-                            },
-                        )
-                    }
-                }
-
-                val isChineseLocale = settingsState.appearance.language.isChinese
-                LaunchedEffect(currentActionFeedback?.id, isChineseLocale, isUnderSheet) {
-                    val feedback = currentActionFeedback?.takeIf { !isUnderSheet }
-                    if (feedback == null) {
-                        actionSnackbarHostState.currentSnackbarData?.dismiss()
-                        return@LaunchedEffect
-                    }
-                    actionSnackbarHostState.currentSnackbarData?.dismiss()
-                    val result = actionSnackbarHostState.showSnackbar(
-                        message = feedback.localizedText(isChineseLocale),
-                        actionLabel = feedback.action?.localizedLabel(isChineseLocale),
-                        duration = SnackbarDuration.Indefinite,
-                    )
-                    if (result == SnackbarResult.ActionPerformed) {
-                        coordinator.invokeCurrentActionFeedbackAction()
-                    } else if (result == SnackbarResult.Dismissed && coordinator.currentActionFeedback.value?.id == feedback.id) {
-                        coordinator.dismissActionFeedback(id = feedback.id)
-                    }
-                }
-
-                val snackbarBottomOffset = if (currentRoute is AppRoute.CascadeChat) 84.dp else 16.dp
-                SnackbarHost(
-                    hostState = actionSnackbarHostState,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .imePadding()
-                        .padding(horizontal = 16.dp)
-                        .padding(bottom = snackbarBottomOffset)
-                        .semantics { liveRegion = LiveRegionMode.Polite },
-                ) { snackbarData ->
-                    val feedback = currentActionFeedback
-                    var dragOffsetX by remember(snackbarData) { mutableFloatStateOf(0f) }
-                    val style = LocalPocketIonStyle.current
-                    val colors = style.colors
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = colors.surfacePopover,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                        shadowElevation = 8.dp,
-                        modifier = Modifier
-                            .offset { IntOffset(dragOffsetX.roundToInt(), 0) }
-                            .pointerInput(snackbarData) {
-                                detectHorizontalDragGestures(
-                                    onDragEnd = {
-                                        if (abs(dragOffsetX) > 72f) {
-                                            snackbarData.dismiss()
-                                            coordinator.dismissActionFeedback(id = feedback?.id)
-                                        }
-                                        dragOffsetX = 0f
-                                    },
-                                    onDragCancel = { dragOffsetX = 0f },
-                                ) { _, dragAmount ->
-                                    dragOffsetX += dragAmount
-                                }
-                            }
-                            .semantics {
-                                dismiss {
-                                    snackbarData.dismiss()
-                                    true
-                                }
-                            }
-                            .testTag("action-feedback-snackbar"),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(
-                                start = 14.dp,
-                                end = if (snackbarData.visuals.actionLabel != null) 6.dp else 14.dp,
-                                top = 8.dp,
-                                bottom = 8.dp,
-                            ),
-                        ) {
-                            when (feedback?.tone) {
-                                ActionFeedbackTone.PROGRESS -> {
-                                    CircularProgressIndicator(
-                                        strokeWidth = 2.dp,
-                                        color = colors.inkReading,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                                ActionFeedbackTone.ERROR -> {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ErrorOutline,
-                                        contentDescription = null,
-                                        tint = colors.destructiveForeground,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                                else -> {
-                                    val icon = when (feedback?.kind) {
-                                        ActionFeedbackKind.PIN, ActionFeedbackKind.UNPIN -> Icons.Rounded.PushPin
-                                        ActionFeedbackKind.ARCHIVE -> Icons.Rounded.Archive
-                                        ActionFeedbackKind.UNARCHIVE -> Icons.Rounded.Unarchive
-                                        ActionFeedbackKind.COPY_ID -> Icons.Rounded.ContentCopy
-                                        else -> Icons.Rounded.CheckCircle
-                                    }
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = null,
-                                        tint = colors.inkReading,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                            Text(
-                                text = snackbarData.visuals.message,
-                                style = style.typography.rowTitle.copy(
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = colors.inkReading,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            snackbarData.visuals.actionLabel?.let { actionLabel ->
-                                TextButton(
-                                    onClick = { snackbarData.performAction() },
-                                    modifier = Modifier.testTag("action-feedback-snackbar-action"),
-                                ) {
-                                    Text(
-                                        text = actionLabel,
-                                        style = style.typography.rowTitle.copy(
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        ),
-                                        color = colors.accentPeriwinkle,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
 
                 if (showRemoteLinkDialog) {
                     // After signing out nothing watches the network any more, and the scanner has to know.
@@ -2333,6 +2136,7 @@ private fun AntigravityThemeAndClock(
     darkTheme: Boolean,
     useDynamicColor: Boolean,
     language: AppLanguage,
+    openGoogleSignIn: (() -> Unit)?,
     content: @Composable () -> Unit,
 ) {
     // Made-up data has a time of its own and stands still at it, so that `1h` is the same on every picture.
@@ -2340,7 +2144,9 @@ private fun AntigravityThemeAndClock(
         if (isVerificationMode) ({ EsddVerificationFixtures.BASE_NOW_EPOCH_MS }) else System::currentTimeMillis
     }
     ProvidePageNow(clock = clock) {
-        AntigravityTheme(darkTheme = darkTheme, useDynamicColor = useDynamicColor, language = language, content = content)
+        AntigravityTheme(darkTheme = darkTheme, useDynamicColor = useDynamicColor, language = language) {
+            CompositionLocalProvider(LocalGoogleSignIn provides openGoogleSignIn, content = content)
+        }
     }
 }
 
@@ -2369,7 +2175,17 @@ private fun routeForVerifyScene(scene: EsddVerifySceneCase): AppRoute = when (sc
 private fun routeForShowcaseScene(scene: AndroidShowcaseScene): AppRoute = when (scene) {
     AndroidShowcaseScene.WELCOME,
     AndroidShowcaseScene.CONNECT_HOST -> AppRoute.Pairing
-    AndroidShowcaseScene.GLOBAL_SEARCH -> AppRoute.NewConversationHome
+    AndroidShowcaseScene.GLOBAL_SEARCH,
+    AndroidShowcaseScene.PICK_HOME,
+    AndroidShowcaseScene.PICK_SEARCH_NO_MATCHES,
+    AndroidShowcaseScene.PICK_SEARCH_NOTHING,
+    AndroidShowcaseScene.PICK_BRANCH,
+    AndroidShowcaseScene.PICK_BRANCH_LOADING,
+    AndroidShowcaseScene.PICK_BRANCH_FAILED,
+    AndroidShowcaseScene.PICK_BRANCH_OFFLINE,
+    AndroidShowcaseScene.PICK_PROJECT,
+    AndroidShowcaseScene.PICK_MODEL,
+    AndroidShowcaseScene.PICK_MODEL_LOCKED -> AppRoute.NewConversationHome
     AndroidShowcaseScene.CONVERSATION_OVERVIEW,
     AndroidShowcaseScene.LIVE_UPDATE_NOTIFICATION -> AppRoute.CascadeChat("cas-rate-limiter")
     AndroidShowcaseScene.MODEL_USAGE -> AppRoute.ModelAndMode
@@ -2378,4 +2194,5 @@ private fun routeForShowcaseScene(scene: AndroidShowcaseScene): AppRoute = when 
     AndroidShowcaseScene.STEPS_RAIL_DONE -> AppRoute.CascadeChat("steps-rail-done")
     AndroidShowcaseScene.STEPS_RAIL_OPEN -> AppRoute.CascadeChat("steps-rail-open")
     AndroidShowcaseScene.STEPS_RAIL_WAITING -> AppRoute.CascadeChat("steps-rail-waiting")
+    AndroidShowcaseScene.TOP_BAR -> AppRoute.TopBarShowcase
 }

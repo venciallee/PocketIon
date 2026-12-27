@@ -1,5 +1,6 @@
 package dev.antigravity.shared.domain
 
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.ConversationOverviewSnapshot
 import dev.antigravity.shared.model.CortexStepStatus
@@ -7,6 +8,8 @@ import dev.antigravity.shared.model.GitHubPullRequestInfo
 import dev.antigravity.shared.model.QueuedMessageEditOutcome
 import dev.antigravity.shared.model.QueuedMessageItem
 import dev.antigravity.shared.model.QueuedMessageSlot
+import dev.antigravity.shared.model.RemoteConnectionChannel
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.SideQuestionMessage
 import dev.antigravity.shared.model.SideQuestionThread
 import dev.antigravity.shared.model.SwarmBoardPayload
@@ -150,7 +153,9 @@ public data class OrchestrationState(
     public val swarmBoard: SwarmBoardPayload? = null,
     public val swarmBoardCascadeId: String? = null,
     public val isLoadingSwarmBoard: Boolean = false,
-    public val swarmBoardError: String? = null,
+    /** Why the last read of the board failed, kept until the next one has ended; [swarmBoard] is still the one before. */
+    public val swarmBoardFailure: SheetListFailure? = null,
+    /** When the computer last said what is on the board, or that there is none. `null`: nobody knows yet. */
     public val swarmBoardUpdatedAtEpochMs: Long? = null,
     public val swarmMemberFilter: String? = null,
     public val queuedMessages: List<QueuedMessageItem> = emptyList(),
@@ -226,6 +231,10 @@ public class OrchestrationAndSideChannelStore(
     private val onCapabilityError: (String) -> Unit = {},
     private val swarmCacheConfig: SwarmBoardCacheConfig = SwarmBoardCacheConfig(),
     swarmMonotonicClock: () -> Long = SwarmBoardLruCache.defaultMonotonicMsProvider(),
+    /** The language of the app, read when a failure is put into words. */
+    private val language: () -> AppLanguage = { AppLanguage.ENGLISH },
+    /** The name of the computer a conversation runs on, `null` when it isn't known. */
+    private val computerName: (cascadeId: String) -> String? = { null },
 ) {
     private val _state = MutableStateFlow(OrchestrationState())
     public val state: StateFlow<OrchestrationState> = _state.asStateFlow()
@@ -252,7 +261,7 @@ public class OrchestrationAndSideChannelStore(
                 swarmBoard = swarmBoard,
                 swarmBoardCascadeId = swarmBoard?.coordinatorConversationId ?: swarmBoard?.swarmId,
                 isLoadingSwarmBoard = false,
-                swarmBoardError = null,
+                swarmBoardFailure = null,
                 swarmBoardUpdatedAtEpochMs = if (swarmBoard != null) currentTimeMillis() else null,
                 swarmMemberFilter = null,
                 sideQuestionThread = sideQuestionThread,
@@ -473,6 +482,9 @@ public class OrchestrationAndSideChannelStore(
         val answer = performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDE_QUESTION,
+            failed = language().let { lang ->
+                FailedWrite(lang.t("ask the side question", "发送旁路提问"), computerName(parentCascadeId), lang)
+            },
             onUnsupported = ::recordCapabilityError,
             rollback = { _state.update { it.copy(sideQuestionThread = previousThread) } },
         ) { rpc ->
@@ -970,7 +982,7 @@ public class OrchestrationAndSideChannelStore(
                     swarmBoard = cachedEntry?.board,
                     swarmBoardCascadeId = cleanId.takeIf { it.isNotEmpty() },
                     isLoadingSwarmBoard = false,
-                    swarmBoardError = null,
+                    swarmBoardFailure = null,
                     swarmBoardUpdatedAtEpochMs = cachedEntry?.fetchedAtEpochMs,
                     swarmMemberFilter = null,
                 )
@@ -984,12 +996,15 @@ public class OrchestrationAndSideChannelStore(
      * 2. SWR instant projection of stale cached boards (silent background refresh without clearing UI).
      * 3. Per-`cascadeId` in-flight coalescing so rapid re-opens share one single RPC.
      * 4. Bounded LRU eviction (`maxEntries = 12` by default).
+     *
+     * @param channel how the computer is reached: it says whose sign-in a refused read is about
      */
     public suspend fun refreshSwarmBoard(
         cascadeId: String,
         isConversationRunning: Boolean = false,
         forceRefresh: Boolean = false,
         protectedCascadeIds: Set<String> = emptySet(),
+        channel: RemoteConnectionChannel? = null,
         fetcher: suspend () -> SwarmBoardPayload?,
     ): SwarmBoardPayload? {
         val cleanId = cascadeId.trim()
@@ -1036,7 +1051,7 @@ public class OrchestrationAndSideChannelStore(
                         swarmBoard = freshHit.board,
                         swarmBoardCascadeId = cleanId,
                         isLoadingSwarmBoard = false,
-                        swarmBoardError = null,
+                        swarmBoardFailure = null,
                         swarmBoardUpdatedAtEpochMs = freshHit.fetchedAtEpochMs,
                     )
                 }
@@ -1051,7 +1066,8 @@ public class OrchestrationAndSideChannelStore(
                 swarmBoard = staleBoard ?: if (prev.swarmBoardCascadeId == cleanId) prev.swarmBoard else null,
                 swarmBoardCascadeId = cleanId,
                 isLoadingSwarmBoard = !hadCachedBoard || forceRefresh,
-                swarmBoardError = null,
+                // Until this one has ended: what failed stays on the screen with a ring, not without a word.
+                swarmBoardFailure = prev.swarmBoardFailure.takeIf { prev.swarmBoardCascadeId == cleanId },
                 swarmBoardUpdatedAtEpochMs = staleUpdatedAt ?: if (prev.swarmBoardCascadeId == cleanId) prev.swarmBoardUpdatedAtEpochMs else null,
             )
         }
@@ -1099,7 +1115,7 @@ public class OrchestrationAndSideChannelStore(
                         swarmBoard = fetched,
                         swarmBoardCascadeId = cleanId,
                         isLoadingSwarmBoard = false,
-                        swarmBoardError = null,
+                        swarmBoardFailure = null,
                         swarmBoardUpdatedAtEpochMs = nowEpoch,
                     )
                 }
@@ -1123,17 +1139,25 @@ public class OrchestrationAndSideChannelStore(
                 }
             }
             deferred.completeExceptionally(e)
-            _state.update { prev ->
-                if (prev.swarmBoardCascadeId != null && prev.swarmBoardCascadeId != cleanId) {
-                    prev
-                } else {
-                    prev.copy(
-                        isLoadingSwarmBoard = false,
-                        swarmBoardError = e.message ?: "Failed to load Swarm board",
-                    )
-                }
-            }
+            recordSwarmBoardFailure(cleanId, SheetListFailure.from(e, channel))
             staleBoard
+        }
+    }
+
+    /** @param failure `null`: the computer has no such list, so there is none to wait for */
+    internal fun recordSwarmBoardFailure(cascadeId: String, failure: SheetListFailure?) {
+        _state.update { prev ->
+            if (prev.swarmBoardCascadeId != null && prev.swarmBoardCascadeId != cascadeId) {
+                prev
+            } else {
+                prev.copy(
+                    swarmBoardCascadeId = cascadeId,
+                    isLoadingSwarmBoard = false,
+                    swarmBoardFailure = failure,
+                    swarmBoardUpdatedAtEpochMs =
+                        if (failure == null) currentTimeMillis() else prev.swarmBoardUpdatedAtEpochMs,
+                )
+            }
         }
     }
 
@@ -1166,7 +1190,7 @@ public class OrchestrationAndSideChannelStore(
                 swarmBoard = null,
                 swarmBoardCascadeId = null,
                 isLoadingSwarmBoard = false,
-                swarmBoardError = null,
+                swarmBoardFailure = null,
                 swarmBoardUpdatedAtEpochMs = null,
                 swarmMemberFilter = null,
             )

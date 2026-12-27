@@ -43,7 +43,6 @@ internal object AndroidChatHistoryPagingConstants {
     const val IDLE_PREFETCH_DELAY_MS: Long = 300L
     const val LOCAL_EXPAND_LOADING_DELAY_MS: Long = ChatHistoryPagingConstants.LOCAL_EXPAND_LOADING_DELAY_MS
     val TOP_BOUNDARY_EPSILON_DP: Float = ChatHistoryPagingConstants.TOP_BOUNDARY_EPSILON_PTS.toFloat()
-    const val TOP_STATUS_SLOT_HEIGHT_DP: Int = 44
     const val DEFAULT_LOCAL_PAGE_ITEMS: Int = CHAT_TAIL_WINDOW_DEFAULT_PAGE_SIZE
 
     // Velocity-aware local expansion thresholds (aligned with ChatHistoryPagingConstants, units = dp/s & dp)
@@ -1035,7 +1034,9 @@ internal fun resolveHistoryPaginationTopState(
     }
 
     // Paging error at top boundary: local retry capsule (NEVER falsely falls through to exhausted).
-    if (!errorMessage.isNullOrBlank()) {
+    // Offline comes before it: another try could only fail again.
+    val isOffline = !isNetworkReachable || !isHostOnline
+    if (!isOffline && !errorMessage.isNullOrBlank()) {
         return HistoryPaginationTopState(
             phase = HistoryPaginationPhase.RETRYABLE_ERROR,
             isAtTopBoundary = true,
@@ -1076,7 +1077,7 @@ internal fun resolveHistoryPaginationTopState(
     )
 
     if (!confirmedExhausted) {
-        if (!isNetworkReachable || !isHostOnline) {
+        if (isOffline) {
             return HistoryPaginationTopState(
                 phase = HistoryPaginationPhase.OFFLINE_CACHED_ONLY,
                 isAtTopBoundary = true,

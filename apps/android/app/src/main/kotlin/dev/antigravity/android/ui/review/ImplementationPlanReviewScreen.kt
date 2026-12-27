@@ -3,14 +3,12 @@ package dev.antigravity.android.ui.review
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,12 +36,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
+import dev.antigravity.android.core.ui.components.LocalPocketIonToast
 import dev.antigravity.android.core.ui.components.PocketIonBannerTone
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
@@ -51,8 +52,13 @@ import dev.antigravity.android.core.ui.components.PocketIonMarkdownDocumentLazyL
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
+import dev.antigravity.android.core.ui.components.PocketIonToast
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
+import dev.antigravity.android.core.ui.components.PocketIonWaitingRoom
+import dev.antigravity.android.core.ui.components.PocketIonWayOut
+import dev.antigravity.android.core.ui.components.rememberPocketIonLoadingState
+import dev.antigravity.android.core.ui.components.shareText
 import dev.antigravity.android.core.ui.components.spokenAs
 import dev.antigravity.android.core.ui.haptics.ended
 import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
@@ -60,12 +66,25 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.LoadFailedCard
+import dev.antigravity.android.ui.StateCardRoom
+import dev.antigravity.android.ui.conversationPageContent
+import dev.antigravity.android.ui.isFailure
+import dev.antigravity.android.ui.rememberConversationComputer
+import dev.antigravity.android.ui.rememberPageRetry
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.ArtifactKind
+import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.InteractionDecision
+import dev.antigravity.shared.model.PageContent
+import dev.antigravity.shared.model.RemoteConnectionChannel
+import dev.antigravity.shared.model.SheetListFailure
+import dev.antigravity.shared.model.TopBarPolicy
+import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -110,7 +129,6 @@ fun ImplementationPlanReviewScreen(
     val chatState by coordinator.chatState.collectAsStateWithLifecycle()
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
     val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
-    val embedResolver = LocalEmbedResourceResolver.current
     val scope = rememberCoroutineScope()
 
     val isVerify = coordinator.isVerificationMode
@@ -144,7 +162,9 @@ fun ImplementationPlanReviewScreen(
         }
     }
 
-    var isLoadingPlan by remember(activeCascadeId) { mutableStateOf(false) }
+    // Without a computer to ask a read ends at once and says nothing, so only one that got an answer counts.
+    var hasReadArtifacts by remember(activeCascadeId) { mutableStateOf(isVerify || activeCascadeId.isBlank()) }
+    val computer = rememberConversationComputer(coordinator, activeSummary, activeCascadeId)
     var isApprovingHere by remember(activeCascadeId) { mutableStateOf(false) }
     // The approval outlives this screen, so coming back must not offer to send it a second time.
     val isApproving = isApprovingHere || chatState.hasInFlightSend(activeCascadeId) ||
@@ -153,41 +173,44 @@ fun ImplementationPlanReviewScreen(
     var approvalError by remember(activeCascadeId) { mutableStateOf<String?>(null) }
     var copiedNotice by remember(activeCascadeId) { mutableStateOf<String?>(null) }
     var showOverflowMenu by remember { mutableStateOf(false) }
+    // The words of the plan can come with a second read. Until that one has ended nobody can say that it failed.
     var resolvedLiveContent by remember(livePlanArtifact?.artifactPath) { mutableStateOf<String?>(null) }
+    var wordsFailure by remember(livePlanArtifact?.artifactPath) { mutableStateOf<SheetListFailure?>(null) }
 
-    LaunchedEffect(activeCascadeId) {
-        if (!isVerify && activeCascadeId.isNotBlank()) {
-            isLoadingPlan = true
-            try {
-                val client = coordinator.connectionStore.activeClient()
-                coordinator.reviewStore.refreshArtifacts(
-                    client = client,
-                    cascadeId = activeCascadeId,
-                    fallbackSteps = chatState.activeSteps,
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                // Step-synthesized artifacts remain visible when GetArtifactSnapshots is unavailable.
-            } finally {
-                isLoadingPlan = false
-            }
-        }
-    }
-
-    LaunchedEffect(livePlanArtifact?.artifactPath, livePlanArtifact?.content, embedResolver) {
-        val target = livePlanArtifact ?: return@LaunchedEffect
-        if (isVerify || target.content.isNotBlank() || embedResolver == null) return@LaunchedEffect
-        isLoadingPlan = true
+    val loadPlan: suspend () -> Unit = {
         try {
-            resolvedLiveContent = embedResolver(target.artifactPath)?.textContent
+            val client = coordinator.connectionStore.activeClient()
+            coordinator.reviewStore.refreshArtifacts(
+                client = client,
+                cascadeId = activeCascadeId,
+                fallbackSteps = coordinator.chatState.value.activeSteps,
+            )
+            hasReadArtifacts = hasReadArtifacts ||
+                (client != null && coordinator.reviewStore.state.value.artifactsLoadFailure == null)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Throwable) {
-            // Unavailable notice shown inline below.
-        } finally {
-            isLoadingPlan = false
+        } catch (e: Exception) {
+            // Step-synthesized artifacts remain visible when GetArtifactSnapshots is unavailable.
+            coordinator.connectionStore.recordDiagnosticEvent("Plan.failed", e.message.orEmpty())
         }
+    }
+    // It runs again when there is a computer to ask.
+    LaunchedEffect(activeCascadeId, computer.canAnswer) {
+        if (!isVerify && activeCascadeId.isNotBlank()) loadPlan()
+    }
+
+    val loadPlanWords: suspend () -> Unit = {
+        val target = livePlanArtifact
+        if (!isVerify && target != null && target.content.isBlank()) {
+            wordsFailure = null
+            val file = coordinator.readConversationFile(target.artifactPath, activeCascadeId)
+            resolvedLiveContent = file.resource?.textContent ?: resolvedLiveContent
+            // A plan that came without words can't be used.
+            wordsFailure = file.failure ?: SheetListFailure(SheetListFailure.Kind.OTHER).takeIf { file.resource != null }
+        }
+    }
+    LaunchedEffect(livePlanArtifact?.artifactPath, livePlanArtifact?.content, computer.canAnswer) {
+        loadPlanWords()
     }
 
     val headerSubtitle = when {
@@ -204,6 +227,25 @@ fun ImplementationPlanReviewScreen(
             livePlanArtifact?.content?.ifBlank { resolvedLiveContent.orEmpty() }.orEmpty()
         }
     }
+    // The plan is known, so an answer without its words is a failure, never "no plan yet".
+    val isPlanKnown = livePlanArtifact != null || isVerify
+    val loadFailure = if (isPlanKnown) wordsFailure else reviewState.artifactsLoadFailure
+    val retry = rememberPageRetry(coordinator, activeCascadeId)
+    val pageContent = retry.shown(
+        now = conversationPageContent(
+            hasContent = effectiveMarkdown.isNotBlank(),
+            hasRead = hasReadArtifacts && !isPlanKnown,
+            failure = loadFailure,
+            computer = if (isPlanKnown) computer.copy(isMissing = false) else computer,
+        ),
+        computer = computer,
+    )
+    val loadAgain: () -> Unit = {
+        retry.run(computer) {
+            loadPlan()
+            loadPlanWords()
+        }
+    }
     val planVersion = if (isVerify) {
         reviewState.selectedArtifact?.version ?: 2
     } else {
@@ -211,11 +253,12 @@ fun ImplementationPlanReviewScreen(
     }
     val planUpdatedAtMs = (if (isVerify) reviewState.selectedArtifact else livePlanArtifact)?.updatedAtEpochMs
 
+    val toast = LocalPocketIonToast.current
     val sharePlan: () -> Unit = {
         if (effectiveMarkdown.isNotBlank()) {
-            shareArtifactPlainText(
+            toast.shareArtifactPlainText(
                 context = context,
-                subject = livePlanArtifact?.title ?: lang.t("Implementation Plan", "实施计划"),
+                subject = livePlanArtifact?.title ?: lang.t("Implementation plan", "实施计划"),
                 body = effectiveMarkdown,
             )
         }
@@ -223,7 +266,7 @@ fun ImplementationPlanReviewScreen(
 
     val copyPlanText: (String, String) -> Unit = { text, notice ->
         val mgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        mgr?.setPrimaryClip(ClipData.newPlainText("Implementation Plan", text))
+        mgr?.setPrimaryClip(ClipData.newPlainText("Implementation plan", text))
         copiedNotice = notice
     }
 
@@ -234,14 +277,13 @@ fun ImplementationPlanReviewScreen(
         containerColor = colors.canvasObsidian,
         topBar = {
             PocketIonTopAppBar(
-                title = tr("Implementation Plan", "实施计划"),
+                title = tr("Implementation plan", "实施计划"),
                 modifier = Modifier.statusBarsPadding(),
                 navigationIcon = {
                     PocketIonTopBarIconButton(
                         icon = Icons.Rounded.Close,
-                        contentDescription = tr("Close", "关闭"),
+                        contentDescription = UeWords.close(lang),
                         onClick = onBack,
-                        iconSize = style.iconSizes.androidBar,
                         modifier = Modifier.testTag("btn-back-from-plan"),
                     )
                 },
@@ -385,8 +427,14 @@ fun ImplementationPlanReviewScreen(
                                     throw e
                                 } catch (t: Throwable) {
                                     if (scope.isActive) haptics.failed()
-                                    approvalError = t.message?.takeIf { it.isNotBlank() }
-                                        ?: lang.t("Failed to approve plan. Please try again.", "批准计划失败，请重试。")
+                                    approvalError = couldntBecause(
+                                        what = lang.t("approve the plan", "批准计划"),
+                                        error = t,
+                                        computerName = computer.name,
+                                        isCloudRelay = coordinator.connectionState.value.activeHost?.channel ==
+                                            RemoteConnectionChannel.CLOUD_RELAY,
+                                        lang = lang,
+                                    )
                                 } finally {
                                     isApprovingHere = false
                                 }
@@ -402,49 +450,57 @@ fun ImplementationPlanReviewScreen(
             }
         },
     ) { innerPadding ->
-        if (!isVerify && livePlanArtifact == null) {
+        val loading = rememberPocketIonLoadingState(isLoading = pageContent == PageContent.BARS)
+        if (loading.isWaiting || livePlanArtifact == null && !isVerify) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(horizontal = spacing.s16)
-                    .testTag("plan-empty-state"),
+                    .padding(innerPadding),
                 contentAlignment = Alignment.Center,
             ) {
-                if (isLoadingPlan) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(spacing.s12),
+                if (loading.isWaiting) {
+                    PocketIonWaitingRoom(
+                        loading = loading,
+                        says = ComputerWords.connectingTo(computer.name, lang),
+                        wayOut = PocketIonWayOut(UeWords.retry(lang), loadAgain),
                     ) {
-                        PocketIonBrandRingSpinner(size = style.metrics.progressRingHeroSize)
-                        Text(
-                            text = tr("Loading implementation plan…", "正在加载实施计划…"),
-                            style = style.typography.bodyMedium,
-                            color = colors.inkSecondary,
+                        PocketIonBrandRingSpinner(
+                            size = UeSpec.Ring.ALONE.dp,
+                            label = UeWords.loading(tr("the plan", "计划"), lang),
                         )
                     }
                 } else {
-                    PocketIonStateCard(
-                        title = tr("No implementation plan yet", "当前对话暂无实施计划"),
-                        subtitle = tr(
-                            "When the agent writes an implementation plan for this conversation, it will appear here.",
-                            "当代理为此对话生成实施计划时，将显示在这里。",
-                        ),
-                        icon = Icons.Rounded.Description,
-                        iconSlot = PocketIonAccentSlot.VIOLET,
-                    )
+                    StateCardRoom(
+                        modifier = Modifier
+                            .graphicsLayer { alpha = loading.contentAlpha }
+                            .padding(horizontal = spacing.s16),
+                    ) {
+                        PlanNothing(
+                            content = pageContent,
+                            computerName = computer.name,
+                            isTryingAgain = retry.isRunning,
+                            onRetry = loadAgain,
+                            failure = loadFailure,
+                        )
+                    }
                 }
             }
             return@Scaffold
         }
 
-        if (effectiveMarkdown.isNotBlank()) {
+        if (pageContent == PageContent.CONTENT) {
             PocketIonMarkdownDocumentLazyList(
                 markdown = effectiveMarkdown,
-                contentPadding = PaddingValues(horizontal = spacing.s20, vertical = spacing.s12),
+                contentPadding = PaddingValues(
+                    start = spacing.s20,
+                    end = spacing.s20,
+                    top = TopBarPolicy.contentTop().dp,
+                    bottom = spacing.s12,
+                ),
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding),
+                    .padding(innerPadding)
+                    .graphicsLayer { alpha = loading.contentAlpha },
                 header = {
                     approvalError?.let { errorText ->
                         item(key = "plan-approval-error") {
@@ -481,8 +537,10 @@ fun ImplementationPlanReviewScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .graphicsLayer { alpha = loading.contentAlpha }
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = spacing.s20, vertical = spacing.s12),
+                    .padding(horizontal = spacing.s20)
+                    .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s12),
                 verticalArrangement = Arrangement.spacedBy(spacing.s10),
             ) {
                 approvalError?.let { errorText ->
@@ -506,49 +564,53 @@ fun ImplementationPlanReviewScreen(
                     modifier = Modifier.padding(bottom = spacing.s4),
                 )
 
-                if (isLoadingPlan) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(spacing.s10),
-                    ) {
-                        PocketIonBrandRingSpinner(size = style.metrics.progressRingInlineSize)
-                        Text(
-                            text = tr("Loading plan content…", "正在加载计划内容…"),
-                            style = style.typography.bodyMedium,
-                            color = colors.inkSecondary,
-                        )
-                    }
-                } else {
-                    PocketIonStateCard(
-                        title = tr("Plan content unavailable", "暂无法加载计划内容"),
-                        subtitle = tr(
-                            "Plan content is unavailable on this host.",
-                            "当前主机暂无法加载此计划内容。",
-                        ),
-                        icon = Icons.Rounded.Description,
-                        iconSlot = PocketIonAccentSlot.NEUTRAL,
-                    )
-                }
+                PlanNothing(
+                    content = pageContent,
+                    computerName = computer.name,
+                    isTryingAgain = retry.isRunning,
+                    onRetry = loadAgain,
+                    failure = loadFailure,
+                )
             }
         }
     }
 }
 
-internal fun shareArtifactPlainText(
-    context: Context,
-    subject: String,
-    body: String,
+/** No plan to read: why, or that there is none yet. */
+@Composable
+private fun PlanNothing(
+    content: PageContent,
+    computerName: String,
+    isTryingAgain: Boolean,
+    onRetry: () -> Unit,
+    failure: SheetListFailure?,
 ) {
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_SUBJECT, subject)
-        putExtra(Intent.EXTRA_TEXT, body)
+    if (content.isFailure) {
+        LoadFailedCard(
+            content = content,
+            computerName = computerName,
+            what = tr("load the plan", "加载计划"),
+            failure = failure,
+            isTryingAgain = isTryingAgain,
+            onRetry = onRetry,
+            retryTestTag = "btn-plan-retry",
+            modifier = Modifier.testTag("plan-load-failed"),
+        )
+    } else {
+        PocketIonStateCard(
+            title = UeWords.noneYet(tr("plan", "计划"), LocalAppLanguage.current),
+            subtitle = tr("When the agent writes one, it shows up here.", "Agent 写好计划后会显示在这里。"),
+            icon = Icons.Rounded.Description,
+            iconSlot = PocketIonAccentSlot.VIOLET,
+            modifier = Modifier.testTag("plan-empty-state"),
+        )
     }
-    val chooser = Intent.createChooser(intent, subject).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    runCatching { context.startActivity(chooser) }
 }
+
+internal fun PocketIonToast.shareArtifactPlainText(context: Context, subject: String, body: String) =
+    attempt(whatEn = "share this artifact", whatZh = "分享此产物") {
+        shareText(context, body, chooserTitle = subject, subject = subject)
+    }
 
 /** `v2 · 5m ago`, or only `v2` when nobody knows when it changed. */
 @Composable

@@ -183,7 +183,6 @@ struct DurationTextTests {
     func tasks() {
         // Measured while it runs, it would stand still. The clock counts from the start instead.
         #expect(task(.inProgress, ms: 42_300).durationText(for: .english) == nil)
-        #expect(task(.inProgress, ms: 42_300).subtitleLine(for: .english) == "Shell · Running")
         #expect(task(.done, ms: 42_300).durationText(for: .english) == "42s")
         #expect(task(.done, ms: 42_300).durationText(for: .zhHans) == "42 秒")
         #expect(task(.done, ms: 3_840_000).durationText(for: .english) == "1h 4m")

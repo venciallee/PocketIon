@@ -89,7 +89,7 @@ public struct PairingScan: Equatable, Sendable {
         public func text(_ language: AppLanguage) -> String {
             switch self {
             case .foreignCode: return language.t("This isn’t an Antigravity code", "这不是 Antigravity 的二维码")
-            case .noNetwork: return language.t("No internet connection", "无网络连接")
+            case .noNetwork: return PocketIonWords.noInternet(language)
             case .pictureUnreadable: return PocketIonWords.couldnt(language.t("read the picture", "读取图片"), language)
             case .pictureWithoutCode: return language.t("No QR code in the picture", "图片里没有二维码")
             }

@@ -1,6 +1,7 @@
 package dev.antigravity.shared.domain
 
 import dev.antigravity.shared.model.AgentsHostFilterScope
+import dev.antigravity.shared.model.ConversationPlace
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
 import dev.antigravity.shared.protocol.HostBusinessSyncState
@@ -22,7 +23,30 @@ public data class HostStatusInput(
 public data class HostStatusShown(
     public val state: HostShown,
     public val reason: HostStatusReason = HostStatusReason.NONE,
-)
+) {
+    /** It is lost or tried again, but not for long enough to show it. Whatever explains that waits as well. */
+    public fun isLossTooShortToShow(known: HostStatusInput): Boolean =
+        (known.fact == HostFact.OFFLINE || known.fact == HostFact.TRYING) && state != HostShown.OFFLINE && state != HostShown.TRYING
+
+    /** The same for "Where it runs", which only says whether the computer can be reached. */
+    public val place: ConversationPlace.State
+        get() = when (state) {
+            HostShown.ONLINE, HostShown.CATCHING_UP, HostShown.SYNCING, HostShown.DELAYED -> ConversationPlace.State.ONLINE
+            HostShown.TRYING -> ConversationPlace.State.RECONNECTING
+            HostShown.OFFLINE -> ConversationPlace.State.OFFLINE
+        }
+
+    /**
+     * On a page that wasn't sent yet. Send follows the fact, the words wait like the capsule does: a loss that is over in a
+     * moment is not worth another page. Whenever they say that the computer is gone, Send is off as well.
+     */
+    public fun forUnsentPage(isSendBlocked: Boolean, isTooShortToShow: Boolean, hasInternet: Boolean): HostStatusShown = when {
+        !isSendBlocked -> if (state == HostShown.OFFLINE) HostStatusShown(HostShown.ONLINE) else this
+        isTooShortToShow -> this
+        !hasInternet -> HostStatusShown(HostShown.OFFLINE, HostStatusReason.NO_NETWORK)
+        else -> HostStatusShown(HostShown.OFFLINE, if (state == HostShown.OFFLINE) reason else HostStatusReason.NONE)
+    }
+}
 
 /**
  * One [HostStatusSettler] for each computer, one for the cloud and one for all of them, by [statusKey].

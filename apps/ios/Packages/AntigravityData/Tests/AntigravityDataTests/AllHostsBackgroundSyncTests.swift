@@ -34,6 +34,41 @@ final class AllHostsBackgroundSyncTests: XCTestCase {
         XCTAssertFalse(store.hasIncompleteSummarySync)
     }
 
+    /// The cloud can't answer for a computer that is online: its list on the phone is still the old one.
+    func testAPullSaysSoWhenOnlyTheCloudAnswered() async {
+        let store = makeStore(result: Self.cloudResult())
+        await store.refreshFromHomePull()
+        XCTAssertEqual(store.currentActionFeedback?.textEn, "Couldn’t refresh")
+
+        let quiet = makeStore(result: Self.cloudResult(computerInBackground: true))
+        await quiet.refreshFromHomePull()
+        XCTAssertNil(quiet.currentActionFeedback, "The computer is asked in the background")
+    }
+
+    /// Only the pull is that strict. Whoever else refreshes all computers got an answer.
+    func testARefreshOfAllComputersIsDoneWhenOnlyTheCloudAnswered() async {
+        let store = makeStore(result: Self.cloudResult())
+        let didRefresh = await store.refreshConversationsForHostScope(.allHosts, forceFullSync: true)
+        XCTAssertTrue(didRefresh)
+    }
+
+    func testAFailedPullOnTheComputersSaysSoWithRetry() async {
+        let store = makeStore(result: Self.cloudResult(), probeError: AntigravityRPCError.httpError(statusCode: 500, body: ""))
+        await store.refreshHostsFromPull()
+        XCTAssertEqual(store.currentActionFeedback?.textEn, "Couldn’t refresh")
+        XCTAssertEqual(store.currentActionFeedback?.action?.labelEn, "Retry")
+        XCTAssertNil(store.pulledReconnect)
+
+        let fine = makeStore(result: Self.cloudResult())
+        await fine.refreshHostsFromPull()
+        XCTAssertNil(fine.currentActionFeedback)
+
+        let noNetwork = makeStore(result: Self.cloudResult(), probeError: AntigravityRPCError.httpError(statusCode: 500, body: ""))
+        noNetwork.isDeviceNetworkReachable = false
+        await noNetwork.refreshHostsFromPull()
+        XCTAssertNil(noNetwork.currentActionFeedback, "The page says that there is no network")
+    }
+
     func testCloudOnlyPassKeepsWaitingForAMissingHost() async {
         let store = makeStore(result: Self.cloudResult())
         store.hasIncompleteSummarySync = true
@@ -64,7 +99,7 @@ final class AllHostsBackgroundSyncTests: XCTestCase {
         XCTAssertEqual(waits, [10, 20, 40, 60, 60, 60])
     }
 
-    private func makeStore(result: KmpFederatedSyncResult) -> AntigravitySessionStore {
+    private func makeStore(result: KmpFederatedSyncResult, probeError: Error? = nil) -> AntigravitySessionStore {
         let relayURL = URL(string: "https://antigravity.google.com/r/\(Self.activeId)")!
         let store = AntigravitySessionStore(
             activeHost: RemoteHostInstance(
@@ -80,7 +115,7 @@ final class AllHostsBackgroundSyncTests: XCTestCase {
             networkMonitor: NoopNetworkReachabilityMonitor(),
             powerStateProvider: StaticPowerStateProvider(isLowPowerModeEnabled: false),
             preferencesStore: InMemoryPreferencesStore(),
-            kmpEngine: AllHostsEngineDouble(result: result),
+            kmpEngine: AllHostsEngineDouble(result: result, probeError: probeError),
             createInitialRPCClient: false
         )
         store.isVerificationMode = false
@@ -93,7 +128,7 @@ final class AllHostsBackgroundSyncTests: XCTestCase {
         return store
     }
 
-    private static func cloudResult() -> KmpFederatedSyncResult {
+    private static func cloudResult(computerInBackground: Bool = false) -> KmpFederatedSyncResult {
         KmpFederatedSyncResult(
             workspaces: [],
             summaries: [],
@@ -102,7 +137,8 @@ final class AllHostsBackgroundSyncTests: XCTestCase {
             ],
             succeededInstanceUuids: [],
             cloudSucceeded: true,
-            latencyMs: 25
+            latencyMs: 25,
+            backgroundSyncInstanceUuids: computerInBackground ? [activeId] : []
         )
     }
 
@@ -139,16 +175,19 @@ final class AllHostsBackgroundSyncTests: XCTestCase {
 
 private final class AllHostsEngineDouble: AntigravityKmpEnginePort, @unchecked Sendable {
     private let result: KmpFederatedSyncResult
+    private let probeError: Error?
 
-    init(result: KmpFederatedSyncResult) {
+    init(result: KmpFederatedSyncResult, probeError: Error? = nil) {
         self.result = result
+        self.probeError = probeError
     }
 
     var engineName: String { "AllHostsEngineDouble" }
     func connectDirectLan(endpointURLString: String, csrfToken: String, certSHA256: String?, hostName: String, isRestoringSavedSession: Bool) async throws -> BackendHandshakeResult { throw AntigravityRPCError.interactionRejected }
     func connectCloudRelay(relayURLString: String, sessionCookie: String, authUser: String?, resolvedInstanceUuid: String?, relayApiKey: String?, hostName: String, isRestoringSavedSession: Bool, strictTargetMatch: Bool) async throws -> BackendHandshakeResult { throw AntigravityRPCError.interactionRejected }
     func probeHostReachability(allowCrossHostFallback: Bool) async throws -> HostReachabilityProbeResult {
-        HostReachabilityProbeResult(latencyMs: 20, availableRelayInstances: result.availableRelayInstances)
+        if let probeError { throw probeError }
+        return HostReachabilityProbeResult(latencyMs: 20, availableRelayInstances: result.availableRelayInstances)
     }
     func refreshWorkspacesAndSummaries(hostScope: AgentsHostFilterScope, skipRelayListRefresh: Bool) async throws -> KmpFederatedSyncResult { result }
     func syncSteps(cascadeId: String, knownStepCount: Int, isCloud: Bool, instanceUuidOverride: String?) async throws -> [CascadeStep] { [] }

@@ -28,6 +28,10 @@ public object UeSpec {
         public const val ONE: Int = 56
         /** Row, two lines */
         public const val TWO: Int = 72
+        /** A permission and what it allows */
+        public const val PERMISSION: Int = 72
+        /** Height of the tinted badge in that room */
+        public const val BADGE: Int = 40
         /** A conversation in the sidebar */
         public const val CONVERSATION: Int = 48
         /** The dot in front of a row’s second line */
@@ -65,6 +69,25 @@ public object UeSpec {
         public const val CHIP: Int = 32
     }
 
+    public object Bar {
+        /** The bar with its buttons is at least as high as */
+        public const val HEIGHT: Int = 64
+        /** From a button to the title */
+        public const val GAP: Int = 4
+        /** From its buttons to the first thing on the page */
+        public const val UNDER: Int = 16
+        /** Its title gets smaller, down to this many % of its size, before it is cut */
+        public const val TITLE_LEAST: Int = 80
+        /** From a text size of this many % on, its title goes under it. On iPhone these are the accessibility sizes */
+        public const val TITLE_UNDER: Int = 150
+        /** Under the bar its title has at most this many lines */
+        public const val TITLE_LINES: Int = 3
+        /** Under the bar a conversation’s name has at most this many lines */
+        public const val NAME_LINES: Int = 2
+        /** Under the bar the second line has at most this many lines. On iPhone its size is limited instead */
+        public const val SUBTITLE_LINES: Int = 2
+    }
+
     public object Icon {
         /** In a line of text */
         public const val INLINE: Int = 16
@@ -74,6 +97,17 @@ public object UeSpec {
         public const val ROW: Int = 20
         /** In a bar, in the composer */
         public const val BAR: Int = 24
+        /** The badge on a page with nothing to show, how high */
+        public const val STATE: Int = 28
+    }
+
+    public object Ring {
+        /** In a line of text */
+        public const val INLINE: Int = 14
+        /** In a button, in a row, at the end of a list */
+        public const val ROW: Int = 16
+        /** Alone on a page or in a box */
+        public const val ALONE: Int = 22
     }
 
     public object Tile {
@@ -94,10 +128,56 @@ public object UeSpec {
         public const val HEIGHT: Int = 56
         /** Its corner, with one line and with more */
         public const val CORNER: Int = 28
-        /** Room for + and for send, stop and speak. The circle is as big */
+        /** Room for + and for send, stop and speak */
         public const val BUTTON: Int = 48
+        /** The circle of send and stop in that room */
+        public const val CIRCLE: Int = 40
         /** From that button to the sides and the bottom */
         public const val INSET: Int = 4
+    }
+
+    public object Alert {
+        /** An alert. iPhone: the system’s */
+        public const val WIDTH: Int = 312
+        /** Its corner */
+        public const val CORNER: Int = 28
+        /** Its edge to what is in it */
+        public const val INSET: Int = 24
+    }
+
+    public object Suggestion {
+        /** A row of the suggestions above the composer */
+        public const val ROW: Int = 56
+    }
+
+    public object Chip {
+        /** Before the glyph of what you add to a message. The chip is as high as Button.chip */
+        public const val BEFORE: Int = 10
+        /** Between glyph, name and ✕, and after the ✕ */
+        public const val BETWEEN: Int = 6
+        /** Its glyph, the only thing with a colour */
+        public const val GLYPH: Int = 16
+        /** Its ✕. The touch is 44, 48 on Android */
+        public const val REMOVE: Int = 13
+        /** The room the ✕ stands in the middle of */
+        public const val REMOVE_ROOM: Int = 20
+        /** The glyph in a sent message, in the line of the text. It grows with it */
+        public const val IN_MESSAGE: Int = 15
+        /** From that glyph to the name */
+        public const val IN_MESSAGE_GAP: Int = 3
+    }
+
+    public object Top {
+        /** Room on top of a conversation, the same in every state */
+        public const val PLACE: Int = 44
+        /** What it says there about earlier messages */
+        public const val CAPSULE: Int = 34
+        /** The ring there, alone or before the words */
+        public const val RING: Int = 14
+        /** The ring of a list that is pulled, with what is around it */
+        public const val REFRESH: Int = 40
+        /** The page rests this much lower while it refreshes */
+        public const val ROOM: Int = 0
     }
 
     public object SignIn {
@@ -123,6 +203,25 @@ public object UeSpec {
         public const val LOCK: Int = 11
         /** How far the page has loaded, under the bar */
         public const val LINE: Int = 2
+    }
+
+    public object NewPage {
+        /** The tile in the middle of a page nobody has written in yet. It doesn’t grow with the text */
+        public const val TILE: Int = 56
+        /** Its corner */
+        public const val CORNER: Int = 16
+        /** What stands on it */
+        public const val GLYPH: Int = 28
+        /** From the tile to the title */
+        public const val UNDER_TILE: Int = 16
+        /** From the title to the line under it */
+        public const val UNDER_TITLE: Int = 8
+        /** The words are at most this wide */
+        public const val TEXT: Int = 310
+        /** From the line to Retry */
+        public const val ABOVE_BUTTON: Int = 16
+        /** Between the two pills, and from them to the composer */
+        public const val PILLS: Int = 8
     }
 
     public object Computer {
@@ -171,6 +270,8 @@ public object UeSpec {
         public const val PINNED_FADE: Int = 28
         /** A grey section title while a list comes, its length */
         public const val GREY_TITLE: Int = 92
+        /** Tabs over its list: one track, on Android filter chips */
+        public const val TABS: Int = 32
     }
 
     /** The only distances there are. */
@@ -180,10 +281,38 @@ public object UeSpec {
     public object Limit {
         /** Pinned conversations in the sidebar, then “9 more”. One more than this shows all */
         public const val PINNED: Int = 5
-        /** Text size in per cent from which a name in the sidebar has two lines, and its time or its number a line of its own. On iPhone the accessibility sizes */
+        /** Text size in per cent from which a name in the sidebar has two lines, its time or its number a line of its own, and the model a line of its own in the composer. On iPhone the accessibility sizes */
         public const val LARGE_TEXT: Int = 150
-        /** Grey rows while a list comes */
+        /** Grey rows while a list comes, each as high as the one it stands for */
         public const val SKELETON_ROWS: Int = 5
+        /** Lines of a toast */
+        public const val TOAST_LINES: Int = 2
+        /** Lines of a toast in the accessibility text sizes, on Android from 150 % */
+        public const val TOAST_LINES_LARGE_TEXT: Int = 3
+        /** A long name on a chip is shortened in the middle and keeps at least this many characters */
+        public const val CHIP_NAME: Int = 12
+        /** Lines of chips above the text, and half of the next one, which shows that there are more. The rest scrolls */
+        public const val CHIP_LINES: Int = 3
+    }
+
+    /** Grey bars, where a list will be. Heights in dp, widths and opacity as shares of 1 */
+    public object Bars {
+        /** The bar for a title, how high */
+        public const val TITLE: Int = 12
+        /** The bar for a second line, how high */
+        public const val LINE: Int = 10
+        /** Between the two */
+        public const val GAP: Int = 8
+        /** Ink at, in light */
+        public const val LIGHT: Float = 0.08f
+        /** Ink at, in dark */
+        public const val DARK: Float = 0.1f
+        /** Rows with one line: how wide, of the room for the text */
+        public val oneWidths: List<Float> = listOf(0.24f, 0.46f, 0.58f, 0.4f, 0.66f)
+        /** Rows with two lines: the title. Then from the first again */
+        public val titleWidths: List<Float> = listOf(0.62f, 0.48f, 0.7f)
+        /** and its second line */
+        public val lineWidths: List<Float> = listOf(0.38f, 0.52f, 0.3f)
     }
 
     /** 0xAARRGGBB */
@@ -249,12 +378,41 @@ public object UeSpec {
         public const val WAY_OUT: Long = 10000L
         /** A ring that shows stays this long. So it never flickers. */
         public const val HOLD: Long = 500L
+        /** A sheet has come up. Only now is what it shows asked for again, so that nothing in it changes on the way. */
+        public const val SETTLE: Long = 450L
+        /** The last key, when the phone has what is searched. The list changes. */
+        public const val TYPING_HERE: Long = 120L
+        /** The last key, when the computer has to be asked. It is asked. */
+        public const val TYPING: Long = 250L
     }
 
     /** Milliseconds a toast stays */
     public object Toast {
         public const val PLAIN: Long = 2000L
         public const val WITH_ACTION: Long = 3000L
+        public const val NOTICE: Long = 6000L
+    }
+
+    /** The brand mark: a ring with a gap at the top right, >_ in it, and in the gap a dot for what needs a look */
+    public object Mark {
+        /** The square all of these are measured in */
+        public const val GRID: Float = 24f
+        /** The ring and the prompt */
+        public const val LINE: Float = 2.2f
+        /** The same on the Watch, where it is small and on black */
+        public const val WATCH_LINE: Float = 2.3f
+        /** The ring, around the middle of the square */
+        public const val RADIUS: Float = 8.2f
+        /** Where the ring starts, in degrees from the right, clockwise */
+        public const val START: Float = -25f
+        /** How far it goes; what is left is the gap for the dot */
+        public const val SWEEP: Float = 305f
+        /** The dot, across. No edge around it */
+        public const val DOT: Float = 3.8f
+        /** Its middle, from the left */
+        public const val DOT_X: Float = 17.05f
+        /** Its middle, from the top */
+        public const val DOT_Y: Float = 5.54f
     }
 
     /** What moves, and how. Milliseconds, dp, shares of 1 and degrees. */
@@ -304,6 +462,11 @@ public object UeSpec {
             public const val FADE: Int = 200
             /** A toast and suggestions come up by */
             public const val RISE: Float = 8f
+        }
+
+        public object Ring {
+            /** The ring of something that works goes round once, at an even pace */
+            public const val TURN: Int = 1000
         }
 
         public object Word {
@@ -375,6 +538,8 @@ public object UeSpec {
             public const val LATEST: Int = 800
             /** One more round while it waits */
             public const val ROUND: Int = 900
+            /** iPhone: the ring starts to move, while the system’s own picture fades out over it */
+            public const val RING_AFTER: Int = 80
             /** The first round ends this much after go */
             public const val TURN_AFTER: Int = 60
             /** The mark is pressed */
@@ -389,6 +554,8 @@ public object UeSpec {
             public const val BEYOND: Float = 24f
             /** Its line ends at */
             public const val LINE: Float = 1.5f
+            /** and gets thinner with the radius, to the power of */
+            public const val LINE_THINS: Float = 0.8f
             /** Inside, Home is clear up to this part of the ring */
             public const val HOLE_CLEAR: Float = 0.84f
             /** The same when phone and app differ in light and dark */
@@ -399,6 +566,12 @@ public object UeSpec {
             public const val COLOUR_TO: Int = 320
             /** The prompt gets small and fades, from go */
             public const val PROMPT_OUT: Int = 120
+            /** to */
+            public const val PROMPT_SCALE: Float = 0.4f
+            /** Android: the disc behind the mark gets small and fades, from go */
+            public const val DISC_OUT: Int = 170
+            /** to */
+            public const val DISC_SCALE: Float = 0.55f
             /** The words fade, from go */
             public const val WORDS_OUT: Int = 140
             /** Home starts to grow, from go */
@@ -419,14 +592,29 @@ public object UeSpec {
             public const val ION_TO: Int = 180
             /** The others grow, from go */
             public const val ION_IN: Int = 110
+            /** The dot of the first row starts this far round the ring from its gap */
+            public const val ION_FIRST: Float = 120f
+            /** of the second row */
+            public const val ION_SECOND: Float = 60f
+            /** of the third row */
+            public const val ION_THIRD: Float = 180f
+            /** A dot gets slower on its way: what is left of the time, to the power of */
+            public const val ION_SLOWS: Float = 1.6f
             /** A dot that has landed swells once, to */
             public const val SWELL: Float = 1.5f
             /** in */
             public const val SWELL_TIME: Int = 260
             /** An icon that lands springs up from */
             public const val ICON_SCALE: Float = 0.35f
+            /** Home and all its marks stand still, from go */
+            public const val DONE: Int = 1000
             /** Opened on another page, or Reduce Motion: the launch screen fades */
             public const val FADE: Int = 200
+        }
+
+        public object Composer {
+            /** Send stays where it is while nothing can be sent, this strong */
+            public const val BLOCKED: Float = 0.42f
         }
 
         public object SignIn {
@@ -447,6 +635,10 @@ public object UeSpec {
             public const val LEAVE: Int = 120
             /** Pieces of the new ring */
             public const val PIECES: Int = 24
+            /** Each reaches into the next by */
+            public const val OVERLAP: Float = 0.6f
+            /** Each is thinner than the ring by this many pixels */
+            public const val THINNER: Float = 1.2f
             /** From one piece to the next */
             public const val STEP: Int = 30
             /** One piece fades in */
@@ -531,10 +723,14 @@ public object UeWords {
     public fun cancel(language: AppLanguage): String = language.t("Cancel", "取消")
     /** Closes, what you changed is kept. Not: OK, Finish */
     public fun done(language: AppLanguage): String = language.t("Done", "完成")
+    /** Said by VoiceOver and TalkBack for ×, never shown. Not: Dismiss */
+    public fun close(language: AppLanguage): String = language.t("Close", "关闭")
     /** Gone everywhere, for good. Not: Remove, Erase */
     public fun delete(language: AppLanguage): String = language.t("Delete", "删除")
     /** Gone from this app, still there on the computer. Not: Delete */
     public fun remove(language: AppLanguage): String = language.t("Remove", "移除")
+    /** A file goes back to what it was before. For a conversation: 回退. Not: Undo, Discard, Reset */
+    public fun revert(language: AppLanguage): String = language.t("Revert", "还原")
     /** Takes back what you just did. Not: Restore */
     public fun undo(language: AppLanguage): String = language.t("Undo", "撤销")
     /** The computer can be reached. Not: Connected */
@@ -549,25 +745,156 @@ public object UeWords {
     public fun connecting(language: AppLanguage): String = language.t("Connecting", "正在连接")
     /** It was there a moment ago, the app tries again. Not: Connecting again */
     public fun reconnecting(language: AppLanguage): String = language.t("Reconnecting", "正在重连")
+    /** A list of conversations that has none. Not: No recent chats */
+    public fun noConversations(language: AppLanguage): String = language.t("No conversations yet", "还没有对话")
+    /** A conversation that belongs to none. Not: No Project, Outside of project */
+    public fun noProject(language: AppLanguage): String = language.t("No project", "无项目")
+    /** Makes one, pinned under the list. Not: New Project… */
+    public fun newProject(language: AppLanguage): String = language.t("New project", "新建项目")
+    /** The next conversation gets its own checkout. Not: Create worktree */
+    public fun newWorktree(language: AppLanguage): String = language.t("New worktree", "新建 Worktree")
+    /** What runs on your computers, over their projects. Not: Desktop */
+    public fun local(language: AppLanguage): String = language.t("Local", "本地")
+    /** Empties the search field: the button under “No matches for …”, and read aloud for the one in the field. Not: Reset, Clear */
+    public fun clearSearch(language: AppLanguage): String = language.t("Clear search", "清除搜索")
+    /** The button under a computer that can’t be reached. Not: Connect again, Retry */
+    public fun reconnect(language: AppLanguage): String = language.t("Reconnect", "重新连接")
+    /** An artifact that waits for you to read it, in amber. Not: Draft ready, Review needed */
+    public fun needsReview(language: AppLanguage): String = language.t("Needs review", "待审查")
+    /** The field of Search. Not: Search */
+    public fun searchEverything(language: AppLanguage): String = language.t("Search conversations & projects", "搜索对话与项目")
+    /** Under “No matches for …”, in Search. Not: Try another word */
+    public fun searchLooksAt(language: AppLanguage): String = language.t("Search looks at titles and project names.", "只搜索标题和项目名。")
+    /** The field of Branch, while nobody has counted them. Not: Search */
+    public fun searchBranchNames(language: AppLanguage): String = language.t("Search branches", "搜索分支")
+    /** The field of Project, while there is none. Not: Search 0 projects */
+    public fun searchProjectNames(language: AppLanguage): String = language.t("Search projects", "搜索项目")
+    /** Under a branch that another worktree has checked out, before its path. Not: Checked out elsewhere, Unavailable */
+    public fun inAnotherWorktree(language: AppLanguage): String = language.t("In another worktree", "在另一个 worktree 中")
+    /** Under New worktree. Not: Creates an isolated workspace */
+    public fun keepsCheckout(language: AppLanguage): String = language.t("Keeps your checkout untouched", "保持当前工作区不变")
+    /** Under the models. Not: Applies to this session · 本会话 */
+    public fun modelFromNextMessage(language: AppLanguage): String = language.t("Applies from your next message, in this conversation.", "从这个对话的下一条消息开始生效。")
+    /** Over the models, while no computer has sent its own list. Not: Default catalog */
+    public fun defaultModels(language: AppLanguage): String = language.t("Showing the default list · Connect a computer and tap Refresh to see your models", "当前为默认列表 · 连接电脑后点击刷新以同步账号模型")
+    /** The second button of a model that isn’t in your plan. Not: Refresh */
+    public fun alreadySubscribed(language: AppLanguage): String = language.t("Already subscribed? Refresh models", "已购买？刷新模型列表")
+    /** The title over what waits for you: on Home, in its sheet, in Background tasks. Not: Waiting, Pending approvals · 待你处理 */
+    public fun needsYou(language: AppLanguage): String = language.t("Needs you", "需要确认")
+    /** The title over which Antigravity and which PocketIon go together, when nothing has to be updated. Not: Version compatibility */
+    public fun versions(language: AppLanguage): String = language.t("Versions", "版本")
+    /** The title over what is new in a version of this app that can be had. Not: Update Available, New version */
+    public fun updateAvailable(language: AppLanguage): String = language.t("Update available", "发现新版本")
+    /** The title over where this app can be rated. Not: Rate us */
+    public fun enjoying(language: AppLanguage): String = language.t("Enjoying PocketIon?", "喜欢 PocketIon 吗？")
+    /** The title over the permissions of a conversation in Cloud. Not: Remote Permissions */
+    public fun cloudPermissions(language: AppLanguage): String = language.t("Cloud permissions", "云端权限")
+    /** Under the permissions of one conversation. Not: Applies to this conversation */
+    public fun permissionHere(language: AppLanguage): String = language.t("This conversation only. Default for new conversations: Settings › Permissions.", "只对当前对话生效。新对话的默认值在「设置 › 权限」。")
+    /** Under the permissions new conversations start with. Not: The default for this computer */
+    public fun permissionDefault(language: AppLanguage): String = language.t("Default for new conversations. Syncs with Settings › Permissions.", "新对话的默认值，与「设置 › 权限」同步。")
+    /** The same for Cloud. Not: Remote */
+    public fun permissionCloudDefault(language: AppLanguage): String = language.t("Default for new Cloud conversations. Syncs with Settings › Permissions.", "新云端对话的默认值，与「设置 › 权限」同步。")
+    /** After each of these three. In Chinese with the names that the rows have. Not: Auto 仅限本机 */
+    public fun autoIsLocal(language: AppLanguage): String = language.t("Auto is local-only: Cloud offers Request Review or Turbo.", "「自动」只在你自己的电脑上可用：云端提供「请求审核」或「极速」。")
+    /** In amber in place of the note, while Turbo is on for one conversation. Not:  */
+    public fun turboHere(language: AppLanguage): String = language.t("Turbo skips command confirmations for this conversation only. The settings on your computer stay unchanged.", "「极速」只跳过当前对话的命令确认，电脑上的设置不变。")
+    /** The same while Turbo is what new conversations start with. Not:  */
+    public fun turboDefault(language: AppLanguage): String = language.t("Turbo skips command confirmations everywhere on this computer.", "「极速」会跳过这台电脑上的所有命令确认。")
+    /** The same for Cloud. Not:  */
+    public fun turboCloudDefault(language: AppLanguage): String = language.t("Turbo skips command confirmations for new Cloud conversations.", "「极速」会跳过新云端对话的所有命令确认。")
+    /** The computer refused another permission. With Retry. Not: What the computer wrote, Failed to sync */
+    public fun couldntSavePermissions(language: AppLanguage): String = language.t("Couldn’t save the permissions on the computer.", "无法把权限保存到电脑上。")
+    /** Another permission was picked while the computer can’t be reached. Not: Paired Mac/PC is offline */
+    public fun permissionsNeedComputer(language: AppLanguage): String = language.t("Your computer is offline. Connect it to change the permissions.", "电脑已离线，连接后才能修改权限。")
     /** The phone itself has no network. In place of the name. Not: No internet, Offline */
     public fun noNetwork(language: AppLanguage): String = language.t("No Network", "无网络")
     /** The computer is there, but the sign-in for it has ended. Not: Session expired, Unauthorized */
     public fun signInNeeded(language: AppLanguage): String = language.t("Sign in needed", "需要重新登录")
     /** What a tap on “9 more” does, read aloud. Not: Expand, Load more */
     public fun showAll(language: AppLanguage): String = language.t("Show them all", "全部显示")
-    /** The name of the computer in the cloud. Not: Antigravity, Remote */
+    /** The name of the computer in the cloud, and what runs without one of yours. Not: Antigravity Cloud, Remote, VM */
     public fun cloud(language: AppLanguage): String = language.t("Cloud", "云端")
-    /** Starts a sentence about a computer without a name. Not: The host */
-    public fun theComputer(language: AppLanguage): String = language.t("The computer", "电脑")
+    /** Alone, in a list or as a title: a computer whose name isn’t known. Not: Desktop, This Mac/PC, Host */
+    public fun thisComputer(language: AppLanguage): String = language.t("This computer", "这台电脑")
+    /** In a sentence about a computer without a name. Inside the sentence without its capital. Not: The computer, The host */
+    public fun theComputer(language: AppLanguage): String = language.t("Your computer", "你的电脑")
+    /** The choice that shows every computer. Not: All hosts */
+    public fun allComputers(language: AppLanguage): String = language.t("All computers", "全部电脑")
     /** The computer is reached through Google, and the sign-in on this phone ran out. Not: Sign in again on the computer */
     public fun googleSignInExpired(language: AppLanguage): String = language.t("Your Google sign-in has expired. Sign in again, then retry.", "Google 登录已过期。请重新登录，然后重试。")
+    /** Under the path in Choose folder, when the Antigravity on the computer is too old to list folders. Not: This computer can’t show its folders yet */
+    public fun cantBrowseFolders(language: AppLanguage): String = language.t("This version of Antigravity can’t browse folders. Enter a path above.", "这个版本的 Antigravity 暂不支持浏览文件夹，请在上方输入路径。")
+    /** The Antigravity on the computer is too old for it. Not: Needs PC update */
+    public fun needsUpdate(language: AppLanguage): String = language.t("Needs an update", "需要更新")
+    /** Shows how to update Antigravity or this app. In the title it stands before the name of what is behind: Update Antigravity, and under it the computer; Update PocketIon. Not: Update PC, Upgrade · 更新电脑端 */
+    public fun update(language: AppLanguage): String = language.t("Update", "更新")
+    /** The one button under that sentence. Not: Retry, Sign in with Google Again */
+    public fun signInToGoogle(language: AppLanguage): String = language.t("Sign in to Google", "重新登录 Google")
     /** Only read aloud, for a row that can’t be picked. Its second line says why. Not: Disabled */
     public fun notAvailable(language: AppLanguage): String = language.t("Not available", "不可用")
-    /** Only read aloud, for the button that empties a search field. Not: Reset */
-    public fun clearSearch(language: AppLanguage): String = language.t("Clear search", "清除搜索内容")
+    /** Puts a message back into the box. Not: Modify, Re-edit */
+    public fun edit(language: AppLanguage): String = language.t("Edit", "编辑")
+    /** Only read aloud: the button you tapped is at it, the ring says it to the eye. Not: Loading, Processing, Please wait */
+    public fun working(language: AppLanguage): String = language.t("Working", "正在处理")
+    /** On top of a conversation, the button that gets more. Not: Load earlier messages */
+    public fun earlierMessages(language: AppLanguage): String = language.t("Earlier messages", "更早消息")
+    /** On top of a conversation, while they come, for more than 2 s. Not: Loading earlier messages */
+    public fun gettingEarlier(language: AppLanguage): String = language.t("Getting earlier messages", "正在获取更早消息")
+    /** On top of a conversation, while they come, for more than 10 s. Not: Slow network */
+    public fun slowConnection(language: AppLanguage): String = language.t("Slow connection", "网络较慢")
+    /** On top of a conversation, when they didn’t come. With Retry. Not: Retry loading earlier messages */
+    public fun couldntLoadEarlier(language: AppLanguage): String = language.t("Couldn’t load earlier messages", "无法加载更早消息")
+    /** On top of a conversation, between two lines, when nothing is older. Not: Reached earliest message */
+    public fun beginning(language: AppLanguage): String = language.t("Beginning", "最早的消息")
+    /** Only read aloud, for the ring of a list that was pulled. Not: Loading */
+    public fun refreshing(language: AppLanguage): String = language.t("Refreshing", "正在刷新")
+    /** Only read aloud, for the ring of a list while the finger pulls it. Not: Release to refresh */
+    public fun pullToRefresh(language: AppLanguage): String = language.t("Pull to refresh", "下拉刷新")
+    /** A list that was pulled got nothing. With Retry. Not: Refresh failed */
+    public fun couldntRefresh(language: AppLanguage): String = language.t("Couldn’t refresh", "无法刷新")
+    /** The bar over an automation that wasn’t sent yet. Not: New Automation, Create automation */
+    public fun newAutomation(language: AppLanguage): String = language.t("New automation", "新建自动化")
+    /** The title over the form of an automation, and the button that opens it. Not: Edit Automation */
+    public fun editAutomation(language: AppLanguage): String = language.t("Edit automation", "编辑自动化")
+    /** Starts an automation without waiting for its time. Not: Run Now, Trigger */
+    public fun runNow(language: AppLanguage): String = language.t("Run now", "立即运行")
+    /** When an automation runs. Not: Timing, Cron · 定时计划 */
+    public fun schedule(language: AppLanguage): String = language.t("Schedule", "时间安排")
+    /** An automation that waits for something to happen instead of a time. Not: Always On, Event-driven · 持续运行 */
+    public fun alwaysOn(language: AppLanguage): String = language.t("Always on", "常驻运行")
+    /** The bar over a conversation that wasn’t sent yet. Not: New chat, New session */
+    public fun newConversation(language: AppLanguage): String = language.t("New conversation", "新建对话")
+    /** The middle of a new automation. Not: Create Automation with Prompt */
+    public fun whatToRun(language: AppLanguage): String = language.t("Say what should run, and when", "说说要做什么、什么时候做")
+    /** The line under it. Not: Review or edit the prompt below, then tap Send */
+    public fun agentSetsItUp(language: AppLanguage): String = language.t("The agent sets up the schedule with you.", "Agent 会和你一起定好计划。")
+    /** The middle of a new conversation, without a line under it. Not: Conversation Ready */
+    public fun whatToBuild(language: AppLanguage): String = language.t("What should we build?", "要做点什么？")
+    /** The title when the phone itself has no internet. Not: Offline, You are offline */
+    public fun noInternet(language: AppLanguage): String = language.t("No internet connection", "无网络连接")
+    /** The computer can’t be reached and there is no other one. Not: Cannot send */
+    public fun sendWhenItIsBack(language: AppLanguage): String = language.t("Your text is kept. Send it when the computer is back.", "文字会保留。等电脑恢复后发送。")
+    /** The same with another computer to pick. Not: Switch to an online device below to continue */
+    public fun sendWhenItIsBackOrPick(language: AppLanguage): String = language.t("Your text is kept. Send it when the computer is back, or pick another one below.", "文字会保留。等电脑恢复后发送，或在下方换一台。")
+    /** Under No internet connection. Not: Connect to the internet before sending */
+    public fun sendWhenOnline(language: AppLanguage): String = language.t("Your text is kept. Send it when you are back online.", "文字会保留，联网后再发送。")
+    /** Only read aloud, for what a tap on the project above the composer does. Not: Select project */
+    public fun pickAnotherProject(language: AppLanguage): String = language.t("Pick another project", "换一个项目")
+    /** Only read aloud, for what a tap on the computer above the composer does. Not: Target Device, Switch host */
+    public fun pickAnotherComputer(language: AppLanguage): String = language.t("Pick another computer", "换一台电脑")
+    /** Only read aloud, for Retry while it works. Not: Loading Retry */
+    public fun retrying(language: AppLanguage): String = language.t("Retrying", "正在重试")
+    /** The line under No conversations yet, in Search. Not: The title alone */
+    public fun newConversationsShowHere(language: AppLanguage): String = language.t("New conversations show up here.", "新对话会显示在这里。")
+    /** The line under This folder is empty. Not: The title alone */
+    public fun pickAnotherFolderAbove(language: AppLanguage): String = language.t("Pick another folder above.", "可以在上方换一个文件夹。")
     public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")
     public fun unread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 项未读")
     public fun running(count: Int, language: AppLanguage): String = language.t("$count running", "$count 项运行中")
+    public fun searchBranches(count: Int, language: AppLanguage): String = language.t(if (count == 1) "Search $count branch" else "Search $count branches", "搜索 $count 个分支")
+    public fun searchProjects(count: Int, language: AppLanguage): String = language.t(if (count == 1) "Search $count project" else "Search $count projects", "搜索 $count 个项目")
+    public fun allBranches(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count branch" else "All $count branches", "共 $count 个分支")
     public fun more(count: Int, language: AppLanguage): String = language.t("$count more", "还有 $count 条")
     public fun morePinned(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count more pinned conversation" else "$count more pinned conversations", "还有 $count 条已置顶对话")
     public fun conversationsNeedYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 条等你处理")
@@ -578,18 +905,48 @@ public object UeWords {
     public fun couldnt(what: String, language: AppLanguage): String = language.t("Couldn’t ${what}", "无法${what}")
     /** The computer can’t be reached. what: its name. Not: Host offline */
     public fun isOffline(what: String, language: AppLanguage): String = language.t("${what} is offline", "${what} 已离线")
+    /** A search without results. Not: No results */
+    public fun noMatches(what: String, language: AppLanguage): String = language.t("No matches for “${what}”", "没有找到“${what}”")
     /** The second line when it is there but nothing came back. what: its name. Not: Host didn’t answer, Request timed out */
     public fun didntAnswer(what: String, language: AppLanguage): String = language.t("${what} didn’t answer.", "${what} 没有回应。")
     /** The second line when something came back that the app can’t use. what: its name. Not: HTTP 500, what the computer wrote */
     public fun answeredWithError(what: String, language: AppLanguage): String = language.t("${what} answered with an error.", "${what} 返回了错误。")
+    /** The title when the computer said no to this phone. what: its name. Not: Host rejected access, 401, 403 */
+    public fun refusedAccess(what: String, language: AppLanguage): String = language.t("${what} refused access", "${what} 拒绝了访问")
     /** The computer rejected this phone. what: its name. Not: Unauthorized, HTTP 401 */
     public fun signInAgain(what: String, language: AppLanguage): String = language.t("Sign in again on ${what}, then retry.", "请在 ${what} 上重新登录，然后重试。")
-    /** Only read aloud, while grey bars show. what: artifacts · 产物. Not: Loading… */
+    /** Only read aloud, for grey bars and for a ring that stands alone. what: artifacts · 产物. Not: Loading… */
     public fun loading(what: String, language: AppLanguage): String = language.t("Loading ${what}", "正在加载${what}")
-    /** A search without results. Not: No results */
-    public fun noMatches(what: String, language: AppLanguage): String = language.t("No matches for “${what}”", "没有找到“${what}”")
+    /** After why the branches didn’t load. what: the default branch. Not: Use {what} for now */
+    public fun startOn(what: String, language: AppLanguage): String = language.t("You can start on ${what}.", "可以先从 ${what} 开始。")
+    /** After Offline, when we know it. what: a time in a line with other words, 2h ago · 2 小时前. Not: Last online, Last active */
+    public fun lastSeen(what: String, language: AppLanguage): String = language.t("Last seen ${what}", "${what}在线")
+    /** The toast after a tap that copies. what: Path · 路径. Not: Copied to clipboard */
+    public fun copied(what: String, language: AppLanguage): String = language.t("${what} copied", "已复制${what}")
     /** Under grey bars or a ring, after 2 s. what: the computer’s name. Not: Loading, Please wait */
     public fun connectingTo(what: String, language: AppLanguage): String = language.t("Connecting to ${what}", "正在连接 ${what}")
+    /** The title where a list will be. what: automations · 自动化. Not: Nothing here · 暂无 */
+    public fun noneYet(what: String, language: AppLanguage): String = language.t("No ${what} yet", "还没有${what}")
+    /** The computer doesn’t know a skill any more, under the message that asked for it. what: its name. Not: Unknown skill, Skill not found */
+    public fun couldntFind(what: String, language: AppLanguage): String = language.t("Couldn’t find ${what}", "没有找到 ${what}")
+    /** The ✕ of a chip, only read aloud. what: /automation. Not: Remove workflow, Tap to remove */
+    public fun removeWhat(what: String, language: AppLanguage): String = language.t("Remove ${what}", "移除 ${what}")
+    /** A chip, only read aloud. what: /automation. Not: Workflow */
+    public fun command(what: String, language: AppLanguage): String = language.t("${what}, command", "${what}，命令")
+    /** A chip, only read aloud. what: its name. Not: Workflow */
+    public fun skill(what: String, language: AppLanguage): String = language.t("${what}, skill", "${what}，技能")
+    /** A chip, only read aloud. what: its name. Not: Extension */
+    public fun plugin(what: String, language: AppLanguage): String = language.t("${what}, plugin", "${what}，插件")
+    /** A chip, only read aloud. what: its name. Not: Document */
+    public fun file(what: String, language: AppLanguage): String = language.t("${what}, file", "${what}，文件")
+    /** A chip, only read aloud. what: its name. Not: Directory */
+    public fun folder(what: String, language: AppLanguage): String = language.t("${what}, folder", "${what}，文件夹")
+    /** Only read aloud, for the project above the composer. what: its name, or No project · 无项目. Not: The name alone */
+    public fun targetProject(what: String, language: AppLanguage): String = language.t("Project, ${what}", "项目，${what}")
+    /** Only read aloud, for the computer above the composer. what: its name. Not: The name alone */
+    public fun targetComputer(what: String, language: AppLanguage): String = language.t("Computer, ${what}", "电脑，${what}")
+    /** The line under No plugins yet, No skills yet, No rules yet, No custom agents yet. what: the computer’s name. Not: The title alone */
+    public fun addInAntigravity(what: String, language: AppLanguage): String = language.t("Add them in Antigravity on ${what}.", "请在 ${what} 的 Antigravity 中添加。")
     /** 7, 99+ */
     public fun short(count: Int): String = if (count > 99) "99+" else "$count"
 }

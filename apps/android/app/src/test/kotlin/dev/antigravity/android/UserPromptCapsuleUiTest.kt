@@ -6,7 +6,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
-import dev.antigravity.android.ui.chat.PromptCapsuleChip
+import dev.antigravity.android.ui.chat.PromptCapsuleWords
 import dev.antigravity.android.ui.chat.UserPromptBubbleTextContent
 import dev.antigravity.android.ui.chat.UserPromptInlineText
 import dev.antigravity.shared.model.ContextScopeKind
@@ -54,18 +54,16 @@ class UserPromptCapsuleUiTest {
                 Column {
                     UserPromptInlineText(parsed = slashParsed)
                     UserPromptInlineText(parsed = mentionParsed)
-                    remainingParsed.remainingChips.forEach { chip ->
-                        PromptCapsuleChip(capsule = chip)
-                    }
+                    PromptCapsuleWords(capsules = remainingParsed.remainingChips)
                 }
             }
         }
 
         composeRule.onNodeWithContentDescription("/swarm 发消息后输入框不会自动滚到底").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("介绍下是啥 @修复点击展开闪烁问题").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("介绍下是啥 修复点击展开闪烁问题").assertIsDisplayed()
         composeRule.onNodeWithText("@[conversation:", substring = true).assertDoesNotExist()
-        composeRule.onNodeWithText("AGENTS.md").assertIsDisplayed()
-        composeRule.onNodeWithText("go-testing").assertIsDisplayed()
+        composeRule.onNodeWithText("AGENTS.md", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("go-testing, skill", substring = true).assertIsDisplayed()
     }
 
     @Test
@@ -90,7 +88,7 @@ class UserPromptCapsuleUiTest {
             }
         }
 
-        composeRule.onNodeWithContentDescription("Check @sample-folder please").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Check sample-folder please").assertIsDisplayed()
         composeRule.onNodeWithText("/Users/dev/", substring = true).assertDoesNotExist()
     }
 

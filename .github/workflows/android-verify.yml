@@ -88,6 +88,7 @@ jobs:
           ./gradlew \
             :apps:android:app:assembleDebug \
             :apps:android:app:testDebugUnitTest \
+            :apps:android:core-platform:testDebugUnitTest \
             --no-daemon
 
       - name: "[Full / Release] Assemble Debug & R8 Release Builds, Lint, Roborazzi Capture & JVM Unit/Compose E2E Tests"
@@ -102,6 +103,7 @@ jobs:
             :apps:android:app:lintDebug \
             :apps:android:app:recordRoborazziDebug \
             :apps:android:app:testDebugUnitTest --rerun \
+            :apps:android:core-platform:testDebugUnitTest \
             --no-daemon
           python3 scripts/verify-android-16kb.py \
             apps/android/app/build/outputs/bundle/release/app-release.aab \

@@ -339,6 +339,64 @@ struct ChatHistoryPagingPolicyTests {
         #expect(offlineDecision.topFeedbackState.kind == .offlineCachedOnly)
     }
 
+    /// A tap on Retry could only fail again.
+    @Test("Offline is said before an earlier failure; the failure is back with the computer")
+    func offlineComesBeforeAnEarlierFailure() {
+        let failure = EarlierHistoryLoadFailure(beforeStepIndex: 50, message: "No answer")
+        let steps = StepWindowMetrics(oldestLoadedStepIndex: 50, oldestContiguousCachedStepIndex: 50, knownTotalStepCount: 100, hasUnloadedServerHistoryPrefix: true)
+        let local = LocalDisplayWindowMetrics(totalLocalDisplayItemCount: 50, hiddenLocalPrefixItemCount: 0, estimatedHiddenPrefixHeightPts: 0)
+
+        let engine = ChatHistoryScrollPagingEngine()
+        let scope = ChatPagingScopeKey(channel: "cloud_relay", hostId: "h-offline", cascadeId: "cas-offline")
+        let top = ViewportScrollSignals(viewportHeightPts: 800, distanceToLocalTopPts: 0, upwardVelocityPtsPerSec: 0, hasSettledInitialScroll: true)
+        engine.markRemoteRequestFailed(
+            scope: scope, range: StepInterval(startInclusive: 0, endExclusive: 50), triggerSource: .explicitTopOrRetry,
+            networkTier: .excellentWiFi, message: failure.message, recordFailureBoundary: true
+        )
+        func phase(isReachable: Bool) -> HistoryPaginationPhase {
+            engine.evaluate(
+                scope: scope, viewport: top, steps: steps, localWindow: local,
+                env: ChatPagingEnvironmentState(networkTier: .excellentWiFi, isNetworkReachable: isReachable)
+            ).topState.phase
+        }
+        #expect(phase(isReachable: true) == .retryableError)
+        #expect(phase(isReachable: false) == .offlineCachedOnly)
+
+        func atRest(_ stored: HistoryPaginationPhase, failure: EarlierHistoryLoadFailure?, isOffline: Bool) -> HistoryPaginationPhase {
+            HistoryPaginationTopState.atRest(
+                stored: HistoryPaginationTopState(phase: stored, isAtTopBoundary: true), failure: failure,
+                isOffline: isOffline, saysBeginning: true, steps: steps, localWindow: local
+            ).phase
+        }
+        #expect(atRest(.idle, failure: failure, isOffline: true) == .offlineCachedOnly)
+        #expect(atRest(.retryableError, failure: nil, isOffline: true) == .offlineCachedOnly)
+        #expect(atRest(.offlineCachedOnly, failure: failure, isOffline: false) == .retryableError)
+        #expect(atRest(.retryableError, failure: nil, isOffline: false) == .retryableError)
+        #expect(atRest(.offlineCachedOnly, failure: nil, isOffline: false) == .idle)
+    }
+
+    @Test("At rest: the beginning is said also while offline, and an empty conversation says nothing")
+    func atRestWithNothingOlder() {
+        let local = LocalDisplayWindowMetrics(totalLocalDisplayItemCount: 50, hiddenLocalPrefixItemCount: 0, estimatedHiddenPrefixHeightPts: 0)
+        func atRest(_ steps: StepWindowMetrics, isOffline: Bool, saysBeginning: Bool = true) -> HistoryPaginationPhase {
+            HistoryPaginationTopState.atRest(
+                stored: .idle, failure: nil, isOffline: isOffline, saysBeginning: saysBeginning, steps: steps, localWindow: local
+            ).phase
+        }
+        let whole = StepWindowMetrics(
+            oldestLoadedStepIndex: 0, oldestContiguousCachedStepIndex: 0, knownTotalStepCount: 50,
+            hasUnloadedServerHistoryPrefix: false, hasConfirmedBeginningOfHistory: true, loadedStepsNotEmpty: true
+        )
+        #expect(atRest(whole, isOffline: false) == .exhaustedEarliest)
+        #expect(atRest(whole, isOffline: true) == .exhaustedEarliest)
+        #expect(atRest(whole, isOffline: false, saysBeginning: false) == .idle)
+        let empty = StepWindowMetrics(
+            oldestLoadedStepIndex: 0, oldestContiguousCachedStepIndex: 0, knownTotalStepCount: 0,
+            hasUnloadedServerHistoryPrefix: false, hasConfirmedBeginningOfHistory: false, loadedStepsNotEmpty: false
+        )
+        #expect(atRest(empty, isOffline: true) == .idle)
+    }
+
     @Test("Failed boundary pauses auto-load until explicit retry or data version change; last partial page clamps to 0")
     func failedBoundaryPauseAndLastPartialPage() {
         let engine = ChatHistoryScrollPagingEngine()

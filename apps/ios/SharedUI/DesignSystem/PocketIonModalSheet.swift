@@ -1,4 +1,3 @@
-import Accessibility
 import AntigravityData
 import SwiftUI
 
@@ -33,10 +32,12 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
     private let action: PocketIonSheetAction?
     private let state: PocketIonSheetState
     private let isDirty: Bool
-    private let skeleton: PocketIonSheetSkeleton
+    private let skeleton: PocketIonSheetSkeleton?
     private let lastRow: PocketIonSheetLastRow?
     private let identifiers: PocketIonSheetIdentifiers
+    private let onRefresh: (@MainActor () async -> Void)?
     private let onClose: (() -> Void)?
+    private let showsPinned: Bool
     private let content: Content
     private let pinned: Pinned
 
@@ -44,20 +45,31 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
     @State private var measured = PocketIonSheetMeasures()
     /// When the grey rows came up. Set for as long as they have to stay.
     @State private var greySince: Date?
+    /// The message whose Retry was tapped. It stays, with a ring in that button, until the answer: it never turns into grey
+    /// rows.
+    @State private var retried: PocketIonSheetState.Message?
     @State private var retries = 0
 
+    /// `onRefresh` is for a list from the computer: it can be pulled. The ring goes when it returns; how it ended is said by
+    /// `lastRow`.
+    ///
     /// `onClose` is for a caller that keeps "open" somewhere else than in the binding of `.sheet`: it runs when Close or
     /// Cancel is tapped, on top of closing.
+    ///
+    /// `skeleton`: nil for a list that is on the phone. It has no grey rows. `showsPinned` is for a button that isn't always
+    /// there.
     public init(
         _ kind: PocketIonSheetKind,
         header: PocketIonSheetHeader,
         action: PocketIonSheetAction? = nil,
         state: PocketIonSheetState = .content,
         isDirty: Bool = false,
-        skeleton: PocketIonSheetSkeleton = .init(),
+        skeleton: PocketIonSheetSkeleton? = .init(),
         lastRow: PocketIonSheetLastRow? = nil,
         identifiers: PocketIonSheetIdentifiers = .init(),
+        onRefresh: (@MainActor () async -> Void)? = nil,
         onClose: (() -> Void)? = nil,
+        showsPinned: Bool = true,
         @ViewBuilder content: () -> Content,
         @ViewBuilder pinned: () -> Pinned
     ) {
@@ -69,7 +81,9 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
         self.skeleton = skeleton
         self.lastRow = lastRow
         self.identifiers = identifiers
+        self.onRefresh = onRefresh
         self.onClose = onClose
+        self.showsPinned = showsPinned
         self.content = content()
         self.pinned = pinned()
         self._ownHeight = State(initialValue: PocketIonSheetHeight(kind: kind))
@@ -110,10 +124,10 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
             .onChange(of: isGrey, initial: true) { _, isGrey in
                 if isGrey { greySince = greySince ?? .now }
             }
-            .task(id: GreyRun(isLoading: state.isLoading, retries: retries)) { await letGreyRowsGo() }
-            .onChange(of: messageTitle) { _, title in
-                if let title { AccessibilityNotification.Announcement(title).post() }
+            .onChange(of: RetryRun(isLoading: state.isLoading, retries: retries)) { _, run in
+                if !run.isLoading { retried = nil }
             }
+            .task(id: state.isLoading) { await letGreyRowsGo() }
             .accessibilityAction(.escape) { leave(by: header.wayOut) }
     }
 
@@ -121,7 +135,7 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
     private var fittingHeight: PocketIonSheetRest.Fit {
         if isGrey && kind != .short { return .loading }
         let rows = isGrey ? measured.skeleton : measured.rows
-        guard isGrey || state.message == nil, rows > 0 else { return .keep }
+        guard isGrey || message == nil, rows > 0 else { return .keep }
         // Not `height.underPinned`: that grows when the sheet goes full, and this is about the height before.
         let pinned = hasPinned ? measured.pinned + PocketIonPopupSpec.pinnedBottom : 0
         return .content(measured.header + PocketIonPopupSpec.underHeader + rows + bottomMargin + pinned)
@@ -136,16 +150,16 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
 
     /// Grey rows that were seen stay for half a second, so they never flicker.
     private var isGrey: Bool {
-        state.isLoading || greySince != nil
+        (state.isLoading && retried == nil) || greySince != nil
     }
 
-    private var messageTitle: String? {
-        isGrey ? nil : state.message?.title
+    private var message: PocketIonSheetState.Message? {
+        state.isLoading ? retried : state.message
     }
 
     private func letGreyRowsGo() async {
         guard !state.isLoading, let greySince else { return }
-        let left = PocketIonSpec.Wait.hold - Date.now.timeIntervalSince(greySince)
+        let left = LoadingPhase.hold(shown: Date.now.timeIntervalSince(greySince))
         if left > 0 {
             do {
                 try await Task.sleep(for: .seconds(left))
@@ -156,9 +170,9 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
         withAnimation(.easeOut(duration: PocketIonPopupSpec.contentFade)) { self.greySince = nil }
     }
 
-    /// The tap shows at once, also when the answer takes a while or comes back wrong right away.
-    private func retry(_ action: @escaping () -> Void) {
-        greySince = .now
+    private func retry(_ action: () -> Void) {
+        retried = state.message
+        retried?.isRetrying = true
         retries += 1
         action()
     }
@@ -176,7 +190,9 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
         } content: {
             middle
         } pinned: {
-            PocketIonSheetPinned(identifier: identifiers.pinned) { pinned }
+            if hasPinned {
+                PocketIonSheetPinned(identifier: identifiers.pinned) { pinned }
+            }
         }
         .accessibilityElement(children: .contain)
     }
@@ -194,14 +210,15 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
                     identifiers: identifiers,
                     leave: { leave(by: wayOut) }
                 )
-            case .search(let placeholder, let text):
+            case .search(let placeholder, let text, let wayOut):
                 PocketIonSheetSearchHeader(
                     placeholder: placeholder,
                     text: text,
+                    wayOut: wayOut,
                     isFull: height.isFull,
                     identifiers: identifiers,
                     onFocus: { height.openFully() },
-                    close: { leave() }
+                    leave: { leave(by: wayOut) }
                 )
             }
         }
@@ -211,7 +228,7 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
 
     @ViewBuilder
     private var middle: some View {
-        if !isGrey, let message = state.message {
+        if !isGrey, let message {
             PocketIonSheetMessage(message: message, identifiers: identifiers) { action in retry(action) }
                 .transition(.opacity)
         } else {
@@ -232,7 +249,9 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
                             .transition(.opacity)
                     }
                 }
+                .antigravityPullToRefreshStyle(isEnabled: onRefresh != nil)
             }
+            .antigravityRefreshable(isEnabled: onRefresh != nil) { await onRefresh?() }
             .onScrollPhaseChange { _, phase in
                 if phase == .interacting, kind == .list { height.openFully() }
             }
@@ -245,14 +264,12 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
             VStack(alignment: .leading, spacing: PocketIonPopupSpec.section) {
                 content
             }
-            if let lastRow {
-                PocketIonSheetLastRowView(row: lastRow, identifiers: identifiers)
-            }
+            PocketIonSheetLastRowView(row: lastRow, identifiers: identifiers)
         }
     }
 
     private var hasPinned: Bool {
-        Pinned.self != EmptyView.self
+        showsPinned && Pinned.self != EmptyView.self
     }
 
     // MARK: Way out
@@ -274,9 +291,10 @@ public extension PocketIonModalSheet where Pinned == EmptyView {
         action: PocketIonSheetAction? = nil,
         state: PocketIonSheetState = .content,
         isDirty: Bool = false,
-        skeleton: PocketIonSheetSkeleton = .init(),
+        skeleton: PocketIonSheetSkeleton? = .init(),
         lastRow: PocketIonSheetLastRow? = nil,
         identifiers: PocketIonSheetIdentifiers = .init(),
+        onRefresh: (@MainActor () async -> Void)? = nil,
         onClose: (() -> Void)? = nil,
         @ViewBuilder content: () -> Content
     ) {
@@ -289,6 +307,7 @@ public extension PocketIonModalSheet where Pinned == EmptyView {
             skeleton: skeleton,
             lastRow: lastRow,
             identifiers: identifiers,
+            onRefresh: onRefresh,
             onClose: onClose,
             content: content,
             pinned: { EmptyView() }
@@ -296,8 +315,8 @@ public extension PocketIonModalSheet where Pinned == EmptyView {
     }
 }
 
-/// Starts the wait for the grey rows again when loading ends, and after every Retry.
-private struct GreyRun: Hashable {
+/// A Retry is over when nothing loads any more, also when it never began to.
+private struct RetryRun: Equatable {
     let isLoading: Bool
     let retries: Int
 }

@@ -131,23 +131,10 @@ extension AntigravitySessionStore {
         refreshJournal.record("snapshot revision=\(sidebarSnapshotRevision) scope=\(DrawerRefreshJournal.scopeTag(selectedHostScope)) pinned=\(pinned) projects=\(projects) recent=\(recent) flat=\(flat)")
     }
 
+    /// The pull on the list of conversations, in the sidebar.
     public func refreshFromDrawerPull() async {
-        let scope = selectedHostScope
-        let gesture = String(UUID().uuidString.prefix(8))
-        let start = ProcessInfo.processInfo.systemUptime
-        refreshJournal.record("\(gesture) pull \(refreshEvidence(scope))")
-        let outcome: String
-        if isLiveBackendConnected || isCloudOnline {
-            let task = ensureInFlightHostRefreshTask(scope, forceFullSync: true, isUserInitiated: true, gesture: gesture)
-            let reachable = await task.value
-            outcome = "reachable=\(reachable)"
-        } else {
-            refreshJournal.record("\(gesture) reconnect-start")
-            await reconnectNow(userInitiated: true)
-            outcome = "reconnect-return"
-        }
-        let ms = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
-        refreshJournal.record("\(gesture) pull-end \(outcome) ms=\(ms) cancelled=\(Task.isCancelled) \(refreshEvidence(selectedHostScope))")
+        let isOffline = !(isLiveBackendConnected || isCloudOnline) || isPulledWhileOffline(displaySyncState(for: selectedHostScope))
+        await refreshFromPull(label: "", isOffline: isOffline) { await $0.refreshFromDrawerPull() }
     }
 
     /// Handles pull-to-refresh on the Home screen inside a store-owned task so SwiftUI
@@ -157,26 +144,132 @@ extension AntigravitySessionStore {
     public func refreshFromHomePull() async {
         guard !isVerificationMode || hasPairedBackend || isLiveBackendConnected else { return }
         guard hasPairedBackend else { return }
+        await refreshFromPull(label: "home-", isOffline: isPulledWhileOffline(displaySyncState(for: selectedHostScope))) {
+            await $0.refreshFromHomePull()
+        }
+    }
+
+    /// Returns when the list is new, when it failed (a toast says so), or at once while the computer is offline: the ring
+    /// goes back, and the phone goes on looking for the computer.
+    private func refreshFromPull(
+        label: String,
+        isOffline: Bool,
+        again: @escaping @MainActor (AntigravitySessionStore) async -> Void
+    ) async {
         let scope = selectedHostScope
         let gesture = String(UUID().uuidString.prefix(8))
         let start = ProcessInfo.processInfo.systemUptime
-        refreshJournal.record("\(gesture) home-pull \(refreshEvidence(scope))")
-        let isScopeOnline = displaySyncState(for: scope) != .unavailable
-        let outcome: String
-        if isScopeOnline {
-            let task = ensureInFlightHostRefreshTask(scope, forceFullSync: true, isUserInitiated: true, gesture: gesture)
-            let reachable = await task.value
-            outcome = "reachable=\(reachable)"
-        } else {
-            refreshJournal.record("\(gesture) home-reconnect-start")
-            let reconnectTask = Task { @MainActor [weak self] in
-                guard let self else { return }
-                await self.reconnectNow(userInitiated: true)
-            }
-            await reconnectTask.value
-            outcome = "reconnect-return"
+        refreshJournal.record("\(gesture) \(label)pull \(refreshEvidence(scope))")
+        let end: @MainActor (AntigravitySessionStore, String) -> Void = { store, outcome in
+            let ms = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
+            store.refreshJournal.record("\(gesture) \(label)pull-end \(outcome) ms=\(ms) cancelled=\(Task.isCancelled) \(store.refreshEvidence(store.selectedHostScope))")
         }
-        let ms = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
-        refreshJournal.record("\(gesture) home-pull-end \(outcome) ms=\(ms) cancelled=\(Task.isCancelled) \(refreshEvidence(selectedHostScope))")
+        guard !isOffline else {
+            refreshJournal.record("\(gesture) \(label)reconnect-\(pulledReconnect == nil ? "start" : "join")")
+            let reconnect = reconnectForPull()
+            Task { @MainActor [weak self] in
+                await reconnect.value
+                if let self { end(self, "reconnect-return") }
+            }
+            return
+        }
+        let task = ensureInFlightHostRefreshTask(scope, forceFullSync: true, isUserInitiated: true, gesture: gesture)
+        let reachable = await task.value
+        let isNew = reachable && !scopesWithSilentComputers.contains(scope.id)
+        end(self, "reachable=\(reachable) new=\(isNew)")
+        // A refresh that another one took over didn't fail. An offline computer says so in its own capsule.
+        guard !isNew, !task.isCancelled, selectedHostScope == scope, displaySyncState(for: scope) != .unavailable else { return }
+        postFailedRefresh(again: again)
+    }
+
+    /// Nobody to ask: the computer is offline, or an earlier pull still has the phone looking for it.
+    internal func isPulledWhileOffline(_ state: HostBusinessSyncState) -> Bool {
+        state == .unavailable || pulledReconnect != nil
+    }
+
+    /// The ring is gone at once, so the next pull can come at once: it joins the reconnect that is still running.
+    @discardableResult
+    internal func reconnectForPull() -> Task<Void, Never> {
+        if let pulledReconnect { return pulledReconnect }
+        let reconnect = Task { @MainActor [weak self] in
+            await self?.reconnectNow(userInitiated: true, includeAutomations: false)
+            self?.pulledReconnect = nil
+        }
+        pulledReconnect = reconnect
+        return reconnect
+    }
+
+    /// Pulling Artifacts. The sheet says itself, in its last row, that it failed. Kotlin twin: `refreshArtifactsFromPull`.
+    public func refreshArtifactsFromPull() async {
+        let state = activeSummary.map { displaySyncState(for: $0) } ?? displaySyncState(for: selectedHostScope)
+        guard !isPulledWhileOffline(state) else {
+            reconnectForPull()
+            return
+        }
+        // Its own task: letting go of the gesture must not end the load.
+        await Task { @MainActor [weak self] in await self?.refreshConversationOverview() }.value
+    }
+
+    /// Pulling the computers in Settings. Their list comes from the relay, also while a computer is offline. A toast says
+    /// that it didn't come. Without a network, or when a new sign-in is needed, the page says so already.
+    /// Kotlin twin: `refreshHostsFromPull`.
+    public func refreshHostsFromPull() async {
+        guard !isVerificationMode, hasPairedBackend, isDeviceNetworkReachable, !isRefreshingRelayHosts else { return }
+        await Task { @MainActor [weak self] in
+            guard let self else { return }
+            let hasList = await refreshAvailableRelayHosts(verifyEndToEnd: true)
+            guard hasList || !isDeviceNetworkReachable || needsGoogleSignIn else {
+                postFailedRefresh { await $0.refreshHostsFromPull() }
+                return
+            }
+            let isOffline = isPulledWhileOffline(displaySyncState(for: selectedHostScope))
+            let reconnect = reconnectForPull()
+            if !isOffline { await reconnect.value }
+        }.value
+    }
+
+    /// Pulling the open conversation. While its computer is offline the page says so: the ring goes back at once, and the
+    /// new messages come when the computer is back. Kotlin twin: `refreshConversationFromPull`.
+    public func refreshConversationFromPull() async {
+        let conversation = activeCascadeId
+        if lastFailedSendByCascadeId[conversation] == nil { stepLoadErrorText = nil }
+        guard isDeviceNetworkReachable, isOpenConversationHostOnline else {
+            guard conversationsWaitingForComputer.insert(conversation).inserted else { return }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if await lookForComputer(of: conversation) { await refreshStepsForCascade(conversation) }
+                conversationsWaitingForComputer.remove(conversation)
+            }
+            return
+        }
+        await refreshStepsForCascade(conversation)
+    }
+
+    /// Whether the computer of `conversation` is back, and the conversation still open.
+    private func lookForComputer(of conversation: String) async -> Bool {
+        if !isOpenConversationInCloud, activeHost.channel == .cloudRelay, isDeviceNetworkReachable {
+            await refreshAvailableRelayHosts(verifyEndToEnd: false)
+            guard activeCascadeId == conversation else { return false }
+            if isSummaryHostOnline(activeSummary) { return true }
+        }
+        let project = openConversationProject
+        if !isOpenConversationInCloud,
+           let id = activeSummary?.originInstanceUuid ?? project?.originInstanceUuid, !id.isEmpty {
+            let name = resolvedHostName(forInstanceUuid: id, fallback: activeSummary?.originHostName ?? project?.hostName)
+            let isBack = await refreshConversationsForHostScope(
+                .localHost(id: id, name: name), forceFullSync: true, isUserInitiated: true
+            )
+            return isBack && activeCascadeId == conversation
+        }
+        await reconnectForPull().value
+        return activeCascadeId == conversation && isOpenConversationHostOnline
+    }
+
+    /// One line, with Retry. For a list that was pulled and has no better place to say it.
+    internal func postFailedRefresh(again: @escaping @MainActor (AntigravitySessionStore) async -> Void) {
+        postActionFeedback(.failedRefresh(), onAction: { [weak self] in
+            guard let self else { return }
+            Task { @MainActor in await again(self) }
+        })
     }
 }

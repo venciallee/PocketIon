@@ -18,9 +18,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -211,6 +215,18 @@ class RecoveryResyncViewedChatTest {
 
         recoverWhile(recovery = { coordinator.reconnectNow() }) {}
 
+        assertViewedAndStreamed(CHAT_A)
+    }
+
+    @Test
+    fun aRetriedConnectionRunsToItsEndAfterTheSheetThatWaitedForItIsGone() = recoveryTest(kmpOwnsForegroundLoop = true) {
+        coordinator.syncSteps(CHAT_A, knownStepCount = 2)
+        val sheet = CoroutineScope(Dispatchers.Default)
+
+        recoverWhile(recovery = { sheet.launch { coordinator.retryConnection() }.join() }) { sheet.cancel() }
+
+        // The stream is the last thing a reconnect starts.
+        withTimeout(10_000) { while (coordinator.activeLiveChatStreamCascadeId == null) delay(5) }
         assertViewedAndStreamed(CHAT_A)
     }
 

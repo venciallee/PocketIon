@@ -1,6 +1,7 @@
 package dev.antigravity.shared.domain
 
 import dev.antigravity.shared.model.AgentsHostFilterScope
+import dev.antigravity.shared.model.ConversationPlace
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
@@ -12,6 +13,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** Swift twin: `HostStatusBoardTests.swift`. */
 class HostStatusBoardTest {
@@ -212,6 +214,56 @@ class HostStatusBoardTest {
             shown,
         )
         assertNull(board.wakeAtMs)
+    }
+
+    @Test
+    fun aLossIsTooShortToShowWhileSomethingElseIsShown() {
+        val online = HostStatusShown(HostShown.ONLINE)
+        for (fact in listOf(HostFact.OFFLINE, HostFact.TRYING)) assertTrue(online.isLossTooShortToShow(HostStatusInput(fact)), "$fact")
+        assertFalse(online.isLossTooShortToShow(HostStatusInput(HostFact.LATE)))
+        for (state in listOf(HostShown.OFFLINE, HostShown.TRYING)) {
+            assertFalse(HostStatusShown(state).isLossTooShortToShow(HostStatusInput(HostFact.OFFLINE)), "$state")
+        }
+    }
+
+    /** The words, the pill and Send are about the same computer: they never contradict each other. */
+    @Test
+    fun aPageThatWasNotSentSaysOfflineOnlyWhileSendIsOff() {
+        val online = HostStatusShown(HostShown.ONLINE)
+        val trying = HostStatusShown(HostShown.TRYING, HostStatusReason.RECONNECTING)
+        val signedOut = HostStatusShown(HostShown.OFFLINE, HostStatusReason.SIGN_IN)
+        val offline = HostStatusShown(HostShown.OFFLINE)
+        val noNetwork = HostStatusShown(HostShown.OFFLINE, HostStatusReason.NO_NETWORK)
+
+        fun HostStatusShown.page(isSendBlocked: Boolean, isTooShort: Boolean = false, hasInternet: Boolean = true) =
+            forUnsentPage(isSendBlocked = isSendBlocked, isTooShortToShow = isTooShort, hasInternet = hasInternet)
+        assertEquals(online, online.page(isSendBlocked = false))
+        assertEquals(trying, trying.page(isSendBlocked = false))
+        assertEquals(online, noNetwork.page(isSendBlocked = false), "it is back, and still shown as gone")
+        assertEquals(online, online.page(isSendBlocked = true, isTooShort = true, hasInternet = false), "over in a moment")
+        assertEquals(offline, online.page(isSendBlocked = true))
+        assertEquals(offline, trying.page(isSendBlocked = true))
+        assertEquals(signedOut, signedOut.page(isSendBlocked = true))
+        assertEquals(noNetwork, signedOut.page(isSendBlocked = true, hasInternet = false))
+    }
+
+    @Test
+    fun whereItRunsOnlySaysWhetherItCanBeReached() {
+        val online = setOf(HostShown.ONLINE, HostShown.CATCHING_UP, HostShown.SYNCING, HostShown.DELAYED)
+        for (state in HostShown.entries) {
+            val place = when (state) {
+                in online -> ConversationPlace.State.ONLINE
+                HostShown.TRYING -> ConversationPlace.State.RECONNECTING
+                else -> ConversationPlace.State.OFFLINE
+            }
+            assertEquals(place, HostStatusShown(state).place, state.name)
+        }
+        // Another computer that connects says nothing about this one, and a short loss of this one isn't shown yet.
+        val lost = connected.copy(isConnected = false, isConnecting = true)
+        val inputs = lost.hostStatusInputs(health("b" to HostBusinessSyncState.UNAVAILABLE))
+        val board = HostStatusBoard().next(connected.hostStatusInputs(health("b" to HostBusinessSyncState.UNAVAILABLE)), 0).next(inputs, 100)
+        assertEquals(ConversationPlace.State.OFFLINE, board.shown.getValue("host:b").place)
+        assertEquals(ConversationPlace.State.ONLINE, board.shown.getValue("host:a").place)
     }
 
     @Test

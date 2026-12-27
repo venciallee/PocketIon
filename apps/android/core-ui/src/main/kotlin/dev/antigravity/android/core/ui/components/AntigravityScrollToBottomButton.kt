@@ -19,7 +19,6 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -53,7 +52,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
-import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 
@@ -232,7 +230,7 @@ fun AntigravityScrollToBottomButton(
     modifier: Modifier = Modifier,
     contentDescription: String = tr("Scroll to bottom", "滚动到底部"),
     icon: ImageVector = Icons.Rounded.ArrowDownward,
-    diameter: Dp = LocalPocketIonStyle.current.metrics.composerActionSlotSize,
+    diameter: Dp = LocalPocketIonStyle.current.metrics.composerCircle,
     unreadCount: Int = 0,
     unreadBadgeLabel: String? = null,
     animated: Boolean = true,
@@ -242,7 +240,6 @@ fun AntigravityScrollToBottomButton(
     val glass = style.glass
     val metrics = style.metrics
     val reducedMotion = style.reducedMotion || !animated
-    val interactionSource = remember { MutableInteractionSource() }
     val isExpandedBadge = unreadCount > 0 && !unreadBadgeLabel.isNullOrBlank()
     val resolvedDescription = if (isExpandedBadge && !unreadBadgeLabel.isNullOrBlank()) {
         "$unreadBadgeLabel, $contentDescription"
@@ -272,11 +269,9 @@ fun AntigravityScrollToBottomButton(
 
     Surface(
         onClick = onClick,
-        interactionSource = interactionSource,
         modifier = modifier
             .defaultMinSize(minWidth = diameter, minHeight = diameter)
-            .height(diameter)
-            .antigravityTactilePress(interactionSource = interactionSource),
+            .height(diameter),
         shape = RoundedCornerShape(percent = 50),
         color = containerColor,
         border = BorderStroke(metrics.dividerThickness, borderColor),

@@ -41,16 +41,6 @@ public enum SlashCommandCatalog {
     /// then, so the first partial result extends that list instead of replacing it with two or three rows.
     public static var coldStartBase: [SlashCommandItem] { SlashCommandItem.allCommands }
 
-    /// True when the `/` popup must stay open with a loading row: the user typed a query with no match
-    /// yet, and discovery may still deliver one.
-    public static func isAwaitingMatches(draft: String, hasMatches: Bool, isRefreshing: Bool) -> Bool {
-        guard !hasMatches, isRefreshing,
-              let context = SlashCommandItem.activeSlashContext(in: draft) else {
-            return false
-        }
-        return !context.query.isEmpty
-    }
-
     private static func isWorkspaceScoped(_ item: SlashCommandItem) -> Bool {
         let scope = item.scopeLabel?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
         if scope == "workspace" { return true }

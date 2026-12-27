@@ -126,7 +126,8 @@ public object ReadTtlPolicy {
         "ListInstances" -> RELAY_LIST_MS
         "GetAllCascadeTrajectories" -> SUMMARIES_MS
         "GetWorkspaceInfos", "GetWorkingDirectories", "GetStandaloneDir" -> WORKSPACES_MS
-        "GetRepoInfos" -> PROJECTS_DETAIL_MS
+        // The store keeps the branches and knows how old they are. When it asks, the computer has to answer.
+        "GetRepoInfos" -> 0L
         "GetSidecars", "GetSidecarEvents" -> PROJECTS_LIST_MS
         "GetSwarmOverview",
         "ListSwarmMembers",

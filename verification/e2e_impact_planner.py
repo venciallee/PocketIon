@@ -64,6 +64,9 @@ ALL_XCUITESTS: list[str] = [
     "testExpandedComposerModelChipShowsFullNameWithoutClipping",
     "testInputBoxKeepsPlusAndActionInPlaceWhenItOpensOnHomeAndChat",
     "testTurnDiffReviewDisablesInlineLineCommentAndSendToAgent",
+    "testGoToFileStopsUnderTheBar",
+    "testTopBarLooksRightAtNormalAndLargeText",
+    "testEveryPageHasTheSameTopBar",
     "testStepsV4RailRunningDoneOpenAndWaiting",
     "testTopHostSwitcherMenuHorizontalStability",
     "testCapsuleStaysCalmForAMinuteWhileAConversationRuns",
@@ -72,6 +75,7 @@ ALL_XCUITESTS: list[str] = [
     "testHomeHostMenuHidesSyncNowAndPullToRefreshSyncsHome",
     "testLongRunningTurnKeepsStatusAtTheTopAndToDoUnderTheSteps",
     "testMissingConversationListIsShownUntilItArrives",
+    "testLaunchOpensIntoHomeAndLeavesNothingOverIt",
     "testHomeUnreadSectionMarkAllReadAndUndo",
     "testLongTextMessageCardOpenCopyAndPreserveScroll",
     "testDemoChatOpensWithApprovalButtonsUncovered",
@@ -86,6 +90,34 @@ ALL_XCUITESTS: list[str] = [
     "testTableWithOneNameForSeveralRowsNeedsNoSwipe",
     "testWideTableMovesAsOneWithItsNames",
     "testNameOfSeveralRowsHoldsStillWhileItsTableMoves",
+    # ComposerRowUITests.swift, an extension of the same class
+    "testComposerRowNeverMovesOnHome",
+    "testComposerRowNeverMovesInAConversationInWhichNothingRuns",
+    "testComposerRowNeverMovesInAConversation",
+    "testFailedMessageSaysSoUnderItAndNotInTheComposer",
+    "testComposerRowKeepsItsPlaceWithAFileAndAtTheLargestText",
+    # MessageChipsUITests.swift, an extension of the same class
+    "testOnlyTheCrossOfAChipRemovesIt",
+    "testAChipHasNoBorderAndNoBlueFillAndASentCommandHasNoFillAtAll",
+    "testManyFilesScrollAboveTheTextAndTheNewestIsInView",
+    "testChipsGoOnToTheNextLineWithTheLargestTextAndAreReadInChinese",
+    "testAChipAloneCanBeSentAndItsLineIsAsHighAsTheOthers",
+    "testAPickedSkillIsAChipAndAWordOfTheLineOnceItIsSent",
+    "testASentFileIsAWordOfTheMessageAndOpens",
+    "testWhatIsTypedAfterASlashIsBlueWithoutABox",
+    "testAMessageWithASkillThatIsGoneCanBeEdited",
+    # AntigravityMarkUITests.swift, an extension of the same class
+    "testIslandMarkSaysItsStateWithTheDotAlone",
+    "testMarkThatWentRoundIsTheMarkItself",
+    "testActivitySheetMarksSayWhichAgentNeedsYou",
+    "testWidgetMarkIsGreyOfflineAndHasTheOneColourOfTheSystem",
+    # NewConversationPageUITests.swift, an extension of the same class
+    "testNewAutomationStandsInTheMiddleWithoutACard",
+    "testNewAutomationFitsAtTheLargestTextWithTheKeyboardUp",
+    "testNewAutomationKeepsTheTextWhileTheComputerIsOffline",
+    "testNewConversationAsksWhatToBuildAndGoesWithTheFirstMessage",
+    "testNewConversationWaitsForItsComputerAndOneComputerIsNotPicked",
+    "testPlusOfAProjectOpensTheNewConversationPage",
     # AntigravityDesignSizeUITests.swift, another one
     "testSettingsRowsAndSectionsFollowTheData",
     "testSettingsSubpagesKeepTheGapBetweenSections",
@@ -105,6 +137,56 @@ ALL_XCUITESTS: list[str] = [
     "testRowThatCannotBePickedDoesNotTakeTheTap",
     "testSmallControlsInArtifactsAreBigEnoughToTouch",
     "testArtifactsSayWhyTheyDidNotLoad",
+    "testSheetsWithRowsNeverShowGreyBars",
+    "testOnlyASwarmWaitsWithGreyBars",
+    "testAFolderThatCannotBeReadLeavesThePath",
+    "testFinishedTasksCloseAndOpen",
+    "testBackgroundTasksOfAComputerThatIsOffline",
+    "testLongBranchIsThereInFullAndCopiesExactly",
+    "testWhereItRunsWithoutTheComputer",
+    "testArtifactTabsHaveNoNumbersWithTheLargestText",
+    "testAddContextGoesDeeperInTheSameSheet",
+    # AntigravityPopupUITests.swift, another one
+    "testDeletingAConversationAsksTheSameOnHomeAndInTheChat",
+    "testDeletingAnAutomationNamesIt",
+    "testPinningOffersUndoInTheToast",
+    "testSuggestionsAndToastKeepClearOfAHighComposer",
+    "testAToastOnHomeKeepsClearOfTheComposer",
+    "testABannerHasOneButtonAndAWayToCloseIt",
+    "testATapOnTheVersionBannerLeadsToTheDiagnostics",
+    "testSuggestionsStayOpenWhenNothingMatches",
+    "testEveryFullScreenViewHasCloseAtTheLeftAndShareAtTheRight",
+    "testAFullScreenTextClosesByASwipeOnlyFromItsTop",
+    "testATableOpenedFromTheChatClosesByASwipeOnlyFromItsTop",
+    "testCopyingAPictureSaysSoOverThePicture",
+    "testAPictureOpenedFromALinkShowsTheToastOverIt",
+    # PickSheetUITests.swift, an extension of the same class
+    "testPickSheetsStopAndStartOnTheSameLines",
+    "testOnlyBranchShowsGreyRowsAndOnlyWithNothingStored",
+    "testBranchNameOfSixtyLettersIsWholeInTwoLines",
+    "testEveryBranchIsThereOnceAlsoAfterFastSwipes",
+    "testNewWorktreeMakesABranchOfAnotherWorktreeAvailable",
+    "testBranchesThatDidNotLoadSayWhyAndNewWorktreeStartsOnMain",
+    "testNewWorktreeCanBeTurnedOffAgainAfterRetry",
+    "testBranchSearchNarrowsWhatIsStoredWhileTheComputerIsOffline",
+    "testAPullOnBranchThatBringsNothingSaysWhyAtTheTop",
+    "testSearchThatFindsNothingSaysWhereItLooksAndOffersToClear",
+    "testProjectIsChosenWithOneTap",
+    "testNewProjectAndItsFolderOpenInsideTheProjectSheet",
+    "testModelIsChosenWithOneTapAndGoesOnInsideItsSheet",
+    "testARefreshOfTheModelsThatFailsSaysWhy",
+    # AntigravityTopOfListUITests.swift, an extension of the same class
+    "testEarlierMessagesTakeTheSameRoomInEveryState",
+    "testEarlierMessagesSayWhatTheyDoAndWhatCanBeDoneIsAButton",
+    "testPullOnHomeSaysOnlyThatItFailed",
+    "testArtifactsCanBePulledAndSayInTheLastRowThatItFailed",
+    # PocketIonButtonUITests.swift, an extension of the same class
+    "testButtonGalleryInLightAndDarkAndWithLargeText",
+    "testButtonKeepsItsSizeWhileItWorks",
+    "testButtonGetsSmallerUnderAFingerAndARowDoesNot",
+    "testButtonSaysThatItWorks",
+    "testTheButtonThatWasTappedSaysThatItWorksAndTheOtherIsOff",
+    "testTapOnAWorkingButtonDoesNothingAndDoesNotReachItsRow",
 ]
 
 # Opt-in PR smoke subset (`--ui-smoke`, set by the `ui-smoke` PR label):
@@ -162,18 +244,44 @@ GLOBAL_FULL_ESCALATION_PATTERNS: list[tuple[str, str]] = [
 ]
 
 
+_DESIGN_SYSTEM_XCUITESTS: list[str] = [
+    "testAppearanceModeSwitchingLightAndDarkInSettingsAndChat",
+    "testTopHostSwitcherMenuHorizontalStability",
+    "testCapsuleKeepsItsHeightAndIsAsWideForSyncingAsForDelayed",
+]
+
+# Where the shared buttons and their press are drawn. They add the tests of the gallery.
+_BUTTON_FILES: list[str] = [
+    "AntigravityAdaptiveComponents",
+    "AntigravityLiquidGlassChrome",
+    "PocketIonCardPrimitives",
+    "PocketIonDialogPrimitives",
+    "PocketIonSheetPrimitives",
+    "PocketIonSheetSection",
+    "PocketIonWorkingButton",
+]
+
 # Central app files: many tests could notice a change, so the core tests run, plus what the area adds.
 APP_CORE_PATTERNS: list[tuple[str, str, list[str]]] = [
     ("apps/ios/App/Application/*", "App root changed", ["testWelcomeSheetDismissAndPairingTransitionKeepsHomeInteractive"]),
+    ("apps/ios/App/Views/Launch/*", "Launch over the first page changed", ["testLaunchOpensIntoHomeAndLeavesNothingOverIt"]),
     ("apps/ios/App/Navigation/*", "Root navigation shell changed", [
         "testHomeMenuTapsSurviveLiveUpdates",
         "testSingleTapBlankAreaDismissesKeyboardOnHomeAndChat",
     ]),
-    ("apps/ios/SharedUI/DesignSystem/*", "Shared Design System affects every screen", [
-        "testAppearanceModeSwitchingLightAndDarkInSettingsAndChat",
-        "testTopHostSwitcherMenuHorizontalStability",
-        "testCapsuleKeepsItsHeightAndIsAsWideForSyncingAsForDelayed",
-    ]),
+    *(
+        (f"apps/ios/SharedUI/DesignSystem/{name}.swift", "Shared buttons are on every screen", [
+            *_DESIGN_SYSTEM_XCUITESTS,
+            "testButtonGalleryInLightAndDarkAndWithLargeText",
+            "testButtonKeepsItsSizeWhileItWorks",
+            "testButtonGetsSmallerUnderAFingerAndARowDoesNot",
+            "testButtonSaysThatItWorks",
+            "testTheButtonThatWasTappedSaysThatItWorksAndTheOtherIsOff",
+            "testTapOnAWorkingButtonDoesNothingAndDoesNotReachItsRow",
+        ])
+        for name in _BUTTON_FILES
+    ),
+    ("apps/ios/SharedUI/DesignSystem/*", "Shared Design System affects every screen", _DESIGN_SYSTEM_XCUITESTS),
     ("apps/ios/SharedUI/Brand/*", "Shared Brand primitives affect the app, its extensions and the Watch", [
         "testWelcomeDrawsTheMarkInItsColours",
         "testSidebarDrawsTheMarkInItsColours",
@@ -185,6 +293,7 @@ APP_CORE_PATTERNS: list[tuple[str, str, list[str]]] = [
 # What a Store/ file adds to the core tests, by its name.
 STORE_EXTRA_XCUITESTS: list[tuple[str, list[str]]] = [
     ("Echo", ["testLongPasteBecomesComposerCardEditRemoveAndSend"]),
+    ("Failed", ["testFailedMessageSaysSoUnderItAndNotInTheComposer", "testAMessageWithASkillThatIsGoneCanBeEdited"]),
     ("TurnFold", ["testStepsV4RailRunningDoneOpenAndWaiting"]),
     ("Chat", ["testLongTextMessageCardOpenCopyAndPreserveScroll", "testLongRunningTurnKeepsStatusAtTheTopAndToDoUnderTheSteps"]),
     ("StepHistory", ["testLongTextMessageCardOpenCopyAndPreserveScroll", "testStepsV4RailRunningDoneOpenAndWaiting"]),
@@ -195,7 +304,11 @@ STORE_EXTRA_XCUITESTS: list[tuple[str, list[str]]] = [
         "testSidebarCollapsedProjectShowsStatusSignalsWithoutSummaryBar",
     ]),
     ("Device", ["testTopHostSwitcherMenuHorizontalStability"]),
-    ("Drawer", ["testSidebarPinnedSectionDefaultsExpandedAndSupportsCollapse"]),
+    ("Drawer", ["testSidebarPinnedSectionDefaultsExpandedAndSupportsCollapse", "testPullOnHomeSaysOnlyThatItFailed"]),
+    ("EarlierMessages", [
+        "testEarlierMessagesTakeTheSameRoomInEveryState",
+        "testLongRunningTurnKeepsStatusAtTheTopAndToDoUnderTheSteps",
+    ]),
     ("SharedFile", ["testSharedPictureReachesTheComputerAndABrokenOneIsNamed"]),
 ]
 
@@ -738,6 +851,7 @@ def classify_file(path: str) -> dict[str, Any]:
             "testSidebarCollapsedProjectShowsStatusSignalsWithoutSummaryBar",
             "testTopHostSwitcherMenuHorizontalStability",
             "testHomeHostMenuHidesSyncNowAndPullToRefreshSyncsHome",
+            "testPullOnHomeSaysOnlyThatItFailed",
             "testMissingConversationListIsShownUntilItArrives",
             "testConversationRowShowsATimeOnlyWhenItIsKnown",
             "testAnswerSaysItsAgeAndRunningRowCountsFromTheStartOfItsTurn",
@@ -767,6 +881,35 @@ def classify_file(path: str) -> dict[str, Any]:
         res["esdd_screens"] = ["UE03_CONTEXT_MENU_PIN"]
         return res
 
+    if norm in (
+        "apps/ios/App/ViewControllers/Home/GlobalSearchSheet.swift",
+        "apps/ios/App/ViewControllers/Home/HomeBranchPickerSheet.swift",
+        "apps/ios/App/ViewControllers/Home/HomeProjectPickerSheet.swift",
+        "apps/ios/App/ViewControllers/Home/HomeProjectChoice.swift",
+    ):
+        res = _empty_impact("ui-pick-sheets", "Search, Branch or Project sheet over Home changed")
+        res["gate3_ios_build"] = True
+        res["xcuitests"] = [
+            "testHomeMenuTapsSurviveLiveUpdates",
+            "testPickSheetsStopAndStartOnTheSameLines",
+            "testOnlyBranchShowsGreyRowsAndOnlyWithNothingStored",
+            "testBranchNameOfSixtyLettersIsWholeInTwoLines",
+            "testEveryBranchIsThereOnceAlsoAfterFastSwipes",
+            "testNewWorktreeMakesABranchOfAnotherWorktreeAvailable",
+            "testBranchesThatDidNotLoadSayWhyAndNewWorktreeStartsOnMain",
+            "testNewWorktreeCanBeTurnedOffAgainAfterRetry",
+            "testBranchSearchNarrowsWhatIsStoredWhileTheComputerIsOffline",
+            "testAPullOnBranchThatBringsNothingSaysWhyAtTheTop",
+            "testSearchThatFindsNothingSaysWhereItLooksAndOffersToClear",
+            "testProjectIsChosenWithOneTap",
+            "testNewProjectAndItsFolderOpenInsideTheProjectSheet",
+        ]
+        res["simulator_screens"] = ["UE01_AGENTS_HOME"]
+        res["esdd_stages"] = [1, 3, 4]
+        res["esdd_tcs"] = ["TC-01"]
+        res["esdd_screens"] = ["UE01_AGENTS_HOME"]
+        return res
+
     if norm.startswith("apps/ios/App/ViewControllers/Home/"):
         res = _empty_impact("ui-home", "Agents Home / Sidebar view (UE01) changed")
         res["gate3_ios_build"] = True
@@ -784,6 +927,7 @@ def classify_file(path: str) -> dict[str, Any]:
     if norm.startswith("apps/ios/App/ViewControllers/Projects/"):
         res = _empty_impact("ui-create-project", "Create Project sheet (UE05) changed")
         res["gate3_ios_build"] = True
+        res["xcuitests"] = ["testNewProjectAndItsFolderOpenInsideTheProjectSheet"]
         res["simulator_screens"] = ["UE05_CREATE_PROJECT"]
         res["esdd_stages"] = [1, 3, 4]
         res["esdd_tcs"] = ["TC-05"]
@@ -813,6 +957,20 @@ def classify_file(path: str) -> dict[str, Any]:
         res["esdd_screens"] = ["UE10_STRUCTURED_QUESTION"]
         return res
 
+    if norm == "apps/ios/App/Views/Cascade/NewConversationPage.swift":
+        res = _empty_impact("ui-new-conversation", "The middle of a page that wasn't sent yet changed")
+        res["gate3_ios_build"] = True
+        res["xcuitests"] = [
+            "testAutomationsCreateWithPromptDraftFlow",
+            "testNewAutomationStandsInTheMiddleWithoutACard",
+            "testNewAutomationFitsAtTheLargestTextWithTheKeyboardUp",
+            "testNewAutomationKeepsTheTextWhileTheComputerIsOffline",
+            "testNewConversationAsksWhatToBuildAndGoesWithTheFirstMessage",
+            "testNewConversationWaitsForItsComputerAndOneComputerIsNotPicked",
+            "testPlusOfAProjectOpensTheNewConversationPage",
+        ]
+        return res
+
     if (
         norm.startswith("apps/ios/App/ViewControllers/Cascade/")
         or norm.startswith("apps/ios/App/Views/Cascade/")
@@ -827,6 +985,7 @@ def classify_file(path: str) -> dict[str, Any]:
             "testComposeFABStartCascadeAndStreamedReply",
             "testComposerSlashAndMentionEndToEndOnHomeAndChat",
             "testSingleTapBlankAreaDismissesKeyboardOnHomeAndChat",
+            "testNewAutomationStandsInTheMiddleWithoutACard",
             "testDemoChatOpensWithApprovalButtonsUncovered",
             "testApprovalSettlesByItselfAfterShortHostDrop",
             "testLongRunningTurnKeepsStatusAtTheTopAndToDoUnderTheSteps",
@@ -837,6 +996,14 @@ def classify_file(path: str) -> dict[str, Any]:
             "testTableWithOneNameForSeveralRowsNeedsNoSwipe",
             "testWideTableMovesAsOneWithItsNames",
             "testNameOfSeveralRowsHoldsStillWhileItsTableMoves",
+            "testAChipAloneCanBeSentAndItsLineIsAsHighAsTheOthers",
+            "testAPickedSkillIsAChipAndAWordOfTheLineOnceItIsSent",
+            "testAChipHasNoBorderAndNoBlueFillAndASentCommandHasNoFillAtAll",
+            "testASentFileIsAWordOfTheMessageAndOpens",
+            "testAMessageWithASkillThatIsGoneCanBeEdited",
+            "testEarlierMessagesTakeTheSameRoomInEveryState",
+            "testEarlierMessagesSayWhatTheyDoAndWhatCanBeDoneIsAButton",
+            "testArtifactsCanBePulledAndSayInTheLastRowThatItFailed",
         ]
         res["simulator_screens"] = ["UE07_CHAT_AND_COMPOSER"]
         res["esdd_stages"] = [1, 3, 4]
@@ -857,10 +1024,16 @@ def classify_file(path: str) -> dict[str, Any]:
         res["esdd_screens"] = ["UE08_ADD_CONTEXT"]
         return res
 
-    if norm == "apps/ios/App/Views/Composer/ModelAndModeSheetView.swift":
+    if norm == "apps/ios/App/Views/Composer/ModelAndModeSheetView.swift" or norm.startswith(
+        "apps/ios/App/Views/Composer/ModelPicker"
+    ):
         res = _empty_impact("ui-model-mode", "Model & Mode sheet (UE09) changed")
         res["gate3_ios_build"] = True
-        res["xcuitests"] = ["testComposeFABStartCascadeAndStreamedReply"]
+        res["xcuitests"] = [
+            "testComposeFABStartCascadeAndStreamedReply",
+            "testModelIsChosenWithOneTapAndGoesOnInsideItsSheet",
+            "testARefreshOfTheModelsThatFailsSaysWhy",
+        ]
         res["simulator_screens"] = ["UE09_MODEL_AND_MODE"]
         res["esdd_stages"] = [1, 3, 4]
         res["esdd_tcs"] = ["TC-10"]
@@ -881,6 +1054,20 @@ def classify_file(path: str) -> dict[str, Any]:
             "testInputBoxKeepsPlusAndActionInPlaceWhenItOpensOnHomeAndChat",
             "testLongTextMessageCardOpenCopyAndPreserveScroll",
             "testLongPasteBecomesComposerCardEditRemoveAndSend",
+            "testComposerRowNeverMovesOnHome",
+            "testComposerRowNeverMovesInAConversationInWhichNothingRuns",
+            "testComposerRowNeverMovesInAConversation",
+            "testComposerRowKeepsItsPlaceWithAFileAndAtTheLargestText",
+            "testFailedMessageSaysSoUnderItAndNotInTheComposer",
+            "testOnlyTheCrossOfAChipRemovesIt",
+            "testAChipAloneCanBeSentAndItsLineIsAsHighAsTheOthers",
+            "testWhatIsTypedAfterASlashIsBlueWithoutABox",
+            "testAChipHasNoBorderAndNoBlueFillAndASentCommandHasNoFillAtAll",
+            "testManyFilesScrollAboveTheTextAndTheNewestIsInView",
+            "testChipsGoOnToTheNextLineWithTheLargestTextAndAreReadInChinese",
+            "testAPickedSkillIsAChipAndAWordOfTheLineOnceItIsSent",
+            "testASentFileIsAWordOfTheMessageAndOpens",
+            "testAMessageWithASkillThatIsGoneCanBeEdited",
         ]
         res["simulator_screens"] = ["UE07_CHAT_AND_COMPOSER"]
         res["esdd_stages"] = [1, 3, 4]
@@ -1116,9 +1303,17 @@ def detect_version_bump_in_git_diff(
 UITEST_SUITE_FILES = (
     "tests/ios-ui/AntigravityInteractiveUITests.swift",
     "tests/ios-ui/AntigravityMediaEmbedUITests.swift",
+    "tests/ios-ui/ComposerRowUITests.swift",
+    "tests/ios-ui/MessageChipsUITests.swift",
+    "tests/ios-ui/AntigravityMarkUITests.swift",
+    "tests/ios-ui/NewConversationPageUITests.swift",
     "tests/ios-ui/AntigravityDesignSizeUITests.swift",
     "tests/ios-ui/AntigravityBrandUITests.swift",
     "tests/ios-ui/PocketIonSheetUITests.swift",
+    "tests/ios-ui/AntigravityPopupUITests.swift",
+    "tests/ios-ui/PickSheetUITests.swift",
+    "tests/ios-ui/AntigravityTopOfListUITests.swift",
+    "tests/ios-ui/PocketIonButtonUITests.swift",
 )
 _SWIFT_MEMBER = re.compile(
     r"^    (?:@\w+(?:\([^)]*\))?\s+)*(?:(?:private|fileprivate|internal|public|static|final|override|lazy)\s+)*"
@@ -1825,6 +2020,7 @@ def run_self_tests() -> None:
         "testAutomationsCreateWithPromptDraftFlow",
         "testAutomationNewAndEditPagesSaveToTheHost",
         "testNewAutomationThatCannotBeTurnedOnSaysSo",
+        "testNewProjectAndItsFolderOpenInsideTheProjectSheet",
     ]
     assert p10["simulatorScreens"] == ["UE05_CREATE_PROJECT", "UE06_AUTOMATIONS"]
 
@@ -1842,6 +2038,7 @@ def run_self_tests() -> None:
     store = "apps/ios/Packages/AntigravityData/Sources/AntigravityData/Store/"
     for path, extra in (
         ("apps/ios/SharedUI/DesignSystem/AntigravityTheme.swift", "testAppearanceModeSwitchingLightAndDarkInSettingsAndChat"),
+        ("apps/ios/SharedUI/DesignSystem/PocketIonWorkingButton.swift", "testButtonKeepsItsSizeWhileItWorks"),
         ("apps/ios/App/Navigation/AntigravityShellController.swift", "testHomeMenuTapsSurviveLiveUpdates"),
         ("apps/ios/SharedUI/Brand/AntigravityBrandMark.swift", "testSidebarDrawsTheMarkInItsColours"),
         (store + "AntigravitySessionStore.swift", None),

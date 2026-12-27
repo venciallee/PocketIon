@@ -15,6 +15,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -31,6 +32,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -47,9 +49,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.test.espresso.Espresso
+import dev.antigravity.android.core.ui.components.PocketIonListRow
+import dev.antigravity.android.core.ui.components.PocketIonModalSheet
+import dev.antigravity.android.core.ui.components.PocketIonSheetPage
 import dev.antigravity.android.core.ui.components.PocketIonSkeletonRow
+import dev.antigravity.android.core.ui.components.SheetAction
 import dev.antigravity.android.core.ui.components.SheetContentState
+import dev.antigravity.android.core.ui.components.SheetHeader
+import dev.antigravity.android.core.ui.components.SheetKind
 import dev.antigravity.android.core.ui.components.SheetLastRow
+import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -257,10 +266,43 @@ class PocketIonSheetBehaviorTest {
     }
 
     @Test
+    fun `what failed stays while it is tried again, with a ring in its button`() {
+        val failed = SheetContentState.Failed("Couldn’t load branches", "MacBook Pro didn’t answer.", onRetry = {})
+        var state by mutableStateOf<SheetContentState>(failed)
+        open { SampleBranchesSheet(onDismiss = close, state = state) }
+        composeRule.mainClock.autoAdvance = false
+        node("btn-sheet-retry").performClick()
+        change { state = SheetContentState.Loading }
+        repeat(60) { frame ->
+            composeRule.mainClock.advanceTimeByFrame()
+            assertEquals("grey rows in frame $frame", 0, count("sheet-skeleton"))
+        }
+        node("sheet-failed").assertIsDisplayed()
+        node("btn-sheet-retry").assertIsNotEnabled()
+
+        change { state = SheetContentState.Content }
+        composeRule.mainClock.advanceTimeBy(1_500)
+        assertEquals(0, count("sheet-failed"))
+        composeRule.onNodeWithText("main").assertIsDisplayed()
+    }
+
+    @Test
+    fun `where only a new Google sign-in helps, the button leads there and not to another try`() {
+        var signIns = 0
+        var retries = 0
+        val failed = SheetContentState.Failed("Couldn’t load branches", "…", onRetry = { retries += 1 }, signIn = { signIns += 1 })
+        open { SampleBranchesSheet(onDismiss = close, state = failed) }
+        composeRule.onNodeWithText("Sign in to Google").assertIsDisplayed()
+        node("btn-sheet-retry").performClick()
+        assertEquals(1 to 0, signIns to retries)
+    }
+
+    @Test
     fun `an empty list says so and is read out`() {
         open { SampleBranchesSheet(onDismiss = close, state = SheetContentState.Empty("No branches yet", "They show up here.")) }
         node("sheet-empty").assertIsDisplayed()
-        composeRule.onNodeWithText("No branches yet", useUnmergedTree = true)
+        // Title and line are one element for TalkBack.
+        composeRule.onNodeWithText("No branches yet")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         assertEquals("nothing to retry", 0, count("btn-sheet-retry"))
     }
@@ -286,6 +328,34 @@ class PocketIonSheetBehaviorTest {
         assertEquals(0, count("btn-sheet-last-row-retry"))
     }
 
+    @Test
+    fun `an action with a glyph keeps its place and name while its ring turns`() {
+        var taps = 0
+        var isLoading by mutableStateOf(false)
+        open {
+            PocketIonModalSheet(
+                kind = SheetKind.Short,
+                header = SheetHeader.Title("Model"),
+                action = SheetAction("Refresh models", icon = LineGlyphs.Refresh, isLoading = isLoading) { taps += 1 },
+                onDismiss = close,
+            ) {
+                section { item { PocketIonListRow(title = "Quill 4 Pro", onClick = {}) } }
+            }
+        }
+        val action = composeRule.onNodeWithTag("btn-sheet-action")
+        action.assertContentDescriptionEquals("Refresh models").performClick()
+        assertEquals(1, taps)
+        val glyph = bounds("btn-sheet-action")
+
+        isLoading = true
+        composeRule.waitForIdle()
+        action.assertContentDescriptionEquals("Refresh models").assertIsNotEnabled()
+        val ring = bounds("btn-sheet-action")
+        assertDp(glyph.left, ring.left, "start of the ring")
+        assertDp(glyph.top, ring.top, "top of the ring")
+        assertDp(48.dp, ring.bottom - ring.top, "height of the ring's button")
+    }
+
     // endregion
 
     // region Rows
@@ -304,9 +374,102 @@ class PocketIonSheetBehaviorTest {
         composeRule.onNodeWithText("Everything").assertIsNotEnabled()
     }
 
+    @Test
+    fun `a second line in pieces is one text, cut only at its end`() {
+        open { SampleRunsSheet(onDismiss = close) }
+        composeRule.onNodeWithText("exit 1 · make export", useUnmergedTree = true).assertExists()
+        val long = layoutOf(SAMPLE_COMMAND)
+        assertEquals(1, long.lineCount)
+        assertTrue("the end of a long command is cut", long.isLineEllipsized(0))
+        val style = long.layoutInput.text.spanStyles.single().item
+        assertEquals("a command is 12", 12f, style.fontSize.value, 0f)
+    }
+
+    @Test
+    fun `with large text a second line isn't cut`() {
+        open(fontScale = 2f) { SampleRunsSheet(onDismiss = close) }
+        assertFalse(isCut(SAMPLE_COMMAND))
+        assertTrue(layoutOf(SAMPLE_COMMAND).lineCount > 1)
+    }
+
+    @Test
+    fun `a section opens and closes with its whole title line`() {
+        open { SampleRunsSheet(onDismiss = close) }
+        val handle = bounds("sheet-handle").top
+        val line = bounds("sample-toggle")
+        assertDp(48.dp, line.bottom - line.top, "height of what can be touched")
+        assertDp(PocketIonSheetFrameTest.ScreenWidth, line.right - line.left, "width of what can be touched")
+        node("sample-toggle").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
+        node("sample-toggle").assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+        composeRule.onNodeWithText("Export the ledger").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("sample-toggle").performClick()
+        composeRule.waitForIdle()
+        node("sample-toggle").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+        assertEquals(0, composeRule.onAllNodesWithText("Export the ledger").fetchSemanticsNodes().size)
+        composeRule.onNodeWithText("Finished · 2").assertIsDisplayed()
+        composeRule.onNodeWithText("Run ledger tests").assertIsDisplayed()
+        assertDp(handle, bounds("sheet-handle").top, "top of the sheet with a closed section")
+
+        composeRule.onNodeWithTag("sample-toggle").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Export the ledger").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a section opens and closes the same without animations`() {
+        open(reducedMotion = true) { SampleRunsSheet(onDismiss = close) }
+        composeRule.onNodeWithTag("sample-toggle").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithText("Export the ledger").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("sample-toggle").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Export the ledger").assertIsDisplayed()
+    }
+
     // endregion
 
     // region Pages
+
+    @Test
+    fun `a page looks like the sheet and its Back returns to the list`() {
+        var isPage by mutableStateOf(false)
+        var pageState by mutableStateOf<SheetContentState>(SheetContentState.Loading)
+        open {
+            SampleBranchesSheet(
+                onDismiss = close,
+                onBranch = { isPage = true },
+                page = if (!isPage) {
+                    null
+                } else {
+                    {
+                        PocketIonSheetPage(header = SheetHeader.Title("Commits", onBack = { isPage = false }), state = pageState) {
+                            section { item { PocketIonListRow(title = "Round the last cent", onClick = {}) } }
+                        }
+                    }
+                },
+            )
+        }
+        composeRule.onNodeWithText("main").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Commits")).assertExists()
+        assertEquals(1, count("sheet-skeleton"))
+
+        pageState = SheetContentState.Content
+        waitForContent()
+        assertDp(16.dp, bounds("sheet-section-box").left, "start of a page's box")
+        composeRule.onNodeWithTag("btn-sheet-back").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Back closed the sheet instead of the page", 0, closed)
+
+        composeRule.onNodeWithText("main").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Round the last cent").assertIsDisplayed()
+        Espresso.pressBack()
+        composeRule.waitForIdle()
+        assertEquals("Back closed the sheet instead of the page", 0, closed)
+        composeRule.onNodeWithText("main").assertIsDisplayed()
+    }
 
     @Test
     fun `what is opened inside takes the whole sheet and Back returns to the list`() {
@@ -357,12 +520,16 @@ class PocketIonSheetBehaviorTest {
         assertFalse(isCut("Off on this computer"))
     }
 
-    private fun isCut(text: String): Boolean {
+    private fun layoutOf(text: String): TextLayoutResult {
         val layouts = mutableListOf<TextLayoutResult>()
         val textNode = composeRule.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
         textNode.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+        return layouts.single()
+    }
+
+    private fun isCut(text: String): Boolean {
         // Not hasVisualOverflow: it is measured against the row's width, so every short line would count as cut.
-        val layout = layouts.single()
+        val layout = layoutOf(text)
         return layout.didOverflowHeight || (0 until layout.lineCount).any(layout::isLineEllipsized)
     }
 

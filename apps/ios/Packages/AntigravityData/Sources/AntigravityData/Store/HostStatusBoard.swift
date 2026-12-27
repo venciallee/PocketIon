@@ -24,6 +24,15 @@ public struct HostStatusShown: Equatable, Sendable {
         self.state = state
         self.reason = reason
     }
+
+    /// On a page that wasn't sent yet. Send follows the fact, the words wait like the capsule does: a loss that is over in
+    /// a moment is not worth another page. Whenever they say that the computer is gone, Send is off as well.
+    public func forUnsentPage(isSendBlocked: Bool, isTooShortToShow: Bool, hasInternet: Bool) -> HostStatusShown {
+        guard isSendBlocked else { return state == .offline ? HostStatusShown(.online) : self }
+        guard !isTooShortToShow else { return self }
+        guard hasInternet else { return HostStatusShown(.offline, .noNetwork) }
+        return HostStatusShown(.offline, state == .offline ? reason : .none)
+    }
 }
 
 /// One `HostStatusSettler` for each computer, one for the cloud and one for all of them, by `statusKey`.

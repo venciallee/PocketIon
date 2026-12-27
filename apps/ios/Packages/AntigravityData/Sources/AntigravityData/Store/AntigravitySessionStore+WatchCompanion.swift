@@ -256,6 +256,7 @@ extension AntigravitySessionStore {
         let openCascadeId = activeCascadeId
         let route = activeRoute
         let errorText = stepLoadErrorText
+        let loadFailure = stepLoadFailure
         let isLoading = isLoadingSteps
         let isSyncing = isSyncingLatestSteps
         let isPinnedToBottom = isAutoScrollPinnedToBottom
@@ -268,6 +269,7 @@ extension AntigravitySessionStore {
         activeCascadeId = openCascadeId
         activeRoute = route
         stepLoadErrorText = errorText
+        stepLoadFailure = loadFailure
         isLoadingSteps = isLoading
         isSyncingLatestSteps = isSyncing
         isAutoScrollPinnedToBottom = isPinnedToBottom
@@ -302,6 +304,18 @@ extension AntigravitySessionStore {
     public func prepareReplyFromWatch(to cascadeId: String) async {
         guard summaryForWatch(cascadeId) == nil else { return }
         await refreshForWatchSync(focusCascadeId: cascadeId)
+    }
+
+    /// The conversation was opened on the Watch, which showed it up to `stepIndex`. A command can arrive late: what came
+    /// after that step has not been read.
+    @discardableResult
+    public func markReadFromWatch(_ cascadeId: String, upToStep stepIndex: Int?) async -> Bool {
+        await prepareReplyFromWatch(to: cascadeId)
+        guard let summary = summaryForWatch(cascadeId) else { return false }
+        let phase = AntigravityActivityAttributes.Phase(of: summary)
+        guard phase == .unread || phase == .failed,
+              max(summary.currentStepIndex, summary.totalSteps) <= stepIndex ?? .max else { return false }
+        return await markRead(summary.cascadeId)
     }
 
     /// The Watch may still hold the temporary id a new conversation had before the server named it.

@@ -24,12 +24,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -56,23 +60,50 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
-/** Grey rows that were seen stay for at least half a second, so that a quick answer doesn't make them flash. */
+/**
+ * Grey rows that were seen stay for at least half a second, so that a quick answer doesn't make them flash.
+ *
+ * After Retry there are none: the message stays, with a ring in its button, until the answer.
+ */
 @Composable
 internal fun rememberShownState(state: SheetContentState): SheetContentState {
     val isLoading by rememberUpdatedState(state is SheetContentState.Loading)
     var holds by remember { mutableStateOf(false) }
+    var retried by remember { mutableStateOf<SheetContentState.Failed?>(null) }
+    LaunchedEffect(retried) {
+        if (retried == null) return@LaunchedEffect
+        // The list may start to load a moment after the tap.
+        withTimeoutOrNull(UeSpec.Wait.HOLD) { snapshotFlow { isLoading }.first { it } }
+        snapshotFlow { isLoading }.first { !it }
+        retried = null
+    }
     LaunchedEffect(Unit) {
         snapshotFlow { isLoading }.collect { loads ->
-            if (loads) {
+            if (loads && retried == null) {
                 holds = true
                 delay(UeSpec.Wait.HOLD)
                 holds = false
             }
         }
     }
-    return if (holds) SheetContentState.Loading else state
+    val stays = retried
+    return when {
+        stays != null && state is SheetContentState.Loading -> stays.copy(isRetrying = true)
+        holds -> SheetContentState.Loading
+        state is SheetContentState.Failed -> state.copy(
+            onRetry = {
+                retried = state
+                state.onRetry()
+            },
+        )
+        else -> state
+    }
 }
 
 /** Everything between a sheet's header and what is pinned. */
@@ -87,6 +118,7 @@ internal fun SheetBody(
     lastRow: SheetLastRow?,
     hasPinned: Boolean,
     tags: SheetTags,
+    onRefresh: (suspend () -> Unit)?,
     content: SheetListScope.() -> Unit,
 ) {
     updateTransition(shown, label = "sheet-state").Crossfade(
@@ -96,12 +128,57 @@ internal fun SheetBody(
     ) { target ->
         when (target) {
             is SheetContentState.Loading -> SheetSkeletonRows(skeleton, loadingWhat, tags)
-            is SheetContentState.Content -> SheetRowsList(listState, lastRow, hasPinned, tags, content)
-            is SheetContentState.Empty -> SheetMessage(place, target.title, target.message, null, tags.empty, tags)
-            is SheetContentState.Failed ->
-                SheetMessage(place, target.title, target.message, target.onRetry, tags.failed, tags)
+            is SheetContentState.Content -> if (onRefresh == null) {
+                SheetRowsList(listState, lastRow, hasPinned, tags, content)
+            } else {
+                PulledSheetRows(onRefresh, tags) { SheetRowsList(listState, lastRow, hasPinned, tags, content) }
+            }
+            is SheetContentState.Empty -> SheetMessage(place, target.title, target.message, tags.empty) {
+                target.action?.let { SheetMessageButton(it, tags.emptyAction) }
+            }
+            is SheetContentState.Failed -> SheetMessage(place, target.title, target.message, tags.failed) {
+                val wayOut = SheetAction(
+                    text = wayOutText(target.signIn),
+                    isLoading = target.isRetrying,
+                    onClick = target.signIn ?: target.onRetry,
+                )
+                SheetMessageButton(wayOut, tags.retry)
+            }
         }
     }
+}
+
+/** The ring lies over the rows, as on a page. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PulledSheetRows(onRefresh: suspend () -> Unit, tags: SheetTags, rows: @Composable () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val pullState = rememberPullToRefreshState()
+    var isRefreshing by remember { mutableStateOf(false) }
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = {
+            if (!isRefreshing) {
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    isRefreshing = true
+                    try {
+                        onRefresh()
+                    } finally {
+                        isRefreshing = false
+                    }
+                }
+            }
+        },
+        state = pullState,
+        indicator = {
+            AntigravityPullToRefreshIndicator(
+                state = pullState,
+                isRefreshing = isRefreshing,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        },
+        modifier = Modifier.fillMaxWidth().testTag(tags.refresh),
+    ) { rows() }
 }
 
 @Composable
@@ -147,25 +224,61 @@ private fun SheetLastRowView(row: SheetLastRow, tags: SheetTags) {
             is SheetLastRow.Loading -> {
                 val spoken = UeWords.loading("", LocalAppLanguage.current).trim()
                 PocketIonBrandRingSpinner(
-                    size = style.spacing.s16,
-                    strokeWidth = style.spacing.s2,
+                    size = UeSpec.Ring.ROW.dp,
                     tint = style.colors.inkSecondary,
-                    modifier = Modifier.semantics { contentDescription = spoken },
+                    label = spoken,
                 )
             }
             is SheetLastRow.Note -> LastRowWords(row.text, TextAlign.Center)
             is SheetLastRow.Failed -> {
                 LastRowWords(row.text, TextAlign.Start, Modifier.weight(1f))
-                PocketIonInkButton(
-                    text = UeWords.retry(LocalAppLanguage.current),
-                    onClick = row.onRetry,
-                    size = PocketIonButtonSize.SMALL_40,
-                    modifier = Modifier.testTag(tags.lastRowRetry),
-                )
+                RetryInRow(row.onRetry, tags.lastRowRetry, signIn = row.signIn)
             }
         }
     }
 }
+
+/** What went wrong while the rows stay, and Retry at the right. For the top of a list whose last row is far away. */
+@Composable
+fun SheetFailedLine(
+    text: String,
+    onRetry: () -> Unit,
+    retryTag: String,
+    modifier: Modifier = Modifier,
+    isRetrying: Boolean = false,
+    /** As in [SheetContentState.Failed]. */
+    signIn: (() -> Unit)? = null,
+) {
+    val spacing = LocalPocketIonStyle.current.spacing
+    Row(
+        modifier = modifier.fillMaxWidth().heightIn(min = spacing.streamCardMinHeight).padding(horizontal = spacing.s16),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(spacing.s12),
+    ) {
+        LastRowWords(text, TextAlign.Start, Modifier.weight(1f))
+        RetryInRow(onRetry, retryTag, isRetrying, signIn)
+    }
+}
+
+@Composable
+private fun wayOutText(signIn: (() -> Unit)?): String {
+    val language = LocalAppLanguage.current
+    return if (signIn != null) UeWords.signInToGoogle(language) else UeWords.retry(language)
+}
+
+@Composable
+private fun RetryInRow(
+    onRetry: () -> Unit,
+    tag: String,
+    isRetrying: Boolean = false,
+    signIn: (() -> Unit)? = null,
+) = PocketIonInkButton(
+    text = wayOutText(signIn),
+    onClick = signIn ?: onRetry,
+    size = PocketIonButtonSize.SMALL_40,
+    isLoading = isRetrying,
+    modifier = Modifier.testTag(tag),
+)
 
 @Composable
 private fun LastRowWords(text: String, align: TextAlign, modifier: Modifier = Modifier) {
@@ -184,7 +297,8 @@ private fun LastRowWords(text: String, align: TextAlign, modifier: Modifier = Mo
 private fun SheetSkeletonRows(skeleton: SheetSkeleton, what: String, tags: SheetTags) {
     val style = LocalPocketIonStyle.current
     val spacing = style.spacing
-    val spoken = UeWords.loading(what, LocalAppLanguage.current).trim()
+    // The rows are silent, so the title that is already there is said with them.
+    val spoken = listOfNotNull(skeleton.titleText, UeWords.loading(what, LocalAppLanguage.current).trim()).joinToString(", ")
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -207,13 +321,14 @@ private fun SheetSkeletonRows(skeleton: SheetSkeleton, what: String, tags: Sheet
                     PocketIonSkeletonBox(
                         modifier = Modifier.size(width = style.metrics.filterPillHeight * 2, height = style.metrics.filterPillHeight),
                         cornerRadius = style.radii.chip,
-                        baseColor = boneColor(),
                     )
                 }
             }
         }
         val above = if (skeleton.tabs) PocketIonPopupSpec.section else NoGap
-        if (skeleton.sectionTitle) {
+        if (skeleton.titleText != null) {
+            SheetSectionTitle(skeleton.titleText, above = above)
+        } else if (skeleton.sectionTitle) {
             Box(
                 // As high as the title that comes here.
                 modifier = Modifier
@@ -225,7 +340,6 @@ private fun SheetSkeletonRows(skeleton: SheetSkeleton, what: String, tags: Sheet
                 PocketIonSkeletonBox(
                     modifier = Modifier.size(width = PocketIonPopupSpec.greyTitle, height = spacing.s12),
                     cornerRadius = spacing.s10 / 2,
-                    baseColor = boneColor(),
                 )
             }
         }
@@ -234,7 +348,7 @@ private fun SheetSkeletonRows(skeleton: SheetSkeleton, what: String, tags: Sheet
                 position = PocketIonSegmentedPosition.forIndex(index, PocketIonPopupSpec.skeletonRows),
                 above = when {
                     index > 0 -> spacing.androidSegmentedRowGap
-                    skeleton.sectionTitle -> NoGap
+                    skeleton.sectionTitle || skeleton.titleText != null -> NoGap
                     else -> above
                 },
                 tag = tags.sectionBox,
@@ -255,9 +369,8 @@ private fun SheetMessage(
     place: SheetPlace,
     title: String,
     message: String?,
-    onRetry: (() -> Unit)?,
     tag: String,
-    tags: SheetTags,
+    button: @Composable () -> Unit,
 ) {
     Box(
         modifier = Modifier
@@ -267,13 +380,10 @@ private fun SheetMessage(
             .graphicsLayer { translationY = -place.hiddenHeight / 2 },
         contentAlignment = Alignment.Center,
     ) {
-        PocketIonStateCard(
+        PlainStateMessage(
             title = title,
-            subtitle = message,
-            isPlain = true,
-            actionText = if (onRetry != null) UeWords.retry(LocalAppLanguage.current) else null,
-            onActionClick = onRetry,
-            actionTestTag = tags.retry,
+            message = message,
+            button = button,
             modifier = Modifier
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = PocketIonPopupSpec.edge)
@@ -283,6 +393,16 @@ private fun SheetMessage(
         )
     }
 }
+
+@Composable
+internal fun SheetMessageButton(action: SheetAction, tag: String) = PocketIonInkButton(
+    text = action.text,
+    onClick = action.onClick,
+    enabled = action.enabled,
+    isLoading = action.isLoading,
+    workingLabel = action.workingLabel,
+    modifier = Modifier.padding(top = LocalPocketIonStyle.current.spacing.s16).testTag(tag),
+)
 
 /** What stays at the lower end of what is visible, over the list, which fades out above it. */
 @Composable
@@ -317,43 +437,35 @@ internal fun SheetPinned(place: SheetPlace, tag: String, content: @Composable ()
 private const val SKELETON_TABS = 3
 private val NoGap = 0.dp
 
+/** [PocketIonStateCard] in a sheet: straight on it, without card and icon. */
 @Composable
-internal fun PlainStateMessage(
-    title: String,
-    modifier: Modifier,
-    message: String?,
-    actionText: String?,
-    actionModifier: Modifier,
-    onAction: (() -> Unit)?,
-) {
+internal fun PlainStateMessage(title: String, message: String?, button: @Composable () -> Unit, modifier: Modifier) {
     val style = LocalPocketIonStyle.current
     val spacing = style.spacing
     Column(
         modifier = modifier.fillMaxWidth().padding(horizontal = spacing.s16),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(
-            text = title,
-            style = style.typography.titleMedium.wholeLines(),
-            color = style.colors.inkReading,
-            textAlign = TextAlign.Center,
-            // It takes the place of grey rows, which said nothing: read it out.
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        )
-        if (!message.isNullOrBlank()) {
+        // It takes the place of grey rows, which said nothing: read it out, title and line as one.
+        Column(
+            modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Text(
-                text = message,
-                style = style.typography.bodyMedium.wholeLines(),
-                color = style.colors.inkSecondary,
+                text = title,
+                style = style.typography.titleMedium.wholeLines(),
+                color = style.colors.inkReading,
                 textAlign = TextAlign.Center,
             )
+            if (!message.isNullOrBlank()) {
+                Text(
+                    text = message,
+                    style = style.typography.bodyMedium.wholeLines(),
+                    color = style.colors.inkSecondary,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
-        if (!actionText.isNullOrBlank() && onAction != null) {
-            PocketIonInkButton(
-                text = actionText,
-                onClick = onAction,
-                modifier = Modifier.padding(top = spacing.s16).then(actionModifier),
-            )
-        }
+        button()
     }
 }

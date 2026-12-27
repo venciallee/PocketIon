@@ -66,6 +66,8 @@ fun PocketIonHostPill(
     mark: PocketIonHostMark,
     slot: PocketIonAccentSlot,
     modifier: Modifier = Modifier,
+    /** For the dot, the halo and the ring alone: the launch lands on them. */
+    markModifier: Modifier = Modifier,
     /** Which computer it is, read aloud, while something else is drawn in place of [name]. */
     spokenName: String = name,
     steadyWords: List<String> = emptyList(),
@@ -91,7 +93,7 @@ fun PocketIonHostPill(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(UeSpec.Distance.INLINE.dp),
             ) {
-                PocketIonHostMark(mark = mark, slot = slot, allowsHalo = allowsHalo, animated = animated)
+                PocketIonHostMark(mark = mark, slot = slot, allowsHalo = allowsHalo, animated = animated, modifier = markModifier)
                 Row(modifier = Modifier.weight(1f, fill = false), verticalAlignment = Alignment.CenterVertically) {
                     HostName(name, spokenName, textStyle, colors.inkReading, Modifier.weight(1f, fill = false))
                     HostWord(word, steadyWords, textStyle, colors.inkReading, animated)

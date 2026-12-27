@@ -11,6 +11,8 @@ import dev.antigravity.android.core.platform.AndroidProjectionStorage
 import dev.antigravity.android.core.platform.AndroidSecretStore
 import dev.antigravity.android.core.platform.CloudRelayCookieBridge
 import dev.antigravity.android.core.platform.LiveUpdateDismissTracker
+import dev.antigravity.android.ui.launch.LaunchGate
+import dev.antigravity.android.ui.liveprogress.AntigravityAgentsGlanceWidget
 import dev.antigravity.android.ui.pairing.detectAndroidDistributionChannel
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AppDistributionChannel
@@ -19,9 +21,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Pure Kotlin application dependency graph wiring `:shared:core-domain` ([AntigravityCoreCoordinator])
@@ -54,6 +59,9 @@ object AppGraph {
         dev.antigravity.android.core.platform.LiveQueueDismissTracker()
     val liveQueueDecisionTracker: dev.antigravity.android.core.platform.LiveQueueDecisionTracker =
         dev.antigravity.android.core.platform.LiveQueueDecisionTracker()
+
+    /** Outlives every Activity: the launch picture is shown once in the life of the process. */
+    internal val launchGate = LaunchGate()
 
     @Volatile
     var isAppInForeground: Boolean = false
@@ -100,6 +108,11 @@ object AppGraph {
     @Volatile
     private var coordinatorInstance: AntigravityCoreCoordinator? = null
 
+    private class SavedConversations(val coordinator: AntigravityCoreCoordinator, val loading: Job)
+
+    /** Guarded by [lock]. They are loaded once for each coordinator. */
+    private var savedConversations: SavedConversations? = null
+
     @Volatile
     private var secretStoreInstance: AndroidSecretStore? = null
 
@@ -127,6 +140,8 @@ object AppGraph {
                         // Defer Chromium WebView classloading past Frame 0 Compose inflation;
                         // defaultAndroidChromeUserAgent() already serves initial requests cleanly.
                         delay(1_500L)
+                        // Chromium takes the main thread for 100 ms and more: not while the launch picture opens.
+                        withTimeoutOrNull(5_000L) { launchGate.isMoving.first { !it } }
                         val nativeUa = WebSettings.getDefaultUserAgent(ctx)
                         if (!nativeUa.isNullOrBlank()) {
                             PlatformRelayUserAgentRegistry.overrideUserAgent =
@@ -161,7 +176,10 @@ object AppGraph {
                     onMarkReadNotificationClear = { cascadeId ->
                         dev.antigravity.android.ui.liveprogress.AndroidNotificationDispatcher
                             .clearAlertNotification(ctx, cascadeId)
+                        // The app isn't open then, so nothing else would put out the dot on the widget.
+                        AntigravityAgentsGlanceWidget.updateAllWidgets(ctx)
                     }
+                    onMarkReadRefused = { AntigravityAgentsGlanceWidget.updateAllWidgets(ctx) }
                 }
             }
         }
@@ -199,13 +217,7 @@ object AppGraph {
                     detectAndroidDistributionChannel(ctx) != AppDistributionChannel.ANDROID_GOOGLE_PLAY,
                 )
                 onCoordinatorReady?.invoke(coordinator)
-                try {
-                    coordinator.hydrateOfflineCache()
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (_: Throwable) {
-                    // Best-effort offline cache hydration.
-                }
+                awaitSavedConversations(ctx)
                 try {
                     AndroidLiveUpdateBuilder.ensureChannels(ctx)
                 } catch (ce: CancellationException) {
@@ -236,8 +248,29 @@ object AppGraph {
                 throw ce
             } catch (_: Throwable) {
                 // Best-effort off-main startup prewarm; synchronous fallback remains available.
+            } finally {
+                // The coordinator says so itself as soon as it has read the stored data. An error on the way must not
+                // keep the launch picture up.
+                coordinatorInstance?.endLaunchDataWait()
             }
         }
+    }
+
+    /**
+     * Returns when the conversations saved on the phone are loaded, or could not be. A process that was only started for
+     * the widget or a tap in a notification would otherwise take an empty list for the truth.
+     */
+    suspend fun awaitSavedConversations(context: Context) {
+        val coordinator = coordinator(context)
+        val loading = synchronized(lock) {
+            savedConversations?.takeIf { it.coordinator === coordinator }
+                ?: SavedConversations(
+                    coordinator = coordinator,
+                    // A failure is recorded by the scope, and the app goes on without them.
+                    loading = appScope.launch(Dispatchers.IO) { coordinator.hydrateOfflineCache() },
+                ).also { savedConversations = it }
+        }.loading
+        loading.join()
     }
 
     fun coordinator(context: Context): AntigravityCoreCoordinator {

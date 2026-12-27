@@ -215,7 +215,6 @@ private fun SignInBar(address: String, actions: SignInPageActions) {
     var isMenuOpen by remember { mutableStateOf(false) }
     PocketIonTopAppBar(
         title = CloudRelaySignInWords.title(lang),
-        titleMaxLines = 2,
         navigationIcon = {
             PocketIonTopBarIconButton(
                 icon = Icons.Rounded.Close,
@@ -371,7 +370,6 @@ private data class CoverNote(val words: String?, val code: String?)
 /** The mark, its ring as wide as the standard says. With reduced motion it stands still over the app's usual ring. */
 @Composable
 private fun CoverMark() {
-    val colors = LocalPocketIonStyle.current.colors
     val square = (UeSpec.SignIn.MARK / BRAND_MARK_RING_SHARE).dp
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         // Only the ring counts for the distances, not the empty edge of the square it is drawn in.
@@ -379,8 +377,6 @@ private fun CoverMark() {
             TurningBrandRing { angle ->
                 PocketIonBrandMark(
                     size = square,
-                    tint = colors.inkReading,
-                    ringStops = colors.brandRingStops,
                     ringRotation = angle,
                     modifier = Modifier.requiredSize(square),
                 )

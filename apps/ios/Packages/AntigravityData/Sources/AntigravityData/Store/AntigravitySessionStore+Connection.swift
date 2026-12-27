@@ -743,7 +743,10 @@ extension AntigravitySessionStore {
     public func prepareFastLaunchSessionState(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) {
-        guard !isVerificationMode else { return }
+        guard !isVerificationMode else {
+            isLaunchDataReady = true
+            return
+        }
 
         if let relayURL = environment["ANTIGRAVITY_RELAY_URL"]?.trimmingCharacters(in: .whitespacesAndNewlines),
            !relayURL.isEmpty {
@@ -759,6 +762,7 @@ extension AntigravitySessionStore {
                 deepLinkedConversationId: parsed?.conversationId,
                 isRestoringSaved: false
             )
+            isLaunchDataReady = true
             return
         }
 
@@ -771,6 +775,7 @@ extension AntigravitySessionStore {
                 endpointURLString: backendURL,
                 isRestoringSaved: false
             )
+            isLaunchDataReady = true
             return
         }
 
@@ -793,6 +798,7 @@ extension AntigravitySessionStore {
             isConnectingToBackend = false
             isOptimisticInitialPairing = false
             isInitialSessionCheckComplete = true
+            isLaunchDataReady = true
         }
     }
 
@@ -841,6 +847,12 @@ extension AntigravitySessionStore {
             preloadedKnownHosts: preloadedHosts
         )
         return saved
+    }
+
+    /// `hydrateSavedSessionFromDisk` for the first page. Whatever comes of it, the launch picture may go.
+    public func hydrateForLaunch() async -> SavedBackendCredentials? {
+        defer { isLaunchDataReady = true }
+        return await hydrateSavedSessionFromDisk(deferStepWarmup: true)
     }
 
     /// Connects live using already-loaded `SavedBackendCredentials` (preserving offline cache on failure).
@@ -2013,6 +2025,8 @@ extension AntigravitySessionStore {
             activeTurnDiffs = []
             turnDiffLoadFailure = nil
             artifactsLoadFailure = nil
+            modelCatalogFailure = nil
+            hasReadArtifacts = false
             planChanges = []
             planComments = []
             composerAttachments = []
@@ -3554,9 +3568,10 @@ extension AntigravitySessionStore {
             adaptiveNetworkTracker.setTargetTemporarilyUnreachable(targetId: updatedHost.instanceId, unreachable: false)
         }
         automationsErrorText = nil
-        if !repoBranchErrorByKey.isEmpty {
-            repoBranchErrorByKey.removeAll()
+        if !repoBranchFailureByKey.isEmpty {
+            repoBranchFailureByKey.removeAll()
         }
+        setModelCatalogFailure(nil)
         if lastFailedSendByCascadeId[activeCascadeId] == nil {
             stepLoadErrorText = nil
         }
@@ -4265,7 +4280,10 @@ extension AntigravitySessionStore {
     /// Queries the connected `language_server` / `agy` daemon for live models, disabled/tier-locked models,
     /// dual-pool usage quota, custom agents, and Cloud GitHub repos (KMP-first when attached).
     public func refreshModelCatalog(forceRefresh: Bool = false) async {
-        guard kmpEngine != nil || rpcClient != nil else { return }
+        guard kmpEngine != nil || rpcClient != nil else {
+            if !isVerificationMode { setModelCatalogFailure(failureWithoutClient) }
+            return
+        }
         if !forceRefresh && shouldShedAuxiliaryMetadata(forTarget: activeLocalOriginInstanceUuid) {
             return
         }
@@ -4318,6 +4336,12 @@ extension AntigravitySessionStore {
                     await projectionStore.saveModelCatalog(result)
                 }
             }
+            // Who left before the answer didn't get one, and that is no failure.
+            if resolvedResult?.isFromLiveServer == true || !Task.isCancelled {
+                setModelCatalogFailure(resolvedResult.map(\.failure) ?? failureWithoutClient)
+            }
+        } else {
+            setModelCatalogFailure(failureWithoutClient)
         }
 
         if let client = rpcClient {
@@ -4326,6 +4350,10 @@ extension AntigravitySessionStore {
                 availableGitHubRepos = cloudRepos
             }
         }
+    }
+
+    private func setModelCatalogFailure(_ failure: SheetListFailure?) {
+        if modelCatalogFailure != failure { modelCatalogFailure = failure }
     }
 
     public func applyModelCatalogResult(_ result: AntigravityRPCClient.LiveModelCatalogResult) {
@@ -4603,9 +4631,10 @@ extension AntigravitySessionStore {
                     adaptiveNetworkTracker.setTargetTemporarilyUnreachable(targetId: inst.uuid, unreachable: false)
                 }
             }
-            if !repoBranchErrorByKey.isEmpty {
-                repoBranchErrorByKey.removeAll()
+            if !repoBranchFailureByKey.isEmpty {
+                repoBranchFailureByKey.removeAll()
             }
+            setModelCatalogFailure(nil)
         }
         let isUnverifiedResponsiveTimeout = !hostOnline && handshake.targetVerificationSource == "unverified"
         if hostOnline {
@@ -4777,6 +4806,7 @@ extension AntigravitySessionStore {
                     incoming: remote
                 )
                 copy.isArchived = resolveMergedArchiveState(
+                    cascadeId: copy.cascadeId,
                     existingArchived: existing.isArchived,
                     incoming: remote
                 )
@@ -4996,10 +5026,12 @@ extension AntigravitySessionStore {
         conversationOverview = ConversationOverviewSnapshot()
         liveSwarmBoardByCascadeId = [:]
         isRefreshingSwarmBoard = false
-        lastSwarmBoardError = nil
+        swarmBoardFailure = nil
         activeTurnDiffs = []
         turnDiffLoadFailure = nil
         artifactsLoadFailure = nil
+        modelCatalogFailure = nil
+        hasReadArtifacts = false
         let shouldPreserveActiveComposer = isEditingPendingDraft || (wasAlreadyPaired && isViewingActiveChat)
         if !shouldPreserveActiveComposer {
             pendingDraftConversation = nil

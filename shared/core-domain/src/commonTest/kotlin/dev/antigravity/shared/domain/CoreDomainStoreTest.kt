@@ -6,6 +6,7 @@ import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.AutomationSectionKind
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeSummary
+import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.ConversationNotificationEvent
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
@@ -1000,7 +1001,7 @@ class CoreDomainStoreTest {
             )
             val localDraftSummary = previewCoordinator.syncState.value.summaries.first { it.cascadeId == localDraftId }
             assertFalse(previewCoordinator.isSummaryTitleLoading(localDraftSummary))
-            assertEquals("New Conversation", previewCoordinator.displayTitleForSummary(localDraftSummary))
+            assertEquals("New conversation", previewCoordinator.displayTitleForSummary(localDraftSummary))
 
             // 2. Live connection schedules background preloader -> hydrates title & caches steps to memory + disk
             val coordinator = AntigravityCoreCoordinator(
@@ -6456,9 +6457,12 @@ class CoreDomainStoreTest {
             coordinator.updatePendingDraftHost(onlineHostId, "MacBook Pro")
             coordinator.updatePendingDraftProject("mbp-repo")
             assertTrue(coordinator.isPendingDraftTargetHostOnline())
-            val materialized = coordinator.materializePendingDraftForSend("Summarize PRs daily at 9am")
+            val materialized = coordinator.materializePendingDraftForSend(
+                "Summarize PRs daily at 9am",
+                attachments = listOf(ComposerAttachmentChip.pastedText(id = "paste-1", text = "A long text")),
+            )
             assertNotNull(materialized)
-            assertEquals("/automation Summarize PRs daily at 9am", materialized.messageBody)
+            assertEquals("/automation Summarize PRs daily at 9am", materialized.messageBody, "the pasted text travels as a file")
             assertEquals(onlineHostId, materialized.originInstanceUuid)
             assertEquals("lp-mbp-2", materialized.localProjectId)
             assertNull(coordinator.chatState.value.pendingDraftConversation)
@@ -6963,7 +6967,7 @@ class CoreDomainStoreTest {
     }
 
     @Test
-    fun testCapabilityNoticeRevisionTracksRepeatedErrorsAndRevertFailureUsesNoticeBanner() = runTest {
+    fun testRevertFailureIsANoticeAndTheSameErrorAgainIsANewOne() = runTest {
         val cid = "cas-revert-notice-test"
         val engine = MockEngine { request ->
             if (request.url.encodedPath.endsWith("/RevertToCascadeStep")) {
@@ -7016,30 +7020,28 @@ class CoreDomainStoreTest {
         coordinator.chatStore.seedFixtureSteps(stepsByCascade = mapOf(cid to originalSteps), questions = emptyList())
         coordinator.chatStore.setActiveCascade(cid, markLoadingIfEmpty = false)
 
-        // 1. Live revert failure rolls back steps and reports via global capabilityNotice (not permanent stepLoadErrorText)
+        // 1. Live revert failure rolls back steps and reports via a notice (not permanent stepLoadErrorText)
         coordinator.chatStore.revertToStep(client = client, cascadeId = cid, stepIndex = 0)
         assertEquals(2, coordinator.chatState.value.activeSteps.size, "Failed revert must roll back steps")
         assertNull(
             coordinator.chatState.value.stepLoadErrorText,
             "Revert failure should surface via auto-dismissing top notice rather than permanent stepLoadErrorText",
         )
-        val firstNotice = assertNotNull(coordinator.capabilityNotice.value)
-        assertEquals(firstNotice.message, coordinator.capabilityErrorBanner.value)
-        assertTrue(firstNotice.revision > 0L)
+        val firstNotice = assertNotNull(coordinator.currentActionFeedback.value)
+        assertEquals(dev.antigravity.shared.model.ActionFeedbackKind.NOTICE, firstNotice.kind)
 
-        // 2. Posting the exact same error again bumps revision so UI auto-dismiss timer resets cleanly
-        coordinator.presentCapabilityNotice(firstNotice.message)
-        val secondNotice = assertNotNull(coordinator.capabilityNotice.value)
-        assertTrue(secondNotice.revision > firstNotice.revision)
+        // 2. The same error again is a new notice, with its whole time
+        coordinator.presentCapabilityNotice(firstNotice.textEn)
+        val secondNotice = assertNotNull(coordinator.currentActionFeedback.value)
+        assertTrue(secondNotice.id != firstNotice.id)
 
-        // 3. Stale auto-dismiss from firstNotice must NOT dismiss secondNotice
-        coordinator.dismissCapabilityErrorIfRevision(firstNotice.revision)
-        assertEquals(secondNotice, coordinator.capabilityNotice.value)
+        // 3. The end of the first one leaves the second one alone
+        coordinator.dismissActionFeedback(id = firstNotice.id)
+        assertEquals(secondNotice, coordinator.currentActionFeedback.value)
 
-        // 4. Matching revision auto-dismiss clears both capabilityNotice and capabilityErrorBanner
-        coordinator.dismissCapabilityErrorIfRevision(secondNotice.revision)
-        assertNull(coordinator.capabilityNotice.value)
-        assertNull(coordinator.capabilityErrorBanner.value)
+        // 4. Its own end takes it away
+        coordinator.dismissActionFeedback(id = secondNotice.id)
+        assertNull(coordinator.currentActionFeedback.value)
 
         coordinator.close()
     }
@@ -12415,7 +12417,7 @@ class CoreDomainStoreTest {
                     repoUri = "file:///Users/dev/code/demo-svc",
                     instanceUuid = null,
                 )
-                assertNotNull(coordinator.workspaceStore.state.value.repoBranchErrorByKey[cacheKey])
+                assertNotNull(coordinator.workspaceStore.state.value.repoBranchFailureByKey[cacheKey])
 
                 // Sending with selectedBranchName != currentBranch dispatches CreateWorktree then StartCascade(worktreeDirUri)
                 val outcome = coordinator.sendMessage(

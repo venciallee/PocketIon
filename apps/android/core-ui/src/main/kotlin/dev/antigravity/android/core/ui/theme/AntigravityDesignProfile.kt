@@ -40,8 +40,6 @@ data class AntigravityDesignProfile(
     val drawerBackgroundParallax: Dp,
     /** Android 16+ M3 Expressive wavy progress indicator (Board 154: 2dp amplitude, 20dp wavelength). */
     val usesWavyProgressIndicator: Boolean = usesExpressiveMotion,
-    /** Android 16+ M3 Expressive button shape morph (Board 158: send↔stop 48dp square r16 → r12). */
-    val supportsShapeMorph: Boolean = usesExpressiveMotion,
     /** Android 10–11 M2 fallback avoids expensive RenderEffect blur and uses crisp 1dp hairline surfaces. */
     val supportsSurfaceBlur: Boolean = designLanguage != AndroidDesignLanguage.ANDROID_10_LEGACY_FALLBACK,
     /** The corner of a box, a little less on Android 10 and 11. */
@@ -64,7 +62,6 @@ data class AntigravityDesignProfile(
                 sheetCornerRadius = UeSpec.Corner.SHEET.dp,
                 drawerBackgroundParallax = 20.dp,
                 usesWavyProgressIndicator = true,
-                supportsShapeMorph = true,
                 supportsSurfaceBlur = true,
                 cardCornerRadius = UeSpec.Corner.BOX.dp,
                 segmentedRowCornerRadius = 16.dp,
@@ -81,7 +78,6 @@ data class AntigravityDesignProfile(
                 sheetCornerRadius = UeSpec.Corner.SHEET.dp,
                 drawerBackgroundParallax = 16.dp,
                 usesWavyProgressIndicator = false,
-                supportsShapeMorph = false,
                 supportsSurfaceBlur = true,
                 cardCornerRadius = UeSpec.Corner.BOX.dp,
                 segmentedRowCornerRadius = 16.dp,
@@ -98,7 +94,6 @@ data class AntigravityDesignProfile(
                 sheetCornerRadius = UeSpec.Corner.SHEET.dp - 4.dp,
                 drawerBackgroundParallax = 12.dp,
                 usesWavyProgressIndicator = false,
-                supportsShapeMorph = false,
                 supportsSurfaceBlur = false,
                 cardCornerRadius = UeSpec.Corner.BOX.dp - 2.dp,
                 segmentedRowCornerRadius = 14.dp,

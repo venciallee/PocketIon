@@ -2733,8 +2733,10 @@ extension AntigravitySessionStore {
                         now: now
                     )
                     merged.isArchived = resolveMergedArchiveState(
+                        cascadeId: cid,
                         existingArchived: existing.isArchived,
-                        incoming: decoded
+                        incoming: decoded,
+                        now: now
                     )
                     merged.permissionPreset = resolveMergedPermissionPreset(
                         existingPreset: existing.permissionPreset,
@@ -4799,6 +4801,7 @@ extension AntigravitySessionStore {
                             && !isEmptyNewSessionNow
                             && !stillActive {
                             self.stepLoadErrorText = "Could not load trajectory steps. Tap Retry to reload."
+                            self.stepLoadFailure = SheetListFailure(kind: .other, detail: "0 of \(knownCount) steps")
                         }
                     }
                     let stillConnectingToBackend = !self.isLiveBackendConnected
@@ -4922,6 +4925,7 @@ extension AntigravitySessionStore {
                                 && !(hasServerSteps && isLocalHostOfflineError)
                                 && !isEmptyNewSessionNow {
                                 self.stepLoadErrorText = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+                                self.stepLoadFailure = SheetListFailure.from(error, channel: self.activeHost.channel)
                             }
                         }
                     }
@@ -5187,7 +5191,7 @@ extension AntigravitySessionStore {
             networkTier: budget.tier,
             adjacentPagePrefetchDepth: budget.adjacentPagePrefetchDepth,
             recommendedRemotePageSteps: recommendedSteps,
-            isNetworkReachable: isDeviceNetworkReachable && !isNetworkingSuspended,
+            isNetworkReachable: canAskForEarlierMessages(of: cascadeId),
             isLowPowerMode: isLowPowerModeEnabled,
             isThermalThrottled: isThermalThrottled,
             isMemoryUnderPressure: isMemoryUnderPressure,
@@ -5689,7 +5693,7 @@ extension AntigravitySessionStore {
                        self.earlierHistoryLoadFailureByCascadeId[cascadeId] == nil {
                         // The page was cancelled or dropped, not answered. After the user left (another chat, background)
                         // the next open tries again. With the chat still open every live update asks for this backfill,
-                        // so it runs one more time only: "Load earlier messages" is there to go on by hand.
+                        // so it runs one more time only: "Earlier messages" is there to go on by hand.
                         let didLeaveChat = Task.isCancelled
                             || self.activeCascadeId != cascadeId
                             || !self.isAppInForegroundForPaging
@@ -6682,16 +6686,17 @@ extension AntigravitySessionStore {
 
     /// Returns the user-facing display title for `summary`, replacing placeholder `"New Conversation"`
     /// on unloaded server conversations immediately with `"Untitled conversation"` (matching
-    /// Antigravity Web) while preserving `"New Conversation"` for unsent local drafts.
+    /// Antigravity Web), and naming what this phone created in the language of the app.
     public func displayTitle(for summary: CascadeSummary) -> String {
+        let language = appearancePreferences.language
         if locallyCreatedEmptyCascadeIds.contains(summary.cascadeId)
             || (summary.cascadeId.hasPrefix("cas-") && !Self.esddFixtureCascadeIds.contains(summary.cascadeId)) {
-            return summary.title.isEmpty ? CascadeSummaryTitleResolver.placeholderTitle : summary.title
+            return StoredTitle.shown(summary.title.isEmpty ? CascadeSummaryTitleResolver.placeholderTitle : summary.title, language)
         }
         if summary.needsTitleHydration {
             return CascadeSummaryTitleResolver.untitledFallback
         }
-        return summary.title
+        return StoredTitle.shown(summary.title, language)
     }
 
     internal static func latestWaitingStepInLatestTurn(

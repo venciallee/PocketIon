@@ -2892,8 +2892,9 @@ extension AntigravityRPCClient {
         }
         if let o = (innerItem["slashCommand"] ?? innerItem["slash_command"])?.objectValue {
             let info = o["info"]?.objectValue
-            let name = nonEmptyString(info?["displayName"]?.stringValue) ?? nonEmptyString(info?["display_name"]?.stringValue) ?? nonEmptyString(info?["name"]?.stringValue)
-                ?? nonEmptyString(o["displayName"]?.stringValue) ?? nonEmptyString(o["display_name"]?.stringValue) ?? nonEmptyString(o["name"]?.stringValue) ?? "command"
+            // The name comes first: it is what was picked and sent. The title may be other words.
+            let name = nonEmptyString(info?["name"]?.stringValue) ?? nonEmptyString(info?["displayName"]?.stringValue) ?? nonEmptyString(info?["display_name"]?.stringValue)
+                ?? nonEmptyString(o["name"]?.stringValue) ?? nonEmptyString(o["displayName"]?.stringValue) ?? nonEmptyString(o["display_name"]?.stringValue) ?? "command"
             let sourceStr = nonEmptyString(info?["source"]?.stringValue) ?? nonEmptyString(info?["type"]?.stringValue) ?? nonEmptyString(info?["kind"]?.stringValue)
                 ?? nonEmptyString(o["source"]?.stringValue) ?? nonEmptyString(o["type"]?.stringValue)
             let isSkill = (sourceStr?.localizedCaseInsensitiveContains("SKILL") == true)

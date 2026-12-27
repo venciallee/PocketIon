@@ -37,6 +37,16 @@ private actor RecordingKmpEngineDouble: AntigravityKmpEnginePort {
         backgroundCounter.read()
     }
 
+    private var swarmAnswer: (board: SwarmBoardPayload?, failure: SheetListFailure?) = (nil, nil)
+
+    func answerSwarm(_ board: SwarmBoardPayload?, failure: SheetListFailure? = nil) {
+        swarmAnswer = (board, failure)
+    }
+
+    func refreshSwarmBoard(cascadeId: String, forceRefresh: Bool) async -> SwarmBoardPayload? { swarmAnswer.board }
+
+    func swarmBoardFailure(cascadeId: String) async -> SheetListFailure? { swarmAnswer.failure }
+
     func connectDirectLan(
         endpointURLString: String,
         csrfToken: String,
@@ -247,6 +257,32 @@ private actor RecordingKmpEngineDouble: AntigravityKmpEnginePort {
 }
 
 final class KmpEnginePortTests: XCTestCase {
+    /// No answer isn't the same as no swarm.
+    @MainActor
+    func testWhyASwarmDidNotComeStaysUntilTheNextAnswer() async {
+        let engine = RecordingKmpEngineDouble()
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        store.isVerificationMode = false
+        store.kmpEngine = engine
+        store.activeCascadeId = "cas-swarm"
+
+        let refused = SheetListFailure(kind: .signIn, detail: "HTTP 403")
+        await engine.answerSwarm(nil, failure: refused)
+        await store.refreshSwarmBoard(forceRefresh: true)
+        XCTAssertEqual(store.swarmBoardFailure, refused)
+        XCTAssertFalse(store.isRefreshingSwarmBoard)
+
+        await engine.answerSwarm(nil)
+        await store.refreshSwarmBoard(forceRefresh: true)
+        XCTAssertNil(store.swarmBoardFailure, "It answered: there is none")
+
+        let board = SwarmBoardPayload(swarmId: "s1", title: "Release swarm")
+        await engine.answerSwarm(board, failure: SheetListFailure(kind: .noAnswer))
+        await store.refreshSwarmBoard(forceRefresh: true)
+        XCTAssertEqual(store.liveSwarmBoardByCascadeId["cas-swarm"], board, "What is stored stays next to the reason")
+        XCTAssertEqual(store.swarmBoardFailure?.kind, .noAnswer)
+    }
+
     /// How often a wait looks again, 10 to 25 ms apart: 10 s and more. A busy machine needs that,
     /// and a wait ends as soon as what it waits for is there.
     private static let waitSteps = 1_000
@@ -2560,7 +2596,7 @@ final class KmpEnginePortTests: XCTestCase {
                 errorText: "HTTP 400: instance not registered",
                 isChinese: false
             ),
-            "Desktop offline or tunnel disconnected"
+            "Computer offline or Remote Control off"
         )
         XCTAssertEqual(
             ConnectionPowerPolicy.formatRetryCountdownLabel(remainingSeconds: 12, isChinese: true),
@@ -2615,6 +2651,21 @@ final class KmpEnginePortTests: XCTestCase {
             store.availableModels.map(\.displayName),
             ["Gemini 4 Hydrogen", "Gemini 4 Carbon", "Gemini 4 Neon"]
         )
+        XCTAssertNil(store.modelCatalogFailure, "A computer too old to have a list didn't fail")
+
+        // A refresh that failed says why, over the models that were there
+        for kind in [SheetListFailure.Kind.noAnswer, .signIn] {
+            await engine.setReturnOfflineFallback(true, failure: SheetListFailure(kind: kind))
+            await store.refreshModelCatalog(forceRefresh: true)
+            XCTAssertEqual(store.modelCatalogFailure?.kind, kind)
+            XCTAssertEqual(store.availableModels.count, 3)
+        }
+        await engine.setReturnOfflineFallback(false)
+        await store.refreshModelCatalog(forceRefresh: true)
+        XCTAssertNil(store.modelCatalogFailure, "The next one that works clears it")
+        await engine.setReturnOfflineFallback(true, failure: SheetListFailure(kind: .noAnswer))
+        await store.refreshModelCatalog(forceRefresh: true)
+        XCTAssertNotNil(store.modelCatalogFailure)
 
         // Cold-start store immediately hydrates persisted Starter catalog
         let coldStore = AntigravitySessionStore.makeLiveStore(
@@ -2631,6 +2682,7 @@ final class KmpEnginePortTests: XCTestCase {
         // Sign-out resets catalog & clears persisted cache
         await store.disconnectBackendAndClearKeychain()
         XCTAssertFalse(store.hasLiveModelCatalog)
+        XCTAssertNil(store.modelCatalogFailure)
         let cachedAfterSignOut = await projection.loadModelCatalog()
         XCTAssertNil(cachedAfterSignOut)
     }
@@ -5517,9 +5569,11 @@ private actor ModelCatalogKmpEngineDouble: AntigravityKmpEnginePort {
     nonisolated var lastHandshakeDiagnostic: String { "engine=ModelCatalogKmpEngineDouble" }
     var fetchModelCatalogCalls: Int = 0
     var returnOfflineFallback: Bool = false
+    private var failure: SheetListFailure?
 
-    func setReturnOfflineFallback(_ value: Bool) {
+    func setReturnOfflineFallback(_ value: Bool, failure: SheetListFailure? = nil) {
         returnOfflineFallback = value
+        self.failure = failure
     }
 
     func fetchModelCatalog(forceRefresh: Bool) async -> AntigravityRPCClient.LiveModelCatalogResult? {
@@ -5527,7 +5581,8 @@ private actor ModelCatalogKmpEngineDouble: AntigravityKmpEnginePort {
         if returnOfflineFallback {
             return AntigravityRPCClient.LiveModelCatalogResult(
                 models: CascadeModelConfig.liveDefaultCatalog,
-                isFromLiveServer: false
+                isFromLiveServer: false,
+                failure: failure
             )
         }
         return AntigravityRPCClient.LiveModelCatalogResult(

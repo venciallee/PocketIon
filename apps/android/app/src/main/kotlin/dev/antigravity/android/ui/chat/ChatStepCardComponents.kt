@@ -32,13 +32,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,7 +45,6 @@ import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DeviceHub
@@ -70,7 +64,6 @@ import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material.icons.rounded.WrapText
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -78,7 +71,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -118,89 +110,94 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTag as semanticsTestTag
 import androidx.compose.ui.semantics.text as semanticsText
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.antigravity.android.core.ui.icons.LineGlyphs
-import dev.antigravity.android.core.ui.icons.SolidGlyphs
-import kotlin.math.roundToInt
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import dev.antigravity.android.core.ui.components.AntigravityFileIcon
 import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
 import dev.antigravity.android.core.ui.components.FullScreenImagePreviewDialog
 import dev.antigravity.android.core.ui.components.ImagePreviewItem
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonMarkdownContentView
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
+import dev.antigravity.android.core.ui.components.PocketIonWorkingContent
 import dev.antigravity.android.core.ui.components.RemoteArtifactPreviewDialog
 import dev.antigravity.android.core.ui.components.SevenSegmentProgressBar
 import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.components.StepMediaThumbnailTile
 import dev.antigravity.android.core.ui.components.TimedLine
+import dev.antigravity.android.core.ui.components.pocketIonWorking
+import dev.antigravity.android.core.ui.components.rememberWorkingRing
 import dev.antigravity.android.core.ui.components.spokenAs
 import dev.antigravity.android.core.ui.components.statusColorFor
-import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
+import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.android.core.ui.theme.PocketIonStyleConfig
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
+import dev.antigravity.android.core.ui.theme.PocketIonStyleConfig
 import dev.antigravity.android.core.ui.theme.tr
-import dev.antigravity.shared.domain.FailedSendRequest
-import dev.antigravity.shared.domain.OutboxRetryStatus
-import dev.antigravity.shared.markdown.AntigravityMarkdownParser
-import dev.antigravity.shared.model.ApprovalCodeWellMetrics
-import dev.antigravity.shared.model.ApprovalDisplayFormatter
-import dev.antigravity.shared.markdown.MarkdownEmbedKind
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.android.ui.time.TimeText
 import dev.antigravity.android.ui.time.rememberPageSeconds
+import dev.antigravity.shared.domain.FailedSendRequest
+import dev.antigravity.shared.domain.OutboxRetryStatus
+import dev.antigravity.shared.markdown.AntigravityMarkdownParser
+import dev.antigravity.shared.markdown.MarkdownEmbedKind
+import dev.antigravity.shared.model.ApprovalCodeWellMetrics
+import dev.antigravity.shared.model.ApprovalDisplayFormatter
+import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeTimelineRow
-import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.DynamicWorkflowPayload
 import dev.antigravity.shared.model.EvidenceRowPosition
 import dev.antigravity.shared.model.ForkConversationTarget
-import dev.antigravity.shared.model.LongText
-import dev.antigravity.shared.model.UserPromptCapsuleParser
-import dev.antigravity.shared.model.canRevertUserStep
 import dev.antigravity.shared.model.GitHubPullRequestInfo
 import dev.antigravity.shared.model.InteractionDecision
+import dev.antigravity.shared.model.LongText
 import dev.antigravity.shared.model.McpToolCallPayload
 import dev.antigravity.shared.model.MessageDeliveryStrategy
 import dev.antigravity.shared.model.MessageFeedbackKind
+import dev.antigravity.shared.model.MissingSkill
 import dev.antigravity.shared.model.PersistSuggestionType
+import dev.antigravity.shared.model.PromptCapsule
+import dev.antigravity.shared.model.PromptCapsuleKind
 import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.RunCommandPayload
 import dev.antigravity.shared.model.StepDisplayPathFormatter
 import dev.antigravity.shared.model.StepPlanPayload
 import dev.antigravity.shared.model.StepPlanStatus
 import dev.antigravity.shared.model.StepSentence
-import dev.antigravity.shared.model.stepSentence
 import dev.antigravity.shared.model.SubagentPayload
 import dev.antigravity.shared.model.SwarmBoardPayload
 import dev.antigravity.shared.model.TaskBoundaryPayload
 import dev.antigravity.shared.model.TaskChecklistStatus
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeTime
+import dev.antigravity.shared.model.UeWords
+import dev.antigravity.shared.model.UserPromptCapsuleParser
 import dev.antigravity.shared.model.VoiceCallTranscriptSummary
+import dev.antigravity.shared.model.WorkingButton
+import dev.antigravity.shared.model.canRevertUserStep
+import dev.antigravity.shared.model.stepSentence
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -252,6 +249,7 @@ internal fun CascadeStepItemView(
     failedSend: FailedSendRequest? = null,
     retryingStatus: OutboxRetryStatus? = null,
     onRetryFailedSend: () -> Unit = {},
+    onEditFailedSend: () -> Unit = {},
     onDismissFailedSend: () -> Unit = {},
     isSupersededWaiting: Boolean = false,
     onOpenCommandDetail: ((ApprovalCommandDetailPreview) -> Unit)? = null,
@@ -322,6 +320,7 @@ internal fun CascadeStepItemView(
                             {
                                 openFullScreen(
                                     CommandOutputFullScreenPreview(
+                                        sentence = cmdSentence.text,
                                         commandLine = executedCmd.commandLine,
                                         output = executedCmd.outputPreview.orEmpty(),
                                         exitCode = executedCmd.exitCode,
@@ -644,6 +643,7 @@ internal fun CascadeStepItemView(
                 failedSend = failedSend,
                 retryingStatus = retryingStatus,
                 onRetryFailedSend = onRetryFailedSend,
+                onEditFailedSend = onEditFailedSend,
                 onDismissFailedSend = onDismissFailedSend,
             )
         }
@@ -666,6 +666,7 @@ internal fun UserInputStepView(
     failedSend: FailedSendRequest? = null,
     retryingStatus: OutboxRetryStatus? = null,
     onRetryFailedSend: () -> Unit = {},
+    onEditFailedSend: () -> Unit = {},
     onDismissFailedSend: () -> Unit = {},
 ) {
     val style = LocalPocketIonStyle.current
@@ -726,23 +727,25 @@ internal fun UserInputStepView(
         )
     }
     val remainingPromptText = longTextSplit.bubblePromptText
-    val parsedPrompt = remember(longTextSplit, remainingMentions) {
+    val knownCommands = LocalKnownCommands.current
+    val parsedPrompt = remember(longTextSplit, remainingMentions, knownCommands) {
         UserPromptCapsuleParser.parse(
             promptText = remainingPromptText,
             attachedMentions = remainingMentions,
             userInputItems = longTextSplit.bubbleUserInputItems,
+            known = knownCommands,
         )
     }
     val copyableText = remember(text, longTextSplit, parsedPrompt) {
         if (longTextSplit.cards.isEmpty()) {
-            if (parsedPrompt.hasInlineCapsules) parsedPrompt.accessibilityText else text
+            if (parsedPrompt.hasInlineCapsules) parsedPrompt.copyText else text
         } else if (!text.isNullOrBlank() && !parsedPrompt.hasInlineCapsules) {
             text
         } else {
             buildList {
                 longTextSplit.cards.forEach { add(it.text) }
                 val trailing = if (parsedPrompt.hasInlineCapsules) {
-                    parsedPrompt.accessibilityText
+                    parsedPrompt.copyText
                 } else {
                     remainingPromptText
                 }
@@ -751,6 +754,7 @@ internal fun UserInputStepView(
         }
     }
     val isFailed = failedSend != null
+    val missingSkill = MissingSkill.nameIn(failedSend?.errorMessage)
     val isQueued = step.isQueuedInOutbox && !isFailed
     val bubbleAlpha = if (isFailed || isQueued) 0.72f else 1f
     val bubbleBorder = if (isFailed) {
@@ -777,12 +781,16 @@ internal fun UserInputStepView(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (isFailed) {
-                val retryDesc = tr("Retry sending message", "重试发送消息")
+                val retryDesc = if (missingSkill != null) {
+                    UeWords.edit(LocalAppLanguage.current)
+                } else {
+                    tr("Retry sending message", "重试发送消息")
+                }
                 Box(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .clickable(onClick = onRetryFailedSend)
+                        .clickable(onClick = if (missingSkill != null) onEditFailedSend else onRetryFailedSend)
                         .semantics { contentDescription = retryDesc }
                         .testTag("btn-user-failed-exclamation"),
                     contentAlignment = Alignment.Center,
@@ -835,43 +843,6 @@ internal fun UserInputStepView(
                                     cornerRadius = 14.dp,
                                     onClick = { previewMediaStartIndex = idx },
                                 )
-                            }
-                        }
-                    }
-                }
-
-                // Non-image attachment chips positioned cleanly above bubble (Board 090)
-                if (nonImageMedia.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        nonImageMedia.forEach { media ->
-                            val targetUri = media.uri ?: return@forEach
-                            Surface(
-                                shape = CircleShape,
-                                color = colors.surfaceElevated,
-                                border = BorderStroke(1.dp, colors.cardBorder),
-                                shadowElevation = 0.dp,
-                                modifier = Modifier.clickable { previewArtifactUri = targetUri },
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    AntigravityFileIcon(
-                                        path = targetUri,
-                                        size = 14.dp,
-                                        container = AntigravityFileIconContainer.BARE,
-                                    )
-                                    Text(
-                                        text = media.label,
-                                        style = style.typography.bodySmall,
-                                        color = colors.inkReading,
-                                        maxLines = 1,
-                                    )
-                                }
                             }
                         }
                     }
@@ -946,6 +917,23 @@ internal fun UserInputStepView(
                                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
+                                        nonImageMedia.forEach { media ->
+                                            val targetUri = media.uri ?: return@forEach
+                                            val file = PromptCapsule(
+                                                kind = PromptCapsuleKind.FILE,
+                                                label = media.label,
+                                                targetUri = targetUri,
+                                            )
+                                            PromptCapsuleWords(
+                                                capsules = listOf(file),
+                                                textColor = effectiveTextColor,
+                                                modifier = Modifier
+                                                    .clickable(role = Role.Button) { previewArtifactUri = targetUri }
+                                                    // Room for the finger inside the bubble, which cuts off what is outside.
+                                                    .padding(vertical = style.spacing.s2)
+                                                    .testTag("step-user-file-${media.label}"),
+                                            )
+                                        }
                                         if (parsedPrompt.hasInlineCapsules) {
                                             UserPromptInlineText(
                                                 parsed = parsedPrompt,
@@ -960,16 +948,10 @@ internal fun UserInputStepView(
                                         }
 
                             if (parsedPrompt.remainingChips.isNotEmpty()) {
-                                Row(
-                                    modifier = Modifier
-                                        .alpha(bubbleAlpha)
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    parsedPrompt.remainingChips.forEach { chip ->
-                                        PromptCapsuleChip(capsule = chip)
-                                    }
-                                }
+                                PromptCapsuleWords(
+                                    capsules = parsedPrompt.remainingChips,
+                                    textColor = effectiveTextColor,
+                                )
                             }
 
                             if (isQueued) {
@@ -988,7 +970,7 @@ internal fun UserInputStepView(
                                         )
                                     }
                                     isBackendOnline -> tr("Queued · Retrying…", "已排队 · 正在重发…")
-                                    else -> tr("Queued offline · will sync automatically", "已离线排队 · 连网后自动同步")
+                                    else -> tr("Queued · Waiting for connection", "已排队 · 等待重连")
                                 }
                                 Row(
                                     modifier = Modifier.testTag("step-user-queued-badge"),
@@ -996,7 +978,7 @@ internal fun UserInputStepView(
                                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                                 ) {
                                     if (retryingStatus?.isRetryingNow == true) {
-                                        PocketIonBrandRingSpinner(size = 11.dp)
+                                        PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
                                     } else {
                                         Icon(
                                             imageVector = SolidGlyphs.Clock,
@@ -1146,10 +1128,12 @@ internal fun UserInputStepView(
             } else {
                 ""
             }
-            val summaryText = if (trimmedReason.isEmpty()) {
-                tr("Send failed$retrySuffix", "发送失败$retrySuffix")
+            val summaryText = if (missingSkill != null) {
+                UeWords.couldntFind(missingSkill, LocalAppLanguage.current)
+            } else if (trimmedReason.isEmpty()) {
+                tr("Couldn’t send$retrySuffix", "发送失败$retrySuffix")
             } else {
-                tr("Send failed · $trimmedReason$retrySuffix", "发送失败 · $trimmedReason$retrySuffix")
+                tr("Couldn’t send · $trimmedReason$retrySuffix", "发送失败 · $trimmedReason$retrySuffix")
             }
             Column(
                 modifier = Modifier
@@ -1171,46 +1155,20 @@ internal fun UserInputStepView(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    TextButton(
+                    PocketIonDestructiveButton(
+                        text = tr("Delete", "删除"),
                         onClick = onDismissFailedSend,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 32.dp)
-                            .testTag("btn-user-failed-dismiss"),
-                    ) {
-                        Text(
-                            text = tr("Delete", "删除"),
-                            style = style.typography.labelMedium,
-                            color = colors.inkSecondary,
-                        )
-                    }
-                    Surface(
-                        onClick = onRetryFailedSend,
-                        shape = CircleShape,
-                        color = colors.statusError,
-                        shadowElevation = 0.dp,
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 32.dp)
-                            .testTag("btn-user-failed-retry"),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = null,
-                                tint = colors.canvasObsidian,
-                                modifier = Modifier.size(13.dp),
-                            )
-                            Text(
-                                text = tr("Retry", "重试发送"),
-                                style = style.typography.labelMedium,
-                                color = colors.canvasObsidian,
-                            )
-                        }
-                    }
+                        size = PocketIonButtonSize.SMALL_40,
+                        textOnly = true,
+                        modifier = Modifier.testTag("btn-user-failed-dismiss"),
+                    )
+                    PocketIonSecondaryButton(
+                        text = if (missingSkill != null) UeWords.edit(LocalAppLanguage.current) else tr("Retry", "重试"),
+                        onClick = if (missingSkill != null) onEditFailedSend else onRetryFailedSend,
+                        size = PocketIonButtonSize.SMALL_40,
+                        leadingIcon = if (missingSkill != null) LineGlyphs.Edit else Icons.Rounded.Refresh,
+                        modifier = Modifier.testTag(if (missingSkill != null) "btn-user-failed-edit" else "btn-user-failed-retry"),
+                    )
                 }
             }
         }
@@ -1237,7 +1195,7 @@ private val StepsRailDoneDotSize = 6.dp
 private val StepsRailStatusDotSize = 7.dp
 private val StepsRailFoldRingSize = 8.dp
 private val StepsRailSkipRingSize = 9.dp
-private val StepsRailSpinnerSize = 14.dp
+private val StepsRailSpinnerSize = UeSpec.Ring.INLINE.dp
 private val StepsRailSpinnerStroke = 1.8.dp
 private val StepsRailRingStroke = 1.5.dp
 private val StepsRailLiveMetaGap = 8.dp
@@ -1251,7 +1209,7 @@ private val StepsRailStandaloneTopSpacing = 10.dp
 private val StepsRailStandaloneBottomSpacing = 2.dp
 
 /** The live line and the background tasks: the ring, then the words. */
-private val StepsRailLineSpinnerSize = 13.dp
+private val StepsRailLineSpinnerSize = UeSpec.Ring.INLINE.dp
 private val StepsRailLineSpinnerGap = 8.dp
 
 /**
@@ -1417,10 +1375,7 @@ private fun StepsRailRowContainer(
                 PocketIonBrandRingSpinner(
                     modifier = if (spinnerTestTag != null) Modifier.testTag(spinnerTestTag) else Modifier,
                     size = StepsRailSpinnerSize,
-                    strokeWidth = StepsRailSpinnerStroke,
                     tint = secColor,
-                    trackColor = secColor.copy(alpha = 0.16f),
-                    animated = true,
                 )
             }
         }
@@ -1724,6 +1679,8 @@ internal fun StepsRailWaitingRow(
 }
 
 internal data class CommandOutputFullScreenPreview(
+    /** What the step says of itself, "Ran the load test". */
+    val sentence: String = "",
     val commandLine: String,
     val output: String,
     val exitCode: Int?,
@@ -1834,9 +1791,7 @@ private fun StepsRailLineSpinner(animated: Boolean) {
     val ink = LocalPocketIonStyle.current.colors.inkSecondary
     PocketIonBrandRingSpinner(
         size = StepsRailLineSpinnerSize,
-        strokeWidth = StepsRailSpinnerStroke,
         tint = ink,
-        trackColor = ink.copy(alpha = 0.16f),
         animated = animated,
     )
 }
@@ -2177,321 +2132,6 @@ private fun ExpandableCommandRowContent(
                 animated = animated,
                 labelTestTag = "command-label-${command.commandId}",
             )
-        }
-    }
-}
-
-/**
- * Full-screen dialog displaying complete command output with line numbers, virtualized scrolling
- * starting at the end, Wrap toggle, and Copy output (`v2-ds-turn-expanded` Panel 4).
- */
-@Composable
-internal fun CommandOutputFullScreenDialog(
-    preview: CommandOutputFullScreenPreview,
-    onDismiss: () -> Unit,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val clipboard = LocalClipboardManager.current
-    val lines = remember(preview.output) { RunCommandPayload.splitOutputLines(preview.output) }
-    // The page shows the command as it was when it opened, so a length would stand still while it runs.
-    val durationLabel = if (preview.isRunning) null else UeTime.tookOrNull(preview.durationMs?.toLong(), LocalAppLanguage.current)
-    val lineCountLabel = when (lines.size) {
-        1 -> tr("1 line", "1 行")
-        else -> tr("${lines.size} lines", "${lines.size} 行")
-    }
-    var isWrapped by remember(preview.commandLine, preview.output) { mutableStateOf(true) }
-    var didCopyOutput by remember(preview.commandLine, preview.output) { mutableStateOf(false) }
-
-    LaunchedEffect(didCopyOutput) {
-        if (didCopyOutput) {
-            delay(1_500L)
-            didCopyOutput = false
-        }
-    }
-
-    val listState = rememberLazyListState()
-    LaunchedEffect(lines.size) {
-        if (lines.isNotEmpty()) {
-            listState.scrollToItem(lines.lastIndex)
-        }
-    }
-
-    val gutterWidthDp = remember(lines.size) {
-        val digits = lines.size.coerceAtLeast(1).toString().length.coerceAtLeast(2)
-        (digits * 8 + 8).dp
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-        ),
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("dialog-command-output-fullscreen"),
-            color = colors.surfaceSheetContainer,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                // Header row: centered title + circular close button
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Spacer(modifier = Modifier.size(36.dp))
-                    Text(
-                        text = tr("Command output", "命令输出"),
-                        style = style.typography.titleSmall.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
-                        color = colors.inkReading,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Surface(
-                        shape = CircleShape,
-                        color = colors.surfaceWell,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                        shadowElevation = 0.dp,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("btn-command-output-close")
-                            .clickable(role = Role.Button, onClick = onDismiss),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = tr("Close", "关闭"),
-                                tint = colors.inkReading,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                }
-
-                // Top command + metadata summary box
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    color = colors.surfaceCodeBlock,
-                    border = BorderStroke(1.dp, colors.cardBorder),
-                    shadowElevation = 0.dp,
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = "$ ${preview.commandLine}",
-                            style = style.typography.mono.copy(fontSize = 12.sp, lineHeight = 18.sp),
-                            color = colors.inkReading,
-                        )
-                        val trimmedHost = preview.hostLabel?.trim()?.takeIf { it.isNotEmpty() }
-                        val runningLabel = tr("running", "运行中")
-                        val metadataAnnotated = buildAnnotatedString {
-                            var needsDot = false
-                            if (trimmedHost != null) {
-                                withStyle(SpanStyle(color = colors.inkSecondary)) { append(trimmedHost) }
-                                needsDot = true
-                            }
-                            if (preview.exitCode != null) {
-                                if (needsDot) withStyle(SpanStyle(color = colors.inkMuted)) { append(" · ") }
-                                withStyle(
-                                    SpanStyle(
-                                        color = if (preview.exitCode == 0) colors.statusDone else colors.statusError,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontFamily = FontFamily.Monospace,
-                                    ),
-                                ) {
-                                    append("exit ${preview.exitCode}")
-                                }
-                                needsDot = true
-                            } else if (preview.isRunning) {
-                                if (needsDot) withStyle(SpanStyle(color = colors.inkMuted)) { append(" · ") }
-                                withStyle(
-                                    SpanStyle(
-                                        color = colors.inkSecondary,
-                                        fontFamily = FontFamily.Monospace,
-                                    ),
-                                ) {
-                                    append(runningLabel)
-                                }
-                                needsDot = true
-                            }
-                            if (durationLabel != null) {
-                                if (needsDot) withStyle(SpanStyle(color = colors.inkMuted)) { append(" · ") }
-                                withStyle(SpanStyle(color = colors.inkSecondary)) { append(durationLabel) }
-                                needsDot = true
-                            }
-                            if (needsDot) withStyle(SpanStyle(color = colors.inkMuted)) { append(" · ") }
-                            withStyle(SpanStyle(color = colors.inkSecondary)) { append(lineCountLabel) }
-                        }
-                        Text(
-                            text = metadataAnnotated,
-                            style = style.typography.bodySmall.copy(
-                                fontSize = 11.5.sp,
-                                fontFeatureSettings = "tnum",
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-
-                // Virtualized output lines with line numbers, scrolled to end by default
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                ) {
-                    if (lines.isEmpty()) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = tr("No command output", "无命令输出"),
-                                style = style.typography.secondary,
-                                color = colors.inkMuted,
-                            )
-                        }
-                    } else {
-                        val horizontalScroll = rememberScrollState()
-                        val listModifier = if (isWrapped) {
-                            Modifier.fillMaxSize()
-                        } else {
-                            Modifier
-                                .fillMaxSize()
-                                .horizontalScroll(horizontalScroll)
-                        }
-                        LazyColumn(
-                            state = listState,
-                            modifier = listModifier,
-                            contentPadding = PaddingValues(vertical = 4.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            itemsIndexed(
-                                items = lines,
-                                key = { index, _ -> index },
-                            ) { index, line ->
-                                Row(
-                                    modifier = if (isWrapped) Modifier.fillMaxWidth() else Modifier,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.Top,
-                                ) {
-                                    Text(
-                                        text = "${index + 1}",
-                                        style = style.typography.mono.copy(
-                                            fontSize = 11.sp,
-                                            lineHeight = 16.sp,
-                                            fontFeatureSettings = "tnum",
-                                        ),
-                                        color = colors.inkMuted,
-                                        textAlign = TextAlign.End,
-                                        modifier = Modifier.width(gutterWidthDp),
-                                    )
-                                    Text(
-                                        text = line.ifEmpty { " " },
-                                        style = style.typography.mono.copy(
-                                            fontSize = 11.5.sp,
-                                            lineHeight = 16.sp,
-                                        ),
-                                        color = colors.inkBody,
-                                        softWrap = isWrapped,
-                                        maxLines = if (isWrapped) Int.MAX_VALUE else 1,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Bottom action bar: Wrap toggle + Copy output only
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = if (isWrapped) colors.surfaceWell else colors.surfaceCard,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                        shadowElevation = 0.dp,
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 40.dp)
-                            .testTag("btn-command-output-wrap")
-                            .clickable(role = Role.Button) { isWrapped = !isWrapped },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.WrapText,
-                                contentDescription = null,
-                                tint = if (isWrapped) colors.inkReading else colors.inkSecondary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = tr("Wrap", "自动换行"),
-                                style = style.typography.bodySmall.copy(
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = if (isWrapped) colors.inkReading else colors.inkSecondary,
-                            )
-                        }
-                    }
-
-                    Surface(
-                        shape = CircleShape,
-                        color = colors.surfaceWell,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                        shadowElevation = 0.dp,
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 40.dp)
-                            .testTag("btn-command-output-copy")
-                            .clickable(role = Role.Button) {
-                                clipboard.setText(AnnotatedString(preview.output.ifEmpty { preview.commandLine }))
-                                didCopyOutput = true
-                            },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (didCopyOutput) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                                contentDescription = null,
-                                tint = if (didCopyOutput) colors.statusDone else colors.inkReading,
-                                modifier = Modifier.size(15.dp),
-                            )
-                            Text(
-                                text = if (didCopyOutput) tr("Copied", "已复制") else tr("Copy output", "复制输出"),
-                                style = style.typography.bodySmall.copy(
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = if (didCopyOutput) colors.statusDone else colors.inkReading,
-                            )
-                        }
-                    }
-                }
-            }
         }
     }
 }
@@ -2845,6 +2485,7 @@ internal fun EvidenceStepVirtualizedRow(
                         if (onOpenFullScreenCommand != null) {
                             onOpenFullScreenCommand(
                                 CommandOutputFullScreenPreview(
+                                    sentence = sentence.text,
                                     commandLine = cmd.commandLine,
                                     output = cmd.outputPreview.orEmpty(),
                                     exitCode = cmd.exitCode,
@@ -2858,8 +2499,6 @@ internal fun EvidenceStepVirtualizedRow(
                                 ApprovalCommandDetailPreview(
                                     title = fallbackCommandTitle,
                                     detail = cmd.commandLine,
-                                    reason = null,
-                                    cwd = cmd.cwd,
                                 ),
                             )
                         }
@@ -3114,13 +2753,15 @@ private fun StepPlanList(
             ) {
                 val isCurrent = isRunning && stepItem.status == StepPlanStatus.IN_PROGRESS
                 if (isCurrent) {
-                    PocketIonBrandRingSpinner(
-                        size = StepPlanMarkSize,
-                        strokeWidth = 1.8.dp,
-                        tint = colors.inkReading,
-                        trackColor = colors.inkMuted.copy(alpha = 0.28f),
-                        animated = isAnimated,
-                    )
+                    // As wide as the other marks, so that the steps stay in one line.
+                    Box(modifier = Modifier.size(StepPlanMarkSize), contentAlignment = Alignment.Center) {
+                        PocketIonBrandRingSpinner(
+                            size = UeSpec.Ring.INLINE.dp,
+                            tint = colors.inkReading,
+                            trackColor = colors.inkMuted.copy(alpha = 0.28f),
+                            animated = isAnimated,
+                        )
+                    }
                 } else {
                     StepPlanMark(status = stepItem.status)
                 }
@@ -3403,6 +3044,8 @@ internal fun GenericFallbackInteractionCard(
     step: CascadeStep,
     requested: RequestedInteraction,
     isSubmitting: Boolean = false,
+    /** The answer that is on its way is Deny. */
+    isDenying: Boolean = false,
     failureMessage: String? = null,
     onResolve: (InteractionDecision) -> Unit,
     onRejectWithFeedback: (String) -> Unit = { onResolve(InteractionDecision.Reject) },
@@ -3647,7 +3290,7 @@ internal fun GenericFallbackInteractionCard(
 
             ChatApprovalActionRow(
                 denyText = tr("Deny", "拒绝"),
-                allowText = if (isSubmitting) tr("Allowing…", "允许中…") else tr("Allow", "允许"),
+                allowText = tr("Allow", "允许"),
                 onDeny = { onResolve(InteractionDecision.Reject) },
                 onAllow = { onResolve(InteractionDecision.AllowOnce) },
                 onAllowInConversation = if (supportsScopedAllow) {
@@ -3661,7 +3304,8 @@ internal fun GenericFallbackInteractionCard(
                     null
                 },
                 enabled = !isSubmitting,
-                isAllowLoading = isSubmitting,
+                isDenyLoading = isSubmitting && isDenying,
+                isAllowLoading = isSubmitting && !isDenying,
                 denyTestTag = "btn-generic-gate-deny-${step.stepIndex}",
                 allowTestTag = "btn-generic-gate-allow-${step.stepIndex}",
             )
@@ -3876,7 +3520,7 @@ private fun PlannerResponseStepView(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (isStreamingThought) {
-                        PocketIonBrandRingSpinner(size = 13.dp)
+                        PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
                         Text(
                             text = if (thinkingElapsedSec != null) {
                                 UeTime.clock(thinkingElapsedSec.toLong()).let { tr("Thinking · $it…", "思考中 · $it…") }
@@ -4106,7 +3750,9 @@ private fun PlannerResponseStepView(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     if (isForkingConversation) {
-                                        PocketIonBrandRingSpinner(size = 14.dp)
+                                        PocketIonBrandRingSpinner(
+                                            label = tr("Creating the forked conversation", "正在创建分叉对话"),
+                                        )
                                     } else {
                                         Icon(
                                             imageVector = ChatGlyphs.Branch,
@@ -5266,6 +4912,7 @@ private fun ChatApprovalActionRow(
     onAllowInConversation: (() -> Unit)? = null,
     onAlwaysAllow: (() -> Unit)? = null,
     enabled: Boolean = true,
+    isDenyLoading: Boolean = false,
     isAllowLoading: Boolean = false,
     denyTestTag: String? = null,
     allowTestTag: String? = null,
@@ -5274,10 +4921,16 @@ private fun ChatApprovalActionRow(
     val colors = style.colors
     val pillShape = RoundedCornerShape(24.dp)
     val denyBorderColor = if (colors.isDark) Color.White.copy(alpha = 0.16f) else colors.cardBorder
-    val allowContainerColor = if (enabled) colors.monochromeCtaBackground else colors.surfaceWell
-    val allowContentColor = if (enabled) colors.monochromeCtaForeground else colors.inkMuted
+    val showsDenyRing = rememberWorkingRing(isDenyLoading)
+    val isDenyGrey = WorkingButton.looksDisabled(enabled, isDenyLoading || showsDenyRing)
+    val denyContentColor = if (isDenyGrey) colors.inkMuted else colors.inkReading
+    val showsAllowRing = rememberWorkingRing(isAllowLoading)
+    val isAllowGrey = WorkingButton.looksDisabled(enabled, isAllowLoading || showsAllowRing)
+    val allowContainerColor = if (isAllowGrey) colors.surfaceWell else colors.monochromeCtaBackground
+    val allowContentColor = if (isAllowGrey) colors.inkMuted else colors.monochromeCtaForeground
     val hasScopedAllowMenu = onAllowInConversation != null || onAlwaysAllow != null
     val allowMoreOptionsLabel = tr("More allow options", "更多允许选项")
+    val allowingLabel = tr("Allowing", "正在允许")
     val allowAccessibilityDesc = if (hasScopedAllowMenu) {
         tr("$allowText. Long-press for more", "$allowText，长按查看更多选项")
     } else {
@@ -5302,8 +4955,9 @@ private fun ChatApprovalActionRow(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .pocketIonWorking(isDenyLoading, tr("Denying…", "拒绝中…"))
                     .clickable(
-                        enabled = enabled && !isAllowLoading,
+                        enabled = WorkingButton.takesTaps(enabled, isDenyLoading),
                         role = Role.Button,
                         onClickLabel = denyText,
                         onClick = onDeny,
@@ -5311,17 +4965,20 @@ private fun ChatApprovalActionRow(
                     .then(if (denyTestTag != null) Modifier.testTag(denyTestTag) else Modifier),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = denyText,
-                    style = style.typography.labelLarge.copy(
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
-                    color = if (enabled && !isAllowLoading) colors.inkReading else colors.inkMuted,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                PocketIonWorkingContent(showsRing = showsDenyRing, color = denyContentColor) { contentModifier ->
+                    Text(
+                        text = denyText,
+                        style = style.typography.labelLarge.copy(
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        color = denyContentColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = contentModifier,
+                    )
+                }
             }
         }
 
@@ -5338,8 +4995,9 @@ private fun ChatApprovalActionRow(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .pocketIonWorking(isAllowLoading, tr("Allowing…", "允许中…"))
                         .combinedClickable(
-                            enabled = enabled && !isAllowLoading,
+                            enabled = WorkingButton.takesTaps(enabled, isAllowLoading),
                             role = Role.Button,
                             onClickLabel = allowText,
                             onLongClickLabel = if (hasScopedAllowMenu) allowMoreOptionsLabel else null,
@@ -5352,28 +5010,14 @@ private fun ChatApprovalActionRow(
                                 null
                             },
                         )
-                        .then(
-                            if (allowAccessibilityDesc != null) {
-                                Modifier.semantics { contentDescription = allowAccessibilityDesc }
-                            } else {
-                                Modifier
-                            },
-                        )
+                        .semantics {
+                            allowAccessibilityDesc?.let { contentDescription = it }
+                            if (isAllowLoading) stateDescription = allowingLabel
+                        }
                         .then(if (allowTestTag != null) Modifier.testTag(allowTestTag) else Modifier),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    ) {
-                        if (isAllowLoading) {
-                            PocketIonBrandRingSpinner(
-                                size = style.metrics.progressRingInlineSize,
-                                strokeWidth = style.metrics.progressRingStrokeWidth,
-                                tint = allowContentColor,
-                                trackColor = allowContentColor.copy(alpha = 0.22f),
-                            )
-                        }
+                    PocketIonWorkingContent(showsRing = showsAllowRing, color = allowContentColor) { contentModifier ->
                         Text(
                             text = allowText,
                             style = style.typography.labelLarge.copy(
@@ -5384,6 +5028,7 @@ private fun ChatApprovalActionRow(
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = contentModifier,
                         )
                     }
                 }
@@ -5391,7 +5036,7 @@ private fun ChatApprovalActionRow(
 
             if (hasScopedAllowMenu) {
                 DropdownMenu(
-                    expanded = allowMenuExpanded && enabled && !isAllowLoading,
+                    expanded = allowMenuExpanded && WorkingButton.takesTaps(enabled, isAllowLoading),
                     onDismissRequest = { allowMenuExpanded = false },
                     containerColor = colors.surfaceMenu,
                     shape = RoundedCornerShape(style.radii.card),

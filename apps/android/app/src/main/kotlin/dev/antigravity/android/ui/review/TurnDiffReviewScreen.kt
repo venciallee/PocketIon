@@ -16,29 +16,22 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -49,6 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,45 +67,56 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityBackButton
 import dev.antigravity.android.core.ui.components.AntigravityFileIcon
 import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
-import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
-import dev.antigravity.android.core.ui.components.MarkdownContentView
-import dev.antigravity.android.core.ui.components.PocketIonMarkdownDocumentLazyList
-import dev.antigravity.android.core.ui.components.PocketIonBannerTone
+import dev.antigravity.android.core.ui.components.LocalPocketIonToast
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
-import dev.antigravity.android.core.ui.components.PocketIonButtonSize
-import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
+import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
+import dev.antigravity.android.core.ui.components.PocketIonDropdownMenu
 import dev.antigravity.android.core.ui.components.PocketIonFilterPill
+import dev.antigravity.android.core.ui.components.PocketIonFrameButton
+import dev.antigravity.android.core.ui.components.PocketIonFrameCopyButton
+import dev.antigravity.android.core.ui.components.PocketIonFullScreenFrame
 import dev.antigravity.android.core.ui.components.PocketIonGroupedCard
-import dev.antigravity.android.core.ui.components.PocketIonListRow
-import dev.antigravity.android.core.ui.components.PocketIonModalDialog
-import dev.antigravity.android.core.ui.components.PocketIonModalSheet
-import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
-import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
-import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
+import dev.antigravity.android.core.ui.components.PocketIonMarkdownDocumentLazyList
+import dev.antigravity.android.core.ui.components.PocketIonMenuItem
+import dev.antigravity.android.core.ui.components.PocketIonStateCardPlace
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
-import dev.antigravity.android.core.ui.components.PocketIonDocumentViewerFrame
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
+import dev.antigravity.android.core.ui.components.PocketIonWaitingRoom
+import dev.antigravity.android.core.ui.components.PocketIonWayOut
+import dev.antigravity.android.core.ui.components.rememberPocketIonLoadingState
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.core.ui.theme.wholeLines
+import dev.antigravity.android.ui.LoadFailedCard
+import dev.antigravity.android.ui.StateCardRoom
+import dev.antigravity.android.ui.conversationPageContent
+import dev.antigravity.android.ui.isFailure
+import dev.antigravity.android.ui.rememberConversationComputer
+import dev.antigravity.android.ui.rememberPageRetry
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.DiffLoadFailure
+import dev.antigravity.shared.model.ActionFeedbackKind
+import dev.antigravity.shared.model.AlertWords
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.ArtifactKind
 import dev.antigravity.shared.model.ArtifactSnapshot
+import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.DiffLine
 import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.JupyterCellKind
 import dev.antigravity.shared.model.JupyterNotebookDocument
+import dev.antigravity.shared.model.PageContent
+import dev.antigravity.shared.model.SheetListFailure
+import dev.antigravity.shared.model.TopBarPolicy
+import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.protocol.CapabilitySupportState
 import dev.antigravity.shared.protocol.HostCapability
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -176,6 +181,9 @@ fun TurnDiffReviewScreen(
     // Revert File (`GitDiscard` / `GitDiscardFile`) requires `HostCapability.GIT_VCS` (not `TURN_DIFF`).
     var hostSupportsGitVcs by remember { mutableStateOf(false) }
     var hasFinishedInitialLoad by remember(activeCascadeId) { mutableStateOf(false) }
+    // Without a computer to ask a read ends at once and says nothing, so only one that got an answer counts.
+    var hasReadDiffs by remember(activeCascadeId) { mutableStateOf(isVerify || activeCascadeId.isBlank()) }
+    val computer = rememberConversationComputer(coordinator, activeSummary, activeCascadeId)
 
     val loadDiffs: suspend () -> Unit = {
         val started = android.os.SystemClock.elapsedRealtime()
@@ -198,6 +206,7 @@ fun TurnDiffReviewScreen(
                 isCloudHint = activeSummary?.isCloud == true,
             )
             val failure = coordinator.reviewStore.state.value.turnDiffLoadFailure
+            hasReadDiffs = hasReadDiffs || (client != null && failure == null)
             outcome = when {
                 client == null -> "noClient"
                 failure != null -> "failed kind=${failure.kind}"
@@ -218,12 +227,14 @@ fun TurnDiffReviewScreen(
         }
     }
 
-    LaunchedEffect(activeCascadeId) {
+    // It runs again when there is a computer to ask.
+    LaunchedEffect(activeCascadeId, computer.canAnswer) {
         if (!isVerify && activeCascadeId.isNotBlank()) {
             loadDiffs()
         }
     }
-    val retryLoad: () -> Unit = { scope.launch { loadDiffs() } }
+    val retry = rememberPageRetry(coordinator, activeCascadeId)
+    val retryLoad: () -> Unit = { retry.run(computer, loadDiffs) }
     val isLoadingDiffs = !isVerify && activeCascadeId.isNotBlank() &&
         (reviewState.isLoadingTurnDiff || !hasFinishedInitialLoad)
     val loadFailure = reviewState.turnDiffLoadFailure?.takeIf { !isVerify && !reviewState.isLoadingTurnDiff }
@@ -235,6 +246,19 @@ fun TurnDiffReviewScreen(
             FilePatchDiff.synthesizeFromSteps(activeSteps)
         }
     }
+    val pageContent = retry.shown(
+        now = conversationPageContent(
+            hasContent = diffs.isNotEmpty(),
+            hasRead = hasReadDiffs,
+            failure = loadFailure?.reason,
+            computer = computer,
+        ),
+        computer = computer,
+    )
+    // The store forgets why a read failed as soon as the next one starts. The card stays until that one ends.
+    var lastFailure by remember(activeCascadeId) { mutableStateOf<DiffLoadFailure?>(null) }
+    SideEffect { if (loadFailure != null || (!isLoadingDiffs && !retry.isRunning)) lastFailure = loadFailure }
+    val loading = rememberPocketIonLoadingState(isLoading = pageContent == PageContent.BARS)
     val totalAdditions = remember(diffs) { diffs.sumOf { it.additions.coerceAtLeast(0) } }
     val totalDeletions = remember(diffs) { diffs.sumOf { it.deletions.coerceAtLeast(0) } }
     val canRevertLiveFiles = !isVerify && hostSupportsGitVcs
@@ -260,7 +284,7 @@ fun TurnDiffReviewScreen(
     }
     val listState = rememberLazyListState()
 
-    var feedbackBanner by remember { mutableStateOf<String?>(null) }
+    val toast = LocalPocketIonToast.current
     var revertTarget by remember { mutableStateOf<FilePatchDiff?>(null) }
     var showGoToFile by remember { mutableStateOf(false) }
     var showTopOverflow by remember { mutableStateOf(false) }
@@ -294,7 +318,7 @@ fun TurnDiffReviewScreen(
         val clean = FilePatchDiff.cleanDisplayFilePath(path)
         val mgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         mgr?.setPrimaryClip(ClipData.newPlainText(clean, clean))
-        feedbackBanner = lang.t("Copied $clean", "已复制 $clean")
+        toast.showDone(textEn = "Copied $clean", textZh = "已复制 $clean", kind = ActionFeedbackKind.COPY_ID)
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -305,7 +329,7 @@ fun TurnDiffReviewScreen(
             containerColor = colors.canvasObsidian,
             topBar = {
                 PocketIonTopAppBar(
-                    title = tr("Conversation changes", "本次会话改动"),
+                    title = tr("Conversation changes", "本次对话的改动"),
                     modifier = Modifier.statusBarsPadding(),
                     navigationIcon = {
                         AntigravityBackButton(
@@ -394,19 +418,36 @@ fun TurnDiffReviewScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .navigationBarsPadding(),
+                    .navigationBarsPadding()
+                    .graphicsLayer { alpha = if (loading.isWaiting) 1f else loading.contentAlpha },
             ) {
-                if (diffs.isNotEmpty()) {
+                if (loading.isWaiting) {
+                    PocketIonWaitingRoom(
+                        loading = loading,
+                        says = ComputerWords.connectingTo(computer.name, lang),
+                        wayOut = PocketIonWayOut(UeWords.retry(lang), retryLoad),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        DiffLoadingSkeleton(modifier = Modifier.testTag("diff-loading-skeleton"))
+                    }
+                } else if (diffs.isNotEmpty()) {
                     DiffSummaryProportionalHeader(
                         fileCount = diffs.size,
                         additions = totalAdditions,
                         deletions = totalDeletions,
                     )
 
-                    if (isLoadingDiffs) {
-                        DiffSyncStrip()
-                    } else if (loadFailure != null) {
-                        DiffRefreshFailedBanner(failure = loadFailure, onRetry = retryLoad)
+                    // A banner that is tried again stays, with a ring in its button.
+                    val bannerFailure = loadFailure ?: lastFailure.takeIf { retry.isRunning }
+                    if (bannerFailure != null) {
+                        DiffRefreshFailedBanner(
+                            failure = bannerFailure,
+                            computerName = computer.name,
+                            onRetry = retryLoad,
+                            isTryingAgain = retry.isRunning,
+                        )
+                    } else if (isLoadingDiffs) {
+                        DiffSyncStrip(computerName = computer.name)
                     }
 
                     // Flat LazyColumn emitting collapsible r16 cards so large diffs stay 120fps.
@@ -458,30 +499,14 @@ fun TurnDiffReviewScreen(
                                     key = listItem.key,
                                     contentType = "loading",
                                 ) {
-                                    Column(
+                                    DiffSkeletonRows(
+                                        label = tr("the changes of this file", "此文件的变更"),
                                         modifier = Modifier
-                                            .fillMaxWidth()
                                             .padding(horizontal = spacing.s12)
                                             .background(colors.surfaceCodeBlock)
-                                            .padding(vertical = spacing.s10),
-                                        verticalArrangement = Arrangement.spacedBy(spacing.s8),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .padding(horizontal = spacing.s14)
-                                                .testTag("diff-file-lines-loading"),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(spacing.s8),
-                                        ) {
-                                            PocketIonBrandRingSpinner(size = style.iconSizes.inline)
-                                            Text(
-                                                text = tr("Fetching line changes…", "正在获取逐行变更…"),
-                                                style = style.typography.bodySmall,
-                                                color = colors.inkSecondary,
-                                            )
-                                        }
-                                        DiffSkeletonRows(rowCount = 4, seed = 2)
-                                    }
+                                            .padding(vertical = spacing.s10)
+                                            .testTag("diff-file-lines-loading"),
+                                    )
                                 }
 
                                 is DiffListItem.LinesMissing -> item(
@@ -505,7 +530,7 @@ fun TurnDiffReviewScreen(
                                         )
                                         if (loadFailure == null) {
                                             PocketIonTextActionButton(
-                                                text = tr("Retry", "重试"),
+                                                text = UeWords.retry(lang),
                                                 onClick = retryLoad,
                                                 tint = colors.inkReading,
                                             )
@@ -564,33 +589,16 @@ fun TurnDiffReviewScreen(
                                 }
                             }
                         }
-
-                        feedbackBanner?.let { banner ->
-                            item(key = "feedback-banner", contentType = "banner") {
-                                PocketIonStatusBanner(
-                                    title = banner,
-                                    tone = PocketIonBannerTone.INFO,
-                                    modifier = Modifier.padding(horizontal = spacing.s12, vertical = spacing.s8),
-                                )
-                            }
-                        }
                     }
-                } else if (isLoadingDiffs) {
-                    DiffLoadingSkeleton(
-                        label = tr("Loading changed files…", "正在加载变更文件…"),
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .testTag("diff-loading-skeleton"),
-                    )
-                } else if (loadFailure != null) {
-                    DiffLoadFailureView(
-                        failure = loadFailure,
+                } else {
+                    DiffNothingToReview(
+                        content = pageContent,
+                        failure = loadFailure ?: lastFailure,
+                        computerName = computer.name,
+                        isTryingAgain = retry.isRunning,
                         onRetry = retryLoad,
                         modifier = Modifier.weight(1f),
                     )
-                } else {
-                    DiffEmptyStateView(modifier = Modifier.weight(1f))
                 }
             }
         }
@@ -612,68 +620,17 @@ fun TurnDiffReviewScreen(
             )
         }
 
-        // Board 117 Revert File Confirmation Dialog (PocketIonModalDialog with honest GitDiscard copy)
         revertTarget?.let { target ->
             val cleanPath = FilePatchDiff.cleanDisplayFilePath(target.filePath)
-            val fileName = cleanPath.substringAfterLast('/').ifBlank { cleanPath }
-            PocketIonModalDialog(
-                title = tr("Revert file changes?", "还原文件更改？"),
+            PocketIonConfirmDialog(
+                words = AlertWords.revertFile(cleanPath, lang),
                 onDismiss = { revertTarget = null },
                 dialogTestTag = "dialog-revert-file",
-                icon = Icons.Rounded.Refresh,
-                iconSlot = PocketIonAccentSlot.CORAL,
-                actions = {
-                    PocketIonTextActionButton(
-                        text = tr("Cancel", "取消"),
-                        onClick = { revertTarget = null },
-                        tint = colors.inkReading,
-                        modifier = Modifier.testTag("btn-revert-cancel"),
-                    )
-                    PocketIonDestructiveButton(
-                        text = tr("Revert", "还原"),
-                        onClick = {
-                            revertTarget = null
-                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                try {
-                                    val client = coordinator.connectionStore.activeClient()
-                                    coordinator.reviewStore.discardFile(
-                                        client = client,
-                                        cascadeId = activeCascadeId,
-                                        filePath = target.filePath,
-                                    )
-                                    feedbackBanner = lang.t("Reverted $cleanPath", "已还原 $cleanPath")
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (t: Throwable) {
-                                    feedbackBanner = t.message ?: lang.t("Failed to revert file", "还原文件失败")
-                                }
-                            }
-                        },
-                        size = PocketIonButtonSize.SMALL_40,
-                        textOnly = true,
-                        modifier = Modifier.testTag("btn-revert-confirm"),
-                    )
-                },
-                body = {
-                    Text(
-                        text = buildAnnotatedString {
-                            if (lang.isChinese) {
-                                append("此操作将丢弃远程主机上 ")
-                                withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = colors.inkReading)) {
-                                    append(fileName)
-                                }
-                                append(" 的未提交更改。")
-                            } else {
-                                append("Discards uncommitted edits in ")
-                                withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = colors.inkReading)) {
-                                    append(fileName)
-                                }
-                                append(" on the connected host.")
-                            }
-                        },
-                        style = style.typography.bodyMedium,
-                        color = colors.inkBody,
-                    )
+                cancelTestTag = "btn-revert-cancel",
+                confirmTestTag = "btn-revert-confirm",
+                onConfirm = {
+                    revertTarget = null
+                    coordinator.revertFileChanges(cascadeId = activeCascadeId, filePath = target.filePath)
                 },
             )
         }
@@ -789,7 +746,7 @@ private fun DiffSummaryProportionalHeader(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = spacing.s12, end = spacing.s12, top = spacing.s8, bottom = spacing.s6),
+            .padding(start = spacing.s12, end = spacing.s12, top = TopBarPolicy.contentTop().dp, bottom = spacing.s6),
         verticalArrangement = Arrangement.spacedBy(spacing.s10),
     ) {
         Text(
@@ -1052,79 +1009,13 @@ private fun DiffCollapsibleFileHeader(
     }
 }
 
-/** Go-to-file modal sheet opened from the top-bar list icon (`PocketIonModalSheet` + segmented rows). */
-@Composable
-private fun GoToFileSheet(
-    diffs: List<FilePatchDiff>,
-    onSelect: (Int) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-
-    PocketIonModalSheet(
-        title = tr("Go to file", "跳转到文件"),
-        subtitle = if (diffs.size == 1) tr("1 file", "1 个文件") else tr("${diffs.size} files", "${diffs.size} 个文件"),
-        onDismiss = onDismiss,
-        sheetModifier = Modifier.testTag("diff-file-switcher"),
-    ) {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 520.dp),
-            verticalArrangement = Arrangement.spacedBy(spacing.androidSegmentedRowGap),
-            contentPadding = PaddingValues(bottom = spacing.s8),
-        ) {
-            itemsIndexed(diffs, key = { index, diff -> "$index:${diff.filePath}" }) { index, diff ->
-                val displayPath = FilePatchDiff.cleanDisplayFilePath(diff.filePath)
-                val fileName = displayPath.substringAfterLast('/').ifBlank { displayPath }
-                val directory = displayPath.substringBeforeLast('/', missingDelimiterValue = "").let {
-                    if (it.isEmpty()) null else "$it/"
-                }
-                PocketIonListRow(
-                    title = fileName,
-                    subtitle = directory,
-                    rhythm = PocketIonRowRhythm.ANDROID_M3,
-                    segmentPosition = PocketIonSegmentedPosition.forIndex(index, diffs.size),
-                    onClick = { onSelect(index) },
-                    modifier = Modifier.testTag("diff-file-row-$index"),
-                    leadingContent = {
-                        AntigravityFileIcon(
-                            path = displayPath,
-                            container = AntigravityFileIconContainer.ANDROID_ROW_BOX,
-                        )
-                    },
-                    trailingContent = {
-                        if (diff.additions > 0 || diff.deletions > 0) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(spacing.s4)) {
-                                Text(
-                                    text = "+${diff.additions}",
-                                    style = style.typography.mono12.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.diffAdditionText,
-                                )
-                                Text(
-                                    text = "−${diff.deletions}",
-                                    style = style.typography.mono12.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.diffDeletionText,
-                                )
-                            }
-                        }
-                    },
-                )
-            }
-        }
-    }
-}
-
 /**
- * Board 112 (`v2-and-artifact-viewer.png`) Multi-Format Artifact Viewer:
- * - Material 3 Top App Bar (`×` Close, title + conversation subtitle, More `⋮` — no duplicate Share icon)
- * - Clean full-bleed Markdown / PDF / Jupyter `.ipynb` / Image / Video / HTML / Unknown rendering
- * - Docked `surfaceElevated` bottom action bar with Copy & Share (omitting unbacked `Versions` button).
+ * An artifact full screen (board `v2-and-artifact-viewer`): Markdown, PDF, notebook, picture, video, HTML or plain text,
+ * with Copy below it.
  */
 @Composable
 fun RichArtifactViewerSheet(
+    coordinator: AntigravityCoreCoordinator,
     artifact: ArtifactSnapshot,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1133,135 +1024,193 @@ fun RichArtifactViewerSheet(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
+    val lang = LocalAppLanguage.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val embedResolver = LocalEmbedResourceResolver.current
+    val toast = LocalPocketIonToast.current
+    val cascadeId by remember(coordinator) {
+        coordinator.chatState.map { it.activeCascadeId }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.chatState.value.activeCascadeId })
+    val summary by rememberSummary(coordinator, cascadeId)
+    val computer = rememberConversationComputer(coordinator, summary, cascadeId)
 
     var showRawNotebook by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
-    var didCopy by remember(artifact.artifactPath) { mutableStateOf(false) }
     var resolvedResource by remember(artifact.artifactPath) {
         mutableStateOf<dev.antigravity.shared.model.ResolvedEmbedResource?>(null)
     }
-    var isLoadingResource by remember(artifact.artifactPath) { mutableStateOf(false) }
+    val needsRemote = artifact.content.isBlank() ||
+        artifact.kind == ArtifactKind.IMAGE_ASSET ||
+        artifact.kind == ArtifactKind.VIDEO_ASSET ||
+        artifact.kind == ArtifactKind.PDF_DOCUMENT
+    var readFailure by remember(artifact.artifactPath) { mutableStateOf<SheetListFailure?>(null) }
+    /** The picture came and can't be drawn. */
+    var isUnreadableImage by remember(artifact.artifactPath) { mutableStateOf(false) }
 
-    LaunchedEffect(artifact.artifactPath, embedResolver) {
-        val needsRemote = artifact.content.isBlank() ||
-            artifact.kind == ArtifactKind.IMAGE_ASSET ||
-            artifact.kind == ArtifactKind.VIDEO_ASSET ||
-            artifact.kind == ArtifactKind.PDF_DOCUMENT
-        if (!needsRemote || embedResolver == null) return@LaunchedEffect
-        isLoadingResource = true
-        try {
-            resolvedResource = embedResolver(artifact.artifactPath)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Throwable) {
-            // Unavailable state rendered inline.
-        } finally {
-            isLoadingResource = false
+    val loadResource: suspend () -> Unit = {
+        if (needsRemote) {
+            readFailure = null
+            val file = coordinator.readConversationFile(artifact.artifactPath, cascadeId)
+            file.resource?.let {
+                resolvedResource = it
+                isUnreadableImage = false
+            }
+            // It counts only when there is nothing to show: then what came can't be used.
+            readFailure = file.failure ?: SheetListFailure(SheetListFailure.Kind.OTHER).takeIf { file.resource != null }
         }
     }
+    // Without a computer to ask the read ends at once and says nothing: it runs again when there is one.
+    LaunchedEffect(artifact.artifactPath, cascadeId, computer.canAnswer) { loadResource() }
+
+    val text = artifact.content.ifBlank { resolvedResource?.textContent.orEmpty() }
+    val pdfBytes = remember(artifact.kind, artifact.content, resolvedResource) {
+        artifact.takeIf { it.kind == ArtifactKind.PDF_DOCUMENT }?.let {
+            resolvedResource?.binaryData ?: runCatching {
+                android.util.Base64.decode(artifact.content, android.util.Base64.DEFAULT)
+            }.getOrNull()
+        }?.takeIf { it.isNotEmpty() }
+    }
+    val videoUrl = artifact.content.takeIf {
+        it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+    }
+    val hasContent = when (artifact.kind) {
+        ArtifactKind.PDF_DOCUMENT -> pdfBytes != null
+        ArtifactKind.IMAGE_ASSET ->
+            !isUnreadableImage && (resolvedResource?.binaryData?.isNotEmpty() == true || artifact.content.isNotBlank())
+        ArtifactKind.VIDEO_ASSET -> videoUrl != null || resolvedResource?.binaryData?.isNotEmpty() == true
+        ArtifactKind.UNKNOWN -> text.isNotBlank() || artifact.summary.isNotBlank()
+        else -> text.isNotBlank()
+    }
+    val whyNothing = readFailure ?: SheetListFailure(SheetListFailure.Kind.OTHER).takeIf { isUnreadableImage }
+    val retry = rememberPageRetry(coordinator, artifact.artifactPath)
+    val pageContent = retry.shown(
+        // The artifact is known, so there is always one to get: never "nothing here".
+        now = conversationPageContent(
+            hasContent = hasContent,
+            hasRead = false,
+            failure = whyNothing,
+            computer = computer.copy(isMissing = false),
+        ),
+        computer = computer,
+    )
+    val loadAgain: () -> Unit = { retry.run(computer, loadResource) }
+    val loading = rememberPocketIonLoadingState(isLoading = pageContent == PageContent.BARS, atOnce = true)
 
     val cleanPath = remember(artifact.artifactPath) {
         FilePatchDiff.cleanDisplayFilePath(artifact.artifactPath)
     }
-    val effectiveTextPayload = remember(artifact.content, resolvedResource?.textContent, artifact.summary, cleanPath) {
-        artifact.content.ifBlank {
-            resolvedResource?.textContent.orEmpty()
-        }.ifBlank { artifact.summary.ifBlank { cleanPath } }
-    }
+    val effectiveTextPayload = text.ifBlank { artifact.summary.ifBlank { cleanPath } }
 
-    fun copyPayload(text: String) {
+    fun copyPayload(payload: String) {
         val mgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        mgr?.setPrimaryClip(ClipData.newPlainText(artifact.title, text))
-        didCopy = true
-        scope.launch {
-            delay(1500L)
-            didCopy = false
-        }
+        mgr?.setPrimaryClip(ClipData.newPlainText(artifact.title, payload))
     }
 
     val subtitle = conversationTitle?.takeIf { it.isNotBlank() } ?: cleanPath
-    PocketIonDocumentViewerFrame(
+    PocketIonFullScreenFrame(
         title = artifact.title,
         subtitle = subtitle,
-        onDismiss = onDismiss,
-        didCopy = didCopy,
-        onCopy = { copyPayload(effectiveTextPayload) },
+        onClose = onDismiss,
+        closeTag = "btn-artifact-viewer-close",
+        containerTag = "sheet-rich-artifact-viewer",
         onShare = {
-            shareArtifactPlainText(
-                context = context,
-                subject = artifact.title,
-                body = effectiveTextPayload,
-            )
+            toast.shareArtifactPlainText(context = context, subject = artifact.title, body = effectiveTextPayload)
         },
+        shareTag = "btn-artifact-viewer-share",
         modifier = modifier,
-        containerTestTag = "sheet-rich-artifact-viewer",
-        closeTestTag = "btn-artifact-viewer-close",
-        copyTestTag = "btn-artifact-viewer-copy",
-        shareTestTag = "btn-artifact-viewer-share",
-        topBarActions = {
+        menu = {
             Box {
-                PocketIonTopBarIconButton(
+                PocketIonFrameButton(
                     icon = Icons.Rounded.MoreVert,
-                    contentDescription = tr("More", "更多"),
+                    label = tr("More", "更多"),
                     onClick = { showOverflowMenu = true },
                     modifier = Modifier.testTag("btn-artifact-viewer-more"),
                 )
-                DropdownMenu(
-                    expanded = showOverflowMenu,
-                    onDismissRequest = { showOverflowMenu = false },
-                    containerColor = colors.surfaceMenu,
-                ) {
+                PocketIonDropdownMenu(expanded = showOverflowMenu, onDismissRequest = { showOverflowMenu = false }) {
                     if (cleanPath.isNotBlank()) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = tr("Copy path", "复制路径"),
-                                    style = style.typography.bodyMedium,
-                                    color = colors.inkReading,
-                                )
-                            },
+                        PocketIonMenuItem(
+                            label = tr("Copy path", "复制路径"),
                             onClick = {
                                 showOverflowMenu = false
                                 copyPayload(cleanPath)
+                                toast.showCopied()
                             },
                         )
                     }
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = tr("Copy content", "复制内容"),
-                                style = style.typography.bodyMedium,
-                                color = colors.inkReading,
-                            )
-                        },
+                    PocketIonMenuItem(
+                        label = tr("Copy content", "复制内容"),
                         onClick = {
                             showOverflowMenu = false
                             copyPayload(effectiveTextPayload)
+                            toast.showCopied()
                         },
                     )
                 }
             }
         },
+        bottomBar = {
+            PocketIonFrameCopyButton(
+                onCopy = { copyPayload(effectiveTextPayload) },
+                modifier = Modifier.testTag("btn-artifact-viewer-copy"),
+            )
+        },
     ) { innerPadding ->
-        val isMarkdownArtifact = artifact.kind == ArtifactKind.IMPLEMENTATION_PLAN ||
-            artifact.kind == ArtifactKind.WALKTHROUGH ||
-            artifact.kind == ArtifactKind.TASK_LIST
-        val effectiveMarkdown = if (isMarkdownArtifact) {
-            artifact.content.ifBlank { resolvedResource?.textContent.orEmpty() }
-        } else {
-            ""
-        }
-
-        if (isMarkdownArtifact && effectiveMarkdown.isNotBlank()) {
-            PocketIonMarkdownDocumentLazyList(
-                markdown = effectiveMarkdown,
+        if (loading.isWaiting || pageContent.isFailure) {
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
-                contentPadding = PaddingValues(horizontal = spacing.s20, vertical = spacing.s12),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (loading.isWaiting) {
+                    PocketIonWaitingRoom(
+                        loading = loading,
+                        says = ComputerWords.connectingTo(computer.name, lang),
+                        wayOut = PocketIonWayOut(UeWords.retry(lang), loadAgain),
+                    ) {
+                        PocketIonBrandRingSpinner(
+                            size = UeSpec.Ring.ALONE.dp,
+                            label = UeWords.loading(tr("the artifact", "产物"), lang),
+                        )
+                    }
+                } else {
+                    StateCardRoom(
+                        modifier = Modifier
+                            .graphicsLayer { alpha = loading.contentAlpha }
+                            .padding(horizontal = spacing.s16),
+                    ) {
+                        LoadFailedCard(
+                            content = pageContent,
+                            computerName = computer.name,
+                            what = tr("load the artifact", "加载产物"),
+                            place = PocketIonStateCardPlace.SHEET,
+                            failure = whyNothing,
+                            isTryingAgain = retry.isRunning,
+                            onRetry = loadAgain,
+                            retryTestTag = "btn-artifact-retry",
+                            modifier = Modifier.testTag("artifact-load-failed"),
+                        )
+                    }
+                }
+            }
+            return@PocketIonFullScreenFrame
+        }
+
+        val isMarkdownArtifact = artifact.kind == ArtifactKind.IMPLEMENTATION_PLAN ||
+            artifact.kind == ArtifactKind.WALKTHROUGH ||
+            artifact.kind == ArtifactKind.TASK_LIST
+        if (isMarkdownArtifact) {
+            PocketIonMarkdownDocumentLazyList(
+                markdown = text,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .graphicsLayer { alpha = loading.contentAlpha },
+                contentPadding = PaddingValues(
+                    start = spacing.s20,
+                    end = spacing.s20,
+                    top = TopBarPolicy.contentTop().dp,
+                    bottom = spacing.s12,
+                ),
                 header = {
                     item(key = "artifact-meta", contentType = "chrome") {
                         ArtifactVersionCaption(
@@ -1272,15 +1221,17 @@ fun RichArtifactViewerSheet(
                     }
                 },
             )
-            return@PocketIonDocumentViewerFrame
+            return@PocketIonFullScreenFrame
         }
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .graphicsLayer { alpha = loading.contentAlpha }
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = spacing.s20, vertical = spacing.s12),
+                .padding(horizontal = spacing.s20)
+                .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s12),
             verticalArrangement = Arrangement.spacedBy(spacing.s12),
         ) {
             ArtifactVersionCaption(
@@ -1310,15 +1261,15 @@ fun RichArtifactViewerSheet(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
-                                text = artifact.content,
+                                text = text,
                                 style = style.typography.mono12,
                                 color = colors.inkBody,
                                 modifier = Modifier.padding(spacing.s12),
                             )
                         }
                     } else {
-                        val doc = remember(artifact.content) {
-                            JupyterNotebookDocument.parse(artifact.content)
+                        val doc = remember(text) {
+                            JupyterNotebookDocument.parse(text)
                         }
                         if (doc != null) {
                             Text(
@@ -1375,7 +1326,7 @@ fun RichArtifactViewerSheet(
                             }
                         } else {
                             Text(
-                                text = artifact.content,
+                                text = text,
                                 style = style.typography.mono,
                                 color = colors.inkBody,
                             )
@@ -1384,49 +1335,11 @@ fun RichArtifactViewerSheet(
                 }
 
                 ArtifactKind.PDF_DOCUMENT -> {
-                    val pdfBytes = resolvedResource?.binaryData ?: remember(artifact.content) {
-                        runCatching {
-                            if (artifact.content.isNotBlank()) {
-                                android.util.Base64.decode(artifact.content, android.util.Base64.DEFAULT)
-                            } else {
-                                null
-                            }
-                        }.getOrNull()
-                    }
-                    if (pdfBytes != null && pdfBytes.isNotEmpty()) {
+                    pdfBytes?.let {
                         dev.antigravity.android.core.ui.components.SandboxedPdfPreviewView(
-                            pdfBytes = pdfBytes,
+                            pdfBytes = it,
                             modifier = Modifier.fillMaxWidth(),
                         )
-                    } else if (isLoadingResource) {
-                        PocketIonBrandRingSpinner(size = style.metrics.progressRingHeroSize)
-                    } else {
-                        PocketIonGroupedCard(containerColor = colors.surfaceElevated) {
-                            Row(
-                                modifier = Modifier.padding(spacing.s16),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(spacing.s12),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PictureAsPdf,
-                                    contentDescription = tr("PDF Document", "PDF 文档"),
-                                    tint = colors.slotCoral,
-                                    modifier = Modifier.size(style.iconSizes.androidBar),
-                                )
-                                Column(verticalArrangement = Arrangement.spacedBy(spacing.s2)) {
-                                    Text(
-                                        text = artifact.title,
-                                        style = style.typography.titleMedium,
-                                        color = colors.inkReading,
-                                    )
-                                    Text(
-                                        text = artifact.summary.ifBlank { tr("PDF Document Preview", "PDF 文档预览") },
-                                        style = style.typography.secondary,
-                                        color = colors.inkSecondary,
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
 
@@ -1466,6 +1379,7 @@ fun RichArtifactViewerSheet(
                                 )
                             }
                         }
+                        isUnreadableImage = imageBitmap == null
                     }
                     val resolvedImageBitmap = imageBitmap
                     if (resolvedImageBitmap != null) {
@@ -1479,90 +1393,40 @@ fun RichArtifactViewerSheet(
                                 .clip(RoundedCornerShape(style.radii.lg16))
                                 .background(colors.surfaceCodeBlock),
                         )
-                    } else if (isLoadingResource) {
-                        PocketIonBrandRingSpinner(size = style.metrics.progressRingHeroSize)
                     } else {
-                        PocketIonGroupedCard(containerColor = colors.surfaceElevated) {
-                            Row(
-                                modifier = Modifier.padding(spacing.s16),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(spacing.s12),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Image,
-                                    contentDescription = tr("Image Asset", "图片资源"),
-                                    tint = colors.slotIonBlue,
-                                    modifier = Modifier.size(style.iconSizes.androidBar),
-                                )
-                                Column(verticalArrangement = Arrangement.spacedBy(spacing.s2)) {
-                                    Text(
-                                        text = artifact.title,
-                                        style = style.typography.titleMedium,
-                                        color = colors.inkReading,
-                                    )
-                                    Text(
-                                        text = artifact.summary.ifBlank { cleanPath },
-                                        style = style.typography.secondary,
-                                        color = colors.inkSecondary,
-                                    )
-                                }
-                            }
-                        }
+                        Spacer(modifier = Modifier.height(360.dp))
                     }
                 }
 
                 ArtifactKind.VIDEO_ASSET -> {
-                    val videoBytes = resolvedResource?.binaryData
-                    val remoteUrl = artifact.content.takeIf {
-                        it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
-                    }
-                    if ((videoBytes != null && videoBytes.isNotEmpty()) || remoteUrl != null) {
-                        dev.antigravity.android.core.ui.components.SandboxedVideoPreviewPlayer(
-                            binaryData = videoBytes,
-                            remoteUrl = remoteUrl,
-                            fileNameHint = artifact.title.ifBlank { artifact.artifactPath },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(320.dp)
-                                .clip(RoundedCornerShape(style.radii.lg16)),
-                        )
-                    } else if (isLoadingResource) {
-                        PocketIonBrandRingSpinner(size = style.metrics.progressRingHeroSize)
-                    } else {
-                        PocketIonStatusBanner(
-                            title = tr("Video preview unavailable: ${artifact.title}", "暂无法预览视频：${artifact.title}"),
-                            tone = PocketIonBannerTone.INFO,
-                        )
-                    }
+                    dev.antigravity.android.core.ui.components.SandboxedVideoPreviewPlayer(
+                        binaryData = resolvedResource?.binaryData,
+                        remoteUrl = videoUrl,
+                        fileNameHint = artifact.title.ifBlank { artifact.artifactPath },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(320.dp)
+                            .clip(RoundedCornerShape(style.radii.lg16)),
+                    )
                 }
 
                 ArtifactKind.GENERATIVE_UI_HTML, ArtifactKind.URL_BOOKMARK -> {
-                    val effectiveContent = artifact.content.ifBlank { resolvedResource?.textContent.orEmpty() }
-                    val isRemoteUrl = effectiveContent.trim().startsWith("http://", ignoreCase = true) ||
-                        effectiveContent.trim().startsWith("https://", ignoreCase = true)
+                    val isRemoteUrl = text.trim().startsWith("http://", ignoreCase = true) ||
+                        text.trim().startsWith("https://", ignoreCase = true)
                     val isDark = colors.isDark
-                    if (effectiveContent.isBlank() && isLoadingResource) {
-                        PocketIonBrandRingSpinner(size = style.metrics.progressRingHeroSize)
-                    } else if (effectiveContent.isNotBlank()) {
-                        dev.antigravity.android.core.ui.components.SandboxedHtmlWidgetWebView(
-                            htmlContent = if (isRemoteUrl) {
-                                null
-                            } else {
-                                dev.antigravity.android.core.ui.components.AndroidEmbedHtmlWrapper.wrapHtml(effectiveContent, isDark)
-                            },
-                            remoteUrl = if (isRemoteUrl) effectiveContent.trim() else null,
-                            isDarkMode = isDark,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(480.dp)
-                                .clip(RoundedCornerShape(style.radii.lg16)),
-                        )
-                    } else {
-                        PocketIonStatusBanner(
-                            title = tr("Interactive HTML preview unavailable.", "暂无法预览交互式 HTML。"),
-                            tone = PocketIonBannerTone.INFO,
-                        )
-                    }
+                    dev.antigravity.android.core.ui.components.SandboxedHtmlWidgetWebView(
+                        htmlContent = if (isRemoteUrl) {
+                            null
+                        } else {
+                            dev.antigravity.android.core.ui.components.AndroidEmbedHtmlWrapper.wrapHtml(text, isDark)
+                        },
+                        remoteUrl = if (isRemoteUrl) text.trim() else null,
+                        isDarkMode = isDark,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(480.dp)
+                            .clip(RoundedCornerShape(style.radii.lg16)),
+                    )
                 }
 
                 ArtifactKind.UNKNOWN -> {
@@ -1591,7 +1455,7 @@ fun RichArtifactViewerSheet(
                                 )
                             }
                             Text(
-                                text = artifact.content.ifBlank { artifact.summary },
+                                text = text.ifBlank { artifact.summary },
                                 style = style.typography.mono,
                                 color = colors.inkBody,
                             )
@@ -1602,29 +1466,7 @@ fun RichArtifactViewerSheet(
                 ArtifactKind.IMPLEMENTATION_PLAN,
                 ArtifactKind.WALKTHROUGH,
                 ArtifactKind.TASK_LIST,
-                -> {
-                    val effectiveMarkdown = artifact.content.ifBlank { resolvedResource?.textContent.orEmpty() }
-                    if (effectiveMarkdown.isBlank() && isLoadingResource) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(spacing.s10),
-                        ) {
-                            PocketIonBrandRingSpinner(size = style.metrics.progressRingInlineSize)
-                            Text(
-                                text = tr("Loading artifact…", "正在加载产物内容…"),
-                                style = style.typography.bodyMedium,
-                                color = colors.inkSecondary,
-                            )
-                        }
-                    } else if (effectiveMarkdown.isBlank()) {
-                        PocketIonStatusBanner(
-                            title = tr("Content unavailable.", "暂无法加载内容。"),
-                            tone = PocketIonBannerTone.INFO,
-                        )
-                    } else {
-                        MarkdownContentView(markdown = effectiveMarkdown)
-                    }
-                }
+                -> Unit // A document is a lazy list of its own, above.
             }
         }
     }

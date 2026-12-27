@@ -1,15 +1,10 @@
 package dev.antigravity.android.ui
 
-import android.content.Context
-import android.view.accessibility.AccessibilityManager
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalContext
 import dev.antigravity.android.core.ui.haptics.AntigravityHaptics
 import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
-import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.ActionFeedback
 import dev.antigravity.shared.model.ActionFeedbackKind
 import dev.antigravity.shared.model.ActionFeedbackTone
@@ -46,22 +41,7 @@ private val ActionFeedbackKind.needsComputer: Boolean
         ActionFeedbackKind.PIN, ActionFeedbackKind.UNPIN,
         ActionFeedbackKind.ARCHIVE, ActionFeedbackKind.UNARCHIVE,
         ActionFeedbackKind.MARK_READ, ActionFeedbackKind.SYNC,
+        ActionFeedbackKind.NOTICE,
         -> true
         ActionFeedbackKind.COPY_ID, ActionFeedbackKind.GENERAL -> false
     }
-
-/** With TalkBack a toast with a button stays until it is closed. */
-@Composable
-internal fun ToastsWaitForScreenReader(coordinator: AntigravityCoreCoordinator) {
-    val context = LocalContext.current
-    DisposableEffect(coordinator, context) {
-        val manager = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
-        val listener = AccessibilityManager.TouchExplorationStateChangeListener(coordinator::setScreenReaderOn)
-        coordinator.setScreenReaderOn(manager?.isTouchExplorationEnabled == true)
-        manager?.addTouchExplorationStateChangeListener(listener)
-        onDispose {
-            manager?.removeTouchExplorationStateChangeListener(listener)
-            coordinator.setScreenReaderOn(false)
-        }
-    }
-}

@@ -340,13 +340,13 @@ public enum ConnectionPowerPolicy: Sendable {
         }
         let lower = errorText?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
         if lower.isEmpty {
-            return isChinese ? "桌面端远程隧道未在线" : "Desktop tunnel offline"
+            return isChinese ? "你的电脑未连接" : "Your computer isn’t connected"
         }
         if lower.contains("401") || lower.contains("403") || lower.contains("unauthorized") || lower.contains("sign in") || lower.contains("sign-in") {
-            return isChinese ? "登录态已失效，请重新登录" : "Session expired · Sign in again"
+            return isChinese ? "登录已过期，请重新登录" : "Sign-in expired · Sign in again"
         }
         if lower.contains("not registered") || lower.contains("tunnel") || lower.contains("unregistered") || lower.contains("offline or disconnected") || lower.contains("no online antigravity desktop") || lower.contains("no reachable") {
-            return isChinese ? "桌面端未在线或远程隧道已断开" : "Desktop offline or tunnel disconnected"
+            return isChinese ? "电脑已离线，或未开启 Remote Control" : "Computer offline or Remote Control off"
         }
         if lower.contains("timed out") || lower.contains("timeout") || lower.contains("504") {
             return isChinese ? "连接超时，正在等待网络恢复" : "Connection timed out"
@@ -355,7 +355,7 @@ public enum ConnectionPowerPolicy: Sendable {
             return isChinese ? "中继服务暂时不可用" : "Relay temporarily unavailable"
         }
         if lower.contains("offline") {
-            return isChinese ? "桌面端当前离线" : "Desktop host is offline"
+            return isChinese ? "你的电脑已离线" : "Your computer is offline"
         }
         return isChinese ? "连接已断开，正在自动重试" : "Connection interrupted"
     }

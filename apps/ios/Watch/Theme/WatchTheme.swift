@@ -1,3 +1,4 @@
+import AntigravityData
 import SwiftUI
 #if os(watchOS)
 import WatchKit
@@ -95,6 +96,10 @@ public enum WatchTheme {
 
     // 8. Coral — broken, failed, not sent
     public static let coral = hex(0xF48A81)
+
+    // The mark — the same on every platform: its failed dot, and all of it without a connection
+    static let markFailedDot = hex(PocketIonSpec.Palette.coralDark)
+    static let markGrey = hex(PocketIonSpec.Palette.secondaryDark)
 
     // 9. Blue — syncing
     public static let blue = hex(0x8EB4FF)

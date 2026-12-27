@@ -124,7 +124,7 @@ public object ChatViewportHistory {
 
     /**
      * True when the constant-height top status slot should show an explicit, tappable
-     * "Load earlier messages" capsule while idle (short/unscrollable lists or process-only tails
+     * "Earlier messages" capsule while idle (short/unscrollable lists or process-only tails
      * where the user cannot scroll upward away from bottom to trigger scroll-based paging).
      */
     public fun shouldOfferExplicitLoadEarlierPill(

@@ -468,6 +468,37 @@ class ApprovalLatencyAndSubmissionLockTest {
     }
 
     @Test
+    fun theStateSaysWhichDecisionIsOnItsWay() {
+        val store = CascadeChatDomainStore(InMemoryProjectionStorage())
+        val step = CascadeStep(
+            cascadeId = "cas-decision-1",
+            stepIndex = 3,
+            type = CortexStepType.RUN_COMMAND,
+            status = CortexStepStatus.WAITING,
+            requestedInteraction = RequestedInteraction(
+                kind = RequestedInteraction.MemberKind.RUN_COMMAND,
+                runCommand = RunCommandInteractionSpec(proposedCommandLine = "echo ok", cwd = "/Users/dev/demo-repo"),
+            ),
+        )
+        fun isDenying() = store.state.value.isSubmittingDenial(step.cascadeId, step)
+        fun isSubmitting() = store.state.value.isSubmittingApproval(step.cascadeId, step)
+
+        val denial = store.tryBeginApprovalSubmission(step.cascadeId, step, InteractionDecision.Reject)
+        assertTrue(isSubmitting() && isDenying())
+        assertNull(
+            store.tryBeginApprovalSubmission(step.cascadeId, step, InteractionDecision.AllowOnce),
+            "A second tap must not start another decision",
+        )
+        assertTrue(isDenying(), "A second tap must not change which decision is on its way")
+
+        store.endApprovalSubmission(denial.orEmpty())
+        assertFalse(isSubmitting() || isDenying())
+
+        store.tryBeginApprovalSubmission(step.cascadeId, step, InteractionDecision.AllowOnce)
+        assertTrue(isSubmitting() && !isDenying())
+    }
+
+    @Test
     fun clearResolvedWaitingStepTransitionsHomeToInProgressAndHoldsAgainstStaleWaitingSummaries() = runTest {
         val syncStore = ConversationSyncStore(
             projectionStorage = InMemoryProjectionStorage(),

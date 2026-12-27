@@ -105,7 +105,7 @@ class EmbedSignInAndVideoUiTest {
     @Test
     fun pageSaysThatTheGoogleSignInExpired() {
         show(PAGE, resolver = { throw EmbedSignInException(isHostRefusal = false) })
-        waitForText("Google sign-in expired")
+        waitForText(GOOGLE_EXPIRED)
         composeRule.onNodeWithText("report.html").assertIsDisplayed()
         composeRule.onNodeWithTag("reply-retry").assertIsDisplayed()
     }
@@ -124,34 +124,34 @@ class EmbedSignInAndVideoUiTest {
                 source = EmbedResourceSource.REMOTE_HOST,
             )
         })
-        waitForText("Google sign-in expired")
+        waitForText(GOOGLE_EXPIRED)
         assertEquals(1, asked)
 
         isSignedIn = true
         composeRule.onNodeWithTag("reply-retry").performClick()
         waitForText("Go · 1 line")
-        composeRule.onNodeWithText("Google sign-in expired").assertDoesNotExist()
+        composeRule.onNodeWithText(GOOGLE_EXPIRED).assertDoesNotExist()
         assertEquals(2, asked)
     }
 
     @Test
     fun fileSaysWhichComputerRejectedThisPhone() {
         show(FILE, resolver = { throw EmbedSignInException(isHostRefusal = true) })
-        waitForText("MacBook Pro rejected access")
+        waitForText("MacBook Pro refused access")
         composeRule.onNodeWithText("ratelimit.go").assertIsDisplayed()
         composeRule.onNodeWithText("Retry").assertIsDisplayed()
     }
 
     @Test
-    fun aComputerWithoutANameIsTheHost() {
+    fun aComputerWithoutANameIsYours() {
         show(FILE, language = AppLanguage.ZH_HANS, host = null, resolver = { throw EmbedSignInException(isHostRefusal = true) })
-        waitForText("主机拒绝了访问")
+        waitForText("你的电脑拒绝了访问")
     }
 
     @Test
     fun pictureSaysThatTheGoogleSignInExpired() {
         show(PICTURE, language = AppLanguage.ZH_HANS, resolver = { throw EmbedSignInException(isHostRefusal = false) })
-        waitForText("Google 登录已过期")
+        waitForText("Google 登录已过期。请重新登录，然后重试。")
         composeRule.onNodeWithText("重试").assertIsDisplayed()
     }
 
@@ -173,13 +173,13 @@ class EmbedSignInAndVideoUiTest {
             host = EmbedHost(name = "MacBook Pro", isOnline = false),
             resolver = { throw EmbedSignInException(isHostRefusal = false) },
         )
-        waitForText("Google sign-in expired")
+        waitForText(GOOGLE_EXPIRED)
     }
 
     @Test
     fun anyOtherFailureReadsAsBefore() {
         show(PAGE, resolver = { throw IllegalStateException("host error") })
-        waitForText("Couldn't load it from MacBook Pro")
+        waitForText("Couldn’t load it from MacBook Pro")
     }
 
     // endregion
@@ -301,6 +301,7 @@ class EmbedSignInAndVideoUiTest {
     // endregion
 
     private companion object {
+        const val GOOGLE_EXPIRED = "Your Google sign-in has expired. Sign in again, then retry."
         const val PAGE = "<agent-embed src=\"file:///w/report.html\"></agent-embed>"
         const val FILE = "<agent-embed src=\"file:///w/ratelimit.go\"></agent-embed>"
         const val PICTURE = "![p99](file:///w/load-test-p99.png)"

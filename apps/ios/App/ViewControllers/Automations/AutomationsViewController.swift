@@ -30,7 +30,7 @@ public struct AutomationsViewController: View {
             switch self {
             case .all: return lang.t("All", "全部")
             case .scheduled: return lang.t("Scheduled", "定时")
-            case .alwaysOn: return lang.t("Always On", "常驻")
+            case .alwaysOn: return PocketIonWords.alwaysOn(lang)
             case .paused: return lang.t("Paused", "已暂停")
             }
         }
@@ -45,9 +45,12 @@ public struct AutomationsViewController: View {
     @State private var isPausedResumed: Bool = false
     @State private var isShowingEditorSheet: Bool = false
     @State private var isShowingGoogleSignIn: Bool = false
+    /// The grey rows have the room: automations that came in the meantime wait with them.
+    @State private var isShowingBars = false
     @State private var sectionFilter: AutomationSectionFilter = .all
     @State private var deletingAutomation: AutomationItem? = nil
-    @State private var isPullRefreshing: Bool = false
+    /// The card whose Retry runs.
+    @State private var retriedContent: PageContent? = nil
 
     @State private var scheduledAutomations: [ScheduledAutomationCardModel] = [
         ScheduledAutomationCardModel(
@@ -132,7 +135,7 @@ public struct AutomationsViewController: View {
             return hostLabel(displayName, isOnline: isOnline)
         }
         if pairedHosts.count > 1 && !store.isCloudOnlyConnected {
-            return hostLabel(lang.t("All hosts", "全部主机"), isOnline: !onlineHosts.isEmpty)
+            return hostLabel(PocketIonWords.allComputers(lang), isOnline: !onlineHosts.isEmpty)
         }
         let isActiveHostOnline = store.isLocalHostOnline(
             instanceId: store.activeHost.instanceId,
@@ -140,15 +143,15 @@ public struct AutomationsViewController: View {
         )
         if isActiveHostOnline { return hostLabel(store.activeHost.hostname, isOnline: true) }
         if let online = onlineHosts.first { return hostLabel(online.hostname, isOnline: true) }
-        if store.isCloudOnlyConnected { return hostLabel(lang.t("Cloud", "云端"), isOnline: true) }
+        if store.isCloudOnlyConnected { return hostLabel(PocketIonWords.cloud(lang), isOnline: true) }
         return hostLabel(store.activeHost.hostname, isOnline: false)
     }
 
     /// An online computer is just its name; only a missing one gets a word and a colour.
     private func hostLabel(_ name: String, isOnline: Bool) -> (name: String, slot: PocketIonAccentSlot) {
-        let shown = name.isEmpty ? lang.t("Host", "主机") : name
+        let shown = PocketIonComputerWords.label(name, lang)
         guard !isOnline else { return (shown, .emerald) }
-        return (lang.t("\(shown) · Offline", "\(shown) · 离线"), .amber)
+        return ("\(shown) · \(PocketIonWords.offline(lang))", .amber)
     }
 
     @ViewBuilder
@@ -181,9 +184,9 @@ public struct AutomationsViewController: View {
             return nil
         }
         if origin == DirectOnePlatformCodec.cloudTriggerOriginUuid {
-            return lang.t("Cloud", "云端")
+            return PocketIonWords.cloud(lang)
         }
-        return store.automationHostName(originInstanceUuid: origin)
+        return store.automationHostName(originInstanceUuid: origin).map { PocketIonComputerWords.label($0, lang) }
     }
 
     public var body: some View {
@@ -199,7 +202,7 @@ public struct AutomationsViewController: View {
                 }
             }
             .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s10)
+            .padding(.top, TopBarPolicy.contentTop())
             .padding(.bottom, PocketIonSpacing.s28)
             .antigravityPullToRefreshStyle()
         }
@@ -209,8 +212,6 @@ public struct AutomationsViewController: View {
             pageBar
         }
         .antigravityRefreshable {
-            isPullRefreshing = true
-            defer { isPullRefreshing = false }
             await store.refreshAutomationsFromPull()
         }
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
@@ -251,13 +252,11 @@ public struct AutomationsViewController: View {
             store.handleForegroundReturnForCloudTriggerOAuth()
         }
         .task(id: store.cloudTriggerAuthNotice) {
-            guard let notice = store.cloudTriggerAuthNotice,
-                  !notice.isEmpty,
-                  !store.cloudTriggerAuthNoticeIsError else { return }
-            try? await Task.sleep(nanoseconds: 6_000_000_000)
-            if !Task.isCancelled && store.cloudTriggerAuthNotice == notice {
-                store.clearCloudTriggerAuthNotice()
-            }
+            // An error stays until it is closed.
+            guard store.cloudTriggerAuthNotice != nil, !store.cloudTriggerAuthNoticeIsError else { return }
+            try? await Task.sleep(for: .milliseconds(PocketIonSpec.Toast.notice))
+            guard !Task.isCancelled else { return }
+            store.clearCloudTriggerAuthNotice()
         }
         .sheet(isPresented: $isShowingEditorSheet) {
             AutomationEditorSheetView(
@@ -265,32 +264,14 @@ public struct AutomationsViewController: View {
                 initialPromptSeed: quickPromptText,
                 onDismiss: { isShowingEditorSheet = false }
             )
-            .pocketIonModalSheetPresentation(preset: .largeOnly)
         }
-        .automationSignInSheet(isPresented: $isShowingGoogleSignIn, store: store)
-        .alert(
-            lang.t("Delete Task", "删除任务"),
-            isPresented: Binding(
-                get: { deletingAutomation != nil },
-                set: { if !$0 { deletingAutomation = nil } }
-            ),
-            presenting: deletingAutomation
-        ) { target in
-            Button(lang.t("Delete", "删除"), role: .destructive) {
-                store.deleteAutomation(target.id)
-                deletingAutomation = nil
-            }
-            Button(lang.t("Cancel", "取消"), role: .cancel) {
-                deletingAutomation = nil
-            }
-        } message: { target in
-            Text(
-                lang.t(
-                    "Are you sure you want to delete \"\(target.title)\"? Existing conversation history will remain intact.",
-                    "确定要删除“\(target.title)”吗？已有对话记录将保留。"
-                )
-            )
-        }
+        .googleSignInSheet(isPresented: $isShowingGoogleSignIn, store: store)
+        .pocketIonAlert(
+            $deletingAutomation,
+            language: lang,
+            words: { .deleteAutomation(name: $0.title, language: lang) },
+            onConfirm: { store.deleteAutomation($0.id) }
+        )
     }
 
     // MARK: - 1. Page Bar (UE v2-ds-pages: sidebar, title, plus)
@@ -311,7 +292,7 @@ public struct AutomationsViewController: View {
             AntigravityGlassIconButton(
                 systemImage: "sidebar.left",
                 diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                iconSize: PocketIonMetrics.IconSize.toolbar,
+                iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
                 accessibilityLabel: lang.t("Open sidebar", "打开侧边栏"),
                 accessibilityIdentifier: PocketIonAccessibilityID.Home.sidebarButton
             ) {
@@ -325,8 +306,8 @@ public struct AutomationsViewController: View {
             AntigravityGlassIconButton(
                 systemImage: "plus",
                 diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                iconSize: PocketIonMetrics.IconSize.toolbar - 1,
-                accessibilityLabel: lang.t("New Automation", "新建自动化"),
+                iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
+                accessibilityLabel: PocketIonWords.newAutomation(lang),
                 accessibilityIdentifier: "btn-automations-new"
             ) {
                 isShowingEditorSheet = true
@@ -364,9 +345,9 @@ public struct AutomationsViewController: View {
                 selectHostScopeDeferred(.allHosts)
             } label: {
                 if store.selectedHostScope == .allHosts {
-                    Label(lang.t("All hosts", "全部主机"), systemImage: "checkmark")
+                    Label(PocketIonWords.allComputers(lang), systemImage: "checkmark")
                 } else {
-                    Text(lang.t("All hosts", "全部主机"))
+                    Text(PocketIonWords.allComputers(lang))
                 }
             }
 
@@ -380,14 +361,15 @@ public struct AutomationsViewController: View {
                     return false
                 }()
                 let isOnline = store.isLocalHostOnline(instanceId: host.instanceId, hostname: host.hostname)
-                let statusSuffix = isOnline ? "" : lang.t(" (Offline)", "（离线）")
+                let name = PocketIonComputerWords.label(host.hostname, lang)
+                let statusSuffix = isOnline ? "" : lang.t(" (\(PocketIonWords.offline(lang)))", "（\(PocketIonWords.offline(lang))）")
                 Button {
                     selectHostScopeDeferred(.localHost(id: host.instanceId, name: host.hostname))
                 } label: {
                     if isSelected {
-                        Label("\(host.hostname)\(statusSuffix)", systemImage: "checkmark")
+                        Label(name + statusSuffix, systemImage: "checkmark")
                     } else {
-                        Text("\(host.hostname)\(statusSuffix)")
+                        Text(name + statusSuffix)
                     }
                 }
             }
@@ -402,7 +384,7 @@ public struct AutomationsViewController: View {
         let trimmed = quickPromptText.trimmingCharacters(in: .whitespacesAndNewlines)
         return PocketIonGroupedCard {
             VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
-                Text(lang.t("Create with Prompt", "用提示词创建"))
+                Text(lang.t("Create with a prompt", "用提示词创建"))
                     .pocketIonFont(.footnote, maxPointSize: 16)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
 
@@ -508,30 +490,26 @@ public struct AutomationsViewController: View {
 
     /// Paused is said by its section; the row only offers the way out of it.
     private func resumeButton(accessibilityIdentifier: String, action: @escaping () -> Void) -> some View {
-        Button {
-            action()
-        } label: {
-            Text(lang.t("Resume", "恢复"))
-                .pocketIonFont(.footnoteSemibold, maxPointSize: 16)
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .lineLimit(1)
-                .padding(.horizontal, PocketIonSpacing.s14)
-                .frame(height: PocketIonMetrics.FilterPill.height)
-                .background(Capsule().fill(AntigravityTheme.surfaceWell))
-                .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.97, pressedOpacity: 0.86))
-        .accessibilityIdentifier(accessibilityIdentifier)
+        PocketIonCapsuleButton(
+            lang.t("Resume", "恢复"),
+            role: .secondary,
+            size: .compact,
+            accessibilityIdentifier: accessibilityIdentifier,
+            action: action
+        )
     }
 
     // MARK: - 4. Live Backend Automations View (Board 118 + Shipped Cloud / Always-On Parity)
 
     @ViewBuilder
     private var liveAutomationsBody: some View {
-        if let err = store.automationsErrorText, !err.isEmpty {
+        let content = pageContent
+        // The card below says why the list is not here. The same thing twice on a page reads like two problems.
+        let hasFailureCard = content == .refused || content == .offline || content == .failed
+        let isAboutAnAction = store.automationsErrorAutomationId != nil
+        if let err = store.automationsErrorText, !err.isEmpty, isAboutAnAction || !hasFailureCard {
             automationErrorBanner(err)
-        } else if showsUnavailableHostsNotice {
+        } else if showsUnavailableHostsNotice, !hasFailureCard {
             automationErrorBanner(
                 unavailableHostsMessage,
                 needsSignIn: !store.signInRequiredAutomationHostNames.isEmpty
@@ -539,17 +517,23 @@ public struct AutomationsViewController: View {
         }
 
         if let issue = store.automationSetupIssue {
-            dismissibleNotice(
-                issue.message(in: store.appearancePreferences.language),
-                systemImage: "exclamationmark.triangle.fill",
-                slot: .coral,
+            PocketIonStatusBanner(
+                title: issue.message(in: lang, computer: setupIssueComputerName(issue)),
+                tone: .warning,
+                language: lang,
                 accessibilityIdentifier: "banner-automation-setup-issue",
                 onDismiss: store.dismissAutomationSetupIssue
             )
         }
 
         if let notice = store.cloudTriggerAuthNotice, !notice.isEmpty {
-            cloudTriggerAuthNoticeBanner(notice, isError: store.cloudTriggerAuthNoticeIsError)
+            PocketIonStatusBanner(
+                title: localizedCloudTriggerNotice(notice),
+                tone: store.cloudTriggerAuthNoticeIsError ? .error : .warning,
+                language: lang,
+                accessibilityIdentifier: "banner-cloud-trigger-auth-notice",
+                onDismiss: store.clearCloudTriggerAuthNotice
+            )
         }
 
         if store.cloudTriggerAuthState.needsOAuthConsent(for: store.automations) {
@@ -561,18 +545,17 @@ public struct AutomationsViewController: View {
             }
         }
 
-        if store.automations.isEmpty {
+        if store.automations.isEmpty || isShowingBars {
             if !store.hasPairedBackend && !store.isLiveBackendConnected {
                 PocketIonStateCard(
-                    systemImage: "bolt.slash.fill",
-                    slot: .amber,
-                    title: lang.t("Pair a Host to Use Automations", "配对主机以使用自动化"),
+                    systemImage: "desktopcomputer",
+                    slot: .neutral,
+                    title: PocketIonWords.noneYet(lang.t("computer", "电脑"), lang),
                     message: lang.t(
-                        "Connect to Antigravity Desktop in Settings to view, create, and trigger scheduled Automations.",
-                        "请在“设置”中连接 Antigravity 桌面端，以查看、创建和触发定时自动化任务。"
+                        "Connect one to see and start automations.",
+                        "连接电脑后即可查看和启动自动化。"
                     ),
-                    actionTitle: lang.t("Open Settings", "打开设置"),
-                    actionRole: .prominent
+                    actionTitle: lang.t("Open settings", "打开设置")
                 ) {
                     onSelectTab?(.settings)
                 }
@@ -582,23 +565,25 @@ public struct AutomationsViewController: View {
                 }
                 createWithPromptCard
 
-                if store.isLoadingAutomations && !isPullRefreshing {
-                    syncingIndicatorRow
-                } else if store.hasCompleteAutomationList {
-                    emptyAutomationsCard
-                } else if !store.hasLoadedAutomations {
-                    if (store.automationsErrorText ?? "").isEmpty { notLoadedRow }
-                } else if !store.offlineAutomationHostNames.isEmpty {
-                    offlineHostsRow
+                PocketIonLoadingContent(
+                    isLoading: content == .bars,
+                    says: PocketIonComputerWords.connectingTo(computers([]), lang),
+                    wayOut: (PocketIonWords.retry(lang), retryLoad),
+                    isShowing: $isShowingBars
+                ) {
+                    PocketIonSkeletonListCard(
+                        label: lang.t("automations", "自动化"),
+                        lines: 2,
+                        hasLead: true,
+                        identifier: "automations-syncing-indicator"
+                    )
+                } content: {
+                    stateCard(content)
                 }
             }
         } else {
             if showsFilters { filterPillsStrip }
             createWithPromptCard
-
-            if store.isLoadingAutomations && !isPullRefreshing {
-                syncingIndicatorRow
-            }
 
             let showScheduled = (activeFilter == .all || activeFilter == .scheduled) && !store.scheduledAutomations.isEmpty
             let showAlwaysOn = (activeFilter == .all || activeFilter == .alwaysOn) && !store.alwaysOnAutomations.isEmpty
@@ -649,6 +634,11 @@ public struct AutomationsViewController: View {
         }
     }
 
+    /// Empty when the list doesn't say where it runs.
+    private func setupIssueComputerName(_ issue: AutomationSetupIssue) -> String {
+        store.automations.first { $0.id == issue.automationId }.map(store.automationComputerName) ?? ""
+    }
+
     private var showsUnavailableHostsNotice: Bool {
         let hasUnreadHosts = !store.unavailableAutomationHostNames.isEmpty
             || !store.signInRequiredAutomationHostNames.isEmpty
@@ -658,77 +648,128 @@ public struct AutomationsViewController: View {
     private var unavailableHostsMessage: String {
         let signInNames = store.signInRequiredAutomationHostNames
         if !signInNames.isEmpty {
-            return lang.t(
-                "Sign in to Google again to load automations on \(signInNames.joined(separator: ", ")).",
-                "请重新登录 Google，以加载 \(signInNames.joined(separator: "、")) 上的自动化任务。"
+            return sentence(
+                lang.t(
+                    "Sign in to Google again to load automations on {name}.",
+                    "请重新登录 Google，以加载 {name} 上的自动化。"
+                ),
+                about: signInNames
             )
         }
-        let names = store.unavailableAutomationHostNames
-        return lang.t(
-            "Couldn't refresh automations on \(names.joined(separator: ", ")). Showing the last known list.",
-            "未能刷新 \(names.joined(separator: "、")) 上的自动化任务，当前显示上次的结果。"
+        return sentence(
+            lang.t(
+                "Couldn’t refresh automations on {name}. Showing the last known list.",
+                "无法刷新 {name} 上的自动化，当前显示上次的结果。"
+            ),
+            about: store.unavailableAutomationHostNames
         )
     }
 
-    private var notLoadedRow: some View {
-        PocketIonGroupedCard {
-            PocketIonListRow(
-                title: lang.t("Automations haven't loaded yet", "自动化任务尚未加载"),
-                subtitle: lang.t("Waiting for a connection to the host.", "正在等待与主机建立连接。")
-            ) {
-                PocketIonCapsuleButton(lang.t("Retry", "重试"), role: .secondary, size: .compact) {
-                    Task { await store.refreshAutomations() }
-                }
+    /// All these computers in one sentence. Empty when none has a name.
+    private func joined(_ computers: [String]) -> String {
+        let known = computers.compactMap(PocketIonComputerWords.name)
+        let others = known.isEmpty || known.count == computers.count ? [] : [lang.t("another computer", "另一台电脑")]
+        return (known + others).joined(separator: lang.t(", ", "、"))
+    }
+
+    private func sentence(_ sentence: String, about computers: [String]) -> String {
+        PocketIonComputerWords.fill(sentence, joined(computers), lang)
+    }
+
+    private var pageContent: PageContent {
+        // A computer the app has no way to can't say that it is offline.
+        let hasNoWay = !store.hasLoadedAutomations && !store.isLiveBackendConnected && !store.isConnectingNow
+        return PageContent.of(
+            hasContent: !store.automations.isEmpty,
+            answered: store.hasCompleteAutomationList,
+            offline: !store.offlineAutomationHostNames.isEmpty || hasNoWay,
+            failure: loadFailure
+        ).orStays(retriedContent)
+    }
+
+    private var loadFailure: SheetListFailure? {
+        if !store.signInRequiredAutomationHostNames.isEmpty || store.isAutomationsAuthExpired {
+            return SheetListFailure(kind: .signIn, isHostRefusal: store.activeHost.channel != .cloudRelay)
+        }
+        if let failure = store.automationsLoadFailure { return failure }
+        let hasSilentHost = store.didLastAutomationsReadFail || !store.unavailableAutomationHostNames.isEmpty
+        return hasSilentHost ? SheetListFailure(kind: .noAnswer) : nil
+    }
+
+    private func retryLoad() {
+        let content = pageContent
+        retriedContent = content == .bars ? nil : content
+        Task {
+            store.askAgainNow()
+            await store.refreshAutomationsFromPull()
+            retriedContent = nil
+        }
+    }
+
+    /// Without names it is the one computer the page is about. Empty when that has none, or when there is more than one.
+    private func computers(_ names: [String]) -> String {
+        guard names.isEmpty else { return joined(names) }
+        if case .localHost(let id, let name) = store.selectedHostScope {
+            return store.resolvedHostName(forInstanceUuid: id, fallback: name)
+        }
+        return store.pairedLocalHosts.count > 1 ? "" : store.activeHost.hostname
+    }
+
+    /// No automations to show: why, or what comes here.
+    @ViewBuilder
+    private func stateCard(_ content: PageContent) -> some View {
+        switch content {
+        case .offline where store.offlineAutomationHostNames.count > 1:
+            PocketIonStateCard(
+                systemImage: "wifi.slash",
+                slot: .neutral,
+                title: PocketIonWords.couldnt(whatLoads, lang),
+                message: joined(store.offlineAutomationHostNames).isEmpty
+                    ? lang.t("Your computers are offline.", "你的电脑都已离线。")
+                    : sentence(lang.t("{name} are offline.", "{name} 已离线。"), about: store.offlineAutomationHostNames),
+                actionTitle: PocketIonWords.retry(lang),
+                isWorking: retriedContent != nil,
+                onAction: retryLoad
+            )
+            .accessibilityIdentifier("automations-hosts-offline")
+        case .refused, .offline, .failed:
+            let isSignIn = loadFailure?.kind == .signIn
+            let names = if content == .offline {
+                store.offlineAutomationHostNames
+            } else {
+                isSignIn ? store.signInRequiredAutomationHostNames : store.unavailableAutomationHostNames
             }
-        }
-        .accessibilityIdentifier("automations-not-loaded")
-    }
-
-    private var offlineHostsRow: some View {
-        let names = store.offlineAutomationHostNames
-        return PocketIonGroupedCard {
-            PocketIonListRow(
-                title: lang.t("No automations to show", "暂无可显示的自动化任务"),
-                subtitle: lang.t(
-                    "Can't read automations on \(names.joined(separator: ", ")) while offline.",
-                    "\(names.joined(separator: "、")) 离线，无法读取其自动化任务。"
-                )
+            LoadFailedCard(
+                store: store,
+                content: content,
+                computer: computers(names),
+                what: whatLoads,
+                failure: loadFailure,
+                isWorking: retriedContent != nil,
+                onRetry: retryLoad
             )
-        }
-        .accessibilityIdentifier("automations-hosts-offline")
-    }
-
-    private var emptyAutomationsCard: some View {
-        PocketIonStateCard(
-            systemImage: "clock.fill",
-            slot: .violet,
-            title: lang.t("No automations yet", "暂无自动化任务"),
-            message: lang.t(
-                "Run a prompt on a schedule, like a morning summary of yesterday's changes. Runs show up here.",
-                "按计划定时执行提示词，例如每天早上汇总昨天的变更。运行记录将显示在此处。"
-            ),
-            actionTitle: lang.t("New Automation", "新建自动化"),
-            actionSystemImage: "plus",
-            actionRole: .prominent
-        ) {
-            isShowingEditorSheet = true
-        }
-        .accessibilityIdentifier("btn-empty-new-automation")
-    }
-
-    private var syncingIndicatorRow: some View {
-        HStack(spacing: PocketIonSpacing.s8) {
-            PocketIonRingSpinner(
-                isLoading: true,
-                size: PocketIonMetrics.Progress.inlineRingSize,
-                tint: AntigravityTheme.brandRingStroke
+            .accessibilityIdentifier(
+                content == .offline
+                    ? "automations-hosts-offline"
+                    : isSignIn ? "automations-refused-card" : "automations-not-loaded"
             )
-            Text(lang.t("Syncing automations…", "正在同步自动化任务…"))
-                .pocketIonFont(.footnote, maxPointSize: 15)
-                .foregroundStyle(AntigravityTheme.inkSecondary)
+        case .empty:
+            PocketIonStateCard(
+                systemImage: "clock.fill",
+                slot: .violet,
+                title: PocketIonWords.noneYet(lang.t("automations", "自动化"), lang),
+                message: lang.t("Say what should run, and when.", "说说要做什么、什么时候做。"),
+                actionTitle: PocketIonWords.newAutomation(lang),
+                actionIdentifier: "btn-empty-new-automation"
+            ) {
+                isShowingEditorSheet = true
+            }
+        case .content, .noMatches, .bars:
+            EmptyView()
         }
-        .accessibilityIdentifier("automations-syncing-indicator")
     }
+
+    private var whatLoads: String { lang.t("load automations", "加载自动化") }
 
     private func compactScheduleSubtitle(for item: AutomationItem) -> TimedText {
         if item.needsReview, item.section != .scheduled, !item.lastRunText.isEmpty {
@@ -786,7 +827,7 @@ public struct AutomationsViewController: View {
             Button {
                 store.triggerAutomationNow(item.id)
             } label: {
-                Label(lang.t("Run Now", "立即运行"), systemImage: "play")
+                Label(PocketIonWords.runNow(lang), systemImage: "play")
             }
             Button {
                 store.pauseAutomation(item.id)
@@ -797,7 +838,7 @@ public struct AutomationsViewController: View {
             Button(role: .destructive) {
                 deletingAutomation = item
             } label: {
-                Label(lang.t("Delete", "删除"), systemImage: "trash")
+                Label(PocketIonWords.delete(lang), systemImage: "trash")
             }
         } preview: {
             CompactContextPreviewCard(
@@ -841,7 +882,7 @@ public struct AutomationsViewController: View {
             Button(role: .destructive) {
                 deletingAutomation = item
             } label: {
-                Label(lang.t("Delete", "删除"), systemImage: "trash")
+                Label(PocketIonWords.delete(lang), systemImage: "trash")
             }
         } preview: {
             CompactContextPreviewCard(
@@ -885,7 +926,7 @@ public struct AutomationsViewController: View {
             Button(role: .destructive) {
                 deletingAutomation = item
             } label: {
-                Label(lang.t("Delete", "删除"), systemImage: "trash")
+                Label(PocketIonWords.delete(lang), systemImage: "trash")
             }
         } preview: {
             CompactContextPreviewCard(
@@ -898,77 +939,39 @@ public struct AutomationsViewController: View {
         .accessibilityIdentifier("automation-card-\(item.id)")
     }
 
-    // MARK: - 5. Live Cloud Trigger & Error Banners (Preserved in v2 DS Styling)
+    // MARK: - 5. Banners
 
     private func automationErrorBanner(_ message: String, needsSignIn: Bool = false) -> some View {
         let authExpired = (isAuthExpired || needsSignIn) && store.activeHost.channel == .cloudRelay
-        let slot: PocketIonAccentSlot = .coral
-        return HStack(alignment: .top, spacing: PocketIonSpacing.s10) {
-            Image(systemName: authExpired ? "person.crop.circle.badge.exclamationmark" : "exclamationmark.triangle.fill")
-                .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
-                .foregroundStyle(slot.glyphColor)
-                .padding(.top, PocketIonSpacing.s2)
-
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-                Text(message)
-                    .pocketIonFont(.footnote, maxPointSize: 16)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .fixedSize(horizontal: false, vertical: true)
-
+        return PocketIonStatusBanner(
+            title: message,
+            tone: .error,
+            language: lang,
+            accessibilityIdentifier: "automations-error-banner",
+            actionTitle: authExpired ? lang.t("Sign in", "重新登录") : PocketIonWords.retry(lang),
+            actionIdentifier: authExpired ? "btn-automations-sign-in" : "btn-retry-automations",
+            isActionWorking: !authExpired && store.isLoadingAutomations,
+            onAction: {
                 if authExpired {
-                    PocketIonCapsuleButton(
-                        lang.t("Sign in to Google", "重新登录 Google"),
-                        role: .prominent,
-                        size: .compact
-                    ) {
-                        isShowingGoogleSignIn = true
-                    }
+                    isShowingGoogleSignIn = true
                 } else {
-                    PocketIonCapsuleButton(
-                        lang.t("Retry", "重试"),
-                        role: .secondary,
-                        size: .compact
-                    ) {
-                        Task { await store.refreshAutomations() }
-                    }
+                    Task { await store.refreshAutomations() }
                 }
-            }
-
-            Spacer(minLength: PocketIonSpacing.s4)
-
-            Button {
-                store.dismissAutomationsError()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: PocketIonMetrics.IconSize.inline - 1, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-                    .frame(width: 28, height: 28)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(PocketIonSpacing.s12)
-        .background(
-            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                .fill(slot.softCarrierFill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                .strokeBorder(slot.swatchColor.opacity(0.30), lineWidth: 1)
+            },
+            onDismiss: store.dismissAutomationsError
         )
     }
 
     private func localizedCloudTriggerNotice(_ raw: String) -> String {
         switch raw {
-        case "Refreshed credentials for all automations.":
-            return lang.t("Refreshed credentials for all automations.", "已刷新全部自动化任务的凭证。")
         case "Account connection was not completed.":
             return lang.t("Account connection was not completed.", "账号关联尚未完成。")
         case "Failed to refresh credentials":
-            return lang.t("Failed to refresh credentials", "刷新凭证失败。")
+            return PocketIonWords.couldnt(lang.t("refresh credentials", "刷新凭证"), lang)
         case "OAuth authorization URL is not available for remote automations.":
             return lang.t(
-                "OAuth authorization URL is not available for remote automations.",
-                "当前无法获取云端自动化授权链接，请稍后重试或在网页端完成关联。"
+                "Couldn’t open the sign-in page for Cloud automations. Retry later.",
+                "无法打开云端自动化的授权页面。请稍后重试，或在网页端完成关联。"
             )
         default:
             return raw
@@ -983,153 +986,46 @@ public struct AutomationsViewController: View {
                 let zhNames = pendingNames.joined(separator: "、")
                 return lang.t(
                     "Connect an account for \(enNames) so the agent can run automations while you're offline.",
-                    "关联 \(zhNames) 账号，以便在你离线时运行云端自动化任务。"
+                    "关联 \(zhNames) 账号，以便在你离线时运行云端自动化。"
                 )
             }
             return lang.t(
                 "Connect an account so the agent can run automations while you're offline.",
-                "关联账号，以便在你离线时运行云端自动化任务。"
+                "关联账号，以便在你离线时运行云端自动化。"
             )
         }()
-        let isBusy = store.isAuthorizingCloudTriggers
-        return HStack(alignment: .center, spacing: PocketIonSpacing.s10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
-                .foregroundStyle(PocketIonAccentSlot.amber.glyphColor)
-
-            Text(message)
-                .pocketIonFont(.footnote, maxPointSize: 16)
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            PocketIonCapsuleButton(
-                isBusy ? lang.t("Refreshing…", "正在关联…") : lang.t("Connect", "关联"),
-                role: .secondary,
-                size: .compact,
-                isLoading: isBusy,
-                accessibilityIdentifier: "btn-cloud-trigger-oauth-connect"
-            ) {
+        return PocketIonStatusBanner(
+            title: message,
+            tone: .info,
+            language: lang,
+            accessibilityIdentifier: "banner-cloud-trigger-oauth-consent",
+            actionTitle: lang.t("Connect", "关联"),
+            actionIdentifier: "btn-cloud-trigger-oauth-connect",
+            isActionWorking: store.isAuthorizingCloudTriggers,
+            onAction: {
                 Task {
                     if let url = await store.beginCloudTriggerOAuthAuthorization() {
                         openURL(url)
                     }
                 }
             }
-            .disabled(isBusy)
-        }
-        .padding(.horizontal, PocketIonSpacing.s12)
-        .padding(.vertical, PocketIonSpacing.s10)
-        .background(
-            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                .fill(PocketIonAccentSlot.amber.softCarrierFill)
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                .strokeBorder(PocketIonAccentSlot.amber.swatchColor.opacity(0.28), lineWidth: 1)
-        )
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("banner-cloud-trigger-oauth-consent")
     }
 
     private func cloudTriggerCredentialExpiryBanner(status: TriggerCredentialExpiryStatus) -> some View {
-        let isExpired = (status == .expired)
-        let slot: PocketIonAccentSlot = isExpired ? .coral : .amber
-        let message = isExpired
-            ? lang.t("Credentials for one or more automations have expired.", "一个或多个云端自动化任务的凭证已过期。")
-            : lang.t("Credentials for one or more automations expire in less than a week.", "一个或多个云端自动化任务的凭证将在一周内过期。")
-        let isBusy = store.isRenewingTriggerCredentials
-        return HStack(alignment: .center, spacing: PocketIonSpacing.s10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
-                .foregroundStyle(slot.glyphColor)
-
-            Text(message)
-                .pocketIonFont(.footnote, maxPointSize: 16)
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            PocketIonCapsuleButton(
-                isBusy ? lang.t("Refreshing…", "刷新中…") : lang.t("Refresh", "刷新凭证"),
-                role: .secondary,
-                size: .compact,
-                isLoading: isBusy,
-                accessibilityIdentifier: "btn-cloud-trigger-renew-credentials"
-            ) {
-                Task { await store.renewAllCloudTriggerCredentials() }
-            }
-            .disabled(isBusy)
-        }
-        .padding(.horizontal, PocketIonSpacing.s12)
-        .padding(.vertical, PocketIonSpacing.s10)
-        .background(
-            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                .fill(slot.softCarrierFill)
+        let isExpired = status == .expired
+        return PocketIonStatusBanner(
+            title: isExpired
+                ? lang.t("Credentials for one or more automations have expired.", "一个或多个云端自动化的凭证已过期。")
+                : lang.t("Credentials for one or more automations expire in less than a week.", "一个或多个云端自动化的凭证将在一周内过期。"),
+            tone: isExpired ? .error : .warning,
+            language: lang,
+            accessibilityIdentifier: "banner-cloud-trigger-credential-expiry",
+            actionTitle: lang.t("Refresh", "刷新凭证"),
+            actionIdentifier: "btn-cloud-trigger-renew-credentials",
+            isActionWorking: store.isRenewingTriggerCredentials,
+            onAction: { Task { await store.renewAllCloudTriggerCredentials() } }
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                .strokeBorder(slot.swatchColor.opacity(0.28), lineWidth: 1)
-        )
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("banner-cloud-trigger-credential-expiry")
-    }
-
-    private func cloudTriggerAuthNoticeBanner(_ notice: String, isError: Bool) -> some View {
-        let isSuccess = notice == "Refreshed credentials for all automations."
-        let slot: PocketIonAccentSlot = isError ? .coral : (isSuccess ? .emerald : .amber)
-        let icon = isError ? "exclamationmark.triangle.fill" : (isSuccess ? "checkmark.circle.fill" : "info.circle.fill")
-        return dismissibleNotice(
-            localizedCloudTriggerNotice(notice),
-            systemImage: icon,
-            slot: slot,
-            accessibilityIdentifier: "banner-cloud-trigger-auth-notice",
-            onDismiss: store.clearCloudTriggerAuthNotice
-        )
-    }
-
-    /// A line in the list that the user can close.
-    private func dismissibleNotice(
-        _ text: String,
-        systemImage: String,
-        slot: PocketIonAccentSlot,
-        accessibilityIdentifier: String,
-        onDismiss: @escaping () -> Void
-    ) -> some View {
-        HStack(alignment: .center, spacing: PocketIonSpacing.s10) {
-            Image(systemName: systemImage)
-                .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
-                .foregroundStyle(slot.glyphColor)
-
-            Text(text)
-                .pocketIonFont(.footnote, maxPointSize: 16)
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            Button {
-                onDismiss()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: PocketIonMetrics.IconSize.inline - 1, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-                    .frame(width: 28, height: 28)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(lang.t("Dismiss", "关闭"))
-        }
-        .padding(.horizontal, PocketIonSpacing.s12)
-        .padding(.vertical, PocketIonSpacing.s10)
-        .background(
-            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                .fill(slot.softCarrierFill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                .strokeBorder(slot.swatchColor.opacity(0.28), lineWidth: 1)
-        )
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(accessibilityIdentifier)
     }
 
     private func createInlineAutomation() {

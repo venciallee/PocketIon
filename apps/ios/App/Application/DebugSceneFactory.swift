@@ -266,6 +266,12 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case sidebarPinned = "UE01E_SIDEBAR_PINNED"
     case sidebarOffline = "UE01F_SIDEBAR_OFFLINE"
     case sidebarFolded = "UE01G_SIDEBAR_FOLDED"
+    case newAutomation = "UE06_NEW_AUTOMATION"
+    case newAutomationOffline = "UE06_NEW_AUTOMATION_OFFLINE"
+    case newAutomationNoInternet = "UE06_NEW_AUTOMATION_NO_INTERNET"
+    case newConversation = "UE06_NEW_CONVERSATION"
+    case newConversationOffline = "UE06_NEW_CONVERSATION_OFFLINE"
+    case newConversationOneComputer = "UE06_NEW_CONVERSATION_ONE_COMPUTER"
     case conversationOverview = "UE07C_CONVERSATION_OVERVIEW"
     case artifactsLoading = "UE07C_ARTIFACTS_LOADING"
     case artifactsEmpty = "UE07C_ARTIFACTS_EMPTY"
@@ -279,17 +285,59 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case sheetFewLoads = "UE20_SHEET_FEW_LOADS"
     case sheetShort = "UE20_SHEET_SHORT"
     case sheetShortPinned = "UE20_SHEET_SHORT_PINNED"
+    case pickHome = "UE21_HOME"
+    case pickSearchNoMatches = "UE21_SEARCH_EMPTY"
+    case pickSearchNothing = "UE21_SEARCH_NOTHING"
+    case pickBranch = "UE21_BRANCH"
+    case pickBranchLoading = "UE21_BRANCH_LOADING"
+    case pickBranchFailed = "UE21_BRANCH_ERROR"
+    case pickBranchOffline = "UE21_BRANCH_OFFLINE"
+    case pickProject = "UE21_PROJECT"
+    case pickModel = "UE21_MODEL"
+    case pickModelLocked = "UE21_MODEL_LOCKED"
+    case activity = "UE22_ACTIVITY"
+    case activityOffline = "UE22_ACTIVITY_OFFLINE"
+    case activityFailed = "UE22_ACTIVITY_FAILED"
+    case swarmLoading = "UE22_SWARM_LOADING"
+    case folderMissing = "UE22_FOLDER_MISSING"
+    case location = "UE22_LOCATION"
+    case locationOffline = "UE22_LOCATION_OFFLINE"
+    case locationLong = "UE22_LOCATION_LONG"
+    case addContext = "UE22_CONTEXT"
+    case permissions = "UE22_PERMISSIONS"
+    case displayOptions = "UE22_DISPLAY_OPTIONS"
+    case compat = "UE22_COMPAT"
+    case sideQuestion = "UE22_SIDE_QUESTION"
+    case agentQuestion = "UE22_AGENT_QUESTION"
+    case newQuestion = "UE22_NEW_QUESTION"
+    case feedback = "UE22_FEEDBACK"
+    case commandOutput = "UE22_COMMAND_OUTPUT"
+    case fileChanges = "UE22_FILE_CHANGES"
+    case licences = "UE22_LICENCES"
+    case appUpdate = "UE22_APP_UPDATE"
     case modelUsage = "UE09B_MODEL_USAGE"
     case liveActivityLive = "UE13B_LIVE_ACTIVITY_LIVE"
+    case widgets = "UE13D_WIDGETS"
+    case islandNotice = "UE13E_ISLAND_NOTICE"
+    case islandNoticeLive = "UE13F_ISLAND_NOTICE_LIVE"
     case richMediaStress = "UE07D_RICH_MEDIA_STRESS"
     case markdownPreviewStress = "UE07I_MARKDOWN_PREVIEW_STRESS"
     case stepsRailRunning = "UE07E_STEPS_RAIL_RUNNING"
     case stepsRailDone = "UE07F_STEPS_RAIL_DONE"
     case stepsRailOpen = "UE07G_STEPS_RAIL_OPEN"
     case stepsRailWaiting = "UE07H_STEPS_RAIL_WAITING"
+    /// Which one is said by `--ui-popup`, see `PopupShowcaseScene`.
+    case popups = "UE23_POPUPS"
     case tableGroups = "UE07I_TABLE_GROUPS"
     case tableWide = "UE07J_TABLE_WIDE"
     case tableNames = "UE07K_TABLE_NAMES"
+    case partsButtons = "UE18_PARTS_BUTTONS"
+    case wordStates = "UE16_WORD_STATES"
+    case topOfList = "UE07L_TOP_OF_LIST"
+    case activitySwarm = "UE07M_ACTIVITY_SWARM"
+    case topBar = "UE18_TOP_BAR"
+    case artifactPage = "UE18B_ARTIFACT_PAGE"
+    case waitingAndEmpty = "UE18_WAITING_AND_EMPTY"
 
     public static func resolve(_ raw: String) -> ShowcaseSceneCase? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -341,6 +389,18 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .sidebarOffline
         case "ue01g", "sidebar-folded":
             return .sidebarFolded
+        case "ue06-new-automation", "new-automation":
+            return .newAutomation
+        case "ue06-new-automation-offline", "new-automation-offline":
+            return .newAutomationOffline
+        case "ue06-new-automation-no-internet", "new-automation-no-internet":
+            return .newAutomationNoInternet
+        case "ue06-new-conversation", "new-conversation":
+            return .newConversation
+        case "ue06-new-conversation-offline", "new-conversation-offline":
+            return .newConversationOffline
+        case "ue06-new-conversation-one-computer", "new-conversation-one-computer":
+            return .newConversationOneComputer
         case "ue07c", "conversation-overview", "overview":
             return .conversationOverview
         case "ue07c-loading", "artifacts-loading":
@@ -367,10 +427,54 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .sheetShort
         case "ue20-short-pinned", "sheet-short-pinned":
             return .sheetShortPinned
+        case "ue21-home":
+            return .pickHome
+        case "ue21-search-empty":
+            return .pickSearchNoMatches
+        case "ue21-search-nothing":
+            return .pickSearchNothing
+        case "ue21-branch":
+            return .pickBranch
+        case "ue21-branch-loading":
+            return .pickBranchLoading
+        case "ue21-branch-error":
+            return .pickBranchFailed
+        case "ue21-branch-offline":
+            return .pickBranchOffline
+        case "ue21-project":
+            return .pickProject
+        case "ue21-model":
+            return .pickModel
+        case "ue21-model-locked":
+            return .pickModelLocked
+        case "ue22-activity":
+            return .activity
+        case "ue22-activity-offline":
+            return .activityOffline
+        case "ue22-location":
+            return .location
+        case "ue22-location-offline":
+            return .locationOffline
+        case "ue22-location-long":
+            return .locationLong
+        case "ue22-context":
+            return .addContext
+        case "ue22-permissions":
+            return .permissions
+        case "ue22-display-options":
+            return .displayOptions
+        case "ue22-compat":
+            return .compat
         case "ue09b", "model-usage", "usage":
             return .modelUsage
         case "ue13b", "live-activity-live", "dynamic-island":
             return .liveActivityLive
+        case "ue13d", "widgets":
+            return .widgets
+        case "ue13e", "island-notice":
+            return .islandNotice
+        case "ue13f", "island-notice-live":
+            return .islandNoticeLive
         case "ue07d", "rich-media-stress", "rich-media":
             return .richMediaStress
         case "ue07i", "markdown-preview-stress", "markdown-preview":
@@ -383,12 +487,28 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .stepsRailOpen
         case "ue07h", "steps-rail-waiting":
             return .stepsRailWaiting
+        case "ue23", "popups":
+            return .popups
         case "ue07i", "table-groups":
             return .tableGroups
         case "ue07j", "table-wide":
             return .tableWide
         case "ue07k", "table-names":
             return .tableNames
+        case "parts-buttons":
+            return .partsButtons
+        case "ue16", "word-states":
+            return .wordStates
+        case "ue07l", "top-of-list":
+            return .topOfList
+        case "ue07m", "activity-swarm":
+            return .activitySwarm
+        case "ue18", "top-bar":
+            return .topBar
+        case "ue18b", "artifact-page":
+            return .artifactPage
+        case "waiting-and-empty":
+            return .waitingAndEmpty
         default:
             return nil
         }
@@ -399,9 +519,84 @@ extension ShowcaseSceneCase {
     /// What a scene needs of the store besides its data.
     @MainActor
     func prepare(_ store: AntigravitySessionStore) {
-        guard self == .welcomeConnecting else { return }
-        store.isConnectingToBackend = true
-        // The long way of saying it, which must not be on screen.
-        store.connectionStatusText = "Pairing with MacBook Pro via Google Cloud Relay…"
+        setUpPickSheets(in: store)
+        switch self {
+        case .welcomeConnecting:
+            store.isConnectingToBackend = true
+            // The long way of saying it, which must not be on screen.
+            store.connectionStatusText = "Pairing with MacBook Pro via Google Cloud Relay…"
+        case .newAutomation, .newAutomationOffline, .newAutomationNoInternet:
+            store.hasPairedBackend = true
+            store.openAutomationPromptDraft()
+            store.isDeviceNetworkReachable = self != .newAutomationNoInternet
+            if self == .newAutomationOffline { takeActiveComputerOffline(store) }
+        case .newConversation, .newConversationOffline, .newConversationOneComputer:
+            store.hasPairedBackend = true
+            _ = store.createConversationInProject("ledger-svc")
+            if self != .newConversation { takeActiveComputerOffline(store) }
+            if self == .newConversationOneComputer {
+                store.hosts = store.hosts.filter { $0.instanceId == store.activeHost.instanceId }
+            }
+        default:
+            break
+        }
+    }
+
+    @MainActor
+    private func takeActiveComputerOffline(_ store: AntigravitySessionStore) {
+        store.hosts = store.hosts.map { host in
+            var host = host
+            host.isOnline = host.instanceId != store.activeHost.instanceId
+            return host
+        }
     }
 }
+
+#if DEBUG
+/// `ANTIGRAVITY_UITEST_LAUNCH`: XCTest waits until the app stands still and never sees its launch, so the app says what it
+/// has shown. `page` and `background` cut it off in the middle, as another page or leaving the app does.
+struct LaunchWitness: ViewModifier {
+    let launch: LaunchMotion
+    let store: AntigravitySessionStore
+
+    @State private var seen: String?
+    private let wanted = ProcessInfo.processInfo.environment["ANTIGRAVITY_UITEST_LAUNCH"]
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if let seen {
+                    Color.clear
+                        .frame(width: 1, height: 1)
+                        .allowsHitTesting(false)
+                        .accessibilityElement()
+                        .accessibilityLabel(seen)
+                        .accessibilityIdentifier("launch-witness")
+                }
+            }
+            .task {
+                if let wanted { seen = await follow(wanted) }
+            }
+    }
+
+    private func follow(_ wanted: String) async -> String {
+        guard await launch.untilGo(), launch.show == .open else { return "nothing" }
+        if wanted == "whole" {
+            await launch.untilDone()
+            return "opened"
+        }
+        // The first marks land a third of a second after go.
+        try? await Task.sleep(for: .milliseconds(200))
+        guard launch.flight != nil else { return "too late" }
+        if wanted == "page" {
+            store.activeRoute = .pairingSettings
+            await launch.untilDone()
+            try? await Task.sleep(for: .milliseconds(500))
+            store.activeRoute = .tabRoot
+        } else {
+            launch.wentToBackground()
+        }
+        return "cut"
+    }
+}
+#endif

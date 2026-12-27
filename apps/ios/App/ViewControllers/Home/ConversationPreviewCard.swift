@@ -56,7 +56,7 @@ struct ConversationContextPreviewCardView: View {
     private var markerView: some View {
         switch marker {
         case .running(let isAnimated):
-            AntigravityRunningArcIndicatorView(
+            PocketIonRingSpinner(
                 isAnimated: isAnimated,
                 size: Self.markSize,
                 tint: AntigravityTheme.inkSecondary
@@ -92,7 +92,7 @@ extension ConversationContextPreviewCardView {
     }
 
     private static func statusLabel(for summary: CascadeSummary, lang: AppLanguage) -> String {
-        if needsYou(summary) { return lang.t("Needs you", "待你处理") }
+        if needsYou(summary) { return PocketIonWords.needsYou(lang) }
         if summary.isBackgroundWorking {
             let count = summary.effectiveRunningBackgroundTaskCount
             return count == 1

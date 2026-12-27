@@ -187,6 +187,44 @@ class EmbedSignInFailureProtocolTest {
         }
     }
 
+    /** "No Swarm yet" is said only after somebody who knows has said so. */
+    @Test
+    fun aSwarmNobodyCouldTellAboutIsAFailure() = runTest {
+        withContext(Dispatchers.Default) {
+            assertFailsWith<AntigravityRpcError.Unauthorized> { directClient { refused }.readSwarm() }
+            val broken = directClient { Answer(HttpStatusCode.InternalServerError, "host error") }
+            assertEquals(500, assertFailsWith<AntigravityRpcError.HttpError> { broken.readSwarm() }.statusCode)
+            assertFailsWith<Throwable> { directClient { throw IllegalStateException("timed out") }.readSwarm() }
+        }
+    }
+
+    @Test
+    fun aComputerWithoutTheFilesOfASwarmHasNone() = runTest {
+        withContext(Dispatchers.Default) {
+            assertNull(directClient { notFound }.readSwarm())
+            // An older computer doesn't have the request at all.
+            assertNull(directClient { Answer(HttpStatusCode.NotImplemented, "unimplemented") }.readSwarm())
+        }
+    }
+
+    @Test
+    fun aCloudConversationsSwarmFailsWithTheCloud() = runTest {
+        withContext(Dispatchers.Default) {
+            assertFailsWith<AntigravityRpcError.Unauthorized> {
+                relayClient(relay = notFound, cloud = refused).readSwarm(isCloud = true)
+            }
+            // For a conversation on the computer the cloud is only a second try.
+            assertNull(relayClient(relay = notFound, cloud = refused).readSwarm())
+        }
+    }
+
+    private suspend fun AntigravityKmpRpcClient.readSwarm(isCloud: Boolean = false) = fetchSwarmBoard(
+        cascadeId = "cas-swarm-1",
+        isCloudHint = isCloud,
+        isConversationRunning = false,
+        workspaceUri = "file:///Users/dev/workspace/sample-svc",
+    )
+
     private suspend fun AntigravityKmpRpcClient.read(startOffset: Long = 0L): ResolvedEmbedResource? =
         fetchRemoteArtifactResource(uri = "file://$PATH", cascadeId = "cas-embed-1", startOffset = startOffset)
 

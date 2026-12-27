@@ -7,6 +7,7 @@ import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.performClick
 import androidx.activity.ComponentActivity
 import dev.antigravity.android.core.ui.components.PocketIonMarkdownContentView
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
+import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import java.util.Base64
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
@@ -24,13 +26,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowToast
 
 /** The full-screen diagram hands a picture of itself to the system's share sheet. The web page is played by the test. */
 @RunWith(RobolectricTestRunner::class)
@@ -39,7 +41,11 @@ class MermaidFullScreenShareUiTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
+    private val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
     private val source = "flowchart LR\n  A[Read the limits] --> B[Take a token] --> C[Answer]"
+
+    @Before
+    fun attachProvider() = attachArtifactPreviewProvider()
 
     @Test
     fun theDiagramIsSharedAsAPictureAndItsSourceIsCopied() {
@@ -75,7 +81,7 @@ class MermaidFullScreenShareUiTest {
         // The share sheet reads its preview from the clip data.
         assertEquals(uri, send.clipData?.getItemAt(0)?.uri)
         assertArrayEquals(png, composeRule.activity.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
-        assertNull(ShadowToast.getLatestToast())
+        composeRule.onNodeWithTag("action-feedback-snackbar").assertDoesNotExist()
     }
 
     @Test
@@ -84,14 +90,28 @@ class MermaidFullScreenShareUiTest {
         composeRule.onNodeWithTag("mermaid-fullscreen-share").performClick()
         composeRule.waitForIdle()
         webView().send("onPicture", "")
-        composeRule.waitUntil(5_000) { ShadowToast.getLatestToast() != null }
-        assertEquals("Couldn't share the diagram", ShadowToast.getTextOfLatestToast())
+        // The full screen is a window of its own, so it shows the app's toast itself
+        composeRule.onNodeWithTag("action-feedback-snackbar").assertIsDisplayed()
+        composeRule.onNodeWithText("Couldn’t share the diagram").assertIsDisplayed()
         assertNull(shadowOf(composeRule.activity).nextStartedActivity)
+
+        // Retry asks the page for the picture again
+        val page = webView()
+        page.evaluateJavascript("void 0", null)
+        composeRule.onNodeWithTag("action-feedback-snackbar-action").assertTextContains("Retry").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("action-feedback-snackbar").assertDoesNotExist()
+        val script = shadowOf(page).lastEvaluatedJavascript
+        assertTrue(script, script.contains("toDataURL('image/png')"))
+        page.send("onPicture", "")
+        composeRule.onNodeWithText("Couldn’t share the diagram").assertIsDisplayed()
     }
 
     private fun openFullScreen() {
         composeRule.setContent {
-            AntigravityTheme(darkTheme = true) { PocketIonMarkdownContentView(markdown = "```mermaid\n$source\n```") }
+            AntigravityTheme(darkTheme = true) {
+                AppToastTestHost(coordinator) { PocketIonMarkdownContentView(markdown = "```mermaid\n$source\n```") }
+            }
         }
         composeRule.waitForIdle()
         val ready = JSONObject()
@@ -110,6 +130,7 @@ class MermaidFullScreenShareUiTest {
     private fun nextActivity(): Intent {
         var started: Intent? = null
         composeRule.waitUntil(5_000) {
+            composeRule.waitForIdle()
             started = shadowOf(composeRule.activity).nextStartedActivity
             started != null
         }

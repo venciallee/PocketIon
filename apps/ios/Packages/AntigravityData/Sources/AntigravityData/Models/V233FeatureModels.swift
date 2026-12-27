@@ -1199,8 +1199,8 @@ public struct CustomizationsCatalog: Codable, Sendable, Equatable {
     public var hooks: [LifecycleHookItem]
     public var loadedTokensLabel: String
     public var supportsPluginToggle: Bool
-    /// The skills could not be loaded; `skills` holds what was known before, or nothing. Not saved.
-    public var hasSkillFailure = false
+    /// Why the skills could not be loaded; `skills` holds what was known before, or nothing. Not saved.
+    public var skillFailure: SheetListFailure?
 
     public var isEmpty: Bool {
         skills.isEmpty
@@ -1220,7 +1220,7 @@ public struct CustomizationsCatalog: Codable, Sendable, Equatable {
         hooks: [LifecycleHookItem] = [],
         loadedTokensLabel: String = "",
         supportsPluginToggle: Bool = false,
-        hasSkillFailure: Bool = false
+        skillFailure: SheetListFailure? = nil
     ) {
         self.skills = skills
         self.rules = rules
@@ -1230,7 +1230,7 @@ public struct CustomizationsCatalog: Codable, Sendable, Equatable {
         self.hooks = hooks
         self.loadedTokensLabel = loadedTokensLabel
         self.supportsPluginToggle = supportsPluginToggle
-        self.hasSkillFailure = hasSkillFailure
+        self.skillFailure = skillFailure
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -2329,6 +2329,15 @@ public struct UnsentQueuedMessageTombstone: Codable, Sendable, Equatable, Identi
         self.createdAt = createdAt
         self.unsentAt = unsentAt
     }
+
+    /// Puts `restored` under what is in the box, without touching it.
+    public static func merge(_ restored: String, intoDraft draft: String) -> String {
+        let words = restored.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { return draft }
+        guard draft.contains(where: { !$0.isWhitespace }) else { return words }
+        let kept = draft.lastIndex { $0 != "\n" }.map { draft[...$0] } ?? ""
+        return "\(kept)\n\(words)"
+    }
 }
 
 /// Unified slot model for rendering end-of-chat UE v3 queued messages alongside in-place
@@ -2495,14 +2504,6 @@ public enum RevertCodeActionType: String, ResilientStringEnum, CaseIterable, Has
 
     public static var unknownFallback: RevertCodeActionType { .unspecified }
 
-    public func localizedBadge(language: AppLanguage) -> String {
-        switch self {
-        case .create: return language.t("Create", "还原新建")
-        case .delete: return language.t("Delete", "删除")
-        case .modify, .unspecified: return language.t("Modified", "还原修改")
-        }
-    }
-
     public static func fromRawOrWire(_ raw: String?) -> RevertCodeActionType {
         let cleaned = raw?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() ?? ""
         guard !cleaned.isEmpty else { return .unspecified }
@@ -2556,6 +2557,15 @@ public struct RevertPreviewResult: Codable, Sendable, Equatable {
         self.supportsConversationOnly = supportsConversationOnly
         self.isDerivedLocally = isDerivedLocally
     }
+
+    /// The names of the files that change back, for the question before it. Empty: not known which.
+    /// `nil`: the computer says there are none.
+    public var changedFileNames: [String]? {
+        files.isEmpty && !isDerivedLocally ? nil : files.map { ($0.displayPath as NSString).lastPathComponent }
+    }
+
+    /// Whether the files can stay as they are, and there are any.
+    public var canKeepFiles: Bool { supportsConversationOnly && changedFileNames != nil }
 
     /// Derives affected workspace files locally from cached steps after `targetStepIndex`,
     /// matching Antigravity Browser's client-side Cloud preview (`Mc2QKe`).

@@ -7,122 +7,82 @@ import WidgetKit
 import UIKit
 #endif
 
-// MARK: - Canonical v2 Conversation Status Mark (Boards 003, 141, 143, 156)
+// MARK: - The mark of a conversation, and the colour of its state
 
-/// Unified PocketIon open-ring + `>_` conversation status mark built directly atop the SSOT
-/// `AntigravityBrandMonochromeMark` geometry — never redrawn as a circular progress gauge.
+extension AntigravityActivityAttributes.Phase {
+    /// Dot, word and count of a conversation on a dark surface: amber needs you, coral failed, emerald unread.
+    /// `nil` while it runs and once it is read.
+    var stateColor: Color? {
+        switch conversationState().accent {
+        case .amber: return PocketIonPalette.amberDark.swiftUIColor
+        case .coral: return PocketIonPalette.coralDarkSwatch.swiftUIColor
+        case .emerald: return PocketIonPalette.emeraldDark.swiftUIColor
+        case nil: return nil
+        }
+    }
+
+    /// Whether mark and word say that the computer can't be reached, instead of the state.
+    func isGrey(whenOffline isOffline: Bool) -> Bool {
+        conversationState(isConnected: !isOffline).hasGreyMark(isConnected: !isOffline)
+    }
+}
+
+/// The mark of a conversation, the same in the Dynamic Island, on the Lock Screen, in the widgets and in the showcase.
 ///
-/// Visual encoding (identical across Dynamic Island, Lock Screen, Home Widgets & Showcase):
-/// - `.running`: Monochrome `#F0F1F4` open ring + prompt
-/// - `.waitingApproval`: `#F0F1F4` open ring + `#F2B866` Amber dot in the 1:30 gap (optional dark halo on compact sizes)
-/// - `.completed`: `#6FD8A6` Emerald open ring + `#F0F1F4` inner `>_` prompt
-/// - `.unread`: 45% quiet `#F0F1F4` open ring + 100% inner `>_` prompt + `#8EB4FF` Ion Blue dot in the 1:30 gap
-/// - `.failed`: 45% quiet `#F0F1F4` open ring + 100% inner `>_` prompt + `#F07167` Coral dot in the 1:30 gap
-/// - `isOfflineOrStale`: `#8B8D93` muted grey open ring + prompt
-/// - `isVibrantMonochrome`: `#FFFFFF` ring, prompt & waiting dot (iOS Lock Screen accessory widgets)
+/// The ring with `>_` is always blue and gold. Only the dot in its gap says the state (`stateColor`).
+/// - `isOfflineOrStale`: all of it grey, unless it has a dot: a new reply and a failure can't get old.
+/// - `isVibrantMonochrome`: one colour, dot included, where the system gives the colour (Lock Screen, tinted widgets).
+/// - `notice`: only in the Dynamic Island. When it changes the ring goes round once and the dot lights up. Without it,
+///   and on the Always-On display, the mark stays still.
 public struct PocketIonLiveStatusMark: View {
+    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
+
     public let phase: AntigravityActivityAttributes.Phase
     public let size: CGFloat
     public let isOfflineOrStale: Bool
     public let isVibrantMonochrome: Bool
-    public let usesCompactDotHalo: Bool
+    public let notice: Int?
 
     public init(
         phase: AntigravityActivityAttributes.Phase,
         size: CGFloat,
         isOfflineOrStale: Bool = false,
         isVibrantMonochrome: Bool = false,
-        usesCompactDotHalo: Bool = false
+        notice: Int? = nil
     ) {
         self.phase = phase
         self.size = size
         self.isOfflineOrStale = isOfflineOrStale
         self.isVibrantMonochrome = isVibrantMonochrome
-        self.usesCompactDotHalo = usesCompactDotHalo
+        self.notice = notice
     }
 
-    private var ringTint: Color {
-        if isVibrantMonochrome {
-            return .white
-        }
-        if isOfflineOrStale {
-            return PocketIonPalette.secondaryDark.swiftUIColor
-        }
-        switch phase {
-        case .completed:
-            return PocketIonPalette.emeraldDark.swiftUIColor
-        case .unread, .failed:
-            return PocketIonPalette.brandRingStrokeDark.swiftUIColor.opacity(0.45)
-        case .running, .waitingApproval:
-            return PocketIonPalette.brandRingStrokeDark.swiftUIColor
-        }
+    private var isGrey: Bool {
+        phase.isGrey(whenOffline: isOfflineOrStale)
     }
 
     private var dotColor: Color? {
-        guard !isOfflineOrStale else { return nil }
-        switch phase {
-        case .waitingApproval:
-            return isVibrantMonochrome ? .white : PocketIonPalette.amberDark.swiftUIColor
-        case .unread:
-            return isVibrantMonochrome ? .white : PocketIonPalette.ionBlueDark.swiftUIColor
-        case .failed:
-            return isVibrantMonochrome ? .white : PocketIonPalette.coralDarkSwatch.swiftUIColor
-        case .running, .completed:
-            return nil
-        }
+        guard !isGrey, let stateColor = phase.stateColor else { return nil }
+        return isVibrantMonochrome ? .white : stateColor
     }
 
     public var body: some View {
-        ZStack {
-            AntigravityBrandMonochromeMark(
-                tint: ringTint,
-                size: size,
-                statusDotColor: usesCompactDotHalo ? nil : dotColor
-            )
-
-            // For Done, Unread, and Failed states (non-monochrome, non-offline), keep inner `>_` prompt
-            // at 100% light ink while the outer ring is Emerald (Done) or 45% quiet ring (Unread / Failed).
-            if (phase == .completed || phase == .unread || phase == .failed) && !isOfflineOrStale && !isVibrantMonochrome {
-                innerPromptOverlay(tint: PocketIonPalette.brandRingStrokeDark.swiftUIColor)
-            }
-
-            // Compact/small badges add a crisp 1.2pt black knockout halo around the 1:30 gap dot (Boards 141 & 143).
-            if usesCompactDotHalo, let dotColor {
-                let dotDiameter = size * 0.22581
-                Circle()
-                    .fill(dotColor)
-                    .frame(width: dotDiameter, height: dotDiameter)
-                    .overlay(
-                        Circle()
-                            .stroke(Color.black, lineWidth: max(1.0, size * 0.055))
-                    )
-                    .position(x: size * 0.77162, y: size * 0.15294)
+        let grey = PocketIonPalette.secondaryDark.swiftUIColor
+        Group {
+            if let notice, !isVibrantMonochrome, !isLuminanceReduced {
+                IslandNoticeMark(notice: notice, size: size, grey: isGrey ? grey : nil, dotColor: dotColor)
+            } else if isVibrantMonochrome || isGrey {
+                AntigravityBrandMonochromeMark(
+                    tint: isVibrantMonochrome ? .white : grey,
+                    size: size,
+                    statusDotColor: dotColor
+                )
+            } else {
+                AntigravityBrandMark(size: size, statusDotColor: dotColor, appearance: .dark)
             }
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
-    }
-
-    private func innerPromptOverlay(tint: Color) -> some View {
-        let stroke = StrokeStyle(
-            lineWidth: max(1.25, size * 0.11828),
-            lineCap: .round,
-            lineJoin: .round
-        )
-        return ZStack {
-            Path { path in
-                path.move(to: CGPoint(x: size * 0.32269, y: size * 0.36584))
-                path.addLine(to: CGPoint(x: size * 0.45710, y: size * 0.50025))
-                path.addLine(to: CGPoint(x: size * 0.32269, y: size * 0.63466))
-            }
-            .stroke(tint, style: stroke)
-
-            Path { path in
-                path.move(to: CGPoint(x: size * 0.53237, y: size * 0.64541))
-                path.addLine(to: CGPoint(x: size * 0.69366, y: size * 0.64541))
-            }
-            .stroke(tint, style: stroke)
-        }
     }
 }
 
@@ -309,11 +269,15 @@ public struct PocketIonAgentsWidget: Widget {
     }
 }
 
-private struct PocketIonAgentsWidgetView: View {
-    @Environment(\.widgetFamily) private var family
+struct PocketIonAgentsWidgetView: View {
+    @Environment(\.widgetFamily) private var systemFamily
     @Environment(\.widgetRenderingMode) private var renderingMode
 
     let entry: PocketIonAgentsWidgetEntry
+    /// Only for the showcase in the app: the system's own value can't be set there.
+    var showcaseFamily: WidgetFamily?
+
+    private var family: WidgetFamily { showcaseFamily ?? systemFamily }
 
     private var isZh: Bool { entry.isChinese }
     private var isOffline: Bool { !entry.snapshot.isHostOnline }
@@ -381,9 +345,8 @@ private struct PocketIonAgentsWidgetView: View {
                 PocketIonLiveStatusMark(
                     phase: item?.phase ?? .running,
                     size: 40,
-                    isOfflineOrStale: effectiveOffline || item == nil,
-                    isVibrantMonochrome: renderingMode != .fullColor,
-                    usesCompactDotHalo: false
+                    isOfflineOrStale: effectiveOffline,
+                    isVibrantMonochrome: renderingMode != .fullColor
                 )
                 .widgetAccentable()
 
@@ -410,7 +373,7 @@ private struct PocketIonAgentsWidgetView: View {
                 Text(smallStatusText(for: item, isOffline: effectiveOffline))
                     .accessibilityLabel(smallStatusText(for: item, isOffline: effectiveOffline, .voice))
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(smallStatusColor(for: item, isOffline: effectiveOffline))
+                    .foregroundStyle(statusColor(for: item, isOffline: effectiveOffline))
                     .lineLimit(1)
             } else {
                 Text(t("PocketIon", "PocketIon"))
@@ -438,7 +401,7 @@ private struct PocketIonAgentsWidgetView: View {
     private func smallStatusText(
         for item: PocketIonWidgetConversationItem, isOffline: Bool, _ style: PocketIonTime.Style = .line
     ) -> String {
-        if isOffline {
+        if item.phase.isGrey(whenOffline: isOffline) {
             return entry.offlineText(style)
         }
         switch item.phase {
@@ -449,28 +412,17 @@ private struct PocketIonAgentsWidgetView: View {
         case .unread:
             return t("New reply", "新回复")
         case .completed:
-            return t("Done", "已完成")
+            return item.hasFailed == true ? t("Failed", "失败") : t("Done", "已完成")
         case .failed:
             return t("Failed", "失败")
         }
     }
 
-    private func smallStatusColor(for item: PocketIonWidgetConversationItem, isOffline: Bool) -> Color {
-        if isOffline {
+    private func statusColor(for item: PocketIonWidgetConversationItem, isOffline: Bool) -> Color {
+        guard !item.phase.isGrey(whenOffline: isOffline), let stateColor = item.phase.stateColor else {
             return PocketIonPalette.secondaryDark.swiftUIColor
         }
-        switch item.phase {
-        case .waitingApproval:
-            return PocketIonPalette.amberDark.swiftUIColor
-        case .unread:
-            return PocketIonPalette.ionBlueDark.swiftUIColor
-        case .completed:
-            return PocketIonPalette.emeraldDark.swiftUIColor
-        case .failed:
-            return PocketIonPalette.coralDarkSwatch.swiftUIColor
-        case .running:
-            return PocketIonPalette.secondaryDark.swiftUIColor
-        }
+        return stateColor
     }
 
     // MARK: 2. iOS Medium (`338×158` — Top 3 by urgency, then recency)
@@ -479,9 +431,12 @@ private struct PocketIonAgentsWidgetView: View {
         let topItems = Array(entry.snapshot.items.prefix(3))
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
             HStack(spacing: PocketIonSpacing.s6) {
-                AntigravityBrandMonochromeMark(
-                    tint: PocketIonPalette.brandRingStrokeDark.swiftUIColor,
-                    size: 14
+                // The app's own mark, not that of a conversation: no dot.
+                PocketIonLiveStatusMark(
+                    phase: .running,
+                    size: 14,
+                    isOfflineOrStale: isOffline,
+                    isVibrantMonochrome: renderingMode != .fullColor
                 )
                 Text("PocketIon ·")
                     .font(.system(size: 12, weight: .regular))
@@ -513,7 +468,7 @@ private struct PocketIonAgentsWidgetView: View {
                     PocketIonLiveStatusMark(
                         phase: .running,
                         size: 22,
-                        isOfflineOrStale: true,
+                        isOfflineOrStale: isOffline,
                         isVibrantMonochrome: renderingMode != .fullColor
                     )
                     Text(
@@ -542,8 +497,7 @@ private struct PocketIonAgentsWidgetView: View {
                                     phase: item.phase,
                                     size: 20,
                                     isOfflineOrStale: rowOffline,
-                                    isVibrantMonochrome: renderingMode != .fullColor,
-                                    usesCompactDotHalo: true
+                                    isVibrantMonochrome: renderingMode != .fullColor
                                 )
                                 .widgetAccentable()
 
@@ -557,7 +511,7 @@ private struct PocketIonAgentsWidgetView: View {
                                 Text(mediumRowTrailingText(for: item, isOffline: rowOffline))
                                     .font(.system(size: 12, weight: item.phase == .waitingApproval ? .semibold : .regular))
                                     .monospacedDigit()
-                                    .foregroundStyle(mediumRowTrailingColor(for: item, isOffline: rowOffline))
+                                    .foregroundStyle(statusColor(for: item, isOffline: rowOffline))
                                     .lineLimit(1)
                             }
                             .frame(minHeight: 30)
@@ -582,7 +536,7 @@ private struct PocketIonAgentsWidgetView: View {
     }
 
     private func mediumRowTrailingText(for item: PocketIonWidgetConversationItem, isOffline: Bool) -> String {
-        if isOffline {
+        if item.phase.isGrey(whenOffline: isOffline) {
             return t("Offline", "离线")
         }
         switch item.phase {
@@ -596,25 +550,9 @@ private struct PocketIonAgentsWidgetView: View {
         case .unread:
             return t("New reply", "新回复")
         case .completed:
-            return t("Done", "完成")
+            return item.hasFailed == true ? t("Failed", "失败") : t("Done", "完成")
         case .failed:
             return t("Failed", "失败")
-        }
-    }
-
-    private func mediumRowTrailingColor(for item: PocketIonWidgetConversationItem, isOffline: Bool) -> Color {
-        if isOffline {
-            return PocketIonPalette.secondaryDark.swiftUIColor
-        }
-        switch item.phase {
-        case .waitingApproval:
-            return PocketIonPalette.amberDark.swiftUIColor
-        case .unread:
-            return PocketIonPalette.ionBlueDark.swiftUIColor
-        case .failed:
-            return PocketIonPalette.coralDarkSwatch.swiftUIColor
-        case .running, .completed:
-            return PocketIonPalette.secondaryDark.swiftUIColor
         }
     }
 
@@ -629,8 +567,7 @@ private struct PocketIonAgentsWidgetView: View {
                     phase: item?.phase ?? .running,
                     size: 32,
                     isOfflineOrStale: isOffline && (item?.isCloud != true),
-                    isVibrantMonochrome: true,
-                    usesCompactDotHalo: false
+                    isVibrantMonochrome: true
                 )
                 if let fraction = item?.stepFractionText {
                     Text(fraction)
@@ -683,7 +620,7 @@ private struct PocketIonAgentsWidgetView: View {
         guard let item else {
             return t("No active agents", "暂无运行中任务")
         }
-        if isOffline && !item.isCloud {
+        if item.phase.isGrey(whenOffline: isOffline && !item.isCloud) {
             return entry.offlineText(style)
         }
         switch item.phase {
@@ -695,7 +632,7 @@ private struct PocketIonAgentsWidgetView: View {
         case .unread:
             return t("New reply", "新回复")
         case .completed:
-            return t("Done", "已完成")
+            return item.hasFailed == true ? t("Failed", "失败") : t("Done", "已完成")
         case .failed:
             return t("Failed", "失败")
         }
@@ -724,7 +661,7 @@ private struct PocketIonAgentsWidgetView: View {
         guard let item = entry.primaryItem else {
             return t("PocketIon · Idle", "PocketIon · 空闲")
         }
-        if isOffline && !item.isCloud {
+        if item.phase.isGrey(whenOffline: isOffline && !item.isCloud) {
             return entry.offlineText(style)
         }
         var parts: [String] = [item.shortTitle]
@@ -739,7 +676,7 @@ private struct PocketIonAgentsWidgetView: View {
         case .unread:
             parts.append(t("unread", "未读"))
         case .completed:
-            parts.append(t("done", "完成"))
+            parts.append(item.hasFailed == true ? t("failed", "失败") : t("done", "完成"))
         case .failed:
             parts.append(t("failed", "失败"))
         }

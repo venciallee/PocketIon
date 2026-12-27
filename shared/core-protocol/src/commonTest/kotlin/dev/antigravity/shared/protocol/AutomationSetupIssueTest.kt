@@ -46,7 +46,7 @@ class AutomationSetupIssueTest {
         assertEquals("Drink Water", issue.title)
         assertTrue(issue.isNotEnabled)
         assertNull(issue.missingProject)
-        assertTrue("sidecar is busy" in issue.detail, issue.detail)
+        assertEquals("sidecar is busy", issue.detail)
         assertEquals(1, computer.actions.value.count { it == "SIDECAR_ACTION_CREATE" })
     }
 
@@ -99,7 +99,8 @@ class AutomationSetupIssueTest {
         assertEquals("This Computer", created.projectSlug)
         val issue = assertNotNull(created.setupIssue)
         assertEquals("gone", issue.missingProject)
-        assertEquals("Project \"gone\" was not found on this computer. Refresh and try again.", issue.detail)
+        assertEquals("“gone” isn’t a project on {name}. Refresh, then retry.", issue.detail)
+        assertEquals("{name} 上没有项目“gone”。请刷新，然后重试。", issue.detailZh)
         assertFalse(SET_PROJECT in computer.actions.value)
     }
 
@@ -110,6 +111,7 @@ class AutomationSetupIssueTest {
 
             assertFalse(created.isEnabled)
             assertTrue(created.setupIssue?.detail.orEmpty().isNotBlank(), "$status")
+            assertFalse("${status.value}" in created.setupIssue?.detail.orEmpty(), "$status")
         }
     }
 

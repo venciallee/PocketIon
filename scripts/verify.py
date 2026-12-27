@@ -56,6 +56,7 @@ KMP_JVM_TASKS = [
 ANDROID_GRADLE_TASKS = [
     ":apps:android:app:recordRoborazziDebug",
     ":apps:android:app:testDebugUnitTest",
+    ":apps:android:core-platform:testDebugUnitTest",
 ]
 
 PY_COMPILE_FILES = [

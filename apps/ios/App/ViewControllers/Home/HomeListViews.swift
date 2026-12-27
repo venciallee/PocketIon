@@ -189,7 +189,7 @@ struct HomeApproveButton: View {
                 }
             }
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 1))
+        .buttonStyle(AntigravityTactileButtonStyle())
         .disabled(phase != nil || !isEnabled)
         .opacity(phase != nil || isEnabled ? 1 : 0.42)
         .accessibilityIdentifier(accessibilityIdentifier)
@@ -227,7 +227,7 @@ struct HomeMarkReadButton: View {
                     .stroked(side: 16, weight: 2.6)
             }
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 1))
+        .buttonStyle(AntigravityTactileButtonStyle())
         .disabled(isRead)
         .accessibilityIdentifier(accessibilityIdentifier)
         .homeListButtonOutset(isWide: false)
@@ -264,6 +264,7 @@ struct HomeApprovalMark: View {
     let approval: HomeApprovalRow?
     let isAnimated: Bool
     let spinnerIdentifier: String
+    let launchOrder: Int?
 
     var body: some View {
         let mark = approval?.mark
@@ -271,9 +272,10 @@ struct HomeApprovalMark: View {
             Image(systemName: symbolName)
                 .font(.system(size: symbolName == "terminal.fill" ? 12.5 : 14, weight: .semibold))
                 .foregroundStyle(color)
+                .launchMark(color: color, order: launchOrder, kind: .icon)
                 .opacity(mark == nil ? 1 : 0)
             if mark == .busy {
-                AntigravityRunningArcIndicatorView(isAnimated: isAnimated, size: HomeListMetrics.markSlot)
+                PocketIonRingSpinner(isAnimated: isAnimated)
                     .accessibilityIdentifier(spinnerIdentifier)
                     .transition(.opacity)
             }
@@ -302,7 +304,7 @@ struct HomeHiddenApprovalsMark: View {
             HomeDotMark(color: PocketIonAccentSlot.amber.swatchColor)
                 .opacity(approvals.isEmpty ? 1 : 0)
             if isBusy {
-                AntigravityRunningArcIndicatorView(isAnimated: isAnimated, size: HomeListMetrics.markSlot)
+                PocketIonRingSpinner(isAnimated: isAnimated, size: PocketIonSpec.Ring.inline)
                     .transition(.opacity)
             }
             if isThrough {
@@ -445,6 +447,8 @@ struct HomeNeedsYouRow: View {
     let language: AppLanguage
     let cascadeId: String
     let openIdentifier: String
+    /// Its place among the marks an ion of the launch lands on. Nil in a sheet.
+    let launchOrder: Int?
     let onOpen: () -> Void
     let onCheck: () -> Void
     let onRetry: () -> Void
@@ -460,7 +464,8 @@ struct HomeNeedsYouRow: View {
                         color: color,
                         approval: approval,
                         isAnimated: isAnimated,
-                        spinnerIdentifier: "home-needs-you-spinner-\(cascadeId)"
+                        spinnerIdentifier: "home-needs-you-spinner-\(cascadeId)",
+                        launchOrder: launchOrder
                     )
                 } subtitle: {
                     HomeApprovalSubtitle(
@@ -473,7 +478,7 @@ struct HomeNeedsYouRow: View {
                 .frame(minHeight: HomeListMetrics.rowHeight)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
+            .buttonStyle(.pocketIonRow)
             .accessibilityIdentifier(openIdentifier)
 
             switch trailing {
@@ -482,45 +487,29 @@ struct HomeNeedsYouRow: View {
                     .opacity(approval == nil ? 1 : 0)
                     .animation(AntigravityMotion.fade(0.12, reduceMotion: reduceMotion), value: approval == nil)
                     .padding(.leading, HomeListMetrics.chevronGap)
-            case .checkStatus:
-                Button {
-                    onCheck()
-                } label: {
-                    Text(language.t("Check status", "核对状态"))
-                        .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                        .fixedSize()
-                        .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.95, pressedOpacity: 0.86))
+            case .checkStatus, .checking:
+                PocketIonCapsuleButton(
+                    language.t("Check status", "核对状态"),
+                    role: .quiet,
+                    size: .compact,
+                    horizontalPadding: 0,
+                    isLoading: trailing == .checking,
+                    accessibilityIdentifier: "btn-check-approval-\(cascadeId)",
+                    action: onCheck
+                )
+                .fixedSize(horizontal: true, vertical: false)
                 .padding(.leading, PocketIonSpacing.s8)
-                .accessibilityIdentifier("btn-check-approval-\(cascadeId)")
-            case .checking:
-                AntigravityRunningArcIndicatorView(isAnimated: isAnimated, size: 16)
-                    .padding(.leading, HomeListMetrics.chevronGap)
-                    .accessibilityIdentifier("home-check-approval-spinner-\(cascadeId)")
             case .retry:
-                Button {
-                    onRetry()
-                } label: {
-                    HStack(spacing: PocketIonSpacing.s4) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 12, weight: .semibold))
-                        Text(language.t("Retry", "重试"))
-                            .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
-                            .fixedSize()
-                    }
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .padding(.horizontal, PocketIonSpacing.s12)
-                    .frame(height: 30)
-                    .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
-                    .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.95, pressedOpacity: 0.86))
+                PocketIonCapsuleButton(
+                    language.t("Retry", "重试"),
+                    systemImage: "arrow.clockwise",
+                    role: .secondary,
+                    size: .compact,
+                    accessibilityIdentifier: "btn-retry-approval-\(cascadeId)",
+                    action: onRetry
+                )
+                .fixedSize(horizontal: true, vertical: false)
                 .padding(.leading, PocketIonSpacing.s8)
-                .accessibilityIdentifier("btn-retry-approval-\(cascadeId)")
             }
         }
         .padding(.trailing, HomeListMetrics.edge)

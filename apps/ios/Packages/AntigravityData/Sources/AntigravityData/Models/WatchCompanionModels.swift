@@ -102,6 +102,8 @@ public enum WatchRemoteCommandKind: String, ResilientStringEnum, CaseIterable {
     case openOnPhone
     case requestRefresh
     case fetchSessionDetail
+    /// The conversation was opened on the Watch, up to `WatchRemoteCommand.stepIndex`.
+    case markRead
 
     public static var unknownFallback: WatchRemoteCommandKind { .requestRefresh }
 
@@ -110,7 +112,7 @@ public enum WatchRemoteCommandKind: String, ResilientStringEnum, CaseIterable {
         switch self {
         case .approveCommand, .proceedPlan, .acceptAllChanges:
             return true
-        case .selectDevice, .denyCommand, .sendVoiceReply, .createVoiceTask, .openOnPhone, .requestRefresh, .fetchSessionDetail:
+        case .selectDevice, .denyCommand, .sendVoiceReply, .createVoiceTask, .openOnPhone, .requestRefresh, .fetchSessionDetail, .markRead:
             return false
         }
     }
@@ -121,15 +123,15 @@ public enum WatchRemoteCommandKind: String, ResilientStringEnum, CaseIterable {
         switch self {
         case .approveCommand, .denyCommand, .proceedPlan, .acceptAllChanges:
             return true
-        case .selectDevice, .sendVoiceReply, .createVoiceTask, .openOnPhone, .requestRefresh, .fetchSessionDetail:
+        case .selectDevice, .sendVoiceReply, .createVoiceTask, .openOnPhone, .requestRefresh, .fetchSessionDetail, .markRead:
             return false
         }
     }
 
-    /// Message-class commands that may honestly queue while offline (`Queued` -> normal / `Not sent`).
+    /// Commands that may honestly queue while offline: messages (`Queued` -> normal / `Not sent`), and what was read.
     public var allowsOfflineQueueing: Bool {
         switch self {
-        case .sendVoiceReply, .createVoiceTask:
+        case .sendVoiceReply, .createVoiceTask, .markRead:
             return true
         case .selectDevice, .approveCommand, .denyCommand, .proceedPlan, .acceptAllChanges, .openOnPhone, .requestRefresh, .fetchSessionDetail:
             return false
@@ -1279,6 +1281,20 @@ public struct WatchSessionSnapshot: Codable, Sendable, Equatable, Identifiable, 
         return snapshot.activeDeviceOnline
     }
 
+    /// The state the lists on iPhone give this conversation, with the same dot.
+    public func conversationState(isConnected: Bool) -> PocketIonConversationState {
+        PocketIonConversationState.of(
+            needsYou: status == .waitingApproval,
+            running: status == .running,
+            failed: status == .error && hasUnread,
+            unread: hasUnread,
+            connected: isConnected
+        )
+    }
+
+    /// How far the conversation had come when this was sent.
+    public var lastStepIndex: Int { max(currentStepIndex, totalSteps) }
+
     public var latestQueuedBubble: WatchChatBubbleItem? {
         recentMessages.last(where: { $0.deliveryState == .queued || $0.deliveryState == .failed })
     }
@@ -1292,7 +1308,7 @@ public struct WatchSessionSnapshot: Codable, Sendable, Equatable, Identifiable, 
         case .done:
             return "Done · \(max(1, totalSteps)) steps"
         case .error:
-            return "Needs attention"
+            return "Failed"
         case .idle:
             return "Ready"
         }
@@ -1537,6 +1553,11 @@ public struct WatchCompanionSnapshot: Codable, Sendable, Equatable {
         }
         let prevStatusById = previous.statusByCascadeId
         let nextStatusById = statusByCascadeId
+        let prevUnreadById = previous.unreadByCascadeId
+        // The dot goes on, and out once it is read, on the Watch as fast as on iPhone.
+        if unreadByCascadeId.contains(where: { cid, isUnread in prevUnreadById[cid].map { $0 != isUnread } ?? false }) {
+            return true
+        }
         for (cid, nextStatus) in nextStatusById {
             let prevStatus = prevStatusById[cid]
             guard prevStatus != nextStatus else { continue }
@@ -1559,6 +1580,10 @@ public struct WatchCompanionSnapshot: Codable, Sendable, Equatable {
         Dictionary(sessions.map { ($0.cascadeId, $0.status) }, uniquingKeysWith: { first, _ in first })
     }
 
+    private var unreadByCascadeId: [String: Bool] {
+        Dictionary(sessions.map { ($0.cascadeId, $0.hasUnread) }, uniquingKeysWith: { first, _ in first })
+    }
+
     /// Compact signature of ONLY the fields rendered by `PocketIonStatusComplication` so
     /// `WatchAppStore` avoids waking `PocketIonWatchWidgets` when chat messages stream without
     /// altering any complication display state.
@@ -1567,9 +1592,8 @@ public struct WatchCompanionSnapshot: Codable, Sendable, Equatable {
             ?? sessions.first(where: { $0.status == .waitingApproval })?.pendingApproval
         let waitingCount = sessions.filter { $0.status == .waitingApproval }.count
         let runningSessions = sessions.filter { $0.status == .running }
-        let doneSessions = sessions.filter { $0.status == .done }
         let firstRunning = runningSessions.first
-        let firstDone = doneSessions.first
+        let ended = firstEnded
         return [
             activeDeviceName,
             activeDeviceOnline ? "1" : "0",
@@ -1586,9 +1610,10 @@ public struct WatchCompanionSnapshot: Codable, Sendable, Equatable {
             firstRunning?.title ?? "",
             String(firstRunning?.currentStepIndex ?? -1),
             String(firstRunning?.totalSteps ?? -1),
-            String(doneSessions.count),
-            firstDone?.cascadeId ?? "",
-            firstDone?.title ?? ""
+            ended?.cascadeId ?? "",
+            ended?.title ?? "",
+            ended?.status.rawValue ?? "",
+            ended?.hasUnread == true ? "1" : "0"
         ].joined(separator: "|")
     }
 
@@ -1607,7 +1632,10 @@ public struct WatchCompanionSnapshot: Codable, Sendable, Equatable {
             String(approval?.stepIndex ?? -1),
             count(.waitingApproval),
             count(.running),
-            count(.done)
+            // The dot has to go out when the conversation is read.
+            firstEnded?.cascadeId ?? "",
+            firstEnded?.status.rawValue ?? "",
+            firstEnded?.hasUnread == true ? "1" : "0"
         ].joined(separator: "|")
     }
 
@@ -2767,8 +2795,8 @@ public enum WatchCompanionProjector {
         let sortedVisibleSummaries = store.summaries
             .filter { !$0.isArchived && !store.isUnsentLocalNewConversation($0.cascadeId) }
             .sorted { lhs, rhs in
-                let lp = statusPriority(lhs.status)
-                let rp = statusPriority(rhs.status)
+                let lp = statusPriority(watchStatus(of: lhs))
+                let rp = statusPriority(watchStatus(of: rhs))
                 if lp != rp { return lp < rp }
                 return lhs.updatedAt > rhs.updatedAt
             }
@@ -2822,7 +2850,7 @@ public enum WatchCompanionProjector {
 
         for (index, entry) in selectedEntries.enumerated() {
             let summary = entry.summary
-            let status = mapStatus(summary.status)
+            let status = watchStatus(of: summary)
             let isPrioritySession = preloadDetailCount > 0 && entry.isPrimary && (
                 (index < preloadDetailCount)
                     || status == .waitingApproval
@@ -2920,7 +2948,8 @@ public enum WatchCompanionProjector {
     ) -> WatchSessionSnapshot {
         let steps = store.stepsByCascadeId[summary.cascadeId] ?? []
         let extraWaitingSteps = store.pendingSubagentWaitingSteps(for: summary.cascadeId)
-        let status = mapStatus(summary.status)
+        let phase = AntigravityActivityAttributes.Phase(of: summary)
+        let status = watchStatus(of: summary)
 
         let fallbackLocalHost = devices.first(where: { $0.kind != .cloud && $0.kind != .allHosts })
         let fallbackHostName = activeDevice.kind == .allHosts
@@ -3013,7 +3042,7 @@ public enum WatchCompanionProjector {
             case .done:
                 return "Done"
             case .error:
-                return "Needs attention"
+                return "Failed"
             case .idle:
                 return summary.statusSubtitle.isEmpty ? "Ready" : summary.statusSubtitle
             }
@@ -3029,7 +3058,7 @@ public enum WatchCompanionProjector {
             statusSubtitle: subtitle,
             additions: summary.totalAdditions,
             deletions: summary.totalDeletions,
-            hasUnread: summary.isUnread,
+            hasUnread: phase == .unread || phase == .failed,
             hostId: sessionHostId,
             hostName: sessionHostName,
             hostOnline: sessionHostOnline,
@@ -3041,23 +3070,29 @@ public enum WatchCompanionProjector {
         )
     }
 
-    private static func statusPriority(_ status: CortexStepStatus) -> Int {
+    private static func statusPriority(_ status: WatchSessionStatus) -> Int {
         switch status {
-        case .waiting, .blocked: return 0
-        case .inProgress, .pending: return 1
+        case .waitingApproval: return 0
+        case .running: return 1
         case .done: return 2
         case .error: return 3
-        case .cancelled, .unspecified: return 4
+        case .idle: return 4
         }
     }
 
-    private static func mapStatus(_ status: CortexStepStatus) -> WatchSessionStatus {
-        switch status {
-        case .waiting, .blocked: return .waitingApproval
-        case .inProgress, .pending: return .running
-        case .done: return .done
-        case .error: return .error
-        case .cancelled, .unspecified: return .idle
+    /// The same as in the lists on iPhone. Once it is read, how it ended.
+    private static func watchStatus(of summary: CascadeSummary) -> WatchSessionStatus {
+        switch AntigravityActivityAttributes.Phase(of: summary) {
+        case .waitingApproval: return .waitingApproval
+        case .running: return .running
+        case .failed: return .error
+        case .unread: return .done
+        case .completed:
+            switch summary.status {
+            case .done: return .done
+            case .error: return .error
+            case .waiting, .blocked, .inProgress, .pending, .cancelled, .unspecified: return .idle
+            }
         }
     }
 
@@ -3067,7 +3102,7 @@ public enum WatchCompanionProjector {
         extraWaitingSteps: [CascadeStep] = [],
         hostName: String? = nil
     ) -> WatchPendingApproval? {
-        let hasWaitingStatus = summary.status == .waiting || summary.status == .blocked
+        let hasWaitingStatus = AntigravityActivityAttributes.Phase(of: summary) == .waitingApproval
         let waitingStep = steps.last(where: { $0.isWaitingForUser })
             ?? steps.last(where: { $0.status == .waiting || $0.status == .blocked })
             ?? extraWaitingSteps.last(where: { $0.isWaitingForUser || $0.status == .waiting || $0.status == .blocked })

@@ -55,6 +55,12 @@ public struct CustomizationsSettingsView: View {
     private static let searchThreshold = 10
 
     @State private var selectedTab: CustomizationTab = .skills
+    /// The card whose Retry runs.
+    @State private var retriedPhase: CustomizationsLoadPhase? = nil
+    /// Why the skills are missing, while they are tried again: their card stays though the plugins came once more.
+    @State private var retriedSkillFailure: SheetListFailure?
+    /// The grey rows have the room: plugins that came in the meantime wait with them.
+    @State private var isShowingBars = false
     @State private var searchQuery: String = ""
     @State private var debouncedSearchQuery: String = ""
     @State private var searchDebounceTask: Task<Void, Never>? = nil
@@ -63,11 +69,13 @@ public struct CustomizationsSettingsView: View {
     public init(
         store: AntigravitySessionStore,
         scope: CustomizationsPresentationScope,
+        initialSearchQuery: String = "",
         onBack: (() -> Void)? = nil
     ) {
         self.store = store
         self.scope = scope
         self.onBack = onBack
+        _searchQuery = State(initialValue: initialSearchQuery)
     }
 
     public init(
@@ -101,7 +109,7 @@ public struct CustomizationsSettingsView: View {
     private var projectScopeName: String {
         switch scope {
         case .global:
-            return activeHostLabel ?? lang.t("Workspace", "工作区")
+            return PocketIonComputerWords.label(activeHostLabel, lang)
         case .project(_, let projectName, _, _, _):
             return projectName.isEmpty ? lang.t("No project", "无项目") : projectName
         }
@@ -153,7 +161,6 @@ public struct CustomizationsSettingsView: View {
     }
 
     private var isShowingLiveStateCard: Bool {
-        guard !store.isVerificationMode else { return false }
         switch store.customizationsLoadPhase {
         case .idle, .loading:
             return catalog.isEmpty
@@ -184,7 +191,7 @@ public struct CustomizationsSettingsView: View {
                 }
             }
             .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s10)
+            .padding(.top, TopBarPolicy.contentTop())
             .padding(.bottom, PocketIonSpacing.s28)
         }
         .antigravitySoftTopScrollEdge()
@@ -234,36 +241,33 @@ public struct CustomizationsSettingsView: View {
             searchDebounceTask?.cancel()
             searchDebounceTask = nil
         }
-        .pocketIonConfirmDialog(
-            isPresented: Binding(
-                get: { pendingEnablePlugin != nil },
-                set: { presented in
-                    if !presented {
-                        pendingEnablePlugin = nil
-                    }
-                }
-            ),
-            title: lang.t(
+        .alert(
+            lang.t(
                 "Enable \(pendingEnablePlugin?.name ?? "Plugin")?",
                 "启用 \(pendingEnablePlugin?.name ?? "插件")？"
             ),
-            message: lang.t(
-                "Enabling this plugin grants the agent new tools and capabilities on the connected host.",
-                "启用此插件将为已连接主机上的代理授予新工具与能力。"
+            isPresented: Binding(
+                get: { pendingEnablePlugin != nil },
+                set: { if !$0 { pendingEnablePlugin = nil } }
             ),
-            confirmTitle: lang.t("Enable Plugin", "启用插件"),
-            confirmRole: .prominent,
-            cancelTitle: lang.t("Cancel", "取消"),
-            onConfirm: {
-                if let plugin = pendingEnablePlugin {
-                    store.togglePlugin(plugin.id, isEnabled: true)
-                }
-                pendingEnablePlugin = nil
-            },
-            onCancel: {
-                pendingEnablePlugin = nil
+            presenting: pendingEnablePlugin
+        ) { plugin in
+            Button(lang.t("Enable plugin", "启用插件")) {
+                store.togglePlugin(plugin.id, isEnabled: true)
             }
-        )
+            .accessibilityIdentifier("btn-dialog-confirm")
+            Button(PocketIonWords.cancel(lang), role: .cancel) {}
+                .accessibilityIdentifier("btn-dialog-cancel")
+        } message: { _ in
+            Text(PocketIonComputerWords.fill(
+                lang.t(
+                    "Enabling this plugin gives the agent new tools on {name}.",
+                    "启用后，Agent 会在 {name} 上获得新工具。"
+                ),
+                activeHostLabel,
+                lang
+            ))
+        }
     }
 
     // MARK: - Page Bar (UE v2-ds-pages)
@@ -286,7 +290,7 @@ public struct CustomizationsSettingsView: View {
                 AntigravityGlassIconButton(
                     systemImage: "arrow.clockwise",
                     diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    iconSize: PocketIonMetrics.IconSize.badge,
+                    iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
                     isLoading: store.isRefreshingCustomizations,
                     accessibilityLabel: lang.t("Refresh plugins", "刷新插件列表"),
                     accessibilityIdentifier: "btn-refresh-customizations"
@@ -295,7 +299,6 @@ public struct CustomizationsSettingsView: View {
                         await store.refreshCustomizations(scope: scope, probeIfOffline: true)
                     }
                 }
-                .disabled(store.isRefreshingCustomizations)
             }
         }
     }
@@ -321,14 +324,18 @@ public struct CustomizationsSettingsView: View {
             globalSearchBar
         }
 
-        if isShowingLiveStateCard {
+        if isShowingLiveStateCard || isShowingBars {
             liveStateCard
         } else {
             let userInstalled = filteredPlugins.filter { !$0.isBuiltIn }
             let builtIn = filteredPlugins.filter { $0.isBuiltIn }
 
             if userInstalled.isEmpty && builtIn.isEmpty && filteredCustomAgents.isEmpty {
-                emptySearchOrCatalogCard
+                if normalizedQuery.isEmpty {
+                    nothingInTabCard("puzzlepiece.extension.fill", PocketIonWords.noneYet(lang.t("plugins", "插件"), lang))
+                } else {
+                    noMatchesCard
+                }
             } else {
                 if !userInstalled.isEmpty {
                     pluginGroupSection(
@@ -397,16 +404,13 @@ public struct CustomizationsSettingsView: View {
             tokenBudgetCard
         }
 
-        if isShowingLiveStateCard {
+        if isShowingLiveStateCard || isShowingBars {
             liveStateCard
         } else {
             segmentedTabsBar
             if selectedTab == .plugins {
                 if catalog.plugins.isEmpty {
-                    tabEmptyCard(
-                        icon: "puzzlepiece.extension",
-                        message: lang.t("No plugins reported for this project.", "当前项目暂无已安装的插件。")
-                    )
+                    nothingInTabCard("puzzlepiece.extension.fill", PocketIonWords.noneYet(lang.t("plugins", "插件"), lang))
                 } else {
                     pluginsInProjectSection
                 }
@@ -421,123 +425,135 @@ public struct CustomizationsSettingsView: View {
 
     // MARK: - Live State Cards
 
-    @ViewBuilder
     private var liveStateCard: some View {
-        switch store.customizationsLoadPhase {
-        case .idle, .loading:
-            PocketIonGroupedCard {
-                VStack(spacing: PocketIonSpacing.s12) {
-                    PocketIonRingSpinner(
-                        isLoading: true,
-                        size: PocketIonMetrics.Progress.heroRingSize,
-                        tint: AntigravityTheme.brandRingStroke
-                    )
-                    Text(
-                        activeHostLabel.map { host in
-                            lang.t("Loading installed plugins from \(host)…", "正在从 \(host) 读取已安装插件…")
-                        } ?? lang.t("Loading installed plugins…", "正在读取已安装插件…")
-                    )
-                    .pocketIonFont(.footnote, maxPointSize: 16)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .multilineTextAlignment(.center)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, PocketIonSpacing.s32)
-                .padding(.horizontal, PocketIonSpacing.s16)
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("customizations-loading-card")
+        // While a card is tried again it stays, with a ring in its button.
+        let isWaiting = store.customizationsLoadPhase == .idle || store.customizationsLoadPhase == .loading
+        let phase = isWaiting ? (retriedPhase ?? .loading) : store.customizationsLoadPhase
+        return PocketIonLoadingContent(
+            isLoading: phase == .loading && isShowingLiveStateCard,
+            says: PocketIonComputerWords.connectingTo(activeHostLabel, lang),
+            wayOut: (PocketIonWords.retry(lang), retryLoad),
+            isShowing: $isShowingBars
+        ) {
+            PocketIonSkeletonListCard(
+                label: lang.t("plugins", "插件"),
+                lines: 2,
+                hasLead: true,
+                identifier: "customizations-loading-card"
+            )
+        } content: {
+            if isShowingLiveStateCard { stateCard(phase) }
+        }
+    }
 
-        case .disconnected:
+    private func retryLoad() {
+        retriedPhase = store.customizationsLoadPhase == .loading ? nil : store.customizationsLoadPhase
+        retriedSkillFailure = catalog.skillFailure
+        Task {
+            await store.refreshCustomizations(scope: scope, probeIfOffline: true)
+            retriedPhase = nil
+            retriedSkillFailure = nil
+        }
+    }
+
+    @ViewBuilder
+    private func stateCard(_ phase: CustomizationsLoadPhase) -> some View {
+        switch phase {
+        // A sign-in that ran out, or that the computer refused, says more than that it can't be reached.
+        case .disconnected where store.customizationsFailure?.kind != .signIn:
+            let isCloud = PocketIonComputerWords.isCloud(store.customizationsHostName)
             PocketIonStateCard(
-                systemImage: "wifi.slash",
-                slot: .amber,
-                title: lang.t("Desktop Host Unavailable", "桌面端主机不可用"),
-                message: store.customizationsErrorMessage ?? lang.t(
-                    "Connect to Antigravity Desktop to view installed plugins.",
-                    "连接 Antigravity 桌面端后即可查看已安装的插件。"
-                ),
-                actionTitle: lang.t("Retry", "重试"),
-                actionRole: .secondary
-            ) {
-                Task { await store.refreshCustomizations(scope: scope, probeIfOffline: true) }
-            }
+                systemImage: isCloud ? "puzzlepiece.extension.fill" : "wifi.slash",
+                title: PocketIonPluginWords.disconnectedTitle(store.customizationsHostName, lang),
+                message: store.customizationsErrorMessage ?? PocketIonPluginWords.notPaired(lang),
+                actionTitle: isCloud ? nil : PocketIonWords.retry(lang),
+                isWorking: retriedPhase != nil,
+                onAction: retryLoad
+            )
             .accessibilityIdentifier("customizations-status-card")
 
         case .unsupported:
             PocketIonStateCard(
                 systemImage: "puzzlepiece.extension.fill",
-                slot: .neutral,
-                title: lang.t("Not Supported by This Host", "当前主机暂不支持"),
-                message: store.customizationsErrorMessage ?? lang.t(
-                    "This Antigravity Desktop host does not expose remote plugin inventory.",
-                    "当前连接的 Antigravity 桌面端主机暂不支持远程查询插件列表。"
-                ),
-                actionTitle: lang.t("Retry", "重试"),
-                actionRole: .secondary
-            ) {
-                Task { await store.refreshCustomizations(scope: scope, probeIfOffline: true) }
-            }
+                title: PocketIonPluginWords.unsupportedTitle(store.customizationsHostName, lang),
+                message: store.customizationsErrorMessage ?? PocketIonPluginWords.unsupported(lang),
+                actionTitle: PocketIonWords.retry(lang),
+                isWorking: retriedPhase != nil,
+                onAction: retryLoad
+            )
             .accessibilityIdentifier("customizations-status-card")
 
-        case .error:
-            PocketIonStateCard(
-                systemImage: "exclamationmark.triangle.fill",
-                slot: .coral,
-                title: lang.t("Failed to Load Plugins", "加载插件失败"),
-                message: store.customizationsErrorMessage ?? lang.t(
-                    "Unable to fetch installed plugins from Antigravity Desktop.",
-                    "无法从 Antigravity 桌面端读取已安装的插件。"
-                ),
-                actionTitle: lang.t("Retry", "重试"),
-                actionRole: .secondary
-            ) {
-                Task { await store.refreshCustomizations(scope: scope, probeIfOffline: true) }
-            }
-            .accessibilityIdentifier("customizations-status-card")
+        case .disconnected, .error:
+            failedCard(
+                what: lang.t("load plugins", "加载插件"),
+                isOffline: phase == .disconnected,
+                failure: store.customizationsFailure
+            )
 
         case .loaded:
-            PocketIonStateCard(
-                systemImage: "puzzlepiece.extension.fill",
-                slot: .neutral,
-                title: isGlobalMode
-                    ? lang.t("No Plugins Installed", "暂未安装任何插件")
-                    : lang.t("No Rules or Plugins Found", "未发现规则或插件"),
-                message: activeHostLabel.map { host in
-                    lang.t(
-                        "No installed plugins were reported by \(host). Install plugins in Antigravity Desktop → Plugins.",
-                        "\(host) 未返回已安装的插件。请在 Antigravity 桌面端 → 插件中安装。"
-                    )
-                } ?? lang.t(
-                    "Install plugins in Antigravity Desktop → Plugins.",
-                    "请在 Antigravity 桌面端 → 插件中安装。"
-                )
-            )
-            .accessibilityIdentifier("customizations-empty-card")
+            nothingInTabCard("puzzlepiece.extension.fill", PocketIonWords.noneYet(lang.t("plugins", "插件"), lang))
+                .accessibilityIdentifier("customizations-empty-card")
+
+        case .idle, .loading:
+            EmptyView()
         }
     }
 
-    private var emptySearchOrCatalogCard: some View {
+    private func failedCard(what: String, isOffline: Bool = false, failure: SheetListFailure?) -> some View {
+        LoadFailedCard(
+            store: store,
+            content: PageContent.of(
+                hasContent: false,
+                answered: false,
+                offline: isOffline,
+                failure: failure ?? SheetListFailure(kind: .noAnswer)
+            ),
+            computer: activeHostLabel,
+            what: what,
+            failure: failure,
+            isWorking: retriedPhase != nil,
+            onRetry: retryLoad
+        )
+        .accessibilityIdentifier("customizations-status-card")
+    }
+
+    private var noMatchesCard: some View {
         PocketIonStateCard(
             systemImage: "magnifyingglass",
-            slot: .neutral,
-            title: lang.t("No Matching Plugins", "没有匹配的插件"),
-            message: lang.t(
-                "No installed plugins match \"\(searchQuery)\".",
-                "没有已安装插件匹配“\(searchQuery)”。"
-            )
-        )
+            title: PocketIonWords.noMatches(searchQuery.trimmingCharacters(in: .whitespacesAndNewlines), lang),
+            actionTitle: PocketIonWords.clearSearch(lang),
+            actionIdentifier: "btn-clear-search"
+        ) {
+            searchQuery = ""
+        }
         .accessibilityIdentifier("customizations-empty-card")
     }
 
-    private func tabEmptyCard(icon: String, message: String) -> some View {
-        PocketIonGroupedCard {
-            PocketIonListRow(
-                leading: .bareSymbol(systemName: icon, color: AntigravityTheme.inkMuted),
-                title: message,
-                titleColor: AntigravityTheme.inkSecondary
+    /// The plugins came and the skills didn't. The skills that are there stay under it.
+    @ViewBuilder
+    private func skillsMissing(_ failure: SheetListFailure) -> some View {
+        let what = lang.t("load skills", "加载技能")
+        if catalog.skills.isEmpty {
+            failedCard(what: what, failure: failure)
+        } else {
+            LoadFailedLine(
+                store: store,
+                text: PocketIonWords.couldnt(what, lang),
+                failure: failure,
+                isWorking: retriedPhase != nil,
+                identifier: "skills-load-failed",
+                retryIdentifier: "btn-skills-retry",
+                onRetry: retryLoad
             )
         }
+    }
+
+    private func nothingInTabCard(_ systemImage: String, _ title: String) -> some View {
+        PocketIonStateCard(
+            systemImage: systemImage,
+            title: title,
+            message: PocketIonComputerWords.addInAntigravity(activeHostLabel, lang)
+        )
     }
 
     // MARK: - Token Budget Card (Board 128: Violet / Cyan / Ion Blue — Zero GeometryReader)
@@ -599,7 +615,7 @@ public struct CustomizationsSettingsView: View {
                 case .skills: return lang.t("Skills \(catalog.skills.count)", "技能 \(catalog.skills.count)")
                 case .rules: return lang.t("Rules \(catalog.rules.count)", "规则 \(catalog.rules.count)")
                 case .plugins: return lang.t("Plugins \(catalog.plugins.count)", "插件 \(catalog.plugins.count)")
-                case .agents: return lang.t("Agents \(catalog.customAgents.count)", "智能体 \(catalog.customAgents.count)")
+                case .agents: return lang.t("Agents \(catalog.customAgents.count)", "Agent \(catalog.customAgents.count)")
                 }
             },
             accessibilityId: { tab in
@@ -617,57 +633,32 @@ public struct CustomizationsSettingsView: View {
     private var activeListCard: some View {
         switch selectedTab {
         case .skills:
-            if catalog.hasSkillFailure && !store.isRefreshingCustomizations {
-                tabEmptyCard(
-                    icon: "exclamationmark.triangle",
-                    message: lang.t(
-                        "Couldn't get the latest skills. Refresh to try again.",
-                        "没能获取最新技能，请刷新重试。"
-                    )
+            let failure = catalog.skillFailure ?? retriedSkillFailure
+            PocketIonLoadingContent(
+                isLoading: catalog.skills.isEmpty && failure == nil && store.isRefreshingCustomizations,
+                says: PocketIonComputerWords.connectingTo(activeHostLabel, lang),
+                wayOut: (PocketIonWords.retry(lang), retryLoad)
+            ) {
+                PocketIonSkeletonListCard(
+                    label: lang.t("skills", "技能"),
+                    lines: 2,
+                    hasLead: true,
+                    identifier: "skills-loading"
                 )
-            } else if catalog.skills.isEmpty && store.isRefreshingCustomizations {
-                PocketIonGroupedCard {
-                    ForEach(0..<3, id: \.self) { _ in PocketIonSkeletonRow() }
-                }
-                .accessibilityIdentifier("skills-loading")
-            } else if catalog.skills.isEmpty {
-                tabEmptyCard(
-                    icon: "sparkles",
-                    message: lang.t("No plugin skills reported for this project.", "当前项目暂无插件技能。")
-                )
-            }
-            if !catalog.skills.isEmpty {
-                PocketIonGroupedCard {
-                    ForEach(Array(catalog.skills.enumerated()), id: \.element.id) { idx, skill in
-                        let isPluginSkill = skill.scope.caseInsensitiveCompare("Plugin") == .orderedSame
-                        PocketIonListRow(
-                            leading: .badge(
-                                systemName: isPluginSkill ? "puzzlepiece.extension.fill" : "sparkles",
-                                slot: .cyan
-                            ),
-                            title: skill.name,
-                            subtitle: skill.description
-                        ) {
-                            if skill.scope.caseInsensitiveCompare("Global") == .orderedSame
-                                || isPluginSkill {
-                                scopePill(skill.scope)
-                            }
-                        }
-                        .accessibilityIdentifier("skill-row-\(skill.name)")
-
-                        if idx < catalog.skills.count - 1 {
-                            PocketIonInsetDivider()
-                        }
+            } content: {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.sectionGap) {
+                    if let failure {
+                        skillsMissing(failure)
+                    } else if catalog.skills.isEmpty {
+                        nothingInTabCard("sparkles", PocketIonWords.noneYet(lang.t("skills", "技能"), lang))
                     }
+                    if !catalog.skills.isEmpty { skillsCard }
                 }
             }
 
         case .rules:
             if catalog.rules.isEmpty {
-                tabEmptyCard(
-                    icon: "doc.text",
-                    message: lang.t("No plugin rules reported for this project.", "当前项目暂无插件规则。")
-                )
+                nothingInTabCard("doc.text.fill", PocketIonWords.noneYet(lang.t("rules", "规则"), lang))
             } else {
                 PocketIonGroupedCard {
                     ForEach(Array(catalog.rules.enumerated()), id: \.element.id) { idx, rule in
@@ -692,18 +683,41 @@ public struct CustomizationsSettingsView: View {
 
         case .agents:
             if catalog.customAgents.isEmpty {
-                tabEmptyCard(
-                    icon: "cpu",
-                    message: lang.t("No custom agents configured on this host.", "当前主机暂未配置自定义智能体。")
-                )
+                nothingInTabCard("cpu", PocketIonWords.noneYet(lang.t("custom agents", "自定义 Agent"), lang))
             } else {
                 customAgentsCard(catalog.customAgents)
             }
         }
     }
 
+    private var skillsCard: some View {
+        PocketIonGroupedCard {
+            ForEach(Array(catalog.skills.enumerated()), id: \.element.id) { idx, skill in
+                let isPluginSkill = skill.scope.caseInsensitiveCompare("Plugin") == .orderedSame
+                PocketIonListRow(
+                    leading: .badge(
+                        systemName: isPluginSkill ? "puzzlepiece.extension.fill" : "sparkles",
+                        slot: .cyan
+                    ),
+                    title: skill.name,
+                    subtitle: skill.description
+                ) {
+                    if skill.scope.caseInsensitiveCompare("Global") == .orderedSame
+                        || isPluginSkill {
+                        scopePill(skill.scope)
+                    }
+                }
+                .accessibilityIdentifier("skill-row-\(skill.name)")
+
+                if idx < catalog.skills.count - 1 {
+                    PocketIonInsetDivider()
+                }
+            }
+        }
+    }
+
     private func customAgentsCompactSection(_ agents: [String]) -> some View {
-        PocketIonPageSection(lang.t("Custom agents", "自定义智能体")) {
+        PocketIonPageSection(lang.t("Custom agents", "自定义 Agent")) {
             customAgentsCard(agents)
         }
     }
@@ -826,7 +840,7 @@ public struct CustomizationsSettingsView: View {
         if plugin.agentCount > 0 {
             parts.append(lang.t(
                 "\(plugin.agentCount) \(plugin.agentCount == 1 ? "agent" : "agents")",
-                "\(plugin.agentCount) 个智能体"
+                "\(plugin.agentCount) 个 Agent"
             ))
         }
         if plugin.hasHooks {
@@ -842,7 +856,7 @@ public struct CustomizationsSettingsView: View {
         case "global": localizedScope = lang.t("Global", "全局")
         case "plugin": localizedScope = lang.t("Plugin", "插件")
         case "built-in", "builtin": localizedScope = lang.t("Built-in", "内置")
-        case "workspace", "project": localizedScope = lang.t(scope, "工作区")
+        case "workspace", "project": localizedScope = lang.t("Project", "项目")
         default: localizedScope = scope
         }
         return Text(localizedScope)
@@ -863,7 +877,7 @@ public struct CustomizationsSettingsView: View {
         if catalog.supportsPluginToggle {
             return lang.t(
                 "Turning a plugin off is instant. Turning one on gives the agent new tools, so it asks for confirmation first.",
-                "关闭插件立即生效；开启插件会为代理授予新工具，因此会先请求确认。"
+                "关闭插件立即生效；开启插件会让 Agent 获得新工具，因此会先请求确认。"
             )
         }
         guard !isShowingLiveStateCard else { return nil }
@@ -873,9 +887,13 @@ public struct CustomizationsSettingsView: View {
                 "请在电脑上的 Antigravity 中添加或更改插件。"
             )
         }
-        return lang.t(
-            "These come from \(host). Add plugins or change them in Antigravity on that computer.",
-            "这些内容来自 \(host)。请在该电脑上的 Antigravity 中添加或更改插件。"
+        return PocketIonComputerWords.fill(
+            lang.t(
+                "These come from {name}. Add plugins or change them in Antigravity on that computer.",
+                "这些内容来自 {name}。请在该电脑上的 Antigravity 中添加或更改插件。"
+            ),
+            host,
+            lang
         )
     }
 }

@@ -27,12 +27,14 @@ public struct UserPromptContextBubbleView: View {
     public let failedSendAttemptCount: Int
     public let retryingStatus: KmpOutboxRetryInfo?
     public let onRetryFailedSend: (() -> Void)?
+    public let onEditFailedSend: (() -> Void)?
     public let onDismissFailedSend: (() -> Void)?
     @Environment(\.appLanguage) private var lang
     @Environment(\.antigravityInspectArtifact) private var parentInspectArtifact
     @Environment(\.antigravityOpenImagePreview) private var parentOpenImagePreview
     @Environment(\.antigravityOpenLongText) private var parentOpenLongText
     @Environment(\.antigravityInlineTextSelectionEnabled) private var inlineTextSelectionEnabled
+    @Environment(\.knownCommands) private var knownCommands
     @State private var didCopyPrompt: Bool = false
     @State private var isConfirmingRevert: Bool = false
     @State private var imagePreviewPresentation: ImagePreviewPresentation? = nil
@@ -58,6 +60,7 @@ public struct UserPromptContextBubbleView: View {
         failedSendAttemptCount: Int = 0,
         retryingStatus: KmpOutboxRetryInfo? = nil,
         onRetryFailedSend: (() -> Void)? = nil,
+        onEditFailedSend: (() -> Void)? = nil,
         onDismissFailedSend: (() -> Void)? = nil
     ) {
         self.promptText = promptText
@@ -78,6 +81,7 @@ public struct UserPromptContextBubbleView: View {
         self.failedSendAttemptCount = failedSendAttemptCount
         self.retryingStatus = retryingStatus
         self.onRetryFailedSend = onRetryFailedSend
+        self.onEditFailedSend = onEditFailedSend
         self.onDismissFailedSend = onDismissFailedSend
     }
 
@@ -123,9 +127,10 @@ public struct UserPromptContextBubbleView: View {
         let parsed = UserPromptCapsuleParser.parse(
             promptText: raw.isEmpty ? nil : raw,
             attachedMentions: contextChips,
-            userInputItems: userInputItems
+            userInputItems: userInputItems,
+            known: knownCommands
         )
-        return parsed.hasInlineCapsules ? parsed.accessibilityText : raw
+        return parsed.hasInlineCapsules ? parsed.copyText : raw
     }
 
     private func queuedRetryStatusLabel(canSendNow: Bool) -> String {
@@ -185,27 +190,15 @@ public struct UserPromptContextBubbleView: View {
             base
         } else {
             base
-                .alert(
-                    lang.t("Revert conversation to this message?", "回退对话到此消息？"),
-                    isPresented: $isConfirmingRevert
-                ) {
-                    Button(lang.t("Cancel", "取消"), role: .cancel) {}
-                    Button(lang.t("Revert", "回退"), role: .destructive) {
-                        if let stepIndex {
-                            store?.revertConversationToStep(
-                                stepIndex - 1,
-                                conversationOnly: false,
-                                restoredDraftText: promptText,
-                                restoredUserInputItems: userInputItems,
-                                longTextLimit: LongTextDeviceThreshold.lineLimit
-                            )
-                        }
-                    }
-                } message: {
-                    Text(lang.t(
-                        "This message and subsequent steps will be removed, and its text will return to the composer.",
-                        "此消息及之后的步骤将被移除，原消息会回填到输入框以便重新编辑。"
-                    ))
+                .pocketIonAlert(.revertConversation(lang, files: []), isPresented: $isConfirmingRevert, language: lang) {
+                    guard let stepIndex else { return }
+                    store?.revertConversationToStep(
+                        stepIndex - 1,
+                        conversationOnly: false,
+                        restoredDraftText: promptText,
+                        restoredUserInputItems: userInputItems,
+                        longTextLimit: LongTextDeviceThreshold.lineLimit
+                    )
                 }
                 .background {
                     // Isolate fullScreenCover/image-preview modal host onto a dedicated sibling anchor
@@ -255,16 +248,7 @@ public struct UserPromptContextBubbleView: View {
                         }
                     #endif
                 }
-                .sheet(
-                    isPresented: Binding(
-                        get: { attachedArtifactURI != nil },
-                        set: { if !$0 { attachedArtifactURI = nil } }
-                    )
-                ) {
-                    if let uri = attachedArtifactURI {
-                        RemoteArtifactPreviewSheet(uri: uri, store: store)
-                    }
-                }
+                .remoteArtifactCover(uri: $attachedArtifactURI, store: store)
         }
     }
 
@@ -291,53 +275,15 @@ public struct UserPromptContextBubbleView: View {
         let parsedPrompt = UserPromptCapsuleParser.parse(
             promptText: effectiveBubbleText,
             attachedMentions: rawRemainingContextChips,
-            userInputItems: longTextSplit.bubbleUserInputItems
+            userInputItems: longTextSplit.bubbleUserInputItems,
+            known: knownCommands
         )
         let hasTextBubbleBody = !(effectiveBubbleText?.isEmpty ?? true)
             || !parsedPrompt.segments.isEmpty
             || !parsedPrompt.remainingChips.isEmpty
+            || !nonImageMedia.isEmpty
 
         return VStack(alignment: .trailing, spacing: PocketIonSpacing.s6) {
-                // Board 078 Attachment Chips ABOVE User Bubble (`28pt`, `r=14`, MIT file icon + mono filename)
-                if !nonImageMedia.isEmpty {
-                    let chipsRow = HStack(spacing: PocketIonSpacing.s6) {
-                        ForEach(nonImageMedia) { media in
-                            Button {
-                                if let uri = media.uri, !uri.isEmpty {
-                                    openArtifactURI(uri)
-                                }
-                            } label: {
-                                HStack(spacing: 5) {
-                                    AntigravityFileIconView(
-                                        path: media.uri ?? media.label,
-                                        size: 14,
-                                        style: .bare
-                                    )
-                                    Text(media.label)
-                                        .font(.system(size: 12, weight: .medium, design: .monospaced))
-                                        .foregroundStyle(AntigravityTheme.inkReading)
-                                        .lineLimit(1)
-                                }
-                                .padding(.horizontal, PocketIonSpacing.s10)
-                                .frame(height: 28)
-                                .background(AntigravityTheme.attachmentChipFill, in: Capsule())
-                                .overlay(
-                                    Capsule()
-                                        .strokeBorder(AntigravityTheme.attachmentChipBorder, lineWidth: 1)
-                                )
-                                .fixedSize(horizontal: true, vertical: false)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    ViewThatFits(in: .horizontal) {
-                        chipsRow
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            chipsRow
-                        }
-                    }
-                }
-
                 if !imageMedia.isEmpty {
                     if imageMedia.count == 1, let only = imageMedia.first {
                         StepMediaThumbnailView(
@@ -428,18 +374,17 @@ public struct UserPromptContextBubbleView: View {
                         }
 
                         if !parsedPrompt.remainingChips.isEmpty {
-                            let chipsRow = HStack(spacing: PocketIonSpacing.s6) {
-                                ForEach(parsedPrompt.remainingChips, id: \.self) { chip in
-                                    PromptCapsulePillView(capsule: chip)
-                                }
+                            PromptCapsuleWordsView(
+                                capsules: parsedPrompt.remainingChips,
+                                foregroundOpacity: bubbleOpacity
+                            )
+                        }
+
+                        ForEach(nonImageMedia) { file in
+                            let address = file.uri ?? ""
+                            SentFileButton(name: file.label, address: address, foregroundOpacity: bubbleOpacity) {
+                                openArtifactURI(address)
                             }
-                            ViewThatFits(in: .horizontal) {
-                                chipsRow
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    chipsRow
-                                }
-                            }
-                            .opacity(bubbleOpacity)
                         }
                     }
                     .padding(.horizontal, PocketIonSpacing.s14)
@@ -459,7 +404,7 @@ public struct UserPromptContextBubbleView: View {
                     HStack(spacing: PocketIonSpacing.s8) {
                         if retryingStatus?.isRetryingNow == true {
                             PocketIonRingSpinner(
-                                size: 11,
+                                size: PocketIonSpec.Ring.inline,
                                 tint: AntigravityTheme.inkSecondary,
                                 respectsShowDelay: false
                             )
@@ -508,51 +453,52 @@ public struct UserPromptContextBubbleView: View {
         let retrySuffix: String = failedSendAttemptCount > 0
             ? lang.t(" (retried \(failedSendAttemptCount)×)", "（已重试 \(failedSendAttemptCount) 次）")
             : ""
-        let summaryLabel: String = trimmedReason.isEmpty
-            ? lang.t("Send failed\(retrySuffix)", "发送失败\(retrySuffix)")
-            : lang.t("Send failed · \(trimmedReason)\(retrySuffix)", "发送失败 · \(trimmedReason)\(retrySuffix)")
+        let missingSkill = MissingSkill.name(in: trimmedReason)
+        let summaryLabel: String = if let missingSkill {
+            PocketIonWords.couldntFind(missingSkill, lang)
+        } else if trimmedReason.isEmpty {
+            lang.t("Couldn’t send\(retrySuffix)", "发送失败\(retrySuffix)")
+        } else {
+            lang.t("Couldn’t send · \(trimmedReason)\(retrySuffix)", "发送失败 · \(trimmedReason)\(retrySuffix)")
+        }
 
-        HStack(spacing: PocketIonSpacing.s6) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+        VStack(alignment: .trailing, spacing: PocketIonSpacing.s6) {
+            HStack(spacing: PocketIonSpacing.s6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(PocketIonAccentSlot.coral.textColor)
 
-            Text(summaryLabel)
-                .font(.system(size: 12))
-                .foregroundStyle(PocketIonAccentSlot.coral.textColor)
-                .multilineTextAlignment(.trailing)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("step-user-failed-reason")
-
-            if let onRetryFailedSend {
-                Text("·")
+                Text(summaryLabel)
                     .font(.system(size: 12))
                     .foregroundStyle(PocketIonAccentSlot.coral.textColor)
-                Button {
-                    onRetryFailedSend()
-                } label: {
-                    Text(lang.t("Retry", "重试"))
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(PocketIonAccentSlot.coral.textColor)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("btn-user-failed-retry")
+                    .multilineTextAlignment(.trailing)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("step-user-failed-reason")
             }
 
-            if let onDismissFailedSend {
-                Text("·")
-                    .font(.system(size: 12))
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-                Button {
-                    onDismissFailedSend()
-                } label: {
-                    Text(lang.t("Delete", "删除"))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
+            HStack(spacing: PocketIonSpacing.s8) {
+                if let onDismissFailedSend {
+                    PocketIonCapsuleButton(
+                        lang.t("Delete", "删除"),
+                        role: .quietDestructive,
+                        size: .compact,
+                        accessibilityIdentifier: "btn-user-failed-dismiss",
+                        action: onDismissFailedSend
+                    )
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("btn-user-failed-dismiss")
+
+                // Sent again, it would fail again: a message with a skill that is gone is edited instead.
+                if let sendAgain = missingSkill == nil ? onRetryFailedSend : onEditFailedSend {
+                    PocketIonCapsuleButton(
+                        missingSkill == nil ? lang.t("Retry", "重试") : PocketIonWords.edit(lang),
+                        systemImage: missingSkill == nil ? "arrow.clockwise" : "pencil",
+                        role: .secondary,
+                        size: .compact,
+                        accessibilityIdentifier: missingSkill == nil ? "btn-user-failed-retry" : "btn-user-failed-edit",
+                        action: sendAgain
+                    )
+                }
             }
         }
         .padding(.trailing, 2)
@@ -673,10 +619,14 @@ private struct AssistantMessageFooterRow: View {
 
                 if !forkTargets.isEmpty {
                     if isForking {
-                        PocketIonRingSpinner(size: 13, tint: AntigravityTheme.inkSecondary, respectsShowDelay: false)
-                            .frame(width: Self.hitWidth, height: Self.buttonSize)
-                            .accessibilityLabel(lang.t("Creating Fork...", "正在分叉对话…"))
-                            .accessibilityIdentifier("btn-assistant-fork-\(stepIndex)")
+                        PocketIonRingSpinner(
+                            size: PocketIonSpec.Ring.inline,
+                            tint: AntigravityTheme.inkSecondary,
+                            respectsShowDelay: false,
+                            label: lang.t("Creating Fork...", "正在分叉对话…")
+                        )
+                        .frame(width: Self.hitWidth, height: Self.buttonSize)
+                        .accessibilityIdentifier("btn-assistant-fork-\(stepIndex)")
                     } else {
                         Menu {
                             ForEach(forkTargets, id: \.self) { target in
@@ -835,7 +785,7 @@ public struct CollapsibleThoughtRowView: View {
                     Group {
                         if isStreaming {
                             PocketIonRingSpinner(
-                                size: 14,
+                                size: PocketIonSpec.Ring.inline,
                                 tint: AntigravityTheme.inkReading,
                                 respectsShowDelay: false
                             )
@@ -932,7 +882,7 @@ public struct EmbeddedImplementationPlanCardView: View {
                 )
             }
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.94))
+        .buttonStyle(.pocketIonRow)
         .accessibilityIdentifier("card-artifact-plan")
     }
 }
@@ -1072,7 +1022,7 @@ public struct SevenSegmentTaskProgressCardView: View {
                     if let status = taskStatus?.trimmingCharacters(in: .whitespacesAndNewlines), !status.isEmpty {
                         HStack(spacing: PocketIonSpacing.s8) {
                             PocketIonRingSpinner(
-                                size: 12,
+                                size: PocketIonSpec.Ring.inline,
                                 tint: AntigravityTheme.inkReading,
                                 respectsShowDelay: false
                             )
@@ -1119,7 +1069,7 @@ public struct SevenSegmentTaskProgressCardView: View {
             PocketIonStatusDot(slot: .amber, diameter: 8)
                 .frame(width: 14)
         case .inProgress:
-            PocketIonRingSpinner(size: 13, tint: AntigravityTheme.inkReading, respectsShowDelay: false)
+            PocketIonRingSpinner(size: PocketIonSpec.Ring.inline, tint: AntigravityTheme.inkReading, respectsShowDelay: false)
                 .frame(width: 14)
         case .pending:
             Circle()
@@ -1766,13 +1716,12 @@ private struct StepsLineRingView: View {
     let isAnimated: Bool
 
     var body: some View {
-        AntigravityRunningArcIndicatorView(
+        // The rail is drawn to this size.
+        PocketIonRingSpinner(
             isAnimated: isAnimated,
             size: StepsRailMetrics.lineRingSize,
             tint: AntigravityTheme.inkSecondary
         )
-        .frame(width: StepsRailMetrics.lineRingSize, height: StepsRailMetrics.lineRingSize)
-        .accessibilityHidden(true)
     }
 }
 
@@ -2364,10 +2313,10 @@ private struct ExecutedCommandExpandableView: View {
     }
 }
 
-/// Read-only full-screen command detail sheet (`v2-ios-command-detail`, UE v3 Simple).
-/// Opened from an expanded ran command's "Full screen" button: step sentence + duration subtitle,
-/// full wrapped command well, scrollable output, and a single full-width tonal `Copy` action.
+/// The whole output of a command (`v2-ios-command-detail`), from "Full screen" under a command that was opened. Nothing is
+/// typed here, so it has Close.
 public struct CommandOutputFullScreenSheetView: View {
+    public let sentence: String
     public let commandLine: String
     public let output: String
     public let exitCode: Int?
@@ -2375,13 +2324,13 @@ public struct CommandOutputFullScreenSheetView: View {
     public let hostLabel: String?
     public let isRunning: Bool
     public let lang: AppLanguage
-    public let stepSentence: String?
     public let onDismiss: () -> Void
 
     @State private var didCopy: Bool = false
     @State private var copyResetTask: Task<Void, Never>? = nil
 
     public init(
+        sentence: String,
         commandLine: String,
         output: String,
         exitCode: Int? = nil,
@@ -2389,9 +2338,9 @@ public struct CommandOutputFullScreenSheetView: View {
         hostLabel: String? = nil,
         isRunning: Bool = false,
         lang: AppLanguage,
-        stepSentence: String? = nil,
         onDismiss: @escaping () -> Void
     ) {
+        self.sentence = sentence
         self.commandLine = commandLine
         self.output = output
         self.exitCode = exitCode
@@ -2399,7 +2348,6 @@ public struct CommandOutputFullScreenSheetView: View {
         self.hostLabel = hostLabel
         self.isRunning = isRunning
         self.lang = lang
-        self.stepSentence = stepSentence
         self.onDismiss = onDismiss
     }
 
@@ -2407,152 +2355,72 @@ public struct CommandOutputFullScreenSheetView: View {
         RunCommandPayload.splitOutputLines(output)
     }
 
-    private var resolvedTitle: String {
-        if let sentence = stepSentence?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !sentence.isEmpty {
-            return sentence
-        }
-        return isRunning
-            ? lang.t("Running command", "正在运行命令")
-            : lang.t("Ran a command", "运行了命令")
-    }
-
-    private var resolvedSubtitle: String? {
-        // The sheet shows the command as it was when it opened, so a clock here would stand still.
-        if isRunning { return lang.t("Running…", "运行中…") }
-        if let durationLabel = PocketIonTime.tookOrNil(milliseconds: durationMs, lang) {
-            if let code = exitCode, code != 0 {
-                return lang.t("Finished in \(durationLabel) · exit \(code)", "用时 \(durationLabel) · 退出码 \(code)")
-            }
-            return lang.t("Finished in \(durationLabel)", "用时 \(durationLabel)")
-        }
-        if let code = exitCode, code != 0 {
-            return lang.t("Exited with code \(code)", "退出码 \(code)")
-        }
-        return lang.t("Finished", "已完成")
-    }
-
     public var body: some View {
-        let allLines = lines
-
-        VStack(alignment: .leading, spacing: 14) {
-            // Header: step sentence (`17pt semibold`), subtitle (`Finished in <dur>`), + close `✕` glass button
-            HStack(alignment: .top, spacing: PocketIonSpacing.s12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(resolvedTitle)
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineSpacing(3)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityAddTraits(.isHeader)
-
-                    if let subtitle = resolvedSubtitle {
-                        Text(subtitle)
-                            .font(.system(size: 13))
-                            .monospacedDigit()
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                PocketIonSheetNestedIconButton(
-                    systemImage: "xmark",
-                    diameter: 36,
-                    iconSize: 14,
-                    iconWeight: .bold,
-                    accessibilityLabel: lang.t("Close", "关闭"),
-                    accessibilityIdentifier: "btn-command-output-close",
-                    action: onDismiss
+        PocketIonModalSheet(
+            .form,
+            header: .title(
+                CommandOutputWords.title(sentence: sentence, commandLine: commandLine, language: lang),
+                subtitle: CommandOutputWords.howItEnded(
+                    exitCode: exitCode, durationMs: durationMs, isRunning: isRunning, language: lang
                 )
+            ),
+            action: .init(
+                didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"),
+                systemImage: didCopy ? "checkmark" : "doc.on.doc",
+                run: copy
+            ),
+            identifiers: .init(close: "btn-command-output-close", action: "btn-command-output-copy"),
+            onClose: onDismiss
+        ) {
+            PocketIonSheetSection(lang.t("Command", "命令")) {
+                Text(commandLine)
+                    .pocketIonFont(.monoRegular)
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .pocketIonSheetRow(lines: 1, hasIcon: false)
             }
-            .padding(.horizontal, 18)
-            .padding(.top, PocketIonSpacing.s14)
 
-            // Scrollable command code well (wrapped, never truncated) + command output below
-            ScrollView(.vertical, showsIndicators: true) {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    Text(commandLine)
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineSpacing(4)
-                        .lineLimit(nil)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(AntigravityTheme.surfaceCodeBlock)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .padding(.bottom, 14)
-
-                    if !allLines.isEmpty {
-                        ForEach(allLines.indices, id: \.self) { idx in
-                            let line = allLines[idx]
-                            Text(line.isEmpty ? " " : line)
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                                .lineSpacing(4)
-                                .lineLimit(nil)
-                                .multilineTextAlignment(.leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .textSelection(.enabled)
-                                .padding(.horizontal, 2)
-                                .padding(.vertical, 1)
-                                .id(idx)
-                        }
-                    }
-                }
-                .padding(.horizontal, 18)
-                .padding(.vertical, PocketIonSpacing.s4)
+            if !lines.isEmpty {
+                PocketIonSheetSection(lang.t("Output", "输出")) { outputLines }
             }
-            .antigravitySoftVerticalScrollEdges()
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            // Single full-width bottom tonal button: `Copy` (`复制`), 50pt height
-            Button {
-                let textToCopy = output.isEmpty ? commandLine : "\(commandLine)\n\n\(output)"
-                MarkdownClipboardHelper.copyText(textToCopy)
-                didCopy = true
-                copyResetTask?.cancel()
-                copyResetTask = Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 1_500_000_000)
-                    guard !Task.isCancelled else { return }
-                    didCopy = false
-                }
-            } label: {
-                HStack(spacing: PocketIonSpacing.s6) {
-                    if didCopy {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 14, weight: .semibold))
-                    }
-                    Text(didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"))
-                        .font(.system(size: 15, weight: .semibold))
-                }
-                .foregroundStyle(
-                    didCopy
-                        ? PocketIonAccentSlot.emerald.textColor
-                        : AntigravityTheme.inkReading
-                )
-                .frame(maxWidth: .infinity)
-                .frame(height: PocketIonMetrics.Button.largeHeight)
-                .pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())
-                .contentShape(Capsule())
-            }
-            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.97, pressedOpacity: 0.86))
-            .accessibilityLabel(didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"))
-            .accessibilityIdentifier("btn-command-output-copy")
-            .padding(.horizontal, 18)
-            .padding(.bottom, PocketIonSpacing.s16)
         }
-        .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
         .onDisappear {
             copyResetTask?.cancel()
             copyResetTask = nil
         }
         .accessibilityIdentifier("sheet-command-output-fullscreen")
+    }
+
+    /// Lines of one text, so nothing is drawn between them.
+    private var outputLines: some View {
+        let lines = self.lines
+        return ForEach(lines.indices, id: \.self) { index in
+            Text(lines[index].isEmpty ? " " : lines[index])
+                .pocketIonFont(.monoSmall)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, PocketIonSpec.Distance.inset)
+                .padding(.top, index == 0 ? PocketIonSpacing.s10 : PocketIonSpacing.s2)
+                .padding(.bottom, index == lines.count - 1 ? PocketIonSpacing.s10 : 0)
+        }
+    }
+
+    private func copy() {
+        MarkdownClipboardHelper.copyText(output.isEmpty ? commandLine : "\(commandLine)\n\n\(output)")
+        didCopy = true
+        copyResetTask?.cancel()
+        copyResetTask = Task {
+            do {
+                try await Task.sleep(for: .seconds(PocketIonSpec.Wait.say))
+                didCopy = false
+            } catch {
+                return // Copied again, or closed.
+            }
+        }
     }
 }
 
@@ -2989,7 +2857,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
     public let onOpenCodeAction: (CodeActionPayload, Int) -> Void
     public let onOpenViewFile: (ViewFilePayload, Int) -> Void
     public let onToggleTerminalOutput: (String) -> Void
-    public let onOpenFullScreenCommand: ((RunCommandPayload, Bool) -> Void)?
+    public let onOpenFullScreenCommand: ((RunCommandPayload, String, Bool) -> Void)?
     /// Called before the row opens or closes its own detail, so the list can keep the row where it is.
     public let onWillToggleInlineDetail: () -> Void
 
@@ -3024,7 +2892,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
         onOpenCodeAction: @escaping (CodeActionPayload, Int) -> Void,
         onOpenViewFile: @escaping (ViewFilePayload, Int) -> Void,
         onToggleTerminalOutput: @escaping (String) -> Void,
-        onOpenFullScreenCommand: ((RunCommandPayload, Bool) -> Void)? = nil,
+        onOpenFullScreenCommand: ((RunCommandPayload, String, Bool) -> Void)? = nil,
         onWillToggleInlineDetail: @escaping () -> Void = {}
     ) {
         self.groupId = groupId
@@ -3093,7 +2961,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
                 lang: lang,
                 onToggleExpanded: { onToggleTerminalOutput(step.id) },
                 onOpenFullScreen: onOpenFullScreenCommand.map { handler in
-                    { handler(cmd, isCmdRunning) }
+                    { handler(cmd, sentence.text, isCmdRunning) }
                 }
             )
         } else if let ca = step.codeAction {
@@ -3283,6 +3151,8 @@ public struct CascadeStepCellView: View {
     public let showAssistantFooter: Bool
     public let isLatestAssistantReply: Bool
     public let onRequestRevert: (() -> Void)?
+    /// Puts a message that wasn't sent back into the box, with the words that the store doesn't have yet.
+    public let onEditFailedSend: (() -> Void)?
     @Environment(\.antigravityInspectArtifact) private var parentInspectArtifact
     @State private var previewArtifactURI: String? = nil
 
@@ -3299,7 +3169,8 @@ public struct CascadeStepCellView: View {
         precomputedIsLastUserStep: Bool? = nil,
         showAssistantFooter: Bool = true,
         isLatestAssistantReply: Bool = true,
-        onRequestRevert: (() -> Void)? = nil
+        onRequestRevert: (() -> Void)? = nil,
+        onEditFailedSend: (() -> Void)? = nil
     ) {
         self.store = store
         self.step = step
@@ -3314,6 +3185,7 @@ public struct CascadeStepCellView: View {
         self.showAssistantFooter = showAssistantFooter
         self.isLatestAssistantReply = isLatestAssistantReply
         self.onRequestRevert = onRequestRevert
+        self.onEditFailedSend = onEditFailedSend
     }
 
     private func openArtifactPreview(_ uri: String) {
@@ -3336,16 +3208,7 @@ public struct CascadeStepCellView: View {
             base
         } else {
             base
-                .sheet(
-                    isPresented: Binding(
-                        get: { previewArtifactURI != nil },
-                        set: { if !$0 { previewArtifactURI = nil } }
-                    )
-                ) {
-                    if let uri = previewArtifactURI {
-                        RemoteArtifactPreviewSheet(uri: uri, store: store)
-                    }
-                }
+                .remoteArtifactCover(uri: $previewArtifactURI, store: store)
         }
     }
 
@@ -3407,6 +3270,9 @@ public struct CascadeStepCellView: View {
                     retryingStatus: step.isQueuedInOutbox ? store.retryingOutboxByCascadeId[step.cascadeId] : nil,
                     onRetryFailedSend: matchedFailedSend != nil ? {
                         store.retryLastFailedSend(for: step.cascadeId)
+                    } : nil,
+                    onEditFailedSend: matchedFailedSend != nil ? {
+                        if let onEditFailedSend { onEditFailedSend() } else { store.editFailedSend(for: step.cascadeId) }
                     } : nil,
                     onDismissFailedSend: matchedFailedSend != nil ? {
                         store.dismissFailedSend(for: step.cascadeId)
@@ -3548,6 +3414,7 @@ public struct CascadeStepCellView: View {
                         },
                         onOpenFullScreen: {
                             store.presentedSheet = .commandOutput(
+                                sentence: cmdSentence.text,
                                 commandLine: cmd.commandLine,
                                 output: cmd.outputPreview ?? "",
                                 exitCode: cmd.exitCode,
@@ -3628,7 +3495,7 @@ public struct CascadeStepCellView: View {
                             .contentShape(Rectangle())
                         }
                     }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.94))
+                    .buttonStyle(.pocketIonRow)
                 }
 
             case .viewFile, .listDirectory, .viewContentChunk:

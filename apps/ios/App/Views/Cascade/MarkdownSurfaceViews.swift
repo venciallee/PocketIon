@@ -64,7 +64,7 @@ internal struct MarkdownExpandCapsule: View {
             .frame(height: touchHeight)
             .contentShape(Rectangle())
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.8))
+        .buttonStyle(AntigravityTactileButtonStyle())
         // The touch area is taller than the capsule; the layout only counts the capsule.
         .padding(.vertical, (height - touchHeight) / 2)
         .accessibilityLabel(accessibilityLabel)
@@ -239,7 +239,7 @@ internal struct MarkdownLoadingSurface: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            PocketIonRingSpinner(size: 14, tint: AntigravityTheme.inkSecondary)
+            PocketIonRingSpinner(size: PocketIonSpec.Ring.inline, tint: AntigravityTheme.inkSecondary)
             Text(verbatim: name)
                 .markdownText(.footnote)
                 .foregroundStyle(AntigravityTheme.inkMuted)
@@ -321,22 +321,19 @@ internal enum MarkdownHostNotice {
         }
         switch refusal {
         case .google:
-            return language.t("Google sign-in expired", "Google 登录已过期")
+            return PocketIonWords.googleSignInExpired(language)
         case .host:
-            guard let name = computerName(store) else {
-                return language.t("The host rejected access", "主机拒绝了访问")
-            }
-            return language.t("\(name) rejected access", "\(name) 拒绝了访问")
+            return PocketIonComputerWords.refusedAccess(computerName(store), language)
         case nil:
             break
         }
         guard let name = computerName(store) else {
-            return language.t("On your computer, which can't be reached", "在你的电脑上，目前连接不上")
+            return language.t("On your computer, which can’t be reached", "在你的电脑上，目前连接不上")
         }
         if !store.activeHost.isOnline || !store.isLiveBackendConnected {
             return language.t("On \(name), which is offline", "在 \(name) 上，它目前离线")
         }
-        return language.t("Couldn't load it from \(name)", "无法从 \(name) 加载")
+        return language.t("Couldn’t load it from \(name)", "无法从 \(name) 加载")
     }
 }
 
@@ -351,4 +348,15 @@ internal struct MarkdownShareSheet: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+internal extension View {
+    /// Opens the system share sheet with a text.
+    func sharesText(_ text: Binding<String?>) -> some View {
+        sheet(isPresented: Binding(get: { text.wrappedValue != nil }, set: { if !$0 { text.wrappedValue = nil } })) {
+            if let shared = text.wrappedValue {
+                MarkdownShareSheet(items: [shared]).ignoresSafeArea()
+            }
+        }
+    }
 }

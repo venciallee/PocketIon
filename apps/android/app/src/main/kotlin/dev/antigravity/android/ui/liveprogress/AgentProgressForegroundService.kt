@@ -375,15 +375,7 @@ class AgentProgressForegroundService : Service() {
     }
 
     private fun refreshGlanceWidgets() {
-        serviceScope.launch(Dispatchers.IO) {
-            try {
-                AntigravityAgentsGlanceWidget.updateAllWidgets(applicationContext)
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Throwable) {
-                // Best-effort Glance refresh from Live Update stream (Board 143).
-            }
-        }
+        AntigravityAgentsGlanceWidget.updateAllWidgets(applicationContext)
     }
 
     private fun decisionKeyFor(snapshot: LiveProgressSnapshot, nowEpochMs: Long): String {

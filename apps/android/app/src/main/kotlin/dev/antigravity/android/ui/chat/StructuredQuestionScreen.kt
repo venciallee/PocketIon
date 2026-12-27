@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,6 +48,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityBackButton
+import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
+import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
@@ -56,6 +59,7 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.InteractionDecision
 import dev.antigravity.shared.model.StructuredQuestionStepItem
+import dev.antigravity.shared.model.TopBarPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -106,6 +110,8 @@ fun StructuredQuestionScreen(
     var submittedBanner by remember { mutableStateOf<String?>(null) }
     var answerError by remember { mutableStateOf<String?>(null) }
     var isSubmitting by remember { mutableStateOf(false) }
+    // The button that was tapped has the ring. The other one is only turned off.
+    var isSubmittingChoices by remember { mutableStateOf(false) }
     val voiceController = rememberVoiceDictationController()
     val haptics = rememberAntigravityHaptics()
 
@@ -153,6 +159,7 @@ fun StructuredQuestionScreen(
                     ?: lang.t("Couldn't send your answer. Try again.", "回答发送失败，请重试。")
             } finally {
                 isSubmitting = false
+                isSubmittingChoices = false
             }
         }
         return true
@@ -243,16 +250,21 @@ fun StructuredQuestionScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (activeIdx > 0) {
-                                AgentQuestionSecondaryPillButton(
+                                PocketIonSecondaryButton(
                                     text = tr("Back", "上一步"),
                                     onClick = {
                                         coordinator.chatStore.setActiveQuestionStepIndex(activeIdx - 1)
                                     },
-                                    modifier = Modifier.testTag("btn-question-prev"),
+                                    containerColor = Color.Transparent,
+                                    borderColor = colors.hairlineStrong,
+                                    labelStyle = style.typography.titleMedium,
+                                    modifier = Modifier
+                                        .widthIn(min = QuestionBackMinWidth)
+                                        .testTag("btn-question-prev"),
                                 )
                             }
 
-                            AgentQuestionPrimaryPillButton(
+                            PocketIonPrimaryButton(
                                 text = if (isLastStep) tr("Submit", "提交") else tr("Next", "下一步"),
                                 onClick = {
                                     if (!isLastStep) {
@@ -276,10 +288,14 @@ fun StructuredQuestionScreen(
                                                 "已将选择提交给 Gemini 4 Neon",
                                             ),
                                         )
+                                        isSubmittingChoices = isSending && isSubmitting
                                         // The conversation shows the error if sending fails after this.
                                         if (isSending) onBack()
                                     }
                                 },
+                                enabled = !isSubmitting,
+                                isLoading = isSubmittingChoices,
+                                labelStyle = style.typography.titleMedium,
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("btn-question-next"),
@@ -415,7 +431,8 @@ fun StructuredQuestionScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState(), reverseScrolling = true)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp)
+                .padding(top = TopBarPolicy.contentTop().dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom),
         ) {
             // User `/plan` bubble (asymmetric r20/20/4/20 matching v3 chat user bubble)

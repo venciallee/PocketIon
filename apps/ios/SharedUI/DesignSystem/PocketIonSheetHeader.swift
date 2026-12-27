@@ -5,6 +5,7 @@ import SwiftUI
 private enum HeaderGlyph {
     static let close: CGFloat = 17
     static let back: CGFloat = 20
+    static let action: CGFloat = PocketIonSpec.Icon.row
     static let weight: Font.Weight = .semibold
 }
 
@@ -33,17 +34,7 @@ struct PocketIonSheetTitleHeader: View {
             titles
 
             if let action {
-                PocketIonSheetNestedPillButton(
-                    action.title,
-                    foregroundColor: action.isEnabled ? AntigravityTheme.inkReading : AntigravityTheme.inkMuted,
-                    textStyle: .calloutSemibold,
-                    maxPointSize: headerButtonMaxPointSize,
-                    height: PocketIonPopupSpec.headerHeight,
-                    accessibilityIdentifier: identifiers.action,
-                    action: action.run
-                )
-                .disabled(!action.isEnabled)
-                .accessibilityShowsLargeContentViewer()
+                PocketIonSheetActionButton(action: action, identifier: identifiers.action)
             }
         }
         .frame(minHeight: PocketIonPopupSpec.headerHeight)
@@ -77,6 +68,50 @@ struct PocketIonSheetTitleHeader: View {
                     .multilineTextAlignment(.center)
             }
         }
+    }
+}
+
+/// Words in a capsule, or a glyph in a circle.
+private struct PocketIonSheetActionButton: View {
+    let action: PocketIonSheetAction
+    let identifier: String
+
+    private var ink: Color {
+        action.isEnabled ? AntigravityTheme.inkReading : AntigravityTheme.inkMuted
+    }
+
+    var body: some View {
+        let isWorking = action.isWorking()
+        Group {
+            if let systemImage = action.systemImage {
+                PocketIonSheetNestedIconButton(
+                    systemImage: systemImage,
+                    diameter: PocketIonPopupSpec.headerHeight,
+                    iconSize: HeaderGlyph.action,
+                    iconWeight: HeaderGlyph.weight,
+                    iconTint: ink,
+                    isLoading: isWorking,
+                    workingLabel: action.workingLabel,
+                    accessibilityLabel: action.title,
+                    accessibilityIdentifier: identifier,
+                    action: action.run
+                )
+            } else {
+                PocketIonSheetNestedPillButton(
+                    action.title,
+                    foregroundColor: ink,
+                    textStyle: .calloutSemibold,
+                    maxPointSize: headerButtonMaxPointSize,
+                    height: PocketIonPopupSpec.headerHeight,
+                    isLoading: isWorking,
+                    workingLabel: action.workingLabel,
+                    accessibilityIdentifier: identifier,
+                    action: action.run
+                )
+            }
+        }
+        .disabled(!action.isEnabled)
+        .accessibilityShowsLargeContentViewer()
     }
 }
 
@@ -158,28 +193,35 @@ private struct PocketIonSheetHeaderColumns: Layout {
 
 // MARK: - Search
 
-/// The field takes the whole row. Once the sheet is full there is nothing left to tap beside it, so Close joins it.
+/// The field takes the whole row. Once the sheet is full there is nothing left to tap beside it, so Close joins it. On a
+/// page deeper inside, Back is there from the start.
 struct PocketIonSheetSearchHeader: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appLanguage) private var lang
 
     let placeholder: String
     let text: Binding<String>
+    let wayOut: PocketIonSheetWayOut
     let isFull: Bool
     let identifiers: PocketIonSheetIdentifiers
     let onFocus: () -> Void
-    let close: () -> Void
+    let leave: () -> Void
 
     @FocusState private var isFocused: Bool
 
-    private var showsClose: Bool { isFull || isFocused }
+    private var isDeeper: Bool { wayOut.kind == .back }
+    private var showsClose: Bool { !isDeeper && (isFull || isFocused) }
 
     var body: some View {
         HStack(spacing: PocketIonSpec.Distance.inline) {
+            if isDeeper {
+                PocketIonSheetWayOutButton(kind: .back, identifier: identifiers.back, action: leave)
+            }
+
             field
 
             if showsClose {
-                PocketIonSheetWayOutButton(kind: .close, identifier: identifiers.close, action: close)
+                PocketIonSheetWayOutButton(kind: .close, identifier: identifiers.close, action: leave)
                     .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
             }
         }

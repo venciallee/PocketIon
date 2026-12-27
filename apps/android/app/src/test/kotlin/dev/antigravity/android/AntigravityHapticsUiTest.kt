@@ -34,7 +34,7 @@ import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.AntigravityAppRoot
 import dev.antigravity.android.ui.ToastHaptics
 import dev.antigravity.android.ui.chat.FailedMessageHaptic
-import dev.antigravity.android.ui.home.DisplayOptionsSheetContent
+import dev.antigravity.android.ui.home.DisplayOptionsSheet
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.FailedSendRequest
 import dev.antigravity.shared.model.ActionFeedback
@@ -116,7 +116,7 @@ class AntigravityHapticsUiTest {
     @Test
     fun aRowWithASwitchPlaysOnceWhereverItIsTapped() {
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
-        show { DisplayOptionsSheetContent(coordinator = coordinator, onDismiss = {}) }
+        show { DisplayOptionsSheet(coordinator = coordinator, onDismiss = {}) }
         composeRule.onNodeWithTag("switch-archived-only").assertIsOff()
         composeRule.onNodeWithText("Show archived").performClick()
         composeRule.onNodeWithTag("switch-archived-only").assertIsOn()

@@ -24,6 +24,7 @@ import dev.antigravity.shared.model.MessageFeedbackKind
 import dev.antigravity.shared.model.MessageIdentity
 import dev.antigravity.shared.model.PendingDraftConversation
 import dev.antigravity.shared.model.RevertPreviewResult
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.StepInterval
 import dev.antigravity.shared.model.StepMediaAttachment
@@ -179,7 +180,15 @@ public data class FailedSendRequest(
 
     public val isDeliveryOutcomeUnknown: Boolean
         get() = deliveryState == SendDeliveryState.UNKNOWN_PENDING_RECONCILIATION
+
+    /** What was typed. Nobody typed the sentence that a message made only of files carries. */
+    internal val composerText: String
+        get() = if (message == filesOnlyPrompt(attachments)) "" else message
 }
+
+/** What the agent is told when files are sent without a word. */
+internal fun filesOnlyPrompt(attachments: List<ComposerAttachmentChip>): String =
+    "Inspect attached context: ${attachments.joinToString(", ") { it.label }}"
 
 public data class OutboxRetryStatus(
     public val cascadeId: String,
@@ -273,6 +282,16 @@ public data class ChatConsistencyDiagnosticSummary(
     }
 }
 
+/** The computer knows messages of the conversation and sent none. */
+private const val NO_STEPS_ERROR_TEXT = "Could not load trajectory steps. Tap retry to reload."
+
+/** @param errorText the [CascadeChatState.stepLoadErrorText] this belongs to */
+public data class StepReadFailure(
+    public val cascadeId: String,
+    public val errorText: String,
+    public val failure: SheetListFailure,
+)
+
 public data class CascadeChatState(
     public val activeCascadeId: String = "",
     public val stepsByCascadeId: Map<String, List<CascadeStep>> = emptyMap(),
@@ -294,6 +313,7 @@ public data class CascadeChatState(
     public val draftsByCascadeId: Map<String, String> = emptyMap(),
     public val pendingDraftConversation: PendingDraftConversation? = null,
     public val composerWorkflowCommand: String? = null,
+    public val pickedCommandsByDraft: Map<String, Set<String>> = emptyMap(),
     public val lastFailedSendByCascadeId: Map<String, FailedSendRequest> = emptyMap(),
     public val retryingOutboxByCascadeId: Map<String, OutboxRetryStatus> = emptyMap(),
     public val lastMigratedCascadeIds: Map<String, String> = emptyMap(),
@@ -306,6 +326,8 @@ public data class CascadeChatState(
     public val forkWarningText: String? = null,
     public val pendingSubagentWaitingStepsByCascadeId: Map<String, List<CascadeStep>> = emptyMap(),
     public val submittingApprovalKeys: Set<String> = emptySet(),
+    /** Those of [submittingApprovalKeys] that say no. */
+    public val submittingDenialKeys: Set<String> = emptySet(),
     public val approvalFailureByKey: Map<String, String> = emptyMap(),
     public val timelineRevisionByCascadeId: Map<String, Long> = emptyMap(),
     public val contentRevisionByCascadeId: Map<String, Long> = emptyMap(),
@@ -314,7 +336,18 @@ public data class CascadeChatState(
     public val isPrefetchingEarlierHistoryByCascadeId: Map<String, Boolean> = emptyMap(),
     public val isRepairingStepDetailByCascadeId: Map<String, Boolean> = emptyMap(),
     public val historyPaginationTopStateByCascadeId: Map<String, HistoryPaginationTopState> = emptyMap(),
+    /** The last read of the messages that failed. Ask [stepLoadFailure]: it knows when this is out of date. */
+    public val lastStepReadFailure: StepReadFailure? = null,
 ) {
+    /**
+     * Why the messages of the open conversation could not be read. It is gone with [stepLoadErrorText], and `null` when
+     * that text is about something else, a failed send for example.
+     */
+    public val stepLoadFailure: SheetListFailure?
+        get() = lastStepReadFailure
+            ?.takeIf { it.cascadeId == activeCascadeId && it.errorText == stepLoadErrorText }
+            ?.failure
+
     /** First-open initial chat loading (strictly isolated from earlier-history paging & latest sync). */
     public val isLoadingInitialChat: Boolean
         get() = isLoadingSteps
@@ -400,12 +433,39 @@ public data class CascadeChatState(
     public fun isSubmittingApproval(cascadeId: String, step: CascadeStep): Boolean =
         approvalStateKey(cascadeId, step) in submittingApprovalKeys
 
+    public fun isSubmittingDenial(cascadeId: String, step: CascadeStep): Boolean =
+        approvalStateKey(cascadeId, step) in submittingDenialKeys
+
+    internal fun withSubmission(approvalKey: String, decision: InteractionDecision): CascadeChatState = copy(
+        submittingApprovalKeys = submittingApprovalKeys + approvalKey,
+        submittingDenialKeys = if (decision is InteractionDecision.Reject) {
+            submittingDenialKeys + approvalKey
+        } else {
+            submittingDenialKeys - approvalKey
+        },
+    )
+
+    internal fun withoutSubmission(approvalKey: String): CascadeChatState = copy(
+        submittingApprovalKeys = submittingApprovalKeys - approvalKey,
+        submittingDenialKeys = submittingDenialKeys - approvalKey,
+    )
+
     public fun approvalFailureMessage(cascadeId: String, step: CascadeStep): String? =
         approvalFailureByKey[approvalStateKey(cascadeId, step)]
 
     public fun draftForCascade(cascadeId: String): String {
         val key = AntigravityCloudDetector.bareCascadeIdentifier(cascadeId)
         return if (key.isEmpty()) "" else draftsByCascadeId[key].orEmpty()
+    }
+
+    /** The commands that were picked from a list for the draft of [cascadeId], blank for Home: chips in front of its text. */
+    public fun pickedCommands(cascadeId: String): Set<String> =
+        pickedCommandsByDraft[AntigravityCloudDetector.bareCascadeIdentifier(cascadeId)].orEmpty()
+
+    internal fun withPickedCommands(cascadeId: String, commands: Set<String>): CascadeChatState {
+        val key = AntigravityCloudDetector.bareCascadeIdentifier(cascadeId)
+        val others = pickedCommandsByDraft - key
+        return copy(pickedCommandsByDraft = if (commands.isEmpty()) others else others + (key to commands))
     }
 
     public companion object {
@@ -445,7 +505,11 @@ public data class SendMessageOutcome(
      * tell ([deliveryOutcomeUnknown]). So there is no new answer to wait for.
      */
     public val endedByDeliveryCheck: Boolean = false,
-)
+) {
+    /** It did not arrive and will not go out by itself. */
+    internal val wasRefused: Boolean
+        get() = errorMessage != null && !dispatchedLive && !queuedInOutbox && !deliveryOutcomeUnknown
+}
 
 public data class OutboxReplayResult(
     public val replayedCount: Int,
@@ -1950,31 +2014,47 @@ public class CascadeChatDomainStore(
         }
     }
 
-    public fun setDraftInputText(text: String) {
+    public fun setDraftInputText(text: String): Unit = writeDraft(cascadeId = null, text = text)
+
+    /** Whether the text field on screen is the one of [cascadeId]. */
+    internal fun isDraftOpen(cascadeId: String): Boolean = openDraftKey(_state.value) == canonicalDraftKey(cascadeId)
+
+    /** What is typed in [cascadeId], also when another conversation is open. */
+    internal fun draftText(cascadeId: String): String {
+        val current = _state.value
+        val key = canonicalDraftKey(cascadeId)
+        return if (openDraftKey(current) == key) current.draftInputText else current.draftsByCascadeId[key].orEmpty()
+    }
+
+    internal fun setDraftText(cascadeId: String, text: String): Unit = writeDraft(cascadeId, text)
+
+    private fun openDraftKey(state: CascadeChatState): String =
+        if (state.pendingDraftConversation == null) canonicalDraftKey(state.activeCascadeId) else ""
+
+    /** Without a [cascadeId] the text belongs to whatever is open. */
+    private fun writeDraft(cascadeId: String?, text: String) {
         var nextHome = ""
         var nextDrafts: Map<String, String> = emptyMap()
         var shouldPersist = false
         var isCleared = false
         _state.update { prev ->
-            val activeKey = if (prev.pendingDraftConversation == null) {
-                canonicalDraftKey(prev.activeCascadeId)
-            } else {
-                ""
-            }
-            val updatedDrafts = if (activeKey.isNotEmpty()) {
-                updateConversationDraftMap(prev.draftsByCascadeId, activeKey, text)
+            val openKey = openDraftKey(prev)
+            val key = cascadeId?.let(::canonicalDraftKey) ?: openKey
+            val updatedDrafts = if (key.isNotEmpty()) {
+                updateConversationDraftMap(prev.draftsByCascadeId, key, text)
             } else {
                 prev.draftsByCascadeId
             }
-            shouldPersist = activeKey.isNotEmpty() && updatedDrafts != prev.draftsByCascadeId
+            val updatedInput = if (key == openKey) text else prev.draftInputText
+            shouldPersist = key.isNotEmpty() && updatedDrafts != prev.draftsByCascadeId
             isCleared = normalizePersistedDraft(text) == null
             nextHome = prev.homeDraftInputText
             nextDrafts = updatedDrafts
-            if (prev.draftInputText == text && updatedDrafts == prev.draftsByCascadeId) {
+            if (prev.draftInputText == updatedInput && updatedDrafts == prev.draftsByCascadeId) {
                 prev
             } else {
                 prev.copy(
-                    draftInputText = text,
+                    draftInputText = updatedInput,
                     draftsByCascadeId = updatedDrafts,
                 )
             }
@@ -2061,6 +2141,12 @@ public class CascadeChatDomainStore(
         persistDrafts(homeDraft = homeDraft, conversationDrafts = conversationDrafts)
     }
 
+    /** The [commands] at the start of the draft of [cascadeId], blank for Home, are chips. None when it is typed by hand. */
+    public fun setPickedCommands(cascadeId: String, commands: Collection<String>) {
+        val picked = commands.mapTo(mutableSetOf()) { it.lowercase() }
+        _state.update { if (it.pickedCommands(cascadeId) == picked) it else it.withPickedCommands(cascadeId, picked) }
+    }
+
     public fun setComposerWorkflowCommand(command: String?) {
         val normalized = command?.trim()?.takeIf { it.isNotEmpty() }
         _state.update { it.copy(composerWorkflowCommand = normalized) }
@@ -2102,7 +2188,7 @@ public class CascadeChatDomainStore(
                 prev.copy(
                     pendingDraftConversation = null,
                     composerWorkflowCommand = null,
-                    draftInputText = "",
+                    draftInputText = if (prev.pendingDraftConversation == null) prev.draftInputText else "",
                     isLoadingSteps = false,
                     isSyncingLatestSteps = false,
                     stepLoadErrorText = null,
@@ -4687,10 +4773,22 @@ public class CascadeChatDomainStore(
                         val fallbackError = when {
                             keepFailedSendError || keepFailedApprovalError -> it.stepLoadErrorText
                             mergedSteps.isEmpty() && knownStepCount > 0 && storedNow.isEmpty() && !isActiveSummary ->
-                                "Could not load trajectory steps. Tap retry to reload."
+                                NO_STEPS_ERROR_TEXT
                             else -> null
                         }
                         it.copy(
+                            lastStepReadFailure = if (fallbackError == NO_STEPS_ERROR_TEXT) {
+                                StepReadFailure(
+                                    cascadeId = cascadeId,
+                                    errorText = fallbackError,
+                                    failure = SheetListFailure(
+                                        SheetListFailure.Kind.OTHER,
+                                        "0 of $knownStepCount steps",
+                                    ),
+                                )
+                            } else {
+                                null
+                            },
                             isLoadingSteps = stillWaitingForFirstVisibleStep,
                             isSyncingLatestSteps = false,
                             stepLoadErrorText = fallbackError,
@@ -4712,6 +4810,7 @@ public class CascadeChatDomainStore(
             val isTransientTimeout = (e is AntigravityRpcError.HttpError && e.statusCode in setOf(408, 504)) ||
                 (e.message?.lowercase()?.let { it.contains("timed out") || it.contains("timeout") } == true)
             val formatted = ProtocolCompatibilityEngine.formatUserFacingRpcError(e)
+            val readFailure = SheetListFailure.from(e, activeClient.channel)?.let { StepReadFailure(cascadeId, formatted, it) }
             _state.update {
                 if (it.activeCascadeId == cascadeId && stepReads(cascadeId).isCurrent(generation)) {
                     val existingForChat = it.stepsByCascadeId[cascadeId].orEmpty()
@@ -4741,6 +4840,7 @@ public class CascadeChatDomainStore(
                         isLoadingSteps = false,
                         isSyncingLatestSteps = false,
                         stepLoadErrorText = nextErrorText,
+                        lastStepReadFailure = readFailure ?: it.lastStepReadFailure,
                         stepReadTimeoutSinceMs = if (suppressPassiveTimeout) it.stepReadTimeoutSinceMs ?: currentTimeMillis() else null,
                     )
                 } else {
@@ -4874,6 +4974,7 @@ public class CascadeChatDomainStore(
         resolveClient: (suspend () -> AntigravityKmpRpcClient?)? = null,
         isDeviceNetworkReachableProvider: (() -> Boolean)? = null,
         onBeforeNetworkDispatch: (suspend () -> Unit)? = null,
+        findMissingSkill: (suspend () -> String?)? = null,
         retryOf: FailedSendRequest? = null,
     ): SendMessageOutcome {
         val trimmed = message.trim()
@@ -4885,7 +4986,7 @@ public class CascadeChatDomainStore(
         val effectiveMessage = when {
             assembledPrompt.hasPastedTexts -> assembledPrompt.fullPromptText
             trimmed.isNotEmpty() -> trimmed
-            else -> "Inspect attached context: ${attachments.joinToString(", ") { it.label }}"
+            else -> filesOnlyPrompt(attachments)
         }
         val wireMessageText = if (assembledPrompt.hasPastedTexts) assembledPrompt.typedText else effectiveMessage
         val optimisticUserInputItems = if (assembledPrompt.hasPastedTexts) assembledPrompt.orderedTextItems else emptyList()
@@ -5294,6 +5395,7 @@ public class CascadeChatDomainStore(
             var didAllocateServerCascade = false
             var directCloudAtomicSent = false
             try {
+            findMissingSkill?.invoke()?.let { throw MissingSkillException(it) }
             if (targetCascadeId.isEmpty() || effectiveIsOptimisticDraft) {
                 val draftKey = targetCascadeId.takeIf { it.isNotEmpty() && (isOptimisticLocalDraftId(it) || effectiveIsOptimisticDraft) }
                 var ownedStartDeferred: CompletableDeferred<String?>? = null
@@ -5632,7 +5734,8 @@ public class CascadeChatDomainStore(
                 return@coroutineScope SendMessageOutcome(targetCascadeId, dispatchedLive = true, queuedInOutbox = false)
             }
             val isInstanceUnregistered = ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)
-            val isConfirmedLocalPreExecutionOffline = isInstanceUnregistered || isRefusedBeforeSending(e)
+            val isConfirmedLocalPreExecutionOffline = isInstanceUnregistered || isRefusedBeforeSending(e) ||
+                e is MissingSkillException
             // P0-D: If the phone transitioned offline AFTER the request was already dispatched online
             // (`attemptingOnlineNow == true`), current offline status CANNOT prove the remote host
             // did not receive/execute the write. Treat post-dispatch network loss as Unknown rather
@@ -5789,6 +5892,7 @@ public class CascadeChatDomainStore(
         isDeviceNetworkReachable: Boolean = true,
         isVerificationMode: Boolean = this.isVerificationMode,
         onInFlightSendReadyForStream: ((String) -> Unit)? = null,
+        findMissingSkill: (suspend (FailedSendRequest) -> String?)? = null,
     ): SendMessageOutcome? {
         val targetCascadeId = cascadeId.ifBlank { _state.value.activeCascadeId }
         val failed = _state.value.lastFailedSendByCascadeId[targetCascadeId] ?: return null
@@ -5810,6 +5914,7 @@ public class CascadeChatDomainStore(
                 isDeviceNetworkReachable = isDeviceNetworkReachable,
                 isVerificationMode = isVerificationMode,
                 onInFlightSendReadyForStream = onInFlightSendReadyForStream,
+                findMissingSkill = findMissingSkill,
             )
         } finally {
             retriesInProgress.update { it - targetCascadeId }
@@ -5823,6 +5928,7 @@ public class CascadeChatDomainStore(
         isDeviceNetworkReachable: Boolean,
         isVerificationMode: Boolean,
         onInFlightSendReadyForStream: ((String) -> Unit)?,
+        findMissingSkill: (suspend (FailedSendRequest) -> String?)?,
     ): SendMessageOutcome {
         // Reconcile ambiguous UNKNOWN sends before re-dispatching so we never duplicate an instruction
         // that Desktop already received and executed before the response dropped.
@@ -5876,8 +5982,10 @@ public class CascadeChatDomainStore(
             isModelAlias = failed.isModelAlias,
             knownStepCount = failed.knownStepCount,
             deliveryStrategy = failed.deliveryStrategy,
+            preserveDraftInput = true,
             onInFlightSendReadyForStream = onInFlightSendReadyForStream,
             clientMessageId = failed.clientMessageId,
+            findMissingSkill = findMissingSkill?.let { find -> { find(failed) } },
             retryOf = if (isKnownAbsent) failed.copy(deliveryStateCode = SendDeliveryState.FAILED.wireValue) else failed,
         )
     }
@@ -6098,7 +6206,11 @@ public class CascadeChatDomainStore(
      * network verification begins so UI controls reflect submitting state on Frame 0 and
      * suppress duplicate taps. Returns the claimed key, or `null` if already submitting.
      */
-    internal fun tryBeginApprovalSubmission(cascadeId: String, step: CascadeStep): String? {
+    internal fun tryBeginApprovalSubmission(
+        cascadeId: String,
+        step: CascadeStep,
+        decision: InteractionDecision,
+    ): String? {
         val targetCascadeId = cascadeId.ifBlank { _state.value.activeCascadeId }
         val approvalKey = CascadeChatState.approvalStateKey(targetCascadeId, step)
         var claimed = false
@@ -6108,8 +6220,7 @@ public class CascadeChatDomainStore(
                 prev
             } else {
                 claimed = true
-                prev.copy(
-                    submittingApprovalKeys = prev.submittingApprovalKeys + approvalKey,
+                prev.withSubmission(approvalKey, decision).copy(
                     approvalFailureByKey = prev.approvalFailureByKey - approvalKey,
                     stepLoadErrorText = if (prev.activeCascadeId == targetCascadeId &&
                         prev.stepLoadErrorText?.startsWith("Approval failed:") == true
@@ -6144,11 +6255,7 @@ public class CascadeChatDomainStore(
     internal fun endApprovalSubmission(approvalKey: String) {
         if (approvalKey.isEmpty()) return
         _state.update { prev ->
-            if (approvalKey !in prev.submittingApprovalKeys) {
-                prev
-            } else {
-                prev.copy(submittingApprovalKeys = prev.submittingApprovalKeys - approvalKey)
-            }
+            if (approvalKey !in prev.submittingApprovalKeys) prev else prev.withoutSubmission(approvalKey)
         }
     }
 
@@ -6196,9 +6303,8 @@ public class CascadeChatDomainStore(
             if (!submissionAlreadyClaimed && approvalKey in it.submittingApprovalKeys) {
                 throw AntigravityRpcError.InteractionRejected("Approval already in progress")
             }
-            it.copy(
+            it.withSubmission(approvalKey, decision).copy(
                 lastDispatchedInteraction = payload,
-                submittingApprovalKeys = it.submittingApprovalKeys + approvalKey,
                 approvalFailureByKey = it.approvalFailureByKey - approvalKey,
                 stepLoadErrorText = if (it.activeCascadeId == targetCascadeId && it.stepLoadErrorText?.startsWith("Approval failed:") == true) {
                     null
@@ -6311,9 +6417,7 @@ public class CascadeChatDomainStore(
             showApprovalFailure(targetCascadeId, approvalKey, e)
             throw e
         } finally {
-            _state.update { prev ->
-                prev.copy(submittingApprovalKeys = prev.submittingApprovalKeys - approvalKey)
-            }
+            _state.update { prev -> prev.withoutSubmission(approvalKey) }
             projectionStorage.removeOutbox(outboxEntry.id)
             refreshOutboxCount()
         }
@@ -6443,6 +6547,7 @@ public class CascadeChatDomainStore(
         onEntryReplayed: ((cascadeId: String, isCloud: Boolean) -> Unit)? = null,
         onEntryFailedPermanently: (suspend (FailedSendRequest) -> Unit)? = null,
         knownSlashCommands: List<SlashCommandItem> = emptyList(),
+        findMissingSkill: (suspend (DurableOutboxEntry) -> String?)? = null,
     ): Int {
         val pending = projectionStorage.loadPendingOutbox()
         if (pending.isEmpty()) {
@@ -6746,6 +6851,7 @@ public class CascadeChatDomainStore(
             try {
                 val activeClient = requireNotNull(client) { "A reachable target needs a client" }
                 if (needsStartCascade) {
+                    findMissingSkill?.invoke(entry)?.let { throw MissingSkillException(it) }
                     try {
                         didCallStartCascade = true
                         val atomicCreatedId = if (entry.isCloud) {
@@ -6922,6 +7028,7 @@ public class CascadeChatDomainStore(
                         )
                     }
                     if (!alreadyCommittedOnServer) {
+                        if (!needsStartCascade) findMissingSkill?.invoke(entry)?.let { throw MissingSkillException(it) }
                         // Recorded before sending: if the app is killed now, the next start checks before it resends.
                         persistedEntry = persistedEntry.copy(
                             wasDispatchedOnline = true,
@@ -7684,7 +7791,7 @@ public class CascadeChatDomainStore(
         e: Throwable,
         isDeviceNetworkReachable: Boolean,
     ): Boolean {
-        if (!isDeviceNetworkReachable) return false
+        if (!isDeviceNetworkReachable || e is MissingSkillException) return false
         if (e is AntigravityRpcError.HttpError && e.isNotSent) return false
         if (isAmbiguousMidFlightTunnelDrop(e)) return true
         if (ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)) return false
@@ -7720,6 +7827,7 @@ public class CascadeChatDomainStore(
         e: Throwable,
         isDeviceNetworkReachable: Boolean,
     ): Boolean {
+        if (e is MissingSkillException) return false
         if (!isDeviceNetworkReachable) return true
         if (isAmbiguousMidFlightTunnelDrop(e)) return false
         return when (e) {

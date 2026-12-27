@@ -50,7 +50,7 @@ final class UserPromptCapsuleParserTests: XCTestCase {
             ]
         )
         XCTAssertTrue(parsed.remainingChips.isEmpty)
-        XCTAssertEqual(parsed.accessibilityText, "介绍下是啥 @修复点击展开闪烁问题")
+        XCTAssertEqual(parsed.copyText, "介绍下是啥 @修复点击展开闪烁问题")
     }
 
     func testParsesMidSentenceMultipleMentionsAndLeadingSlashTogether() {
@@ -161,6 +161,7 @@ final class UserPromptCapsuleParserTests: XCTestCase {
         }
         XCTAssertEqual(capsules.map(\.kind), [.folder, .file, .skill])
         XCTAssertEqual(capsules.map(\.label), ["sample-folder", "Main.swift #L10-25", "go-testing"])
-        XCTAssertEqual(parsed.accessibilityText, "Check @sample-folder and @Main.swift #L10-25 using @go-testing")
+        XCTAssertEqual(parsed.accessibilityText, "Check sample-folder and Main.swift #L10-25 using go-testing")
+        XCTAssertEqual(parsed.copyText, "Check @sample-folder and @Main.swift #L10-25 using /go-testing")
     }
 }

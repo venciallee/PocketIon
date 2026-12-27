@@ -147,6 +147,30 @@ final class ArtifactsLoadFailureTests: XCTestCase {
         XCTAssertEqual(store.artifactsLoadFailure?.kind, .noAnswer)
     }
 
+    func testAFailedPullLeavesTheWordsToTheSheet() async {
+        let store = makeStore()
+        ArtifactsHost.answer.set(200, Self.plan)
+        await store.refreshArtifactsFromPull()
+        XCTAssertEqual(store.activeArtifacts.count, 1)
+
+        ArtifactsHost.answer.set(504, "host error")
+        await store.refreshArtifactsFromPull()
+        XCTAssertEqual(store.activeArtifacts.count, 1, "What was there stays")
+        XCTAssertEqual(store.artifactsLoadFailure?.kind, .noAnswer)
+        XCTAssertNil(store.currentActionFeedback, "A toast would be under the sheet")
+    }
+
+    func testAPullEndsAtOnceWhileTheComputerIsOffline() async {
+        let store = makeStore()
+        store.hasPairedBackend = true
+        store.isDeviceNetworkReachable = false
+        XCTAssertEqual(store.displaySyncState(for: store.selectedHostScope), .unavailable)
+        ArtifactsHost.answer.set(504, "host error")
+        await store.refreshArtifactsFromPull()
+        XCTAssertNil(store.artifactsLoadFailure, "Nobody was asked")
+        XCTAssertNil(store.currentActionFeedback)
+    }
+
     func testAnOpenConversationIsOfflineWhenItsComputerOrThePhoneIs() {
         let store = makeStore()
         XCTAssertFalse(store.isOpenConversationOffline, "Nothing is paired")

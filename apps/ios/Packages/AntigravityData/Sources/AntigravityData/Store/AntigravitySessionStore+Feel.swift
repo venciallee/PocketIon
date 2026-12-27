@@ -73,7 +73,7 @@ extension AntigravitySessionStore {
 private extension ActionFeedbackKind {
     var needsComputer: Bool {
         switch self {
-        case .pin, .unpin, .archive, .unarchive, .markRead, .sync: return true
+        case .pin, .unpin, .archive, .unarchive, .markRead, .sync, .notice: return true
         default: return false
         }
     }

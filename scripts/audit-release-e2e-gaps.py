@@ -139,6 +139,11 @@ def inventory_existing_e2e_tests(repo_root: Path) -> dict[str, list[str]]:
         "AntigravityMediaEmbedUITests.swift",
         "AntigravityDesignSizeUITests.swift",
         "AntigravityBrandUITests.swift",
+        "AntigravityPopupUITests.swift",
+        "ComposerRowUITests.swift",
+        "MessageChipsUITests.swift",
+        "AntigravityMarkUITests.swift",
+        "NewConversationPageUITests.swift",
     ):
         ios_file = repo_root / "tests" / "ios-ui" / name
         if ios_file.is_file():

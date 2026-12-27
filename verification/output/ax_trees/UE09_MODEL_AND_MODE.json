@@ -6,14 +6,6 @@
   "scrollHeight": 844,
   "overflowPx": 0,
   "elements": {
-    "[data-testid='btn-model-done']": {
-      "exists": true,
-      "x": 320,
-      "y": 112.5,
-      "width": 54,
-      "height": 44,
-      "text": "Done"
-    },
     "[data-testid='model-row-orchestrator']": {
       "exists": true,
       "x": 16,

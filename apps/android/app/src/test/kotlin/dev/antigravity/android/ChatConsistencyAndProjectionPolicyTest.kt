@@ -845,7 +845,6 @@ class ChatConsistencyAndProjectionPolicyTest {
             isCascadeStreaming = false,
             hasPendingWaitingStep = false,
             hasDisplayItems = false,
-            hasUnansweredLatestUserTurn = false,
             isAwaitingHistoricalPrefix = false,
         )
         assertEquals(AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION, initialPill)
@@ -874,7 +873,6 @@ class ChatConsistencyAndProjectionPolicyTest {
             isCascadeStreaming = false,
             hasPendingWaitingStep = false,
             hasDisplayItems = true,
-            hasUnansweredLatestUserTurn = false,
             isAwaitingHistoricalPrefix = false,
         )
         assertEquals(AndroidChatFloatingPillKind.SYNCING_LATEST, latestSyncPill)
@@ -908,7 +906,6 @@ class ChatConsistencyAndProjectionPolicyTest {
             isCascadeStreaming = false,
             hasPendingWaitingStep = false,
             hasDisplayItems = true,
-            hasUnansweredLatestUserTurn = false,
             isAwaitingHistoricalPrefix = false,
         )
         assertEquals(AndroidChatFloatingPillKind.NONE, pillDuringEarlierOnly)
@@ -982,7 +979,6 @@ class ChatConsistencyAndProjectionPolicyTest {
             isCascadeStreaming = true,
             hasPendingWaitingStep = false,
             hasDisplayItems = true,
-            hasUnansweredLatestUserTurn = true,
             isAwaitingHistoricalPrefix = false,
             isSendingActiveMessage = true,
         )
@@ -1005,7 +1001,6 @@ class ChatConsistencyAndProjectionPolicyTest {
             isCascadeStreaming = false,
             hasPendingWaitingStep = false,
             hasDisplayItems = true,
-            hasUnansweredLatestUserTurn = true,
             isAwaitingHistoricalPrefix = true,
         )
         assertEquals(
@@ -1024,7 +1019,7 @@ class ChatConsistencyAndProjectionPolicyTest {
     }
 
     @Test
-    fun coldOpenStreamingConversationWithEmptyItemsShowsLoadingConversationPill() {
+    fun coldOpenStreamingConversationWithEmptyItemsIsLoading() {
         val coldStreamingPill = resolveAndroidChatFloatingPillKind(
             isPullRefreshing = false,
             isOfflineReconnectingTopLevel = false,
@@ -1039,11 +1034,10 @@ class ChatConsistencyAndProjectionPolicyTest {
             isCascadeStreaming = true,
             hasPendingWaitingStep = false,
             hasDisplayItems = false,
-            hasUnansweredLatestUserTurn = false,
             isAwaitingHistoricalPrefix = false,
         )
         assertEquals(
-            "Cold-opening a running conversation before steps arrive must show Loading conversation rather than flashing empty-history card",
+            "Cold-opening a running conversation before steps arrive must count as loading rather than flash the empty-history card",
             AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION,
             coldStreamingPill,
         )
@@ -1062,7 +1056,6 @@ class ChatConsistencyAndProjectionPolicyTest {
             isCascadeStreaming = true,
             hasPendingWaitingStep = false,
             hasDisplayItems = true,
-            hasUnansweredLatestUserTurn = false,
             isAwaitingHistoricalPrefix = false,
         )
         assertEquals(
@@ -1085,7 +1078,6 @@ class ChatConsistencyAndProjectionPolicyTest {
             isCascadeStreaming = true,
             hasPendingWaitingStep = false,
             hasDisplayItems = false,
-            hasUnansweredLatestUserTurn = false,
             isAwaitingHistoricalPrefix = false,
         )
         assertEquals(

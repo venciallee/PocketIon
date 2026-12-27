@@ -40,6 +40,7 @@ import dev.antigravity.android.ui.home.HomeListHead
 import dev.antigravity.android.ui.home.HomeListTiming
 import dev.antigravity.android.ui.home.HomeMarkReadButton
 import dev.antigravity.android.ui.home.HomeMotion
+import dev.antigravity.shared.model.TopBarPolicy
 import dev.antigravity.shared.model.UeSpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -235,6 +236,25 @@ class HomeListsAndGreetingUiTest {
         composeRule.onNodeWithTag("home-greeting-subtitle").assertTextEquals(greeting.headline)
         assertTile(52.dp)
         assertTrue("one composition per change, none per frame", listCompositions <= composedAtStart + 2)
+    }
+
+    @Test
+    fun aBannerStartsWhereEveryPageDoesAndTheGreetingUnderIt() {
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = true) {
+                HomeCanvas(
+                    isSmall = true,
+                    greeting = greeting,
+                    motion = HomeMotion.NONE,
+                    settleKey = "mac",
+                    banners = { Box(Modifier.fillMaxWidth().height(48.dp).testTag("banner")) },
+                    lists = {},
+                )
+            }
+        }
+        val underBar = TopBarPolicy.contentTop().dp
+        assertNear(underBar, top("banner"))
+        assertNear(underBar + 48.dp + underBar, top("home-greeting"))
     }
 
     @Test

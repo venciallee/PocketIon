@@ -213,24 +213,6 @@ public enum PromptCapsuleKind: String, ResilientStringEnum, Hashable {
 
     public static var unknownFallback: PromptCapsuleKind { .mention }
 
-    /// `true` for action/command capsules (`/swarm`, `/plan`, skills).
-    public var isSlashStyle: Bool {
-        self == .slashCommand || self == .skill
-    }
-
-    /// `true` for navigable context references styled in Antigravity Browser's `text-link`
-    /// (`accentPeriwinkle`) inline style (files, folders, repositories, conversations, links,
-    /// Google Drive docs, skills, knowledge/workflows). `false` for non-navigable context items
-    /// rendered in `inkReading` with an `inkSecondary` icon.
-    public var isNavigable: Bool {
-        switch self {
-        case .file, .folder, .repository, .conversation, .link, .googleDrive, .skill, .knowledge:
-            return true
-        default:
-            return false
-        }
-    }
-
     /// SF Symbol name representing this capsule's semantic kind.
     public var sfSymbolName: String? {
         switch self {
@@ -279,6 +261,90 @@ public struct PromptCapsule: Codable, Sendable, Equatable, Hashable {
         self.targetUri = targetUri
         self.scopeKind = scopeKind
     }
+
+    /// What stands in front of the name. It is the same before and after the computer has the message.
+    public var glyph: PromptCapsuleGlyph {
+        switch kind {
+        case .skill: return .skill
+        case .plugin: return .plugin
+        case .browser: return .browser
+        case .file, .folder: return .file
+        case .slashCommand: return commandGlyph
+        default: return .other
+        }
+    }
+
+    /// A name nobody knows may be a workflow or a prompt of a server, so only what is known as a skill looks like one.
+    private var commandGlyph: PromptCapsuleGlyph {
+        let name = label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch name.hasPrefix("/") ? String(name.dropFirst()) : name {
+        case "automation": return .automation
+        case "browser": return .browser
+        default: return KnownCommands.builtIn.isSkill(name) ? .skill : .command
+        }
+    }
+
+    /// Keeps what stands before and behind it on the same line.
+    public static let wordJoiner = "\u{2060}"
+
+    /// The name for the middle of a sentence. It is one word, so no line ends behind a `-` or a `/` in it.
+    public var unbrokenLabel: String {
+        label.replacingOccurrences(of: "-", with: "-\(Self.wordJoiner)")
+            .replacingOccurrences(of: "/", with: "/\(Self.wordJoiner)")
+    }
+
+    /// What is read aloud: the name, then what it is.
+    public func spokenName(_ language: AppLanguage) -> String {
+        switch kind {
+        case .slashCommand:
+            return glyph == .skill ? PocketIonWords.skill(label, language) : PocketIonWords.command(label, language)
+        case .skill: return PocketIonWords.skill(label, language)
+        case .plugin: return PocketIonWords.plugin(label, language)
+        case .file: return PocketIonWords.file(label, language)
+        case .folder: return PocketIonWords.folder(label, language)
+        default: return label
+        }
+    }
+
+    /// The chip of a command that was picked for the whole message, nil without one.
+    public static func ofCommand(_ command: String?, known: KnownCommands = .builtIn) -> PromptCapsule? {
+        let trimmed = (command ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = trimmed.hasPrefix("/") ? String(trimmed.dropFirst()) : trimmed
+        return name.isEmpty ? nil : called("/\(name)", known: known)
+    }
+
+    /// The `/name` in `token`. A skill goes by its name alone, as it does when the computer sends the message back.
+    internal static func called(_ token: String, known: KnownCommands) -> PromptCapsule {
+        guard known.isSkill(token) else { return PromptCapsule(kind: .slashCommand, label: token, rawToken: token) }
+        let name = token.hasPrefix("/") ? String(token.dropFirst()) : token
+        return PromptCapsule(kind: .skill, label: name, rawToken: token)
+    }
+
+    /// What goes out when `command` was picked for the whole message and `text` was typed.
+    public static func messageOf(_ command: String?, text: String) -> String {
+        let picked = (command ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if picked.isEmpty || text.lowercased().hasPrefix(picked.lowercased()) { return text }
+        return text.isEmpty ? picked : "\(picked) \(text)"
+    }
+}
+
+/// The glyph in front of a chip's name, the only thing on it that has a colour.
+/// Mirrors `dev.antigravity.shared.model.PromptCapsuleGlyph`.
+public enum PromptCapsuleGlyph: Sendable, CaseIterable {
+    /// A clock, violet.
+    case automation
+    /// A sparkle, cyan.
+    case skill
+    /// A puzzle piece, cyan.
+    case plugin
+    /// A globe, green.
+    case browser
+    /// A terminal in ink.
+    case command
+    /// The icon of the file or folder in its own colours.
+    case file
+    /// The icon of its kind, grey.
+    case other
 }
 
 /// Inline run inside a parsed user prompt bubble.
@@ -293,6 +359,11 @@ public struct ParsedUserPrompt: Sendable, Equatable {
     public let segments: [UserPromptInlineSegment]
     public let remainingChips: [PromptCapsule]
 
+    public init(segments: [UserPromptInlineSegment], remainingChips: [PromptCapsule]) {
+        self.segments = segments
+        self.remainingChips = remainingChips
+    }
+
     public var hasInlineCapsules: Bool {
         segments.contains {
             if case .capsule = $0 { return true }
@@ -300,22 +371,27 @@ public struct ParsedUserPrompt: Sendable, Equatable {
         }
     }
 
-    public var accessibilityText: String {
-        var out = ""
-        for seg in segments {
-            switch seg {
-            case .text(let s):
-                out.append(s)
-            case .capsule(let c):
-                if c.kind == .slashCommand {
-                    out.append(c.label)
-                } else {
-                    out.append("@")
-                    out.append(c.label)
-                }
+    /// The message as it is shown.
+    public var accessibilityText: String { joined(\.label) }
+
+    /// The message as it can be sent again: `/name` calls a command or a skill, `@name` stands for anything else.
+    public var copyText: String {
+        joined { capsule in
+            switch capsule.kind {
+            case .slashCommand: return capsule.label
+            case .skill: return capsule.label.hasPrefix("/") ? capsule.label : "/\(capsule.label)"
+            default: return "@\(capsule.label)"
             }
         }
-        return out
+    }
+
+    private func joined(_ name: (PromptCapsule) -> String) -> String {
+        segments.map { segment in
+            switch segment {
+            case .text(let words): return words
+            case .capsule(let capsule): return name(capsule)
+            }
+        }.joined()
     }
 }
 
@@ -351,6 +427,7 @@ public enum UserPromptCapsuleParser {
         let promptText: String
         let attachedMentions: [String]
         let userInputItems: [UserInputItem]
+        let known: KnownCommands
     }
 
     private final class ParseCache: @unchecked Sendable {
@@ -377,38 +454,31 @@ public enum UserPromptCapsuleParser {
     private static let parseCache = ParseCache()
 
     /// Fast O(N) byte/code-unit scan avoiding `Array<Character>` allocation when a plain prompt has
-    /// neither a leading `/` command nor any `@` mention token.
+    /// neither a `/` at its start or behind a blank nor any `@`.
     private static func mayContainInlineCapsuleSyntax(_ text: String) -> Bool {
-        if let result = text.utf8.withContiguousStorageIfAvailable({ buf -> Bool in
-            var leadingCheckDone = false
-            for b in buf {
-                if !leadingCheckDone {
-                    if b == 0x20 || b == 0x09 { continue }
-                    if b == 0x2F { return true } // '/'
-                    leadingCheckDone = true
-                }
-                if b == 0x40 { return true } // '@'
-            }
-            return false
-        }) {
+        if let result = text.utf8.withContiguousStorageIfAvailable({ mayContainInlineCapsuleSyntax(units: $0) }) {
             return result
         }
-        var leadingCheckDone = false
-        for u in text.utf16 {
-            if !leadingCheckDone {
-                if u == 0x20 || u == 0x09 { continue }
-                if u == 0x2F { return true } // '/'
-                leadingCheckDone = true
-            }
-            if u == 0x40 { return true } // '@'
+        return mayContainInlineCapsuleSyntax(units: text.utf16)
+    }
+
+    private static func mayContainInlineCapsuleSyntax<Units: Sequence>(units: Units) -> Bool
+    where Units.Element: BinaryInteger {
+        var isAfterBlank = true
+        for unit in units {
+            if unit == 0x40 || (unit == 0x2F && isAfterBlank) { return true } // '@', '/'
+            // Outside ASCII it may be a blank as well, the parser looks more closely.
+            isAfterBlank = unit <= 0x20 || unit >= 0x80
         }
         return false
     }
 
+    /// `known` tells a skill from a command, and a command further on in the message from a path.
     public static func parse(
         promptText: String?,
         attachedMentions: [String] = [],
-        userInputItems: [UserInputItem] = []
+        userInputItems: [UserInputItem] = [],
+        known: KnownCommands = .builtIn
     ) -> ParsedUserPrompt {
         let text = promptText ?? ""
         if userInputItems.isEmpty && text.isEmpty && attachedMentions.isEmpty {
@@ -420,21 +490,23 @@ public enum UserPromptCapsuleParser {
         let cacheKey = ParseCacheKey(
             promptText: text,
             attachedMentions: attachedMentions,
-            userInputItems: userInputItems
+            userInputItems: userInputItems,
+            known: known
         )
         if let cached = parseCache.get(cacheKey) {
             return cached
         }
         let parsed = userInputItems.isEmpty
-            ? parseUncached(text: text, attachedMentions: attachedMentions)
-            : parseFromStructuredItems(items: userInputItems, attachedMentions: attachedMentions)
+            ? parseUncached(text: text, attachedMentions: attachedMentions, known: known)
+            : parseFromStructuredItems(items: userInputItems, attachedMentions: attachedMentions, known: known)
         parseCache.set(parsed, for: cacheKey)
         return parsed
     }
 
     private static func parseFromStructuredItems(
         items: [UserInputItem],
-        attachedMentions: [String]
+        attachedMentions: [String],
+        known: KnownCommands
     ) -> ParsedUserPrompt {
         var segments: [UserPromptInlineSegment] = []
         var consumedKeys = Set<String>()
@@ -450,7 +522,9 @@ public enum UserPromptCapsuleParser {
         var atStartBeforeAnyCapsule = true
         for item in items {
             if item.isScopeItem {
-                guard let capsule = item.toPromptCapsule() else { continue }
+                guard let sent = item.toPromptCapsule() else { continue }
+                let isSkill = sent.kind == .slashCommand && known.isSkill(sent.label)
+                let capsule = isSkill ? PromptCapsule.called(sent.label, known: known) : sent
                 segments.append(.capsule(capsule))
                 recordConsumed(capsule)
                 atStartBeforeAnyCapsule = false
@@ -458,7 +532,7 @@ public enum UserPromptCapsuleParser {
                 let chunk = item.text ?? ""
                 guard !chunk.isEmpty else { continue }
                 if atStartBeforeAnyCapsule && mayContainInlineCapsuleSyntax(chunk) {
-                    let sub = parseUncached(text: chunk, attachedMentions: [])
+                    let sub = parseUncached(text: chunk, attachedMentions: [], known: known)
                     for seg in sub.segments {
                         switch seg {
                         case .text(let s):
@@ -487,7 +561,8 @@ public enum UserPromptCapsuleParser {
 
     private static func parseUncached(
         text: String,
-        attachedMentions: [String]
+        attachedMentions: [String],
+        known: KnownCommands
     ) -> ParsedUserPrompt {
         var consumedKeys = Set<String>()
 
@@ -522,7 +597,7 @@ public enum UserPromptCapsuleParser {
                     appendTextSegment(&segments, leadingWs)
                 }
                 consumedAnySlash = true
-                let capsule = PromptCapsule(kind: .slashCommand, label: token, rawToken: token)
+                let capsule = PromptCapsule.called(token, known: known)
                 segments.append(.capsule(capsule))
                 recordConsumed(capsule)
                 scan = tokenEnd
@@ -552,7 +627,7 @@ public enum UserPromptCapsuleParser {
                 let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty, !trimmed.hasPrefix("/") else { continue }
                 let capsule = classifyChip(trimmed)
-                guard !capsule.kind.isSlashStyle else { continue }
+                guard capsule.kind != .slashCommand, capsule.kind != .skill else { continue }
                 let matchTarget = trimmed.hasPrefix("@") ? trimmed : "@\(capsule.label)"
                 let key = matchTarget.lowercased()
                 if seenTargetLower.insert(key).inserted {
@@ -561,7 +636,7 @@ public enum UserPromptCapsuleParser {
             }
             knownMatchers.sort { $0.chars.count > $1.chars.count }
 
-            // 2. Scan remaining body for `@[kind:"label"]`, explicit `@prefix:name`, and known `@mention`
+            // 2. Scan remaining body for known `/command`, `@[kind:"label"]`, explicit `@prefix:name`, and known `@mention`
             var plainChars: [Character] = []
             func flushPlain() {
                 if !plainChars.isEmpty {
@@ -573,6 +648,14 @@ public enum UserPromptCapsuleParser {
             var i = bodyStart
             while i < len {
                 let ch = chars[i]
+                if ch == "/", let end = knownCommandEnd(chars, from: i, known: known) {
+                    flushPlain()
+                    let capsule = PromptCapsule.called(String(chars[i..<end]), known: known)
+                    segments.append(.capsule(capsule))
+                    recordConsumed(capsule)
+                    i = end
+                    continue
+                }
                 if ch == "@" {
                     if i + 1 < len && chars[i + 1] == "[" {
                         if let match = tryParseBracketMention(chars, from: i) {
@@ -661,7 +744,11 @@ public enum UserPromptCapsuleParser {
                 .replacingOccurrences(of: "Workflow · ", with: "", options: [.caseInsensitive, .anchored])
                 .replacingOccurrences(of: "workflow:", with: "", options: [.caseInsensitive, .anchored])
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            return PromptCapsule(kind: .skill, label: clean.isEmpty ? trimmed : clean, rawToken: trimmed)
+            return PromptCapsule(
+                kind: .slashCommand,
+                label: cleanDisplayLabel(kind: .slashCommand, rawPayload: clean.isEmpty ? trimmed : clean),
+                rawToken: trimmed
+            )
         }
 
         for (prefix, kind) in explicitPrefixes {
@@ -746,17 +833,15 @@ public enum UserPromptCapsuleParser {
             kind = .plugin
         case .terminalLog:
             kind = .terminal
-        case .skill, .action:
-            kind = (trimmed.hasPrefix("/") && isValidSlashCommandToken(trimmed)) ? .slashCommand : .skill
+        case .skill:
+            kind = .skill
+        case .action:
+            kind = .slashCommand
         }
-        let cleanLabel: String
-        if kind == .slashCommand {
-            cleanLabel = trimmed
-        } else {
-            let stripped = stripKnownPrefix(trimmed)
-            let cleaned = cleanDisplayLabel(kind: kind, rawPayload: stripped)
-            cleanLabel = cleaned.isEmpty ? (trimmed.hasPrefix("@") ? String(trimmed.dropFirst()) : trimmed) : cleaned
-        }
+        let stripped = stripKnownPrefix(trimmed)
+        let name = kind == .skill && stripped.hasPrefix("/") ? String(stripped.dropFirst()) : stripped
+        let cleaned = cleanDisplayLabel(kind: kind, rawPayload: name)
+        let cleanLabel = cleaned.isEmpty ? (trimmed.hasPrefix("@") ? String(trimmed.dropFirst()) : trimmed) : cleaned
         let cleanUri = chip.targetUri.trimmingCharacters(in: .whitespacesAndNewlines)
         return PromptCapsule(
             kind: kind,
@@ -1047,6 +1132,81 @@ public enum UserPromptCapsuleParser {
             i += 1
         }
         return i
+    }
+
+    /// Where a `known` `/command` at `start` ends. The mark behind it isn't part of it, as in the message that goes out.
+    private static func knownCommandEnd(_ chars: [Character], from start: Int, known: KnownCommands) -> Int? {
+        guard start == 0 || chars[start - 1].isWhitespace else { return nil }
+        var end = findWhitespaceEnd(chars, from: start)
+        if known.contains(String(chars[start..<end])) { return end }
+        while end > start + 1, ",.;!?)]}".contains(chars[end - 1]) { end -= 1 }
+        return known.contains(String(chars[start..<end])) ? end : nil
+    }
+
+    /// Every `/command` a `message` calls: the ones at its start, and the ones further on that are `known`.
+    public static func commandRanges(_ message: String, known: KnownCommands = .builtIn) -> [Range<String.Index>] {
+        var ranges = leadingSlashCommandRanges(message)
+        let body = message[(ranges.last?.upperBound ?? message.startIndex)...]
+        guard body.contains("/") else { return ranges }
+        // One blank or one letter of the command before the body tells whether its first `/` stands behind a blank.
+        let start = body.startIndex > message.startIndex ? message.index(before: body.startIndex) : body.startIndex
+        let chars = Array(message[start...])
+        let indices = Array(message[start...].indices) + [message.endIndex]
+        var i = start < body.startIndex ? 1 : 0
+        while i < chars.count {
+            if chars[i] == "/", let end = knownCommandEnd(chars, from: i, known: known) {
+                ranges.append(indices[i]..<indices[end])
+                i = end
+            } else {
+                i += 1
+            }
+        }
+        return ranges
+    }
+
+    /// The `/commands` at the start of a draft.
+    public static func leadingSlashCommandRanges(_ draft: String) -> [Range<String.Index>] {
+        var ranges: [Range<String.Index>] = []
+        var scan = skipBlanks(draft, from: draft.startIndex)
+        while scan < draft.endIndex, draft[scan] == "/" {
+            let end = draft[scan...].firstIndex(where: \.isWhitespace) ?? draft.endIndex
+            guard isValidSlashCommandToken(String(draft[scan..<end])) else { break }
+            ranges.append(scan..<end)
+            let next = skipBlanks(draft, from: end)
+            guard next > end else { break }
+            scan = next
+        }
+        return ranges
+    }
+
+    /// Everything that is blue while it is typed: each `/command`, the `/` or `/name` that is being typed right now, and
+    /// every `@name`. The same on both platforms.
+    public static func typedTokenRanges(_ draft: String, known: KnownCommands = .builtIn) -> [Range<String.Index>] {
+        let typedNow = SlashCommandItem.activeSlashContext(in: draft).map { $0.tokenStartIndex..<draft.endIndex }
+        let commands = commandRanges(draft, known: known).filter { $0.lowerBound != typedNow?.lowerBound }
+        return commands + [typedNow].compactMap { $0 } + typedMentionRanges(draft)
+    }
+
+    private static func typedMentionRanges(_ draft: String) -> [Range<String.Index>] {
+        var ranges: [Range<String.Index>] = []
+        var start = draft.firstIndex(of: "@")
+        while let at = start {
+            var end = draft.index(after: at)
+            if at == draft.startIndex || draft[draft.index(before: at)].isWhitespace {
+                end = draft[end...].firstIndex { !isTypedMentionChar($0) } ?? draft.endIndex
+                ranges.append(at..<end)
+            }
+            start = draft[end...].firstIndex(of: "@")
+        }
+        return ranges
+    }
+
+    private static func isTypedMentionChar(_ c: Character) -> Bool {
+        isAsciiWordChar(c) || "./:-".contains(c)
+    }
+
+    private static func skipBlanks(_ text: String, from start: String.Index) -> String.Index {
+        text[start...].firstIndex { $0 != " " && $0 != "\t" } ?? text.endIndex
     }
 
     private static func isValidSlashCommandToken(_ token: String) -> Bool {

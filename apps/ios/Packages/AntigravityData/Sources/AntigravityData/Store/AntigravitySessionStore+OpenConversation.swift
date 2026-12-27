@@ -7,6 +7,21 @@ extension AntigravitySessionStore {
         activeCascadeId.isEmpty ? pendingDraftConversation : nil
     }
 
+    /// The open page as long as nothing was sent from it: a draft, or a new conversation that only this phone knows.
+    public var openUnsentConversation: PendingDraftConversation? {
+        if let openDraft { return openDraft }
+        guard let summary = activeSummary, summary.cascadeId == activeCascadeId, isUnsentLocalNewConversation(activeCascadeId) else {
+            return nil
+        }
+        return PendingDraftConversation(
+            title: summary.title,
+            projectSlug: summary.projectSlug,
+            isCloud: isSummaryCloudRuntime(summary),
+            originInstanceUuid: summary.originInstanceUuid,
+            originHostName: summary.originHostName
+        )
+    }
+
     /// The project of the open conversation or draft. Nil when it runs without one.
     public var openConversationProject: ProjectWorkspace? {
         if let draft = openDraft {
@@ -83,6 +98,11 @@ extension AntigravitySessionStore {
         return !isDeviceNetworkReachable || !isOpenConversationHostOnline
     }
 
+    /// Whether anybody can be asked for the older messages of a conversation. Only for the open one is it known where it runs.
+    public func canAskForEarlierMessages(of cascadeId: String) -> Bool {
+        isDeviceNetworkReachable && !isNetworkingSuspended && !(cascadeId == activeCascadeId && isOpenConversationOffline)
+    }
+
     /// What a sentence calls the computer of the open conversation. The one in the cloud is called Cloud.
     public func openConversationComputerName(_ language: AppLanguage) -> String {
         if isOpenConversationInCloud { return PocketIonWords.cloud(language) }
@@ -98,7 +118,7 @@ extension AntigravitySessionStore {
     }
 
     /// What a list says when there is nobody to ask. Nil without a paired computer: then nothing went wrong.
-    var failureWithoutClient: SheetListFailure? {
+    public var failureWithoutClient: SheetListFailure? {
         guard hasPairedBackend else { return nil }
         return needsGoogleSignIn
             ? SheetListFailure(kind: .signIn, isHostRefusal: false)

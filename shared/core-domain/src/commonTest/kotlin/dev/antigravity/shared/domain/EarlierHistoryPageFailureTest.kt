@@ -31,7 +31,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 
 /**
- * "Load earlier messages" asks for one bounded page. When that page fails because the link or the
+ * "Earlier messages" asks for one bounded page. When that page fails because the link or the
  * relay failed, the failure must reach the caller instead of being answered with a download of the
  * whole conversation over the same link.
  */

@@ -124,6 +124,8 @@ public struct AntigravityShareSheetView: View {
         SharedAppGroupLanguageStore.resolveIsChinese(explicitLanguageTag: preferredLanguageCode)
     }
 
+    private var lang: AppLanguage { isZh ? .zhHans : .english }
+
     private func t(_ en: String, _ zh: String) -> String {
         isZh ? zh : en
     }
@@ -232,13 +234,11 @@ public struct AntigravityShareSheetView: View {
                 }
             }
 
-            // Shared pictures and files (`30pt` glass-on-glass chips w/ MIT Material file icon)
+            // Shared pictures and files (quiet chips with the icon of the file)
             if !sharedFileNames.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: PocketIonSpacing.s8) {
-                        ForEach(Array(sharedFileNames.enumerated()), id: \.offset) { _, name in
-                            PocketIonAttachmentChip(label: name, filePath: name, isMonospaced: true)
-                        }
+                ComposerChipLines(count: sharedFileNames.count) {
+                    ForEach(Array(sharedFileNames.enumerated()), id: \.offset) { _, name in
+                        PocketIonAttachmentChip(label: name, filePath: name)
                     }
                 }
             }
@@ -281,7 +281,7 @@ public struct AntigravityShareSheetView: View {
                 Button {
                     onCancel()
                 } label: {
-                    Text(t("Cancel", "取消"))
+                    Text(PocketIonWords.cancel(lang))
                         .pocketIonFont(.headline)
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .frame(width: 120, height: PocketIonMetrics.Button.largeHeight)
@@ -338,9 +338,7 @@ public struct AntigravityShareSheetView: View {
 
     private var destinationSelectorRow: some View {
         let canPickTarget = availableTargets.count > 1
-        let displayHost = targetHostName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? t("Desktop", "桌面端")
-            : targetHostName
+        let displayHost = PocketIonComputerWords.label(targetHostName, lang)
         let displayWorkspace = targetWorkspaceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? t("No project", "无项目")
             : targetWorkspaceName
@@ -572,8 +570,8 @@ public final class AntigravityShareExtensionViewController: UIViewController {
             guard isStored, bridge.isSharedWithApp else {
                 self.isSaved = false
                 self.saveFailure = bridge.isSharedWithApp
-                    ? ("Couldn't save \u{00B7} Free up space on this phone and try again", "无法保存 \u{00B7} 请清理手机空间后重试")
-                    : ("Couldn't reach PocketIon \u{00B7} Reinstall the app and try again", "无法传给 PocketIon \u{00B7} 请重新安装后重试")
+                    ? ("Couldn’t save \u{00B7} Free up space on this phone, then retry", "无法保存 \u{00B7} 请清理手机空间后重试")
+                    : ("Couldn’t reach PocketIon \u{00B7} Reinstall the app, then retry", "无法传给 PocketIon \u{00B7} 请重新安装后重试")
                 self.mountSheetView()
                 return
             }

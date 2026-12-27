@@ -138,9 +138,7 @@ fun AndroidLiveUpdatesSpecGallery(
                 ) {
                     PocketIonBrandMark(
                         size = style.iconSizes.row,
-                        tint = colors.brandRingStroke,
                         status = PocketIonBrandMarkStatus.NEEDS_YOU,
-                        dotKnockoutColor = colors.canvasObsidian,
                     )
                     Text(
                         text = "$completedSteps/$totalSteps",
@@ -409,11 +407,7 @@ private fun NotificationMiniBrandCircle() {
             .background(colors.tonalButtonBackground),
         contentAlignment = Alignment.Center,
     ) {
-        PocketIonBrandMark(
-            size = style.iconSizes.inline,
-            tint = colors.inkReading,
-            status = PocketIonBrandMarkStatus.NONE,
-        )
+        PocketIonBrandMark(size = style.iconSizes.inline)
     }
 }
 
@@ -502,9 +496,9 @@ fun defaultLiveProgressSpecSnapshot(): LiveProgressSnapshot = LiveProgressSnapsh
         LiveProgressAgentSummary(
             id = "cas-fix-flaky-test",
             title = "Fix flaky test",
-            subtitle = "Done",
-            phase = LiveProgressPhase.COMPLETED,
-            trailingLabel = "Done",
+            subtitle = "New reply",
+            phase = LiveProgressPhase.UNREAD,
+            trailingLabel = "New reply",
         ),
     ),
 )

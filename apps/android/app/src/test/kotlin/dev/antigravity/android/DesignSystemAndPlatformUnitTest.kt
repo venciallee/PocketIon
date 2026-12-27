@@ -456,6 +456,39 @@ class DesignSystemAndPlatformUnitTest {
         )
     }
 
+    /** Android draws the circle of the icon in the notification's colour, and since 16 the bar in the segments' colours. */
+    @Test
+    fun theCardHasTheColourOfItsState() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val colors = AntigravityDesignTokens.extendedColors(darkTheme = true)
+        val running = LiveProgressSnapshot(
+            cascadeId = "cas-1",
+            cascadeTitle = "Fix flaky CI retry",
+            hostName = "MacBook Pro",
+            workspaceName = "pocketion",
+            branchName = "main",
+            phase = LiveProgressPhase.RUNNING,
+            currentStepIndex = 7,
+            totalSteps = 7,
+            activeToolAction = "",
+        )
+        fun colorOf(phase: LiveProgressPhase, isJustRead: Boolean = false) = AndroidLiveUpdateBuilder
+            .buildNotification(context, running.copy(phase = phase, isJustRead = isJustRead)).color
+        assertEquals(colors.slotEmerald.toArgb(), colorOf(LiveProgressPhase.UNREAD))
+        assertEquals(colors.slotEmerald.toArgb(), colorOf(LiveProgressPhase.COMPLETED, isJustRead = true))
+        assertEquals(colors.slotCoral.toArgb(), colorOf(LiveProgressPhase.FAILED))
+        assertEquals(colors.slotAmber.toArgb(), colorOf(LiveProgressPhase.WAITING_APPROVAL))
+        assertEquals(colors.slotIonBlue.toArgb(), colorOf(LiveProgressPhase.RUNNING))
+
+        fun segmentsOf(phase: LiveProgressPhase) =
+            AndroidLiveUpdateBuilder.buildRenderSpec(running.copy(phase = phase), isChinese = false).segmentColors
+        assertEquals(List(7) { colors.slotEmerald.toArgb() }, segmentsOf(LiveProgressPhase.UNREAD))
+        assertEquals(
+            List(6) { colors.slotIonBlue.toArgb() } + colors.slotCoral.toArgb(),
+            segmentsOf(LiveProgressPhase.FAILED),
+        )
+    }
+
     @Test
     fun statusAlertNotificationSpecAndActionsMatchPlatformPolicy() {
         // Standalone status alert specs & deterministic per-cascade notification IDs

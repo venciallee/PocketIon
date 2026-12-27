@@ -1421,7 +1421,7 @@ final class AutomationSearchAndCloud403Tests: XCTestCase {
         mockEngine.setState(error: AntigravityRPCError.httpError(statusCode: 500, body: "Backend error"))
         await store.refreshAutomations(silent: false)
         XCTAssertNotNil(store.automationsErrorText)
-        XCTAssertTrue(store.automationsErrorText?.contains("500") == true)
+        XCTAssertEqual(store.automationsErrorText, "Backend error", "What the computer said, without the code")
 
         // 4. Pull-to-refresh while already connected & online must NOT trigger reconnectNow/pool reset,
         //    and cancelling the outer SwiftUI `.refreshable` task must let the fetch complete cleanly.
@@ -1454,6 +1454,27 @@ final class AutomationSearchAndCloud403Tests: XCTestCase {
         XCTAssertEqual(counts.explicitReconnectCalls, 0, "Online pull-to-refresh must not trigger reconnectNow")
         XCTAssertNil(store.automationsErrorText)
         XCTAssertFalse(store.isLoadingAutomations)
+        XCTAssertEqual(store.automations.map(\.id), ["auto-hi-refreshed"])
+
+        // 5. While the computer is offline the pull ends at once, and the phone goes on looking for it.
+        store.isLiveBackendConnected = false
+        store.activeHost.isOnline = false
+        store.hosts = store.hosts.map { var offline = $0; offline.isOnline = false; return offline }
+        XCTAssertEqual(store.displaySyncState(for: store.selectedHostScope), .unavailable)
+        mockEngine.setState(error: AntigravityRPCError.httpError(statusCode: 503, body: "offline"))
+        await store.refreshAutomationsFromPull()
+        XCTAssertEqual(mockEngine.snapshotCounts().explicitReconnectCalls, 0, "The pull must not wait for the computer")
+        // The ring is gone, so the next pull comes at once. It joins the search that is still running.
+        await store.refreshAutomationsFromPull()
+        await store.refreshFromHomePull()
+        XCTAssertFalse(store.isLoadingAutomations, "No loading row after the ring has gone")
+        await store.pulledReconnect?.value
+        await store.automationsAfterReconnect?.value
+        XCTAssertEqual(mockEngine.snapshotCounts().explicitReconnectCalls, 1)
+        XCTAssertNil(store.pulledReconnect)
+        XCTAssertFalse(store.isLoadingAutomations)
+        XCTAssertNil(store.automationsErrorText, "The computer's capsule says that it is offline")
+        XCTAssertNil(store.currentActionFeedback)
         XCTAssertEqual(store.automations.map(\.id), ["auto-hi-refreshed"])
     }
 

@@ -272,7 +272,7 @@ class AndroidLiveUpdateQueueTest {
         assertTrue(flippedEn.requestPromotedOngoing)
         assertTrue(flippedEn.isOngoing)
         assertEquals(finishedAt, flippedEn.showWhenEpochMs)
-        assertTrue(flippedEn.segmentColors.all { it == AndroidLiveUpdateBuilder.COLOR_RUNNING })
+        assertTrue(flippedEn.segmentColors.all { it == AndroidLiveUpdateBuilder.COLOR_DONE })
 
         val flippedZh = AndroidLiveUpdateBuilder.buildRenderSpec(flippedUnread, isChinese = true)
         assertEquals("新回复", flippedZh.subtitle)
@@ -310,7 +310,8 @@ class AndroidLiveUpdateQueueTest {
             unreadOnly.copy(phase = LiveProgressPhase.FAILED, frontPhase = LiveProgressPhase.FAILED),
             isChinese = true,
         )
-        assertEquals("执行出错", failedSpecZh.subtitle)
+        assertEquals("失败", failedSpecZh.subtitle)
+        assertEquals("失败", failedSpecZh.publicSubtitle)
 
         // Just-read card -> all Emerald segments, 0 buttons, "Read" / "已读"
         val readEn = AndroidLiveUpdateBuilder.buildRenderSpec(

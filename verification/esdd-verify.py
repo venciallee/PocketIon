@@ -106,7 +106,6 @@ PRIMARY_TOUCH_TARGETS_BY_STATE = {
         "[data-testid='tile-drive']",
     ],
     "UE09_MODEL_AND_MODE": [
-        "[data-testid='btn-model-done']",
         "[data-testid='model-row-orchestrator']",
         "[data-testid='model-row-gemini-4-neon']",
         "[data-testid='model-row-claude-opus']",
@@ -843,7 +842,6 @@ def run_interactive_e2e_suite(
         assert page.evaluate("document.querySelector(\"[data-testid='mode-card-planning']\") === null") is True
         page.click("[data-testid='effort-seg-high']")
         page.click("[data-testid='model-row-claude-opus']")
-        page.click("[data-testid='btn-model-done']")
         sel_state = page.evaluate("({model: document.body.dataset.selectedModel, effort: document.body.dataset.selectedEffort})")
         assert sel_state == {"model": "Claude Opus 5.5", "effort": "High"}
         cases.append({"id": "TC-10", "screen": "UE09_MODEL_AND_MODE", "passed": True, "detail": "Verified zero Planning/Fast cards, Thinking Effort High, Claude Opus 5.5 & 5h/Weekly quota bars"})

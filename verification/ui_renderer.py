@@ -1315,7 +1315,7 @@ def render_scene_html(state_id: str, selectors: list, rpc_port: int = 0) -> str:
           <div style="height:48px; display:flex; align-items:center; justify-content:space-between; margin-top:4px;">
             <span style="width:54px;"></span>
             <span style="font-size:17.5px; font-weight:700; color:#F5F6F8;">Model</span>
-            <button data-testid="btn-model-done" style="min-width:54px; min-height:44px; text-align:right; font-size:16px; font-weight:700; color:#8DB8FF; cursor:pointer;">Done</button>
+            <span style="width:54px;"></span>
           </div>
 
           <div style="background:#202024; border-radius:16px; overflow:hidden; margin-top:8px;">
@@ -1379,11 +1379,12 @@ def render_scene_html(state_id: str, selectors: list, rpc_port: int = 0) -> str:
         </div>
         """
         js = """
-        let activeModel = 'Gemini 4 Neon';
-        let activeEffort = 'Extra High';
+        // A tap applies at once; the sheet has no Done.
+        document.body.dataset.selectedModel = 'Gemini 4 Neon';
+        document.body.dataset.selectedEffort = 'Extra High';
         document.querySelectorAll('.model-row').forEach(row => {
           row.addEventListener('click', () => {
-            activeModel = row.dataset.model;
+            document.body.dataset.selectedModel = row.dataset.model;
             document.querySelectorAll('.model-row .model-chk').forEach(chk => chk.style.display = 'none');
             row.querySelector('.model-chk').style.display = 'inline';
           });
@@ -1391,7 +1392,7 @@ def render_scene_html(state_id: str, selectors: list, rpc_port: int = 0) -> str:
         document.querySelectorAll('.effort-seg').forEach(seg => {
           seg.addEventListener('click', (e) => {
             e.stopPropagation();
-            activeEffort = seg.dataset.effort;
+            document.body.dataset.selectedEffort = seg.dataset.effort;
             document.querySelectorAll('.effort-seg').forEach(s => {
               const on = s === seg;
               s.style.background = on ? '#31323A' : 'transparent';
@@ -1399,10 +1400,6 @@ def render_scene_html(state_id: str, selectors: list, rpc_port: int = 0) -> str:
               s.style.fontWeight = on ? '600' : '400';
             });
           });
-        });
-        document.querySelector("[data-testid='btn-model-done']").addEventListener('click', () => {
-          document.body.dataset.selectedModel = activeModel;
-          document.body.dataset.selectedEffort = activeEffort;
         });
         """
         return _wrap_mobile_page(state_id, body, js, selectors, rpc_port)

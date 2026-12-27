@@ -83,6 +83,8 @@ import dev.antigravity.shared.markdown.MarkdownInline
 import dev.antigravity.shared.markdown.MarkdownListMarker
 import dev.antigravity.shared.model.EmbedFileCategory
 import dev.antigravity.shared.model.ResolvedEmbedResource
+import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 import kotlin.math.ceil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -222,29 +224,7 @@ fun PocketIonMarkdownContentView(
         )
     }
 
-    desktopOnlyLinkNotice?.let { kind ->
-        PocketIonModalDialog(
-            title = kind.alertTitle(language),
-            onDismiss = { desktopOnlyLinkNotice = null },
-            icon = SolidGlyphs.Laptop,
-            iconSlot = PocketIonAccentSlot.ION_BLUE,
-            dialogTestTag = "dialog-desktop-only-link",
-            actions = {
-                PocketIonPrimaryButton(
-                    text = tr("OK", "知道了"),
-                    onClick = { desktopOnlyLinkNotice = null },
-                    size = PocketIonButtonSize.SMALL_40,
-                    modifier = Modifier.testTag("btn-desktop-only-link-ok"),
-                )
-            },
-        ) {
-            Text(
-                text = kind.alertMessage(language),
-                style = style.typography.secondary,
-                color = style.colors.inkSecondary,
-            )
-        }
-    }
+    desktopOnlyLinkNotice?.let { DesktopOnlyLinkDialog(kind = it, onDismiss = { desktopOnlyLinkNotice = null }) }
 
     val effectiveLinkClick: (String, String?) -> Unit = remember(onLinkClick, embedResolver, openSwarmBoardHandler, uriHandler) {
         { target, label ->
@@ -382,7 +362,10 @@ fun PocketIonMarkdownDocumentLazyList(
             modifier = modifier.fillMaxSize(),
             contentAlignment = Alignment.Center,
         ) {
-            PocketIonBrandRingSpinner(size = 24.dp)
+            PocketIonBrandRingSpinner(
+                size = UeSpec.Ring.ALONE.dp,
+                label = UeWords.loading(tr("the document", "文档"), language),
+            )
         }
         return
     }
@@ -787,7 +770,7 @@ private fun TaskMark(marker: MarkdownListMarker.Task) {
             Icon(imageVector = ReplyGlyphs.Check, contentDescription = null, tint = colors.inkReading, modifier = Modifier.size(12.dp))
         } else if (marker.inProgress) {
             // Still: a reply keeps saying "in progress" long after the work ended, and nothing would ever stop the spin.
-            PocketIonBrandRingSpinner(size = 17.dp, strokeWidth = 1.9.dp, tint = colors.inkSecondary, animated = false)
+            PocketIonBrandRingSpinner(size = UeSpec.Ring.ROW.dp, tint = colors.inkSecondary, animated = false)
         }
     }
 }
@@ -1096,6 +1079,29 @@ private fun Modifier.bleed(margin: Dp): Modifier = layout { measurable, constrai
 // A plugin, a key
 // ---------------------------------------------------------------------------------------------------------------------
 
+/** Says that a link only opens on the computer. */
+@Composable
+internal fun DesktopOnlyLinkDialog(kind: MarkdownDesktopOnlyLinkKind, onDismiss: () -> Unit) {
+    val language = LocalAppLanguage.current
+    PocketIonModalDialog(
+        title = kind.alertTitle(language),
+        onDismiss = onDismiss,
+        icon = SolidGlyphs.Laptop,
+        iconSlot = PocketIonAccentSlot.ION_BLUE,
+        dialogTestTag = "dialog-desktop-only-link",
+        actions = {
+            PocketIonDialogButton(
+                text = tr("OK", "知道了"),
+                onClick = onDismiss,
+                tint = LocalPocketIonStyle.current.colors.slotIonBlueText,
+                modifier = Modifier.testTag("btn-desktop-only-link-ok"),
+            )
+        },
+    ) {
+        PocketIonDialogText(kind.alertMessage(language))
+    }
+}
+
 /** A plugin only opens on the computer; its button says so. */
 @Composable
 fun PocketIonMarkdownPluginCard(
@@ -1117,20 +1123,18 @@ fun PocketIonMarkdownPluginCard(
             icon = ReplyGlyphs.Puzzle,
             iconSlot = PocketIonAccentSlot.CYAN,
             actions = {
-                PocketIonPrimaryButton(
+                PocketIonDialogButton(
                     text = tr("Got it", "知道了"),
                     onClick = { showDesktopDialog = false },
-                    size = PocketIonButtonSize.SMALL_40,
+                    tint = colors.slotIonBlueText,
                 )
             },
         ) {
-            Text(
-                text = tr(
+            PocketIonDialogText(
+                tr(
                     "Plugins ($displayTitle) are installed and managed in Antigravity Desktop. Open this conversation on your paired machine to install or configure it.",
                     "插件（$displayTitle）需在电脑端 Antigravity 中安装与管理，请在已配对主机上打开此对话进行配置。",
                 ),
-                style = style.typography.secondary,
-                color = colors.inkSecondary,
             )
         }
     }

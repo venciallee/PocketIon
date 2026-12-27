@@ -1,26 +1,41 @@
 package dev.antigravity.android.ui.review
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onChildren
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
+import dev.antigravity.android.ui.LocalGoogleSignIn
 import dev.antigravity.android.ui.automations.AutomationLiveHost
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeSummary
@@ -49,13 +64,19 @@ class ArtifactsSheetStatesTest {
 
     private val host = AutomationLiveHost(name = "MacBook Pro").apply { openSampleConversation() }
 
+    private var signIns = 0
+
     @After
     fun close() = host.close()
 
-    private fun open(language: AppLanguage = AppLanguage.ENGLISH) {
+    private fun open(language: AppLanguage = AppLanguage.ENGLISH, fontScale: Float = 1f) {
         composeRule.setContent {
-            AntigravityTheme(darkTheme = true, language = language) {
-                ArtifactsSheet(coordinator = host.coordinator, onDismiss = {})
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                AntigravityTheme(darkTheme = true, language = language) {
+                    CompositionLocalProvider(LocalGoogleSignIn provides { signIns += 1 }) {
+                        ArtifactsSheet(coordinator = host.coordinator, onDismiss = {})
+                    }
+                }
             }
         }
     }
@@ -110,7 +131,12 @@ class ArtifactsSheetStatesTest {
         host.failsWith = null
         host.answers["GetArtifactSnapshots"] = SAMPLE_ANSWER
         composeRule.onNodeWithTag("btn-sheet-retry", useUnmergedTree = true).performClick()
-        waitFor("sheet-skeleton")
+        repeat(60) { frame ->
+            composeRule.mainClock.advanceTimeByFrame()
+            assertEquals("grey rows in frame $frame", false, exists("sheet-skeleton"))
+        }
+        composeRule.onNodeWithTag("artifacts-failed").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-sheet-retry").assertIsNotEnabled()
         second.complete(Unit)
         waitForText("Move transfers to the outbox")
     }
@@ -129,7 +155,9 @@ class ArtifactsSheetStatesTest {
         open()
         waitFor("artifacts-failed")
         composeRule.onNodeWithText(GOOGLE_SIGN_IN).assertIsDisplayed()
-        assertEquals("it can be tried again", true, exists("btn-sheet-retry"))
+        composeRule.onNodeWithText("Sign in to Google").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-sheet-retry").performClick()
+        assertEquals(1, signIns)
     }
 
     @Test
@@ -227,6 +255,32 @@ class ArtifactsSheetStatesTest {
     }
 
     @Test
+    fun `with a stored list there are never grey rows, not even at first`() {
+        host.storeSampleArtifacts()
+        composeRule.mainClock.autoAdvance = false
+        open()
+        repeat(40) {
+            composeRule.mainClock.advanceTimeByFrame()
+            assertEquals("frame $it", false, exists("sheet-skeleton"))
+        }
+        composeRule.mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun `with large text the filters lose their numbers, not their names, and can be scrolled`() {
+        host.storeSampleArtifacts()
+        host.failsWith = HttpStatusCode.GatewayTimeout
+        open(fontScale = 2f)
+        composeRule.waitForIdle()
+        fun words(tag: String) = composeRule.onNodeWithTag(tag, useUnmergedTree = true)
+            .onChildren().filterToOne(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text))
+        words("artifacts-filter-artifacts").assertTextEquals("Docs")
+        words("artifacts-filter-changes").assertTextEquals("Code")
+        composeRule.onNodeWithTag("artifacts-filter-changes").assertContentDescriptionEquals("Code 3")
+        composeRule.onNodeWithTag("artifacts-filter-changes").performScrollTo().performClick().assertIsSelected()
+    }
+
+    @Test
     fun `a conversation that made nothing says so`() {
         host.answers["GetArtifactSnapshots"] = NO_ARTIFACTS
         open()
@@ -271,23 +325,29 @@ class ArtifactsSheetStatesTest {
     }
 
     @Test
-    fun `a document and a file open in the same sheet, and Back returns to the list`() {
+    fun `a document opens full screen and a file in the same sheet, and Back returns to the list`() {
         host.storeSampleArtifacts()
         host.failsWith = HttpStatusCode.GatewayTimeout
         open()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Move transfers to the outbox").performClick()
         composeRule.waitForIdle()
-        assertEquals("the list is still there", false, exists("sheet-list"))
+        composeRule.onNodeWithTag("sheet-rich-artifact-viewer").assertIsDisplayed()
         Espresso.pressBack()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet-rich-artifact-viewer").assertDoesNotExist()
 
         composeRule.onNodeWithTag("sheet-list").performScrollToNode(hasText("TransferLedger.kt", substring = true))
         composeRule.onNode(hasText("TransferLedger.kt", substring = true)).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sheet-single-file-diff").assertIsDisplayed()
+        // The file has rows of its own, and they are the only ones.
+        val lists = composeRule.onAllNodesWithTag("sheet-list", useUnmergedTree = true)
+        lists.assertCountEquals(1)
+        lists[0].assert(hasAnyAncestor(hasTestTag("sheet-single-file-diff")))
         Espresso.pressBack()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet-single-file-diff").assertDoesNotExist()
         composeRule.onNodeWithTag("sheet-list").assertIsDisplayed()
         assertEquals(false, exists("btn-close-overview"))
     }

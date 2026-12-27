@@ -28,7 +28,6 @@ internal class ReplyType(scale: PocketIonTypographyScale) {
     val button = scale.labelLarge.copy(lineHeight = 18.sp).wholeLines()
     val calloutTitle = scale.bodyMedium.copy(fontWeight = FontWeight.SemiBold).wholeLines()
     val rowTitle = scale.bodyLarge.copy(lineHeight = 22.sp).wholeLines()
-    val barTitle = scale.titleLarge.wholeLines()
     val barSubtitle = scale.bodyMedium.wholeLines()
 
     /** Heads of a table's columns, and a name that stands above several of its rows. */

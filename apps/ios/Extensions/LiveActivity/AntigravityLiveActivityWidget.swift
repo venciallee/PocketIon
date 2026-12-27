@@ -499,6 +499,7 @@ private struct LiveActivityMinimalMark: View {
     let frontPhase: AntigravityActivityAttributes.Phase
     let isStale: Bool
     let isJustResolved: Bool
+    let notice: Int
 
     var body: some View {
         let effectivePhase: AntigravityActivityAttributes.Phase = isJustResolved ? .completed : frontPhase
@@ -507,13 +508,13 @@ private struct LiveActivityMinimalMark: View {
                 phase: effectivePhase,
                 size: 22,
                 isOfflineOrStale: isStale,
-                usesCompactDotHalo: true
+                notice: notice
             )
             PocketIonLiveStatusMark(
                 phase: effectivePhase,
                 size: 18,
                 isOfflineOrStale: isStale,
-                usesCompactDotHalo: true
+                notice: notice
             )
         }
     }
@@ -528,13 +529,24 @@ private struct LiveActivityCompactTrailingView: View {
     let isStale: Bool
     let isZh: Bool
 
+    private static let font = Font.system(size: 14, weight: .semibold, design: .monospaced)
+
     var body: some View {
+        // Always as wide as the longest text: the system cuts what still fades out to the width of what comes.
+        ZStack(alignment: .trailing) {
+            Text(verbatim: "0/0").font(Self.font).hidden()
+            content
+        }
+    }
+
+    @ViewBuilder private var content: some View {
         let frontPhase = state.effectiveFrontPhase
         let frontStale = isStale && state.canRenderStaleForFront
+        let stateColor = frontPhase.stateColor ?? LiveActivityStyle.inkPrimary
 
         if frontStale {
             Text(state.effectiveCompactTrailingText(isChinese: isZh, isStale: true) ?? "1")
-                .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                .font(Self.font)
                 .monospacedDigit()
                 .foregroundStyle(LiveActivityStyle.inkSecondary)
                 .lineLimit(1)
@@ -549,30 +561,30 @@ private struct LiveActivityCompactTrailingView: View {
         } else if frontPhase == .waitingApproval {
             ZStack {
                 Circle()
-                    .fill(LiveActivityStyle.amber.opacity(0.18))
+                    .fill(stateColor.opacity(0.18))
                     .frame(width: 24, height: 24)
                 Image(systemName: "terminal.fill")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(LiveActivityStyle.amber)
+                    .foregroundStyle(stateColor)
             }
             .accessibilityLabel(LiveActivityLocale.t("Needs approval", "需要确认", isChinese: isZh))
         } else if frontPhase == .failed {
             Circle()
-                .fill(LiveActivityStyle.coral)
+                .fill(stateColor)
                 .frame(width: 8, height: 8)
                 .accessibilityLabel(LiveActivityLocale.t("Failed", "失败", isChinese: isZh))
         } else if frontPhase == .unread {
             let countText = state.compactTrailingText(isChinese: isZh) ?? "1"
             Text(countText)
-                .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                .font(Self.font)
                 .monospacedDigit()
-                .foregroundStyle(LiveActivityStyle.ionBlue)
+                .foregroundStyle(stateColor)
                 .lineLimit(1)
                 .contentTransition(reduceMotion ? .identity : .numericText())
                 .accessibilityLabel(LiveActivityLocale.t("Unread", "未读", isChinese: isZh))
         } else if let text = state.compactTrailingText(isChinese: isZh) {
             Text(text)
-                .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                .font(Self.font)
                 .monospacedDigit()
                 .foregroundStyle(LiveActivityStyle.inkPrimary)
                 .lineLimit(1)
@@ -714,7 +726,7 @@ public struct AntigravityExpandedIslandBottomView: View {
                             } else {
                                 Text(LiveActivityLocale.t("Needs approval", "需要确认", isChinese: isZh))
                                     .font(.system(size: DynamicIslandExpandedLayout.statusFontSize, weight: .medium))
-                                    .foregroundStyle(LiveActivityStyle.amber)
+                                    .foregroundStyle(state.phase.stateColor ?? LiveActivityStyle.inkSecondary)
                                     .lineLimit(1)
                                 if hasSwitcher && state.formattedElapsed != nil {
                                     Text("·")
@@ -772,11 +784,9 @@ public struct AntigravityExpandedIslandBottomView: View {
                     }
                 }
             } else if state.phase == .unread || state.phase == .failed {
-                let isFailed = state.phase == .failed
-                let statusTitle = isFailed
+                let statusTitle = state.phase == .failed
                     ? LiveActivityLocale.t("Failed", "失败", isChinese: isZh)
                     : LiveActivityLocale.t("New reply", "新回复", isChinese: isZh)
-                let statusColor = isFailed ? LiveActivityStyle.coral : LiveActivityStyle.ionBlue
 
                 VStack(alignment: .leading, spacing: DynamicIslandExpandedLayout.stackSpacing) {
                     Link(destination: focusURL) {
@@ -787,7 +797,7 @@ public struct AntigravityExpandedIslandBottomView: View {
                         HStack(spacing: 4) {
                             Text(statusTitle)
                                 .font(.system(size: DynamicIslandExpandedLayout.statusFontSize, weight: .medium))
-                                .foregroundStyle(statusColor)
+                                .foregroundStyle(state.phase.stateColor ?? LiveActivityStyle.inkSecondary)
                                 .lineLimit(1)
                             if let finishedAt = state.finishedAt {
                                 Text("·")
@@ -954,6 +964,7 @@ public struct AntigravityLiveActivityWidget: Widget {
             let focusStale = context.isStale && context.state.canRenderStaleForFocus
             let frontStale = context.isStale && context.state.canRenderStaleForFront
             let isJustResolved = context.state.isJustAllowed == true || context.state.isJustRead == true
+            let notice = context.state.noticeCount ?? 0
             let focusCascadeId = context.state.focusCascadeId ?? context.attributes.cascadeId
             let frontCascadeId = context.state.effectiveFrontCascadeId(fallback: context.attributes.cascadeId)
             let fallbackCascadeId = context.state.effectiveIslandFallbackCascadeId(fallback: context.attributes.cascadeId)
@@ -969,7 +980,7 @@ public struct AntigravityLiveActivityWidget: Widget {
                         phase: focusEffectivePhase,
                         size: 28,
                         isOfflineOrStale: focusStale,
-                        usesCompactDotHalo: false
+                        notice: notice
                     )
                     .padding(.leading, PocketIonSpacing.s4)
                     .widgetURL(focusURL)
@@ -1008,23 +1019,26 @@ public struct AntigravityLiveActivityWidget: Widget {
                     phase: frontEffectivePhase,
                     size: 22,
                     isOfflineOrStale: frontStale,
-                    usesCompactDotHalo: true
+                    notice: notice
                 )
                 .padding(.leading, PocketIonSpacing.s4)
                 .widgetURL(frontURL)
             } compactTrailing: {
-                LiveActivityCompactTrailingView(
-                    state: context.state,
-                    isStale: context.isStale,
-                    isZh: isZh
-                )
+                IslandNoticeSide(notice: notice) {
+                    LiveActivityCompactTrailingView(
+                        state: context.state,
+                        isStale: context.isStale,
+                        isZh: isZh
+                    )
+                }
                 .padding(.trailing, PocketIonSpacing.s4)
                 .widgetURL(frontURL)
             } minimal: {
                 LiveActivityMinimalMark(
                     frontPhase: context.state.effectiveFrontPhase,
                     isStale: frontStale,
-                    isJustResolved: isJustResolved
+                    isJustResolved: isJustResolved,
+                    notice: notice
                 )
                 .widgetURL(frontURL)
             }
@@ -1039,13 +1053,7 @@ public struct AntigravityLiveActivityWidget: Widget {
         isStale: Bool
     ) -> Color {
         if isStale { return LiveActivityStyle.inkSecondary }
-        switch phase {
-        case .waitingApproval: return LiveActivityStyle.amber
-        case .unread: return LiveActivityStyle.ionBlue
-        case .completed: return LiveActivityStyle.emerald
-        case .failed: return LiveActivityStyle.coral
-        case .running: return LiveActivityStyle.hairline
-        }
+        return phase.stateColor ?? LiveActivityStyle.hairline
     }
 }
 #endif
@@ -1114,8 +1122,7 @@ public struct AntigravityLiveActivityView: View {
                 PocketIonLiveStatusMark(
                     phase: effectivePhase,
                     size: 32,
-                    isOfflineOrStale: effectiveStale,
-                    usesCompactDotHalo: false
+                    isOfflineOrStale: effectiveStale
                 )
 
                 VStack(alignment: .leading, spacing: 1) {
@@ -1169,15 +1176,14 @@ public struct AntigravityLiveActivityView: View {
                 }
                 .frame(height: 34)
             } else if isUnreadOrFailed {
-                let isFailed = state.phase == .failed
                 HStack(alignment: .center, spacing: PocketIonSpacing.s8) {
                     Text(
-                        isFailed
+                        state.phase == .failed
                             ? LiveActivityLocale.t("Failed", "失败", isChinese: isZh)
                             : LiveActivityLocale.t("New reply", "新回复", isChinese: isZh)
                     )
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(isFailed ? LiveActivityStyle.coral : LiveActivityStyle.ionBlue)
+                    .foregroundStyle(state.phase.stateColor ?? LiveActivityStyle.inkSecondary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -1264,11 +1270,7 @@ public struct AntigravityLiveActivityView: View {
                     isStale: effectiveStale
                 ))
                 .font(.system(size: 12, weight: .regular))
-                .foregroundStyle(
-                    state.phase == .completed
-                        ? LiveActivityStyle.emerald
-                        : (state.phase == .failed ? LiveActivityStyle.coral : LiveActivityStyle.inkSecondary)
-                )
+                .foregroundStyle(state.phase == .completed ? LiveActivityStyle.emerald : LiveActivityStyle.inkSecondary)
                 .lineLimit(1)
             }
         }
@@ -1286,10 +1288,7 @@ public struct AntigravityLiveActivityView: View {
 
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: PocketIonSpacing.s8) {
-                AntigravityBrandMonochromeMark(
-                    tint: LiveActivityStyle.brandStroke,
-                    size: 15
-                )
+                AntigravityBrandMark(size: 15, appearance: .dark)
                 Text("PocketIon · \(headerSummary)")
                     .font(.system(size: 12, weight: .regular))
                     .foregroundStyle(LiveActivityStyle.inkSecondary)
@@ -1330,8 +1329,7 @@ public struct AntigravityLiveActivityView: View {
             PocketIonLiveStatusMark(
                 phase: rowPhase,
                 size: 26,
-                isOfflineOrStale: rowStale,
-                usesCompactDotHalo: true
+                isOfflineOrStale: rowStale
             )
 
             VStack(alignment: .leading, spacing: 1) {
@@ -1419,49 +1417,26 @@ public struct AntigravityLiveActivityView: View {
         let isZh = LiveActivityLocale.isChinese(preferredLanguageCode: state.preferredLanguageCode)
         let focusTitle = state.focusTitle ?? attributes.cascadeTitle
         let focusHost = state.effectiveFocusHostName(fallback: attributes.hostName)
-        let badgeText: String = {
-            if effectiveStale {
-                return LiveActivityLocale.t("Offline", "离线", isChinese: isZh)
-            }
-            if state.isJustRead == true {
-                return LiveActivityLocale.t("Read", "已读", isChinese: isZh)
-            }
-            if state.processingAction != nil {
-                return LiveActivityLocale.t("Sending", "发送中", isChinese: isZh)
-            }
-            switch state.phase {
-            case .waitingApproval:
-                return LiveActivityLocale.t("Needs you", "等你处理", isChinese: isZh)
-            case .unread:
-                return LiveActivityLocale.t("New reply", "新回复", isChinese: isZh)
-            case .completed:
-                return LiveActivityLocale.t("Done", "已完成", isChinese: isZh)
-            case .failed:
-                return LiveActivityLocale.t("Failed", "失败", isChinese: isZh)
-            case .running:
-                return state.compactTrailingText(isChinese: isZh) ?? LiveActivityLocale.t("Running", "运行中", isChinese: isZh)
-            }
+        let markPhase: AntigravityActivityAttributes.Phase = (state.isJustAllowed == true || state.isJustRead == true)
+            ? .completed
+            : state.phase
+        let badge = state.smallCardBadge(isChinese: isZh, isStale: effectiveStale)
+        let badgeColor: Color = {
+            if effectiveStale { return LiveActivityStyle.inkSecondary }
+            if badge.isAnswer { return LiveActivityStyle.emerald }
+            return markPhase.stateColor ?? LiveActivityStyle.inkSecondary
         }()
 
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
             HStack(spacing: PocketIonSpacing.s6) {
                 PocketIonLiveStatusMark(
-                    phase: state.isJustRead == true ? .completed : state.phase,
+                    phase: markPhase,
                     size: 18,
-                    isOfflineOrStale: effectiveStale,
-                    usesCompactDotHalo: true
+                    isOfflineOrStale: effectiveStale
                 )
-                Text(badgeText)
+                Text(badge.word)
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(
-                        state.phase == .waitingApproval
-                            ? LiveActivityStyle.amber
-                            : (state.phase == .unread
-                                ? LiveActivityStyle.ionBlue
-                                : (state.phase == .completed || state.isJustRead == true
-                                    ? LiveActivityStyle.emerald
-                                    : (state.phase == .failed ? LiveActivityStyle.coral : LiveActivityStyle.inkSecondary)))
-                    )
+                    .foregroundStyle(badgeColor)
                     .lineLimit(1)
                 Spacer(minLength: PocketIonSpacing.s2)
             }
@@ -1539,8 +1514,7 @@ public struct AntigravityLiveActivitySpecShowcaseView: View {
                 HStack(spacing: PocketIonSpacing.s8) {
                     legendItem(color: LiveActivityStyle.amber, label: "Needs you")
                     legendItem(color: LiveActivityStyle.brandStroke, label: "Running")
-                    legendItem(color: LiveActivityStyle.ionBlue, label: "Unread")
-                    legendItem(color: LiveActivityStyle.emerald, label: "Read")
+                    legendItem(color: LiveActivityStyle.emerald, label: "Unread")
                 }
             }
             Text("Designed to 393×852 HIG budgets first (compact 52.33pt, expanded .bottom 77pt <= 81pt, Lock Screen <= 160pt). Commands & replies stay hidden on Lock Screen.")
@@ -1559,6 +1533,15 @@ public struct AntigravityLiveActivitySpecShowcaseView: View {
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(LiveActivityStyle.inkSecondary)
         }
+    }
+
+    /// Where a compact island is, for the UI test that reads its colours. The mark itself is hidden from accessibility.
+    private func compactPillAnchor(_ phase: AntigravityActivityAttributes.Phase) -> some View {
+        Color.clear
+            .frame(width: 158, height: 36.67)
+            .allowsHitTesting(false)
+            .accessibilityElement()
+            .accessibilityIdentifier("live-activity-spec-\(phase.rawValue)")
     }
 
     // MARK: 1. Compact Running (`di-compact-running`)
@@ -1584,6 +1567,7 @@ public struct AntigravityLiveActivitySpecShowcaseView: View {
                 .overlay(Capsule().stroke(LiveActivityStyle.hairline, lineWidth: 1))
             }
             .accessibilityIdentifier("di-compact-running")
+            .overlay { compactPillAnchor(.running) }
 
             Text("Compact · Running")
                 .font(.system(size: 12, weight: .semibold))
@@ -1605,7 +1589,7 @@ public struct AntigravityLiveActivitySpecShowcaseView: View {
                     .frame(height: 54)
 
                 HStack {
-                    PocketIonLiveStatusMark(phase: .waitingApproval, size: 22, usesCompactDotHalo: true)
+                    PocketIonLiveStatusMark(phase: .waitingApproval, size: 22)
                     Spacer()
                     ZStack {
                         Circle()
@@ -1623,6 +1607,7 @@ public struct AntigravityLiveActivitySpecShowcaseView: View {
                 .overlay(Capsule().stroke(LiveActivityStyle.hairline, lineWidth: 1))
             }
             .accessibilityIdentifier("di-compact-waiting")
+            .overlay { compactPillAnchor(.waitingApproval) }
 
             Text("Compact · Needs you")
                 .font(.system(size: 12, weight: .semibold))
@@ -1649,7 +1634,7 @@ public struct AntigravityLiveActivitySpecShowcaseView: View {
                             .fill(LiveActivityStyle.islandBlack)
                             .frame(width: 36.67, height: 36.67)
                             .overlay(Circle().stroke(LiveActivityStyle.hairline, lineWidth: 1))
-                        PocketIonLiveStatusMark(phase: .waitingApproval, size: 22, usesCompactDotHalo: true)
+                        PocketIonLiveStatusMark(phase: .waitingApproval, size: 22)
                     }
 
                     ZStack {
@@ -1657,7 +1642,7 @@ public struct AntigravityLiveActivitySpecShowcaseView: View {
                             .fill(LiveActivityStyle.islandBlack)
                             .frame(width: 28, height: 28)
                             .overlay(Circle().stroke(LiveActivityStyle.hairline, lineWidth: 1))
-                        PocketIonLiveStatusMark(phase: .unread, size: 18, usesCompactDotHalo: true)
+                        PocketIonLiveStatusMark(phase: .unread, size: 18)
                     }
                 }
             }
@@ -1696,11 +1681,12 @@ public struct AntigravityLiveActivitySpecShowcaseView: View {
                 .overlay(Capsule().stroke(LiveActivityStyle.hairline, lineWidth: 1))
             }
             .accessibilityIdentifier("di-compact-done")
+            .overlay { compactPillAnchor(.completed) }
 
             Text("Compact · Just read / Done")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(LiveActivityStyle.inkPrimary)
-            Text("Emerald ring + check · ends after 1s on last read")
+            Text("No dot + check · ends after 1s on last read")
                 .font(.system(size: 11))
                 .foregroundStyle(LiveActivityStyle.inkSecondary)
                 .lineLimit(2)
@@ -1708,6 +1694,15 @@ public struct AntigravityLiveActivitySpecShowcaseView: View {
     }
 
     // MARK: 4b. Compact Unread (`di-compact-unread`)
+
+    private static let threeUnread = AntigravityActivityAttributes.ContentState(
+        statusRaw: AntigravityActivityAttributes.Phase.unread.rawValue,
+        currentStepIndex: 4,
+        totalSteps: 4,
+        activeToolAction: "",
+        unreadCount: 3,
+        frontPhase: .unread
+    )
 
     private var compactUnreadTile: some View {
         VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
@@ -1717,11 +1712,9 @@ public struct AntigravityLiveActivitySpecShowcaseView: View {
                     .frame(height: 54)
 
                 HStack {
-                    PocketIonLiveStatusMark(phase: .unread, size: 22, usesCompactDotHalo: true)
+                    PocketIonLiveStatusMark(phase: .unread, size: 22)
                     Spacer()
-                    Text("3")
-                        .font(.system(size: 14, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(LiveActivityStyle.ionBlue)
+                    LiveActivityCompactTrailingView(state: Self.threeUnread, isStale: false, isZh: false)
                 }
                 .padding(.horizontal, PocketIonSpacing.s12)
                 .frame(width: 158, height: 36.67)
@@ -1730,11 +1723,12 @@ public struct AntigravityLiveActivitySpecShowcaseView: View {
                 .overlay(Capsule().stroke(LiveActivityStyle.hairline, lineWidth: 1))
             }
             .accessibilityIdentifier("di-compact-unread")
+            .overlay { compactPillAnchor(.unread) }
 
             Text("Compact · Unread")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(LiveActivityStyle.inkPrimary)
-            Text("45% quiet ring + Ion Blue dot & count")
+            Text("Emerald dot in gap + count")
                 .font(.system(size: 11))
                 .foregroundStyle(LiveActivityStyle.inkSecondary)
                 .lineLimit(2)
@@ -1751,7 +1745,7 @@ public struct AntigravityLiveActivitySpecShowcaseView: View {
                     .frame(height: 54)
 
                 HStack {
-                    PocketIonLiveStatusMark(phase: .failed, size: 22, usesCompactDotHalo: true)
+                    PocketIonLiveStatusMark(phase: .failed, size: 22)
                     Spacer()
                     Circle()
                         .fill(LiveActivityStyle.coral)
@@ -1764,6 +1758,7 @@ public struct AntigravityLiveActivitySpecShowcaseView: View {
                 .overlay(Capsule().stroke(LiveActivityStyle.hairline, lineWidth: 1))
             }
             .accessibilityIdentifier("di-compact-failed")
+            .overlay { compactPillAnchor(.failed) }
 
             Text("Compact · Failed")
                 .font(.system(size: 12, weight: .semibold))

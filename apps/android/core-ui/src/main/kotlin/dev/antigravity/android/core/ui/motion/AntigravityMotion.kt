@@ -1,5 +1,6 @@
 package dev.antigravity.android.core.ui.motion
 
+import android.content.Context
 import android.provider.Settings
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
@@ -15,7 +16,6 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.TweenSpec
 import androidx.compose.animation.core.VisibilityThreshold
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.snap
@@ -30,23 +30,16 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.interaction.InteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.theme.AntigravityDesignProfile
-import dev.antigravity.android.core.ui.theme.LocalAntigravityDesignProfile
 import dev.antigravity.shared.model.UeSpec
 import kotlin.math.PI
 
@@ -58,6 +51,17 @@ import kotlin.math.PI
  */
 val LocalReducedMotion = compositionLocalOf { false }
 
+/** Whether the phone has its animations switched off (`Settings.Global.ANIMATOR_DURATION_SCALE == 0f`). */
+fun prefersReducedMotion(context: Context): Boolean = try {
+    Settings.Global.getFloat(
+        context.contentResolver,
+        Settings.Global.ANIMATOR_DURATION_SCALE,
+        1f,
+    ) == 0f
+} catch (_: Throwable) {
+    false
+}
+
 /**
  * Safely reads the system Animator Duration Scale so previews, Robolectric, and real Android
  * devices all resolve Reduce Motion without exceptions.
@@ -65,17 +69,7 @@ val LocalReducedMotion = compositionLocalOf { false }
 @Composable
 fun rememberPrefersReducedMotion(): Boolean {
     val context = LocalContext.current
-    return remember(context) {
-        try {
-            Settings.Global.getFloat(
-                context.contentResolver,
-                Settings.Global.ANIMATOR_DURATION_SCALE,
-                1f,
-            ) == 0f
-        } catch (_: Throwable) {
-            false
-        }
-    }
+    return remember(context) { prefersReducedMotion(context) }
 }
 
 /**
@@ -256,13 +250,9 @@ object AntigravityMotion {
         const val ROW_STAGGER_STEP_MS: Int = 30
         const val ROW_STAGGER_MAX_COUNT: Int = 5
         val RowRiseDistance: Dp = 8.dp
-        const val SCRIM_DARK_ALPHA: Float = 0.35f
-        const val SCRIM_LIGHT_ALPHA: Float = 0.18f
         const val POPOVER_INITIAL_SCALE: Float = 0.92f
         const val PREDICTIVE_BACK_MIN_SCALE: Float = 0.90f
         const val REDUCED_MOTION_FADE_MS: Int = UeSpec.Motion.Base.FADE
-
-        fun scrimAlpha(isDark: Boolean): Float = if (isDark) SCRIM_DARK_ALPHA else SCRIM_LIGHT_ALPHA
 
         fun rowStaggerDelayMs(index: Int): Int =
             index.coerceIn(0, ROW_STAGGER_MAX_COUNT - 1) * ROW_STAGGER_STEP_MS
@@ -320,14 +310,13 @@ object AntigravityMotion {
         const val SHOW_DELAY_MS: Int = UeSpec.Wait.SHOW.toInt()
         const val SHOW_FADE_IN_MS: Int = 150
         const val MIN_VISIBLE_MS: Int = UeSpec.Wait.HOLD.toInt()
-        const val RING_ROTATE_MS: Int = 1000
+        const val RING_ROTATE_MS: Int = UeSpec.Motion.Ring.TURN
         const val RING_BREATHE_MS: Int = 1400
         const val RING_ARC_MIN_FRACTION: Float = 5f / 60f
         const val RING_ARC_MAX_FRACTION: Float = 24f / 60f
         const val SHIMMER_DURATION_MS: Int = 1200
         const val SHIMMER_BAND_ANGLE_DEGREES: Float = 24f
         const val SHIMMER_HIGHLIGHT_ALPHA: Float = 0.06f
-        const val SHIMMER_REDUCED_STATIC_ALPHA: Float = 0.04f
         const val SEGMENT_FILL_MS: Int = 450
         const val SEGMENT_PULSE_MS: Int = 1600
         const val SEGMENT_PULSE_MIN_ALPHA: Float = 0.60f
@@ -335,14 +324,12 @@ object AntigravityMotion {
         const val CARET_BLINK_MS: Int = 1000
         const val DONE_CHECK_DRAW_MS: Int = 220
 
+        fun showFadeSpec(reducedMotion: Boolean = false): TweenSpec<Float> =
+            tween(durationMillis = if (reducedMotion) 0 else SHOW_FADE_IN_MS, easing = EaseOutEasing)
+
         fun ringRotateSpec(): InfiniteRepeatableSpec<Float> = infiniteRepeatable(
             animation = tween(durationMillis = RING_ROTATE_MS, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
-        )
-
-        fun ringArcBreatheSpec(): InfiniteRepeatableSpec<Float> = infiniteRepeatable(
-            animation = tween(durationMillis = RING_BREATHE_MS, easing = RingBreatheEasing),
-            repeatMode = RepeatMode.Reverse,
         )
 
         fun shimmerSpec(): InfiniteRepeatableSpec<Float> = infiniteRepeatable(
@@ -510,24 +497,25 @@ object AntigravityMotion {
     }
 
     // -------------------------------------------------------------------------
-    // Motion 06 · Board 158: 3-Stage Composer
+    // Motion 06: the composer grows, one glyph gives way to the next
     // -------------------------------------------------------------------------
     object Composer {
         const val ACTION_SWAP_MS: Int = 160
         const val ACTION_SWAP_INITIAL_SCALE: Float = 0.70f
-        const val SEND_TO_STOP_MORPH_MS: Int = 180
         const val TOOLBAR_FADE_DELAY_MS: Int = 120
         const val TOOLBAR_FADE_DURATION_MS: Int = 150
         const val MODEL_CHIP_LABEL_SWAP_MS: Int = 150
-        val AndroidActionIdleRadius: Dp = 16.dp
-        val AndroidActionPressedRadius: Dp = 12.dp
         const val REDUCED_MOTION_FADE_MS: Int = UeSpec.Motion.Base.FADE
 
-        /** Two-state composer expand/collapse & per-line height: Material's `fastSpatial`. */
+        /** The box grows by a line, or from one line to two. With Reduce Motion it is there at once. */
         fun heightSpec(reducedMotion: Boolean = false): FiniteAnimationSpec<IntSize> =
             Springs.fastSpatial(reducedMotion, IntSize.VisibilityThreshold)
 
-        /** Expanded bottom toolbar fade-in (`150ms` after `120ms` delay once the field grows). */
+        /** The text goes to its place under the chips, or back up without them, as the box changes its height. */
+        fun textPlaceSpec(reducedMotion: Boolean = false): FiniteAnimationSpec<Dp> =
+            Springs.fastSpatial(reducedMotion, Dp.VisibilityThreshold)
+
+        /** The model's capsule fades in once the text has gone up (`150ms` after `120ms`). */
         fun toolbarFadeSpec(
             expanding: Boolean,
             reducedMotion: Boolean = false,
@@ -567,7 +555,7 @@ object AntigravityMotion {
         fun queueShrinkSpring(reducedMotion: Boolean = false): FiniteAnimationSpec<Float> =
             if (reducedMotion) tween(REDUCED_MOTION_FADE_MS) else responsiveSpring(responseSeconds = 0.30f, dampingFraction = 0.90f)
 
-        /** Action slot transition (`mic ↔ send ↔ stop`). */
+        /** One glyph gives way to the next in the same place. Reduce Motion: they only fade. */
         fun actionSlotTransition(reducedMotion: Boolean = false): ContentTransform = if (reducedMotion) {
             fadeIn(tween(REDUCED_MOTION_FADE_MS)) togetherWith fadeOut(tween(REDUCED_MOTION_FADE_MS))
         } else {
@@ -579,13 +567,6 @@ object AntigravityMotion {
                 (fadeOut(tween(110, easing = EaseInEasing)) +
                     scaleOut(targetScale = 0.80f, animationSpec = tween(110, easing = EaseInEasing)))
         }
-
-        /** Android 16 send↔stop rounded-square corner morph spec (180ms). */
-        fun shapeMorphSpec(reducedMotion: Boolean = false): TweenSpec<Dp> =
-            tween(
-                durationMillis = if (reducedMotion) 0 else SEND_TO_STOP_MORPH_MS,
-                easing = EmphasizedEasing,
-            )
     }
 
     // -------------------------------------------------------------------------
@@ -601,20 +582,6 @@ object AntigravityMotion {
         const val CANCEL_FADE_MS: Int = 150
         const val REDUCED_MOTION_FADE_MS: Int = UeSpec.Motion.Base.FADE
 
-        /** Start morph: mic → stop & bar grows to 2 rows (spring .30 / .85). */
-        fun startMorphSpring(
-            profile: AntigravityDesignProfile,
-            reducedMotion: Boolean = false,
-        ): FiniteAnimationSpec<Float> = when {
-            reducedMotion -> tween(REDUCED_MOTION_FADE_MS)
-            profile.usesExpressiveMotion -> responsiveSpring(responseSeconds = 0.30f, dampingFraction = 0.85f)
-            else -> responsiveSpring(responseSeconds = 0.26f, dampingFraction = 0.92f)
-        }
-
-        /** Stop morph back to editable composer state (spring .25 / 1.0). */
-        fun stopMorphSpring(reducedMotion: Boolean = false): FiniteAnimationSpec<Float> =
-            if (reducedMotion) tween(REDUCED_MOTION_FADE_MS) else responsiveSpring(responseSeconds = 0.25f, dampingFraction = 1.00f)
-
         fun wordFadeSpec(reducedMotion: Boolean = false): TweenSpec<Float> =
             tween(durationMillis = if (reducedMotion) 0 else WORD_FADE_IN_MS, easing = EaseOutEasing)
 
@@ -626,8 +593,6 @@ object AntigravityMotion {
     // Motion 08 · Board 160: Model Switch
     // -------------------------------------------------------------------------
     object ModelSwitch {
-        const val PRESS_SCALE: Float = 0.98f
-        const val PRESS_MS: Int = 90
         const val OLD_CHECK_FADE_MS: Int = 90
         const val CHECK_STROKE_DRAW_MS: Int = 170
         const val SHEET_ROW_VALUE_FADE_MS: Int = 150
@@ -663,28 +628,5 @@ object AntigravityMotion {
 
         fun quotaBarSpec(reducedMotion: Boolean = false): TweenSpec<Float> =
             tween(durationMillis = if (reducedMotion) UeSpec.Motion.Base.FADE else QUOTA_BAR_MS, easing = EaseOutEasing)
-    }
-}
-
-/**
- * Adds subtle spring press-scale tactile feedback adapted to the active [AntigravityDesignProfile]
- * and [LocalReducedMotion].
- */
-fun Modifier.antigravityTactilePress(
-    interactionSource: InteractionSource,
-    pressedScale: Float = 0.97f,
-): Modifier = composed {
-    val profile = LocalAntigravityDesignProfile.current
-    val reducedMotion = LocalReducedMotion.current
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val targetScale = if (isPressed && !reducedMotion) pressedScale else 1f
-    val scale by animateFloatAsState(
-        targetValue = targetScale,
-        animationSpec = if (reducedMotion) tween(0) else AntigravityMotion.pressScaleSpring(profile),
-        label = "antigravityTactilePressScale",
-    )
-    this.graphicsLayer {
-        scaleX = scale
-        scaleY = scale
     }
 }

@@ -115,8 +115,11 @@ public struct CascadeChatViewController: View {
 
     @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(PocketIonToastGround.self) private var toastGround: PocketIonToastGround?
+    @State private var isCheckingDraftComputer: Bool = false
     @State private var isTurnStopped: Bool = false
-    @State private var isHistoryPageLoadSlow: Bool = false
+    @State private var earlierMessagesTimer = EarlierMessagesTimer()
     @State private var reconnectingReadSince: Date?
 
     private var activeReadTimeout: Date? {
@@ -143,6 +146,12 @@ public struct CascadeChatViewController: View {
     @State private var windowStateCascadeId: String = ""
     @State private var isLoadingOlderMessages: Bool = false
     @State private var isPullRefreshing: Bool = false
+    /// Why the card is there whose Retry runs: the store forgets it when the new try starts.
+    @State private var retriedLoad: (cascadeId: String, failure: SheetListFailure?, text: String?)? = nil
+    /// The conversation whose “is offline” card is tried again.
+    @State private var reconnectingCascadeId: String? = nil
+    /// The conversation whose grey bars have the room: messages that came in the meantime wait with them.
+    @State private var messageBarsCascadeId: String? = nil
     @State private var isTimelineContentScrollable: Bool = true
     @State private var hasSettledInitialScroll: Bool = false
     @State private var idlePreloadedCascadeId: String? = nil
@@ -150,7 +159,7 @@ public struct CascadeChatViewController: View {
     @State private var scrollOverlayState = ChatScrollOverlayState()
     @State private var scrollBookkeeping = ChatScrollBookkeeping()
     @Namespace private var longTextTransitionNamespace
-    @State private var pendingRevertStep: CascadeStep? = nil
+    @State private var revertQuestion: RevertQuestion? = nil
     @State private var inspectedArtifactURI: String? = nil
     @State private var imagePreviewPresentation: ImagePreviewPresentation? = nil
     @State private var mermaidFullScreenPresentation: MermaidFullScreenPresentation? = nil
@@ -161,7 +170,7 @@ public struct CascadeChatViewController: View {
     @State private var isDeleteAlertPresented: Bool = false
     @State private var renameDraftTitle: String = ""
     @State private var isHostInfoPopoverPresented: Bool = false
-    @State private var topFloatingChromeHeight: CGFloat = 56
+    @State private var topFloatingChromeHeight: CGFloat = PocketIonSpec.Bar.height
     @State private var draftState: ChatDraftUIState
     @State private var pageNow = PageNow()
 
@@ -216,10 +225,41 @@ public struct CascadeChatViewController: View {
         store.isOpenConversationHostOnline
     }
 
-    private var isPendingDraftSendBlocked: Bool {
-        guard activePendingDraft != nil else { return false }
-        guard !store.isVerificationMode, (store.hasPairedBackend || store.isLiveBackendConnected) else { return false }
+    /// The page as long as nothing was sent from it: the draft, or a new conversation that only this phone knows.
+    private var unsentPage: PendingDraftConversation? {
+        store.openUnsentConversation
+    }
+
+    private var isUnsentPageSendBlocked: Bool {
+        guard unsentPage != nil else { return false }
+        guard store.hasPairedBackend || store.isLiveBackendConnected else { return false }
         return !store.isDeviceNetworkReachable || !isActiveSessionHostOnline
+    }
+
+    /// What the unsent page says of its computer, in the middle and in the pill.
+    private var unsentPageHostStatus: HostStatusShown {
+        let id = unsentPage?.originInstanceUuid ?? store.activeHost.instanceId
+        let scope: AgentsHostFilterScope = isActiveSessionCloud ? .antigravityCloud : .localHost(id: id, name: unsentPageHostName)
+        return store.shownHostStatus(for: scope).forUnsentPage(
+            isSendBlocked: isUnsentPageSendBlocked,
+            isTooShortToShow: store.isHostLossTooShortToShow(for: scope),
+            hasInternet: store.isDeviceNetworkReachable
+        )
+    }
+
+    private var unsentPageHostName: String {
+        isActiveSessionCloud ? PocketIonWords.cloud(lang) : activeHostDisplayName
+    }
+
+    /// The middle goes with the first message. Under Reduce Motion it fades out.
+    private var newPageLeaves: AnyTransition {
+        guard reduceMotion, unsentPage != nil || store.isBrandNewEmptyCascade(store.activeCascadeId) else {
+            return .identity
+        }
+        return .asymmetric(
+            insertion: .identity,
+            removal: .opacity.animation(AntigravityMotion.fade(PocketIonSpec.Motion.Base.fade, reduceMotion: true))
+        )
     }
 
     private var lang: AppLanguage { store.appearancePreferences.language }
@@ -407,13 +447,14 @@ public struct CascadeChatViewController: View {
                 || store.activeHistoryPaginationTopState.shouldShowTopLoading) {
             return nil
         }
-        guard isShowingHistoryLoadPill else { return nil }
+        // Without a message the page itself waits, with grey bars.
+        guard isShowingHistoryLoadPill, !store.displayItems.isEmpty else { return nil }
         if isActivelyConnectingForChat {
             let cleanHost = effectiveHeaderHostLabel
                 .replacingOccurrences(of: "Connecting · ", with: "")
                 .replacingOccurrences(of: "连接中 · ", with: "")
             return (
-                PocketIonWords.connectingTo(cleanHost, lang),
+                PocketIonComputerWords.connectingTo(cleanHost, lang),
                 "chat-loading-steps"
             )
         }
@@ -421,18 +462,6 @@ public struct CascadeChatViewController: View {
             return (
                 lang.t("Syncing latest messages...", "正在同步最新消息..."),
                 "chat-syncing-latest-pill"
-            )
-        }
-        if store.displayItems.isEmpty {
-            if store.isFirstOpenSlowHintVisible(for: store.activeCascadeId) {
-                return (
-                    lang.t("Taking longer than usual...", "响应较慢，仍在加载..."),
-                    "chat-loading-steps"
-                )
-            }
-            return (
-                lang.t("Loading conversation...", "正在加载对话..."),
-                "chat-loading-steps"
             )
         }
         if isAwaitingHistoricalPrefix {
@@ -497,56 +526,20 @@ public struct CascadeChatViewController: View {
                 localExpandStartedAtMonotonicMs: storedState.localExpandStartedAtMonotonicMs
             )
         }
-        if let failure = activeEarlierHistoryFailure {
-            return HistoryPaginationTopState(
-                phase: .retryableError,
-                isAtTopBoundary: storedState.isAtTopBoundary,
-                failedBeforeStepIndex: failure.beforeStepIndex,
-                errorMessage: failure.message
+        return HistoryPaginationTopState.atRest(
+            stored: storedState,
+            failure: activeEarlierHistoryFailure,
+            isOffline: !store.canAskForEarlierMessages(of: cid),
+            saysBeginning: allDisplayItemCount > ChatTailWindowPolicy.defaultPageSize && !store.isAutoScrollPinnedToBottom,
+            steps: store.evaluateStepWindowMetrics(
+                for: cid,
+                hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix
+            ),
+            localWindow: LocalDisplayWindowMetrics(
+                totalLocalDisplayItemCount: allDisplayItemCount,
+                hiddenLocalPrefixItemCount: hiddenPrefixCount,
+                estimatedHiddenPrefixHeightPts: 0
             )
-        }
-        if storedState.phase == .retryableError {
-            return storedState
-        }
-        let stepMetrics = store.evaluateStepWindowMetrics(
-            for: cid,
-            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix
-        )
-        let localWindow = LocalDisplayWindowMetrics(
-            totalLocalDisplayItemCount: allDisplayItemCount,
-            hiddenLocalPrefixItemCount: hiddenPrefixCount,
-            estimatedHiddenPrefixHeightPts: 0
-        )
-        let canExhaust = HistoryPaginationTopState.canEmitExhaustedEarliest(
-            steps: stepMetrics,
-            localWindow: localWindow,
-            failedBoundary: activeEarlierHistoryFailure?.beforeStepIndex
-        )
-        if (!store.isDeviceNetworkReachable || store.isNetworkingSuspended) && !canExhaust {
-            if hasUnloadedServerHistoryPrefix
-                || !stepMetrics.missingGaps.isEmpty
-                || (stepMetrics.loadedStepsNotEmpty && !stepMetrics.hasConfirmedBeginningOfHistory) {
-                return HistoryPaginationTopState(
-                    phase: .offlineCachedOnly,
-                    isAtTopBoundary: storedState.isAtTopBoundary
-                )
-            }
-        }
-        if storedState.phase == .offlineCachedOnly && (!store.isDeviceNetworkReachable || store.isNetworkingSuspended) {
-            return storedState
-        }
-        if canExhaust
-            && allDisplayItemCount > ChatTailWindowPolicy.defaultPageSize
-            && !store.isAutoScrollPinnedToBottom {
-            return HistoryPaginationTopState(
-                phase: .exhaustedEarliest,
-                isAtTopBoundary: storedState.isAtTopBoundary
-            )
-        }
-        return HistoryPaginationTopState(
-            phase: .idle,
-            isAtTopBoundary: storedState.isAtTopBoundary,
-            isSilentPrefetchInFlight: storedState.isSilentPrefetchInFlight
         )
     }
 
@@ -1318,189 +1311,47 @@ public struct CascadeChatViewController: View {
     }
 
     #if canImport(UIKit)
-    /// Constant-height (`44pt`) top feedback slot so toggling between `.idle`, `.loadingLocalDelayed`,
-    /// `.loadingRemote`, `.retryableError`, `.offlineCachedOnly`, and `.exhaustedEarliest` NEVER
-    /// inserts/deletes cells, changes cell height, shifts visible messages, or interrupts fling inertia.
-    private static let topStatusSlotHeight: CGFloat = 44
-
-    @ViewBuilder
+    /// The top status row. It is always there and always as high (`EarlierMessagesPlace`), so toggling between its states
+    /// NEVER inserts/deletes cells, changes cell height, shifts visible messages, or interrupts fling inertia.
     private func historyTopStatusSlotView(
         topState: HistoryPaginationTopState,
         hiddenPrefixCount: Int,
         bufferedCachedSteps: Int,
         showExplicitLoadEarlierPill: Bool,
-        isSlow: Bool,
+        computer: String,
         scrollProxy: ScrollViewProxy,
         allItemIds: [String],
         firstRenderedItemId: String?
     ) -> some View {
-        ZStack {
-            switch topState.phase {
-            case .exhaustedEarliest:
-                HStack(spacing: 8) {
-                    Rectangle()
-                        .fill(AntigravityTheme.glassHairline.opacity(0.6))
-                        .frame(height: 0.5)
-                    Text(lang.t("Reached earliest message", "已到达最早消息"))
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkMuted)
-                        .fixedSize()
-                    Rectangle()
-                        .fill(AntigravityTheme.glassHairline.opacity(0.6))
-                        .frame(height: 0.5)
-                }
-                .padding(.horizontal, 12)
-                .accessibilityIdentifier("chat-beginning-of-conversation")
-
-            case .loadingLocalDelayed, .loadingRemote:
-                let loadingLabel: String = (topState.phase == .loadingRemote && isSlow)
-                    ? lang.t("Slow network · Loading earlier messages...", "网络较慢，正在加载更早消息...")
-                    : lang.t("Loading earlier messages...", "正在加载更早消息...")
-                let accessibilityId = (topState.phase == .loadingLocalDelayed)
-                    ? "btn-load-earlier-messages"
-                    : "btn-load-earlier-server-history"
-                HStack(spacing: 6) {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .tint(AntigravityTheme.textSecondary)
-                    Text(loadingLabel)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .lineLimit(1)
-                }
-                .foregroundStyle(AntigravityTheme.textSecondary)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .frame(minHeight: 30)
-                .background(AntigravityTheme.surfaceElevated.opacity(0.9), in: Capsule())
-                .overlay(
-                    Capsule()
-                        .stroke(AntigravityTheme.glassHairline.opacity(0.65), lineWidth: 0.75)
-                )
-                .accessibilityLabel(loadingLabel)
-                .accessibilityIdentifier(accessibilityId)
-
-            case .retryableError:
-                let retryLabel = lang.t("Retry loading earlier messages", "加载失败，点击重试")
-                Button {
+        EarlierMessagesRow(
+            phase: topState.phase,
+            offersMore: showExplicitLoadEarlierPill,
+            revealsOnTap: hiddenPrefixCount > 0 || bufferedCachedSteps > 0,
+            hasHiddenMessages: hiddenPrefixCount > 0,
+            computer: computer,
+            language: lang,
+            timer: earlierMessagesTimer,
+            onLoad: {
+                if hiddenPrefixCount > 0 {
+                    loadOlderMessages(
+                        scrollProxy: scrollProxy,
+                        allItemIds: allItemIds,
+                        currentHiddenPrefixCount: hiddenPrefixCount,
+                        anchorItemId: firstRenderedItemId
+                    )
+                } else {
                     scrollBookkeeping.isAutoScrollPinnedSnapshot = false
                     store.isAutoScrollPinnedToBottom = false
-                    store.clearHistoryPagingFailureBoundary(for: store.activeCascadeId)
                     dispatchExplicitEarlierHistoryReveal(cascadeId: store.activeCascadeId)
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 12, weight: .medium))
-                        Text(retryLabel)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(AntigravityTheme.statusError)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .frame(minHeight: 30)
-                    .background(AntigravityTheme.surfaceElevated.opacity(0.9), in: Capsule())
-                    .overlay(
-                        Capsule()
-                            .stroke(AntigravityTheme.statusError.opacity(0.45), lineWidth: 0.75)
-                    )
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(retryLabel)
-                .accessibilityIdentifier("btn-load-earlier-server-history")
-
-            case .offlineCachedOnly:
-                let offlineLabel = lang.t(
-                    "Offline · Showing cached messages only",
-                    "当前离线，仅显示已缓存消息"
-                )
-                HStack(spacing: 6) {
-                    Image(systemName: "wifi.slash")
-                        .font(.system(size: 12, weight: .medium))
-                    Text(offlineLabel)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .lineLimit(1)
-                }
-                .foregroundStyle(AntigravityTheme.inkMuted)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .frame(minHeight: 30)
-                .background(AntigravityTheme.surfaceElevated.opacity(0.9), in: Capsule())
-                .overlay(
-                    Capsule()
-                        .stroke(AntigravityTheme.glassHairline.opacity(0.65), lineWidth: 0.75)
-                )
-                .accessibilityLabel(offlineLabel)
-                .accessibilityIdentifier("btn-load-earlier-server-history")
-
-            case .idle:
-                if showExplicitLoadEarlierPill {
-                    let loadLabel = lang.t("Load earlier messages", "加载更早消息")
-                    Button {
-                        if hiddenPrefixCount > 0 {
-                            loadOlderMessages(
-                                scrollProxy: scrollProxy,
-                                allItemIds: allItemIds,
-                                currentHiddenPrefixCount: hiddenPrefixCount,
-                                anchorItemId: firstRenderedItemId
-                            )
-                        } else {
-                            scrollBookkeeping.isAutoScrollPinnedSnapshot = false
-                            store.isAutoScrollPinnedToBottom = false
-                            dispatchExplicitEarlierHistoryReveal(cascadeId: store.activeCascadeId)
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "arrow.up")
-                                .font(.system(size: 11.5, weight: .semibold))
-                            Text(loadLabel)
-                                .font(.system(size: 12.5, weight: .medium))
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(AntigravityTheme.textSecondary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .frame(minHeight: 30)
-                        .background(AntigravityTheme.surfaceElevated.opacity(0.9), in: Capsule())
-                        .overlay(
-                            Capsule()
-                                .stroke(AntigravityTheme.glassHairline.opacity(0.65), lineWidth: 0.75)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(loadLabel)
-                    .accessibilityIdentifier(
-                        hiddenPrefixCount > 0 ? "btn-load-earlier-messages" : "btn-load-earlier-server-history"
-                    )
-                } else if hiddenPrefixCount > 0 || bufferedCachedSteps > 0 {
-                    Button {
-                        if hiddenPrefixCount > 0 {
-                            loadOlderMessages(
-                                scrollProxy: scrollProxy,
-                                allItemIds: allItemIds,
-                                currentHiddenPrefixCount: hiddenPrefixCount,
-                                anchorItemId: firstRenderedItemId
-                            )
-                        } else {
-                            scrollBookkeeping.isAutoScrollPinnedSnapshot = false
-                            store.isAutoScrollPinnedToBottom = false
-                            dispatchExplicitEarlierHistoryReveal(cascadeId: store.activeCascadeId)
-                        }
-                    } label: {
-                        Color.clear
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(lang.t("Load earlier messages", "加载更早消息"))
-                    .accessibilityIdentifier("btn-load-earlier-messages")
-                } else {
-                    Color.clear
-                        .accessibilityHidden(true)
-                }
+            },
+            onRetry: {
+                scrollBookkeeping.isAutoScrollPinnedSnapshot = false
+                store.isAutoScrollPinnedToBottom = false
+                store.clearHistoryPagingFailureBoundary(for: store.activeCascadeId)
+                dispatchExplicitEarlierHistoryReveal(cascadeId: store.activeCascadeId)
             }
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: Self.topStatusSlotHeight)
+        )
     }
 
     #if canImport(UIKit)
@@ -1554,7 +1405,7 @@ public struct CascadeChatViewController: View {
         )
         let queuedInlineSlots = isStaticESDDFixtureView ? [] : mappedQueuedInlineSlots()
         let showsOfflineLine = (isHeaderOffline || (reconnectingReadSince != nil && reconnectingReadSince == activeReadTimeout && store.activeFailedSend == nil))
-            && activePendingDraft == nil && !isStaticESDDFixtureView
+            && unsentPage == nil && !isStaticESDDFixtureView
         let endsWithMessages = subagentWaitings.isEmpty
             && trailingLiveEntry == nil
             && queuedInlineSlots.isEmpty
@@ -1563,7 +1414,7 @@ public struct CascadeChatViewController: View {
         var spacing = ChatRowSpacingPolicy()
         let firstStepIdx = store.activeSteps.first?.stepIndex ?? 0
         if !renderedRows.isEmpty {
-            // Persistent constant-ID, constant-height (`44pt`) top status slot:
+            // Persistent constant-ID, constant-height top status slot:
             // never inserted/removed across phase transitions -> 0pt jump & 0 inertia interruption.
             entries.append(
                 .historyTopStatusSlot(
@@ -1572,7 +1423,7 @@ public struct CascadeChatViewController: View {
                     bufferedCachedSteps: bufferedCachedSteps,
                     earlierCount: firstStepIdx,
                     showExplicitLoadEarlierPill: showExplicitLoadEarlierPill,
-                    isSlow: isHistoryPageLoadSlow,
+                    computer: store.openConversationComputerName(lang),
                     isPinnedToTop: !isTimelineContentScrollable
                         && (resolvedTopPaginationState.phase != .idle || showExplicitLoadEarlierPill)
                 )
@@ -1814,7 +1665,6 @@ public struct CascadeChatViewController: View {
         hasher.combine(hasUnloadedServerHistoryPrefix)
         hasher.combine(showExplicitLoadEarlierPill)
         hasher.combine(resolvedTopPaginationState)
-        hasher.combine(isHistoryPageLoadSlow)
         hasher.combine(isTimelineContentScrollable)
         hasher.combine(activeEarlierHistoryFailure?.message)
         hasher.combine(renderedRowsCount)
@@ -1998,6 +1848,26 @@ public struct CascadeChatViewController: View {
                 firstRenderedItemId: firstRenderedItemId
             )
         }
+        .task(id: earlierMessagesWait(timelineEntries.first)) {
+            guard let wait = earlierMessagesWait(timelineEntries.first) else { return }
+            await earlierMessagesTimer.follow(wait.phase, in: wait.conversation, began: wait.began)
+        }
+    }
+
+    /// What the timer of the top row waits for. It changes with the conversation and the phase, not with the text of a reply.
+    private struct EarlierMessagesWait: Equatable {
+        let conversation: String
+        let phase: HistoryPaginationPhase
+        let began: Int64?
+    }
+
+    private func earlierMessagesWait(_ entry: ChatTimelineEntry?) -> EarlierMessagesWait? {
+        guard case .historyTopStatusSlot(let topState, _, _, _, _, _, _) = entry else { return nil }
+        return EarlierMessagesWait(
+            conversation: store.activeCascadeId,
+            phase: topState.phase,
+            began: topState.phase == .loadingLocalDelayed ? topState.localExpandStartedAtMonotonicMs : nil
+        )
     }
 
     /// The status about earlier messages, right under the header, while the messages themselves are too few to reach it.
@@ -2012,14 +1882,14 @@ public struct CascadeChatViewController: View {
         // A pull shows its own indicator in the same place.
         if !isPullRefreshing,
            case .historyTopStatusSlot(
-               let topState, let hiddenPrefix, let bufferedCached, _, let showExplicitPill, let isSlow, isPinnedToTop: true
+               let topState, let hiddenPrefix, let bufferedCached, _, let showExplicitPill, let computer, isPinnedToTop: true
            ) = entry {
             historyTopStatusSlotView(
                 topState: topState,
                 hiddenPrefixCount: hiddenPrefix,
                 bufferedCachedSteps: bufferedCached,
                 showExplicitLoadEarlierPill: showExplicitPill,
-                isSlow: isSlow,
+                computer: computer,
                 scrollProxy: scrollProxy,
                 allItemIds: allItemIds,
                 firstRenderedItemId: firstRenderedItemId
@@ -2072,10 +1942,14 @@ public struct CascadeChatViewController: View {
         // reuse never allocates/tears down `UITextInteraction` + gesture trees.
         .environment(\.antigravityInlineTextSelectionEnabled, false)
         // `UIHostingConfiguration` cells don't inherit custom SwiftUI
-        // environment, so forward the Duo profile for the 720pt readable measure.
+        // environment, so forward the Duo profile for the 720pt readable measure, the language,
+        // and the store whose toast a table or a diagram shows on its own screen.
+        .environment(\.pocketIonToastStore, store)
         .antigravityReadableContentWidth()
         .environment(\.antigravityDuoLayoutProfile, duoLayout)
+        .environment(\.appLanguage, lang)
         .environment(pageNow)
+        .knowsCommands(of: store)
     }
 
     @ViewBuilder
@@ -2087,18 +1961,16 @@ public struct CascadeChatViewController: View {
         firstRenderedItemId: String?
     ) -> some View {
         switch entry {
-        case .historyTopStatusSlot(_, _, _, _, _, _, isPinnedToTop: true):
+        case .historyTopStatusSlot(_, _, _, _, _, let computer, isPinnedToTop: true):
             // Drawn over the list instead (`pinnedHistoryTopStatus`); the row keeps its height.
-            Color.clear
-                .frame(height: Self.topStatusSlotHeight)
-                .accessibilityHidden(true)
-        case .historyTopStatusSlot(let topState, let slotHiddenPrefix, let slotBufferedCached, _, let slotShowExplicitPill, let isSlow, _):
+            EarlierMessagesPlace(computer: computer, language: lang)
+        case .historyTopStatusSlot(let topState, let slotHiddenPrefix, let slotBufferedCached, _, let slotShowExplicitPill, let computer, _):
             historyTopStatusSlotView(
                 topState: topState,
                 hiddenPrefixCount: slotHiddenPrefix,
                 bufferedCachedSteps: slotBufferedCached,
                 showExplicitLoadEarlierPill: slotShowExplicitPill,
-                isSlow: isSlow,
+                computer: computer,
                 scrollProxy: scrollProxy,
                 allItemIds: allItemIds,
                 firstRenderedItemId: firstRenderedItemId
@@ -2129,9 +2001,8 @@ public struct CascadeChatViewController: View {
                 precomputedIsLastUserStep: isLastUserStepForFailedMatch,
                 showAssistantFooter: showAssistantFooter,
                 isLatestAssistantReply: isLatestAssistantReply,
-                onRequestRevert: {
-                    pendingRevertStep = step
-                }
+                onRequestRevert: { askToRevert(step) },
+                onEditFailedSend: { editFailedSend(for: step.cascadeId) }
             )
             Group {
                 if ChatMessageContextPreviewFormatter.isConversationalContextMenuStepType(step.type) {
@@ -2168,7 +2039,7 @@ public struct CascadeChatViewController: View {
                                     isCloudConversation: isCloudConversation
                                 ) {
                                     Button(role: .destructive) {
-                                        pendingRevertStep = step
+                                        askToRevert(step)
                                     } label: {
                                         Label(lang.t("Rewind", "回退"), systemImage: "arrow.uturn.backward")
                                     }
@@ -2246,7 +2117,8 @@ public struct CascadeChatViewController: View {
                                         contextChips: step.attachedMentions,
                                         userInputItems: step.userInputItems,
                                         attachmentCount: step.attachedMedia.count,
-                                        isChinese: lang == .zhHans
+                                        isChinese: lang == .zhHans,
+                                        known: store.knownCommands
                                     )
                                 )
                             } else {
@@ -2384,8 +2256,9 @@ public struct CascadeChatViewController: View {
                     scrollBookkeeping.timelineController?.holdTappedRow(entry.id)
                     store.toggleTerminalOutputExpanded(for: step)
                 },
-                onOpenFullScreenCommand: { cmd, isRunning in
+                onOpenFullScreenCommand: { cmd, sentence, isRunning in
                     store.presentedSheet = .commandOutput(
+                        sentence: sentence,
                         commandLine: cmd.commandLine,
                         output: cmd.outputPreview ?? "",
                         exitCode: cmd.exitCode,
@@ -2570,7 +2443,7 @@ public struct CascadeChatViewController: View {
         guard !isStaticESDDFixtureView else { return nil }
         let trailingEvidenceHeaderRendersLiveLine: Bool = {
             guard let lastRow = renderedRows.last(where: { if case .evidenceGroupHeader = $0 { return true }; return false }),
-                  case .evidenceGroupHeader(_, _, let hasActiveStep, let metadata, let currentStep, let isExpanded, let isTrailingItem) = lastRow else {
+                  case .evidenceGroupHeader(_, _, let hasActiveStep, let metadata, let currentStep, _, let isTrailingItem) = lastRow else {
                 return false
             }
             guard isTrailingItem && store.isCascadeStreamingForDisplay else { return false }
@@ -2826,7 +2699,7 @@ public struct CascadeChatViewController: View {
             store: store,
             draftState: draftState,
             isActiveSessionCloud: isActiveSessionCloud,
-            isNewConversation: activePendingDraft != nil,
+            isNewConversation: unsentPage != nil,
             workspaceUri: activeChatMentionWorkspaceUri,
             instanceUuidOverride: activeChatMentionInstanceUuidOverride,
             hostDisplayName: activeHostDisplayName,
@@ -2914,10 +2787,10 @@ public struct CascadeChatViewController: View {
         )
         let floatingPill = floatingHistoryLoadingPillState
         let activeFloatingPillModel: CascadeFloatingSyncPillModel? =
-            (!isStaticESDDFixtureView && !isHeaderOffline && activePendingDraft == nil)
+            (!isStaticESDDFixtureView && !isHeaderOffline && activePendingDraft == nil && !isRetryingLoad)
                 ? floatingPill.map { CascadeFloatingSyncPillModel(title: $0.title, accessibilityId: $0.accessibilityId) }
                 : nil
-        let effectiveTopInset = max(56, topFloatingChromeHeight)
+        let effectiveTopInset = max(PocketIonSpec.Bar.height, topFloatingChromeHeight)
 
         return ZStack(alignment: .top) {
             // Avoid wrapping the chat scroll view + docked composer in a `GeometryReader`
@@ -2927,27 +2800,34 @@ public struct CascadeChatViewController: View {
                 AntigravityDuoFoldedOverlayContainer {
                     ScrollViewReader { scrollProxy in
                 ZStack(alignment: .top) {
-                    if !isStaticESDDFixtureView && allDisplayItems.isEmpty {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 9) {
-                                emptyOrLoadingSessionCard(isFloatingPillActive: activeFloatingPillModel != nil)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, PocketIonSpacing.pageMargin)
-                            .padding(.top, effectiveTopInset + 4)
-                            .padding(.bottom, 8)
-                            .antigravityReadableContentWidth()
-                            .background(
-                                ChatScrollViewPullToRefreshBridge(
-                                    isEnabled: pullToRefreshPolicy.isRefreshControlEnabled,
-                                    contentTop: effectiveTopInset
-                                ) {
-                                    await performPullToRefresh(hiddenPrefixCount: hiddenPrefixCount)
+                    if !isStaticESDDFixtureView && (allDisplayItems.isEmpty || areMessageBarsShowing) {
+                        // Around the scroll view alone: the composer below keeps following the keyboard by itself.
+                        GeometryReader { room in
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: 9) {
+                                    middleWithoutMessages(
+                                        isWaiting: allDisplayItems.isEmpty && isShowingHistoryLoadPill && !isHeaderOffline,
+                                        middleHeight: room.size.height - effectiveTopInset - TopBarPolicy.contentTop() - PocketIonSpacing.s8
+                                    )
                                 }
-                            )
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, PocketIonSpacing.pageMargin)
+                                .padding(.top, effectiveTopInset + TopBarPolicy.contentTop())
+                                .padding(.bottom, PocketIonSpacing.s8)
+                                .antigravityReadableContentWidth()
+                                .background(
+                                    ChatScrollViewPullToRefreshBridge(
+                                        isEnabled: pullToRefreshPolicy.isRefreshControlEnabled,
+                                        contentTop: effectiveTopInset
+                                    ) {
+                                        await performPullToRefresh(hiddenPrefixCount: hiddenPrefixCount)
+                                    }
+                                )
+                            }
+                            .scrollBounceBehavior(.always, axes: .vertical)
+                            .scrollDismissesKeyboard(.interactively)
                         }
-                        .scrollBounceBehavior(.always, axes: .vertical)
-                        .scrollDismissesKeyboard(.interactively)
+                        .transition(newPageLeaves)
                     } else {
                         Group {
                             #if canImport(UIKit)
@@ -3010,7 +2890,7 @@ public struct CascadeChatViewController: View {
                                             .id("chat-bottom-anchor")
                                     }
                                     .padding(.horizontal, PocketIonSpacing.pageMargin)
-                                    .padding(.top, effectiveTopInset + 4)
+                                    .padding(.top, effectiveTopInset + TopBarPolicy.contentTop())
                                     .antigravityReadableContentWidth()
                                 }
                                 .id("chat-scroll-esdd")
@@ -3294,9 +3174,7 @@ public struct CascadeChatViewController: View {
                         }
                     }()
                     HStack(alignment: .center, spacing: 8) {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(AntigravityTheme.accentPeriwinkle)
+                        PocketIonRingSpinner(size: PocketIonSpec.Ring.inline)
                         Text(progressText)
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(AntigravityTheme.inkReading)
@@ -3360,19 +3238,22 @@ public struct CascadeChatViewController: View {
                 let shouldHideDuplicateApprovalBanner = hasInlineDockedApprovalFailure
                     && (store.stepLoadErrorText?.hasPrefix("Approval failed:") == true)
                 if !allDisplayItems.isEmpty, !hasInlineFailedBubble, !shouldHideDuplicateApprovalBanner, let errText = store.stepLoadErrorText {
+                    let missingSkill = MissingSkill.name(in: store.activeFailedSend?.errorMessage)
                     HStack(alignment: .center, spacing: 8) {
                         Circle()
                             .fill(AntigravityTheme.statusError)
                             .frame(width: 7, height: 7)
-                        Text(errText)
+                        Text(missingSkill.map { PocketIonWords.couldntFind($0, lang) } ?? errText)
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(AntigravityTheme.statusError)
                             .lineLimit(4)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 4)
                         HStack(spacing: 10) {
-                            Button(lang.t("Retry", "重试")) {
-                                if store.activeFailedSend != nil {
+                            Button(missingSkill == nil ? lang.t("Retry", "重试") : PocketIonWords.edit(lang)) {
+                                if missingSkill != nil {
+                                    editFailedSend(for: store.activeCascadeId)
+                                } else if store.activeFailedSend != nil {
                                     store.retryLastFailedSend()
                                 } else {
                                     store.stepLoadErrorText = nil
@@ -3387,7 +3268,7 @@ public struct CascadeChatViewController: View {
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(AntigravityTheme.accentPeriwinkle)
                             .buttonStyle(.plain)
-                            .accessibilityIdentifier("chat-inline-error-retry")
+                            .accessibilityIdentifier(missingSkill == nil ? "chat-inline-error-retry" : "chat-inline-error-edit")
 
                             Button(lang.t("Dismiss", "关闭")) {
                                 if store.activeFailedSend != nil {
@@ -3464,25 +3345,28 @@ public struct CascadeChatViewController: View {
                                 draftState: draftState,
                                 isActiveSessionCloud: isActiveSessionCloud,
                                 isHostOffline: isHeaderOffline,
-                                isSendBlocked: isPendingDraftSendBlocked,
+                                isSendBlocked: isUnsentPageSendBlocked,
                                 isWaitingForApproval: bottomDockedApproval != nil,
                                 isWaitingForQuestion: bottomDockedQuestionStep != nil,
                                 persistsDraftToStore: !isStaticESDDFixtureView
                             ) {
-                                if let draft = activePendingDraft {
+                                if let draft = unsentPage {
                                     CascadeDraftTargetSelectorBarView(
                                         store: store,
                                         draft: draft,
                                         activeProjectWorkspaceName: activeProjectWorkspace?.name,
-                                        activeHostDisplayName: activeHostDisplayName,
-                                        isPendingDraftSendBlocked: isPendingDraftSendBlocked
+                                        hostName: unsentPageHostName,
+                                        hostStatus: unsentPageHostStatus
                                     )
                                     .padding(.horizontal, PocketIonSpacing.pageMargin)
-                                    .padding(.top, PocketIonSpacing.s10)
-                                    .padding(.bottom, PocketIonSpacing.s8)
+                                    .padding(.vertical, PocketIonSpec.NewPage.pills)
                                 }
                             }
                             .antigravityReadableContentWidth()
+                        }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
+                            guard let toastGround, abs(toastGround.chat - newHeight) > 1 else { return }
+                            toastGround.chat = newHeight
                         }
                     }
 
@@ -3490,7 +3374,7 @@ public struct CascadeChatViewController: View {
                         store: store,
                         draftState: draftState,
                         isActiveSessionCloud: isActiveSessionCloud,
-                        isNewConversation: activePendingDraft != nil,
+                        isNewConversation: unsentPage != nil,
                         workspaceUri: activeChatMentionWorkspaceUri,
                         instanceUuidOverride: activeChatMentionInstanceUuidOverride,
                         hostDisplayName: activeHostDisplayName,
@@ -3509,12 +3393,10 @@ public struct CascadeChatViewController: View {
                 }
             }
 
-            // Floating Liquid Glass Top Bar over soft top canvas backdrop (v3 Simple: no top status strip in any state)
+            // The page's bar lies over the timeline (v3 Simple: no top status strip in any state).
             VStack(spacing: PocketIonSpacing.s8) {
-                chatTopNavigationBar
+                conversationBar
                     .antigravityDismissKeyboardOnTap()
-                    .padding(.bottom, PocketIonSpacing.s6)
-                    .antigravityTopChromeBackdrop(fadeHeight: 20)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
                         if newHeight > 1, abs(topFloatingChromeHeight - newHeight) > 1 {
                             topFloatingChromeHeight = newHeight
@@ -3583,36 +3465,11 @@ public struct CascadeChatViewController: View {
                         showLatestSyncIndicator: store.isSyncingLatestSteps
                     )
                     store.flushNextQueuedMessageIfIdle()
-                    if !wasConnected,
-                       !store.isAutoScrollPinnedToBottom,
-                       hasUnloadedServerHistoryPrefix {
-                        let phase = store.activeHistoryPaginationTopState.phase
-                        if phase == .retryableError || phase == .offlineCachedOnly {
-                            store.clearHistoryPagingFailureBoundary(for: store.activeCascadeId)
-                            dispatchExplicitEarlierHistoryReveal(cascadeId: store.activeCascadeId)
-                        }
-                    }
+                    if !wasConnected { askAgainForEarlierMessages() }
                 }
             }
             .onChange(of: store.isDeviceNetworkReachable) { wasReachable, nowReachable in
-                if !wasReachable && nowReachable,
-                   !store.activeCascadeId.isEmpty,
-                   !store.isAutoScrollPinnedToBottom,
-                   hasUnloadedServerHistoryPrefix {
-                    let phase = store.activeHistoryPaginationTopState.phase
-                    if phase == .retryableError || phase == .offlineCachedOnly {
-                        store.clearHistoryPagingFailureBoundary(for: store.activeCascadeId)
-                        dispatchExplicitEarlierHistoryReveal(cascadeId: store.activeCascadeId)
-                    }
-                }
-            }
-            .task(id: store.activeHistoryPaginationTopState.phase == .loadingRemote) {
-                isHistoryPageLoadSlow = false
-                guard store.activeHistoryPaginationTopState.phase == .loadingRemote else { return }
-                try? await Task.sleep(nanoseconds: 2_500_000_000)
-                guard !Task.isCancelled,
-                      store.activeHistoryPaginationTopState.phase == .loadingRemote else { return }
-                isHistoryPageLoadSlow = true
+                if !wasReachable && nowReachable { askAgainForEarlierMessages() }
             }
             .onChange(of: isActiveSessionHostOnline) { wasOnline, nowOnline in
                 if !wasOnline && nowOnline && !store.activeCascadeId.isEmpty {
@@ -3626,6 +3483,7 @@ public struct CascadeChatViewController: View {
                         )
                     }
                     store.flushNextQueuedMessageIfIdle()
+                    askAgainForEarlierMessages()
                 }
             }
             .onChange(of: store.activeCascadeId) { _, newCid in
@@ -3650,6 +3508,23 @@ public struct CascadeChatViewController: View {
             }
     }
 
+    /// The network or the computer is back, and the reader is still at the top: what didn't come then comes now.
+    private func askAgainForEarlierMessages() {
+        guard !store.activeCascadeId.isEmpty, !store.isAutoScrollPinnedToBottom, hasUnloadedServerHistoryPrefix,
+              store.canAskForEarlierMessages(of: store.activeCascadeId) else { return }
+        let phase = store.activeHistoryPaginationTopState.phase
+        guard phase == .retryableError || phase == .offlineCachedOnly else { return }
+        store.clearHistoryPagingFailureBoundary(for: store.activeCascadeId)
+        dispatchExplicitEarlierHistoryReveal(cascadeId: store.activeCascadeId)
+    }
+
+    /// The store gets what was typed a moment later than this page, so it gets it now.
+    private func editFailedSend(for cascadeId: String) {
+        if store.composerDraftText != draftState.draftText { store.composerDraftText = draftState.draftText }
+        store.editFailedSend(for: cascadeId)
+        draftState.draftText = store.composerDraftText
+    }
+
     @MainActor
     private func handleActiveCascadeTask() async {
         if !isStaticESDDFixtureView && draftState.draftText != store.composerDraftText {
@@ -3668,7 +3543,7 @@ public struct CascadeChatViewController: View {
             isTurnStopped = false
             isHostInfoPopoverPresented = false
             draftState.isMentionPopupDismissed = false
-            pendingRevertStep = nil
+            revertQuestion = nil
             scrollBookkeeping.cancelAllTasks()
             isLoadingOlderMessages = false
             isPullRefreshing = false
@@ -3722,7 +3597,7 @@ public struct CascadeChatViewController: View {
         if !store.isCascadeStreaming && isActiveSessionHostOnline {
             store.flushNextQueuedMessageIfIdle()
         }
-        if activePendingDraft != nil,
+        if unsentPage != nil,
            !store.isVerificationMode,
            store.hasPairedBackend,
            store.isDeviceNetworkReachable,
@@ -3745,7 +3620,7 @@ public struct CascadeChatViewController: View {
     }
 
     private func handleChatDisappear() {
-        pendingRevertStep = nil
+        revertQuestion = nil
         isRenameAlertPresented = false
         store.isUiBusyForPreload = false
         scrollBookkeeping.cancelAllTasks()
@@ -3784,41 +3659,44 @@ public struct CascadeChatViewController: View {
         scrollBookkeeping.latestScrollLayoutSnapshot = .empty
     }
 
+    private struct RevertQuestion {
+        let step: CascadeStep
+        let preview: RevertPreviewResult
+    }
+
+    private func askToRevert(_ step: CascadeStep) {
+        let conversationId = store.activeCascadeId
+        Task {
+            let preview = await store.quickRevertPreview(forUserStepIndex: step.stepIndex)
+            guard store.activeCascadeId == conversationId else { return }
+            revertQuestion = RevertQuestion(step: step, preview: preview)
+        }
+    }
+
+    private func revert(to step: CascadeStep, keepingFiles: Bool) {
+        store.revertUserMessage(step, conversationOnly: keepingFiles, longTextLimit: LongTextDeviceThreshold.lineLimit)
+    }
+
     private func applyChatSheetModifiers<Content: View>(_ content: Content) -> some View {
         content
-            .sheet(item: $pendingRevertStep) { target in
-                RevertConfirmationSheetView(
-                    store: store,
-                    targetStep: target,
-                    onCancel: {
-                        pendingRevertStep = nil
-                    },
-                    onConfirm: { conversationOnly in
-                        store.revertUserMessage(
-                            target,
-                            conversationOnly: conversationOnly,
-                            longTextLimit: LongTextDeviceThreshold.lineLimit
-                        )
-                        pendingRevertStep = nil
+            .pocketIonAlert(
+                $revertQuestion,
+                language: lang,
+                words: { .revertConversation(lang, files: $0.preview.changedFileNames) },
+                alternative: { asked in
+                    guard asked.preview.canKeepFiles else { return nil }
+                    return PocketIonAlertAlternative(title: AlertWords.revertConversationOnly(lang)) {
+                        revert(to: asked.step, keepingFiles: true)
                     }
-                )
-                .antigravityAdaptiveSheet(detents: [.height(320), .medium])
-            }
+                },
+                onConfirm: { revert(to: $0.step, keepingFiles: false) }
+            )
             .background {
                 // Dedicated sibling anchors for hoisted artifact & full-screen image preview modals
                 // (eliminates per-cell `.sheet` / `.fullScreenCover` hosts inside `LazyVStack`, CLI-IOS-008).
                 Color.clear
                     .frame(width: 0, height: 0)
-                    .sheet(
-                        isPresented: Binding(
-                            get: { inspectedArtifactURI != nil },
-                            set: { if !$0 { inspectedArtifactURI = nil } }
-                        )
-                    ) {
-                        if let uri = inspectedArtifactURI {
-                            RemoteArtifactPreviewSheet(uri: uri, store: store)
-                        }
-                    }
+                    .remoteArtifactCover(uri: $inspectedArtifactURI, store: store)
             }
             .background {
                 #if os(iOS)
@@ -3959,8 +3837,8 @@ public struct CascadeChatViewController: View {
                         Text(kind.alertMessage(language: lang))
                     }
             }
-            .alert(lang.t("Rename Conversation", "重命名会话"), isPresented: $isRenameAlertPresented) {
-                TextField(lang.t("Conversation name", "会话名称"), text: $renameDraftTitle)
+            .alert(lang.t("Rename Conversation", "重命名对话"), isPresented: $isRenameAlertPresented) {
+                TextField(lang.t("Conversation name", "对话名称"), text: $renameDraftTitle)
                 Button(lang.t("Cancel", "取消"), role: .cancel) {}
                 Button(lang.t("Save", "保存")) {
                     let trimmed = renameDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3970,16 +3848,10 @@ public struct CascadeChatViewController: View {
                 }
                 .disabled(renameDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            .alert(lang.t("Delete Conversation", "删除会话"), isPresented: $isDeleteAlertPresented) {
-                Button(lang.t("Cancel", "取消"), role: .cancel) {}
-                Button(lang.t("Delete", "删除"), role: .destructive) {
-                    if !store.activeCascadeId.isEmpty {
-                        store.deleteCascade(store.activeCascadeId)
-                        store.activeRoute = .tabRoot
-                    }
-                }
-            } message: {
-                Text(lang.t("This conversation will be permanently deleted.", "此会话将被永久删除。"))
+            .pocketIonAlert(.deleteConversation(lang), isPresented: $isDeleteAlertPresented, language: lang) {
+                guard !store.activeCascadeId.isEmpty else { return }
+                store.deleteCascade(store.activeCascadeId)
+                store.activeRoute = .tabRoot
             }
     }
 
@@ -4014,110 +3886,134 @@ public struct CascadeChatViewController: View {
         InlineCommandApprovalCardView(store: store)
     }
 
-    @ViewBuilder
-    private func emptyOrLoadingSessionCard(isFloatingPillActive: Bool) -> some View {
-        if let draft = activePendingDraft {
-            let isAutomationDraft = (draft.workflowCommand?.lowercased() == "/automation")
-            let isNoInternet = store.hasPairedBackend && !store.isDeviceNetworkReachable
-            let hasAnotherOnlineLocalHost = store.pairedLocalHosts.contains { host in
-                let isCurrent = (draft.originInstanceUuid == host.instanceId)
-                    || (draft.originInstanceUuid == nil && host.instanceId == store.activeHost.instanceId)
-                return !isCurrent && store.isLocalHostOnline(instanceId: host.instanceId, hostname: host.hostname)
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Image(
-                        systemName: isPendingDraftSendBlocked
-                            ? (isNoInternet ? "wifi.slash" : "desktopcomputer")
-                            : (isAutomationDraft ? "sparkles" : "bubble.left.and.bubble.right")
-                    )
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(isPendingDraftSendBlocked ? AntigravityTheme.statusError : AntigravityTheme.accentPeriwinkle)
-                    Text(
-                        isPendingDraftSendBlocked
-                            ? (isNoInternet
-                                ? lang.t("No internet connection", "无网络连接")
-                                : lang.t("\(activeHostDisplayName) is offline", "\(activeHostDisplayName) 已离线"))
-                            : (isAutomationDraft
-                                ? lang.t("Create Automation with Prompt", "用提示词创建自动化")
-                                : lang.t("New Conversation", "新建对话"))
-                    )
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                }
-                Text(
-                    isPendingDraftSendBlocked
-                        ? (isNoInternet
-                            ? lang.t(
-                                "Connect to the internet before sending to create this automation.",
-                                "当前无网络连接，无法发送。联网后再试。"
-                            )
-                            : (hasAnotherOnlineLocalHost
-                                ? lang.t(
-                                    "\(activeHostDisplayName) is offline and cannot send. Switch to an online device below to continue.",
-                                    "\(activeHostDisplayName) 已离线，无法发送。请在下方切换到在线设备后发送。"
-                                )
-                                : lang.t(
-                                    "\(activeHostDisplayName) is offline and cannot send. Bring it online, then tap Send.",
-                                    "\(activeHostDisplayName) 已离线，无法发送。请等待设备上线后再发送。"
-                                )))
-                        : (isAutomationDraft
-                            ? lang.t(
-                                "Review or edit the prompt below, then tap Send. Antigravity on \(activeHostDisplayName) will guide you through setting up the schedule and instructions.",
-                                "检查或编辑下方提示词后点击发送。\(activeHostDisplayName) 上的 Antigravity 将引导你完成计划与指令配置。"
-                            )
-                            : lang.t(
-                                "Draft ready on \(activeHostDisplayName). Edit your message below and tap Send to start.",
-                                "草稿已在 \(activeHostDisplayName) 就绪。编辑下方消息并点击发送即可开始。"
-                            ))
-                )
-                    .font(.system(size: 13.5))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .lineSpacing(2)
+    private var isRetryingLoad: Bool { retriedLoad?.cascadeId == store.activeCascadeId }
 
-                if isPendingDraftSendBlocked {
-                    Button {
-                        triggerRetryOrReconnect()
-                    } label: {
-                        HStack(spacing: 6) {
-                            if store.isRefreshingRelayHosts {
-                                ProgressView()
-                                    .controlSize(.mini)
-                                    .tint(AntigravityTheme.accentPeriwinkle)
-                            }
-                            Text(lang.t("Check Again", "重新检测"))
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 34)
-                        .background(AntigravityTheme.surfaceElevated)
-                        .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(store.isRefreshingRelayHosts)
-                    .accessibilityIdentifier("btn-draft-recheck-host")
-                }
+    /// No message came and none is stored. The card stays while it is tried again, with a ring in its button.
+    private var loadFailedCard: some View {
+        let failure = isRetryingLoad ? retriedLoad?.failure : store.stepLoadFailure
+        let text = isRetryingLoad ? retriedLoad?.text : store.stepLoadErrorText
+        return LoadFailedCard(
+            store: store,
+            content: failure?.isRefusal == true ? .refused : .failed,
+            computer: store.openConversationComputerName(lang),
+            what: lang.t("load the conversation", "加载对话"),
+            failure: failure,
+            failedLine: failure == nil ? text : nil,
+            isWorking: isRetryingLoad,
+            retryIdentifier: "btn-chat-load-retry"
+        ) {
+            let cascadeId = store.activeCascadeId
+            retriedLoad = (cascadeId, failure, text)
+            Task {
+                await store.refreshStepsForCascade(cascadeId)
+                if retriedLoad?.cascadeId == cascadeId { retriedLoad = nil }
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(AntigravityTheme.surfaceCard)
-            .overlay(
-                RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                    .stroke(
-                        isPendingDraftSendBlocked ? AntigravityTheme.statusError.opacity(0.32) : AntigravityTheme.cardBorder,
-                        lineWidth: 1
-                    )
+        }
+        .padding(.top, PocketIonSpacing.s12)
+        .accessibilityIdentifier("chat-load-failed")
+    }
+
+    /// No message is stored and the computer or this phone is offline. Where some are stored a quiet line says it.
+    private func offlineCard(isNoInternet: Bool) -> some View {
+        let isWorking = reconnectingCascadeId == store.activeCascadeId
+        return Group {
+            if isNoInternet {
+                PocketIonStateCard(
+                    systemImage: "wifi.slash",
+                    slot: .neutral,
+                    title: PocketIonWords.noInternet(lang),
+                    actionTitle: PocketIonWords.retry(lang),
+                    isWorking: isWorking,
+                    actionIdentifier: "btn-chat-load-retry",
+                    onAction: retryOfflineConversation
+                )
+            } else {
+                LoadFailedCard(
+                    store: store,
+                    content: .offline,
+                    computer: store.openConversationComputerName(lang),
+                    what: lang.t("load the conversation", "加载对话"),
+                    isWorking: isWorking,
+                    retryIdentifier: "btn-chat-load-retry",
+                    onRetry: retryOfflineConversation
+                )
+            }
+        }
+        .padding(.top, PocketIonSpacing.s12)
+        .accessibilityIdentifier("chat-offline-card")
+    }
+
+    private var areMessageBarsShowing: Bool {
+        messageBarsCascadeId != nil && messageBarsCascadeId == store.activeCascadeId
+    }
+
+    private func messageBarsShowing(of cascadeId: String) -> Binding<Bool> {
+        Binding {
+            messageBarsCascadeId == cascadeId
+        } set: { isShowing in
+            if isShowing {
+                messageBarsCascadeId = cascadeId
+            } else if messageBarsCascadeId == cascadeId {
+                messageBarsCascadeId = nil
+            }
+        }
+    }
+
+    private func retryOfflineConversation() {
+        let cascadeId = store.activeCascadeId
+        reconnectingCascadeId = cascadeId
+        Task {
+            await reconnectConversation()
+            if store.activeCascadeId == cascadeId, store.isDeviceNetworkReachable, isActiveSessionHostOnline {
+                await store.refreshStepsForCascade(cascadeId)
+            }
+            if reconnectingCascadeId == cascadeId { reconnectingCascadeId = nil }
+        }
+    }
+
+    /// What fills a conversation that shows no messages: its draft, why they are missing, or that there are none.
+    /// `middleHeight` is the room between the bar and the composer. What is taller scrolls.
+    @ViewBuilder
+    private func middleWithoutMessages(isWaiting: Bool, middleHeight: CGFloat) -> some View {
+        let isNoInternet = store.hasPairedBackend && !store.isDeviceNetworkReachable
+        if let draft = unsentPage {
+            let status = unsentPageHostStatus
+            NewConversationPage(
+                middle: .of(
+                    draft,
+                    isComputerOffline: status.state == .offline,
+                    hasInternet: status.reason != .noNetwork,
+                    computerName: unsentPageHostName,
+                    computers: store.pairedLocalHosts.count
+                ),
+                lang: lang,
+                isChecking: isCheckingDraftComputer || store.isRefreshingRelayHosts,
+                onRetry: triggerRetryOrReconnect
             )
-            .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
-            .padding(.top, 12)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("chat-pending-draft-card")
-        } else if isFloatingPillActive {
-            // The floating top loading pill owns the loading indicator; never render an inline duplicate.
-            EmptyView()
+            .frame(minHeight: max(0, middleHeight))
+            .accessibilityIdentifier(activePendingDraft == nil ? "chat-empty-ready-card" : "chat-pending-draft-card")
+        } else if reconnectingCascadeId == store.activeCascadeId && !areMessageBarsShowing {
+            offlineCard(isNoInternet: isNoInternet)
+        } else if (isWaiting && !isRetryingLoad) || areMessageBarsShowing {
+            PocketIonLoadingContent(
+                isLoading: isWaiting && !isRetryingLoad,
+                says: PocketIonComputerWords.connectingTo(store.openConversationComputerName(lang), lang),
+                wayOut: (PocketIonWords.retry(lang), {
+                    store.askAgainNow()
+                    triggerRetryOrReconnect()
+                }),
+                isShowing: messageBarsShowing(of: store.activeCascadeId)
+            ) {
+                MessagesLoadingBars()
+            } content: {
+                EmptyView()
+            }
+            .padding(.top, PocketIonSpacing.s12)
+            .id(store.activeCascadeId)
         } else if let failed = store.activeFailedSend {
-            let trimmedReason = failed.errorMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+            let missingSkill = MissingSkill.name(in: failed.errorMessage)
+            let trimmedReason = missingSkill.map { PocketIonWords.couldntFind($0, lang) }
+                ?? failed.errorMessage.trimmingCharacters(in: .whitespacesAndNewlines)
             let retrySuffix = failed.attemptCount > 0
                 ? lang.t(" (retried \(failed.attemptCount)×)", "（已重试 \(failed.attemptCount) 次）")
                 : ""
@@ -4131,7 +4027,7 @@ public struct CascadeChatViewController: View {
                             .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(.white)
                     }
-                    Text(lang.t("Message failed to send\(retrySuffix)", "消息发送失败\(retrySuffix)"))
+                    Text(lang.t("Couldn’t send\(retrySuffix)", "发送失败\(retrySuffix)"))
                         .font(.system(size: 14.5, weight: .semibold))
                         .foregroundStyle(AntigravityTheme.inkReading)
                 }
@@ -4151,34 +4047,28 @@ public struct CascadeChatViewController: View {
                         .foregroundStyle(AntigravityTheme.statusError)
                 }
                 HStack(spacing: 10) {
-                    Button {
-                        store.retryLastFailedSend(for: failed.cascadeId)
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 11.5, weight: .semibold))
-                            Text(lang.t("Retry Send", "重试发送"))
-                                .font(.system(size: 13.5, weight: .semibold))
+                    PocketIonCapsuleButton(
+                        missingSkill == nil ? lang.t("Retry Send", "重试发送") : PocketIonWords.edit(lang),
+                        systemImage: missingSkill == nil ? "arrow.clockwise" : "pencil",
+                        role: .secondary,
+                        size: .compact,
+                        accessibilityIdentifier: missingSkill == nil ? "btn-empty-failed-retry" : "btn-empty-failed-edit"
+                    ) {
+                        if missingSkill == nil {
+                            store.retryLastFailedSend(for: failed.cascadeId)
+                        } else {
+                            editFailedSend(for: failed.cascadeId)
                         }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 36)
-                        .background(Capsule().fill(AntigravityTheme.statusError))
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("btn-empty-failed-retry")
 
-                    Button {
+                    PocketIonCapsuleButton(
+                        lang.t("Delete", "删除"),
+                        role: .quietDestructive,
+                        size: .compact,
+                        accessibilityIdentifier: "btn-empty-failed-dismiss"
+                    ) {
                         store.dismissFailedSend(for: failed.cascadeId)
-                    } label: {
-                        Text(lang.t("Delete", "删除"))
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 36)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("btn-empty-failed-dismiss")
                 }
             }
             .padding(14)
@@ -4200,141 +4090,45 @@ public struct CascadeChatViewController: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("chat-empty-failed-send-card")
         } else {
-            let isNoInternet = store.hasPairedBackend && !store.isDeviceNetworkReachable
             let isOfflinePaired = (!isActiveSessionCloud && store.hasPairedBackend && !isActiveSessionHostOnline)
             let isHeaderOffline = store.hasPairedBackend && (!store.isDeviceNetworkReachable || !isActiveSessionHostOnline)
-            let isBrandNewEmpty = activePendingDraft != nil || store.isBrandNewEmptyCascade(store.activeCascadeId)
-            if isHeaderOffline || isNoInternet || isOfflinePaired {
-                if activePendingDraft == nil {
-                    ChatOfflineReconnectingLiveLine(
-                        isNoInternet: isNoInternet,
-                        hostDisplayName: activeHostDisplayName,
-                        lastUpdatedAt: resolvedOfflineLastUpdatedAt,
-                        pendingOutboxCount: store.pendingOutboxCount,
-                        isUncachedEmpty: !isBrandNewEmpty && store.activeSteps.isEmpty,
-                        shouldAnimateLive: shouldAnimateLive,
-                        lang: lang
-                    )
-                    .padding(.top, PocketIonSpacing.s12)
-                } else {
-                    EmptyView()
-                }
-            } else if (store.hasPairedBackend || store.isLiveBackendConnected), let err = store.stepLoadErrorText {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(AntigravityTheme.statusError)
-                            .frame(width: 8, height: 8)
-                        Text(lang.t("Could not load trajectory steps", "无法加载对话轨迹步骤"))
-                            .font(.system(size: 14.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                    }
-                    Text(err)
-                        .font(.system(size: 13))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                    Button {
-                        triggerRetryOrReconnect()
-                    } label: {
-                        Text(lang.t("Retry", "重试"))
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 36)
-                            .background(AntigravityTheme.surfaceElevated)
-                            .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(AntigravityTheme.surfaceCard)
-                .overlay(
-                    RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                        .stroke(AntigravityTheme.cardBorder, lineWidth: 1)
+            let isBrandNewEmpty = store.isBrandNewEmptyCascade(store.activeCascadeId)
+            if (isHeaderOffline || isOfflinePaired) && !isBrandNewEmpty && store.activeSteps.isEmpty {
+                offlineCard(isNoInternet: isNoInternet)
+            } else if isHeaderOffline || isOfflinePaired {
+                ChatOfflineReconnectingLiveLine(
+                    isNoInternet: isNoInternet,
+                    hostDisplayName: activeHostDisplayName,
+                    lastUpdatedAt: resolvedOfflineLastUpdatedAt,
+                    pendingOutboxCount: store.pendingOutboxCount,
+                    isUncachedEmpty: false,
+                    shouldAnimateLive: shouldAnimateLive,
+                    lang: lang
                 )
-                .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
-                .padding(.top, 12)
+                .padding(.top, PocketIonSpacing.s12)
+            } else if (store.hasPairedBackend || store.isLiveBackendConnected) && (store.stepLoadErrorText != nil || isRetryingLoad) {
+                loadFailedCard
             } else if (store.hasPairedBackend || store.isLiveBackendConnected) && !isBrandNewEmpty {
-                let rawStepCount = store.activeSteps.count
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "arrow.clockwise.circle")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                        Text(
-                            rawStepCount > 0
-                                ? lang.t("No visible messages in this conversation", "该对话暂无可显示的消息")
-                                : lang.t("No conversation history loaded", "未加载到对话记录")
-                        )
-                            .font(.system(size: 14.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                    }
-                    Text(
-                        rawStepCount > 0
-                            ? lang.t(
-                                "\(rawStepCount) internal steps were synced from \(effectiveHeaderHostLabel). Tap Reload to refresh.",
-                                "已从 \(effectiveHeaderHostLabel) 同步 \(rawStepCount) 条内部步骤，可点击重新加载刷新。"
-                            )
-                            : lang.t(
-                                "\(effectiveHeaderHostLabel) returned no trajectory steps for this conversation yet. Tap Reload to try again.",
-                                "\(effectiveHeaderHostLabel) 暂未返回此对话的执行轨迹，可点击重新加载重试。"
-                            )
-                    )
-                        .font(.system(size: 13))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                    Button {
-                        triggerRetryOrReconnect()
-                    } label: {
-                        Text(lang.t("Reload", "重新加载"))
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 36)
-                            .background(AntigravityTheme.surfaceElevated)
-                            .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("btn-chat-reload-empty")
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(AntigravityTheme.surfaceCard)
-                .overlay(
-                    RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                        .stroke(AntigravityTheme.cardBorder, lineWidth: 1)
+                PocketIonStateCard(
+                    systemImage: "bubble.left.fill",
+                    title: store.activeSteps.isEmpty
+                        ? lang.t("No conversation history loaded", "未加载到对话记录")
+                        : lang.t("No visible messages in this conversation", "该对话暂无可显示的消息"),
+                    message: PocketIonComputerWords.fill(
+                        lang.t("{name} has sent nothing to show yet.", "{name} 还没有发来可显示的内容。"),
+                        store.openConversationComputerName(lang),
+                        lang
+                    ),
+                    actionTitle: PocketIonWords.retry(lang),
+                    actionIdentifier: "btn-chat-reload-empty",
+                    onAction: triggerRetryOrReconnect
                 )
-                .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
-                .padding(.top, 12)
-                .accessibilityElement(children: .contain)
+                .padding(.top, PocketIonSpacing.s12)
                 .accessibilityIdentifier("chat-empty-history-card")
             } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                        Text(lang.t("Conversation Ready", "会话已就绪"))
-                            .font(.system(size: 14.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                    }
-                    Text(lang.t(
-                        "Type a message below to start collaborating with Antigravity on \(effectiveHeaderHostLabel).",
-                        "在下方输入消息，即可开始与 \(effectiveHeaderHostLabel) 上的 Antigravity 协作。"
-                    ))
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .lineSpacing(2)
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(AntigravityTheme.surfaceCard)
-                .overlay(
-                    RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                        .stroke(AntigravityTheme.cardBorder, lineWidth: 1)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
-                .padding(.top, 12)
-                .accessibilityIdentifier("chat-empty-ready-card")
+                NewConversationPage(middle: .conversation, lang: lang)
+                    .frame(minHeight: max(0, middleHeight))
+                    .accessibilityIdentifier("chat-empty-ready-card")
             }
         }
     }
@@ -4391,49 +4185,9 @@ public struct CascadeChatViewController: View {
     private func performPullToRefresh(hiddenPrefixCount: Int) async {
         let policy = currentPullToRefreshPolicy(hiddenPrefixCount: hiddenPrefixCount)
         guard policy.canStartRefresh else { return }
-        let targetCascadeId = store.activeCascadeId
         isPullRefreshing = true
         defer { isPullRefreshing = false }
-
-        if store.lastFailedSendByCascadeId[targetCascadeId] == nil {
-            store.stepLoadErrorText = nil
-        }
-
-        if !store.isDeviceNetworkReachable || !isActiveSessionHostOnline {
-            if !isActiveSessionCloud && store.activeHost.channel == .cloudRelay && store.isDeviceNetworkReachable {
-                await store.refreshAvailableRelayHosts(verifyEndToEnd: false)
-                guard !Task.isCancelled, store.activeCascadeId == targetCascadeId else { return }
-                if store.isSummaryHostOnline(store.activeSummary) {
-                    await store.refreshStepsForCascade(targetCascadeId)
-                    return
-                }
-            }
-            if !isActiveSessionCloud,
-               let originId = store.activeSummary?.originInstanceUuid ?? activeProjectWorkspace?.originInstanceUuid,
-               !originId.isEmpty {
-                let hostLabel = store.resolvedHostName(
-                    forInstanceUuid: originId,
-                    fallback: store.activeSummary?.originHostName ?? activeProjectWorkspace?.hostName
-                )
-                let hostReachable = await store.refreshConversationsForHostScope(
-                    .localHost(id: originId, name: hostLabel),
-                    forceFullSync: true,
-                    isUserInitiated: true
-                )
-                guard !Task.isCancelled, store.activeCascadeId == targetCascadeId else { return }
-                if hostReachable {
-                    await store.refreshStepsForCascade(targetCascadeId)
-                }
-            } else {
-                await store.reconnectNow(userInitiated: true)
-                guard !Task.isCancelled, store.activeCascadeId == targetCascadeId else { return }
-                if isActiveSessionHostOnline {
-                    await store.refreshStepsForCascade(targetCascadeId)
-                }
-            }
-        } else {
-            await store.refreshStepsForCascade(targetCascadeId)
-        }
+        await store.refreshConversationFromPull()
     }
 
     private func retryWaitInPill() {
@@ -4442,8 +4196,11 @@ public struct CascadeChatViewController: View {
     }
 
     private func triggerRetryOrReconnect() {
-        if activePendingDraft != nil {
+        if unsentPage != nil {
+            guard !isCheckingDraftComputer else { return }
+            isCheckingDraftComputer = true
             Task {
+                defer { isCheckingDraftComputer = false }
                 if store.activeHost.channel == .cloudRelay && store.isDeviceNetworkReachable {
                     await store.refreshAvailableRelayHosts(verifyEndToEnd: false)
                 } else {
@@ -4453,47 +4210,53 @@ public struct CascadeChatViewController: View {
             return
         }
         if !store.isDeviceNetworkReachable || !isActiveSessionHostOnline {
-            Task {
-                if !isActiveSessionCloud && store.activeHost.channel == .cloudRelay && store.isDeviceNetworkReachable {
-                    // Run a fast `ListInstances` check first so woken/rotated Macs heal without stale roster lockouts.
-                    await store.refreshAvailableRelayHosts(verifyEndToEnd: false)
-                    if store.isSummaryHostOnline(store.activeSummary) {
-                        store.syncStepsForCascade(store.activeCascadeId, pollUntilIdle: true, forceRefresh: true)
-                        return
-                    }
-                }
-                if !isActiveSessionCloud,
-                   let originId = store.activeSummary?.originInstanceUuid ?? activeProjectWorkspace?.originInstanceUuid,
-                   !originId.isEmpty {
-                    let hostLabel = store.resolvedHostName(
-                        forInstanceUuid: originId,
-                        fallback: store.activeSummary?.originHostName ?? activeProjectWorkspace?.hostName
-                    )
-                    let hostReachable = await store.refreshConversationsForHostScope(
-                        .localHost(id: originId, name: hostLabel),
-                        forceFullSync: true,
-                        isUserInitiated: true
-                    )
-                    if hostReachable {
-                        store.syncStepsForCascade(store.activeCascadeId, pollUntilIdle: true, forceRefresh: true)
-                    }
-                } else {
-                    await store.reconnectNow(userInitiated: true)
-                }
-            }
+            Task { await reconnectConversation() }
         } else {
             store.syncStepsForCascade(store.activeCascadeId, pollUntilIdle: true, forceRefresh: true)
         }
     }
 
+    private func reconnectConversation() async {
+        if !isActiveSessionCloud && store.activeHost.channel == .cloudRelay && store.isDeviceNetworkReachable {
+            // Run a fast `ListInstances` check first so woken/rotated Macs heal without stale roster lockouts.
+            await store.refreshAvailableRelayHosts(verifyEndToEnd: false)
+            if store.isSummaryHostOnline(store.activeSummary) {
+                store.syncStepsForCascade(store.activeCascadeId, pollUntilIdle: true, forceRefresh: true)
+                return
+            }
+        }
+        if !isActiveSessionCloud,
+           let originId = store.activeSummary?.originInstanceUuid ?? activeProjectWorkspace?.originInstanceUuid,
+           !originId.isEmpty {
+            let hostLabel = store.resolvedHostName(
+                forInstanceUuid: originId,
+                fallback: store.activeSummary?.originHostName ?? activeProjectWorkspace?.hostName
+            )
+            let hostReachable = await store.refreshConversationsForHostScope(
+                .localHost(id: originId, name: hostLabel),
+                forceFullSync: true,
+                isUserInitiated: true
+            )
+            if hostReachable {
+                store.syncStepsForCascade(store.activeCascadeId, pollUntilIdle: true, forceRefresh: true)
+            }
+        } else {
+            await store.reconnectNow(userInitiated: true)
+        }
+    }
+
     // MARK: - Top Navigation Bar
+
+    private var activeOriginInstanceId: String? {
+        let id = activePendingDraft?.originInstanceUuid
+            ?? store.activeSummary?.originInstanceUuid
+            ?? activeProjectWorkspace?.originInstanceUuid
+        return id?.isEmpty == false ? id : nil
+    }
 
     private func resolvedActiveRemoteHost() -> RemoteHostInstance? {
         guard !isActiveSessionCloud else { return nil }
-        let originUuid = activePendingDraft?.originInstanceUuid
-            ?? store.activeSummary?.originInstanceUuid
-            ?? activeProjectWorkspace?.originInstanceUuid
-        if let originUuid, !originUuid.isEmpty,
+        if let originUuid = activeOriginInstanceId,
            let matched = store.pairedLocalHosts.first(where: { $0.instanceId == originUuid }) {
             return matched
         }
@@ -4510,57 +4273,28 @@ public struct CascadeChatViewController: View {
         return nil
     }
 
-    private func chatHostInfoPopoverContent(
-        projectLabel: String,
-        branchLabel: String,
-        isHeaderOffline: Bool
-    ) -> some View {
-        let matchedHost = resolvedActiveRemoteHost()
-        let fullHostName: String = {
-            if isActiveSessionCloud {
-                return lang.t("Antigravity Cloud", "Antigravity 云端")
-            }
-            let candidates = [
-                matchedHost?.hostname,
+    /// The computer, the project's folder and the branch of this conversation, as they are right now.
+    private func locationSheet(projectLabel: String, branchLabel: String) -> some View {
+        let host = resolvedActiveRemoteHost()
+        let name: String = {
+            if isActiveSessionCloud { return PocketIonWords.cloud(lang) }
+            let known = [
+                host?.hostname,
                 activePendingDraft?.originHostName,
                 store.activeSummary?.originHostName,
                 activeProjectWorkspace?.hostName,
-                activeHostDisplayName
             ]
-            for raw in candidates {
-                let cleaned = (raw ?? "")
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                    .replacingOccurrences(of: "Offline · ", with: "")
-                    .replacingOccurrences(of: "Connecting · ", with: "")
-                    .replacingOccurrences(of: "离线 · ", with: "")
-                    .replacingOccurrences(of: "连接中 · ", with: "")
-                if !cleaned.isEmpty { return cleaned }
-            }
-            return lang.t("Desktop", "桌面设备")
+            return known.lazy
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty } ?? PocketIonWords.thisComputer(lang)
         }()
-        let statusSlot: PocketIonAccentSlot = {
-            if isHeaderOffline { return .coral }
-            return isActiveSessionCloud ? .ionBlue : .emerald
-        }()
-        let statusSubtitle: String = {
-            if isHeaderOffline {
-                let isConnecting = store.isConnectingToBackend || store.connectionLifecyclePhase == .connecting
-                return isConnecting
-                    ? lang.t("Reconnecting…", "正在重连…")
-                    : lang.t("Offline", "已离线")
-            }
-            if isActiveSessionCloud {
-                return lang.t("Online · Managed Cloud VM", "在线 · 云端托管环境")
-            }
-            return lang.t("Online · This computer", "在线 · 此电脑")
-        }()
-        let rawWorkspacePath: String = {
-            let candidates = [
+        let path: String = {
+            let known = [
                 store.activeSummary?.workspaceUri,
                 activeProjectWorkspace?.workspaceUri,
-                activeProjectWorkspace?.pathDisplay
+                activeProjectWorkspace?.pathDisplay,
             ]
-            for raw in candidates {
+            for raw in known {
                 let trimmed = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty else { continue }
                 if trimmed.lowercased().hasPrefix("file://") {
@@ -4571,35 +4305,31 @@ public struct CascadeChatViewController: View {
             }
             return ""
         }()
+        let scope: AgentsHostFilterScope = isActiveSessionCloud
+            ? .antigravityCloud
+            : .localHost(id: host?.instanceId ?? activeOriginInstanceId ?? "", name: name)
 
-        return ChatLocationPopover(
-            lang: lang,
-            host: ChatLocationPopover.Host(
-                name: fullHostName,
-                status: statusSubtitle,
-                slot: statusSlot,
-                isCloud: isActiveSessionCloud
-            ),
-            projectLabel: projectLabel,
-            workspacePath: rawWorkspacePath,
-            branchLabel: branchLabel,
-            onReconnect: isHeaderOffline
-                ? {
-                    isHostInfoPopoverPresented = false
-                    triggerRetryOrReconnect()
-                }
-                : nil,
-            onCopied: { store.postActionFeedback($0) }
+        return ChatLocationSheet(
+            computer: name,
+            place: store.conversationPlace(on: scope),
+            project: projectLabel,
+            path: path,
+            branch: branchLabel,
+            onReconnect: {
+                isHostInfoPopoverPresented = false
+                triggerRetryOrReconnect()
+            },
+            onClose: { isHostInfoPopoverPresented = false }
         )
     }
 
     private var conversationTitle: String {
-        activePendingDraft?.title
+        unsentPage?.barTitle(lang)
             ?? store.activeSummary.map { store.displayTitle(for: $0) }
             ?? (store.isVerificationMode ? "Add rate limiter to /transfers" : lang.t("Conversation", "对话"))
     }
 
-    private var chatTopNavigationBar: some View {
+    private var conversationBar: some View {
         let isLiveOrPaired = store.hasPairedBackend || store.isLiveBackendConnected
         let navTitle = conversationTitle
         let rawProjectLabel = activeProjectWorkspace?.name
@@ -4636,133 +4366,104 @@ public struct CascadeChatViewController: View {
         let hasPersistedConversation = !targetCascadeId.isEmpty
         let isHeaderOffline = store.hasPairedBackend && (!store.isDeviceNetworkReachable || !isActiveSessionHostOnline)
 
-        return HStack(spacing: PocketIonSpacing.s8) {
-            if !duoLayout.usesVerticalSystemBar {
-                if let onOpenSidebar {
-                    AntigravityGlassIconButton(
-                        systemImage: "sidebar.left",
-                        diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                        iconSize: 17,
-                        iconWeight: .medium,
-                        accessibilityLabel: lang.t("Open conversations", "打开会话列表"),
-                        accessibilityIdentifier: "btn-back-sessions"
-                    ) {
-                        dismissChatKeyboard()
-                        onOpenSidebar()
-                    }
-                } else {
-                    AntigravityBackButton(
-                        diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                        iconSize: 16,
-                        accessibilityLabel: lang.t("Back", "返回"),
-                        accessibilityIdentifier: "btn-back-sessions"
-                    ) {
-                        dismissChatKeyboard()
-                        store.discardPendingDraftConversation()
-                        store.discardUnsentEmptyLocalDrafts()
-                        if let onBack {
-                            onBack()
-                        } else {
-                            store.activeRoute = .tabRoot
-                        }
-                    }
-                }
-            }
+        return PocketIonPageBar(backdropFadeHeight: 20) {
+            VStack(alignment: .leading, spacing: PocketIonSpec.Distance.lines) {
+                PocketIonPageBarName(navTitle, accessibilityIdentifier: "chat-nav-title")
 
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                Text(navTitle)
-                    .pocketIonFont(.calloutSemibold, maxPointSize: 19)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .accessibilityIdentifier("chat-nav-title")
-
-                // Clean tappable subtitle (`[dot if offline] repo · ⎇ branch ⌄`) anchoring Board 037 popover
-                Button {
-                    isHostInfoPopoverPresented.toggle()
-                } label: {
-                    HStack(spacing: PocketIonSpacing.s4) {
-                        if isHeaderOffline {
-                            PocketIonStatusDot(slot: .coral, diameter: 7)
-                        }
-                        Text(projectLabel)
-                            .pocketIonFont(.caption1, maxPointSize: 14)
-                            .foregroundStyle(isHeaderOffline ? PocketIonAccentSlot.coral.textColor : AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-
-                        if !branchLabel.isEmpty {
-                            Text("·")
-                                .pocketIonFont(.caption1, maxPointSize: 14)
-                                .foregroundStyle(AntigravityTheme.inkMuted)
-                            PocketIonGlyphView(.branchSmall, side: 11)
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                            Text(branchLabel)
-                                .pocketIonFont(.caption1, maxPointSize: 14)
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
+                // Nothing under the name until it was sent: the pills above the composer say where it goes.
+                if unsentPage == nil {
+                    // Clean tappable subtitle (`[dot if offline] repo · ⎇ branch ⌄`), opens Where it runs
+                    Button {
+                        isHostInfoPopoverPresented = true
+                    } label: {
+                        HStack(spacing: PocketIonSpacing.s4) {
+                            if isHeaderOffline {
+                                PocketIonStatusDot(slot: .coral, diameter: 7)
+                            }
+                            Text(projectLabel)
+                                .pocketIonPageBarDetailFont()
+                                .foregroundStyle(isHeaderOffline ? PocketIonAccentSlot.coral.textColor : AntigravityTheme.inkSecondary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
+
+                            if !branchLabel.isEmpty {
+                                Text("·")
+                                    .pocketIonPageBarDetailFont()
+                                    .foregroundStyle(AntigravityTheme.inkMuted)
+                                PocketIonGlyphView(.branchSmall, side: 11)
+                                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                                Text(branchLabel)
+                                    .pocketIonPageBarDetailFont()
+                                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(AntigravityTheme.inkMuted)
+                                .accessibilityHidden(true)
                         }
-
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkMuted)
-                            .accessibilityHidden(true)
-                    }
-                    .padding(.horizontal, isHostInfoPopoverPresented ? PocketIonSpacing.s8 : 0)
-                    .padding(.vertical, isHostInfoPopoverPresented ? PocketIonSpacing.s2 : 0)
-                    .background(
-                        Capsule()
-                            .fill(isHostInfoPopoverPresented ? AntigravityTheme.attachmentChipFill : Color.clear)
-                    )
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(
-                    branchLabel.isEmpty
-                        ? "\(projectLabel), \(activeHostAccessibilityName)"
-                        : "\(projectLabel), \(branchLabel), \(activeHostAccessibilityName)"
-                )
-                .accessibilityIdentifier("btn-chat-header-host-info")
-                .popover(
-                    isPresented: $isHostInfoPopoverPresented,
-                    attachmentAnchor: .rect(.bounds),
-                    arrowEdge: .top
-                ) {
-                    chatHostInfoPopoverContent(
-                        projectLabel: projectLabel,
-                        branchLabel: branchLabel,
-                        isHeaderOffline: isHeaderOffline
-                    )
-                    .presentationCompactAdaptation(.popover)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            if !duoLayout.usesVerticalSystemBar {
-                if activePendingDraft == nil || hasPersistedConversation {
-                    Menu {
-                        chatOverflowMenuActions
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 17, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .frame(
-                                width: PocketIonMetrics.GlassControl.iconButtonSize,
-                                height: PocketIonMetrics.GlassControl.iconButtonSize
-                            )
-                            .antigravityLiquidGlass(in: Circle(), isInteractive: true)
-                            .contentShape(Circle())
+                        .padding(.horizontal, isHostInfoPopoverPresented ? PocketIonSpacing.s8 : 0)
+                        .padding(.vertical, isHostInfoPopoverPresented ? PocketIonSpacing.s2 : 0)
+                        .background(
+                            Capsule()
+                                .fill(isHostInfoPopoverPresented ? AntigravityTheme.attachmentChipFill : Color.clear)
+                        )
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(lang.t("Session menu", "会话菜单"))
-                    .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.moreButton)
+                    .accessibilityLabel(
+                        branchLabel.isEmpty
+                            ? "\(projectLabel), \(activeHostAccessibilityName)"
+                            : "\(projectLabel), \(branchLabel), \(activeHostAccessibilityName)"
+                    )
+                    .accessibilityIdentifier("btn-chat-header-host-info")
+                    .sheet(isPresented: $isHostInfoPopoverPresented) {
+                        locationSheet(projectLabel: projectLabel, branchLabel: branchLabel)
+                    }
                 }
             }
+        } leading: {
+            if let onOpenSidebar {
+                AntigravityGlassIconButton(
+                    systemImage: "sidebar.left",
+                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                    iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
+                    accessibilityLabel: lang.t("Open conversations", "打开会话列表"),
+                    accessibilityIdentifier: "btn-back-sessions"
+                ) {
+                    dismissChatKeyboard()
+                    onOpenSidebar()
+                }
+            } else {
+                AntigravityBackButton(
+                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                    accessibilityLabel: lang.t("Back", "返回"),
+                    accessibilityIdentifier: "btn-back-sessions"
+                ) {
+                    dismissChatKeyboard()
+                    store.discardPendingDraftConversation()
+                    store.discardUnsentEmptyLocalDrafts()
+                    if let onBack {
+                        onBack()
+                    } else {
+                        store.activeRoute = .tabRoot
+                    }
+                }
+            }
+        } trailing: {
+            if activePendingDraft == nil || hasPersistedConversation {
+                Menu {
+                    chatOverflowMenuActions
+                } label: {
+                    PocketIonPageBarButtonFace(systemImage: "ellipsis")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(lang.t("Session menu", "会话菜单"))
+                .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.moreButton)
+            }
         }
-        .padding(.horizontal, PocketIonSpacing.pageMargin)
-        .padding(.top, PocketIonSpacing.s6)
-        .padding(.bottom, PocketIonSpacing.s4)
     }
 
     /// Finished replies stay forkable while a turn runs, as on Android and on each message. Hiding
@@ -4952,251 +4653,8 @@ public struct CascadeChatViewController: View {
             )
             .contentShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.985))
+        .buttonStyle(.pocketIonRow)
         .accessibilityIdentifier("card-docked-question-\(waitingStep.stepIndex)")
-    }
-}
-
-/// Native adaptive Revert confirmation sheet aligned with Antigravity Browser's `Confirm Undo` modal:
-/// displays affected workspace files (`GetRevertPreview` on Desktop, local step derivation on Cloud),
-/// offers a persistent "Revert file changes" (`!conversationOnly`) toggle, and clarifies that the
-/// message returns to the composer for edit-and-resend.
-private struct RevertConfirmationSheetView: View {
-    @Bindable var store: AntigravitySessionStore
-    let targetStep: CascadeStep
-    let onCancel: () -> Void
-    let onConfirm: (Bool) -> Void
-
-    @Environment(\.appLanguage) private var lang
-    @AppStorage("antigravity.revertConversationOnly.v1") private var savedConversationOnly: Bool = false
-    @State private var preview: RevertPreviewResult? = nil
-    @State private var isLoadingPreview: Bool = true
-
-    private var supportsConversationOnly: Bool {
-        preview?.supportsConversationOnly ?? true
-    }
-
-    private var effectiveConversationOnly: Bool {
-        supportsConversationOnly ? savedConversationOnly : false
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 10) {
-                Image(systemName: "arrow.uturn.backward.circle.fill")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.statusError)
-                Text(lang.t("Confirm Undo", "确认回退"))
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                Spacer(minLength: 0)
-            }
-
-            Text(
-                effectiveConversationOnly
-                    ? lang.t(
-                        "Rewinds conversation only and keeps workspace files as-is.",
-                        "仅回退对话记录，保留当前工作区文件。"
-                    )
-                    : lang.t(
-                        "Removes this message and later steps, and restores it to the input box.",
-                        "移除此消息及后续步骤，并将原消息回填到输入框。"
-                    )
-            )
-            .font(.system(size: 13.5, weight: .regular))
-            .foregroundStyle(AntigravityTheme.inkSecondary)
-            .fixedSize(horizontal: false, vertical: true)
-
-            VStack(alignment: .leading, spacing: 6) {
-                Toggle(
-                    isOn: Binding(
-                        get: { !effectiveConversationOnly },
-                        set: { revertFiles in
-                            guard supportsConversationOnly else { return }
-                            AntigravityHaptics.changed()
-                            savedConversationOnly = !revertFiles
-                        }
-                    )
-                ) {
-                    Text(lang.t("Revert file changes", "同时还原文件改动"))
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                }
-                .disabled(!supportsConversationOnly)
-                .tint(AntigravityTheme.accentPeriwinkle)
-                .accessibilityIdentifier("toggle-revert-files")
-
-                if !supportsConversationOnly {
-                    Text(
-                        lang.t(
-                            "Conversation-only undo requires Antigravity Desktop 2.15+.",
-                            "仅回退对话需要 Antigravity Desktop 2.15 及以上版本。"
-                        )
-                    )
-                    .font(.system(size: 12, weight: .regular))
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(AntigravityTheme.surfaceCard)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(AntigravityTheme.cardBorder, lineWidth: 1)
-                    )
-            )
-
-            previewSection
-                .opacity(effectiveConversationOnly ? 0.45 : 1.0)
-
-            Spacer(minLength: 0)
-
-            HStack(spacing: 12) {
-                Button {
-                    onCancel()
-                } label: {
-                    Text(lang.t("Cancel", "取消"))
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .frame(maxWidth: .infinity, minHeight: 42)
-                        .background(
-                            Capsule()
-                                .fill(AntigravityTheme.surfaceCard)
-                                .overlay(
-                                    Capsule()
-                                        .stroke(AntigravityTheme.cardBorder, lineWidth: 1)
-                                )
-                        )
-                }
-                .buttonStyle(AntigravityTactileButtonStyle())
-                .accessibilityIdentifier("btn-cancel-user-revert")
-
-                Button {
-                    onConfirm(effectiveConversationOnly)
-                } label: {
-                    Text(lang.t("Revert", "回退"))
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, minHeight: 42)
-                        .background(Capsule().fill(AntigravityTheme.statusError))
-                }
-                .buttonStyle(AntigravityTactileButtonStyle())
-                .accessibilityIdentifier("btn-confirm-user-revert")
-            }
-        }
-        .padding(.horizontal, 20)
-        .padding(.top, 18)
-        .padding(.bottom, 14)
-        .antigravitySheetContentBackground(isPresentedAsNativeSheet: true)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("dialog-confirm-user-revert")
-        .task(id: targetStep.id) {
-            isLoadingPreview = true
-            let result = await store.fetchRevertPreview(forUserStepIndex: targetStep.stepIndex)
-            guard !Task.isCancelled else { return }
-            preview = result
-            isLoadingPreview = false
-        }
-    }
-
-    @ViewBuilder
-    private var previewSection: some View {
-        if isLoadingPreview {
-            HStack(spacing: 8) {
-                ProgressView()
-                    .controlSize(.small)
-                Text(lang.t("Checking affected files…", "正在检查受影响的文件…"))
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-            }
-            .padding(.horizontal, 4)
-        } else if let preview {
-            let hasPreviewError = !(preview.errorMessage?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-            VStack(alignment: .leading, spacing: 8) {
-                if let errMsg = preview.errorMessage?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !errMsg.isEmpty {
-                    Text(errMsg)
-                        .font(.system(size: 12.5, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.statusWaiting)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if preview.files.isEmpty {
-                    if !hasPreviewError {
-                        Text(
-                            lang.t(
-                                "No workspace file changes to revert.",
-                                "本次回退不涉及工作区文件改动。"
-                            )
-                        )
-                        .font(.system(size: 12.5, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.inkMuted)
-                    }
-                } else {
-                    Text(
-                        lang.t(
-                            "Affected files (\(preview.files.count))",
-                            "受影响的文件（\(preview.files.count)）"
-                        )
-                    )
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(preview.files) { file in
-                                HStack(spacing: 8) {
-                                    AntigravityFileIconView(path: file.displayPath, size: 18)
-                                    Text(file.displayPath)
-                                        .font(.system(size: 13, weight: .medium, design: .monospaced))
-                                        .foregroundStyle(AntigravityTheme.inkReading)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                    Spacer(minLength: 4)
-                                    if file.additions > 0 || file.deletions > 0 {
-                                        HStack(spacing: 4) {
-                                            if file.additions > 0 {
-                                                Text("+\(file.additions)")
-                                                    .foregroundStyle(AntigravityTheme.statusDone)
-                                            }
-                                            if file.deletions > 0 {
-                                                Text("-\(file.deletions)")
-                                                    .foregroundStyle(AntigravityTheme.statusError)
-                                            }
-                                        }
-                                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                                    }
-                                    Text(file.actionType.localizedBadge(language: lang))
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(badgeColor(for: file.actionType))
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 2)
-                                        .background(
-                                            Capsule().fill(badgeColor(for: file.actionType).opacity(0.14))
-                                        )
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(AntigravityTheme.surfaceCard)
-                                )
-                            }
-                        }
-                    }
-                    .frame(maxHeight: 110)
-                }
-            }
-        }
-    }
-
-    private func badgeColor(for action: RevertCodeActionType) -> Color {
-        switch action {
-        case .create: return AntigravityTheme.statusDone
-        case .delete: return AntigravityTheme.statusError
-        case .modify, .unspecified: return AntigravityTheme.accentPeriwinkle
-        }
     }
 }
 
@@ -5343,8 +4801,8 @@ private struct CascadeDraftTargetSelectorBarView: View {
     @Bindable var store: AntigravitySessionStore
     let draft: PendingDraftConversation
     let activeProjectWorkspaceName: String?
-    let activeHostDisplayName: String
-    let isPendingDraftSendBlocked: Bool
+    let hostName: String
+    let hostStatus: HostStatusShown
 
     @State private var deferredSelectionTask: Task<Void, Never>?
 
@@ -5360,7 +4818,8 @@ private struct CascadeDraftTargetSelectorBarView: View {
             name: draftHostName
         )
         return store.projects.filter { proj in
-            guard proj.runtime != .cloud && !proj.isNoProject else { return false }
+            guard !proj.isNoProject else { return false }
+            if proj.runtime == .cloud { return draft.isCloud }
             if store.pairedLocalHosts.count > 1 {
                 return store.projectMatchesHostScope(proj, scope: activeHostScope)
             }
@@ -5383,13 +4842,13 @@ private struct CascadeDraftTargetSelectorBarView: View {
 
     var body: some View {
         let isNoProj = AntigravityCloudDetector.isNoProjectSlug(draft.projectSlug)
-        let localizedNoProject = lang.t("No Project", "无项目")
+        let localizedNoProject = PocketIonWords.noProject(lang)
         let currentLabel = isNoProj
             ? localizedNoProject
             : (activeProjectWorkspaceName ?? AntigravityCloudDetector.stripProjectScopePrefix(draft.projectSlug))
         let projects = localSelectableProjects
 
-        HStack(spacing: 8) {
+        HomeSelectorPillRowLayout(spacing: PocketIonSpec.NewPage.pills) {
             Menu {
                 Button {
                     performAfterMenuCollapse {
@@ -5419,69 +4878,23 @@ private struct CascadeDraftTargetSelectorBarView: View {
                     }
                 }
             } label: {
-                HStack(spacing: 5) {
-                    Text(currentLabel)
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                ComposerTargetPill(title: currentLabel) {
+                    ComposerProjectMark(hasProject: !isNoProj, isCloud: draft.isCloud)
                 }
-                .padding(.horizontal, 11)
-                .frame(minHeight: 32)
-                .background(AntigravityTheme.surfacePill)
-                .overlay(
-                    Capsule()
-                        .stroke(AntigravityTheme.cardBorder, lineWidth: 1)
-                )
-                .clipShape(Capsule())
             }
+            .accessibilityLabel(PocketIonWords.targetProject(currentLabel, lang))
+            .accessibilityHint(PocketIonWords.pickAnotherProject(lang))
             .accessibilityIdentifier("draft-project-selector")
 
-            Spacer(minLength: 8)
-
+            // With one computer there is nothing to pick.
             let localHosts = store.pairedLocalHosts
-            let selectedHostId = draft.originInstanceUuid ?? store.activeHost.instanceId
-            let shownHost = store.shownHostStatus(for: .localHost(id: selectedHostId, name: activeHostDisplayName))
-            let selectedHostOnline = shownHost.state != .offline
-            let hostDotColor = shownHost.hostStatusSlot().swatchColor
-            let hostPillLabel = HStack(spacing: 6) {
-                Circle()
-                    .fill(hostDotColor)
-                    .frame(width: 7, height: 7)
-                Image(systemName: "desktopcomputer")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(selectedHostOnline ? AntigravityTheme.inkSecondary : AntigravityTheme.statusError)
-                Text(activeHostDisplayName)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(selectedHostOnline ? AntigravityTheme.inkReading : AntigravityTheme.statusError)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                if localHosts.count > 1 {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                }
-            }
-            .padding(.horizontal, 11)
-            .frame(minHeight: 32)
-            .background(AntigravityTheme.surfacePill)
-            .overlay(
-                Capsule()
-                    .stroke(
-                        selectedHostOnline ? AntigravityTheme.cardBorder : AntigravityTheme.statusError.opacity(0.36),
-                        lineWidth: 1
-                    )
-            )
-            .clipShape(Capsule())
-
             if localHosts.count > 1 {
+                let selectedHostId = draft.originInstanceUuid ?? store.activeHost.instanceId
                 Menu {
                     Section(lang.t("Target Device", "目标设备")) {
                         ForEach(localHosts, id: \.instanceId) { host in
-                            let isSelected = (host.instanceId == selectedHostId)
-                                || (draft.originInstanceUuid == nil && host.hostname == activeHostDisplayName)
+                            let isSelected = !draft.isCloud && (host.instanceId == selectedHostId
+                                || (draft.originInstanceUuid == nil && host.hostname == hostName))
                             let status = store.shownHostStatus(for: .localHost(id: host.instanceId, name: host.hostname))
                             let hostOnline = status.state != .offline
                             Button {
@@ -5500,15 +4913,19 @@ private struct CascadeDraftTargetSelectorBarView: View {
                         }
                     }
                 } label: {
-                    hostPillLabel
+                    ComposerTargetPill(title: hostName) {
+                        Circle()
+                            .fill(hostStatus.hostStatusSlot(cloud: draft.isCloud).swatchColor)
+                            .frame(width: PocketIonSpec.Computer.dot, height: PocketIonSpec.Computer.dot)
+                    }
                 }
-                .accessibilityLabel(lang.t("Switch target device, \(activeHostDisplayName)", "切换目标设备，当前 \(activeHostDisplayName)"))
+                .accessibilityLabel(PocketIonWords.targetComputer(hostName, lang))
+                .accessibilityValue(hostStatus.hostStatusText(lang))
+                .accessibilityHint(PocketIonWords.pickAnotherComputer(lang))
                 .accessibilityIdentifier("draft-host-selector")
-            } else {
-                hostPillLabel
-                    .accessibilityIdentifier("draft-host-selector")
             }
         }
+        .composerTargetRow()
         .onDisappear {
             deferredSelectionTask?.cancel()
             deferredSelectionTask = nil
@@ -5550,20 +4967,8 @@ private struct CascadeComposerDockSection<Header: View>: View {
                     store.composerDraftText = updated
                     draftState.isMentionPopupDismissed = false
                 },
-                onRequestOpenActions: {
-                    draftState.isMentionPopupDismissed = true
-                    store.isSlashPopupDismissedManually = false
-                    if let prepared = MentionAutocompleteEngine.prepareSlashTriggerDraft(forDraft: draftState.draftText) {
-                        draftState.draftText = prepared
-                        store.composerDraftText = prepared
-                        draftState.isSlashPopupForced = false
-                    } else {
-                        draftState.isSlashPopupForced = true
-                    }
-                },
                 isWaitingForApproval: isWaitingForApproval,
                 isWaitingForQuestion: isWaitingForQuestion,
-                showsQueuedMessagesPill: false,
                 isEditingQueuedMessage: store.isEditingQueuedMessage,
                 onConfirmQueuedEdit: {
                     store.commitEditingQueuedMessage(newText: draftState.draftText)
@@ -5694,17 +5099,15 @@ private struct CascadeAutocompleteOverlay: View {
             _ = store.executeImmediateSlashClientAction(cmd)
             return
         }
-        let updated = SlashCommandItem.applySelection(cmd, toDraft: draftState.draftText)
+        let updated = store.pickCommand(cmd, forDraft: draftState.draftText, onHome: false)
         draftState.draftText = updated
         store.composerDraftText = updated
     }
 
-    private var isAwaitingChatSlashMatches: Bool {
-        !store.isSlashPopupDismissedManually && store.isAwaitingSlashMatches(
-            draft: draftState.draftText,
-            hasMatches: false,
-            isRemoteAgent: isActiveSessionCloud
-        )
+    /// The letters after the `/`. The list stays as long as a command is being typed, also when nothing matches.
+    private var typedSlashQuery: String? {
+        guard !store.isSlashPopupDismissedManually else { return nil }
+        return draftState.isSlashPopupForced ? "" : SlashCommandItem.typedQuery(in: draftState.draftText)
     }
 
     private func activeChatMentionContext(isSlashPopupVisible: Bool) -> MentionMatchContext? {
@@ -5727,24 +5130,24 @@ private struct CascadeAutocompleteOverlay: View {
 
     var body: some View {
         let chatSlashMatches = activeChatSlashCommands
-        let isSlashPopupVisible = !chatSlashMatches.isEmpty || isAwaitingChatSlashMatches
+        let isSlashPopupVisible = typedSlashQuery != nil
         let chatMentionContext = activeChatMentionContext(isSlashPopupVisible: isSlashPopupVisible)
         let isPopupVisible = isSlashPopupVisible || chatMentionContext != nil
-        let effectiveTopChrome = max(topChromeHeight, 56)
+        let effectiveTopChrome = max(topChromeHeight, PocketIonSpec.Bar.height)
         let activeComposerHeight: CGFloat = isPopupVisible
             ? (draftState.isAutocompletePopupVisible ? draftState.composerHeight : draftState.latestComposerHeight)
             : 100
         let activeChatBodyHeight: CGFloat = isPopupVisible
             ? (draftState.isAutocompletePopupVisible ? draftState.chatBodyHeight : draftState.latestChatBodyHeight)
             : 520
-        let bottomOffset = max(activeComposerHeight, 92) + PocketIonSpacing.s8
+        let bottomOffset = activeComposerHeight + PocketIonSpec.Distance.inline
         let popupMaxHeight = max(120, activeChatBodyHeight - effectiveTopChrome - bottomOffset - PocketIonSpacing.s2)
 
         ZStack(alignment: .bottom) {
             if isPopupVisible {
                 Color.clear
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.bottom, max(activeComposerHeight, 92))
+                    .padding(.bottom, activeComposerHeight)
                     .contentShape(Rectangle())
                     .onTapGesture {
                         if isSlashPopupVisible {
@@ -5758,16 +5161,6 @@ private struct CascadeAutocompleteOverlay: View {
             }
 
             if isSlashPopupVisible {
-                let workspaceShortName: String? = {
-                    let trimmed = workspaceUri
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                        .replacingOccurrences(of: "file://", with: "")
-                        .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                    let last = trimmed.split(separator: "/").last.map(String.init)
-                    return (last?.isEmpty ?? true) ? nil : last
-                }()
-                let hasActiveSlashQuery = !draftState.isSlashPopupForced
-                    && !(SlashCommandItem.activeSlashContext(in: draftState.draftText)?.query.isEmpty ?? true)
                 let showSlashRetry = !isActiveSessionCloud && store.canRetrySlashCommandsDiscovery
                 let wsUrisForRetry = workspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [workspaceUri]
                 let cidForRetry: String? = {
@@ -5777,10 +5170,9 @@ private struct CascadeAutocompleteOverlay: View {
                 }()
                 SlashCommandAutocompletePopupView(
                     commands: chatSlashMatches,
-                    workspaceName: workspaceShortName,
+                    query: typedSlashQuery ?? "",
                     language: lang,
                     maxHeight: popupMaxHeight,
-                    hasActiveQuery: hasActiveSlashQuery,
                     isLoading: !isActiveSessionCloud && store.isRefreshingSlashCommands,
                     onRetry: showSlashRetry ? {
                         Task { @MainActor in
@@ -5812,7 +5204,7 @@ private struct CascadeAutocompleteOverlay: View {
                 )
                 .padding(.horizontal, PocketIonSpacing.pageMargin)
                 .padding(.bottom, bottomOffset)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(PocketIonRise.transition(reduceMotion: reduceMotion))
             } else if let mentionContext = chatMentionContext {
                 ComposerMentionAutocompleteHostView(
                     store: store,
@@ -5854,12 +5246,12 @@ private struct CascadeAutocompleteOverlay: View {
                 )
                 .padding(.horizontal, PocketIonSpacing.pageMargin)
                 .padding(.bottom, bottomOffset)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(PocketIonRise.transition(reduceMotion: reduceMotion))
             }
         }
         // Only animate popup show/hide transitions; animating on every filtered match ID change
         // forces frame-by-frame Liquid Glass material re-resolution on every keystroke.
-        .animation(AntigravityMotion.fade(0.16, reduceMotion: reduceMotion), value: isPopupVisible)
+        .animation(PocketIonRise.animation, value: isPopupVisible)
         .onChange(of: isPopupVisible, initial: true) { _, visible in
             if visible {
                 if abs(draftState.chatBodyHeight - draftState.latestChatBodyHeight) > 1 {
@@ -6038,6 +5430,7 @@ private struct ChatScrollViewPullToRefreshBridge: UIViewRepresentable {
         context.coordinator.onAttachScrollView = onAttachScrollView
         context.coordinator.action = action
         context.coordinator.refreshControl.contentTop = contentTop
+        context.coordinator.refreshControl.language = AppLanguage.fromTag(context.environment.locale.identifier)
         context.coordinator.sync(from: uiView)
     }
 
@@ -6067,7 +5460,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         bufferedCachedSteps: Int,
         earlierCount: Int,
         showExplicitLoadEarlierPill: Bool = false,
-        isSlow: Bool = false,
+        computer: String = "",
         /// A short conversation: the messages are down at the input box, the status stays under the header.
         isPinnedToTop: Bool = false
     )
@@ -6284,6 +5677,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     private var collectionView: TimelineCollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Int, String>!
     private var refreshControlInstance: AntigravityRefreshControl?
+    var refreshLanguage: AppLanguage = .english
 
     private struct PendingDeferredUpdate {
         let cascadeId: String
@@ -6517,7 +5911,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             let group = NSCollectionLayoutGroup.vertical(layoutSize: groupSize, subitems: [item])
             let section = NSCollectionLayoutSection(group: group)
             section.contentInsets = NSDirectionalEdgeInsets(
-                top: 8,
+                top: TopBarPolicy.contentTop(),
                 leading: PocketIonSpacing.pageMargin,
                 bottom: 64,
                 trailing: PocketIonSpacing.pageMargin
@@ -7575,6 +6969,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         self.canSupportPullToRefresh = canSupport
         self.isPullToRefreshEnabled = isEnabled
         defer {
+            refreshControlInstance?.language = refreshLanguage
             // A pull that would refresh nothing shows nothing.
             refreshControlInstance?.isOrbSuppressed = !isEnabled && !isPerformingRefresh
         }
@@ -8064,6 +7459,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
         uiViewController.onScrollViewportChanged = onScrollViewportChanged
         uiViewController.onRecordAnchorDrift = onRecordAnchorDrift
         uiViewController.onTopStallStateChanged = onTopStallStateChanged
+        uiViewController.refreshLanguage = AppLanguage.fromTag(context.environment.locale.identifier)
         uiViewController.configureCell = makeCellConfigurator()
         onAttachController(uiViewController)
         uiViewController.update(
@@ -8200,13 +7596,12 @@ private struct ChatOfflineReconnectingLiveLine: View {
                         .frame(width: 16, height: 16)
                         .accessibilityHidden(true)
                 } else {
-                    AntigravityRunningArcIndicatorView(
+                    PocketIonRingSpinner(
                         isAnimated: shouldAnimateLive,
-                        size: 12,
+                        size: PocketIonSpec.Ring.inline,
                         tint: AntigravityTheme.inkSecondary
                     )
                     .frame(width: 16, height: 16)
-                    .accessibilityHidden(true)
                 }
 
                 Text(titleText)
