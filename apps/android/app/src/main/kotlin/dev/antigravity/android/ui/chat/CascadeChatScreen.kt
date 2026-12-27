@@ -179,6 +179,7 @@ import dev.antigravity.shared.domain.HostShown
 import dev.antigravity.shared.domain.HostStatusReason
 import dev.antigravity.shared.domain.OutboxRetryStatus
 import dev.antigravity.shared.domain.conversationComputerName
+import dev.antigravity.shared.domain.putAnswerBackInComposer
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AlertWords
@@ -1028,20 +1029,23 @@ fun CascadeChatScreen(
         }
     }
 
+    /** Whether [step] can be answered from here, and no answer to it is on its way. */
+    fun takesAnswer(step: CascadeStep): Boolean {
+        val effective = step.effectiveRequestedInteraction
+        val isForComputerOnly = effective?.isUnrecognizedWireMember == true && effective.rawMemberKey.isNullOrBlank()
+        return !isForComputerOnly && !chatState.isSubmittingApproval(activeCascadeId, step)
+    }
+
+    /** [denialFeedback] and [attachments] are sent as a message after a denial. What doesn't arrive is back in the composer. */
     fun dispatchWaitingInteractionDecision(
         step: CascadeStep,
         decision: InteractionDecision,
         denialFeedback: String? = null,
+        attachments: List<ComposerAttachmentChip> = emptyList(),
     ) {
-        val trimmedFeedback = if (decision == InteractionDecision.Reject) {
-            denialFeedback?.trim()?.takeIf { it.isNotEmpty() }
-        } else {
-            null
-        }
-        val effective = step.effectiveRequestedInteraction
-        if (effective?.isUnrecognizedWireMember == true && effective.rawMemberKey.isNullOrBlank()) {
-            return
-        }
+        val trimmedFeedback = if (decision == InteractionDecision.Reject) denialFeedback?.trim().orEmpty() else ""
+        val hasMessage = trimmedFeedback.isNotEmpty() || attachments.isNotEmpty()
+        if (!takesAnswer(step)) return
         if (coordinator.isVerificationMode) {
             coordinator.chatStore.resolveWaitingInteractionLocally(
                 cascadeId = activeCascadeId,
@@ -1052,16 +1056,18 @@ fun CascadeChatScreen(
             return
         }
 
-        if (chatState.isSubmittingApproval(activeCascadeId, step)) return
         coordinator.chatStore.clearStepLoadError()
         val askedAtMs = SystemClock.elapsedRealtime()
         // What is said in words was felt when it was sent.
-        val isPlainAnswer = decision !is InteractionDecision.AnswerQuestion && trimmedFeedback == null
+        val isPlainAnswer = decision !is InteractionDecision.AnswerQuestion && !hasMessage
+        val writtenAnswer = (decision as? InteractionDecision.AnswerQuestion)?.customWriteIn.orEmpty()
         effectiveSendScope.launch {
             var approvalFailed = false
+            var wasSettledBefore = false
             var isFelt = false
             try {
-                isFelt = coordinator.answerWaitingStep(activeCascadeId, step, decision, activeSummary) && isPlainAnswer
+                wasSettledBefore = !coordinator.answerWaitingStep(activeCascadeId, step, decision, activeSummary)
+                isFelt = !wasSettledBefore && isPlainAnswer
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
@@ -1073,8 +1079,18 @@ fun CascadeChatScreen(
             if (isStillOpen && isFelt) {
                 haptics.ended(hasWorked = !approvalFailed, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
             }
+            // A denial that came too late still sends its message, but nobody reads an answer to a question that is over.
+            val isLost = if (writtenAnswer.isEmpty()) approvalFailed && hasMessage else approvalFailed || wasSettledBefore
+            if (isLost) {
+                coordinator.putAnswerBackInComposer(
+                    cascadeId = activeCascadeId,
+                    words = writtenAnswer.ifEmpty { trimmedFeedback },
+                    attachments = if (isStillOpen) attachments else emptyList(),
+                    draftOnScreen = localDraftText.takeIf { isStillOpen },
+                )
+            }
             if (!approvalFailed) {
-                if (trimmedFeedback != null && activeCascadeId.isNotBlank()) {
+                if (hasMessage && activeCascadeId.isNotBlank()) {
                     isAutoScrollPinnedToBottom = true
                     userSendScrollNonce += 1
                     try {
@@ -1082,7 +1098,7 @@ fun CascadeChatScreen(
                             cascadeId = activeCascadeId,
                             message = trimmedFeedback,
                             workspaceUri = activeSummary?.workspaceUri.orEmpty(),
-                            attachments = emptyList(),
+                            attachments = attachments,
                             modelId = effectiveModelId,
                             effort = effectiveEffort,
                             mode = settingsState.selectedMode,
@@ -1437,10 +1453,12 @@ fun CascadeChatScreen(
         if (!coordinator.isVerificationMode && activePendingDraft == null && pendingWaitingStep != null) {
             val waitingReq = pendingWaitingStep.effectiveRequestedInteraction
             if (waitingReq != null) {
+                val isWaitingQuestion = waitingReq.isQuestion
+                if (!takesAnswer(pendingWaitingStep) || (isWaitingQuestion && text.isEmpty())) return
                 emptyComposer()
-                val isWaitingQuestion = waitingReq.kind == RequestedInteraction.MemberKind.ASK_QUESTION ||
-                    waitingReq.kind == RequestedInteraction.MemberKind.ELICITATION
                 if (isWaitingQuestion) {
+                    // An answer is words only. The files stay for the next message.
+                    coordinator.workspaceStore.setComposerChips(attachments)
                     dispatchWaitingInteractionDecision(
                         step = pendingWaitingStep,
                         decision = InteractionDecision.AnswerQuestion(
@@ -1453,6 +1471,7 @@ fun CascadeChatScreen(
                         step = pendingWaitingStep,
                         decision = InteractionDecision.Reject,
                         denialFeedback = text,
+                        attachments = attachments,
                     )
                 }
                 userSendScrollNonce += 1
@@ -2035,8 +2054,7 @@ fun CascadeChatScreen(
                     null
                 }
                 val dockInteraction = waitingForDock?.effectiveRequestedInteraction
-                val isQuestionGate = dockInteraction?.kind == RequestedInteraction.MemberKind.ASK_QUESTION ||
-                    dockInteraction?.kind == RequestedInteraction.MemberKind.ELICITATION
+                val isQuestionGate = dockInteraction?.isQuestion == true
                 val hasDockedApprovalCard = waitingForDock != null && dockInteraction != null && !isQuestionGate
 
                 val hideDuplicateApprovalBanner = hasDockedApprovalCard &&
@@ -2282,7 +2300,10 @@ fun CascadeChatScreen(
                         localDraftText = box.draftWithout(command)
                         hasPendingLocalDraftEdit = true
                     },
-                    isSendBlocked = isUnsentPageSendBlocked && !isFeedbackDraft,
+                    // A question is answered in words, files alone are no answer.
+                    isSendBlocked = (isUnsentPageSendBlocked && !isFeedbackDraft) ||
+                        (isQuestionGate && workspaceState.attachedComposerChips.isNotEmpty() &&
+                            localDraftText.isBlank() && chatState.composerWorkflowCommand.isNullOrBlank()),
                     isHostOffline = isHeaderHostOffline && (isNoInternetTopLevel || isOfflinePairedTopLevel),
                     permissionPreset = activePermissionPreset,
                     modelPillParts = modelPillParts,
@@ -6608,6 +6629,10 @@ private fun <T> rememberSame(value: T): T {
 }
 
 private class Kept<T>(var value: T)
+
+/** It is answered in words or by picking, not with Allow. */
+private val RequestedInteraction.isQuestion: Boolean
+    get() = kind == RequestedInteraction.MemberKind.ASK_QUESTION || kind == RequestedInteraction.MemberKind.ELICITATION
 
 /** What stands at the bottom grows as far as the bar at the top and no further, so the composer never goes behind the keyboard. */
 private fun Modifier.endBelow(barHeight: () -> Int): Modifier = layout { measurable, constraints ->

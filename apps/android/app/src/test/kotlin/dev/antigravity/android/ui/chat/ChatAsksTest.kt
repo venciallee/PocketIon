@@ -8,8 +8,11 @@ import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.WindowInsets
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -23,14 +26,28 @@ import androidx.core.graphics.Insets
 import androidx.core.view.WindowInsetsCompat
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.InMemoryProjectionStorage
 import dev.antigravity.shared.model.AskQuestionInteractionSpec
 import dev.antigravity.shared.model.CascadeStep
+import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.PermissionInteractionSpec
+import dev.antigravity.shared.model.RemoteConnectionChannel
+import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.RequestedInteraction
+import dev.antigravity.shared.platform.InMemoryPreferencesStore
+import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.DesktopCompatibilityAction
 import dev.antigravity.shared.protocol.DesktopCompatibilityAssessment
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -51,7 +68,7 @@ class ChatAsksTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private val coordinator = AntigravityCoreCoordinator(
+    private var coordinator = AntigravityCoreCoordinator(
         autoPreloadConversations = false,
         enableForegroundHeartbeatLoop = false,
     ).apply { isVerificationMode = false }
@@ -111,6 +128,19 @@ class ChatAsksTest {
         rawMemberKey = "permission",
     )
 
+    private fun question() = RequestedInteraction(
+        kind = RequestedInteraction.MemberKind.ASK_QUESTION,
+        askQuestion = AskQuestionInteractionSpec(question = "Which colour?", options = listOf("Blue (recommended)", "Gold")),
+        rawMemberKey = "askQuestion",
+    )
+
+    private val file = ComposerAttachmentChip(
+        id = "file-1",
+        kind = ComposerAttachmentChip.Kind.FILE_MENTION,
+        label = "ratelimit.go",
+        targetUri = "file:///Users/dev/code/ledger-svc/ratelimit.go",
+    )
+
     private fun bounds(tag: String) = composeRule.onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot()
 
     /** Opens the command. How far it scrolls then: 0 when all of it is in sight. */
@@ -162,13 +192,7 @@ class ChatAsksTest {
 
     @Test
     fun `a question steps aside for suggestions and comes back with what was picked`() {
-        openChat(
-            RequestedInteraction(
-                kind = RequestedInteraction.MemberKind.ASK_QUESTION,
-                askQuestion = AskQuestionInteractionSpec(question = "Which colour?", options = listOf("Blue (recommended)", "Gold")),
-                rawMemberKey = "askQuestion",
-            ),
-        )
+        openChat(question())
         val recommended = composeRule.onNodeWithTag("q-opt-live-0-0")
         val other = composeRule.onNodeWithTag("q-opt-live-0-1")
         recommended.assertIsSelected()
@@ -190,6 +214,97 @@ class ChatAsksTest {
         assertTrue(showsVersionBanner(old, dismissedKeys = emptySet(), isAgentAsking = false))
         assertFalse(showsVersionBanner(old, dismissedKeys = emptySet(), isAgentAsking = true))
         assertFalse(showsVersionBanner(old, dismissedKeys = setOf("old"), isAgentAsking = false))
+    }
+
+    /** The phone is paired, but its computer isn't there: no answer arrives. */
+    private fun pairWithoutConnection() {
+        val host = RemoteHostInstance(
+            instanceId = "demo-host",
+            hostname = "demo-mac",
+            channel = RemoteConnectionChannel.CLOUD_RELAY,
+            endpointUrl = "https://relay.example/r/demo-host",
+            isOnline = true,
+        )
+        coordinator.connectionStore.seedVerificationConnection(activeHost = host, knownHosts = listOf(host))
+        coordinator.isVerificationMode = false
+    }
+
+    private fun sendWithFile(text: String) {
+        coordinator.workspaceStore.addComposerChip(file)
+        type(text)
+        composeRule.onNodeWithTag("composer-btn-send").performClick()
+    }
+
+    private fun waitFor(condition: () -> Boolean) = composeRule.waitUntil(10_000) {
+        composeRule.waitForIdle()
+        condition()
+    }
+
+    private fun assertInComposer(text: String) {
+        waitFor {
+            val chat = coordinator.chatState.value
+            chat.draftInputText == text && chat.activeSteps.any { chat.approvalFailureMessage(CONVERSATION, it) != null }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("composer-text-input").assertTextContains(text)
+        assertEquals(listOf(file), coordinator.workspaceStore.state.value.attachedComposerChips)
+        composeRule.onNodeWithTag("composer-btn-send").assertIsEnabled()
+    }
+
+    @Test
+    fun `a denial that doesn't arrive leaves its words and files in the box`() {
+        pairWithoutConnection()
+        openChat(command(lines = 1))
+        sendWithFile("Use git mv instead")
+        composeRule.onNodeWithTag("btn-generic-gate-deny-4").assertIsDisplayed()
+        assertInComposer("Use git mv instead")
+    }
+
+    @Test
+    fun `a written answer that doesn't arrive is back in the box, the files never left it`() {
+        pairWithoutConnection()
+        openChat(question())
+        sendWithFile("Green, like the logo")
+        composeRule.onNodeWithTag("card-docked-question-4").assertIsDisplayed()
+        assertInComposer("Green, like the logo")
+    }
+
+    @Test
+    fun `the files go with the message after a denial`() {
+        val messages = CopyOnWriteArrayList<String>()
+        val computer = MockEngine { request ->
+            if (request.url.encodedPath.endsWith("/SendUserCascadeMessage")) messages += request.body.toByteArray().decodeToString()
+            respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+        }
+        coordinator = AntigravityCoreCoordinator(
+            preferencesStore = InMemoryPreferencesStore(),
+            projectionStorage = InMemoryProjectionStorage(),
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+            enablePostConnectHydration = false,
+            clientFactory = { host, csrf, _, _, _, _, _ ->
+                AntigravityKmpRpcClient(host = host, csrfToken = csrf, httpClientOverride = HttpClient(computer))
+            },
+        )
+        coordinator.isVerificationMode = false
+        runBlocking {
+            coordinator.connectDirectLan("http://127.0.0.1:42111", "csrf-demo", hostName = "Demo-Mac", startSummaryStream = false)
+        }
+        openChat(command(lines = 1))
+        sendWithFile("Use git mv instead")
+        waitFor { messages.isNotEmpty() }
+        assertTrue(messages.single(), "Use git mv instead" in messages.single() && file.label in messages.single())
+        composeRule.onNodeWithTag("card-generic-gate-4").assertDoesNotExist()
+    }
+
+    @Test
+    fun `files alone are no answer to a question`() {
+        openChat(question())
+        coordinator.workspaceStore.addComposerChip(file)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("composer-btn-send").assertIsNotEnabled()
+        type("Green")
+        composeRule.onNodeWithTag("composer-btn-send").assertIsEnabled()
     }
 
     @Test
