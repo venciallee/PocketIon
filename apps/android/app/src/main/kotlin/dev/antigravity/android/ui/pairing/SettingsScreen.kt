@@ -118,6 +118,7 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.ui.hostStatusSlot
 import dev.antigravity.android.ui.hostStatusText
 import dev.antigravity.android.ui.hostStatusWord
+import dev.antigravity.android.ui.isComputerThere
 import dev.antigravity.android.ui.links.openOrTell
 import dev.antigravity.android.ui.rememberShownHostStatus
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -2038,16 +2039,18 @@ private fun SettingsPermissionsSubpage(
                     onClick = {
                         if (!selected && canChange) haptics.changed()
                         scope.launch {
-                            try {
+                            val isSaved = try {
                                 coordinator.updateGlobalPermissionPreset(
                                     preset = preset,
                                     isRemote = isRemoteScope,
-                                )
+                                ).succeeded
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (_: Throwable) {
                                 // Rolled back & surfaced in settingsState.permissionSyncError
+                                false
                             }
+                            if (!isSaved && coordinator.isComputerThere) haptics.failed()
                         }
                     },
                     modifier = Modifier.testTag("$presetTagPrefix${preset.rawValue}"),

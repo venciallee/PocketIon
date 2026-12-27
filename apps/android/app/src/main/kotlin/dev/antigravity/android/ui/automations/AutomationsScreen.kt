@@ -2,6 +2,7 @@ package dev.antigravity.android.ui.automations
 
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -85,6 +86,8 @@ import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.components.rememberPocketIonLoadingState
+import dev.antigravity.android.core.ui.haptics.AntigravityHaptics
+import dev.antigravity.android.core.ui.haptics.ended
 import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
@@ -95,6 +98,7 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.android.ui.awaitedComputer
 import dev.antigravity.android.ui.googleSignInFor
+import dev.antigravity.android.ui.isComputerThere
 import dev.antigravity.android.ui.isFailure
 import dev.antigravity.android.ui.rememberPageRetry
 import dev.antigravity.android.ui.time.LocalPageNow
@@ -147,6 +151,7 @@ fun AutomationsScreen(
     val workspaceState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
     val connectionState by coordinator.connectionStore.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    val haptics = rememberAntigravityHaptics()
 
     DisposableEffect(lifecycleOwner, coordinator) {
         val observer = LifecycleEventObserver { _, event ->
@@ -280,19 +285,23 @@ fun AutomationsScreen(
         if (activeHost?.instanceId == origin && !activeHostName.isNullOrBlank()) return activeHostName
         return null
     }
-    fun mutate(action: suspend (AntigravityKmpRpcClient?) -> Unit) {
+    fun mutate(item: AutomationItem, action: suspend (AntigravityKmpRpcClient?) -> Unit) {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             action(if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient())
+            haptics.failedIfRefused(item.id, coordinator)
         }
     }
     fun actionsFor(item: AutomationItem) = AutomationRowActions(
         onOpen = { onOpenAutomationDetail(item.id) },
         onRunNow = {
-            scope.launch(start = CoroutineStart.UNDISPATCHED) { coordinator.runAutomationNow(automationId = item.id) }
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                coordinator.runAutomationNow(automationId = item.id)
+                haptics.failedIfRefused(item.id, coordinator)
+            }
         },
-        onPause = { mutate { rpc -> coordinator.workspaceStore.pauseAutomation(client = rpc, automationId = item.id) } },
-        onResume = { mutate { rpc -> coordinator.workspaceStore.resumeAutomation(client = rpc, automationId = item.id) } },
-        onRestart = { mutate { rpc -> coordinator.workspaceStore.restartAutomation(client = rpc, automationId = item.id) } },
+        onPause = { mutate(item) { rpc -> coordinator.workspaceStore.pauseAutomation(client = rpc, automationId = item.id) } },
+        onResume = { mutate(item) { rpc -> coordinator.workspaceStore.resumeAutomation(client = rpc, automationId = item.id) } },
+        onRestart = { mutate(item) { rpc -> coordinator.workspaceStore.restartAutomation(client = rpc, automationId = item.id) } },
         onDelete = { deletingAutomation = item },
     )
 
@@ -491,6 +500,8 @@ fun AutomationsScreen(
                                                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                                 }
                                                 runCatching { context.startActivity(intent) }
+                                            } else if (coordinator.workspaceStore.state.value.cloudTriggerAuthNoticeIsError && coordinator.isComputerThere) {
+                                                haptics.failed()
                                             }
                                         } catch (e: CancellationException) {
                                             throw e
@@ -513,8 +524,12 @@ fun AutomationsScreen(
                                     isBusy = workspaceState.isRenewingTriggerCredentials,
                                     onRefresh = {
                                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                            val askedAtMs = SystemClock.elapsedRealtime()
                                             try {
-                                                coordinator.renewAllCloudTriggerCredentials()
+                                                // One that was refused is felt with its toast.
+                                                if (coordinator.renewAllCloudTriggerCredentials() != null) {
+                                                    haptics.ended(hasWorked = true, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
+                                                }
                                             } catch (e: CancellationException) {
                                                 throw e
                                             } catch (_: Throwable) {
@@ -585,6 +600,7 @@ fun AutomationsScreen(
                         } catch (_: Throwable) {
                             // Rollback & error surfaced via coordinator.workspaceStore
                         }
+                        haptics.failedIfRefused(targetId, coordinator)
                     }
                 },
             )
@@ -601,6 +617,12 @@ private fun automationSectionTitle(kind: AutomationSectionKind, count: Int): Str
 
 /** What the store says when it worked. That is a toast; only what didn't work stays in the page. */
 private const val CREDENTIALS_REFRESHED_NOTICE = "Refreshed credentials for all automations."
+
+/** What an automation refuses is said on its page and in the list. Where a toast says it, the toast is felt instead. */
+private fun AntigravityHaptics.failedIfRefused(automationId: String, coordinator: AntigravityCoreCoordinator) {
+    val isRefused = coordinator.workspaceStore.state.value.automationActionError(automationId) != null
+    if (isRefused && coordinator.isComputerThere) failed()
+}
 
 @Composable
 private fun CredentialsRefreshedToast(onShown: () -> Unit) {
@@ -889,6 +911,7 @@ fun AutomationDetailScreen(
             } else {
                 coordinator.workspaceStore.pauseAutomation(client = rpc, automationId = automation.id)
             }
+            haptics.failedIfRefused(automation.id, coordinator)
         }
     }
 
@@ -1036,6 +1059,7 @@ fun AutomationDetailScreen(
                         onClick = {
                             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                 coordinator.runAutomationNow(automationId = automation.id)
+                                haptics.failedIfRefused(automation.id, coordinator)
                             }
                         },
                         modifier = Modifier.testTag("btn-automation-run-now"),
@@ -1275,6 +1299,7 @@ fun AutomationDetailScreen(
                                                         automationId = automation.id,
                                                         runId = run.id,
                                                     )
+                                                    haptics.failedIfRefused(automation.id, coordinator)
                                                 }
                                             },
                                             modifier = Modifier.testTag("btn-retry-${run.id}"),

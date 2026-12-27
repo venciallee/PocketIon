@@ -16,6 +16,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,6 +48,7 @@ import dev.antigravity.android.core.ui.icons.toMaterialIcon
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.ui.home.AgentsHomeScreen
+import dev.antigravity.android.ui.isComputerThere
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AppLanguage
@@ -182,7 +184,12 @@ private class PermissionSaving(
     var isSaved by mutableStateOf(false)
         private set
 
+    /** How many choices failed. Retry is not another one. */
+    var failedChoices by mutableIntStateOf(0)
+        private set
+
     fun pick(preset: AgentPermissionPreset, isAlreadyOn: Boolean) {
+        val isRetry = failed?.preset == preset
         failed = null
         if (isAlreadyOn) {
             isSaved = true
@@ -192,6 +199,7 @@ private class PermissionSaving(
             val failure = save(preset)
             failed = failure
             isSaved = failure == null
+            if (failure != null && !isRetry) failedChoices += 1
         }
     }
 }
@@ -226,6 +234,10 @@ private fun rememberPermissionChoice(
     // Only while the sheet is there: a choice that is saved later must not close what is open by then.
     LaunchedEffect(saving.isSaved) {
         if (saving.isSaved) currentOnSaved()
+    }
+    val haptics = rememberAntigravityHaptics()
+    LaunchedEffect(saving.failedChoices) {
+        if (saving.failedChoices > 0 && coordinator.isComputerThere) haptics.failed()
     }
     val global = settings.permissionPresetFor(isRemote = target.isRemote)
     val active = if (target.isGlobal) {

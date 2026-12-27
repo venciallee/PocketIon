@@ -1,5 +1,6 @@
 package dev.antigravity.android.ui.automations
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -10,6 +11,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import dev.antigravity.android.AppToastTestHost
+import dev.antigravity.android.HapticsSpy
+import dev.antigravity.android.core.ui.haptics.LocalAntigravityHaptics
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.shared.model.UeSpec
 import org.junit.Assert.assertEquals
@@ -33,18 +36,23 @@ class AutomationMessagesTest {
     @Test
     fun `an action the computer refuses is said by the page, and by a toast only where no page says it`() {
         val relay = AutomationLiveHost()
+        val haptics = HapticsSpy()
         try {
             relay.sidecars = """{"sidecars":[{"sidecarId":"$NIGHTLY","status":"SIDECAR_STATUS_RUNNING","config":{"builtin":"schedule",""" +
                 """"displayName":"Nightly audit","args":["0 9 * * *","agentapi","new-conversation","--","Audit"]},""" +
                 """"userConfig":{"enabled":true}}]}"""
             relay.refusedActions = setOf("SIDECAR_ACTION_DISABLE")
             composeRule.setContent {
-                AntigravityTheme { AppToastTestHost(relay.coordinator) { AutomationsScreen(coordinator = relay.coordinator) } }
+                CompositionLocalProvider(LocalAntigravityHaptics provides haptics) {
+                    AntigravityTheme { AppToastTestHost(relay.coordinator) { AutomationsScreen(coordinator = relay.coordinator) } }
+                }
             }
             composeRule.waitUntil(WAIT_MS) { isShown(CARD) }
             composeRule.onNodeWithTag(CARD).performTouchInput { longClick() }
             composeRule.onNodeWithTag("menu-pause-automation").performClick()
             composeRule.waitUntil(WAIT_MS) { isShown(BANNER) }
+            composeRule.waitUntil(WAIT_MS) { haptics.felt.isNotEmpty() }
+            assertEquals(listOf("failed"), haptics.felt)
 
             val reason = checkNotNull(relay.coordinator.workspaceStore.state.value.anyAutomationActionError)
             composeRule.onNode(hasText(reason) and hasAnyAncestor(hasTestTag(BANNER))).assertIsDisplayed()

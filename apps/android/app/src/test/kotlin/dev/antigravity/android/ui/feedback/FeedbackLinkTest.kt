@@ -13,6 +13,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import dev.antigravity.android.HapticsSpy
+import dev.antigravity.android.core.ui.haptics.LocalAntigravityHaptics
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -35,6 +37,7 @@ class FeedbackLinkTest {
     private val opened = mutableListOf<String>()
     private var sent = 0
     private var dismissed = 0
+    private val haptics = HapticsSpy()
 
     private val phone = object : UriHandler {
         override fun openUri(uri: String) {
@@ -47,7 +50,7 @@ class FeedbackLinkTest {
     fun `without a browser the report stays, and Retry sends it`() {
         composeRule.setContent {
             AntigravityTheme(darkTheme = true) {
-                CompositionLocalProvider(LocalUriHandler provides phone) {
+                CompositionLocalProvider(LocalUriHandler provides phone, LocalAntigravityHaptics provides haptics) {
                     FeedbackIssueSheet(
                         environment = samplePhone,
                         initialTitle = TITLE,
@@ -67,6 +70,9 @@ class FeedbackLinkTest {
         composeRule.onNodeWithTag("sheet-list").performScrollToNode(hasTestTag("sheet-last-row"))
         composeRule.onNodeWithText("Couldn’t open GitHub").assertIsDisplayed()
         assertEquals("it looks as if it was sent", 0, sent + dismissed)
+        composeRule.onNodeWithTag("btn-sheet-last-row-retry", useUnmergedTree = true).performClick()
+        composeRule.waitForIdle()
+        assertEquals("not at every try", listOf("failed"), haptics.felt)
         composeRule.onNodeWithTag("sheet-list").performScrollToNode(hasTestTag("input-feedback-title"))
         composeRule.onNodeWithTag("input-feedback-title").assertTextContains(TITLE)
 
