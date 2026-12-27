@@ -161,8 +161,9 @@ private enum InlinePromptGlyphs {
         displayScale: CGFloat
     ) -> UIImage? {
         let size = PocketIonSpec.Chip.inMessage * scale
-        // The icon of a file depends on its name, every other glyph only on its kind.
-        let what = capsule.glyph == .file ? capsule.filePath : ""
+        let what = capsule.glyph == .file
+            ? FileTypeIconResolver.drawingKey(for: capsule.filePath, isDirectory: capsule.kind == .folder)
+            : ""
         let look = "\(Int(size * 10))|\(colorScheme == .dark)|\(displayScale)"
         let key = "\(capsule.glyph)|\(capsule.kind.rawValue)|\(what)|\(look)" as NSString
         if let drawn = images.object(forKey: key) { return drawn }

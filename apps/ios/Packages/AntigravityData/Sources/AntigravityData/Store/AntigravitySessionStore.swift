@@ -3938,27 +3938,7 @@ public final class AntigravitySessionStore {
                 )
             }
 
-            let existingTimestampsByIdx: [Int: Date] = existing.isEmpty
-                ? [:]
-                : Dictionary(
-                    existing.map { ($0.stepIndex, $0.createdAt) },
-                    uniquingKeysWith: { _, latest in latest }
-                )
-            let normalizedMergedSteps: [CascadeStep]
-            if existingTimestampsByIdx.isEmpty {
-                normalizedMergedSteps = mergedSteps
-            } else {
-                normalizedMergedSteps = mergedSteps.map { step in
-                    if step.createdAt.timeIntervalSince1970 <= 1.0,
-                       let prevTs = existingTimestampsByIdx[step.stepIndex],
-                       prevTs.timeIntervalSince1970 > 1.0 {
-                        var copy = step
-                        copy.createdAt = prevTs
-                        return copy
-                    }
-                    return step
-                }
-            }
+            let normalizedMergedSteps = CascadeStep.keepingKnownTimes(of: existing, in: mergedSteps)
 
             if existing != normalizedMergedSteps {
                 self.stepsByCascadeId[cid] = normalizedMergedSteps

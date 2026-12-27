@@ -356,6 +356,7 @@ class ActivitySheetTest {
         host.gate = answer
         seed(items = emptyList())
         open(tab = ConversationActivityTab.SWARM)
+        waitFor("sheet-skeleton")
         composeRule.onNodeWithTag("sheet-skeleton").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithText("Loading Swarm", substring = true).fetchSemanticsNodes().size)
         assertEquals("one sign is enough", false, exists("sheet-last-row"))
@@ -369,6 +370,7 @@ class ActivitySheetTest {
         host.gate = answer
         seed(items = emptyList())
         open()
+        waitFor("sheet-skeleton")
         composeRule.onNodeWithTag("sheet-skeleton").assertIsDisplayed()
         composeRule.waitUntil("nobody asks for them", WAIT_MS) { "ListBackgroundTasks" in host.calls }
         assertEquals(true, exists("sheet-skeleton"))
@@ -376,6 +378,37 @@ class ActivitySheetTest {
         answer.complete(Unit)
         waitFor("activity-empty-state")
         composeRule.onNodeWithText("Commands show up here while they run.").assertIsDisplayed()
+    }
+
+    @Test
+    fun `background tasks that are answered after 50 ms never meet grey rows`() = assertNoGreyRowsForAQuickAnswer(tab = null)
+
+    @Test
+    fun `a swarm that is answered after 50 ms never meets grey rows`() =
+        assertNoGreyRowsForAQuickAnswer(ConversationActivityTab.SWARM)
+
+    private fun assertNoGreyRowsForAQuickAnswer(tab: ConversationActivityTab?) {
+        val answer = CompletableDeferred<Unit>()
+        host.gate = answer
+        seed(items = emptyList())
+        host.calls.clear()
+        composeRule.mainClock.autoAdvance = false
+        open(tab = tab)
+        composeRule.mainClock.advanceTimeBy(50)
+        composeRule.waitUntil("nobody asks within 50 ms", WAIT_MS) { host.calls.isNotEmpty() }
+        host.gate = null
+        answer.complete(Unit)
+        // The answer travels in real time, so the clock of the page gives it some before each frame.
+        repeat(12) { frame ->
+            if (!exists("activity-empty-state")) Thread.sleep(200)
+            composeRule.mainClock.advanceTimeByFrame()
+            assertEquals("grey rows in frame $frame", false, exists("sheet-skeleton"))
+        }
+        assertEquals("the answer isn't shown", true, exists("activity-empty-state"))
+        repeat(60) { frame ->
+            composeRule.mainClock.advanceTimeByFrame()
+            assertEquals("grey rows after the answer, in frame $frame", false, exists("sheet-skeleton"))
+        }
     }
 
     @Test

@@ -15,9 +15,6 @@ public struct ConversationActivitySheetView: View {
         case loading
     }
 
-    /// The sheet comes up first, so that it moves smoothly.
-    private static let loadDelay: Duration = .milliseconds(450)
-
     @Bindable private var store: AntigravitySessionStore
     private let initialTab: ConversationActivityTab?
     private let preferredSwarmStepIndex: Int?
@@ -61,8 +58,10 @@ public struct ConversationActivitySheetView: View {
         self.rootAccessibilityId = rootAccessibilityId
         self.showcase = showcase
 
-        let snapshot = store.currentConversationActivitySnapshot(preferredSwarmStepIndex: preferredSwarmStepIndex)
-        self._selectedTab = State(initialValue: initialTab ?? snapshot.defaultTab)
+        self._selectedTab = State(
+            initialValue: initialTab
+                ?? store.currentConversationActivitySnapshot(preferredSwarmStepIndex: preferredSwarmStepIndex).defaultTab
+        )
         if let initialTaskId, !initialTaskId.isEmpty {
             self._navPath = State(initialValue: [.taskDetail(initialTaskId)])
         }
@@ -74,22 +73,17 @@ public struct ConversationActivitySheetView: View {
         store.currentConversationActivitySnapshot(preferredSwarmStepIndex: preferredSwarmStepIndex, runningTasks: runningTasks)
     }
 
-    private var effectiveTab: ConversationActivityTab {
-        if snapshot.showsTabSwitcher {
-            return selectedTab
-        }
-        if initialTab == .swarm && !snapshot.hasTasks {
-            return .swarm
-        }
-        return snapshot.hasSwarm && !snapshot.hasTasks ? .swarm : .tasks
+    /// Goes through the whole conversation: take it once and hand it on.
+    private var currentPage: ActivitySheetPage {
+        ActivitySheetPage(activity: snapshot, selectedTab: selectedTab, initialTab: initialTab)
     }
 
-    private var rootNavigationTitle: String {
-        if snapshot.showsTabSwitcher {
+    private func rootNavigationTitle(_ page: ActivitySheetPage) -> String {
+        if page.activity.showsTabSwitcher {
             return lang.t("Activity", "活动")
         }
-        if effectiveTab == .swarm {
-            return snapshot.swarmBoard?.title ?? lang.t("Agent swarm", "多 Agent 协作")
+        if page.tab == .swarm {
+            return page.activity.swarmBoard?.title ?? lang.t("Agent swarm", "多 Agent 协作")
         }
         return lang.t("Background tasks", "后台任务")
     }
@@ -100,21 +94,21 @@ public struct ConversationActivitySheetView: View {
         showcase == .offline || store.isOpenConversationOffline
     }
 
-    private var failure: SheetListFailure? {
+    private func failure(_ page: ActivitySheetPage) -> SheetListFailure? {
         if showcase == .failed { return SheetListFailure(kind: .noAnswer) }
         if store.needsGoogleSignIn { return SheetListFailure(kind: .signIn, isHostRefusal: false) }
         let swarmFailure = swarmAnsweredFor == store.activeCascadeId ? store.swarmBoardFailure : nil
-        if isAboutSwarm { return swarmFailure }
+        if page.isAboutSwarm { return swarmFailure }
         // Without a task there may still be a swarm.
-        return taskFailure ?? (snapshot.hasAnyActivity ? nil : swarmFailure)
+        return taskFailure ?? (page.activity.hasAnyActivity ? nil : swarmFailure)
     }
 
     /// Nothing is on the phone, and the computer hasn't said whether there is something.
-    private var isWaiting: Bool {
-        guard !snapshot.hasAnyActivity else { return false }
+    private func isWaiting(_ page: ActivitySheetPage) -> Bool {
+        guard !page.activity.hasAnyActivity else { return false }
         if isRetrying || showcase == .loading { return true }
-        guard !isOffline, failure == nil, !store.isVerificationMode else { return false }
-        if isAboutSwarm { return swarmAnsweredFor != store.activeCascadeId || store.isRefreshingSwarmBoard }
+        guard !isOffline, failure(page) == nil, !store.isVerificationMode else { return false }
+        if page.isAboutSwarm { return swarmAnsweredFor != store.activeCascadeId || store.isRefreshingSwarmBoard }
         return asksForTasks && tasksAnsweredFor != store.activeCascadeId
     }
 
@@ -125,13 +119,13 @@ public struct ConversationActivitySheetView: View {
 
     /// Tasks that are in the conversation are on the phone already, so there is nothing to wait for. Only Retry shows that
     /// it is asking again.
-    private var listState: SheetListState {
+    private func listState(_ page: ActivitySheetPage) -> SheetListState {
         .of(
-            hasRows: snapshot.hasAnyActivity,
-            isLoading: snapshot.hasAnyActivity ? isRetrying : isWaiting,
+            hasRows: page.activity.hasAnyActivity,
+            isLoading: page.activity.hasAnyActivity ? isRetrying : isWaiting(page),
             isOffline: isOffline,
-            failure: failure,
-            what: isAboutSwarm
+            failure: failure(page),
+            what: page.isAboutSwarm
                 ? lang.t("load the Swarm board", "加载 Swarm 协作看板")
                 : lang.t("load background tasks", "加载后台任务"),
             computer: store.openConversationComputerName(lang),
@@ -143,6 +137,16 @@ public struct ConversationActivitySheetView: View {
     private struct LoadRun: Hashable {
         let cascadeId: String
         let isOffline: Bool
+    }
+
+    /// False: the sheet was closed meanwhile, or this load starts again.
+    private func isTimeToAsk() async -> Bool {
+        do {
+            try await Task.sleep(for: currentPage.timeBeforeAsking)
+            return true
+        } catch {
+            return false
+        }
     }
 
     private func loadRunningTasks() async {
@@ -180,7 +184,8 @@ public struct ConversationActivitySheetView: View {
         isRetrying = true
         Task {
             await store.reachConversationComputer()
-            if isAboutSwarm || !snapshot.hasAnyActivity { await loadSwarm(forceRefresh: true) }
+            let page = currentPage
+            if page.isAboutSwarm || !page.activity.hasAnyActivity { await loadSwarm(forceRefresh: true) }
             await loadRunningTasks()
             isRetrying = false
         }
@@ -204,29 +209,27 @@ public struct ConversationActivitySheetView: View {
         .task(id: "\(store.activeCascadeId)|\(initialTab == .swarm)|\(selectedTab == .swarm)") {
             guard !store.isVerificationMode else { return }
             guard initialTab == .swarm || selectedTab == .swarm || !snapshot.hasTasks else { return }
-            try? await Task.sleep(for: Self.loadDelay)
-            guard !Task.isCancelled else { return }
+            guard await isTimeToAsk() else { return }
             await loadSwarm(forceRefresh: false)
         }
         // Again when the computer comes back while the sheet is open.
         .task(id: LoadRun(cascadeId: store.activeCascadeId, isOffline: isOffline)) {
-            try? await Task.sleep(for: Self.loadDelay)
-            guard !Task.isCancelled else { return }
+            guard await isTimeToAsk() else { return }
             await loadRunningTasks()
         }
         .googleSignInSheet(isPresented: $isShowingSignIn, store: store, onSignedIn: retry)
     }
 
     private var sheet: some View {
-        let listState = listState
-        let snapshot = snapshot
+        let page = currentPage
+        let listState = listState(page)
         return PocketIonModalSheet(
             .list,
-            header: .title(rootNavigationTitle),
-            action: refreshSwarm,
-            state: sheetState(listState.body),
-            skeleton: .init(isAboutSwarm ? "Swarm" : lang.t("background tasks", "后台任务")),
-            lastRow: PocketIonSheetLastRow(listState.lastRow, signIn: signIn, retry: retry),
+            header: .title(rootNavigationTitle(page)),
+            action: refreshSwarm(page),
+            state: sheetState(listState.body, page),
+            skeleton: .init(page.isAboutSwarm ? "Swarm" : lang.t("background tasks", "后台任务")),
+            lastRow: PocketIonSheetLastRow(listState.lastRow, signIn: signIn(page), retry: retry),
             identifiers: .init(
                 close: "btn-activity-close",
                 action: "btn-swarm-refresh",
@@ -236,32 +239,32 @@ public struct ConversationActivitySheetView: View {
             ),
             onClose: { store.presentedSheet = nil }
         ) {
-            if snapshot.showsTabSwitcher {
-                PocketIonSheetTabs(tabs(snapshot), selection: $selectedTab, identifier: "activity-tabs")
+            if page.activity.showsTabSwitcher {
+                PocketIonSheetTabs(tabs(page.activity), selection: $selectedTab, identifier: "activity-tabs")
             }
-            if effectiveTab == .swarm {
-                swarmTopologySection
+            if page.tab == .swarm {
+                swarmTopologySection(page.activity)
             } else {
-                ActivityTaskSections(snapshot: snapshot, isOffline: isOffline, showsFinished: $showsFinished) { task in
+                ActivityTaskSections(snapshot: page.activity, isOffline: isOffline, showsFinished: $showsFinished) { task in
                     navPath.append(.taskDetail(task.id))
                 }
             }
         }
     }
 
-    private var signIn: (() -> Void)? {
-        store.asksForGoogleSignIn(failure) ? { isShowingSignIn = true } : nil
+    private func signIn(_ page: ActivitySheetPage) -> (() -> Void)? {
+        store.asksForGoogleSignIn(failure(page)) ? { isShowingSignIn = true } : nil
     }
 
-    private func sheetState(_ body: SheetListState.Body) -> PocketIonSheetState {
+    private func sheetState(_ body: SheetListState.Body, _ page: ActivitySheetPage) -> PocketIonSheetState {
         switch body {
         case .loading:
             return .loading
         case .failed(let title, let message):
-            return .failed(title: title, message: message, signIn: signIn, retry: retry)
+            return .failed(title: title, message: message, signIn: signIn(page), retry: retry)
         case .content:
             return .content
-        case .empty where isAboutSwarm:
+        case .empty where page.isAboutSwarm:
             return .empty(
                 title: PocketIonWords.noneYet(lang.t("Swarm", " Swarm"), lang),
                 message: lang.t("Type /swarm to start one.", "输入 /swarm 即可开始。"),
@@ -275,19 +278,15 @@ public struct ConversationActivitySheetView: View {
         }
     }
 
-    private var isAboutSwarm: Bool {
-        effectiveTab == .swarm || initialTab == .swarm
-    }
-
-    private var refreshSwarm: PocketIonSheetAction? {
-        guard isAboutSwarm else { return nil }
+    private func refreshSwarm(_ page: ActivitySheetPage) -> PocketIonSheetAction? {
+        guard page.isAboutSwarm else { return nil }
         return PocketIonSheetAction(
             lang.t("Refresh swarm", "刷新 Swarm"),
             systemImage: "arrow.clockwise",
             // Without a swarm the grey rows say it.
-            isWorking: { store.isRefreshingSwarmBoard && snapshot.hasSwarm }
+            isWorking: { store.isRefreshingSwarmBoard && page.activity.hasSwarm }
         ) {
-            guard failure == nil else { return retry() }
+            guard failure(currentPage) == nil else { return retry() }
             Task { await loadSwarm(forceRefresh: true) }
         }
     }
@@ -308,7 +307,7 @@ public struct ConversationActivitySheetView: View {
     // MARK: - Swarm Topology & Shared Notes Section (Board 097)
 
     @ViewBuilder
-    private var swarmTopologySection: some View {
+    private func swarmTopologySection(_ snapshot: ConversationActivitySnapshot) -> some View {
         if let board = snapshot.swarmBoard {
             let repoName = store.activeSummary?.projectSlug.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let branchName = store.activeSummary?.branchName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -331,7 +330,7 @@ public struct ConversationActivitySheetView: View {
                 }
 
                 // Orchestrator Hero Card (Board 097)
-                orchestratorHeroCard(board: board)
+                orchestratorHeroCard(board: board, snapshot)
 
                 // Hairline Topology Connectors + Parallel Worker Cards
                 if !board.members.isEmpty {
@@ -440,7 +439,7 @@ public struct ConversationActivitySheetView: View {
         }
     }
 
-    private func orchestratorHeroCard(board: SwarmBoardPayload) -> some View {
+    private func orchestratorHeroCard(board: SwarmBoardPayload, _ snapshot: ConversationActivitySnapshot) -> some View {
         let taskSummary: String = {
             if !snapshot.tasks.isEmpty {
                 return lang.t(

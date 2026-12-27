@@ -65,6 +65,7 @@ import dev.antigravity.shared.model.ConversationActivityTab
 import dev.antigravity.shared.model.ConversationActivityTask
 import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.SheetListState
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.protocol.CapabilitySupportState
 import dev.antigravity.shared.protocol.HostCapability
@@ -177,9 +178,6 @@ fun ChatHeaderActivityCapsuleButton(
         }
     }
 }
-
-/** The sheet comes up first and asks the computer once it stands. */
-private const val LOAD_DELAY_MS = 450L
 
 /**
  * Background tasks of a conversation, and its agents if it has a swarm (`v2-and-activity`). With both there are two tabs.
@@ -547,7 +545,12 @@ private class ActivityLoad(val failure: SheetListFailure?, val isWorking: Boolea
 private val SheetListState.saysThatItLoads: Boolean
     get() = body == SheetListState.Body.Loading || lastRow == SheetListState.LastRow.Loading
 
-/** Asks the computer for its tasks when the sheet stands, after Retry, and when the computer comes back. */
+/** With rows on the phone the sheet comes up first and asks the computer once it stands. Without any, somebody waits for it. */
+private suspend fun ConversationActivitySnapshot.settleFirst() {
+    if (hasAnyActivity) delay(UeSpec.Wait.SETTLE)
+}
+
+/** Asks the computer for its tasks when the sheet opens, after Retry, and when the computer comes back. */
 @Composable
 private fun rememberRunningTasks(coordinator: AntigravityCoreCoordinator, activity: ConversationActivity): ActivityLoad {
     val cascadeId = activity.cascadeId
@@ -559,6 +562,7 @@ private fun rememberRunningTasks(coordinator: AntigravityCoreCoordinator, activi
     // Before the computer has answered, nobody knows that there are none.
     var hasAsked by remember(cascadeId) { mutableStateOf(false) }
     val latestIsOffline by rememberUpdatedState(activity.isOffline)
+    val latestSnapshot by rememberUpdatedState(activity.snapshot)
     // Only a computer has a list of what runs on it.
     val canAsk = !coordinator.isVerificationMode && isCloud == false && cascadeId.isNotBlank()
 
@@ -568,7 +572,7 @@ private fun rememberRunningTasks(coordinator: AntigravityCoreCoordinator, activi
             return@LaunchedEffect
         }
         try {
-            if (!isRetrying) delay(LOAD_DELAY_MS) else if (latestIsOffline) coordinator.reconnectNow()
+            if (!isRetrying) latestSnapshot.settleFirst() else if (latestIsOffline) coordinator.reconnectNow()
             val client = coordinator.connectionStore.activeClient()
             if (client == null) {
                 failure = coordinator.connectionState.value.failureWithoutClient ?: SheetListFailure(SheetListFailure.Kind.NO_ANSWER)
@@ -608,10 +612,11 @@ private fun rememberSwarmLoad(
     val canAsk = !coordinator.isVerificationMode && cascadeId.isNotBlank()
     var hasAsked by remember(cascadeId) { mutableStateOf(false) }
     var isRetrying by remember(cascadeId) { mutableStateOf(false) }
+    val latestSnapshot by rememberUpdatedState(activity.snapshot)
     // How it ended is in the store: a failure there becomes the last row, only a cancelled one is thrown.
     LaunchedEffect(cascadeId, asksAtOnce, canAsk) {
         if (!canAsk || !asksAtOnce) return@LaunchedEffect
-        delay(LOAD_DELAY_MS)
+        latestSnapshot.settleFirst()
         coordinator.refreshSwarmBoard(cascadeId, forceRefresh = false)
         hasAsked = true
     }

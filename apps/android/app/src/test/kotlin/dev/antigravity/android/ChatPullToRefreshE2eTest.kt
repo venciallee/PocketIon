@@ -341,7 +341,10 @@ class ChatPullToRefreshE2eTest {
             composeRule.waitForIdle()
             // The swipe took long enough for grey bars to show, and those stay for half a second.
             composeRule.onNodeWithTag("chat-loading-messages").assertIsDisplayed()
+            // The messages are composed under them in the meantime: at the end they only have to be shown.
+            composeRule.onNodeWithText("Check deployment status").assertExists()
             composeRule.mainClock.advanceTimeBy(UeSpec.Wait.HOLD)
+            composeRule.onNodeWithTag("chat-loading-messages").assertDoesNotExist()
             composeRule.onNodeWithText("Check deployment status").assertIsDisplayed()
 
             val callsWhileStreaming = getStepsCalls.get()

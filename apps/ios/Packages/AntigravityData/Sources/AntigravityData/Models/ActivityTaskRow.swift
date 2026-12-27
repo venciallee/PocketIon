@@ -137,7 +137,7 @@ public extension ConversationActivityTask {
     ) -> String {
         let state: String? = switch mark(isOffline: isOffline) {
         case .running: PocketIonConversationState.running.voice(language)
-        case .done: status == .cancelled ? nil : language.t("Finished", "已完成")
+        case .done: status == .cancelled ? nil : PocketIonWords.finished(language)
         case .needsYou, .notLive, .failed: nil
         }
         let kindName = switch kind {

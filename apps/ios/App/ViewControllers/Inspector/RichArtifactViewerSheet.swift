@@ -258,7 +258,6 @@ public struct RichArtifactViewerSheet: View {
         let content = missingContent
         return PocketIonLoadingContent(
             isLoading: content == .bars,
-            atOnce: true,
             says: PocketIonComputerWords.connectingTo(computer, lang),
             wayOut: (PocketIonWords.retry(lang), retryLoad)
         ) {

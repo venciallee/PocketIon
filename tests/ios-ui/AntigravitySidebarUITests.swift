@@ -200,6 +200,46 @@ final class AntigravitySidebarUITests: XCTestCase {
         XCTAssertTrue(more.waitForExistence(timeout: 5), "Closing the sidebar closes the rest again")
     }
 
+    /// Only the first rows of a long project move when it opens. All of them have to be there afterwards.
+    @MainActor
+    func testALongProjectClosesAndOpensWithAllItsRows() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.seedExtraUnreadCompletedSessions(count: 44)
+        let app = XCUIApplication()
+        app.launchEnvironment = [
+            "ANTIGRAVITY_BACKEND_URL": "http://127.0.0.1:\(server.port)",
+            "ANTIGRAVITY_CSRF_TOKEN": "uitest-csrf-token",
+            "ANTIGRAVITY_HOST_NAME": "MacBook-Pro-Live",
+            "ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT": "1",
+            "ANTIGRAVITY_UITEST_RESET_STATE": "1",
+            "NO_PROXY": "127.0.0.1,localhost,::1",
+            "no_proxy": "127.0.0.1,localhost,::1"
+        ]
+        app.launch()
+        let open = app.buttons["btn-sidebar"]
+        XCTAssertTrue(open.waitForExistence(timeout: 15))
+        open.tap()
+
+        let arrow = app.buttons["btn-toggle-project-sample_app_ai"]
+        let first = app.buttons["drawer-conv-cid-extra-unread-1"]
+        XCTAssertTrue(arrow.waitForExistence(timeout: 15))
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        let last = app.buttons["drawer-conv-cid-extra-unread-44"]
+
+        arrow.tap()
+        XCTAssertTrue(first.waitForNonExistence(timeout: 4))
+        arrow.tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 4))
+        for _ in 0..<12 where !(last.exists && last.isHittable) { app.swipeUp() }
+        XCTAssertTrue(last.isHittable, "The rows that did not move are there")
+
+        // The title sticks now: what is on the screen goes at once.
+        app.buttons["sticky-btn-toggle-project-sample_app_ai"].tap()
+        XCTAssertTrue(last.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["project-collapsed-count-sample_app_ai"].waitForExistence(timeout: 4))
+    }
+
     /// The sidebar is 320 wide, everything in it ends 16 before that.
     private static let rightLine: CGFloat = 304
 

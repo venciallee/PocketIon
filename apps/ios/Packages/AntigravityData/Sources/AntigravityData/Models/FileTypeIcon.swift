@@ -379,6 +379,18 @@ public enum FileTypeIconResolver {
         return resolveExtension(ext)
     }
 
+    /// `go.mod`, `go.sum`, `go.work` and `go.work.sum` have the icon of a Go module, not the one of their kind.
+    public static func isGoModuleFile(_ pathOrName: String, isDirectory: Bool = false) -> Bool {
+        guard !isDirectory else { return false }
+        let name = sanitizePath(pathOrName).split(separator: "/").last.map { $0.lowercased() }
+        return name.map(["go.mod", "go.sum", "go.work", "go.work.sum"].contains) ?? false
+    }
+
+    /// Files with the same key have the same icon, so a drawn one serves them all.
+    public static func drawingKey(for path: String, isDirectory: Bool = false) -> String {
+        isGoModuleFile(path, isDirectory: isDirectory) ? "go-module" : resolve(path, isDirectory: isDirectory).rawValue
+    }
+
     private static func sanitizePath(_ raw: String) -> String {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if s.hasPrefix("@") {

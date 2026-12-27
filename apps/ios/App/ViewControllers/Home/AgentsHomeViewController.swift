@@ -2128,6 +2128,8 @@ public struct AgentsSidebarDrawerPanelView: View {
     @State private var isPullRefreshing: Bool = false
     /// All pinned conversations instead of the first five. Not stored: closed again with the section and the sidebar.
     @State private var isPinnedOpen: Bool = false
+    /// While a long project opens or closes the list has only its first rows.
+    @State private var partOfProject: DrawerProjectPart?
     @State private var notLiveIds: Set<String> = []
     @State private var renameTargetRow: DrawerConversationRow? = nil
     @State private var renameDraftTitle: String = ""
@@ -2416,6 +2418,11 @@ public struct AgentsSidebarDrawerPanelView: View {
         }
     }
 
+    private struct DrawerProjectPart: Equatable {
+        let projectId: String
+        let rows: Int
+    }
+
     private struct DrawerFlatLayout {
         let entries: [DrawerFlatEntry]
         let stickyIndexMap: DrawerStickyIndexMap
@@ -2459,7 +2466,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                 )
             )
             guard hasVisibleRows else { return }
-            for (rowIndex, row) in group.conversations.enumerated() {
+            for (rowIndex, row) in rowsInList(group.conversations, of: group.id).enumerated() {
                 entries.append(
                     .projectConversation(
                         row: row,
@@ -2684,7 +2691,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                 )
             )
             if !isRecentsCollapsed {
-                for row in recentsRows {
+                for row in rowsInList(recentsRows, of: recentsGroupId) {
                     entries.append(.recentsConversation(row))
                 }
                 sectionRanges.append(
@@ -3789,6 +3796,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                 if usesLiveData { notLiveIds = store.notLiveConversationIds }
                 scheduleDrawerOpenSideEffects(includeOfflineRecovery: true)
             } else {
+                partOfProject = nil
                 sideEffectState.openSideEffectTask?.cancel()
                 sideEffectState.openSideEffectTask = nil
                 preloadCoalescer.reset()
@@ -3870,6 +3878,41 @@ public struct AgentsSidebarDrawerPanelView: View {
         } else {
             withAnimation(AntigravityMotion.inPlace(opens: opens), change)
         }
+    }
+
+    private func discloseProject(_ id: String, rows: Int, opens: Bool, isSticky: Bool) {
+        let toggle = { store.toggleProjectCollapsedPersisted(id) }
+        switch reduceMotion ? .all : DisclosurePlan.of(rows: rows, headerSticks: isSticky) {
+        case .all:
+            partOfProject = nil
+            disclose(opens: opens, toggle)
+        case .atOnce:
+            withoutMotion {
+                partOfProject = nil
+                toggle()
+            }
+        case .first(let count):
+            let part = DrawerProjectPart(projectId: id, rows: count)
+            withoutMotion { partOfProject = part }
+            // One update later, so that the rows that are far away are gone before the others move.
+            Task {
+                withAnimation(AntigravityMotion.inPlace(opens: opens), toggle) {
+                    guard partOfProject == part else { return }
+                    withoutMotion { partOfProject = nil }
+                }
+            }
+        }
+    }
+
+    private func withoutMotion(_ change: () -> Void) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction, change)
+    }
+
+    private func rowsInList(_ rows: [DrawerConversationRow], of projectId: String) -> [DrawerConversationRow] {
+        guard let partOfProject, partOfProject.projectId == projectId else { return rows }
+        return Array(rows.prefix(partOfProject.rows))
     }
 
     private var disclosureTransition: AnyTransition {
@@ -4000,9 +4043,7 @@ public struct AgentsSidebarDrawerPanelView: View {
         isSticky: Bool
     ) -> some View {
         let toggleAction: () -> Void = {
-            disclose(opens: isRecentsCollapsed) {
-                store.toggleProjectCollapsedPersisted(recentsGroupId)
-            }
+            discloseProject(recentsGroupId, rows: recentsCount, opens: isRecentsCollapsed, isSticky: isSticky)
         }
         return HStack(spacing: 0) {
             Button(action: toggleAction) {
@@ -4368,7 +4409,7 @@ public struct AgentsSidebarDrawerPanelView: View {
         return HStack(spacing: 0) {
             Button {
                 if !group.conversations.isEmpty {
-                    disclose(opens: isCollapsed) { store.toggleProjectCollapsedPersisted(group.id) }
+                    discloseProject(group.id, rows: group.conversations.count, opens: isCollapsed, isSticky: isSticky)
                 } else if let onSelectProject {
                     onSelectProject(group.id)
                 } else {
@@ -4490,7 +4531,7 @@ public struct AgentsSidebarDrawerPanelView: View {
 
             if !group.conversations.isEmpty {
                 Button {
-                    disclose(opens: isCollapsed) { store.toggleProjectCollapsedPersisted(group.id) }
+                    discloseProject(group.id, rows: group.conversations.count, opens: isCollapsed, isSticky: isSticky)
                 } label: {
                     SidebarDisclosureChevron(isCollapsed: isCollapsed)
                         .frame(width: 32, height: 44)

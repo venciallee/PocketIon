@@ -28,7 +28,6 @@ import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.GitHubRepoItem
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectSourceKind
-import dev.antigravity.shared.model.UeSpec
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -203,14 +202,13 @@ class PickSheetMemoryTest {
             host.gate = null
             loads.launch { browser.load("/Users/alex/code") }
             waitUntil { !browser.isLoading }
-            delay(UeSpec.Wait.SHOW * 2)
-            assertFalse("grey rows for a folder nobody waits for", browser.isSlow)
 
             // From here on the slow one would say that it failed.
             host.failingMethods["ReadDir"] = HttpStatusCode.GatewayTimeout
             slow.complete(Unit)
             loads.joinAll()
 
+            assertFalse("grey rows for a folder nobody waits for", browser.isLoading)
             assertEquals("/Users/alex/code", browser.path)
             assertNull(browser.failure)
             assertEquals(listOf("ledger-svc"), browser.folders.map { it.name })

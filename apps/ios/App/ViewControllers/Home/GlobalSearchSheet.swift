@@ -148,15 +148,16 @@ struct GlobalSearchSheet: View {
 
     private func search(immediately: Bool) {
         searchTask?.cancel()
-        let pool = GlobalSearchPool(store: store)
         let query = trimmedQuery
         guard !query.isEmpty, !immediately, !store.isVerificationMode else {
-            found = pool.results(for: query)
+            found = GlobalSearchPool(store: store).results(for: query)
             return
         }
         searchTask = Task {
             try? await Task.sleep(for: .seconds(PocketIonSpec.Wait.typingHere))
             guard !Task.isCancelled else { return }
+            // Every conversation is prepared for it, so once after the pause and not for each letter.
+            let pool = GlobalSearchPool(store: store)
             let results = await Task.detached(priority: .userInitiated) { pool.results(for: query) }.value
             guard !Task.isCancelled else { return }
             found = results

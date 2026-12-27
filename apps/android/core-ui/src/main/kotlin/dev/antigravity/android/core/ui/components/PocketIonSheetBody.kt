@@ -2,6 +2,7 @@ package dev.antigravity.android.core.ui.components
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.ExperimentalAnimationApi
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.background
@@ -39,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -67,15 +69,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Grey rows that were seen stay for at least half a second, so that a quick answer doesn't make them flash.
+ * What a sheet shows now, as on a page: an answer that comes within `Wait.show` never meets grey rows. Until then what was
+ * there stays, and at the first opening nothing shows: that is `null`. Grey rows that were seen stay for at least half a
+ * second, so that they don't flash.
  *
  * After Retry there are none: the message stays, with a ring in its button, until the answer.
  */
 @Composable
-internal fun rememberShownState(state: SheetContentState): SheetContentState {
+internal fun rememberShownState(state: SheetContentState): SheetContentState? {
     val isLoading by rememberUpdatedState(state is SheetContentState.Loading)
-    var holds by remember { mutableStateOf(false) }
+    var areGreyRowsDue by remember { mutableStateOf(false) }
+    var areGreyRowsHeld by remember { mutableStateOf(false) }
     var retried by remember { mutableStateOf<SheetContentState.Failed?>(null) }
+    val before = remember { ShownBefore() }
     LaunchedEffect(retried) {
         if (retried == null) return@LaunchedEffect
         // The list may start to load a moment after the tap.
@@ -84,18 +90,24 @@ internal fun rememberShownState(state: SheetContentState): SheetContentState {
         retried = null
     }
     LaunchedEffect(Unit) {
-        snapshotFlow { isLoading }.collect { loads ->
-            if (loads && retried == null) {
-                holds = true
-                delay(UeSpec.Wait.HOLD)
-                holds = false
-            }
+        val waits = snapshotFlow { isLoading && retried == null }
+        while (true) {
+            waits.first { it }
+            val cameSoon = withTimeoutOrNull(UeSpec.Wait.SHOW) { waits.first { !it } } != null
+            if (cameSoon) continue
+            areGreyRowsDue = true
+            areGreyRowsHeld = true
+            delay(UeSpec.Wait.HOLD)
+            areGreyRowsHeld = false
+            waits.first { !it }
+            areGreyRowsDue = false
         }
     }
     val stays = retried
-    return when {
+    val shown = when {
         stays != null && state is SheetContentState.Loading -> stays.copy(isRetrying = true)
-        holds -> SheetContentState.Loading
+        areGreyRowsHeld || (areGreyRowsDue && state is SheetContentState.Loading) -> SheetContentState.Loading
+        state is SheetContentState.Loading -> before.state
         state is SheetContentState.Failed -> state.copy(
             onRetry = {
                 retried = state
@@ -104,29 +116,44 @@ internal fun rememberShownState(state: SheetContentState): SheetContentState {
         )
         else -> state
     }
+    before.state = shown.takeUnless { it is SheetContentState.Loading }
+    return shown
+}
+
+/** Not state: it only matters for the next wait. */
+private class ShownBefore {
+    var state: SheetContentState? = null
 }
 
 /** Everything between a sheet's header and what is pinned. */
 @OptIn(ExperimentalAnimationApi::class)
 @Composable
 internal fun SheetBody(
-    shown: SheetContentState,
+    /** `null`: nothing yet, see [rememberShownState]. */
+    shown: SheetContentState?,
     listState: LazyListState,
     place: SheetPlace,
     skeleton: SheetSkeleton,
     loadingWhat: String,
     lastRow: SheetLastRow?,
     hasPinned: Boolean,
+    /** The sheet gives the body all the room there is. Without that it is as high as what is in it. */
+    fills: Boolean,
     tags: SheetTags,
     onRefresh: (suspend () -> Unit)?,
     content: SheetListScope.() -> Unit,
 ) {
-    updateTransition(shown, label = "sheet-state").Crossfade(
-        animationSpec = tween(PocketIonPopupSpec.contentFade),
+    val transition = updateTransition(shown, label = "sheet-state")
+    val isQuickAnswer = transition.currentState == null && shown !is SheetContentState.Loading
+    transition.Crossfade(
+        // An answer that is there before the grey rows has nothing to fade from.
+        animationSpec = if (isQuickAnswer) snap() else tween(PocketIonPopupSpec.contentFade),
         // Only another kind of content fades. New words in the same message, or a new Retry, don't.
-        contentKey = { it::class },
+        contentKey = { state -> state?.let { it::class } },
     ) { target ->
         when (target) {
+            // The grey rows have their room already, so the sheet doesn't move when they come.
+            null -> if (!fills) SheetSkeletonRows(skeleton, loadingWhat, tags, isSeen = false)
             is SheetContentState.Loading -> SheetSkeletonRows(skeleton, loadingWhat, tags)
             is SheetContentState.Content -> if (onRefresh == null) {
                 SheetRowsList(listState, lastRow, hasPinned, tags, content)
@@ -294,7 +321,7 @@ private fun LastRowWords(text: String, align: TextAlign, modifier: Modifier = Mo
 
 /** Grey rows, where the real ones will be. */
 @Composable
-private fun SheetSkeletonRows(skeleton: SheetSkeleton, what: String, tags: SheetTags) {
+private fun SheetSkeletonRows(skeleton: SheetSkeleton, what: String, tags: SheetTags, isSeen: Boolean = true) {
     val style = LocalPocketIonStyle.current
     val spacing = style.spacing
     // The rows are silent, so the title that is already there is said with them.
@@ -307,9 +334,12 @@ private fun SheetSkeletonRows(skeleton: SheetSkeleton, what: String, tags: Sheet
             .verticalScroll(rememberScrollState(), enabled = false)
             .navigationBarsPadding()
             .padding(top = PocketIonPopupSpec.underHeader / 2, bottom = PocketIonPopupSpec.pinnedBottom)
+            .alpha(if (isSeen) 1f else 0f)
             .clearAndSetSemantics {
-                contentDescription = spoken
-                testTag = tags.skeleton
+                if (isSeen) {
+                    contentDescription = spoken
+                    testTag = tags.skeleton
+                }
             },
     ) {
         if (skeleton.tabs) {

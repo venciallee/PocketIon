@@ -74,7 +74,7 @@ data class SheetAction(
 
 /** What the sheet shows under its header. The frame draws all of it except the rows. */
 sealed interface SheetContentState {
-    /** Grey rows, at once. */
+    /** Grey rows, if it takes longer than `Wait.show`. */
     data object Loading : SheetContentState
     data object Content : SheetContentState
 
@@ -269,13 +269,13 @@ private class SheetHeight(val modifier: Modifier, val bodyFills: Boolean)
 /**
  * How high the content is made; Material does the rest.
  *
- * A list keeps the full height behind grey rows, a message and a search, so it stands at half, can be pulled up, and
- * doesn't move when one takes the place of the other. With few rows it is only as high as they are, but doesn't fall
- * under the half it stood at, also when a section of it closes. A short sheet shows a message as high as its grey rows
- * were, and at least half the screen.
+ * A list keeps the full height behind grey rows, a message and a search, and while nothing shows yet, so it stands at
+ * half, can be pulled up, and doesn't move when one takes the place of the other. With few rows it is only as high as they
+ * are, but doesn't fall under the half it stood at, also when a section of it closes. A short sheet shows a message as high
+ * as its grey rows were, and at least half the screen.
  */
 @Composable
-private fun rememberSheetHeight(place: SheetPlace, kind: SheetKind, shown: SheetContentState, isFull: Boolean): SheetHeight {
+private fun rememberSheetHeight(place: SheetPlace, kind: SheetKind, shown: SheetContentState?, isFull: Boolean): SheetHeight {
     val hasMessage = shown is SheetContentState.Empty || shown is SheetContentState.Failed
     val fills = isFull || kind == SheetKind.Form ||
         (kind == SheetKind.List && shown !is SheetContentState.Content)
@@ -288,7 +288,7 @@ private fun rememberSheetHeight(place: SheetPlace, kind: SheetKind, shown: Sheet
             Modifier.standsAt(isExact = true) { memory.loadingHeight.coerceAtLeast(place.fullHeight / 2 - handle) },
             bodyFills = true,
         )
-        kind == SheetKind.Short && shown is SheetContentState.Loading ->
+        kind == SheetKind.Short && (shown == null || shown is SheetContentState.Loading) ->
             SheetHeight(Modifier.onSizeChanged { memory.loadingHeight = it.height }, bodyFills = false)
         kind == SheetKind.List -> SheetHeight(
             Modifier.standsAt(isExact = false, onMeasured = { memory.tallest = maxOf(memory.tallest, it) }) {

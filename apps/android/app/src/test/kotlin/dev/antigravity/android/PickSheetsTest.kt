@@ -508,7 +508,7 @@ class PickSheetsTest {
             host.answerWithBranches()
             host.gate = answer
             showLiveBranches(host)
-            assertEquals(1, count("branch-picker-skeleton"))
+            waitFor("branch-picker-skeleton")
             composeRule.onNodeWithContentDescription("ledger-svc, Loading branches").assertIsDisplayed()
             composeRule.onNodeWithTag("home-branch-new-worktree-toggle").assertIsDisplayed()
 

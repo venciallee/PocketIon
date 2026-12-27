@@ -46,7 +46,6 @@ data class PocketIonWayOut(val text: String, val onClick: () -> Unit)
  * Pass `isLoading = true` only while there is nothing to show. What is there already stays, and is refreshed in place.
  * Content that makes room for other content (another folder) stays for the 300 ms, too, so [content] keeps what it had.
  *
- * @param atOnce in a sheet: its own way up takes the time in which nothing shows
  * @param says `UeWords.connectingTo(computer, language)`. null where the page says the name of the computer already
  * @param wayOut Retry or Cancel. Leaving the page never stops the work
  * @param placeholder [PocketIonSkeletonListCard] for a list, a ring of `UeSpec.Ring.ALONE` for one thing
@@ -56,14 +55,13 @@ data class PocketIonWayOut(val text: String, val onClick: () -> Unit)
 fun PocketIonLoadingContent(
     isLoading: Boolean,
     modifier: Modifier = Modifier,
-    atOnce: Boolean = false,
     says: String? = null,
     wayOut: PocketIonWayOut? = null,
     alignment: Alignment = Alignment.TopCenter,
     placeholder: @Composable () -> Unit,
     content: @Composable () -> Unit,
 ) {
-    val loading = rememberPocketIonLoadingState(isLoading = isLoading, atOnce = atOnce)
+    val loading = rememberPocketIonLoadingState(isLoading = isLoading)
     Box(modifier = modifier) {
         if (loading.isWaiting && !loading.keepsContent) {
             PocketIonWaitingRoom(
@@ -160,32 +158,32 @@ class PocketIonLoadingState internal constructor(
  * Use this and no `key` around the call: with one, the chat crashed when a conversation and its suggestions came in one step.
  */
 @Composable
-fun rememberPocketIonLoadingState(isLoading: Boolean, atOnce: Boolean = false, of: Any? = null): PocketIonLoadingState {
+fun rememberPocketIonLoadingState(isLoading: Boolean, of: Any? = null): PocketIonLoadingState {
     val scope = rememberCoroutineScope()
-    val wait = remember(scope, of) { LoadingWait(scope = scope, showsAtOnce = isLoading && atOnce) }
+    val wait = remember(scope, of) { LoadingWait(scope) }
 
-    LaunchedEffect(wait, isLoading, atOnce, wait.attempt) {
-        if (isLoading) wait.run(atOnce) else wait.finish()
+    LaunchedEffect(wait, isLoading, wait.attempt) {
+        if (isLoading) wait.run() else wait.finish()
     }
     return remember(wait, isLoading) { PocketIonLoadingState(isLoading = isLoading, wait = wait) }
 }
 
 /** One wait and its clock. The clock is `delay`, so a test can turn it. */
 @Stable
-internal class LoadingWait(private val scope: CoroutineScope, showsAtOnce: Boolean) {
-    var phase by mutableStateOf(if (showsAtOnce) LoadingPhase.SHOWS else LoadingPhase.NOTHING)
+internal class LoadingWait(private val scope: CoroutineScope) {
+    var phase by mutableStateOf(LoadingPhase.NOTHING)
         private set
-    var isHeld by mutableStateOf(showsAtOnce)
+    var isHeld by mutableStateOf(false)
         private set
     var hasShownContent by mutableStateOf(false)
         private set
     var attempt by mutableIntStateOf(0)
-    val contentAlpha = Animatable(if (showsAtOnce) 0f else 1f)
+    val contentAlpha = Animatable(1f)
 
     private var isOver = true
     private var hold: Job? = null
 
-    suspend fun run(atOnce: Boolean) {
+    suspend fun run() {
         // Bars that are still there from a moment ago stay: they don't go and come back.
         val goesOn = !isOver && phase != LoadingPhase.NOTHING
         val neverLeft = goesOn && contentAlpha.value == 0f
@@ -193,7 +191,7 @@ internal class LoadingWait(private val scope: CoroutineScope, showsAtOnce: Boole
         var waitedMs = if (goesOn) UeSpec.Wait.SHOW else 0L
         isOver = false
         while (true) {
-            val now = LoadingPhase.at(waitedMs, atOnce)
+            val now = LoadingPhase.at(waitedMs)
             if (now != LoadingPhase.NOTHING && !hasShown) {
                 hasShown = true
                 holdBars()

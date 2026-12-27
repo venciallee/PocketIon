@@ -24,8 +24,6 @@ struct AddContextBrowsePage: View {
     @State private var listsFolders = false
     @State private var found = WorkspaceFileSearchResult.empty
     @State private var isLoading = true
-    /// Grey rows only when the answer takes a moment: a folder that was open before is there at once.
-    @State private var showsGrey = false
     /// From the tap on Retry until the answer is there.
     @State private var isRetrying = false
     @State private var isShowingSignIn = false
@@ -156,7 +154,6 @@ struct AddContextBrowsePage: View {
     private func state(_ body: SheetListState.Body, hasCurrentFolder: Bool) -> PocketIonSheetState {
         // The folder itself can still be attached.
         if body == .empty && hasCurrentFolder { return .content }
-        if body == .loading && !showsGrey && !isRetrying { return .content }
         return PocketIonSheetState(body, empty: emptyWords, signIn: signIn, retry: retry)
     }
 
@@ -332,19 +329,9 @@ struct AddContextBrowsePage: View {
         isLoading = true
         let asked = retries
         let isRetry = asked != answeredRetries
-        let grey = Task {
-            do {
-                try await Task.sleep(for: .seconds(PocketIonSpec.Wait.show))
-                showsGrey = true
-            } catch {
-                return // The answer was quicker.
-            }
-        }
         defer {
-            grey.cancel()
             if !Task.isCancelled {
                 isLoading = false
-                showsGrey = false
                 // Typing cuts a read short, and then the next one is the answer to Retry.
                 if isRetry {
                     answeredRetries = asked

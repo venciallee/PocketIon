@@ -114,7 +114,7 @@ private val ConversationActivityTask.computersOwnTime: String?
 public fun ConversationActivityTask.titleVoice(isOffline: Boolean, language: AppLanguage): String {
     val state = when (mark(isOffline)) {
         ActivityTaskMark.RUNNING -> UeConversationState.RUNNING.voice(language)
-        ActivityTaskMark.DONE -> language.t("Finished", "已完成").takeIf { status != CortexStepStatus.CANCELLED }
+        ActivityTaskMark.DONE -> UeWords.finished(language).takeIf { status != CortexStepStatus.CANCELLED }
         else -> null
     }
     val kindName = when (kind) {
