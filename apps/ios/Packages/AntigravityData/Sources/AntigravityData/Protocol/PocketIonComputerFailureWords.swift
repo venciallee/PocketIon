@@ -49,8 +49,9 @@ public enum PocketIonComputerFailureWords: Sendable {
         case .interactionRejected:
             return refusedThisAction(computer, language)
         case .interactionRejectedDetail(let detail):
-            let said = detail.trimmingCharacters(in: .whitespacesAndNewlines)
-            return said.isEmpty ? refusedThisAction(computer, language) : said
+            // Most of them are the app's own notes: nothing was sent, or the request is another one by now.
+            return PocketIonStoredErrorWords.why(detail, computer: computer, language, isCloudRelay: isCloudRelay)
+                ?? refusedThisAction(computer, language)
         case .httpError(let statusCode, let body):
             return httpSentence(rpcError, statusCode: statusCode, body: body, computer: computer, language: language)
         }

@@ -564,7 +564,7 @@ public struct QueuedDimmedUserBubbleView: View, Equatable {
                             "点击或长按以编辑或撤回。"
                         )
                     )
-                    .accessibilityAction(named: Text(lang.t("Edit", "编辑"))) {
+                    .accessibilityAction(named: Text(PocketIonWords.edit(lang))) {
                         AntigravityHaptics.selection()
                         onEdit(item)
                     }
@@ -593,7 +593,7 @@ public struct QueuedDimmedUserBubbleView: View, Equatable {
             AntigravityHaptics.selection()
             onEdit(item)
         } label: {
-            Label(lang.t("Edit", "编辑"), systemImage: "pencil")
+            Label(PocketIonWords.edit(lang), systemImage: "pencil")
         }
         .accessibilityIdentifier("btn-queued-bubble-edit-\(item.id)")
 

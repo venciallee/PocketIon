@@ -144,8 +144,8 @@ internal enum CommandRiskAnalyzer {
                     id: "risk-container",
                     slot: .amber,
                     iconName: "shippingbox.fill",
-                    title: lang.t("Runs container", "运行容器"),
-                    detail: lang.t("Runs a Docker container on the computer", "在电脑上运行 Docker 容器")
+                    title: PocketIonWords.runsContainer(lang),
+                    detail: PocketIonWords.runsContainerLine(lang)
                 )
             )
         }
@@ -725,7 +725,7 @@ internal struct McpToolStepCardView: View {
                         minHeight: PocketIonSpacing.streamCardMinHeight,
                         trailingInset: PocketIonSpacing.rowTrailingInset
                     ) {
-                        Text(mcp.isError ? lang.t("Failed", "失败") : lang.t("Done", "已完成"))
+                        Text(mcp.isError ? PocketIonConversationState.failed.word(lang) ?? "" : PocketIonWords.finished(lang))
                             .pocketIonFont(.caption1, maxPointSize: 14)
                             .fontWeight(.semibold)
                             .foregroundStyle(
@@ -905,10 +905,7 @@ public struct StepInlineApprovalCardView: View {
                 ? ApprovalDisplayFormatter.remembersPatternLabel(spec: spec, displayedSubject: detail)
                 : nil
             let cautionNote = isUnsandboxed
-                ? lang.t(
-                    "Runs outside the sandbox with full network and disk access",
-                    "将在沙箱外运行，并拥有完整的网络与磁盘访问权限"
-                )
+                ? PocketIonWords.outsideSandbox(lang)
                 : spec?.reason
             return CardDescriptor(
                 title: title,
@@ -1187,7 +1184,12 @@ public struct StepInlineApprovalCardView: View {
         }()
         let submitting = store.submittingApproval(for: step)
         let failureMessage = store.approvalFailureMessage(for: step).map {
-            PocketIonStoredErrorWords.unanswered($0, computer: store.openConversationComputerName(lang), lang)
+            PocketIonStoredErrorWords.unanswered(
+                $0,
+                computer: store.openConversationComputerName(lang),
+                lang,
+                isCloudRelay: store.isOverRelay
+            )
         }
         let isDocked = (presentationStyle == .docked)
         let cardCornerRadius: CGFloat = isDocked ? PocketIonRadii.dock : PocketIonRadii.card

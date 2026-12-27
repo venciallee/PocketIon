@@ -29,17 +29,19 @@ extension AntigravitySessionStore {
 
     /// Why there is no connection. The note itself is English, is compared by the app, and carries codes.
     func connectionErrorReason(_ lang: AppLanguage) -> String {
-        let note = connectionErrorText ?? ""
-        if note.hasPrefix("Invalid ") { return PairingScan.Notice.foreignCode.text(lang) }
-        if note.contains("Cloud state sync failed") {
-            return PocketIonWords.couldnt(lang.t("refresh Cloud", "刷新云端"), lang)
-        }
-        return ConnectionPowerPolicy.formatConciseOfflineReason(
-            isDeviceNetworkReachable: isDeviceNetworkReachable,
-            requiresCloudSignIn: isCloudReauthRequired,
-            errorText: note,
-            isChinese: lang.isChinese
-        )
+        hasPairedBackend
+            ? PocketIonConnectionErrorWords.reason(
+                connectionErrorText,
+                isDeviceNetworkReachable: isDeviceNetworkReachable,
+                requiresCloudSignIn: isCloudReauthRequired,
+                lang
+            )
+            : PocketIonConnectionErrorWords.pairing(
+                connectionErrorText,
+                computer: activeHost.hostname,
+                isDeviceNetworkReachable: isDeviceNetworkReachable,
+                lang
+            )
     }
 
     var isSelectedDeviceCloud: Bool {
@@ -1139,7 +1141,8 @@ public struct AgentsHomeViewController: View {
             failure = AntigravitySessionStore.conciseBatchApprovalFailureReason(
                 rawReason,
                 computer: store.summaries.first { $0.cascadeId == cid }.map { store.computerName(of: $0, lang) },
-                lang
+                lang,
+                isCloudRelay: store.isOverRelay
             )
             isOpen = true
         case .changed:
@@ -1165,7 +1168,7 @@ public struct AgentsHomeViewController: View {
     ) -> some View {
         let visibleUnread = Array(summaries.prefix(rowLimit))
         let overflowCount = summaries.count - visibleUnread.count
-        let title = lang.t("Unread", "未读")
+        let title = PocketIonConversationState.unread.voice(lang) ?? ""
 
         return VStack(alignment: .leading, spacing: HomeListMetrics.blockGap) {
             HomeListHead(
@@ -1251,7 +1254,7 @@ public struct AgentsHomeViewController: View {
                 fallback = PocketIonConversationState.failed.word(lang) ?? ""
             } else {
                 let rawSub = summary.statusSubtitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                fallback = rawSub.isEmpty ? lang.t("Completed", "已完成") : rawSub
+                fallback = rawSub.isEmpty ? PocketIonWords.finished(lang) : rawSub
             }
             return selectedHost == .allHosts ? "\(envLabel) · \(fallback)" : fallback
         }()
@@ -1280,7 +1283,7 @@ public struct AgentsHomeViewController: View {
         rowLimit: Int
     ) -> some View {
         let visibleRunning = Array(summaries.prefix(rowLimit))
-        let title = lang.t("Running", "运行中")
+        let title = PocketIonConversationState.running.voice(lang) ?? ""
 
         return VStack(alignment: .leading, spacing: HomeListMetrics.blockGap) {
             HomeListHead(
@@ -1423,8 +1426,8 @@ public struct AgentsHomeViewController: View {
         let ids = rows.map(\.cascadeId)
         let title: String = switch section {
         case .waiting: PocketIonWords.needsYou(lang)
-        case .unread: lang.t("Unread", "未读")
-        case .running: lang.t("Running", "运行中")
+        case .unread: PocketIonConversationState.unread.voice(lang) ?? ""
+        case .running: PocketIonConversationState.running.voice(lang) ?? ""
         }
         let closeId: String = switch section {
         case .waiting: "btn-close-approvals-sheet"
@@ -3229,20 +3232,13 @@ public struct AgentsSidebarDrawerPanelView: View {
         return AntigravityCloudDetector.noProjectDisplayName
     }
 
-    private func copyTextWithToast(_ value: String, label: String) {
+    private func copyProjectName(_ value: String) {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         #if canImport(UIKit)
         UIPasteboard.general.string = trimmed
         #endif
-        store.postActionFeedback(
-            ActionFeedback(
-                kind: .general,
-                textEn: PocketIonWords.copied(label, .english),
-                textZh: PocketIonWords.copied(label, .zhHans),
-                tone: .success
-            )
-        )
+        store.postActionFeedback(.copied(what: "Project name", "项目名称"))
     }
 
     private func computeStructuralScopeKey() -> Int {
@@ -4154,8 +4150,8 @@ public struct AgentsSidebarDrawerPanelView: View {
                 PocketIonStateCard(
                     systemImage: isArchive ? "archivebox" : "line.3.horizontal.decrease",
                     title: isArchive
-                        ? lang.t("No archived conversations", "暂无已归档对话")
-                        : lang.t("No matching conversations", "暂无符合条件的对话"),
+                        ? PocketIonWords.noArchived(lang)
+                        : PocketIonWords.noMatching(lang),
                     actionTitle: lang.t("Show all conversations", "显示全部对话"),
                     actionIdentifier: "btn-sidebar-clear-filter"
                 ) {
@@ -4452,7 +4448,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                 }
 
                 Button {
-                    copyTextWithToast(group.displayName, label: lang.t("project name", "项目名称"))
+                    copyProjectName(group.displayName)
                 } label: {
                     Label(lang.t("Copy project name", "复制项目名称"), systemImage: "doc.on.doc")
                 }
@@ -4597,7 +4593,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                     : lang.t("\(bgCount) tasks running", "\(bgCount) 个后台任务运行中")
             )
         } else if row.status == .inProgress || row.status == .pending || row.hasRunningSubagents {
-            metaParts.append(lang.t("Running", "运行中"))
+            metaParts.append(PocketIonConversationState.running.voice(lang) ?? "")
         } else if let model = summary?.modelLabel, !model.isEmpty {
             metaParts.append(model)
         }
@@ -4762,7 +4758,7 @@ public struct AgentsSidebarDrawerPanelView: View {
             PocketIonRingSpinner(
                 isAnimated: isVisible && (!store.isVerificationMode || store.isLiveBackendConnected),
                 size: PocketIonSpec.Ring.inline,
-                label: lang.t("Running", "运行中")
+                label: PocketIonConversationState.running.voice(lang) ?? ""
             )
             .accessibilityIdentifier("loading-four-dots-\(row.id)")
         } else if row.statusCategory == .failed {
@@ -5435,7 +5431,7 @@ private struct HomeComposerDockSection: View {
                 )
                 store.composerWorkflowCommand = nil
                 let cleanTitle = String(combinedPrompt.prefix(48))
-                let fallbackTitle = attachments.first?.label ?? language.t("New Conversation", "新建对话")
+                let fallbackTitle = attachments.first?.label ?? PocketIonWords.newConversation(language)
                 let branchSelection = store.homeBranchSelectionByProjectId[resolvedProjectSlug]
                 let resolvedBranchNameForSend: String? = {
                     if let explicit = branchSelection?.branchName.trimmingCharacters(in: .whitespacesAndNewlines),

@@ -132,13 +132,73 @@ extension AntigravityInteractiveUITests {
         assertNowhere(["桌面端", "电脑端"], in: app)
     }
 
-    /// The refused answer names the computer, and the answer for the whole conversation is never cut: it takes the width
-    /// it needs, and where both have no room "Always allow" goes under it.
+    /// The cross of the banner in a chat has no word on the screen, only for VoiceOver, and is as big as a finger.
+    @MainActor
+    func testTheFailureInAChatHasACrossThatClosesIt() throws {
+        let app = openWordState("chat-not-loaded")
+        assertSays(["Couldn’t load the messages"], in: app)
+        XCTAssertTrue(app.buttons["chat-inline-error-retry"].firstMatch.exists)
+        let close = app.buttons["chat-inline-error-dismiss"].firstMatch
+        XCTAssertEqual(close.label, "Close")
+        XCTAssertGreaterThanOrEqual(min(close.frame.width, close.frame.height), 43.5)
+        XCTAssertFalse(app.staticTexts["Close"].exists)
+        attachScreenshot(named: "ChatNotLoaded")
+        close.tap()
+        XCTAssertTrue(waitForNonExistence(close, timeout: 5))
+    }
+
+    /// Nobody retries before the first computer is paired, so Welcome says why it didn't work and what to do.
+    @MainActor
+    func testAFailedPairingSaysWhichComputerAndWhatToDo() throws {
+        for (language, reason) in [
+            ("en", "Couldn’t connect to Studio Mac · It didn’t answer. Check that Remote Control is on, then retry."),
+            ("zh-Hans", "无法连接 Studio Mac · 它没有回应。请确认已开启 Remote Control，然后重试。"),
+        ] {
+            let app = openWordState("pairing-failed", language: language, largeText: language == "en")
+            let said = app.staticTexts["welcome-error-reason"].firstMatch
+            XCTAssertTrue(said.waitForExistence(timeout: 10))
+            XCTAssertEqual(said.label, reason)
+            XCTAssertTrue(app.buttons["btn-welcome-retry-connection"].firstMatch.isHittable)
+            attachScreenshot(named: "PairingFailed_\(language)")
+        }
+    }
+
+    /// Nothing has expired when nobody has signed in yet.
+    @MainActor
+    func testAPairingWithoutASignInAsksForOne() throws {
+        let app = openWordState("pairing-without-sign-in")
+        let said = app.staticTexts["welcome-error-reason"].firstMatch
+        XCTAssertTrue(said.waitForExistence(timeout: 10))
+        XCTAssertEqual(said.label, "Sign in to Google to connect")
+        app.buttons["btn-welcome-get-started"].firstMatch.tap()
+        assertSays(["Sign in with Google, or scan a new QR code."], in: app)
+        XCTAssertTrue(app.buttons["btn-welcome-google-signin"].firstMatch.waitForExistence(timeout: 5))
+        assertNowhere(["expired", "again"], in: app)
+    }
+
+    @MainActor
+    func testAnOfflineComputerIsCalledOfflineOnceInSettings() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-verify", "settings", "--ui-appearance", "dark", "--ui-language", "en"]
+        app.launch()
+        let computers = app.buttons["row-settings-hosts"].firstMatch
+        XCTAssertTrue(computers.waitForExistence(timeout: 10))
+        scrollUntilHittable(computers, in: app, maxSwipes: 6)
+        computers.tap()
+        let row = app.buttons["settings-host-studio-pc-local"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 6))
+        XCTAssertTrue(row.label.contains("Offline · Connect to sync"), row.label)
+        XCTAssertEqual(row.label.components(separatedBy: "Offline").count, 2, row.label)
+        attachScreenshot(named: "OfflineComputer")
+    }
+
+    /// The refused answer names the computer, and the answer for the whole conversation has the width its words need.
+    /// Where both have no room "Always allow" goes under it.
     @MainActor
     func testARequestSaysItsWholeAnswersAndWhoRefusedOne() throws {
         for (language, here, always, refused) in [
-            ("en", "Allow in this conversation", "Always allow", "Couldn’t answer the request · "),
-            ("zh-Hans", "本对话内允许", "始终允许", "无法回应这条请求 · "),
+            ("en", "Allow in this conversation", "Always allow", "Couldn’t answer the request · Studio Mac refused access"),
+            ("zh-Hans", "本对话内允许", "始终允许", "无法回应这条请求 · Studio Mac 拒绝了访问"),
         ] {
             for largeText in [false, true] {
                 let app = openWordState("approvals", language: language, largeText: largeText)
@@ -149,8 +209,10 @@ extension AntigravityInteractiveUITests {
                 XCTAssertEqual(second.label, always)
                 let isUnder = second.frame.minY >= first.frame.maxY - 1
                 XCTAssertTrue(isUnder || first.frame.maxX <= second.frame.minX, "They don't lie on each other")
-                if !isUnder, language == "en" {
-                    XCTAssertGreaterThan(first.frame.width, second.frame.width + 40, "The longer one has its own width")
+                if !largeText {
+                    for button in [first, second] {
+                        XCTAssertGreaterThanOrEqual(button.frame.width, width(of: button.label), "Cut: \(button.label)")
+                    }
                 }
                 assertBannerSays([refused], in: app)
                 assertNowhere(["403", "HTTP", "host", "主机"], in: app)
@@ -160,6 +222,11 @@ extension AntigravityInteractiveUITests {
     }
 
     // MARK: - Helpers
+
+    /// How wide the words of a small button are at the usual text size.
+    private func width(of words: String) -> CGFloat {
+        (words as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: 15, weight: .semibold)]).width
+    }
 
     private func openWordState(
         _ state: String,

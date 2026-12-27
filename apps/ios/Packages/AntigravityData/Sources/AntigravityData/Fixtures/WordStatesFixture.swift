@@ -34,6 +34,9 @@ public enum WordStateScene: String, CaseIterable, Sendable {
     case projectOffline = "project-offline"
     case projectComputer = "project-computer"
     case approvals
+    case chatNotLoaded = "chat-not-loaded"
+    case pairingFailed = "pairing-failed"
+    case pairingWithoutSignIn = "pairing-without-sign-in"
 
     public static let artifactPath = "/Users/dev/code/ledger-svc/notes.bin"
 
@@ -153,7 +156,14 @@ extension AntigravitySessionStore {
             )
         case .approvals:
             guard let refused = WordStateScene.approvalSteps.last else { return }
+            activeHost.channel = .directHost
             approvalFailureByKey[Self.approvalStateKey(cascadeId: refused.cascadeId, step: refused)] = "HTTP 403: forbidden"
+        case .chatNotLoaded:
+            stepLoadErrorText = PocketIonAppNotes.stepsNotLoaded
+        case .pairingFailed:
+            showWelcome("Connection failed: Could not connect to the server.")
+        case .pairingWithoutSignIn:
+            showWelcome("Google Sign-In required: sign in once to pair with \(computer).")
         case .planEmpty:
             showArtifacts([])
         case .planWithoutText:
@@ -174,6 +184,14 @@ extension AntigravitySessionStore {
         isVerificationMode = false
         hasPairedBackend = true
         automations = []
+    }
+
+    private func showWelcome(_ note: String) {
+        isVerificationMode = false
+        hasPairedBackend = false
+        isInitialSessionCheckComplete = true
+        lastScannedRelayURL = "https://antigravity.google.com/r/11111111-2222-3333-4444-555555555555"
+        connectionErrorText = note
     }
 
     private func showArtifacts(_ artifacts: [ArtifactSnapshot]) {

@@ -37,7 +37,6 @@ public struct AntigravityWelcomeView: View {
     @State private var isShowingSettingsSheet: Bool = false
     @State private var activeModalSheet: WelcomeModalSheet? = nil
     @State private var shouldClearGoogleCookiesOnSignIn: Bool = false
-    @State private var isErrorBannerExpanded: Bool = true
     #if canImport(UIKit)
     @State private var popGestureHandler = InteractivePopGestureHandler()
     #endif
@@ -76,6 +75,10 @@ public struct AntigravityWelcomeView: View {
                 || store.connectionStatusText.contains("Expired")
                 || (store.connectionErrorText?.lowercased().contains("unauthorized") ?? false)
                 || (store.connectionErrorText?.lowercased().contains("expired") ?? false))
+    }
+
+    private var isSignInMissing: Bool {
+        PocketIonConnectionErrorWords.isSignInMissing(store.connectionErrorText)
     }
 
     /// The computer whose sign-in is meant, when it has a name.
@@ -450,59 +453,39 @@ public struct AntigravityWelcomeView: View {
         }
     }
 
-    // MARK: - Inline Collapsible Coral Error Card (Board 008)
+    // MARK: - Why it didn’t connect
 
     private func welcomeErrorBannerCard(
         title: String,
         showsRetryButton: Bool
     ) -> some View {
         VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-            Button {
-                AntigravityHaptics.selection()
-                withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
-                    isErrorBannerExpanded.toggle()
-                }
-            } label: {
-                HStack(alignment: .center, spacing: PocketIonSpacing.s8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
-                        .foregroundStyle(PocketIonAccentSlot.coral.textColor)
-                        .accessibilityHidden(true)
+            HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
+                    .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+                    .accessibilityHidden(true)
 
-                    Text(title)
-                        .pocketIonFont(.footnoteSemibold, maxPointSize: 16)
-                        .foregroundStyle(PocketIonAccentSlot.coral.textColor)
-                        .multilineTextAlignment(.leading)
-                        .lineLimit(isErrorBannerExpanded ? nil : 2)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Spacer(minLength: PocketIonSpacing.s4)
-
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
-                        .foregroundStyle(PocketIonAccentSlot.coral.textColor)
-                        .rotationEffect(.degrees(isErrorBannerExpanded ? 180 : 0))
-                        .animation(AntigravityMotion.chevronRotate(reduceMotion: reduceMotion), value: isErrorBannerExpanded)
-                        .accessibilityHidden(true)
-                }
-                .contentShape(Rectangle())
+                Text(title)
+                    .pocketIonFont(.footnoteSemibold, maxPointSize: 16)
+                    .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("welcome-error-reason")
             }
-            .buttonStyle(.plain)
 
-            if isErrorBannerExpanded {
-                if showsRetryButton {
-                    PocketIonCapsuleButton(
-                        PocketIonWords.retry(lang),
-                        systemImage: "arrow.clockwise",
-                        role: .secondary,
-                        size: .compact,
-                        accessibilityIdentifier: "btn-welcome-retry-connection"
-                    ) {
-                        store.connectionErrorText = nil
-                        let retryTarget = store.lastScannedRelayURL
-                        Task {
-                            await initiateCloudRelayConnection(targetInput: retryTarget)
-                        }
+            if showsRetryButton {
+                PocketIonCapsuleButton(
+                    PocketIonWords.retry(lang),
+                    systemImage: "arrow.clockwise",
+                    role: .secondary,
+                    size: .compact,
+                    accessibilityIdentifier: "btn-welcome-retry-connection"
+                ) {
+                    store.connectionErrorText = nil
+                    let retryTarget = store.lastScannedRelayURL
+                    Task {
+                        await initiateCloudRelayConnection(targetInput: retryTarget)
                     }
                 }
             }
@@ -523,7 +506,7 @@ public struct AntigravityWelcomeView: View {
     private var connectRemoteHostCard: some View {
         let showGoogleSignInFirst = isSessionExpired || hasRelayRetryAction
         let cardShape = RoundedRectangle(cornerRadius: PocketIonSpec.Corner.box, style: .continuous)
-        let errorCardTitle: String = if isSessionExpired {
+        let errorCardTitle: String = if isSessionExpired, !isSignInMissing {
             expiredComputerName.map {
                 lang.t("Google sign-in for \($0) expired", "\($0) 的 Google 登录已过期")
             } ?? lang.t("Google sign-in expired", "Google 登录已过期")
@@ -545,12 +528,13 @@ public struct AntigravityWelcomeView: View {
                     .multilineTextAlignment(.center)
                     .padding(.top, PocketIonSpacing.s4)
 
-                let whatToDo = showGoogleSignInFirst
-                    ? lang.t(
+                let signInFirst = isSignInMissing
+                    ? lang.t("Sign in with Google, or scan a new QR code.", "请登录 Google，或扫描新的配对二维码。")
+                    : lang.t(
                         "Sign in with Google again, or scan a new QR code.",
                         "请重新登录 Google，或扫描新的配对二维码。"
                     )
-                    : RemoteControlPairingGuide.welcome(lang)
+                let whatToDo = showGoogleSignInFirst ? signInFirst : RemoteControlPairingGuide.welcome(lang)
                 Text(whatToDo)
                     .accessibilityLabel(RemoteControlPairingGuide.spoken(whatToDo))
                     .pocketIonFont(.subhead, maxPointSize: 17)
@@ -560,7 +544,6 @@ public struct AntigravityWelcomeView: View {
                     .padding(.horizontal, PocketIonSpacing.s8)
             }
 
-            // Board 008: Inline collapsible Coral error card inside the Connect sheet
             if hasErrorDetailForConnectSheet {
                 welcomeErrorBannerCard(
                     title: errorCardTitle,

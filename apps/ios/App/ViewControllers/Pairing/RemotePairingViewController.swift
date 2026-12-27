@@ -1015,7 +1015,7 @@ public struct RemotePairingViewController: View {
                     }
                     let report = store.connectionDiagnosticsReport().trimmingCharacters(in: .whitespacesAndNewlines)
                     return report.isEmpty
-                        ? lang.t("No recent connection events", "暂无近期连接事件")
+                        ? PocketIonWords.noConnectionEvents(lang)
                         : lang.t("Tap to inspect recent events", "点击查看近期连接事件")
                 }()
                 PocketIonListRow(
@@ -1037,7 +1037,7 @@ public struct RemotePairingViewController: View {
             if isDiagnosticsExpanded {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
                     let report = store.connectionDiagnosticsReport()
-                    Text(report.isEmpty ? lang.t("No recent connection events.", "暂无近期连接事件。") : report)
+                    Text(report.isEmpty ? PocketIonWords.noConnectionEvents(lang) : report)
                         .pocketIonFont(.monoSmall, maxPointSize: 14)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .textSelection(.enabled)
@@ -1139,7 +1139,7 @@ public struct RemotePairingViewController: View {
             ? lang.t("Removing…", "正在移除…")
             : (isInstOnline
                 ? statusWord ?? PocketIonWords.online(lang)
-                : lang.t("Paired · Connect to sync", "已配对 · 连接后同步"))
+                : PocketIonWords.offlineConnect(lang))
 
         HStack(spacing: 0) {
             Button {
@@ -1164,7 +1164,7 @@ public struct RemotePairingViewController: View {
             } label: {
                 PocketIonListRow(
                     leading: hostLeading,
-                    title: inst.name,
+                    title: PocketIonComputerWords.label(inst.name, lang),
                     subtitle: subtitle
                 ) {
                     if isDeletingThisHost || isRefreshingThisHost {
@@ -1177,8 +1177,6 @@ public struct RemotePairingViewController: View {
                         Image(systemName: "checkmark")
                             .font(.system(size: PocketIonMetrics.IconSize.inline + 1, weight: .semibold))
                             .foregroundStyle(AntigravityTheme.inkReading)
-                    } else if !isInstOnline {
-                        PocketIonStatusChip(PocketIonWords.offline(lang), slot: .neutral)
                     }
                 }
             }
@@ -1323,7 +1321,7 @@ public struct RemotePairingViewController: View {
                 }
             } else if conn.isDemoMode {
                 PocketIonCapsuleButton(
-                    lang.t("Exit demo & pair", "退出演示并配对"),
+                    PocketIonWords.exitDemo(lang),
                     role: .prominent,
                     size: .regular,
                     isFullWidth: true,
@@ -1518,7 +1516,7 @@ public struct RemotePairingViewController: View {
             Text(
                 lang.t(
                     "Follow iOS or lock Dark / Light mode. Obsidian (dark) and Ion Porcelain (light) share the same accent slots.",
-                    "跟随系统或锁定深色 / 浅色模式。Obsidian 深色与 Ion Porcelain 瓷白浅色共享同一套强调色槽位。"
+                    "跟随系统或锁定深色 / 浅色模式。Obsidian（深色）与 Ion Porcelain（浅色）使用同一套强调色。"
                 )
             )
             .pocketIonFont(.footnote, maxPointSize: 16)
@@ -1794,7 +1792,7 @@ public struct RemotePairingViewController: View {
             switch assessment.settingsStatus {
             case .compatible: return lang.t("Compatible", "兼容")
             case .updatePC: return PocketIonWords.update(lang)
-            case .updateApp: return lang.t("Update app", "更新 App")
+            case .updateApp: return PocketIonWords.updateApp(lang)
             case .checkVersions: return lang.t("Check versions", "检查版本")
             }
         }()

@@ -458,7 +458,12 @@ public struct UserPromptContextBubbleView: View {
         let summaryLabel: String = if let missingSkill {
             PocketIonWords.couldntFind(missingSkill, lang)
         } else {
-            [PocketIonWords.couldntSend(lang), PocketIonStoredErrorWords.why(reason, computer: store?.openConversationComputerName(lang), lang)]
+            [PocketIonWords.couldntSend(lang), PocketIonStoredErrorWords.why(
+                reason,
+                computer: store?.openConversationComputerName(lang),
+                lang,
+                isCloudRelay: store?.isOverRelay == true
+            )]
                 .compactMap { $0 }
                 .joined(separator: " · ") + retrySuffix
         }
@@ -1182,8 +1187,8 @@ public struct InlineCommandApprovalCardView: View {
             )
 
             PocketIonApprovalActionPair(
-                denyTitle: lang.t("Deny", "拒绝"),
-                allowTitle: lang.t("Allow", "允许"),
+                denyTitle: PocketIonWords.deny(lang),
+                allowTitle: PocketIonWords.allow(lang),
                 allowSystemImage: nil,
                 denyWidth: 104,
                 denyRole: .glass,
@@ -1831,7 +1836,7 @@ public struct ChatBackgroundTasksLineView: View, Equatable {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityHint(lang.t("Opens Tasks", "打开任务"))
+        .accessibilityHint(PocketIonWords.openTasks(lang))
         .accessibilityIdentifier("chat-background-tasks-line")
     }
 }
@@ -2720,7 +2725,7 @@ private struct StepPlanListView: View {
                 rows
             }
             .buttonStyle(.plain)
-            .accessibilityHint(lang.t("Opens plan review", "打开计划详情"))
+            .accessibilityHint(PocketIonWords.openPlan(lang))
             .accessibilityIdentifier("card-step-plan-\(groupId)")
         } else {
             rows
@@ -2774,11 +2779,11 @@ private struct StepPlanListView: View {
 
     private func statusLabel(for status: StepPlanStatus) -> String {
         switch status {
-        case .done: return lang.t("Done", "已完成")
+        case .done: return PocketIonWords.finished(lang)
         case .inProgress where isRunning: return lang.t("In progress", "进行中")
         case .inProgress, .pending: return lang.t("Not done", "未完成")
         case .skipped: return lang.t("Skipped", "已跳过")
-        case .failed: return lang.t("Failed", "失败")
+        case .failed: return PocketIonConversationState.failed.word(lang) ?? ""
         }
     }
 }
@@ -3592,7 +3597,7 @@ public struct CascadeStepCellView: View {
 
             case .readUrlContent, .browserSubagent:
                 let title = step.type == .browserSubagent
-                    ? lang.t("Browser subagent", "浏览器子 Agent")
+                    ? PocketIonWords.browserSubagent(lang)
                     : lang.t("Read web page", "读取网页")
                 let urlSubtitle = step.plannerResponse?.response.trimmingCharacters(in: .whitespacesAndNewlines)
                 PocketIonGroupedCard {
@@ -3778,9 +3783,10 @@ private struct ErrorMessageStepCardView: View {
     }
 
     private var fallbackErrorText: String {
-        lang.t(
-            "Antigravity on your computer ran into a problem",
-            "电脑上的 Antigravity 出现了问题"
+        PocketIonComputerWords.fill(
+            PocketIonWords.ranIntoProblem(PocketIonComputerWords.place, lang),
+            store.openConversationComputerName(lang),
+            lang
         )
     }
 
@@ -3958,7 +3964,7 @@ private struct ErrorMessageStepCardView: View {
                         AntigravityHaptics.selection()
                         store.retryErrorTurn(forErrorStepIndex: step.stepIndex)
                     } label: {
-                        Text(lang.t("Retry", "重试"))
+                        Text(PocketIonWords.retry(lang))
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(AntigravityTheme.inkReading)
                             .frame(minHeight: 28)
@@ -3979,7 +3985,7 @@ private struct ErrorMessageStepCardView: View {
                     }
 
                     if let errId = errorIdLabel {
-                        Text("Error ID: \(errId)")
+                        Text(lang.t("Error ID: \(errId)", "错误 ID：\(errId)"))
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(AntigravityTheme.inkMuted)
                             .textSelection(.enabled)

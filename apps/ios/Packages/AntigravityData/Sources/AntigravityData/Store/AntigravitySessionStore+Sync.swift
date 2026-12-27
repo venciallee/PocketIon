@@ -4800,7 +4800,7 @@ extension AntigravitySessionStore {
                             && knownCount > 0
                             && !isEmptyNewSessionNow
                             && !stillActive {
-                            self.stepLoadErrorText = "Could not load trajectory steps. Tap Retry to reload."
+                            self.stepLoadErrorText = PocketIonAppNotes.stepsNotLoaded
                             self.stepLoadFailure = SheetListFailure(kind: .other, detail: "0 of \(knownCount) steps")
                         }
                     }

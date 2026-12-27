@@ -2541,74 +2541,6 @@ public struct CascadeChatViewController: View {
         return (latestConversational, lastUser)
     }
 
-    private func hasInlineFailedBubble(lastUserStepIndex: Int?) -> Bool {
-        guard let failed = store.activeFailedSend else { return false }
-        let trimmedFailed = failed.message.trimmingCharacters(in: .whitespacesAndNewlines)
-        return store.activeSteps.contains { step in
-            guard step.type == .userInput else { return false }
-            if step.stepIndex == failed.stepIndex { return true }
-            return step.stepIndex == lastUserStepIndex
-                && !trimmedFailed.isEmpty
-                && step.userInput?.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedFailed
-        }
-    }
-
-    private func chatInlineErrorBanner(errText: String) -> some View {
-        HStack(alignment: .center, spacing: 8) {
-            Circle()
-                .fill(AntigravityTheme.statusError)
-                .frame(width: 7, height: 7)
-            Text(PocketIonStoredErrorWords.line(errText, computer: activeHostDisplayName, lang))
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(AntigravityTheme.statusError)
-                .lineLimit(4)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
-            HStack(spacing: 10) {
-                Button(PocketIonWords.retry(lang)) {
-                    if store.activeFailedSend != nil {
-                        store.retryLastFailedSend()
-                    } else {
-                        store.stepLoadErrorText = nil
-                        store.syncStepsForCascade(
-                            store.activeCascadeId,
-                            pollUntilIdle: true,
-                            forceRefresh: true,
-                            showLatestSyncIndicator: true
-                        )
-                    }
-                }
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("chat-inline-error-retry")
-
-                Button(PocketIonWords.close(lang)) {
-                    if store.activeFailedSend != nil {
-                        store.dismissFailedSend()
-                    } else {
-                        store.stepLoadErrorText = nil
-                    }
-                }
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(AntigravityTheme.textSecondary)
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("chat-inline-error-dismiss")
-            }
-            .fixedSize()
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(AntigravityTheme.surfaceCard)
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(AntigravityTheme.statusError.opacity(0.35), lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .padding(.horizontal, PocketIonSpacing.pageMargin)
-        .padding(.top, 4)
-    }
-
     public var body: some View {
         applyChatAlertModifiers(
             applyChatToolbar(
@@ -3154,13 +3086,9 @@ public struct CascadeChatViewController: View {
                             .lineLimit(4)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 4)
-                        Button(PocketIonWords.close(lang)) {
+                        PocketIonBannerCloseButton(language: lang, identifier: "chat-fork-warning-dismiss") {
                             store.dismissForkWarning()
                         }
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.textSecondary)
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("chat-fork-warning-dismiss")
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
@@ -3187,7 +3115,12 @@ public struct CascadeChatViewController: View {
                             .frame(width: 7, height: 7)
                         Text(
                             missingSkill.map { PocketIonWords.couldntFind($0, lang) }
-                                ?? PocketIonStoredErrorWords.line(errText, computer: activeHostDisplayName, lang)
+                                ?? PocketIonStoredErrorWords.line(
+                                    errText,
+                                    computer: activeHostDisplayName,
+                                    lang,
+                                    isCloudRelay: store.isOverRelay
+                                )
                         )
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(AntigravityTheme.statusError)
@@ -3215,17 +3148,13 @@ public struct CascadeChatViewController: View {
                             .buttonStyle(.plain)
                             .accessibilityIdentifier(missingSkill == nil ? "chat-inline-error-retry" : "chat-inline-error-edit")
 
-                            Button(PocketIonWords.close(lang)) {
+                            PocketIonBannerCloseButton(language: lang, identifier: "chat-inline-error-dismiss") {
                                 if store.activeFailedSend != nil {
                                     store.dismissFailedSend()
                                 } else {
                                     store.stepLoadErrorText = nil
                                 }
                             }
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.textSecondary)
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("chat-inline-error-dismiss")
                         }
                         .fixedSize()
                     }
@@ -3958,7 +3887,12 @@ public struct CascadeChatViewController: View {
         } else if let failed = store.activeFailedSend {
             let missingSkill = MissingSkill.name(in: failed.errorMessage)
             let reason = missingSkill.map { PocketIonWords.couldntFind($0, lang) }
-                ?? PocketIonStoredErrorWords.why(failed.errorMessage, computer: activeHostDisplayName, lang)
+                ?? PocketIonStoredErrorWords.why(
+                    failed.errorMessage,
+                    computer: activeHostDisplayName,
+                    lang,
+                    isCloudRelay: store.isOverRelay
+                )
             let retrySuffix = failed.attemptCount > 0
                 ? lang.t(" (retried \(failed.attemptCount)×)", "（已重试 \(failed.attemptCount) 次）")
                 : ""
@@ -4058,7 +3992,7 @@ public struct CascadeChatViewController: View {
                     systemImage: "bubble.left.fill",
                     title: store.activeSteps.isEmpty
                         ? lang.t("No conversation history loaded", "未加载到对话记录")
-                        : lang.t("No visible messages in this conversation", "该对话暂无可显示的消息"),
+                        : PocketIonWords.nothingToShow(lang),
                     message: PocketIonComputerWords.fill(
                         lang.t("{name} has sent nothing to show yet.", "{name} 还没有发来可显示的内容。"),
                         store.openConversationComputerName(lang),

@@ -76,6 +76,10 @@ struct WordStatesShowcase: View {
             CreateProjectSheetView(store: store)
         case .approvals:
             approvals
+        case .chatNotLoaded:
+            CascadeChatViewController(store: store)
+        case .pairingFailed, .pairingWithoutSignIn:
+            AntigravityWelcomeView(store: store)
         }
     }
 
