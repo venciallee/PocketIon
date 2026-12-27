@@ -19,6 +19,7 @@ import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.platform.NetworkReachabilityStatus
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -150,8 +151,10 @@ class PlanPageStatesTest {
 
     @Test
     fun `a plan whose text was refused is not called missing`() {
+        // The list came, and then the sign-in ran out: from there on every way to the text refuses.
         host.answers["GetArtifactSnapshots"] = SAMPLE_ANSWER
-        host.failingMethods["ReadFile"] = HttpStatusCode.Unauthorized
+        runBlocking { host.readArtifacts() }
+        host.failsWith = HttpStatusCode.Unauthorized
         open()
         waitFor("plan-load-failed")
         composeRule.onNodeWithText(GOOGLE_SIGN_IN).assertIsDisplayed()
@@ -181,7 +184,7 @@ class PlanPageStatesTest {
     fun `a computer that can't load changes has no Retry`() {
         showChanges(PageContent.FAILED, DiffLoadFailure(DiffLoadFailure.Kind.UNSUPPORTED, "Update Antigravity on MacBook Pro."))
         composeRule.onNodeWithTag("diff-load-failed").assertIsDisplayed()
-        composeRule.onNodeWithText("This computer can’t load changes").assertIsDisplayed()
+        composeRule.onNodeWithText("MacBook Pro can’t load changes").assertIsDisplayed()
         composeRule.onNodeWithText("Update Antigravity on MacBook Pro.").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-diff-retry").assertDoesNotExist()
     }

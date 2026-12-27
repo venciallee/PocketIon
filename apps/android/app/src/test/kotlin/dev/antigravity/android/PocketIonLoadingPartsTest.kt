@@ -29,7 +29,9 @@ import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonLoadingContent
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSkeletonListCard
+import dev.antigravity.android.core.ui.components.PocketIonWaitingRoom
 import dev.antigravity.android.core.ui.components.PocketIonWayOut
+import dev.antigravity.android.core.ui.components.rememberPocketIonLoadingState
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import org.junit.Assert.assertEquals
@@ -185,6 +187,32 @@ class PocketIonLoadingPartsTest {
         assertShows(BARS)
         at(ms = 560)
         assertShows(CONTENT)
+    }
+
+    /** A conversation, and then another one on the same page. */
+    @Test
+    fun `something else to wait for has a wait of its own`() {
+        var awaited by mutableStateOf("one conversation")
+        show {
+            val loading = rememberPocketIonLoadingState(isLoading = isWaiting, of = awaited)
+            if (loading.isWaiting) {
+                PocketIonWaitingRoom(loading = loading, says = SAYS) {
+                    PocketIonSkeletonListCard(label = "branches", lines = 1, hasLead = false)
+                }
+            } else {
+                Text("main", Modifier.testTag(CONTENT))
+            }
+        }
+        at(ms = 2_050)
+        assertShows(BARS, LINE)
+
+        composeRule.runOnUiThread { awaited = "another conversation" }
+        frame()
+        assertShows()
+        forward(250)
+        assertShows()
+        forward(100)
+        assertShows(BARS)
     }
 
     @Test

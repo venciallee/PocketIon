@@ -31,13 +31,18 @@ import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
+import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonLoadingContent
+import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSkeletonListCard
+import dev.antigravity.android.core.ui.components.PocketIonSkeletonRow
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.PocketIonStateCardPlace
 import dev.antigravity.android.core.ui.components.PocketIonWayOut
+import dev.antigravity.android.core.ui.components.SheetHeader
+import dev.antigravity.android.core.ui.components.SheetKind
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
@@ -119,7 +124,7 @@ class AndroidUePartsTest {
         PocketIonSkeletonListCard(label = "plugins", lines = 2, hasLead = true, animated = false, modifier = Modifier.testTag("bars-two"))
     }
 
-    /** As high as the rows they stand for, and higher with large text. */
+    /** As high as the tokens say. With large text two lines need more; one still fits, as it does in a real row. */
     private fun assertRowsAreHigh(tag: String, rowHeight: Int, look: Look) {
         val rows = UeSpec.Limit.SKELETON_ROWS
         val expected = rows * rowHeight + (rows - 1) * ROW_GAP
@@ -127,9 +132,54 @@ class AndroidUePartsTest {
         if (look.fontScale == 1f) {
             assertEquals("$tag in ${look.name}", expected, actual, 0.6f)
         } else {
-            assertTrue("$tag in ${look.name}: $actual", actual > expected)
+            val isHighEnough = if (rowHeight == UeSpec.Row.TWO) actual > expected else actual >= expected
+            assertTrue("$tag in ${look.name}: $actual", isHighEnough)
         }
     }
+
+    /** A sheet is a window of its own and would take the size of its text from the device, so it is set in here. */
+    @Composable
+    private fun GreyAndRealRows(place: String, fontScale: Float) =
+        CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+            Column {
+                PocketIonSkeletonRow(showsIcon = false, showsSecondLine = false, animated = false, modifier = Modifier.testTag("$place-grey-one"))
+                PocketIonListRow(title = "main", modifier = Modifier.testTag("$place-real-one"))
+                PocketIonSkeletonRow(animated = false, modifier = Modifier.testTag("$place-grey-two"))
+                PocketIonListRow(title = "GitHub", subtitle = "Repo tools", modifier = Modifier.testTag("$place-real-two"))
+            }
+        }
+
+    /** Nothing jumps when the rows come, on a page and in a sheet, whose lines are higher. */
+    private fun assertGreyRowsAreAsHighAsRealOnes(fontScale: Float) {
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = false) {
+                GreyAndRealRows("page", fontScale)
+                PocketIonModalSheet(
+                    kind = SheetKind.Form,
+                    header = SheetHeader.Title("Rows"),
+                    onDismiss = {},
+                    page = { GreyAndRealRows("sheet", fontScale) },
+                ) {}
+            }
+        }
+        composeRule.waitForIdle()
+        fun heightOf(tag: String) = composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot().height.value
+        for (row in listOf("page" to "one", "page" to "two", "sheet" to "one", "sheet" to "two")) {
+            val (place, lines) = row
+            assertEquals("$lines on a $place at $fontScale", heightOf("$place-real-$lines"), heightOf("$place-grey-$lines"), 0.6f)
+        }
+        if (fontScale < 2f) return
+        for (place in listOf("page", "sheet")) assertTrue("the text on a $place is large", heightOf("$place-real-two") > UeSpec.Row.TWO)
+    }
+
+    @Test
+    fun greyRowsAreAsHighAsRealOnes() = assertGreyRowsAreAsHighAsRealOnes(fontScale = 1f)
+
+    @Test
+    fun greyRowsAreAsHighAsRealOnesWithLargerText() = assertGreyRowsAreAsHighAsRealOnes(fontScale = 1.5f)
+
+    @Test
+    fun greyRowsAreAsHighAsRealOnesWithTheLargestText() = assertGreyRowsAreAsHighAsRealOnes(fontScale = 2f)
 
     @Test
     fun longWait() = pictures(
