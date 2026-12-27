@@ -118,7 +118,7 @@ public struct AddContextSheetView: View {
     private var root: some View {
         PocketIonModalSheet(
             .short,
-            header: .title(lang.t("Add Context", "添加上下文")),
+            header: .title(lang.t("Add context", "添加上下文")),
             identifiers: .init(close: PocketIonAccessibilityID.AddContext.close),
             onClose: onDismiss
         ) {
@@ -145,7 +145,7 @@ public struct AddContextSheetView: View {
                 PocketIonSheetActionTile(
                     systemImage: "paperclip",
                     slot: .cyan,
-                    title: lang.t("Device Files", "本地文件"),
+                    title: lang.t("Device files", "本地文件"),
                     accessibilityIdentifier: PocketIonAccessibilityID.AddContext.attachDeviceFile,
                     action: onPickDeviceFile
                 )

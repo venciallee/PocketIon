@@ -951,7 +951,7 @@ internal struct MarkdownMermaidCardView: View {
                         Button {
                             MarkdownClipboardHelper.copyText(source)
                         } label: {
-                            Label(lang.t("Copy source", "拷贝源码"), systemImage: "doc.on.doc")
+                            Label(lang.t("Copy source", "复制源码"), systemImage: "doc.on.doc")
                         }
                     }
             }
@@ -1226,7 +1226,7 @@ internal struct MermaidFullScreenModalView: View {
                 systemImage: didCopy ? "checkmark" : "doc.on.doc",
                 diameter: PocketIonSpec.Button.bar,
                 iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
-                accessibilityLabel: lang.t("Copy source", "拷贝源码"),
+                accessibilityLabel: lang.t("Copy source", "复制源码"),
                 accessibilityIdentifier: "mermaid-fullscreen-copy"
             ) {
                 MarkdownClipboardHelper.copyText(source)

@@ -1338,7 +1338,7 @@ public struct FullScreenImagePreviewSheet: View {
         }
         #endif
         if let stepIndex = activeItem?.stepIndex, stepIndex >= 0 {
-            parts.append(lang.t("from step \(stepIndex + 1)", "来自步骤 \(stepIndex + 1)"))
+            parts.append(lang.t("from step \(stepIndex + 1)", "来自第 \(stepIndex + 1) 步"))
         }
         parts.append(lang.t("pinch to zoom, swipe down to close", "双指缩放，下滑关闭"))
         return parts.joined(separator: " · ")

@@ -111,7 +111,7 @@ struct TopBarShowcaseView: View {
         } leading: {
             back
         } trailing: {
-            button("ellipsis", lang.t("Session menu", "会话菜单"))
+            button("ellipsis", PocketIonWords.moreOptions(lang))
         }
     }
 }

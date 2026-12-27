@@ -561,7 +561,7 @@ public struct QueuedDimmedUserBubbleView: View, Equatable {
                     .accessibilityHint(
                         lang.t(
                             "Tap or hold to edit or unsend.",
-                            "点按或长按以编辑或撤回。"
+                            "点击或长按以编辑或撤回。"
                         )
                     )
                     .accessibilityAction(named: Text(lang.t("Edit", "编辑"))) {
@@ -811,13 +811,9 @@ public struct QueuedInlineCaptionView: View, Equatable {
                         .foregroundStyle(AntigravityTheme.inkMuted)
                         .padding(.vertical, PocketIonSpacing.s2)
 
-                case .offline(let rawHostName):
-                    let host = rawHostName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    Text(
-                        host.isEmpty
-                            ? lang.t("Sends when host is back", "主机恢复连接后发送")
-                            : lang.t("Sends when \(host) is back", "\(host) 恢复连接后发送")
-                    )
+                case .offline(let hostName):
+                    let sentence = PocketIonWords.sendsWhenBack(PocketIonComputerWords.place, lang)
+                    Text(PocketIonComputerWords.fill(sentence, hostName, lang))
                     .pocketIonFont(.caption1, maxPointSize: 15)
                     .foregroundStyle(AntigravityTheme.inkMuted)
                     .padding(.vertical, PocketIonSpacing.s2)

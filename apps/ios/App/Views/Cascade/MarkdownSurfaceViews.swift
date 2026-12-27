@@ -252,7 +252,7 @@ internal struct MarkdownLoadingSurface: View {
         .frame(height: height)
         .markdownSurface()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(lang.t("Loading \(name)", "正在加载 \(name)"))
+        .accessibilityLabel(PocketIonWords.loading(name, lang))
     }
 }
 

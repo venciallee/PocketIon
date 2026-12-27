@@ -397,14 +397,14 @@ internal struct EmbedFullScreenModalView: View {
                 Button {
                     MarkdownClipboardHelper.copyText(text)
                 } label: {
-                    Label(isPage ? lang.t("Copy source", "拷贝源码") : lang.t("Copy text", "拷贝文本"), systemImage: "doc.on.doc")
+                    Label(isPage ? lang.t("Copy source", "复制源码") : lang.t("Copy text", "复制文本"), systemImage: "doc.on.doc")
                 }
             }
             if !src.isEmpty, !src.isDataAddress {
                 Button {
                     MarkdownClipboardHelper.copyText(MarkdownLinkFormatting.cleanDisplayPath(src))
                 } label: {
-                    Label(lang.t("Copy path", "拷贝路径"), systemImage: "link")
+                    Label(lang.t("Copy path", "复制路径"), systemImage: "link")
                 }
             }
         } label: {

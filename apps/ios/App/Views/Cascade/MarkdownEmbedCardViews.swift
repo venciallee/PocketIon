@@ -362,7 +362,7 @@ internal struct MarkdownAgentEmbedCardView: View {
             Button {
                 MarkdownClipboardHelper.copyText(MarkdownLinkFormatting.cleanDisplayPath(src))
             } label: {
-                Label(lang.t("Copy path", "拷贝路径"), systemImage: "doc.on.doc")
+                Label(lang.t("Copy path", "复制路径"), systemImage: "doc.on.doc")
             }
         }
     }

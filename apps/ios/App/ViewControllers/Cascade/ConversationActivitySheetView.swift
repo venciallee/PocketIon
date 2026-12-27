@@ -89,7 +89,7 @@ public struct ConversationActivitySheetView: View {
             return lang.t("Activity", "活动")
         }
         if effectiveTab == .swarm {
-            return snapshot.swarmBoard?.title ?? lang.t("Agent Swarm", "多 Agent 协作")
+            return snapshot.swarmBoard?.title ?? lang.t("Agent swarm", "多 Agent 协作")
         }
         return lang.t("Background tasks", "后台任务")
     }
@@ -282,7 +282,7 @@ public struct ConversationActivitySheetView: View {
     private var refreshSwarm: PocketIonSheetAction? {
         guard isAboutSwarm else { return nil }
         return PocketIonSheetAction(
-            lang.t("Refresh Swarm", "刷新 Swarm"),
+            lang.t("Refresh swarm", "刷新 Swarm"),
             systemImage: "arrow.clockwise",
             // Without a swarm the grey rows say it.
             isWorking: { store.isRefreshingSwarmBoard && snapshot.hasSwarm }
@@ -391,7 +391,7 @@ public struct ConversationActivitySheetView: View {
                 }
             }
         } else {
-            Text(lang.t("No active Agent Swarm board found for this conversation.", "此对话暂无活跃的多 Agent 协作看板。"))
+            Text(lang.t("No active agent swarm board for this conversation.", "此对话暂无活跃的多 Agent 协作看板。"))
                 .pocketIonFont(.subhead, maxPointSize: 17)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
                 .padding(.top, PocketIonSpacing.s24)
