@@ -3309,7 +3309,7 @@ public struct CascadeStepCellView: View {
     /// The automations a reply names, each once: a later reply that names one again has no second card.
     @ViewBuilder
     private func automationCards(in prose: String) -> some View {
-        let named = InChatAutomationMatcher.newlyNamed(
+        let named = AutomationMentions.newlyNamed(
             in: prose,
             stepIndex: step.stepIndex,
             automations: store.automations,

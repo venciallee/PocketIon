@@ -2193,6 +2193,9 @@ public final class AntigravitySessionStore {
     }
     internal var backgroundPollCounter: Int = 0
     internal var lastAutomationsSyncAt: Date? = nil
+    /// Replies that were looked at, and when each computer was asked for them (`AntigravitySessionStore+NamedAutomations.swift`).
+    @ObservationIgnored internal var lookedAtForAutomations: Set<String> = []
+    @ObservationIgnored internal var namedAutomationsReadAt: [String: Date] = [:]
     internal var syncedConfigCascadeIds: Set<String> = []
     internal var stepSyncGeneration: UInt64 = 0
     @ObservationIgnored internal let projectionEngine = SessionProjectionEngine()

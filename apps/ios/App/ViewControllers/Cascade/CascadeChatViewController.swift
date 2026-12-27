@@ -3406,6 +3406,9 @@ public struct CascadeChatViewController: View {
             .task(id: store.activeCascadeId) {
                 await handleActiveCascadeTask()
             }
+            .task(id: store.namedAutomationsLook) {
+                await store.readAutomationsNamedInReplies()
+            }
             .task(id: "\(store.activeCascadeId)|\(store.activeSteps.isEmpty)") {
                 await prewarmInlineWebPreviews()
             }
@@ -4827,12 +4830,10 @@ private struct CascadeDraftTargetSelectorBarView: View {
                                     store.updatePendingDraftHost(instanceId: host.instanceId, hostname: host.hostname)
                                 }
                             } label: {
-                                Label {
-                                    Text(PocketIonComputerWords.label(host.hostname, lang))
-                                    Text(status.hostStatusText(lang))
-                                } icon: {
-                                    Image(systemName: isSelected ? "checkmark" : (hostOnline ? "laptopcomputer" : "laptopcomputer.slash"))
-                                }
+                                // Side by side, not in a Label: a system menu makes the second text its second line only then.
+                                Text(PocketIonComputerWords.label(host.hostname, lang))
+                                Text(status.hostStatusText(lang))
+                                Image(systemName: isSelected ? "checkmark" : (hostOnline ? "laptopcomputer" : "laptopcomputer.slash"))
                             }
                             .accessibilityIdentifier("draft-host-option-\(host.instanceId)")
                         }
@@ -4840,7 +4841,7 @@ private struct CascadeDraftTargetSelectorBarView: View {
                 } label: {
                     ComposerTargetPill(title: PocketIonComputerWords.label(hostName, lang)) {
                         Circle()
-                            .fill(hostStatus.hostStatusSlot(cloud: draft.isCloud).swatchColor)
+                            .fill(hostStatus.hostStatusSlot().swatchColor)
                             .frame(width: PocketIonSpec.Computer.dot, height: PocketIonSpec.Computer.dot)
                     }
                 }

@@ -1,48 +1,6 @@
 import SwiftUI
 import AntigravityData
 
-/// Matches live automations referenced inside an assistant message (UE `v2-ds-auto-cards`).
-enum InChatAutomationMatcher {
-    static func matchedAutomations(
-        in prose: String,
-        from automations: [AutomationItem],
-        maxCount: Int = 2
-    ) -> [AutomationItem] {
-        guard !prose.isEmpty, !automations.isEmpty else { return [] }
-        let lowerProse = prose.lowercased()
-        var matched: [AutomationItem] = []
-        var seen = Set<String>()
-        for item in automations {
-            guard !seen.contains(item.id) else { continue }
-            let trimmedTitle = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            let matchesId = item.id.count >= 6 && lowerProse.contains(item.id.lowercased())
-            let matchesTitle = trimmedTitle.count >= 4 && lowerProse.contains(trimmedTitle.lowercased())
-            if matchesId || matchesTitle {
-                matched.append(item)
-                seen.insert(item.id)
-                if matched.count >= maxCount { break }
-            }
-        }
-        return matched
-    }
-
-    /// Without those an earlier reply named already: there is one card for each automation, never one further down.
-    static func newlyNamed(
-        in prose: String,
-        stepIndex: Int,
-        automations: [AutomationItem],
-        steps: () -> [CascadeStep]
-    ) -> [AutomationItem] {
-        let named = matchedAutomations(in: prose, from: automations)
-        guard !named.isEmpty else { return [] }
-        let earlier = steps().compactMap { step -> String? in
-            guard step.stepIndex < stepIndex, step.type == .plannerResponse || step.type == .notifyUser else { return nil }
-            return step.plannerResponse?.response
-        }
-        return named.filter { item in !earlier.contains { !matchedAutomations(in: $0, from: [item]).isEmpty } }
-    }
-}
-
 /// Interactive in-chat automation card matching UE `v2-ds-auto-cards` (Antigravity 2.42.0 parity):
 /// Off (Turn on · Edit), On (Next run · Run now · switch), Running (live line · Open run · Cancel),
 /// Failed (reason · Retry · Edit).
@@ -51,6 +9,7 @@ struct InChatAutomationCardView: View {
     let store: AntigravitySessionStore
     let lang: AppLanguage
     @State private var isStartingLocally = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private enum CardVisualState {
         case off
@@ -79,31 +38,40 @@ struct InChatAutomationCardView: View {
             HStack(alignment: .top, spacing: 12) {
                 AntigravityIconBadge(systemName: "clock.fill", slot: .violet)
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                     Text(item.title)
-                        .font(.system(size: 15.5, weight: .semibold))
+                        .pocketIonFont(.subheadSemibold, maxPointSize: PocketIonRowText.title)
                         .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(1)
+                        .lineLimit(isLargerText ? nil : 1)
 
-                    Text(scheduleLine)
-                        .font(.system(size: 13).monospacedDigit())
+                    Text(item.rowText(for: lang))
+                        .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
+                        .monospacedDigit()
                         .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .lineLimit(1)
+                        .lineLimit(isLargerText ? nil : 1)
+
+                    if dynamicTypeSize.isAccessibilitySize {
+                        statePill
+                            .padding(.top, PocketIonSpacing.s4)
+                    }
                 }
 
-                Spacer(minLength: 6)
+                Spacer(minLength: PocketIonSpacing.s6)
 
-                statePill
+                if !dynamicTypeSize.isAccessibilitySize {
+                    statePill
+                }
             }
 
             if !promptPreview.isEmpty {
                 Text(promptPreview)
-                    .font(.system(size: 13.5))
+                    .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                     .foregroundStyle(AntigravityTheme.inkReading.opacity(0.88))
                     .lineLimit(2)
             }
 
             statusLine
+                .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
 
             actionRow
                 .padding(.top, 2)
@@ -126,14 +94,7 @@ struct InChatAutomationCardView: View {
         .accessibilityIdentifier("card-inchat-automation-\(item.id)")
     }
 
-    private var scheduleLine: String {
-        let base = item.scheduleSummary.trimmingCharacters(in: .whitespacesAndNewlines)
-        let slug = item.projectSlug.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !base.isEmpty && !slug.isEmpty && !base.localizedCaseInsensitiveContains(slug) {
-            return "\(base) · \(slug)"
-        }
-        return base.isEmpty ? slug : base
-    }
+    private var isLargerText: Bool { dynamicTypeSize > .large }
 
     private var promptPreview: String {
         let p = item.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -145,7 +106,7 @@ struct InChatAutomationCardView: View {
         switch visualState {
         case .off:
             Text(lang.t("Off", "已关闭"))
-                .font(.system(size: 12.5, weight: .semibold))
+                .pocketIonFont(.footnoteSemibold, maxPointSize: PocketIonRowText.subtitle)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
                 .padding(.horizontal, 9)
                 .frame(minHeight: 24)
@@ -158,7 +119,7 @@ struct InChatAutomationCardView: View {
                     .frame(width: 6, height: 6)
                 Text(lang.t("On", "已开启"))
             }
-            .font(.system(size: 12.5, weight: .semibold))
+            .pocketIonFont(.footnoteSemibold, maxPointSize: PocketIonRowText.subtitle)
             .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
             .padding(.horizontal, 9)
             .frame(minHeight: 24)
@@ -169,7 +130,7 @@ struct InChatAutomationCardView: View {
                 PocketIonRingSpinner(size: PocketIonSpec.Ring.inline, tint: AntigravityTheme.inkReading)
                 Text((visualState == .starting ? AutomationRunStatus.starting : .running).localizedTitle(for: lang))
             }
-            .font(.system(size: 12.5, weight: .semibold))
+            .pocketIonFont(.footnoteSemibold, maxPointSize: PocketIonRowText.subtitle)
             .foregroundStyle(AntigravityTheme.inkReading)
             .padding(.horizontal, 9)
             .frame(minHeight: 24)
@@ -177,7 +138,7 @@ struct InChatAutomationCardView: View {
             .clipShape(Capsule())
         case .failed:
             Text(AutomationRunStatus.failed.localizedTitle(for: lang))
-                .font(.system(size: 12.5, weight: .semibold))
+                .pocketIonFont(.footnoteSemibold, maxPointSize: PocketIonRowText.subtitle)
                 .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                 .padding(.horizontal, 9)
                 .frame(minHeight: 24)
@@ -191,24 +152,24 @@ struct InChatAutomationCardView: View {
         switch visualState {
         case .off:
             Text(lang.t("Created by the agent · not scheduled yet", "由 Agent 创建 · 尚未启用定时运行"))
-                .font(.system(size: 13))
                 .foregroundStyle(AntigravityTheme.inkSecondary)
         case .on:
-            let next = item.nextRunText.trimmingCharacters(in: .whitespacesAndNewlines)
-            Text(next.isEmpty ? lang.t("Scheduled", "已启用定时运行") : lang.t("Next run \(next)", "下次运行 \(next)"))
-                .font(.system(size: 13).monospacedDigit())
+            AtPageNow { page in
+                Text(
+                    item.nextRunText(for: lang, after: page.now).map { lang.t("Next run \($0)", "下次运行 \($0)") }
+                        ?? lang.t("Scheduled", "已启用定时运行")
+                )
+                .monospacedDigit()
                 .foregroundStyle(AntigravityTheme.inkSecondary)
+            }
         case .starting:
             Text(PocketIonComputerWords.fill(lang.t("Starting on {name}…", "正在 {name} 上启动…"), store.automationComputerName(item), lang))
-                .font(.system(size: 13))
                 .foregroundStyle(AntigravityTheme.inkSecondary)
         case .running:
             Text(PocketIonComputerWords.fill(lang.t("Running on {name}…", "正在 {name} 上运行…"), store.automationComputerName(item), lang))
-                .font(.system(size: 13))
                 .foregroundStyle(AntigravityTheme.inkSecondary)
         case .failed:
             Text(item.lastError ?? lang.t("Last run failed", "上次运行失败"))
-                .font(.system(size: 13))
                 .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                 .fixedSize(horizontal: false, vertical: true)
         }

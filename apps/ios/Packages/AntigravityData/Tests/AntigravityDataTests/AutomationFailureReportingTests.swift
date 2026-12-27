@@ -416,7 +416,7 @@ final class AutomationFailureReportingTests: XCTestCase {
     }
 }
 
-private final class AutomationEngineDouble: AntigravityKmpEnginePort, @unchecked Sendable {
+final class AutomationEngineDouble: AntigravityKmpEnginePort, @unchecked Sendable {
     private let lock = NSLock()
     private var listOutcomes: [Result<AutomationListResult, Error>]
     private let triggerError: Error?

@@ -1948,52 +1948,14 @@ extension AntigravitySessionStore {
         let engineRef = kmpEngine
         let clientRef = rpcClient
         let readGeneration = automationsReadGeneration
-        let kmpSupportsAutomations = engineRef?.supportsNativeAutomations ?? false
-        let kmpHasClient = engineRef?.hasActiveBackendClient ?? false
         do {
-            async let automationsTask: (list: AutomationListResult, usedClientFallback: Bool)? = {
-                if let engineRef {
-                    do {
-                        if let kmpList = try await engineRef.loadAutomations(
-                            includeAllOnlineLocalHosts: includeAllOnlineHosts,
-                            targetInstanceUuid: scopedTargetInstanceUuid,
-                            isUserWaiting: !silent
-                        ) {
-                            return (kmpList, false)
-                        }
-                        let reason = Self.classifyKmpFallbackReason(
-                            hasKmpEngine: true,
-                            kmpSupportsCapability: kmpSupportsAutomations,
-                            kmpHasActiveClient: kmpHasClient,
-                            returnedEmptyOrNil: true
-                        )
-                        if !reason.allowsSwiftRpcFallback {
-                            return nil
-                        }
-                    } catch is CancellationError {
-                        throw CancellationError()
-                    } catch {
-                        let reason = Self.classifyKmpFallbackReason(
-                            hasKmpEngine: true,
-                            kmpSupportsCapability: kmpSupportsAutomations,
-                            kmpHasActiveClient: kmpHasClient,
-                            returnedEmptyOrNil: false,
-                            error: error
-                        )
-                        if !reason.allowsSwiftRpcFallback {
-                            throw error
-                        }
-                    }
-                }
-                if let clientRef {
-                    let swiftItems = try await clientRef.listAutomations(
-                        includeAllOnlineLocalHosts: includeAllOnlineHosts,
-                        targetInstanceUuid: scopedTargetInstanceUuid
-                    )
-                    return (AutomationListResult(items: swiftItems), true)
-                }
-                return nil
-            }()
+            async let automationsTask = Self.requestAutomations(
+                engine: engineRef,
+                client: clientRef,
+                includeAllOnlineLocalHosts: includeAllOnlineHosts,
+                targetInstanceUuid: scopedTargetInstanceUuid,
+                isUserWaiting: !silent
+            )
             async let optionsTask: CloudTriggerAuthState? = {
                 if let engineRef {
                     return await Self.fetchKmpCloudTriggerAuthStateBestEffort(engine: engineRef)
@@ -2059,6 +2021,56 @@ extension AntigravitySessionStore {
                 automationsLoadFailure = SheetListFailure.toShow(error, channel: activeHost.channel)
             }
         }
+    }
+
+    /// Asks for the automations of one computer or of all, over KMP and only when that can't over the Swift client.
+    /// `nil` when there is nobody to ask.
+    nonisolated static func requestAutomations(
+        engine: (any AntigravityKmpEnginePort)?,
+        client: AntigravityRPCClient?,
+        includeAllOnlineLocalHosts: Bool,
+        targetInstanceUuid: String?,
+        isUserWaiting: Bool
+    ) async throws -> (list: AutomationListResult, usedClientFallback: Bool)? {
+        if let engine {
+            let supportsAutomations = engine.supportsNativeAutomations
+            let hasClient = engine.hasActiveBackendClient
+            do {
+                if let list = try await engine.loadAutomations(
+                    includeAllOnlineLocalHosts: includeAllOnlineLocalHosts,
+                    targetInstanceUuid: targetInstanceUuid,
+                    isUserWaiting: isUserWaiting
+                ) {
+                    return (list, false)
+                }
+                let reason = classifyKmpFallbackReason(
+                    hasKmpEngine: true,
+                    kmpSupportsCapability: supportsAutomations,
+                    kmpHasActiveClient: hasClient,
+                    returnedEmptyOrNil: true
+                )
+                if !reason.allowsSwiftRpcFallback { return nil }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                let reason = classifyKmpFallbackReason(
+                    hasKmpEngine: true,
+                    kmpSupportsCapability: supportsAutomations,
+                    kmpHasActiveClient: hasClient,
+                    returnedEmptyOrNil: false,
+                    error: error
+                )
+                if !reason.allowsSwiftRpcFallback { throw error }
+            }
+        }
+        guard let client else { return nil }
+        // The Swift client can't read Cloud alone, only beside a computer.
+        let isCloud = targetInstanceUuid == DirectOnePlatformCodec.cloudTriggerOriginUuid
+        let items = try await client.listAutomations(
+            includeAllOnlineLocalHosts: includeAllOnlineLocalHosts,
+            targetInstanceUuid: isCloud ? nil : targetInstanceUuid
+        )
+        return (AutomationListResult(items: items), true)
     }
 
     /// Handles pull-to-refresh on the Automations tab inside an unstructured `Task` so SwiftUI

@@ -97,14 +97,7 @@ extension AntigravityInteractiveUITests {
             said("Nightly dependency audit is still off."),
         ], status: "DONE", cascadeId: Self.chat)
         let app = launchLiveApp(serverPort: server.port)
-        // The app knows the automations of a computer once their page was open.
-        let sidebar = app.buttons[PocketIonAccessibilityID.Home.sidebarButton]
-        XCTAssertTrue(sidebar.waitForExistence(timeout: 12))
-        sidebar.tap()
-        let automations = app.buttons["drawer-nav-automations"]
-        XCTAssertTrue(automations.waitForExistence(timeout: 5))
-        automations.tap()
-        XCTAssertTrue(waitForTextContaining("Nightly dependency audit", in: app, timeout: 10))
+        // Nobody opens the Automations page: the reply is enough to ask the computer for them.
         openChatFromSidebar(in: app)
         let card = app.descendants(matching: .any)["card-inchat-automation-auto-1"]
         XCTAssertTrue(card.firstMatch.waitForExistence(timeout: 20))

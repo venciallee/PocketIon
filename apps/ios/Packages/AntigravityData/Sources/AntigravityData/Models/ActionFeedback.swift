@@ -292,6 +292,25 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
         )
     }
 
+    /// A reply names an automation, and its computer didn't send the list.
+    public static func failedAutomations(
+        id: String = UUID().uuidString,
+        retryActionId: String = "retry_automations"
+    ) -> ActionFeedback {
+        ActionFeedback(
+            id: id,
+            kind: .sync,
+            textEn: PocketIonWords.couldnt("load automations", .english),
+            textZh: PocketIonWords.couldnt("加载自动化", .zhHans),
+            action: ActionFeedbackAction(
+                id: retryActionId,
+                labelEn: PocketIonWords.retry(.english),
+                labelZh: PocketIonWords.retry(.zhHans)
+            ),
+            tone: .error
+        )
+    }
+
     public static func failedHostRemoval(
         id: String = UUID().uuidString,
         hostName: String,

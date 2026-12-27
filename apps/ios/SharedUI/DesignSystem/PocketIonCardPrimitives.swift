@@ -83,6 +83,7 @@ enum PocketIonRowText {
     static let largest: CGFloat = 2
     static let title = PocketIonTypography.Style.callout.basePointSize * largest
     static let subtitle = PocketIonTypography.Style.footnote.basePointSize * largest
+    static let caption = PocketIonTypography.Style.caption1.basePointSize * largest
 
     /// Lines of a text that has `lines` at the normal size. Larger text gets one more before it is cut.
     static func lines(_ lines: Int, at size: DynamicTypeSize) -> Int {
