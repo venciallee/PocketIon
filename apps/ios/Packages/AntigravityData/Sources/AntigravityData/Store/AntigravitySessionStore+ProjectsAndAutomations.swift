@@ -1979,7 +1979,10 @@ extension AntigravitySessionStore {
                 result.list.itemsKeepingUnavailable(from: automations),
                 with: summaries
             )
+            let lostComputers = Set(automations.map { automationComputerId($0.originInstanceUuid) })
+                .subtracting(reconciled.map { automationComputerId($0.originInstanceUuid) })
             automations = reconciled
+            forgetNamedAutomationReads(of: lostComputers)
             automationSetupIssue = automationSetupIssue?.stillOpen(in: reconciled)
             if unavailableAutomationHosts != result.list.unavailableHosts {
                 unavailableAutomationHosts = result.list.unavailableHosts
@@ -2631,7 +2634,8 @@ extension AntigravitySessionStore {
         projectId: String? = nil,
         allProjects: Bool = false,
         modelArg: String? = nil,
-        description: String = ""
+        description: String = "",
+        originInstanceUuid: String? = nil
     ) async -> Bool {
         let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2646,8 +2650,9 @@ extension AntigravitySessionStore {
         }
 
         automationsErrorText = nil
-        let existing = automations.first(where: { $0.id == automationId })
-        let originUuid = existing?.originInstanceUuid
+        let existing = automation(automationId, originInstanceUuid: originInstanceUuid)
+        // Also when the list has lost it since: never another computer that has one with the same id.
+        let originUuid = originInstanceUuid.flatMap { $0.isEmpty ? nil : $0 } ?? existing?.originInstanceUuid
         // A cloud automation sends its project with the rest of the form.
         let movesProject = existing.map {
             originUuid != DirectOnePlatformCodec.cloudTriggerOriginUuid
@@ -2685,7 +2690,7 @@ extension AntigravitySessionStore {
             }
         }
 
-        if let idx = automations.firstIndex(where: { $0.id == automationId }) {
+        if existing != nil, let idx = automationIndex(automationId, originInstanceUuid: originUuid ?? "") {
             let humanSched = AutomationScheduleCodec.humanReadableSchedule(from: trimmedCron)
             // Without a model the computer uses its default; the cloud picks one itself, so its label stays.
             let isCloud = originUuid == DirectOnePlatformCodec.cloudTriggerOriginUuid
@@ -2748,10 +2753,12 @@ extension AntigravitySessionStore {
         lastAutomationsSyncAt = nil
         unavailableAutomationHosts = []
         isUnavailableAutomationsNoticeDismissed = false
+        lookedAtForAutomations = [:]
+        namedAutomationsReadAt = [:]
     }
 
-    public func triggerAutomationNow(_ automationId: String) {
-        guard let idx = automations.firstIndex(where: { $0.id == automationId }) else { return }
+    public func triggerAutomationNow(_ automationId: String, originInstanceUuid: String? = nil) {
+        guard let idx = automationIndex(automationId, originInstanceUuid: originInstanceUuid) else { return }
         notifyUserTaskDispatched()
         let previous = automations[idx]
         let baselineTopRun = previous.recentRuns.first(where: { $0.status != .starting })
@@ -2831,7 +2838,7 @@ extension AntigravitySessionStore {
                 _ = await persistTask
                 guard let self else { return }
                 await storeRef.removeOutboxEntry(id: entry.id)
-                if let currentIdx = self.automations.firstIndex(where: { $0.id == automationId }) {
+                if let currentIdx = self.automationIndex(automationId, originInstanceUuid: originUuid ?? "") {
                     self.automations[currentIdx] = previous
                 }
                 self.recordAutomationError(
@@ -2900,7 +2907,7 @@ extension AntigravitySessionStore {
                         || runs.count > baselineRunCount
                 )
                 if hasNewRun, let latest = top {
-                    applyTargetedSidecarRuns(automationId: automationId, runs: runs, latest: latest)
+                    applyTargetedSidecarRuns(automationId: automationId, originUuid: originUuid, runs: runs, latest: latest)
                     detected = true
                     break
                 }
@@ -2927,7 +2934,7 @@ extension AntigravitySessionStore {
                             || (updated.lastRunCascadeId != nil && updated.lastRunCascadeId != baselineCascadeId)
                             || updated.recentRuns.filter({ $0.status != .starting }).count > baselineRunCount
                     )
-                    if hasNewRun, let idx = automations.firstIndex(where: { $0.id == automationId }) {
+                    if hasNewRun, let idx = automationIndex(automationId, originInstanceUuid: originUuid ?? "") {
                         automations[idx] = Self.reconcileAutomations([updated], with: summaries).first ?? updated
                         detected = true
                         break
@@ -2949,7 +2956,7 @@ extension AntigravitySessionStore {
         } else {
             // Fall back once quietly and clear stale `Starting…` placeholder if host didn't report a new event yet.
             if !isCloudTrigger { await refreshAutomations(silent: true, isScreenVisible: true) }
-            if let idx = automations.firstIndex(where: { $0.id == automationId }) {
+            if let idx = automationIndex(automationId, originInstanceUuid: originUuid ?? "") {
                 let finishedRuns = automations[idx].recentRuns.filter { $0.status != .starting }
                 if finishedRuns.first?.id == baselineTopRunId {
                     automations[idx].isRunningNow = false
@@ -2978,10 +2985,11 @@ extension AntigravitySessionStore {
 
     private func applyTargetedSidecarRuns(
         automationId: String,
+        originUuid: String?,
         runs: [AutomationRunRecord],
         latest: AutomationRunRecord
     ) {
-        guard let idx = automations.firstIndex(where: { $0.id == automationId }) else { return }
+        guard let idx = automationIndex(automationId, originInstanceUuid: originUuid ?? "") else { return }
         var item = automations[idx]
         if let cid = latest.cascadeId, !cid.isEmpty {
             item.lastRunCascadeId = cid
@@ -3003,8 +3011,8 @@ extension AntigravitySessionStore {
         automations[idx] = reconciled
     }
 
-    public func pauseAutomation(_ automationId: String) {
-        guard let idx = automations.firstIndex(where: { $0.id == automationId }) else { return }
+    public func pauseAutomation(_ automationId: String, originInstanceUuid: String? = nil) {
+        guard let idx = automationIndex(automationId, originInstanceUuid: originInstanceUuid) else { return }
         let previous = automations[idx]
         automations[idx].section = .paused
         automations[idx].isEnabled = false
@@ -3032,7 +3040,7 @@ extension AntigravitySessionStore {
                 await self?.refreshAutomations(silent: true, isScreenVisible: true)
             } catch {
                 guard let self else { return }
-                if let currentIdx = self.automations.firstIndex(where: { $0.id == automationId }) {
+                if let currentIdx = self.automationIndex(automationId, originInstanceUuid: originUuid ?? "") {
                     self.automations[currentIdx] = previous
                 }
                 self.recordAutomationError(
@@ -3046,8 +3054,8 @@ extension AntigravitySessionStore {
         }
     }
 
-    public func resumeAutomation(_ automationId: String) {
-        guard let idx = automations.firstIndex(where: { $0.id == automationId }) else { return }
+    public func resumeAutomation(_ automationId: String, originInstanceUuid: String? = nil) {
+        guard let idx = automationIndex(automationId, originInstanceUuid: originInstanceUuid) else { return }
         let previous = automations[idx]
         let targetSection: AutomationSectionKind = previous.isScheduleBuiltin ? .scheduled : .alwaysOn
         automations[idx].section = targetSection
@@ -3085,7 +3093,7 @@ extension AntigravitySessionStore {
                 await self?.refreshAutomations(silent: true, isScreenVisible: true)
             } catch {
                 guard let self else { return }
-                if let currentIdx = self.automations.firstIndex(where: { $0.id == automationId }) {
+                if let currentIdx = self.automationIndex(automationId, originInstanceUuid: originUuid ?? "") {
                     self.automations[currentIdx] = previous
                 }
                 self.recordAutomationError(
@@ -3099,8 +3107,8 @@ extension AntigravitySessionStore {
         }
     }
 
-    public func deleteAutomation(_ automationId: String) {
-        guard let idx = automations.firstIndex(where: { $0.id == automationId }) else { return }
+    public func deleteAutomation(_ automationId: String, originInstanceUuid: String? = nil) {
+        guard let idx = automationIndex(automationId, originInstanceUuid: originInstanceUuid) else { return }
         let removed = automations.remove(at: idx)
         automationsErrorText = nil
         if automationSetupIssue?.automationId == automationId { automationSetupIssue = nil }
@@ -3163,32 +3171,34 @@ extension AntigravitySessionStore {
     }
 
     public var selectedAutomation: AutomationItem? {
-        automations.first(where: { $0.id == selectedAutomationId }) ?? automations.first
+        openedAutomation(selectedAutomationId) ?? automations.first
     }
 
-    public func openAutomationDetail(_ automationId: String) {
+    public func openAutomationDetail(_ automationId: String, originInstanceUuid: String? = nil) {
         selectedAutomationId = automationId
+        selectedAutomationOrigin = originInstanceUuid
         isSidebarPresented = false
         activeRoute = .automationDetail(automationId)
     }
 
-    public func openAutomationEdit(_ automationId: String) {
+    public func openAutomationEdit(_ automationId: String, originInstanceUuid: String? = nil) {
         selectedAutomationId = automationId
+        selectedAutomationOrigin = originInstanceUuid
         presentedSheet = .automationEdit(automationId: automationId)
     }
 
-    public func retryAutomationRun(automationId: String, runId: String) {
-        guard let idx = automations.firstIndex(where: { $0.id == automationId }) else { return }
+    public func retryAutomationRun(automationId: String, runId: String, originInstanceUuid: String? = nil) {
+        guard let idx = automationIndex(automationId, originInstanceUuid: originInstanceUuid) else { return }
         if let runIdx = automations[idx].recentRuns.firstIndex(where: { $0.id == runId }) {
             automations[idx].recentRuns[runIdx].status = .running
             automations[idx].recentRuns[runIdx].at = Date()
             automations[idx].recentRuns[runIdx].summaryText = "Retrying run..."
         }
-        triggerAutomationNow(automationId)
+        triggerAutomationNow(automationId, originInstanceUuid: originInstanceUuid)
     }
 
-    public func restartAutomation(_ automationId: String) {
-        guard let idx = automations.firstIndex(where: { $0.id == automationId }) else { return }
+    public func restartAutomation(_ automationId: String, originInstanceUuid: String? = nil) {
+        guard let idx = automationIndex(automationId, originInstanceUuid: originInstanceUuid) else { return }
         let originUuid = automations[idx].originInstanceUuid
         automations[idx].lastRunText = "Restarting..."
         automations[idx].lastRunAt = nil

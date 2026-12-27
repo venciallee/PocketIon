@@ -2208,6 +2208,7 @@ extension AntigravitySessionStore {
             let u = auto.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return u.isEmpty || !cleanUuids.contains(u)
         }
+        forgetNamedAutomationReads(of: cleanUuids)
 
         for cid in purgedCascadeIds {
             stepsByCascadeId.removeValue(forKey: cid)

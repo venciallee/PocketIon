@@ -181,11 +181,11 @@ struct InChatAutomationCardView: View {
             switch visualState {
             case .off:
                 PocketIonCapsuleButton(lang.t("Turn on", "开启"), size: .compact) {
-                    store.resumeAutomation(item.id)
+                    store.resumeAutomation(item)
                 }
 
                 PocketIonCapsuleButton(PocketIonWords.edit(lang), role: .secondary, size: .compact) {
-                    store.openAutomationEdit(item.id)
+                    store.openAutomationEdit(item)
                 }
 
                 Spacer()
@@ -198,7 +198,7 @@ struct InChatAutomationCardView: View {
                     size: .compact
                 ) {
                     isStartingLocally = true
-                    store.triggerAutomationNow(item.id)
+                    store.triggerAutomationNow(item)
                 }
 
                 Spacer()
@@ -210,9 +210,9 @@ struct InChatAutomationCardView: View {
                         set: { enabled in
                             AntigravityHaptics.changed()
                             if enabled {
-                                store.resumeAutomation(item.id)
+                                store.resumeAutomation(item)
                             } else {
-                                store.pauseAutomation(item.id)
+                                store.pauseAutomation(item)
                             }
                         }
                     )
@@ -225,7 +225,7 @@ struct InChatAutomationCardView: View {
                     if let cid = item.lastRunCascadeId, !cid.isEmpty {
                         store.selectCascade(cid)
                     } else {
-                        store.openAutomationDetail(item.id)
+                        store.openAutomationDetail(item)
                     }
                 }
 
@@ -237,7 +237,7 @@ struct InChatAutomationCardView: View {
                     if let cid = item.lastRunCascadeId, !cid.isEmpty {
                         store.stopCascadeStreaming(cid)
                     } else {
-                        store.pauseAutomation(item.id)
+                        store.pauseAutomation(item)
                     }
                 }
 
@@ -249,11 +249,11 @@ struct InChatAutomationCardView: View {
                     size: .compact
                 ) {
                     isStartingLocally = true
-                    store.triggerAutomationNow(item.id)
+                    store.triggerAutomationNow(item)
                 }
 
                 PocketIonCapsuleButton(PocketIonWords.edit(lang), role: .quiet, size: .compact) {
-                    store.openAutomationEdit(item.id)
+                    store.openAutomationEdit(item)
                 }
 
                 Spacer()

@@ -3313,6 +3313,8 @@ public struct CascadeStepCellView: View {
             in: prose,
             stepIndex: step.stepIndex,
             automations: store.automations,
+            originInstanceUuid: store.openConversationComputerId,
+            activeInstanceUuid: store.activeHost.instanceId,
             steps: { store.activeSteps }
         )
         ForEach(named) { automation in

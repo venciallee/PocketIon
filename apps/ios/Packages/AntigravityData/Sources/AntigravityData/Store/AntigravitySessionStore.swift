@@ -305,7 +305,11 @@ public final class AntigravitySessionStore {
         }
     }
     public var automations: [AutomationItem]
-    public var selectedAutomationId: String = "auto-nightly-audit"
+    public var selectedAutomationId: String = "auto-nightly-audit" {
+        didSet { selectedAutomationOrigin = nil }
+    }
+    /// The computer of that automation, when whoever opened it said so.
+    internal var selectedAutomationOrigin: String?
     public var automationPromptDraft: String = ""
     public var isLoadingAutomations: Bool = false
     @ObservationIgnored internal var activeAutomationsLoadCount: Int = 0
@@ -2193,9 +2197,10 @@ public final class AntigravitySessionStore {
     }
     internal var backgroundPollCounter: Int = 0
     internal var lastAutomationsSyncAt: Date? = nil
-    /// Replies that were looked at, and when each computer was asked for them (`AntigravitySessionStore+NamedAutomations.swift`).
-    @ObservationIgnored internal var lookedAtForAutomations: Set<String> = []
+    /// For each computer the replies that were looked at, and when it was asked (`AntigravitySessionStore+NamedAutomations.swift`).
+    @ObservationIgnored internal var lookedAtForAutomations: [String: Set<String>] = [:]
     @ObservationIgnored internal var namedAutomationsReadAt: [String: Date] = [:]
+    internal var namedAutomationLosses = 0
     internal var syncedConfigCascadeIds: Set<String> = []
     internal var stepSyncGeneration: UInt64 = 0
     @ObservationIgnored internal let projectionEngine = SessionProjectionEngine()

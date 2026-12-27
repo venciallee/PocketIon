@@ -1188,8 +1188,8 @@ public struct AntigravityRootContainerView: View {
                 onOpenSidebar: {
                     openSidebarDrawer()
                 },
-                onOpenAutomationDetail: { autoId in
-                    store.openAutomationDetail(autoId)
+                onOpenAutomationDetail: { automationId, originInstanceUuid in
+                    store.openAutomationDetail(automationId, originInstanceUuid: originInstanceUuid)
                 }
             )
         }
