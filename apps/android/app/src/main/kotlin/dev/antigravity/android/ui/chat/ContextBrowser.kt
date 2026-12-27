@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.ConnectionState
+import dev.antigravity.shared.domain.from
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ContextCandidateCategory
 import dev.antigravity.shared.model.ContextCandidateItem

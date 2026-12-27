@@ -17,7 +17,6 @@ import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.AwaitedComputer
 import dev.antigravity.android.ui.LoadFailedCard
-import dev.antigravity.android.ui.computerName
 import dev.antigravity.android.ui.pageContentOf
 import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.domain.WorkspaceAndAutomationState
