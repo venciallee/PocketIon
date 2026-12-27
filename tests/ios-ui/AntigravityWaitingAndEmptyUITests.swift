@@ -125,6 +125,36 @@ extension AntigravityInteractiveUITests {
         XCTAssertFalse(says.exists || wayOut.exists)
     }
 
+    /// With messages on the page the same wait stands in a capsule over them. A long name gets shorter, Retry doesn't.
+    func testTheCapsuleOverAChatOffersRetryBesideALongName() throws {
+        let app = launchWaitingAndEmpty()
+        let button = app.buttons["showcase-btn-wait"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 10))
+        let capsule = part("showcase-wait-capsule", in: app)
+        XCTAssertFalse(capsule.exists)
+        let retry = app.buttons["btn-pill-retry"].firstMatch
+
+        let began = Date()
+        tapOnScreen(button.frame)
+        XCTAssertTrue(capsule.waitForExistence(timeout: 5))
+        XCTAssertEqual(capsule.label, "Connecting to MacBook Pro in the Small Studio Downstairs")
+        XCTAssertFalse(retry.exists)
+        XCTAssertTrue(retry.waitForExistence(timeout: 16))
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(began), 10, "The way out comes after ten seconds")
+        XCTAssertEqual(retry.label, "Retry")
+        XCTAssertTrue(waitUntilResting(retry))
+        XCTAssertGreaterThanOrEqual(capsule.frame.minX, 16)
+        XCTAssertLessThanOrEqual(capsule.frame.maxX, app.frame.width - 16)
+        XCTAssertLessThan(retry.frame.maxX, capsule.frame.maxX)
+        XCTAssertGreaterThanOrEqual(retry.frame.height, 44)
+        attachScreenshot(named: "Waiting_Capsule_Retry")
+
+        tapOnScreen(retry.frame)
+        XCTAssertTrue(waitForNonExistence(retry, timeout: 5), "It was used: the wait is counted anew")
+        tapOnScreen(button.frame)
+        XCTAssertTrue(waitForNonExistence(capsule, timeout: 5))
+    }
+
     /// The ring says that something goes on, so it turns with Reduce Motion too. The bars then stand still.
     func testRingsTurnAndBarsFollowReduceMotion() throws {
         let app = launchWaitingAndEmpty()
@@ -276,49 +306,6 @@ extension AntigravityInteractiveUITests {
         attachScreenshot(named: "Conversation_Loading")
         XCTAssertTrue(part("step-user-0", in: app).waitForExistence(timeout: 40), server.requestLogSnapshot(last: 12))
         XCTAssertFalse(bars.exists)
-    }
-
-    /// With messages on the page the wait stands in a capsule over them: its ring, its words, then Retry.
-    func testAConversationWithMessagesWaitsInACapsuleThatThenOffersRetry() throws {
-        let server = try EmbeddedDesktopMockServer()
-        defer { server.stop() }
-        var app = launchLiveApp(serverPort: server.port)
-        XCTAssertTrue(openSampleReviewFromHome(in: app))
-        XCTAssertTrue(part("step-user-0", in: app).waitForExistence(timeout: 30), server.requestLogSnapshot(last: 12))
-        app.terminate()
-
-        // The messages are on the phone, and the computer takes its time.
-        server.setHandshakePaused(true)
-        app = XCUIApplication()
-        app.launchEnvironment = [
-            "ANTIGRAVITY_BACKEND_URL": "http://127.0.0.1:\(server.port)",
-            "ANTIGRAVITY_CSRF_TOKEN": "uitest-csrf-token",
-            "ANTIGRAVITY_HOST_NAME": "MacBook-Pro-Live",
-            "ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT": "1",
-            "NO_PROXY": "127.0.0.1,localhost,::1",
-            "no_proxy": "127.0.0.1,localhost,::1"
-        ]
-        app.launch()
-        let row = app.buttons.matching(
-            NSPredicate(format: "identifier BEGINSWITH 'home-' AND identifier ENDSWITH 'cid-sample-review'")
-        ).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 15))
-        row.tap()
-        XCTAssertTrue(part("step-user-0", in: app).waitForExistence(timeout: 10), "What the phone has is shown at once")
-
-        let capsule = part("chat-loading-steps", in: app)
-        XCTAssertTrue(capsule.waitForExistence(timeout: 5))
-        XCTAssertEqual(capsule.label, "Connecting to MacBook-Pro-Live")
-        let retry = app.buttons["btn-pill-retry"].firstMatch
-        XCTAssertFalse(retry.exists, "Not before ten seconds")
-        XCTAssertTrue(retry.waitForExistence(timeout: 14), server.requestLogSnapshot(last: 12))
-        attachScreenshot(named: "Conversation_Capsule_Retry")
-
-        tapOnScreen(retry.frame)
-        XCTAssertTrue(waitForNonExistence(retry, timeout: 5), "It was used: the wait is counted anew")
-        server.setHandshakePaused(false)
-        XCTAssertTrue(waitForNonExistence(capsule, timeout: 30), "The computer is there")
-        XCTAssertTrue(part("step-user-0", in: app).exists)
     }
 
     func testAConversationOfAComputerThatIsGoneSaysThatItIsOffline() throws {

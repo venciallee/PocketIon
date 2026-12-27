@@ -4732,14 +4732,14 @@ private struct CascadeScrollToBottomOverlayHost: ViewModifier {
     }
 }
 
-private struct CascadeFloatingSyncPillModel: Equatable, Sendable {
+struct CascadeFloatingSyncPillModel: Equatable, Sendable {
     let title: String
     let accessibilityId: String
 }
 
 /// What the pill over the chat shows of a wait (`LoadingWait`): nothing, a ring, words, Retry. Its own view, so that a new
 /// phase doesn't draw the chat again.
-private struct CascadeFloatingSyncPillHost: View {
+struct CascadeFloatingSyncPillHost: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// `nil`: nothing is waited for.
     let pill: CascadeFloatingSyncPillModel?

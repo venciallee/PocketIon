@@ -32,6 +32,20 @@ struct WaitingAndEmptyShowcase: View {
             .padding(PocketIonSpacing.s16)
         }
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
+        .overlay(alignment: .bottom) { capsule }
+    }
+
+    /// The same wait as it stands over the messages of a chat, for a computer with a long name.
+    private var capsule: some View {
+        CascadeFloatingSyncPillHost(
+            pill: isWaiting ? CascadeFloatingSyncPillModel(
+                title: PocketIonWords.connectingTo("MacBook Pro in the Small Studio Downstairs", lang),
+                accessibilityId: "showcase-wait-capsule"
+            ) : nil,
+            isAnimated: true,
+            retryTitle: PocketIonWords.retry(lang),
+            onRetry: {}
+        )
     }
 
     /// A wait with the real times: the test starts it and ends it.
