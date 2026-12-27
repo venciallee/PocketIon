@@ -1,13 +1,25 @@
 package dev.antigravity.android.ui.chat
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.WindowInsets
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.WindowInsetsCompat
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AskQuestionInteractionSpec
@@ -30,6 +42,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /** While the agent asks something, only one thing at a time stands over the box to write in. */
+@OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w412dp-h915dp-xhdpi")
 class ChatAsksTest {
@@ -45,7 +58,7 @@ class ChatAsksTest {
     @After
     fun close() = runBlocking { coordinator.close() }
 
-    private fun openChat(asked: RequestedInteraction) {
+    private fun openChat(asked: RequestedInteraction, fontScale: Float = 1f, keyboard: Dp = 0.dp) {
         val step = CascadeStep(
             cascadeId = CONVERSATION,
             stepIndex = 4,
@@ -57,22 +70,63 @@ class ChatAsksTest {
         coordinator.chatStore.applyLiveSteps(CONVERSATION, listOf(step))
         composeRule.setContent {
             AntigravityTheme {
-                CascadeChatScreen(
-                    coordinator = coordinator,
-                    onBack = {},
-                    onOpenDiffReview = {},
-                    onOpenPlanReview = {},
-                    onOpenAddContext = {},
-                    onOpenModelAndMode = {},
-                    onOpenOverview = {},
-                    onOpenSideQuestion = {},
-                    onOpenSwarmBoard = {},
-                    onOpenVoiceMode = {},
-                    onBiometricPrompt = { _, _ -> },
-                )
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                    WithKeyboard(keyboard) { Page() }
+                }
             }
         }
         composeRule.waitForIdle()
+    }
+
+    @Composable
+    private fun Page() = CascadeChatScreen(
+        coordinator = coordinator,
+        onBack = {},
+        onOpenDiffReview = {},
+        onOpenPlanReview = {},
+        onOpenAddContext = {},
+        onOpenModelAndMode = {},
+        onOpenOverview = {},
+        onOpenSideQuestion = {},
+        onOpenSwarmBoard = {},
+        onOpenVoiceMode = {},
+        onBiometricPrompt = { _, _ -> },
+    )
+
+    @Composable
+    private fun WithKeyboard(height: Dp, content: @Composable () -> Unit) {
+        if (height == 0.dp) return content()
+        val insets = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, with(LocalDensity.current) { height.roundToPx() }))
+            .build()
+        DeviceConfigurationOverride(DeviceConfigurationOverride.WindowInsets(insets), content)
+    }
+
+    private fun command(lines: Int) = RequestedInteraction(
+        kind = RequestedInteraction.MemberKind.PERMISSION,
+        permission = PermissionInteractionSpec(
+            action = "command",
+            target = (1..lines).joinToString("\n") { "echo step $it" },
+        ),
+        rawMemberKey = "permission",
+    )
+
+    private fun bounds(tag: String) = composeRule.onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot()
+
+    /** Opens the command. How far it scrolls then: 0 when all of it is in sight. */
+    private fun openCommand(): Float {
+        composeRule.onNodeWithTag("btn-approval-expand-4", useUnmergedTree = true).performClick()
+        composeRule.waitForIdle()
+        return composeRule.onNodeWithTag("approval-command-scroll-4", useUnmergedTree = true)
+            .fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].maxValue()
+    }
+
+    private fun assertPageIsWhole(keyboard: Dp) {
+        assertTrue("the card ends under the bar", bounds("card-generic-gate-4").top >= bounds("chat-header-divider").bottom)
+        composeRule.onNodeWithTag("btn-generic-gate-deny-4").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-generic-gate-allow-4").assertIsDisplayed()
+        assertTrue("the composer is under the card", bounds("chat-composer-shell").top >= bounds("btn-generic-gate-allow-4").bottom)
+        assertTrue("and over the keyboard", bounds("chat-composer-shell").bottom <= 915.dp - keyboard)
     }
 
     private fun type(text: String) {
@@ -139,10 +193,24 @@ class ChatAsksTest {
     }
 
     @Test
-    fun `an opened command leaves room for the buttons over the keyboard`() {
-        assertEquals(450.dp, roomForWholeCommand(screen = 900.dp, keyboard = 0.dp))
-        assertEquals(300.dp, roomForWholeCommand(screen = 900.dp, keyboard = 300.dp))
-        assertEquals(96.dp, roomForWholeCommand(screen = 400.dp, keyboard = 300.dp))
+    fun `an opened command is whole when there is room`() {
+        openChat(command(lines = 14))
+        assertEquals("nothing to scroll", 0f, openCommand())
+        assertPageIsWhole(keyboard = 0.dp)
+    }
+
+    @Test
+    fun `without room only the command scrolls, also with the keyboard up`() {
+        openChat(command(lines = 60), keyboard = 300.dp)
+        assertTrue("it scrolls", openCommand() > 0f)
+        assertPageIsWhole(keyboard = 300.dp)
+    }
+
+    @Test
+    fun `at the largest text the request is not cut off`() {
+        openChat(command(lines = 60), fontScale = 2f)
+        assertTrue("it scrolls", openCommand() > 0f)
+        assertPageIsWhole(keyboard = 0.dp)
     }
 
     private companion object {

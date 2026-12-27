@@ -92,6 +92,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -1738,6 +1740,7 @@ fun CascadeChatScreen(
             activeLongTextPresentation = presentation
         },
     ) {
+    val topBarHeight = remember { mutableIntStateOf(0) }
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
@@ -1746,6 +1749,7 @@ fun CascadeChatScreen(
         topBar = {
             Column(
                 modifier = Modifier
+                    .onSizeChanged { topBarHeight.intValue = it.height }
                     .fillMaxWidth()
                     .background(colors.canvasObsidian)
                     .antigravityDismissKeyboardOnTap(),
@@ -1893,6 +1897,7 @@ fun CascadeChatScreen(
         bottomBar = {
             Column(
                 modifier = Modifier
+                    .endBelow { topBarHeight.intValue }
                     .fillMaxWidth()
                     .background(colors.canvasObsidian)
                     .navigationBarsPadding()
@@ -2158,7 +2163,9 @@ fun CascadeChatScreen(
                         isSubmitting = chatState.isSubmittingApproval(activeCascadeId, waitingForDock),
                         failureMessage = chatState.approvalFailureMessage(activeCascadeId, waitingForDock)
                             ?.let { StoredErrorWords.unanswered(it, hostNameInSentences, lang, isCloudRelay) },
-                        modifier = Modifier.padding(start = style.spacing.screenHorizontal, end = style.spacing.screenHorizontal, top = 8.dp, bottom = style.spacing.s16),
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .padding(start = style.spacing.screenHorizontal, end = style.spacing.screenHorizontal, top = 8.dp, bottom = style.spacing.s16),
                     )
                 }
 
@@ -2198,6 +2205,8 @@ fun CascadeChatScreen(
                     val takeoverInteraction = dockInteraction!!
                     Box(
                         modifier = Modifier
+                            // The composer is measured first, so the card gets what is left.
+                            .weight(1f, fill = false)
                             .fillMaxWidth()
                             .padding(start = style.spacing.screenHorizontal, end = style.spacing.screenHorizontal, top = 8.dp, bottom = style.spacing.s16),
                     ) {
@@ -2236,6 +2245,7 @@ fun CascadeChatScreen(
                             repoLabel = displayHeaderProject,
                             worktreeLabel = branchForPopover.ifBlank { null },
                             isDocked = true,
+                            isRoomLimited = true,
                             onExpandedChange = { expanded -> isDockedApprovalExpanded = expanded },
                             pendingAskIndex = 1,
                             pendingAskTotal = pendingWaitingCount.coerceAtLeast(1),
@@ -6580,6 +6590,17 @@ private fun <T> rememberSame(value: T): T {
 }
 
 private class Kept<T>(var value: T)
+
+/** What stands at the bottom grows as far as the bar at the top and no further, so the composer never goes behind the keyboard. */
+private fun Modifier.endBelow(barHeight: () -> Int): Modifier = layout { measurable, constraints ->
+    val room = if (constraints.hasBoundedHeight) {
+        (constraints.maxHeight - barHeight()).coerceAtLeast(constraints.minHeight)
+    } else {
+        constraints.maxHeight
+    }
+    val placeable = measurable.measure(constraints.copy(maxHeight = room))
+    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+}
 
 /** The bar about an old Antigravity steps aside while the agent asks something, and comes back after the answer. */
 internal fun showsVersionBanner(

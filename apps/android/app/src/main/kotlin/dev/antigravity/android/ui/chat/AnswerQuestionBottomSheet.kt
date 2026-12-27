@@ -351,6 +351,8 @@ private fun AgentQuestionPanelContent(
         if (activeStep.options.isNotEmpty()) {
             Column(
                 modifier = Modifier
+                    // Less when the keyboard is up: Submit and the box to write in stay in sight.
+                    .weight(1f, fill = false)
                     .fillMaxWidth()
                     .heightIn(max = 320.dp)
                     .verticalScroll(rememberScrollState())

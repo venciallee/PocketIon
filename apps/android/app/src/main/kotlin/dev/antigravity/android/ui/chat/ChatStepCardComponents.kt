@@ -22,13 +22,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -97,7 +95,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -122,7 +119,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -3155,6 +3151,8 @@ internal fun GenericFallbackInteractionCard(
     taskContextTitle: String? = null,
     taskContextSubtitle: String? = null,
     isDocked: Boolean = true,
+    /** Over the composer: when there isn't room for the whole command it scrolls, and the buttons stay in sight. */
+    isRoomLimited: Boolean = false,
     onExpandedChange: ((Boolean) -> Unit)? = null,
     pendingAskIndex: Int = 1,
     pendingAskTotal: Int = 1,
@@ -3366,6 +3364,8 @@ internal fun GenericFallbackInteractionCard(
                     lineCount = lineCount,
                     isExpanded = isExpanded,
                     stepIndex = step.stepIndex,
+                    modifier = if (isRoomLimited) Modifier.weight(1f, fill = false) else Modifier,
+                    isRoomLimited = isRoomLimited,
                     onToggleExpand = {
                         val next = !isExpanded
                         isExpanded = next
@@ -3409,20 +3409,6 @@ internal fun GenericFallbackInteractionCard(
     }
 }
 
-/**
- * "Show all" shows all as long as there is room. The buttons and the box to write in stay in sight, over the keyboard too.
- */
-@Composable
-private fun roomForWholeCommand(): Dp {
-    val keyboard = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
-    return roomForWholeCommand(screen = LocalConfiguration.current.screenHeightDp.dp, keyboard = keyboard)
-}
-
-internal fun roomForWholeCommand(screen: Dp, keyboard: Dp): Dp = ((screen - keyboard) / 2).coerceAtLeast(LeastRoomForCommand)
-
-/** Four lines, so that there is something to scroll. */
-private val LeastRoomForCommand = 96.dp
-
 @Composable
 private fun CollapsibleApprovalCommandWell(
     highlightedCommand: AnnotatedString,
@@ -3431,6 +3417,8 @@ private fun CollapsibleApprovalCommandWell(
     isExpanded: Boolean,
     stepIndex: Int,
     onToggleExpand: () -> Unit,
+    modifier: Modifier = Modifier,
+    isRoomLimited: Boolean = false,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -3457,19 +3445,19 @@ private fun CollapsibleApprovalCommandWell(
     )
 
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Surface(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = (if (isRoomLimited) Modifier.weight(1f, fill = false) else Modifier).fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),
             color = colors.surfaceCodeBlock,
             shadowElevation = 0.dp,
         ) {
-            val textContainerModifier = if (isExpanded) {
+            val textContainerModifier = if (isExpanded && isRoomLimited) {
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(max = roomForWholeCommand())
+                    .testTag("approval-command-scroll-$stepIndex")
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             } else {
