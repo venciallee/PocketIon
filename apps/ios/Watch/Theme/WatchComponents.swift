@@ -487,6 +487,32 @@ public struct WatchRow<Lead: View, Subtitle: View, Trailing: View>: View {
     }
 }
 
+/// A row with a switch. The whole row turns it, not only the small switch at its end.
+public struct WatchRowToggleStyle: ToggleStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        Button { configuration.isOn.toggle() } label: {
+            HStack(spacing: WatchMetrics.rowMarkGap) {
+                configuration.label
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Toggle(isOn: configuration.$isOn) { EmptyView() }
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .tint(WatchTheme.emerald)
+                    .allowsHitTesting(false)
+            }
+            .padding(.horizontal, WatchMetrics.shapeEdge)
+            .padding(.vertical, WatchMetrics.sibling)
+            .frame(maxWidth: .infinity, minHeight: WatchMetrics.rowMinHeight, alignment: .leading)
+        }
+        .buttonStyle(WatchPlatterButtonStyle(cornerRadius: WatchMetrics.platterCorner))
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+        }
+    }
+}
+
 public extension WatchRow where Trailing == EmptyView {
     init(
         title: String,

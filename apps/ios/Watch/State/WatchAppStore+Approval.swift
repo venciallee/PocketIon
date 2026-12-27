@@ -101,5 +101,6 @@ extension WatchAppStore {
         let waiting = snapshot.sessions.filter { $0.status == .waitingApproval }.count
         persistCachedSnapshot()
         showToast(waiting > 0 ? "\(word) · \(PocketIonWords.moreWaiting(waiting, language))" : word)
+        say(word)
     }
 }

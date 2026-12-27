@@ -95,6 +95,15 @@ public final class WatchAppStore {
     @ObservationIgnored var soundsOnTheWay: Set<String> = []
     @ObservationIgnored var messagesOnTheWay: Set<String> = []
 
+    // MARK: - Said out loud. See `WatchAppStore+SpokenStatus`.
+    /// The switch at the end of Computers.
+    public var speaksStatus = WatchSpokenStatus.isOn(in: .standard) {
+        didSet { speaksStatusChanged() }
+    }
+    @ObservationIgnored let speaker = WatchStatusSpeaker()
+    /// One after the other, so that the recorder never starts while the sound is still being taken.
+    @ObservationIgnored var speakerWork: Task<Void, Never>?
+
     // MARK: - Wrist-Unlock Guard, Handoff Activity & Connectivity Proxy
     let wristAuthorizer: any WatchWristUnlockAuthorizing
     private var initialSyncState = WatchInitialSyncState()
@@ -124,7 +133,7 @@ public final class WatchAppStore {
     #endif
 
     public init(wristAuthorizer: (any WatchWristUnlockAuthorizing)? = nil) {
-        let sample = Self.launchArgument("--watch-scene").flatMap { WatchVerificationFixtures.scene(named: $0) }
+        let sample = Self.loadVerificationSample()
         let launchScene = sample == nil ? Self.detectLaunchVerifyScene() : nil
         if let wristAuthorizer {
             self.wristAuthorizer = wristAuthorizer
@@ -226,6 +235,11 @@ public final class WatchAppStore {
             activeApprovalSheet = approval
         }
         if let spoken = sample.voice { voice.show(spoken.phase, spoken.target) }
+    }
+
+    /// One board of the design, for tests and pictures. Only with a launch argument, which nobody can give on a Watch.
+    private static func loadVerificationSample() -> WatchSampleScene? {
+        launchArgument("--watch-scene").flatMap { WatchVerificationFixtures.scene(named: $0) }
     }
 
     public static func detectLaunchVerifyScene() -> WatchVerifySceneCase? {
@@ -945,6 +959,7 @@ public final class WatchAppStore {
     public func handleWatchSceneDidResignActive() {
         isSceneActive = false
         voice.interrupt()
+        stopSayingStatus()
         foregroundRefreshTask?.cancel()
         foregroundRefreshTask = nil
     }
@@ -1470,6 +1485,9 @@ public final class WatchAppStore {
             )
         }
 
+        if hasSyncedFromPhone {
+            say(WatchSpokenStatus.news(from: snapshot.sessions, to: mergedSnapshot.sessions, mergedSnapshot.language))
+        }
         self.hasSyncedFromPhone = true
         self.lastSnapshotAppliedAt = Date()
         self.snapshot = mergedSnapshot

@@ -117,4 +117,20 @@ final class PocketIonWatchStateTests: PocketIonWatchTestCase {
         XCTAssertFalse(locked.isEnabled)
         XCTAssertLessThanOrEqual(locked.frame.maxY, blocked.frame.height - 11)
     }
+
+    /// Speaking news out loud is on until somebody turns it off, and its switch is the last thing on Computers.
+    func testTheWatchCanBeToldNotToSpeak() {
+        for (language, words) in [("en", "Speak status"), ("zh-Hans", "朗读状态")] {
+            let app = launchWatchApp(
+                verifyScene: "W01_SESSIONS", language: language, extraArguments: ["--watch-scene", "devices"]
+            )
+            let speaks = app.switches["watch.devices.speakStatus"]
+            for _ in 0..<4 where !(speaks.exists && speaks.isHittable) { app.swipeUp() }
+            XCTAssertTrue(speaks.waitForExistence(timeout: 6), "\(language): the switch is on Computers")
+            XCTAssertEqual(speaks.label, words)
+            let before = speaks.value as? String
+            speaks.tap()
+            XCTAssertNotEqual(speaks.value as? String, before, "\(language): a tap changes it")
+        }
+    }
 }

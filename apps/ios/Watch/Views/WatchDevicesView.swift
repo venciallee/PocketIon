@@ -49,6 +49,7 @@ public struct WatchDevicesView: View {
                 } else {
                     if link.isPhoneLevelBreak { helpCard }
                     rows(computers)
+                    speakSwitch
                 }
             }
             .padding(.horizontal, WatchMetrics.shapeEdge)
@@ -94,6 +95,19 @@ public struct WatchDevicesView: View {
             ForEach(computers) { row($0) }
         }
         .opacity(link == .phoneUnreachable ? Size.away : (link == .phoneNoNetwork ? Size.offline : 1))
+    }
+
+    /// The only setting of the Watch app. It stands here because this is its only page that isn't about a conversation.
+    private var speakSwitch: some View {
+        @Bindable var store = store
+        return Toggle(isOn: $store.speaksStatus) {
+            Text(PocketIonWords.speakStatus(language))
+                .watchFont(.act, weight: .semibold)
+                .foregroundStyle(WatchTheme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .toggleStyle(WatchRowToggleStyle())
+        .accessibilityIdentifier("watch.devices.speakStatus")
     }
 
     private func allRow(_ computers: [WatchDeviceSnapshot]) -> some View {

@@ -129,7 +129,7 @@ public extension WatchHomeLine {
     }
 }
 
-private extension WatchSessionSnapshot {
+extension WatchSessionSnapshot {
     /// An older iPhone doesn't say what for.
     var waitsFor: WatchNeed { need ?? WatchNeed(kind: pendingApproval == nil ? .unnamed : .approval) }
 }

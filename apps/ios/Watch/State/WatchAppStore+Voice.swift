@@ -40,6 +40,7 @@ extension WatchAppStore {
             if !words.isEmpty { self?.send(words, to: target) }
         }
         voice.onSend = { [weak self] target, sound in self?.sendSpoken(sound, to: target) }
+        voice.beforeRecording = { [weak self] in await self?.stopSayingStatus().value }
         voice.onProblem = { [weak self] _, problem in self?.showVoiceProblem(problem) }
     }
 
@@ -247,6 +248,7 @@ extension WatchAppStore {
             let link = link(for: message.target)
             if link.isOk { show(message) } else { keep(message.moved(to: .queued, waitingFor: link.queuedReason(language))) }
             WatchHaptics.success()
+            if link.isOk { say(WatchSpokenStatus.sentence(name(of: message.target), PocketIonWords.sent(language), language)) }
         } else {
             keep(message.moved(to: .notSent))
             WatchHaptics.failure()

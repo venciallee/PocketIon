@@ -833,6 +833,8 @@ That is iPhone. Android has the ripple.
 | Destructive Git action | 破坏性 Git 操作 | The same: git reset --hard, git push --force | Dangerous |
 | Elevated privileges | 高权限操作 | The same: sudo, chmod | Root access |
 | Already answered | 已处理 | An Allow, a Deny or an answer that came after another one | Request is no longer pending |
+| Sent | 已发送 | Said out loud after the name of where it went | Dispatched |
+| Speak status | 朗读状态 | The switch at the end of Computers. On, the Watch says what was sent and which conversation is done | Voice feedback, Mute |
 | Sent, not confirmed yet | 已发送，尚未确认 | It may have arrived, and nobody knows yet | Unconfirmed, Checking |
 | No messages yet | 还没有消息 | A conversation on the Watch before its first message | Empty, Nothing here |
 | Earlier ones need iPhone | 更早的消息需要 iPhone | The Watch has no more and doesn’t reach the iPhone | Load failed |

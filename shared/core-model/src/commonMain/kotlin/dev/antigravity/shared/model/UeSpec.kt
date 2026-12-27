@@ -1067,6 +1067,10 @@ public object UeWords {
     public fun elevatedPrivileges(language: AppLanguage): String = language.t("Elevated privileges", "高权限操作")
     /** An Allow, a Deny or an answer that came after another one. Not: Request is no longer pending */
     public fun alreadyAnswered(language: AppLanguage): String = language.t("Already answered", "已处理")
+    /** Said out loud after the name of where it went. Not: Dispatched */
+    public fun sent(language: AppLanguage): String = language.t("Sent", "已发送")
+    /** The switch at the end of Computers. On, the Watch says what was sent and which conversation is done. Not: Voice feedback, Mute */
+    public fun speakStatus(language: AppLanguage): String = language.t("Speak status", "朗读状态")
     /** It may have arrived, and nobody knows yet. Not: Unconfirmed, Checking */
     public fun notConfirmed(language: AppLanguage): String = language.t("Sent, not confirmed yet", "已发送，尚未确认")
     /** A conversation on the Watch before its first message. Not: Empty, Nothing here */

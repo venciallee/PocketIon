@@ -35,6 +35,8 @@ public final class WatchVoiceSession {
     @ObservationIgnored public var onWords: (WatchVoiceTarget, String) -> Void = { _, _ in }
     /// With the recording, or without one in samples.
     @ObservationIgnored public var onSend: (WatchVoiceTarget, URL?) -> Void = { _, _ in }
+    /// The Watch stops talking first, or it would hear itself.
+    @ObservationIgnored public var beforeRecording: () async -> Void = {}
     @ObservationIgnored public var onProblem: (WatchVoiceTarget, WatchVoiceEngine.Problem) -> Void = { _, _ in }
     /// Samples record nothing and play no haptics.
     @ObservationIgnored public var isSample = false
@@ -189,6 +191,7 @@ public final class WatchVoiceSession {
         hasFailed = false
         let engine = engine
         then { [weak self] in
+            await self?.beforeRecording()
             do {
                 try await engine.start()
                 guard let self, self.engine === engine else { return await engine.discard() }
