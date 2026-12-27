@@ -164,7 +164,7 @@ class AntigravityHapticsUiTest {
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
         show { DisplayOptionsSheet(coordinator = coordinator, onDismiss = {}) }
         composeRule.onNodeWithTag("switch-archived-only").assertIsOff()
-        composeRule.onNodeWithText("Show archived").performClick()
+        composeRule.onNodeWithText("Archived only").performClick()
         composeRule.onNodeWithTag("switch-archived-only").assertIsOn()
         assertFelt("on")
         tap("switch-archived-only")
