@@ -23,11 +23,10 @@ public enum LoadingPhase: CaseIterable, Sendable {
         }
     }
 
-    /// `atOnce`: in a sheet. Its own way up takes the time in which nothing shows.
-    public static func at(waited: TimeInterval, atOnce: Bool = false) -> LoadingPhase {
+    public static func at(waited: TimeInterval) -> LoadingPhase {
         if waited >= PocketIonSpec.Wait.wayOut { return .wayOut }
         if waited >= PocketIonSpec.Wait.say { return .says }
-        return waited >= PocketIonSpec.Wait.show || atOnce ? .shows : .nothing
+        return waited >= PocketIonSpec.Wait.show ? .shows : .nothing
     }
 
     /// How long what came has to wait, so that bars or a ring never flicker.

@@ -240,7 +240,6 @@ public struct ImplementationPlanReviewViewController: View {
             let content = pageContent
             PocketIonLoadingContent(
                 isLoading: content == .bars,
-                atOnce: isEmbeddedInNavigationStack,
                 says: PocketIonComputerWords.connectingTo(computer, lang),
                 wayOut: (PocketIonWords.retry(lang), retryLoad)
             ) {

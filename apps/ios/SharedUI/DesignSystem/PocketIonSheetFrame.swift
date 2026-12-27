@@ -130,6 +130,7 @@ final class PocketIonSheetHeight {
         rest.fit(to: fit)
     }
 
+    /// For a tap on the search field and for what opens inside. A pull is the system's: the sheet follows the finger.
     func openFully() {
         guard selection != .large else { return }
         if kind == .list { selection = .large } else { rest.openUp() }
@@ -216,8 +217,9 @@ struct PocketIonSheetPresentation: ViewModifier {
         content
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { inset in
                 // A keyboard counts as an inset too. The home indicator's strip is never this tall.
-                height.isKeyboardUp = inset > PocketIonSpacing.s40
-                if !height.isKeyboardUp { height.homeIndicatorInset = inset }
+                let isKeyboardUp = inset > PocketIonSpacing.s40
+                if height.isKeyboardUp != isKeyboardUp { height.isKeyboardUp = isKeyboardUp }
+                if !isKeyboardUp { height.homeIndicatorInset = inset }
             }
             .background {
                 PocketIonSheetRoomReader { height.room = $0 }

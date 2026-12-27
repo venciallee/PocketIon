@@ -36,6 +36,36 @@ struct LoadingWaitTests {
         #expect(wait.phase == .nothing)
     }
 
+    @Test("An answer after 50 ms is there at once and never meets grey rows")
+    func quickAnswerInASheet() async {
+        let wait = LoadingWait(clock: clock.clock)
+        #expect(wait.place(isLoading: true) == .asBefore)
+        let task = Task { await wait.run() }
+        await clock.advance(0.05)
+        #expect(wait.place(isLoading: true) == .asBefore)
+        #expect(wait.place(isLoading: false) == .content)
+        task.cancel()
+        await wait.finish()
+        await clock.advance(1)
+        #expect(wait.place(isLoading: false) == .content)
+    }
+
+    @Test("After 300 ms there are grey rows, and an answer right after them waits until they were seen")
+    func slowAnswerInASheet() async {
+        let wait = LoadingWait(clock: clock.clock)
+        var task = Task { await wait.run() }
+        await clock.advance(0.3)
+        #expect(wait.place(isLoading: true) == .bars)
+        await clock.advance(0.05)
+        task.cancel()
+        task = Task { await wait.finish() }
+        await clock.advance(0.449)
+        #expect(wait.place(isLoading: false) == .bars)
+        await clock.advance(0.001)
+        #expect(wait.place(isLoading: false) == .content)
+        await task.value
+    }
+
     @Test("What shows stays for 500 ms, and goes at once when it was there for longer")
     func staysLongEnoughToBeSeen() async {
         let wait = LoadingWait(clock: clock.clock)
