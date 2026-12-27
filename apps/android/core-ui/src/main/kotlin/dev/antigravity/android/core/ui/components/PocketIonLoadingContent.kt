@@ -155,10 +155,14 @@ class PocketIonLoadingState internal constructor(
     }
 }
 
+/**
+ * @param of what is waited for, on a page that changes from one thing to another: each has a wait of its own.
+ * Use this and no `key` around the call: with one, the chat crashed when a conversation and its suggestions came in one step.
+ */
 @Composable
-fun rememberPocketIonLoadingState(isLoading: Boolean, atOnce: Boolean = false): PocketIonLoadingState {
+fun rememberPocketIonLoadingState(isLoading: Boolean, atOnce: Boolean = false, of: Any? = null): PocketIonLoadingState {
     val scope = rememberCoroutineScope()
-    val wait = remember(scope) { LoadingWait(scope = scope, showsAtOnce = isLoading && atOnce) }
+    val wait = remember(scope, of) { LoadingWait(scope = scope, showsAtOnce = isLoading && atOnce) }
 
     LaunchedEffect(wait, isLoading, atOnce, wait.attempt) {
         if (isLoading) wait.run(atOnce) else wait.finish()

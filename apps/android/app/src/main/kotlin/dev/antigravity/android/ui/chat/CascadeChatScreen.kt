@@ -63,7 +63,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -3341,15 +3340,14 @@ fun CascadeChatScreen(
             }
             val offlineRetry = rememberPageRetry(coordinator, activeCascadeId)
             val isOfflineCardShown = displayItems.isEmpty() && (isOfflineReconnecting || offlineRetry.isRunning)
-            val firstLoad = key(activeCascadeId) {
-                rememberPocketIonLoadingState(
-                    isLoading = displayItems.isEmpty() &&
-                        unsentPage == null &&
-                        isShowingHistoryLoadPill &&
-                        chatLoadProblem == null &&
-                        !isOfflineCardShown,
-                )
-            }
+            val firstLoad = rememberPocketIonLoadingState(
+                isLoading = displayItems.isEmpty() &&
+                    unsentPage == null &&
+                    isShowingHistoryLoadPill &&
+                    chatLoadProblem == null &&
+                    !isOfflineCardShown,
+                of = activeCascadeId,
+            )
             Box(
                 modifier = Modifier
                     .fillMaxSize()
