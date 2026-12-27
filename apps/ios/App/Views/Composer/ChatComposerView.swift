@@ -479,7 +479,7 @@ public struct ChatComposerView: View {
                 return lang.t("Or type your own answer…", "或输入你的回答…")
             }
             if resolvedIsWaitingForApproval {
-                return lang.t("Or tell the agent what to do instead…", "或者告诉 agent 改做什么…")
+                return lang.t("Or tell the agent what to do instead…", "或者告诉 Agent 改做什么…")
             }
             if isMidTurnStreaming {
                 return lang.t("Queue for after this turn…", "本轮结束后发送…")
@@ -1524,7 +1524,7 @@ public struct ChatComposerView: View {
         .contentShape(.contextMenuPreview, Circle())
         .contextMenu {
             if mode == .mic {
-                Section(lang.t("Voice Dictation Language", "语音识别语言")) {
+                Section(lang.t("Voice dictation language", "语音识别语言")) {
                     ForEach(VoiceDictationLanguage.allCases) { option in
                         Button {
                             if voiceManager.preferredLanguage != option { AntigravityHaptics.changed() }
@@ -1733,8 +1733,8 @@ public struct ChatComposerView: View {
         await store.rebalanceAttachedImages()
         if failedCount > 0 {
             mediaErrorMessage = failedCount == 1
-                ? lang.t("Could not load 1 selected photo.", "无法加载 1 张所选照片。")
-                : lang.t("Could not load \(failedCount) selected photos.", "无法加载 \(failedCount) 张所选照片。")
+                ? PocketIonWords.couldnt(lang.t("load 1 selected photo", "加载 1 张所选照片"), lang)
+                : PocketIonWords.couldnt(lang.t("load \(failedCount) selected photos", "加载 \(failedCount) 张所选照片"), lang)
         }
     }
 

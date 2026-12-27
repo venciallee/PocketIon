@@ -901,7 +901,7 @@ public struct TurnDiffReviewViewController: View {
         let countText = fileCount == 1
             ? lang.t("1 file", "1 个文件")
             : lang.t("\(fileCount) files", "\(fileCount) 个文件")
-        let scopeText = lang.t("since your first message", "自首条消息以来")
+        let scopeText = lang.t("since your first message", "自首条消息起")
 
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
             HStack(spacing: PocketIonSpacing.s4) {
@@ -1030,14 +1030,7 @@ public struct TurnDiffReviewViewController: View {
                         #if canImport(UIKit)
                         UIPasteboard.general.string = file.displayPath
                         #endif
-                        store.postActionFeedback(
-                            ActionFeedback(
-                                kind: .general,
-                                textEn: "Path copied",
-                                textZh: "已复制路径",
-                                tone: .success
-                            )
-                        )
+                        store.postActionFeedback(.copied(what: "Path", "路径"))
                     } label: {
                         Label(lang.t("Copy path", "复制路径"), systemImage: "doc.on.doc")
                     }
@@ -1074,8 +1067,8 @@ public struct TurnDiffReviewViewController: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(lang.t("Toggle \(file.fileName)", "展开或折叠 \(file.fileName)"))
-            .accessibilityValue(isExpanded ? lang.t("Expanded", "已展开") : lang.t("Collapsed", "已折叠"))
+            .accessibilityLabel(lang.t("Toggle \(file.fileName)", "展开或收起 \(file.fileName)"))
+            .accessibilityValue(isExpanded ? lang.t("Expanded", "已展开") : lang.t("Collapsed", "已收起"))
             .accessibilityIdentifier("btn-open-file-\(index)")
         }
         .padding(.leading, PocketIonSpacing.s12)

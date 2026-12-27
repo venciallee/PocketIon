@@ -290,7 +290,7 @@ private fun AutoCardStatePill(state: AutoCardState, lang: AppLanguage) {
     val (bg, fg, label) = when (state) {
         AutoCardState.OFF -> Triple(colors.surfaceElevated, colors.inkSecondary, tr("Off", "已关闭"))
         AutoCardState.ON -> Triple(AutoEmerald.copy(alpha = 0.14f), AutoEmerald, tr("On", "已开启"))
-        AutoCardState.STARTING -> Triple(colors.surfaceElevated, colors.inkReading, tr("Starting", "启动中"))
+        AutoCardState.STARTING -> Triple(colors.surfaceElevated, colors.inkReading, tr("Starting", "正在启动"))
         AutoCardState.RUNNING -> Triple(colors.surfaceElevated, colors.inkReading, AutomationRunStatus.RUNNING.localizedTitle(lang))
         AutoCardState.FAILED -> Triple(AutoCoral.copy(alpha = 0.14f), AutoCoral, AutomationRunStatus.FAILED.localizedTitle(lang))
     }

@@ -179,7 +179,7 @@ internal fun AutomationScheduleSection(
     val style = LocalPocketIonStyle.current
     val spacing = style.spacing
     PocketIonPageSection(
-        title = tr("Schedule", "时间安排"),
+        title = UeWords.schedule(LocalAppLanguage.current),
         modifier = Modifier.testTag("label-automation-trigger"),
     ) {
         PocketIonDrawnSizeLayout {
@@ -364,7 +364,7 @@ private fun WeekdayRow(selected: Int, onSelect: (Int) -> Unit) {
 @Composable
 internal fun AutomationAlwaysOnSection() {
     PocketIonPageSection(
-        title = tr("Schedule", "时间安排"),
+        title = UeWords.schedule(LocalAppLanguage.current),
         modifier = Modifier.testTag("label-automation-trigger"),
     ) {
         PocketIonListRow(

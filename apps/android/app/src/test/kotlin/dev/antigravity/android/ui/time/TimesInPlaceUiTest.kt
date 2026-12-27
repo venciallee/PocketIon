@@ -224,7 +224,7 @@ class TimesInPlaceUiTest {
         syncedAtMs = now.nowMs - 300_000
         isNoInternet = true
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("当前无网络连接 · 消息将排队等待").assertIsDisplayed()
+        composeRule.onNodeWithText("消息将在恢复联网后自动发送").assertIsDisplayed()
     }
 
     @Test

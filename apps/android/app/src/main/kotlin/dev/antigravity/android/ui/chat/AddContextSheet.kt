@@ -166,7 +166,7 @@ fun AddContextSheetScreen(
         if (showHomeBackdrop) AddContextBackdrop(coordinator)
         PocketIonModalSheet(
             kind = SheetKind.Short,
-            header = SheetHeader.Title(language.t("Add Context", "添加上下文")),
+            header = SheetHeader.Title(language.t("Add context", "添加上下文")),
             onDismiss = onDismiss,
             modifier = Modifier.testTag("add-context-popover"),
             lastRow = firstFolder.lastRow(language),
@@ -574,7 +574,7 @@ private fun PhoneTiles(onPhotos: () -> Unit, onFiles: () -> Unit) {
 private fun PhotosTile(onClick: () -> Unit, modifier: Modifier) = PhoneTile(
     icon = SolidGlyphs.Photo,
     slot = PocketIonAccentSlot.CORAL,
-    title = tr("Photos", "照片"),
+    title = tr("Photos", "相册"),
     subtitle = tr("Library", "图库"),
     onClick = onClick,
     modifier = modifier.testTag("ctx-menu-photos"),

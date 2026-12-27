@@ -234,7 +234,7 @@ final class StepDisplayPathFormatterTests: XCTestCase {
             plannerResponse: PlannerResponsePayload(response: "", thinking: "Checking retry loop", thinkingDurationSeconds: 12)
         )
         XCTAssertEqual(thoughtStep.stepSentence(workspacePath: workspace).text, "Thought for 12s")
-        XCTAssertEqual(thoughtStep.stepSentence(workspacePath: workspace, isChinese: true).text, "思考 12 秒")
+        XCTAssertEqual(thoughtStep.stepSentence(workspacePath: workspace, isChinese: true).text, "思考了 12 秒")
     }
 
     func testTurnStepPlanCarriesAcrossInterimAssistantMessageAndResetsOnUserInput() {
@@ -413,7 +413,7 @@ final class StepDisplayPathFormatterTests: XCTestCase {
         }
         XCTAssertEqual(subSummary.subagents, 3)
         XCTAssertEqual(subSummary.formatTitle(isChinese: false), "Ran 3 subagents")
-        XCTAssertEqual(subSummary.formatTitle(isChinese: true), "运行了 3 个子代理")
+        XCTAssertEqual(subSummary.formatTitle(isChinese: true), "运行了 3 个子 Agent")
         XCTAssertEqual(subPos, .only)
 
         // Complete capitalized command summaries stay plain sentences without prepending "Ran "

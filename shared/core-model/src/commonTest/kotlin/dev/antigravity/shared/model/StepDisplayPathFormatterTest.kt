@@ -253,7 +253,7 @@ class StepDisplayPathFormatterTest {
             ),
         )
         assertEquals("Thought for 12s", thoughtStep.stepSentence(workspacePath = workspace).text)
-        assertEquals("思考 12 秒", thoughtStep.stepSentence(workspacePath = workspace, isChinese = true).text)
+        assertEquals("思考了 12 秒", thoughtStep.stepSentence(workspacePath = workspace, isChinese = true).text)
     }
 
     @Test
@@ -411,7 +411,7 @@ class StepDisplayPathFormatterTest {
         val subGroup = subRows[1] as CascadeTimelineRow.ToolGroup
         assertEquals(3, subGroup.subagents)
         assertEquals("Ran 3 subagents", subGroup.formatTitle(isChinese = false))
-        assertEquals("运行了 3 个子代理", subGroup.formatTitle(isChinese = true))
+        assertEquals("运行了 3 个子 Agent", subGroup.formatTitle(isChinese = true))
         assertEquals(EvidenceRowPosition.ONLY, subGroup.position)
 
         // Complete capitalized command summaries stay plain sentences without prepending "Ran "

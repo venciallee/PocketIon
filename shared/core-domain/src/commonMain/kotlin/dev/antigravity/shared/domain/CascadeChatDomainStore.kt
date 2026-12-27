@@ -4,6 +4,8 @@ import dev.antigravity.shared.markdown.AntigravityMarkdownParser
 import dev.antigravity.shared.markdown.MarkdownBlock
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AntigravityCloudDetector
+import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.AppNotes
 import dev.antigravity.shared.model.AttachmentMatchSignature
 import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.shared.model.CascadeExecutionMode
@@ -533,6 +535,10 @@ public class CascadeChatDomainStore(
     private val onCapabilityError: (String) -> Unit = {},
     private val onActiveCascadeChanged: ((String) -> Unit)? = null,
     private val workDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    /** The language of the app, read when a failure is put into words. */
+    private val language: () -> AppLanguage = { AppLanguage.ENGLISH },
+    /** The name of the computer a conversation runs on, `null` when it isn't known. */
+    private val computerName: (cascadeId: String) -> String? = { null },
 ) {
     internal var outboxBackoffDelaysMs: List<Long> = OutboxRetryPolicy.BACKOFF_DELAYS_MS
     private val _state: MutableStateFlow<CascadeChatState> = run {
@@ -2550,6 +2556,9 @@ public class CascadeChatDomainStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.REVERT_TO_STEP,
+            failed = language().let { lang ->
+                FailedWrite(lang.t("revert the conversation", "回退对话"), computerName(targetCascadeId), lang)
+            },
             onUnsupported = { msg ->
                 onCapabilityError(msg)
             },
@@ -2650,6 +2659,9 @@ public class CascadeChatDomainStore(
                 performLiveCapabilityWrite(
                     client = client,
                     capability = HostCapability.FORK_CONVERSATION,
+                    failed = language().let { lang ->
+                        FailedWrite(lang.t("fork the conversation", "分叉对话"), computerName(targetCascadeId), lang)
+                    },
                     onUnsupported = { msg ->
                         _state.update { it.copy(stepLoadErrorText = msg) }
                         onCapabilityError(msg)
@@ -5076,7 +5088,7 @@ public class CascadeChatDomainStore(
                     resolvedCascadeId = targetCascadeId,
                     dispatchedLive = false,
                     queuedInOutbox = false,
-                    errorMessage = "Send already in progress",
+                    errorMessage = AppNotes.MESSAGE_ON_ITS_WAY,
                 )
             }
         }
@@ -5946,7 +5958,7 @@ public class CascadeChatDomainStore(
             when (finding.evidence) {
                 // Never blindly re-send: the host may run the same instruction twice.
                 DeliveryEvidence.UNCLEAR ->
-                    return keepUnconfirmed(targetCascadeId, "Waiting to verify delivery on server before retrying")
+                    return keepUnconfirmed(targetCascadeId, "${AppNotes.CHECKING_ARRIVAL} on server before retrying")
                 DeliveryEvidence.ARRIVED -> return settleArrivedMessage(targetCascadeId, failed, finding.newestSteps)
                 DeliveryEvidence.MISSING -> Unit
             }
@@ -6301,7 +6313,7 @@ public class CascadeChatDomainStore(
         val approvalKey = CascadeChatState.approvalStateKey(targetCascadeId, targetStep)
         _state.update {
             if (!submissionAlreadyClaimed && approvalKey in it.submittingApprovalKeys) {
-                throw AntigravityRpcError.InteractionRejected("Approval already in progress")
+                throw AntigravityRpcError.InteractionRejected(AppNotes.ANSWER_ON_ITS_WAY)
             }
             it.withSubmission(approvalKey, decision).copy(
                 lastDispatchedInteraction = payload,
@@ -7024,7 +7036,7 @@ public class CascadeChatDomainStore(
                         isDeliveryCheckPending = true
                         throw AntigravityRpcError.HttpError(
                             503,
-                            "Waiting to verify delivery on host before retrying",
+                            "${AppNotes.CHECKING_ARRIVAL} on host before retrying",
                         )
                     }
                     if (!alreadyCommittedOnServer) {

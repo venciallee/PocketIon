@@ -418,7 +418,7 @@ public struct V3DockedQuestionPanelView: View {
                     V3QuestionStepModel.make(
                         index: 0,
                         questionTitle: (fallbackPrompt?.isEmpty == false ? fallbackPrompt! : nil)
-                            ?? lang.t("The agent needs your input", "Agent 需要你的回复"),
+                            ?? PocketIonWords.agentNeedsInput(lang),
                         rawOptions: [],
                         existingSelections: [],
                         isMultiSelect: false,
@@ -531,7 +531,7 @@ public struct V3DockedQuestionPanelView: View {
                     .frame(maxHeight: 280)
                 }
             } else {
-                Text(lang.t("Type your answer in the field below.", "请在下方输入框中直接回复。"))
+                Text(PocketIonWords.answerBelow(lang))
                     .pocketIonFont(.footnote, maxPointSize: 16)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .padding(.horizontal, PocketIonSpacing.s16)

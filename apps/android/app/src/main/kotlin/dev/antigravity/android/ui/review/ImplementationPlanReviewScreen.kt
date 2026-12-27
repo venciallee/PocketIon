@@ -324,7 +324,7 @@ fun ImplementationPlanReviewScreen(
                                         showOverflowMenu = false
                                         copyPlanText(
                                             effectiveMarkdown,
-                                            lang.t("Copied plan to clipboard", "已复制计划到剪贴板"),
+                                            UeWords.copied(lang.t("Plan", "计划"), lang),
                                         )
                                     },
                                 )
@@ -342,7 +342,7 @@ fun ImplementationPlanReviewScreen(
                                         showOverflowMenu = false
                                         copyPlanText(
                                             FilePatchDiff.cleanDisplayFilePath(livePlanArtifact.artifactPath),
-                                            lang.t("Copied artifact path", "已复制产物路径"),
+                                            UeWords.copied(lang.t("Path", "路径"), lang),
                                         )
                                     },
                                 )

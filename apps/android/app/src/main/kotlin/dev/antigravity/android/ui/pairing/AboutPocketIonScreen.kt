@@ -426,8 +426,8 @@ fun AboutPocketIonScreen(
                                         .clickable {
                                             clipboardManager.setText(AnnotatedString(versionName))
                                             toast.showDone(
-                                                textEn = "Copied $versionName",
-                                                textZh = "已复制：$versionName",
+                                                textEn = UeWords.copied(versionName, AppLanguage.ENGLISH),
+                                                textZh = UeWords.copied(versionName, AppLanguage.ZH_HANS),
                                                 kind = ActionFeedbackKind.COPY_ID,
                                             )
                                         }
@@ -471,7 +471,7 @@ fun AboutPocketIonScreen(
                                     modifier = Modifier.testTag("btn-privacy-policy"),
                                 )
                                 PocketIonListRow(
-                                    title = tr("Source on GitHub", "GitHub 开源仓库"),
+                                    title = tr("Source on GitHub", "GitHub 源码仓库"),
                                     subtitle = "${PocketIonAppMetadata.GITHUB_OWNER}/${PocketIonAppMetadata.GITHUB_REPO}",
                                     segmentPosition = PocketIonSegmentedPosition.MIDDLE,
                                     showChevron = true,

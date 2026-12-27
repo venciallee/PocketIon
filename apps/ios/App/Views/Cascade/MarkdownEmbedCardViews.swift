@@ -362,7 +362,7 @@ internal struct MarkdownAgentEmbedCardView: View {
             Button {
                 MarkdownClipboardHelper.copyText(MarkdownLinkFormatting.cleanDisplayPath(src))
             } label: {
-                Label(lang.t("Copy path", "拷贝路径"), systemImage: "doc.on.doc")
+                Label(lang.t("Copy path", "复制路径"), systemImage: "doc.on.doc")
             }
         }
     }
@@ -580,7 +580,7 @@ internal struct MarkdownAgentEmbedCardView: View {
             MarkdownSurfaceRow(title: name, subtitle: fileSubtitle, icon: { fileIcon }) {
                 if store != nil {
                     Button(action: retry) {
-                        Text(lang.t("Retry", "重试"))
+                        Text(PocketIonWords.retry(lang))
                             .markdownText(.cell, weight: .medium)
                             .foregroundStyle(AntigravityTheme.accentPeriwinkle)
                             .fixedSize()

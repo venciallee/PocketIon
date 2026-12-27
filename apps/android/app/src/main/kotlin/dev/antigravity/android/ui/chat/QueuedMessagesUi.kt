@@ -47,10 +47,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.LongText
 import dev.antigravity.shared.model.QueuedMessageItem
+import dev.antigravity.shared.model.UeWords
 
 private const val QUEUED_BUBBLE_DIMMED_ALPHA = 0.58f
 private const val QUEUED_BUBBLE_EDITING_ALPHA = 0.85f
@@ -213,7 +216,7 @@ fun QueuedInlineMessageBubble(
     val colors = style.colors
     var menuExpanded by remember(item.id) { mutableStateOf(false) }
 
-    val editLabel = tr("Edit", "编辑")
+    val editLabel = UeWords.edit(LocalAppLanguage.current)
     val unsendLabel = tr("Unsend", "撤回")
     val actionsLabel = tr("Queued message actions", "排队消息操作")
     val queuedStateDesc = if (isEditing) {
@@ -427,14 +430,9 @@ fun QueuedInlineCaptionRow(
             }
 
             !isHostOnline -> {
-                val cleanHost = hostDisplayName?.trim()?.takeIf { it.isNotEmpty() }
-                val offlineCaption = if (cleanHost != null) {
-                    tr("Sends when $cleanHost is back", "$cleanHost 恢复连接后发送")
-                } else {
-                    tr("Sends when host is back", "主机恢复连接后发送")
-                }
+                val language = LocalAppLanguage.current
                 Text(
-                    text = offlineCaption,
+                    text = ComputerWords.fill(UeWords.sendsWhenBack(ComputerWords.PLACE, language), hostDisplayName, language),
                     style = captionStyle,
                     color = colors.inkMuted,
                     modifier = Modifier.padding(vertical = 2.dp),

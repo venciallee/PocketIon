@@ -2627,21 +2627,21 @@ extension AntigravitySessionStore {
         }
         lastNotifiedAlertSignatureByCascadeId[cascadeId] = signature
 
-        let isZh = Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true
+        let language = appearancePreferences.language
         let body: String
         switch newStatus {
         case .waiting, .blocked:
             if let resolvedPreview, !resolvedPreview.isEmpty {
-                body = isZh ? "需要你确认：\(resolvedPreview)" : "Confirmation required: \(resolvedPreview)"
+                body = language.t("Needs approval: \(resolvedPreview)", "需要确认：\(resolvedPreview)")
             } else {
-                body = isZh ? "\(title) 需要你确认后继续" : "Approval or input required in \(title)"
+                body = language.t("\(title) needs your approval or an answer", "\(title) 需要你确认或回答")
             }
         case .done, .unspecified:
-            body = isZh ? "\(title) 已完成" : "Agent finished working on \(title)"
+            body = language.t("Agent finished working on \(title)", "\(title) 已完成")
         case .error:
-            body = isZh ? "\(title) 执行出错" : "Run encountered an error in \(title)"
+            body = language.t("\(title) failed", "\(title) 失败")
         default:
-            body = isZh ? "\(title) 状态已更新" : "Status updated in \(title)"
+            body = language.t("Status updated in \(title)", "\(title) 状态已更新")
         }
         let eventId = UUID().uuidString
         let resolvedStepIndex = waitingStep?.stepIndex ?? max(1, summary?.currentStepIndex ?? stepCount)

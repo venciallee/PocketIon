@@ -273,6 +273,8 @@ private enum LiveActivityLocale {
     static func t(_ en: String, _ zh: String, isChinese: Bool) -> String {
         isChinese ? zh : en
     }
+
+    static func language(isChinese: Bool) -> AppLanguage { isChinese ? .zhHans : .english }
 }
 
 // MARK: - Shared Live Activity Primitives (3-State Segmented Bar, Switcher Pill & Live Relative Time)
@@ -543,6 +545,7 @@ private struct LiveActivityCompactTrailingView: View {
         let frontPhase = state.effectiveFrontPhase
         let frontStale = isStale && state.canRenderStaleForFront
         let stateColor = frontPhase.stateColor ?? LiveActivityStyle.inkPrimary
+        let lang = LiveActivityLocale.language(isChinese: isZh)
 
         if frontStale {
             Text(state.effectiveCompactTrailingText(isChinese: isZh, isStale: true) ?? "1")
@@ -554,7 +557,7 @@ private struct LiveActivityCompactTrailingView: View {
             Image(systemName: "checkmark")
                 .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(LiveActivityStyle.emerald)
-                .accessibilityLabel(LiveActivityLocale.t("Done", "已完成", isChinese: isZh))
+                .accessibilityLabel(PocketIonWords.finished(lang))
         } else if state.processingAction != nil && state.effectiveFrontCascadeId(fallback: "") == state.focusCascadeId {
             LiveActivityRunningIndicator()
                 .accessibilityLabel(LiveActivityLocale.t("Sending", "发送中", isChinese: isZh))
@@ -567,12 +570,12 @@ private struct LiveActivityCompactTrailingView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(stateColor)
             }
-            .accessibilityLabel(LiveActivityLocale.t("Needs approval", "需要确认", isChinese: isZh))
+            .accessibilityLabel(frontPhase.word(lang))
         } else if frontPhase == .failed {
             Circle()
                 .fill(stateColor)
                 .frame(width: 8, height: 8)
-                .accessibilityLabel(LiveActivityLocale.t("Failed", "失败", isChinese: isZh))
+                .accessibilityLabel(frontPhase.word(lang))
         } else if frontPhase == .unread {
             let countText = state.compactTrailingText(isChinese: isZh) ?? "1"
             Text(countText)
@@ -581,7 +584,7 @@ private struct LiveActivityCompactTrailingView: View {
                 .foregroundStyle(stateColor)
                 .lineLimit(1)
                 .contentTransition(reduceMotion ? .identity : .numericText())
-                .accessibilityLabel(LiveActivityLocale.t("Unread", "未读", isChinese: isZh))
+                .accessibilityLabel(frontPhase.conversationState().voice(lang) ?? "")
         } else if let text = state.compactTrailingText(isChinese: isZh) {
             Text(text)
                 .font(Self.font)
@@ -593,7 +596,7 @@ private struct LiveActivityCompactTrailingView: View {
             Circle()
                 .fill(LiveActivityStyle.brandStroke.opacity(0.85))
                 .frame(width: 6, height: 6)
-                .accessibilityLabel(LiveActivityLocale.t("Running", "运行中", isChinese: isZh))
+                .accessibilityLabel(frontPhase.word(lang))
         }
     }
 }
@@ -622,7 +625,10 @@ public struct AntigravityExpandedIslandBottomView: View {
         let focusCascadeId = state.focusCascadeId ?? attributes.cascadeId
         let focusTitle = state.focusTitle ?? attributes.cascadeTitle
         let focusWorkspace = state.effectiveFocusWorkspaceName(fallback: attributes.workspaceName)
-        let focusHost = state.effectiveFocusHostName(fallback: attributes.hostName)
+        let focusHost = PocketIonComputerWords.label(
+            state.effectiveFocusHostName(fallback: attributes.hostName),
+            LiveActivityLocale.language(isChinese: isZh)
+        )
         let subtitleLine = "\(focusWorkspace) · \(focusHost)"
         let focusStale = isStale && state.canRenderStaleForFocus
         let isJustAllowed = state.isJustAllowed == true
@@ -662,7 +668,7 @@ public struct AntigravityExpandedIslandBottomView: View {
                     HStack(spacing: PocketIonSpacing.s6) {
                         Text(LiveActivityLocale.t(
                             "Not live · Tap to check",
-                            "后台未实时同步 · 轻点查看",
+                            "后台未实时同步 · 点击查看",
                             isChinese: isZh
                         ))
                         .font(.system(size: 12, weight: .medium))
@@ -724,7 +730,7 @@ public struct AntigravityExpandedIslandBottomView: View {
                                     .lineLimit(2)
                                     .minimumScaleFactor(0.85)
                             } else {
-                                Text(LiveActivityLocale.t("Needs approval", "需要确认", isChinese: isZh))
+                                Text(state.phase.word(LiveActivityLocale.language(isChinese: isZh)))
                                     .font(.system(size: DynamicIslandExpandedLayout.statusFontSize, weight: .medium))
                                     .foregroundStyle(state.phase.stateColor ?? LiveActivityStyle.inkSecondary)
                                     .lineLimit(1)
@@ -749,7 +755,7 @@ public struct AntigravityExpandedIslandBottomView: View {
                             requestId: state.pendingApprovalRequestId ?? "",
                             shownAtEpochMs: shownAtMs
                         )) {
-                            Text(LiveActivityLocale.t("Deny", "拒绝", isChinese: isZh))
+                            Text(PocketIonWords.deny(LiveActivityLocale.language(isChinese: isZh)))
                                 .font(.system(size: DynamicIslandExpandedLayout.buttonFontSize, weight: .semibold))
                                 .foregroundStyle(LiveActivityStyle.inkPrimary)
                                 .padding(.horizontal, DynamicIslandExpandedLayout.buttonHorizontalPadding)
@@ -769,7 +775,7 @@ public struct AntigravityExpandedIslandBottomView: View {
                             HStack(spacing: PocketIonSpacing.s6) {
                                 Image(systemName: "checkmark")
                                     .font(.system(size: 12, weight: .bold))
-                                Text(LiveActivityLocale.t("Allow", "允许", isChinese: isZh))
+                                Text(PocketIonWords.allow(LiveActivityLocale.language(isChinese: isZh)))
                                     .font(.system(size: DynamicIslandExpandedLayout.buttonFontSize, weight: .semibold))
                             }
                             .foregroundStyle(LiveActivityStyle.allowButtonInk)
@@ -784,9 +790,7 @@ public struct AntigravityExpandedIslandBottomView: View {
                     }
                 }
             } else if state.phase == .unread || state.phase == .failed {
-                let statusTitle = state.phase == .failed
-                    ? LiveActivityLocale.t("Failed", "失败", isChinese: isZh)
-                    : LiveActivityLocale.t("New reply", "新回复", isChinese: isZh)
+                let statusTitle = state.phase.word(LiveActivityLocale.language(isChinese: isZh))
 
                 VStack(alignment: .leading, spacing: DynamicIslandExpandedLayout.stackSpacing) {
                     Link(destination: focusURL) {
@@ -907,7 +911,7 @@ public struct AntigravityExpandedIslandBottomView: View {
                                 Image(systemName: "checkmark")
                                     .font(.system(size: 12, weight: .bold))
                                     .foregroundStyle(LiveActivityStyle.emerald)
-                                Text(LiveActivityLocale.t("Done", "已完成", isChinese: isZh))
+                                Text(PocketIonWords.finished(LiveActivityLocale.language(isChinese: isZh)))
                                     .font(.system(size: 13, weight: .semibold))
                                     .foregroundStyle(LiveActivityStyle.emerald)
                                 Spacer(minLength: 0)
@@ -1108,7 +1112,10 @@ public struct AntigravityLiveActivityView: View {
         let focusTitle = state.focusTitle ?? attributes.cascadeTitle
         let focusCascadeId = state.focusCascadeId ?? attributes.cascadeId
         let focusWorkspace = state.effectiveFocusWorkspaceName(fallback: attributes.workspaceName)
-        let focusHost = state.effectiveFocusHostName(fallback: attributes.hostName)
+        let focusHost = PocketIonComputerWords.label(
+            state.effectiveFocusHostName(fallback: attributes.hostName),
+            LiveActivityLocale.language(isChinese: isZh)
+        )
         let isJustAllowed = state.isJustAllowed == true
         let isJustRead = state.isJustRead == true
         let effectivePhase: AntigravityActivityAttributes.Phase = (isJustAllowed || isJustRead) ? .completed : state.phase
@@ -1177,11 +1184,7 @@ public struct AntigravityLiveActivityView: View {
                 .frame(height: 34)
             } else if isUnreadOrFailed {
                 HStack(alignment: .center, spacing: PocketIonSpacing.s8) {
-                    Text(
-                        state.phase == .failed
-                            ? LiveActivityLocale.t("Failed", "失败", isChinese: isZh)
-                            : LiveActivityLocale.t("New reply", "新回复", isChinese: isZh)
-                    )
+                    Text(state.phase.word(LiveActivityLocale.language(isChinese: isZh)))
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(state.phase.stateColor ?? LiveActivityStyle.inkSecondary)
                     .lineLimit(1)
@@ -1230,7 +1233,7 @@ public struct AntigravityLiveActivityView: View {
                         requestId: state.pendingApprovalRequestId ?? "",
                         shownAtEpochMs: shownAtMs
                     )) {
-                        Text(LiveActivityLocale.t("Deny", "拒绝", isChinese: isZh))
+                        Text(PocketIonWords.deny(LiveActivityLocale.language(isChinese: isZh)))
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(LiveActivityStyle.inkPrimary)
                             .padding(.horizontal, PocketIonSpacing.s14)
@@ -1250,7 +1253,7 @@ public struct AntigravityLiveActivityView: View {
                         HStack(spacing: PocketIonSpacing.s6) {
                             Image(systemName: "checkmark")
                                 .font(.system(size: 12.5, weight: .bold))
-                            Text(LiveActivityLocale.t("Allow", "允许", isChinese: isZh))
+                            Text(PocketIonWords.allow(LiveActivityLocale.language(isChinese: isZh)))
                                 .font(.system(size: 13, weight: .semibold))
                         }
                         .foregroundStyle(LiveActivityStyle.allowButtonInk)
@@ -1284,7 +1287,7 @@ public struct AntigravityLiveActivityView: View {
         let isZh = LiveActivityLocale.isChinese(preferredLanguageCode: state.preferredLanguageCode)
         let agents = Array((state.topAgents ?? []).prefix(3))
         let headerSummary = state.portfolioSummaryLabel(isChinese: isZh)
-            ?? LiveActivityLocale.t("Active agents", "运行中任务", isChinese: isZh)
+            ?? LiveActivityLocale.t("Conversations", "对话", isChinese: isZh)
 
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: PocketIonSpacing.s8) {
@@ -1359,7 +1362,7 @@ public struct AntigravityLiveActivityView: View {
 
             if agent.phase == .waitingApproval && !rowStale {
                 Link(destination: destination) {
-                    Text(LiveActivityLocale.t("Review", "查看", isChinese: isZh))
+                    Text(PocketIonWords.review(LiveActivityLocale.language(isChinese: isZh)))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(LiveActivityStyle.allowButtonInk)
                         .padding(.horizontal, PocketIonSpacing.s12)
@@ -1416,7 +1419,10 @@ public struct AntigravityLiveActivityView: View {
     private var watchSmartStackBody: some View {
         let isZh = LiveActivityLocale.isChinese(preferredLanguageCode: state.preferredLanguageCode)
         let focusTitle = state.focusTitle ?? attributes.cascadeTitle
-        let focusHost = state.effectiveFocusHostName(fallback: attributes.hostName)
+        let focusHost = PocketIonComputerWords.label(
+            state.effectiveFocusHostName(fallback: attributes.hostName),
+            LiveActivityLocale.language(isChinese: isZh)
+        )
         let markPhase: AntigravityActivityAttributes.Phase = (state.isJustAllowed == true || state.isJustRead == true)
             ? .completed
             : state.phase

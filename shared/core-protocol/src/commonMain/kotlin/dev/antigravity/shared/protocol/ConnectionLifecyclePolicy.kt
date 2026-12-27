@@ -1,6 +1,8 @@
 package dev.antigravity.shared.protocol
 
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.RemoteConnectionChannel
+import dev.antigravity.shared.model.UeWords
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.random.Random
@@ -216,10 +218,10 @@ public object ConnectionPowerPolicy {
         isChinese: Boolean = false,
     ): String {
         if (!isDeviceNetworkReachable) {
-            return if (isChinese) "手机未连接网络" else "No internet connection"
+            return UeWords.noInternet(if (isChinese) AppLanguage.ZH_HANS else AppLanguage.ENGLISH)
         }
         if (requiresCloudSignIn) {
-            return if (isChinese) "Google 登录已过期，需重新登录" else "Google Sign-In expired"
+            return if (isChinese) "Google 登录已过期，需重新登录" else "Google sign-in expired"
         }
         val lower = errorText?.trim()?.lowercase().orEmpty()
         if (lower.isEmpty()) {

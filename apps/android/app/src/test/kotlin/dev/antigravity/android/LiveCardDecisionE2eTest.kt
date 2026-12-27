@@ -178,7 +178,7 @@ class LiveCardDecisionE2eTest {
 
         waitUntil("the decision to be sent") { decisionsSent.get() > 0 }
         answer.complete(HttpStatusCode.BadRequest)
-        waitUntil("the failure text") { card().text() == "Deny failed · Open app to retry" }
+        waitUntil("the failure text") { card().text() == "Couldn’t deny · Open the app to retry" }
         assertTrue(card().hasAction("Deny"))
         assertEquals("Decision not sent", alert()?.title())
     }

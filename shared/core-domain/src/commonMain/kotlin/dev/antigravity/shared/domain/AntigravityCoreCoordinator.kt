@@ -12,6 +12,7 @@ import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AgentsQuickFilter
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.AppNotes
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationListResult
 import dev.antigravity.shared.model.CascadeExecutionMode
@@ -922,6 +923,8 @@ public class AntigravityCoreCoordinator(
             conversationSyncStore.setActiveViewedCascadeId(cid)
         },
         workDispatcher = workDispatcher,
+        language = ::appLanguage,
+        computerName = ::conversationComputerName,
     ).also { store ->
         store.summaryCacheMetadataProvider = { cid ->
             val summary = conversationSyncStore.state.value.summaries.firstOrNull {
@@ -2916,6 +2919,22 @@ public class AntigravityCoreCoordinator(
 
     private fun reportCapabilityError(message: String) {
         presentCapabilityNotice(message)
+    }
+
+    private fun failedConversationWrite(cascadeId: String, en: String, zh: String): FailedWrite {
+        val language = appLanguage()
+        return FailedWrite(language.t(en, zh), conversationComputerName(cascadeId), language)
+    }
+
+    private fun reportFailedWrite(cascadeId: String, en: String, zh: String, error: Throwable) {
+        reportFailedWrite(failedConversationWrite(cascadeId, en, zh), error)
+    }
+
+    private fun reportFailedWrite(failed: FailedWrite, error: Throwable) {
+        val isCloudRelay = connectionStore.state.value.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
+        reportCapabilityError(
+            ComputerFailureWords.couldnt(failed.couldnt, error, failed.computer, failed.language, isCloudRelay),
+        )
     }
 
     public fun postActionFeedback(
@@ -10622,7 +10641,7 @@ public class AntigravityCoreCoordinator(
         val resolvedCid = summary?.cascadeId ?: cascadeId
         try {
             val step = ApprovalRequestReference.decode(requestId)?.let { findShownApproval(resolvedCid, it, summary, decision) }
-                ?: throw AntigravityRpcError.InteractionRejected(REQUEST_NO_LONGER_WAITING)
+                ?: throw AntigravityRpcError.InteractionRejected(AppNotes.REQUEST_IS_OVER)
             return resolveWaitingInteraction(
                 cascadeId = resolvedCid,
                 stepIndex = step.stepIndex,
@@ -10775,7 +10794,7 @@ public class AntigravityCoreCoordinator(
     ): CascadeUserInteractionPayload {
         val targetCid = cascadeId.ifBlank { chatStore.state.value.activeCascadeId }
         if (pendingChecks.value.containsKey(targetCid)) {
-            throw AntigravityRpcError.InteractionRejected("Check the previous approval before submitting again")
+            throw AntigravityRpcError.InteractionRejected(AppNotes.PREVIOUS_ANSWER_UNCHECKED)
         }
         var resolvedStepIndex = stepIndex
         var resolvedStepOverride = stepOverride
@@ -10868,17 +10887,17 @@ public class AntigravityCoreCoordinator(
         }
         val client = connectionStore.activeClient()
         if (client == null && !isVerificationMode && connectionStore.state.value.hasPairedBackend) {
-            throw AntigravityRpcError.InteractionRejected("Reconnect to check the pending action")
+            throw AntigravityRpcError.InteractionRejected(AppNotes.RECONNECT_TO_ANSWER)
         }
         if (requiresExactStep) {
             resolvedStepOverride = requireOnlyWaitingStepAt(targetCid, stepIndex)
                 ?: resolvedStepOverride?.takeIf { it.isWaitingForUser }
-                ?: throw AntigravityRpcError.InteractionRejected(REQUEST_NO_LONGER_WAITING)
+                ?: throw AntigravityRpcError.InteractionRejected(AppNotes.REQUEST_IS_OVER)
         }
         val initialStepForLock = resolvedStepOverride ?: waitingStepForConversation(targetCid, resolvedStepIndex)
         val preClaimedApprovalKey = initialStepForLock?.let { step ->
             chatStore.tryBeginApprovalSubmission(targetCid, step, decision)
-                ?: throw AntigravityRpcError.InteractionRejected("Approval already in progress")
+                ?: throw AntigravityRpcError.InteractionRejected(AppNotes.ANSWER_ON_ITS_WAY)
         }
         var isHandedToChatStore = false
         try {
@@ -10909,7 +10928,7 @@ public class AntigravityCoreCoordinator(
                         ) {
                             // Nothing was sent, so the decision stays available. A 503 would read as "result unknown".
                             throw AntigravityRpcError.InteractionRejected(
-                                "${summary?.originHostName ?: "Target Desktop"} is offline. Your decision was not sent.",
+                                "${summary?.originHostName ?: "Your computer"} is offline. Your decision was not sent.",
                             )
                         }
                     }
@@ -10925,7 +10944,7 @@ public class AntigravityCoreCoordinator(
                     if (!isRejectDecision && !isQuestionOrElicitation && expectedStepBeforeRefresh != null &&
                         chatStore.unreadApprovalRequest.covers(targetCid, expectedStepBeforeRefresh)
                     ) {
-                        throw AntigravityRpcError.InteractionRejected("The request has just changed. Read it, then tap Allow again.")
+                        throw AntigravityRpcError.InteractionRejected(AppNotes.REQUEST_CHANGED)
                     }
                     val isWeakLink = client.isWeakNetworkLink(resolvedOrigin)
                     val freshLiveWindowMs = if (isWeakLink) 15_000L else 10_000L
@@ -11105,7 +11124,7 @@ public class AntigravityCoreCoordinator(
                     }
                 }
                 if (connectionStore.activeClient() !== client || targetCid in pendingChecks.value) {
-                    throw AntigravityRpcError.InteractionRejected("Refresh the pending action before continuing")
+                    throw AntigravityRpcError.InteractionRejected(AppNotes.REQUEST_NOT_FRESH)
                 }
                 val summaryTrajectoryId = summary?.trajectoryId
                 val expected = resolvedStepOverride ?: waitingStepForConversation(targetCid, resolvedStepIndex)
@@ -13595,6 +13614,7 @@ public class AntigravityCoreCoordinator(
                 performLiveCapabilityWrite(
                     client = client,
                     capability = HostCapability.CONVERSATION_ANNOTATIONS,
+                    failed = failedConversationWrite(cascadeId, "pin the conversation", "置顶对话"),
                     onUnsupported = ::reportCapabilityError,
                     rollback = {
                         conversationSyncStore.clearPendingPinOverride(cascadeId)
@@ -13610,7 +13630,7 @@ public class AntigravityCoreCoordinator(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                reportCapabilityError(e.message ?: "Failed to update pin state")
+                reportFailedWrite(cascadeId, "pin the conversation", "置顶对话", e)
             }
         }
     }
@@ -13621,15 +13641,13 @@ public class AntigravityCoreCoordinator(
         instanceUuidOverride: String?,
     ) {
         scope.launch {
-            val lang = appLanguage()
-            val couldnt = lang.t("update this conversation’s permissions", "更新当前对话的权限")
-            val computer = conversationComputerName(cascadeId)
+            val failed = failedConversationWrite(cascadeId, "update this conversation’s permissions", "更新当前对话的权限")
             try {
                 val client = awaitActiveClientIfConnecting() ?: return@launch
                 performLiveCapabilityWrite(
                     client = client,
                     capability = HostCapability.CONVERSATION_ANNOTATIONS,
-                    failed = FailedWrite(couldnt, computer, lang),
+                    failed = failed,
                     onUnsupported = ::reportCapabilityError,
                     rollback = {
                         settingsStore.recordConversationPermissionOverride(cascadeId, null)
@@ -13645,7 +13663,7 @@ public class AntigravityCoreCoordinator(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                reportCapabilityError(ComputerFailureWords.couldnt(couldnt, e, computer, lang))
+                reportFailedWrite(failed, e)
             }
         }
     }
@@ -13797,6 +13815,7 @@ public class AntigravityCoreCoordinator(
                     performLiveCapabilityWrite(
                         client = client,
                         capability = HostCapability.CONVERSATION_ANNOTATIONS,
+                        failed = failedConversationWrite(cascadeId, "rename the conversation", "重命名对话"),
                         onUnsupported = ::reportCapabilityError,
                         rollback = { conversationSyncStore.upsertSummary(existing) },
                     ) { rpc ->
@@ -13809,7 +13828,7 @@ public class AntigravityCoreCoordinator(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
-                    reportCapabilityError(e.message ?: "Failed to rename conversation")
+                    reportFailedWrite(cascadeId, "rename the conversation", "重命名对话", e)
                 }
             }
         }
@@ -13901,7 +13920,7 @@ public class AntigravityCoreCoordinator(
             if (isExplicitHostRefusalForMarkRead(e)) {
                 revertRefusedMarkRead(record.cascadeId)
                 if (emitErrors) {
-                    reportCapabilityError(e.message ?: "Failed to mark conversation read")
+                    reportFailedWrite(record.cascadeId, "mark the conversation as read", "把对话标为已读", e)
                 }
                 MarkReadOutcome.REFUSED
             } else {
@@ -14066,9 +14085,7 @@ public class AntigravityCoreCoordinator(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                val language = appLanguage()
-                val couldnt = language.t("stop the task", "停止任务")
-                reportCapabilityError(ComputerFailureWords.couldnt(couldnt, e, conversationComputerName(cascadeId), language))
+                reportFailedWrite(cascadeId, "stop the task", "停止任务", e)
             }
         }
     }
@@ -14088,7 +14105,7 @@ public class AntigravityCoreCoordinator(
             } catch (e: Throwable) {
                 val language = appLanguage()
                 val couldnt = language.t("create the project", "创建项目")
-                reportCapabilityError(ComputerFailureWords.couldnt(couldnt, e, automationComputerName(instanceUuid = null), language))
+                reportFailedWrite(FailedWrite(couldnt, automationComputerName(instanceUuid = null), language), e)
             }
         }
     }
@@ -14115,6 +14132,7 @@ public class AntigravityCoreCoordinator(
                 performLiveCapabilityWrite(
                     client = client,
                     capability = HostCapability.BACKGROUND_TASK_CONTROL,
+                    failed = failedConversationWrite(cascadeId, "stop the conversation", "停止对话"),
                     onUnsupported = ::reportCapabilityError,
                     rollback = {
                         if (existing != null) {
@@ -14131,7 +14149,7 @@ public class AntigravityCoreCoordinator(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                reportCapabilityError(e.message ?: "Failed to stop conversation")
+                reportFailedWrite(cascadeId, "stop the conversation", "停止对话", e)
             }
         }
     }
@@ -14295,6 +14313,8 @@ public class AntigravityCoreCoordinator(
         val existing = conversationSyncStore.state.value.summaries.firstOrNull {
             it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
         }
+        // Its computer is known only as long as the conversation is in the list.
+        val deletion = failedConversationWrite(cascadeId, "delete the conversation", "删除对话")
         conversationSyncStore.deleteConversation(cascadeId)
         chatStore.removeDraftForCascade(cascadeId)
         scope.launch {
@@ -14309,6 +14329,7 @@ public class AntigravityCoreCoordinator(
                     performLiveCapabilityWrite(
                         client = client,
                         capability = HostCapability.CONVERSATION_ANNOTATIONS,
+                        failed = deletion,
                         onUnsupported = ::reportCapabilityError,
                         rollback = { conversationSyncStore.upsertSummary(existing) },
                     ) { rpc ->
@@ -14320,7 +14341,7 @@ public class AntigravityCoreCoordinator(
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Throwable) {
-                    reportCapabilityError(e.message ?: "Failed to delete conversation")
+                    reportFailedWrite(deletion, e)
                 }
             }
         }
@@ -17835,8 +17856,6 @@ public class AntigravityCoreCoordinator(
 
         /** Only long enough to pass an answer on from the lookup of a request to the decision about it. */
         private const val STEP_READ_REUSE_MS: Long = 2_000L
-        private const val REQUEST_NO_LONGER_WAITING: String =
-            "This request is no longer waiting. Open the conversation to review it."
 
         /** Pause before reopening a stream whose connection was replaced. The guard limits how often that happens. */
         private const val REPLACED_CONNECTION_REOPEN_DELAY_MS: Long = 300L

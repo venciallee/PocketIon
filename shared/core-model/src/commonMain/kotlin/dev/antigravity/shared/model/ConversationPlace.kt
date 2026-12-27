@@ -24,7 +24,7 @@ public data class ConversationPlace(
     ): String = when (state) {
         State.ONLINE -> listOfNotNull(
             UeWords.online(language),
-            language.t("This computer", "这台电脑").takeIf { !isCloud },
+            UeWords.thisComputer(language).takeIf { !isCloud },
         )
         State.RECONNECTING -> listOf(UeWords.reconnecting(language))
         State.OFFLINE -> listOfNotNull(

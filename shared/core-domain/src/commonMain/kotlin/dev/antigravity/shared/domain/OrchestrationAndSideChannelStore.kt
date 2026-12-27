@@ -359,6 +359,9 @@ public class OrchestrationAndSideChannelStore(
         }
     }
 
+    private fun failedWrite(cascadeId: String, couldnt: AppLanguage.() -> String): FailedWrite =
+        language().let { lang -> FailedWrite(lang.couldnt(), computerName(cascadeId), lang) }
+
     public suspend fun cancelBackgroundTask(
         client: AntigravityKmpRpcClient?,
         cascadeId: String,
@@ -378,6 +381,7 @@ public class OrchestrationAndSideChannelStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.BACKGROUND_TASK_CONTROL,
+            failed = failedWrite(cascadeId) { t("stop the background task", "停止后台任务") },
             onUnsupported = ::recordCapabilityError,
             rollback = { _state.update { it.copy(overview = previousOverview) } },
         ) { rpc ->
@@ -404,6 +408,7 @@ public class OrchestrationAndSideChannelStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.BACKGROUND_TASK_CONTROL,
+            failed = failedWrite(cascadeId) { t("stop the subagent", "停止子 Agent") },
             onUnsupported = ::recordCapabilityError,
             rollback = { _state.update { it.copy(overview = previousOverview) } },
         ) { rpc ->
@@ -482,9 +487,7 @@ public class OrchestrationAndSideChannelStore(
         val answer = performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDE_QUESTION,
-            failed = language().let { lang ->
-                FailedWrite(lang.t("ask the side question", "发送旁路提问"), computerName(parentCascadeId), lang)
-            },
+            failed = failedWrite(parentCascadeId) { t("ask the side question", "发送旁路提问") },
             onUnsupported = ::recordCapabilityError,
             rollback = { _state.update { it.copy(sideQuestionThread = previousThread) } },
         ) { rpc ->

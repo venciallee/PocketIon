@@ -97,8 +97,8 @@ struct LiveCardDecisionTests {
     }
 
     @Test("A failure brings the buttons back and says what to do", arguments: [
-        (AntigravityActivityAttributes.UserActionKind.approve, "Approval failed · Open app to retry", "确认失败 · 打开 App 重试"),
-        (.deny, "Deny failed · Open app to retry", "拒绝失败 · 打开 App 重试")
+        (AntigravityActivityAttributes.UserActionKind.approve, "Couldn’t approve · Open the app to retry", "无法批准 · 打开应用重试"),
+        (.deny, "Couldn’t deny · Open the app to retry", "无法拒绝 · 打开应用重试")
     ])
     func failureRestoresTheButtons(
         action: AntigravityActivityAttributes.UserActionKind,
@@ -136,7 +136,7 @@ struct LiveCardDecisionTests {
     func failedStopShowsWhileRunning() {
         let card = decision(.stop).failed(at: now).applied(to: runningCard(), isChinese: false, now: now)
 
-        #expect(card.tapStatus(isChinese: false) == .failed("Stop failed · Open app to retry"))
+        #expect(card.tapStatus(isChinese: false) == .failed("Couldn’t stop · Open the app to retry"))
     }
 
     @Test("The row of the same conversation shows the same text")
@@ -156,7 +156,7 @@ struct LiveCardDecisionTests {
             (decision(), "Allowing…"),
             (decision().confirmed(at: now), "Allowed"),
             (decision(.deny).confirmed(at: now), "Denied"),
-            (decision().failed(at: now), "Approval failed · Open app to retry")
+            (decision().failed(at: now), "Couldn’t approve · Open the app to retry")
         ]
 
         for (tap, subtitle) in expected {
@@ -313,7 +313,7 @@ struct LiveCardDecisionTests {
         let trimmed = card.trimmedForActivityKitPayload(maxBytes: 900)
 
         #expect((trimmed.topAgents?.count ?? 0) < rows.count)
-        #expect(trimmed.tapStatus(isChinese: true) == .failed("确认失败 · 打开 App 重试"))
+        #expect(trimmed.tapStatus(isChinese: true) == .failed("无法批准 · 打开应用重试"))
     }
 
     @Test("Read is shown briefly before the card moves on")

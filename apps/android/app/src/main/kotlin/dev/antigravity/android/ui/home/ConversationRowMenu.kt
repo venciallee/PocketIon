@@ -41,6 +41,7 @@ import dev.antigravity.shared.model.AlertWords
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.ConversationMenuModel
 import dev.antigravity.shared.model.ConversationMenuSurface
+import dev.antigravity.shared.model.UeWords
 
 /**
  * Which row of a list has its long-press menu open, and what Rename and Delete are asking about. A conversation can be
@@ -212,7 +213,7 @@ private fun RenameConversationDialog(currentTitle: String, onDismiss: () -> Unit
     var draft by remember { mutableStateOf(currentTitle) }
     val trimmed = draft.trim()
     PocketIonModalDialog(
-        title = tr("Rename conversation", "重命名对话"),
+        title = UeWords.renameConversation(LocalAppLanguage.current),
         onDismiss = onDismiss,
         dialogTestTag = "dialog-home-rename-conversation",
         actions = {

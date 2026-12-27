@@ -231,7 +231,7 @@ internal struct MarkdownDetailsCardView: View {
             .buttonStyle(.plain)
             // 44 to touch, one line of text in the layout.
             .padding(.vertical, min(0, (summaryStyle.metrics(at: textSize).lineHeight - 44) / 2))
-            .accessibilityValue(isExpanded ? lang.t("Expanded", "已展开") : lang.t("Collapsed", "已折叠"))
+            .accessibilityValue(isExpanded ? lang.t("Expanded", "已展开") : lang.t("Collapsed", "已收起"))
 
             if isExpanded && !innerBlocks.isEmpty {
                 AnyView(AntigravityMarkdownBlocksView(blocks: innerBlocks, variant: variant, store: store))
@@ -312,7 +312,7 @@ internal struct MarkdownPluginCardView: View {
             Button {
                 MarkdownClipboardHelper.copyText(catalogId)
             } label: {
-                Label(lang.t("Copy ID", "拷贝 ID"), systemImage: "doc.on.doc")
+                Label(lang.t("Copy ID", "复制 ID"), systemImage: "doc.on.doc")
             }
         }
     }
@@ -337,11 +337,11 @@ internal struct MarkdownCredentialCardView: View {
         return data.kind.capitalized
     }
 
-    /// What doesn't fit the row: why, for which hosts, where it lives.
+    /// What doesn't fit the row: why, for which sites, where it lives.
     private var notes: [String] {
         var lines: [String] = []
         if let reason = data.reason, !reason.isEmpty { lines.append(reason) }
-        if let hosts = data.allowedHosts, !hosts.isEmpty { lines.append(lang.t("Hosts: \(hosts)", "主机：\(hosts)")) }
+        if let hosts = data.allowedHosts, !hosts.isEmpty { lines.append(lang.t("Sites: \(hosts)", "网站：\(hosts)")) }
         if let location = data.location, !location.isEmpty {
             lines.append(lang.t("Location: \(location)", "位置：\(location)"))
         }
@@ -770,7 +770,7 @@ internal struct MarkdownCodeBlockCardView: View {
         VStack(alignment: .leading, spacing: 0) {
             MarkdownSurfaceHeader(
                 name: diff?.fileName ?? normalizedLanguage,
-                copyLabel: lang.t("Copy code", "拷贝代码"),
+                copyLabel: lang.t("Copy code", "复制代码"),
                 onCopy: { MarkdownClipboardHelper.copyText(code) }
             )
             .contentShape(Rectangle())
@@ -778,7 +778,7 @@ internal struct MarkdownCodeBlockCardView: View {
                 Button {
                     MarkdownClipboardHelper.copyText(code)
                 } label: {
-                    Label(lang.t("Copy code", "拷贝代码"), systemImage: "doc.on.doc")
+                    Label(lang.t("Copy code", "复制代码"), systemImage: "doc.on.doc")
                 }
                 Button {
                     wrapsLines.toggle()

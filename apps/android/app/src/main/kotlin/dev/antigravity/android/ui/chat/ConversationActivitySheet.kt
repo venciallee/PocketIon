@@ -233,7 +233,7 @@ fun ConversationActivitySheet(
         modifier = modifier.testTag(rootTestTag),
         action = if (isAboutSwarm) {
             SheetAction(
-                text = tr("Refresh Swarm", "刷新 Swarm"),
+                text = tr("Refresh swarm", "刷新 Swarm"),
                 icon = LineGlyphs.Refresh,
                 // The grey rows or the ring in the last row say it already.
                 isLoading = swarm.isWorking && !listState.saysThatItLoads,
@@ -297,7 +297,7 @@ fun ConversationActivitySheet(
 private fun activityTitle(snapshot: ConversationActivitySnapshot, tab: ConversationActivityTab, language: AppLanguage): String = when {
     snapshot.showsTabSwitcher -> language.t("Activity", "活动")
     tab == ConversationActivityTab.SWARM ->
-        snapshot.swarmBoard?.title?.takeIf { it.isNotBlank() } ?: language.t("Agent Swarm", "多 Agent 协作")
+        snapshot.swarmBoard?.title?.takeIf { it.isNotBlank() } ?: language.t("Agent swarm", "多 Agent 协作")
     else -> language.t("Background tasks", "后台任务")
 }
 

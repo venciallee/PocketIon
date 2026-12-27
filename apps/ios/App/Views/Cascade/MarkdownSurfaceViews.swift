@@ -251,7 +251,7 @@ internal struct MarkdownLoadingSurface: View {
         .frame(height: height)
         .markdownSurface()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(lang.t("Loading \(name)", "正在加载 \(name)"))
+        .accessibilityLabel(PocketIonWords.loading(name, lang))
     }
 }
 
@@ -281,7 +281,7 @@ internal struct MarkdownUnavailableRow: View {
             .accessibilityElement(children: .combine)
             if let onRetry {
                 Button(action: onRetry) {
-                    Text(lang.t("Retry", "重试"))
+                    Text(PocketIonWords.retry(lang))
                         .markdownText(.cell, weight: .medium)
                         .foregroundStyle(AntigravityTheme.accentPeriwinkle)
                         .lineLimit(1)

@@ -1784,14 +1784,14 @@ private fun AntigravityAppShell(
                             },
                             onBack = { navigateBack() },
                             onRequestNotificationPermission = { onRequestNotificationPermission(true) },
+                            onSignInToGoogle = openReSignIn,
                         )
                     }
 
                     AppRoute.Pairing -> {
-                        val isWelcomeSessionExpired = connectionState.requiresCloudSignIn ||
-                            connectionState.statusText.contains("Expired", ignoreCase = true) ||
-                            (connectionState.errorText?.contains("unauthorized", ignoreCase = true) == true) ||
-                            (connectionState.errorText?.contains("expired", ignoreCase = true) == true)
+                        // Only this flag means Google. A computer on the local network that refuses the phone also
+                        // leaves "Auth Expired" and "unauthorized" behind.
+                        val isWelcomeSessionExpired = connectionState.requiresCloudSignIn
                         val retryTargetUrl = lastCloudRelayTargetUrl
                             ?.takeIf { it.isNotBlank() }
                             ?: connectionState.activeHost?.endpointUrl?.takeIf { it.startsWith("https://") }
@@ -1811,8 +1811,8 @@ private fun AntigravityAppShell(
                                 navigateTo(AppRoute.NewConversationHome)
                             },
                             isConnecting = connectionState.isConnecting,
-                            statusText = connectionState.statusText,
                             errorText = connectionState.errorText,
+                            isDeviceNetworkReachable = connectionState.isDeviceNetworkReachable,
                             isSessionExpired = isWelcomeSessionExpired,
                             onCancelConnecting = { coordinator.cancelPendingConnectionAttempt() },
                             onRetryConnection = if (canDirectRetry) {

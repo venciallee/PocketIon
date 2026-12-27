@@ -335,7 +335,7 @@ public struct AntigravityMarkdownView: View {
                         return
                     }
                     MarkdownClipboardHelper.copyText(MarkdownLinkFormatting.cleanDisplayPath(targetRef))
-                    toastStore?.postActionFeedback(.copied(en: "Copied \(shortBadge)", zh: "已复制 \(shortBadge)"))
+                    toastStore?.postActionFeedback(.copied(what: shortBadge))
                 }
                 return .handled
             }
@@ -772,7 +772,7 @@ private struct MarkdownListItemView: View, Equatable {
                 }
             }
             .accessibilityElement()
-            .accessibilityLabel(checked ? lang.t("Done", "已完成") : lang.t("To do", "待办"))
+            .accessibilityLabel(checked ? PocketIonWords.finished(lang) : lang.t("To do", "待办"))
 
         case .taskInProgress:
             // Still: a reply keeps saying "in progress" long after the work ended, and nothing would ever stop the spin.

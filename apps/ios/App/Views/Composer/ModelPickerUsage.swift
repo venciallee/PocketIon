@@ -134,7 +134,7 @@ struct ModelUsagePage: View {
                 ModelListNote(store: store)
             }
             pool(
-                lang.t("Gemini Models", "Gemini 模型"),
+                lang.t("Gemini models", "Gemini 模型"),
                 identifier: "usage-gemini",
                 weekly: (quota.geminiWeeklyPercent, quota.geminiWeeklyRemaining, quota.resolvedGeminiWeeklyResetText(for: lang)),
                 fiveHour: (

@@ -89,7 +89,7 @@ public struct ConversationActivitySheetView: View {
             return lang.t("Activity", "活动")
         }
         if effectiveTab == .swarm {
-            return snapshot.swarmBoard?.title ?? lang.t("Agent Swarm", "多 Agent 协作")
+            return snapshot.swarmBoard?.title ?? lang.t("Agent swarm", "多 Agent 协作")
         }
         return lang.t("Background tasks", "后台任务")
     }
@@ -282,7 +282,7 @@ public struct ConversationActivitySheetView: View {
     private var refreshSwarm: PocketIonSheetAction? {
         guard isAboutSwarm else { return nil }
         return PocketIonSheetAction(
-            lang.t("Refresh Swarm", "刷新 Swarm"),
+            lang.t("Refresh swarm", "刷新 Swarm"),
             systemImage: "arrow.clockwise",
             // Without a swarm the grey rows say it.
             isWorking: { store.isRefreshingSwarmBoard && snapshot.hasSwarm }
@@ -391,7 +391,7 @@ public struct ConversationActivitySheetView: View {
                 }
             }
         } else {
-            Text(lang.t("No active Agent Swarm board found for this conversation.", "此对话暂无活跃的多 Agent 协作看板。"))
+            Text(lang.t("No active agent swarm board for this conversation.", "这个对话还没有活跃的多 Agent 协作看板。"))
                 .pocketIonFont(.subhead, maxPointSize: 17)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
                 .padding(.top, PocketIonSpacing.s24)
@@ -546,11 +546,11 @@ public struct ConversationActivitySheetView: View {
 
     private func workerStatusCaption(_ status: CortexStepStatus) -> String {
         switch status {
-        case .done: return lang.t("Done", "已完成")
+        case .done: return PocketIonWords.finished(lang)
         case .waiting, .blocked: return PocketIonWords.needsYou(lang)
-        case .error: return lang.t("Failed", "失败")
+        case .error: return PocketIonConversationState.failed.word(lang) ?? ""
         case .cancelled: return lang.t("Stopped", "已停止")
-        default: return lang.t("Running", "运行中")
+        default: return PocketIonConversationState.running.voice(lang) ?? ""
         }
     }
 
@@ -641,7 +641,7 @@ public struct ConversationActivitySheetView: View {
             PocketIonSectionEyebrow(lang.t("Board posts · \(posts.count)", "相关讨论 · \(posts.count)"))
             if posts.isEmpty {
                 PocketIonSheetSection {
-                    words(lang.t("No board posts mentioning @\(name) yet.", "暂无涉及 @\(name) 的讨论记录。"))
+                    words(PocketIonWords.noPostsAbout("@\(name)", lang))
                 }
             } else {
                 ForEach(posts) { swarmPostCard($0) }
@@ -693,7 +693,7 @@ public struct ConversationActivitySheetView: View {
         ) {
             if let members = board?.members, !members.isEmpty { boardFilters(members) }
             if posts.isEmpty {
-                PocketIonSheetSection { words(lang.t("No board posts for this filter.", "当前筛选条件下暂无讨论帖。")) }
+                PocketIonSheetSection { words(lang.t("No board posts for this filter.", "没有符合条件的讨论。")) }
             } else {
                 LazyVStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
                     ForEach(posts) { swarmPostCard($0) }
@@ -897,7 +897,7 @@ internal struct ChatHeaderActivityMenuCluster<MenuContent: View>: View {
                             .frame(width: 38, height: 36)
                             .contentShape(Rectangle())
                     }
-                    .accessibilityLabel(lang.t("More options", "更多操作"))
+                    .accessibilityLabel(PocketIonWords.moreOptions(lang))
                     .accessibilityIdentifier("btn-chat-more")
                 }
                 .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
@@ -919,7 +919,7 @@ internal struct ChatHeaderActivityMenuCluster<MenuContent: View>: View {
                     )
                     .contentShape(Rectangle())
             }
-            .accessibilityLabel(lang.t("More options", "更多操作"))
+            .accessibilityLabel(PocketIonWords.moreOptions(lang))
             .accessibilityIdentifier("btn-chat-more")
         }
     }

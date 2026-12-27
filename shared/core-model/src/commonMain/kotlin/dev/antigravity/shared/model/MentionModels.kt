@@ -98,21 +98,14 @@ public object MentionContextEngine {
         errorMessage: String?,
         language: AppLanguage,
     ): MentionHostNotice? {
-        val cleanedHost = DeviceGroupingHelper.cleanDeviceLabel(hostDisplayName, fallback = "")
-        val isZh = language.isChinese
-
         val unsupported = unsupportedMessage?.trim().orEmpty()
         if (unsupported.isNotEmpty()) {
-            val msg = if (cleanedHost.isEmpty()) {
-                if (isZh) "当前主机暂不支持文件搜索" else "This host doesn’t support file search yet"
-            } else {
-                if (isZh) {
-                    "更新 $cleanedHost 上的 Antigravity 以搜索文件"
-                } else {
-                    "Update Antigravity on $cleanedHost to search files"
-                }
-            }
-            return MentionHostNotice(message = msg, isRetryable = false, isUnsupported = true)
+            val sentence = language.t("Update Antigravity on {name} to search files", "更新 {name} 上的 Antigravity 以搜索文件")
+            return MentionHostNotice(
+                message = ComputerWords.fill(sentence, hostDisplayName, language),
+                isRetryable = false,
+                isUnsupported = true,
+            )
         }
 
         val err = errorMessage?.trim().orEmpty()
@@ -127,28 +120,19 @@ public object MentionContextEngine {
                 lower.contains("not connected") ||
                 lower.contains("离线") ||
                 lower.contains("未连接")
-            val msg = if (isOffline) {
-                if (cleanedHost.isEmpty()) {
-                    if (isZh) {
-                        "主机已离线 · 无法搜索文件和规则"
-                    } else {
-                        "Host is offline · files and rules aren’t searchable"
-                    }
-                } else {
-                    if (isZh) {
-                        "$cleanedHost 已离线 · 无法搜索文件和规则"
-                    } else {
-                        "$cleanedHost is offline · files and rules aren’t searchable"
-                    }
-                }
+            val sentence = if (isOffline) {
+                language.t(
+                    "{name} is offline · files and rules aren’t searchable",
+                    "{name} 已离线 · 无法搜索文件和规则",
+                )
             } else {
-                if (cleanedHost.isEmpty()) {
-                    if (isZh) "暂时无法搜索主机文件" else "Couldn’t search host files"
-                } else {
-                    if (isZh) "暂时无法搜索 $cleanedHost 上的文件" else "Couldn’t search files on $cleanedHost"
-                }
+                UeWords.couldnt(language.t("search files on {name}", "搜索 {name} 上的文件"), language)
             }
-            return MentionHostNotice(message = msg, isRetryable = true, isUnsupported = false)
+            return MentionHostNotice(
+                message = ComputerWords.fill(sentence, hostDisplayName, language),
+                isRetryable = true,
+                isUnsupported = false,
+            )
         }
 
         return null

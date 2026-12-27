@@ -119,11 +119,11 @@ public struct RemoteControlQRScannerSheet: View {
     }
 
     private var header: some View {
-        PocketIonSheetHeaderBar(title: lang.t("Pair via QR Code", "扫码配对"), horizontalPadding: 0) {
+        PocketIonSheetHeaderBar(title: lang.t("Pair via QR code", "扫描二维码配对"), horizontalPadding: 0) {
             PocketIonSheetNestedIconButton(
                 systemImage: "xmark",
                 diameter: PocketIonSpec.Button.bar,
-                accessibilityLabel: lang.t("Close", "关闭"),
+                accessibilityLabel: PocketIonWords.close(lang),
                 accessibilityIdentifier: "btn-qr-close",
                 action: onDismiss
             )
@@ -201,7 +201,7 @@ public struct RemoteControlQRScannerSheet: View {
             .opacity(hasTorch ? 1 : 0.42)
             .disabled(!hasTorch)
             .accessibilityLabel(lang.t("Flashlight", "手电筒"))
-            .accessibilityValue(isTorchOn ? lang.t("On", "已打开") : lang.t("Off", "已关闭"))
+            .accessibilityValue(isTorchOn ? lang.t("On", "已开启") : lang.t("Off", "已关闭"))
             .accessibilityIdentifier("btn-qr-torch-toggle")
 
             Spacer()

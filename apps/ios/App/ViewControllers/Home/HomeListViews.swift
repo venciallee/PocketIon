@@ -501,7 +501,7 @@ struct HomeNeedsYouRow: View {
                 .padding(.leading, PocketIonSpacing.s8)
             case .retry:
                 PocketIonCapsuleButton(
-                    language.t("Retry", "重试"),
+                    PocketIonWords.retry(language),
                     systemImage: "arrow.clockwise",
                     role: .secondary,
                     size: .compact,

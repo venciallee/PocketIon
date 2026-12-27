@@ -71,6 +71,7 @@ import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.ApprovalCheckButton
 import dev.antigravity.android.ui.chat.CascadeChatScreen
+import dev.antigravity.android.ui.chat.ChatBannerCloseButton
 import dev.antigravity.android.ui.chat.ChatBannerContent
 import dev.antigravity.android.ui.chat.DockedAgentQuestionPanel
 import dev.antigravity.android.ui.chat.GenericFallbackInteractionCard
@@ -610,6 +611,7 @@ class PartsButtonsTest {
                 connectionLostText = null,
                 progress = progress,
                 lang = AppLanguage.ENGLISH,
+                computer = "MacBook Pro",
                 onCheck = { checks += 1 },
             )
         }
@@ -626,7 +628,7 @@ class PartsButtonsTest {
     @Composable
     private fun Banner() = ChatBannerContent(text = LONG_MESSAGE, textColor = Color.Black, mark = {}) {
         PocketIonTextActionButton("Retry", {}, Modifier.testTag("banner-retry"))
-        PocketIonTextActionButton("Dismiss", {}, Modifier.testTag("banner-dismiss"))
+        ChatBannerCloseButton({}, Modifier.testTag("banner-dismiss"))
     }
 
     @Test
@@ -643,10 +645,12 @@ class PartsButtonsTest {
         show(fontScale = 2f) { Banner() }
         val words = bounds(composeRule.onNodeWithText(LONG_MESSAGE))
         assertTrue("the words have only ${words.width}", words.width > 300.dp)
-        listOf("banner-retry" to "Retry", "banner-dismiss" to "Dismiss").forEach { (tag, name) ->
-            val place = bounds(composeRule.onNodeWithTag(tag).assertTextEquals(name))
-            assertTrue("$name is not under the words", place.top >= words.bottom)
-            assertTrue("$name leaves the page", place.right <= 412.dp)
+        composeRule.onNodeWithTag("banner-retry").assertTextEquals("Retry")
+        composeRule.onNodeWithTag("banner-dismiss").assertContentDescriptionEquals("Close")
+        listOf("banner-retry", "banner-dismiss").forEach { tag ->
+            val place = bounds(composeRule.onNodeWithTag(tag))
+            assertTrue("$tag is not under the words", place.top >= words.bottom)
+            assertTrue("$tag leaves the page", place.right <= 412.dp)
         }
     }
 
@@ -723,7 +727,7 @@ class PartsButtonsTest {
                 )
             }
             assertUsualButtons("btn-empty-failed-retry", "btn-empty-failed-dismiss")
-            composeRule.onNodeWithTag("btn-empty-failed-retry").assertIsEnabled().assertTextEquals("Retry Send")
+            composeRule.onNodeWithTag("btn-empty-failed-retry").assertIsEnabled().assertTextEquals("Retry")
             composeRule.onNodeWithTag("btn-empty-failed-dismiss").assertIsEnabled().assertTextEquals("Delete")
         } finally {
             runBlocking { coordinator.close() }

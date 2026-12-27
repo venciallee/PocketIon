@@ -98,7 +98,7 @@ internal enum CommandRiskAnalyzer {
             let targetHint = extractRmTarget(in: command)
             let detail = targetHint.map {
                 lang.t("Removes \($0)", "删除 \($0)")
-            } ?? lang.t("Deletes files on the connected host", "在已连接主机上删除文件")
+            } ?? lang.t("Deletes files on the computer", "在电脑上删除文件")
             reasons.append(
                 CommandRiskReason(
                     id: "risk-delete",
@@ -144,8 +144,8 @@ internal enum CommandRiskAnalyzer {
                     id: "risk-container",
                     slot: .amber,
                     iconName: "shippingbox.fill",
-                    title: lang.t("Runs container", "运行容器"),
-                    detail: lang.t("Executes a Docker container on the host", "在主机上执行 Docker 容器")
+                    title: PocketIonWords.runsContainer(lang),
+                    detail: PocketIonWords.runsContainerLine(lang)
                 )
             )
         }
@@ -156,7 +156,7 @@ internal enum CommandRiskAnalyzer {
                     id: "risk-host-note",
                     slot: .amber,
                     iconName: "shield.lefthalf.filled",
-                    title: lang.t("Host policy", "主机策略"),
+                    title: lang.t("Rule on the computer", "电脑上的规则"),
                     detail: note
                 )
             )
@@ -168,7 +168,7 @@ internal enum CommandRiskAnalyzer {
                     id: "risk-review-policy",
                     slot: .emerald,
                     iconName: "eye.fill",
-                    title: lang.t("Request Review", "需要确认"),
+                    title: lang.t("Request review", "请求审核"),
                     detail: lang.t("Your current permission preset asks before running this command.", "当前权限策略要求在运行此命令前先经你确认。")
                 )
             )
@@ -358,12 +358,12 @@ internal struct SubagentStepCardView: View {
         if total == 1 {
             return lang.t(
                 "1 agent split the work · \(done) done",
-                "1 位代理协作 · 已完成 \(done) 项"
+                "1 个 Agent 协作 · 已完成 \(done) 项"
             )
         }
         return lang.t(
             "\(total) agents split the work · \(done) done",
-            "\(total) 位代理协作 · 已完成 \(done) 项"
+            "\(total) 个 Agent 协作 · 已完成 \(done) 项"
         )
     }
 
@@ -415,7 +415,7 @@ internal struct SubagentStepCardView: View {
 
                     if isRunning {
                         Button(action: onStop) {
-                            Text(lang.t("Stop subagent", "停止子代理"))
+                            Text(lang.t("Stop subagent", "停止子 Agent"))
                                 .font(.system(size: 12.5, weight: .medium))
                                 .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                         }
@@ -564,12 +564,12 @@ internal struct SwarmStepCardView: View {
         if total == 1 {
             return lang.t(
                 "1 agent split the work · \(done) done",
-                "1 位代理协作 · 已完成 \(done) 项"
+                "1 个 Agent 协作 · 已完成 \(done) 项"
             )
         }
         return lang.t(
             "\(total) agents split the work · \(done) done",
-            "\(total) 位代理协作 · 已完成 \(done) 项"
+            "\(total) 个 Agent 协作 · 已完成 \(done) 项"
         )
     }
 
@@ -720,7 +720,7 @@ internal struct McpToolStepCardView: View {
                         minHeight: PocketIonSpacing.streamCardMinHeight,
                         trailingInset: PocketIonSpacing.rowTrailingInset
                     ) {
-                        Text(mcp.isError ? lang.t("Failed", "失败") : lang.t("Done", "完成"))
+                        Text(mcp.isError ? PocketIonConversationState.failed.word(lang) ?? "" : PocketIonWords.finished(lang))
                             .pocketIonFont(.caption1, maxPointSize: 14)
                             .fontWeight(.semibold)
                             .foregroundStyle(
@@ -900,10 +900,7 @@ public struct StepInlineApprovalCardView: View {
                 ? ApprovalDisplayFormatter.remembersPatternLabel(spec: spec, displayedSubject: detail)
                 : nil
             let cautionNote = isUnsandboxed
-                ? lang.t(
-                    "Runs outside the sandbox with full network and disk access",
-                    "将在沙箱外运行，并拥有完整的网络与磁盘访问权限"
-                )
+                ? PocketIonWords.outsideSandbox(lang)
                 : spec?.reason
             return CardDescriptor(
                 title: title,
@@ -927,7 +924,7 @@ public struct StepInlineApprovalCardView: View {
                     ? lang.t("Allow access to this folder?", "允许访问此文件夹？")
                     : lang.t("Allow access to this path?", "允许访问此路径？"),
                 detail: cleanedPath.isEmpty
-                    ? lang.t("Confirm access to workspace or external file", "确认访问工作区或外部文件")
+                    ? lang.t("A file in the project or outside it", "项目内或项目外的文件")
                     : cleanedPath,
                 riskNote: requested.filePermission?.blockReason,
                 isMonospaced: !cleanedPath.isEmpty,
@@ -1110,7 +1107,7 @@ public struct StepInlineApprovalCardView: View {
                     title: lang.t("Question pending", "待回答问题"),
                     subtitle: requested.askQuestion?.question
                         ?? requested.rawSummary
-                        ?? lang.t("Tap to answer agent question", "点击回答 Agent 的问题"),
+                        ?? lang.t("Tap to answer the agent’s question", "点击回答 Agent 的问题"),
                     minHeight: PocketIonSpacing.listRowHeightSubtitle,
                     trailingInset: PocketIonSpacing.rowTrailingInset
                 ) {
@@ -1141,7 +1138,7 @@ public struct StepInlineApprovalCardView: View {
 
     // MARK: - v3 Simple Approval Panel (`v2-ios-chat`, `v2-ios-approval-long`, `v2-ios-steps-asks`)
 
-    private var allowingLabel: String { lang.t("Allowing…", "允许中…") }
+    private var allowingLabel: String { lang.t("Allowing…", "正在允许…") }
 
     private func scopedAllowButton(
         _ title: String,
@@ -1180,7 +1177,14 @@ public struct StepInlineApprovalCardView: View {
             return trimmed.isEmpty ? nil : trimmed
         }()
         let submitting = store.submittingApproval(for: step)
-        let failureMessage = store.approvalFailureMessage(for: step)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let failureMessage = store.approvalFailureMessage(for: step).map {
+            PocketIonStoredErrorWords.unanswered(
+                $0,
+                computer: store.openConversationComputerName(lang),
+                lang,
+                isCloudRelay: store.isOverRelay
+            )
+        }
         let isDocked = (presentationStyle == .docked)
         let cardCornerRadius: CGFloat = isDocked ? PocketIonRadii.dock : PocketIonRadii.card
         let cardShape = RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous)
@@ -1193,7 +1197,7 @@ public struct StepInlineApprovalCardView: View {
         let subagentSourceLabel: String? = {
             guard step.isSubagentWaitingStep else { return nil }
             let trimmedRole = step.subagentRole?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return trimmedRole.isEmpty ? lang.t("Subagent", "子代理") : trimmedRole
+            return trimmedRole.isEmpty ? lang.t("Subagent", "子 Agent") : trimmedRole
         }()
 
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
@@ -1231,19 +1235,14 @@ public struct StepInlineApprovalCardView: View {
             }
 
             // Transparent submission failure feedback (never silently drop approval errors)
-            if submitting == nil, let failure = failureMessage, !failure.isEmpty {
+            if submitting == nil, let failureMessage {
                 HStack(alignment: .top, spacing: PocketIonSpacing.s6) {
                     Image(systemName: "exclamationmark.circle.fill")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(PocketIonAccentSlot.coral.swatchColor)
                         .padding(.top, 1.5)
                         .accessibilityHidden(true)
-                    Text(
-                        lang.t(
-                            ApprovalFailureNotice.english(failure),
-                            ApprovalFailureNotice.chinese(failure)
-                        )
-                    )
+                    Text(failureMessage)
                     .pocketIonFont(.footnote, maxPointSize: 15)
                     .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1325,11 +1324,11 @@ public struct StepInlineApprovalCardView: View {
                 ApprovalCheckButton(store: store, cascadeId: store.activeCascadeId)
             } else {
                 PocketIonApprovalActionPair(
-                    denyTitle: lang.t("Deny", "拒绝"),
-                    allowTitle: lang.t("Allow", "允许"),
+                    denyTitle: PocketIonWords.deny(lang),
+                    allowTitle: PocketIonWords.allow(lang),
                     allowSystemImage: nil,
                     submitting: submitting,
-                    denyWorkingLabel: lang.t("Denying…", "拒绝中…"),
+                    denyWorkingLabel: lang.t("Denying…", "正在拒绝…"),
                     allowWorkingLabel: allowingLabel,
                     denyWidth: 104,
                     denyRole: isDocked ? .glass : .secondary,
@@ -1349,9 +1348,9 @@ public struct StepInlineApprovalCardView: View {
                 if info.supportsScopedAllow {
                     let allowAlways = (riskLine == nil)
                     VStack(spacing: 4) {
-                        HStack(spacing: PocketIonSpacing.s8) {
+                        ApprovalScopeRow(spacing: PocketIonSpacing.s8) {
                             scopedAllowButton(
-                                lang.t("Allow in this chat", "本会话内允许"),
+                                PocketIonWords.allowHere(lang),
                                 decision: .allowInConversation,
                                 submitting: submitting,
                                 identifier: "btn-step-allow-chat-\(step.stepIndex)"
@@ -1584,7 +1583,7 @@ internal struct InlineGenericInteractionCardView: View {
                     Text(
                         interaction.kind == .askQuestion
                             ? lang.t("Question pending", "待回答问题")
-                            : lang.t("Permission required", "需要权限审批")
+                            : PocketIonConversationState.needsYou.word(lang) ?? ""
                     )
                     .pocketIonFont(.headline, maxPointSize: 19)
                     .foregroundStyle(AntigravityTheme.inkReading)
@@ -1592,7 +1591,7 @@ internal struct InlineGenericInteractionCardView: View {
                     let subtitle = interaction.askQuestion?.question
                         ?? interaction.filePermission?.absolutePathUri
                         ?? interaction.permission?.target
-                        ?? lang.t("Workspace action", "工作区操作")
+                        ?? lang.t("An action in the project", "项目中的操作")
                     Text(subtitle)
                         .pocketIonFont(interaction.kind == .askQuestion ? .footnote : .mono, maxPointSize: 15)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
@@ -1610,8 +1609,8 @@ internal struct InlineGenericInteractionCardView: View {
                     }
                 } else {
                     PocketIonApprovalActionPair(
-                        denyTitle: lang.t("Deny", "拒绝"),
-                        allowTitle: lang.t("Allow", "允许"),
+                        denyTitle: PocketIonWords.deny(lang),
+                        allowTitle: PocketIonWords.allow(lang),
                         allowSystemImage: nil,
                         denyWidth: 104,
                         denyRole: .secondary,

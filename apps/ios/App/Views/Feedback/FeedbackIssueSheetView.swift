@@ -125,7 +125,7 @@ public struct FeedbackIssueSheetView: View {
                 .accessibilityIdentifier("input-feedback-title")
             }
 
-            PocketIonSheetSection(language.t("What happened", "详细说明（可选）")) {
+            PocketIonSheetSection(PocketIonWords.whatHappened(language)) {
                 TextEditor(text: $draft.details)
                     .pocketIonFont(.callout)
                     .foregroundStyle(AntigravityTheme.inkReading)
@@ -134,7 +134,7 @@ public struct FeedbackIssueSheetView: View {
                     // The editor has a margin of its own inside.
                     .padding(.horizontal, -5)
                     .pocketIonSheetRow(hasIcon: false)
-                    .accessibilityLabel(language.t("What happened", "详细说明（可选）"))
+                    .accessibilityLabel(PocketIonWords.whatHappened(language))
                     .accessibilityIdentifier("input-feedback-details")
             }
 
@@ -142,7 +142,7 @@ public struct FeedbackIssueSheetView: View {
             VStack(alignment: .leading, spacing: PocketIonPopupSpec.underTitle) {
                 PocketIonSheetSection(language.t("Also included", "同时附带")) {
                     Toggle(isOn: $draft.includeVersions) {
-                        included(language.t("Versions", "版本信息"), environment.versionsSummaryLine)
+                        included(PocketIonWords.versions(language), environment.versionsSummaryLine)
                     }
                     .pocketIonSheetRow(hasIcon: false)
                     .accessibilityIdentifier("switch-feedback-versions")
@@ -424,7 +424,7 @@ public struct FeedbackIssueSheetView: View {
                         .textSelection(.enabled)
                     Spacer()
                     Button {
-                        copyText(code.userCode, notice: language.t("Code copied", "验证码已复制"))
+                        copyText(code.userCode, notice: PocketIonWords.copied(language.t("Code", "验证码"), language))
                     } label: {
                         Label(language.t("Copy", "复制"), systemImage: "doc.on.doc")
                             .pocketIonFont(.caption1, maxPointSize: 14)
@@ -501,7 +501,7 @@ public struct FeedbackIssueSheetView: View {
                     isFullWidth: true,
                     accessibilityIdentifier: "btn-feedback-open-github-device"
                 ) {
-                    copyText(code.userCode, notice: language.t("Code copied", "验证码已复制"))
+                    copyText(code.userCode, notice: PocketIonWords.copied(language.t("Code", "验证码"), language))
                     if let url = URL(string: code.verificationUri) {
                         openURL(url)
                     }
@@ -635,7 +635,7 @@ public struct FeedbackIssueSheetView: View {
     private func copyFullReport() {
         let title = FeedbackMarkdownBuilder.issueTitle(for: draft)
         let body = FeedbackMarkdownBuilder.issueBody(for: draft, environment: environment)
-        copyText("\(title)\n\n\(body)", notice: language.t("Report copied", "已复制反馈内容"))
+        copyText("\(title)\n\n\(body)", notice: PocketIonWords.copied(language.t("Report", "反馈内容"), language))
     }
 
     private func copyText(_ text: String, notice: String) {

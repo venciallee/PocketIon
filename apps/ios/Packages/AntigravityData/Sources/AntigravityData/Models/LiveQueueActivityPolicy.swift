@@ -326,7 +326,7 @@ public enum LiveQueueStepTextFormatter {
         let trimmed = fallbackSubtitle.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             return DisplayLine(
-                text: isChinese ? "任务执行中..." : "Working...",
+                text: PocketIonWords.nowWorking(isChinese ? .zhHans : .english),
                 isMonospaced: false
             )
         }

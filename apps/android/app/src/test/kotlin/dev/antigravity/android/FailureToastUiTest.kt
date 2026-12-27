@@ -156,7 +156,7 @@ class FailureToastUiTest {
     fun `the version is copied with the same toast, in Chinese too`() {
         openAbout(AppLanguage.ZH_HANS)
         composeRule.onNodeWithTag("btn-about-copy-version").performClick()
-        awaitToast("已复制：PocketIon v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+        awaitToast("已复制 PocketIon v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
         composeRule.onNodeWithTag(ACTION).assertDoesNotExist()
     }
 
@@ -187,7 +187,7 @@ class FailureToastUiTest {
         show { PocketIonMarkdownContentView(markdown = "![Load test](data:image/png;base64,$PIXEL)") }
         composeRule.waitUntil(WAIT_MS) { composeRule.onAllNodes(picture).fetchSemanticsNodes().isNotEmpty() }
         composeRule.onNode(picture).performTouchInput { longClick() }
-        composeRule.onNodeWithText("Copy picture").performClick()
+        composeRule.onNodeWithText("Copy image").performClick()
         awaitToast("Image copied")
         composeRule.onNodeWithTag(ACTION).assertDoesNotExist()
     }
@@ -200,7 +200,7 @@ class FailureToastUiTest {
         composeRule.waitUntil(WAIT_MS) { composeRule.onAllNodes(picture).fetchSemanticsNodes().isNotEmpty() }
 
         composeRule.onNode(picture).performTouchInput { longClick() }
-        composeRule.onNodeWithText("Copy picture").performClick()
+        composeRule.onNodeWithText("Copy image").performClick()
         awaitToast("Couldn’t copy this picture")
 
         composeRule.onNode(picture).performTouchInput { longClick() }

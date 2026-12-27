@@ -55,7 +55,7 @@ struct HomeHostMenuContent: View, Equatable {
         if !snapshot.isPaired {
             Section {
                 Button(action: onPair) {
-                    Label(lang.t("Pair Mac / Cloud Host...", "配对 Mac / 云端主机..."), systemImage: "qrcode.viewfinder")
+                    Label("\(PocketIonWords.pairComputer(lang))…", systemImage: "qrcode.viewfinder")
                 }
             }
         } else if let offline = snapshot.offline {
@@ -63,14 +63,14 @@ struct HomeHostMenuContent: View, Equatable {
                 if offline.needsGoogleSignIn {
                     Button(action: onGoogleSignIn) {
                         Label(
-                            lang.t("Sign in with Google", "重新登录 Google"),
+                            PocketIonWords.signInToGoogle(lang),
                             systemImage: "person.crop.circle.badge.exclamationmark"
                         )
                     }
                 }
                 Button(action: onReconnect) {
                     Label(
-                        lang.t("Reconnect \(offline.hostName)", "重新连接 \(offline.hostName)"),
+                        PocketIonComputerWords.fill(lang.t("Reconnect {name}", "重新连接 {name}"), offline.hostName, lang),
                         systemImage: "bolt.horizontal.circle"
                     )
                 }
@@ -91,7 +91,7 @@ struct HomeHostMenuContent: View, Equatable {
                 onSelect(.allHosts)
             } label: {
                 Label {
-                    Text(lang.t("All Hosts (Cloud & Local)", "全部主机（云端与本地）"))
+                    Text(PocketIonWords.allComputers(lang))
                 } icon: {
                     scopeIcon("square.stack.3d.up", isSelected: snapshot.isAllHostsSelected)
                 }
@@ -102,7 +102,7 @@ struct HomeHostMenuContent: View, Equatable {
                 onSelect(.antigravityCloud)
             } label: {
                 Label {
-                    Text(lang.t("Antigravity (Cloud)", "Antigravity（云端）"))
+                    Text(PocketIonWords.cloud(lang))
                 } icon: {
                     scopeIcon("cloud", isSelected: snapshot.isCloudSelected)
                 }

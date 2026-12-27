@@ -8,14 +8,40 @@ import UIKit
 extension AntigravitySessionStore {
     func selectedDeviceTitle(_ lang: AppLanguage) -> String {
         switch selectedHostScope {
-        case .antigravityCloud: return lang.t("Cloud", "云端")
+        case .antigravityCloud: return PocketIonWords.cloud(lang)
         case .localHost(let id, let fallback):
             return resolvedHostName(forInstanceUuid: id, fallback: fallback)
         case .allHosts:
-            if showsCloudOnly { return lang.t("Cloud Only", "仅云端") }
-            if hasPairedBackend && pairedLocalHosts.count > 1 { return lang.t("All Hosts", "全部主机") }
-            return activeHost.hostname.isEmpty ? lang.t("Desktop", "桌面设备") : activeHost.hostname
+            if showsCloudOnly { return PocketIonWords.cloud(lang) }
+            if hasPairedBackend && pairedLocalHosts.count > 1 { return PocketIonWords.allComputers(lang) }
+            return PocketIonComputerWords.label(activeHost.hostname, lang)
         }
+    }
+
+    /// The one computer a sentence like "… is offline" is about, also while all computers are shown.
+    var selectedComputerName: String {
+        switch selectedHostScope {
+        case .antigravityCloud: return PocketIonWords.cloud(.english)
+        case .localHost(let id, let fallback): return resolvedHostName(forInstanceUuid: id, fallback: fallback)
+        case .allHosts: return activeHost.hostname
+        }
+    }
+
+    /// Why there is no connection. The note itself is English, is compared by the app, and carries codes.
+    func connectionErrorReason(_ lang: AppLanguage) -> String {
+        hasPairedBackend
+            ? PocketIonConnectionErrorWords.reason(
+                connectionErrorText,
+                isDeviceNetworkReachable: isDeviceNetworkReachable,
+                requiresCloudSignIn: isCloudReauthRequired,
+                lang
+            )
+            : PocketIonConnectionErrorWords.pairing(
+                connectionErrorText,
+                computer: activeHost.hostname,
+                isDeviceNetworkReachable: isDeviceNetworkReachable,
+                lang
+            )
     }
 
     var isSelectedDeviceCloud: Bool {
@@ -221,17 +247,20 @@ public struct AgentsHomeViewController: View {
             return TimedText([connectionLost], nil, lang)
         }
         if store.approvalNeedsCheck(summary.cascadeId) {
-            return TimedText([store.approvalCheckProgress(summary.cascadeId).text(lang)], nil, lang)
+            let progress = store.approvalCheckProgress(summary.cascadeId)
+            return TimedText([progress.text(lang, computer: store.computerName(of: summary, lang))], nil, lang)
         }
         if let failureReason {
-            return TimedText([lang.t("Failed · \(failureReason)", "失败 · \(failureReason)")], nil, lang)
+            return TimedText([[PocketIonConversationState.failed.word(lang), failureReason]
+                .compactMap { $0?.isEmpty == false ? $0 : nil }
+                .joined(separator: " · ")], nil, lang)
         }
         let isUnverified = store.approvalSyncCoordinator
             .activePendingApprovals(cascadeId: summary.cascadeId)
             .contains(where: \.isStaleUnverified)
         let action = approvalActionPreviewText(for: summary, item: item)
         if isUnverified {
-            return TimedText([lang.t("\(action) · Verifying status", "\(action) · 状态待确认")], nil, lang)
+            return TimedText([lang.t("\(action) · Verifying status", "\(action) · 正在核对状态")], nil, lang)
         }
         return TimedText([action], summary.updatedAt, lang)
     }
@@ -691,7 +720,7 @@ public struct AgentsHomeViewController: View {
                 systemImage: "magnifyingglass",
                 diameter: PocketIonMetrics.GlassControl.iconButtonSize,
                 iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
-                accessibilityLabel: lang.t("Search conversations", "搜索对话"),
+                accessibilityLabel: PocketIonWords.searchConversations(lang),
                 accessibilityIdentifier: "btn-global-search"
             ) {
                 activeHomeSheet = .globalSearch
@@ -718,7 +747,7 @@ public struct AgentsHomeViewController: View {
                     .padding(.top, 1)
                     .padding(.trailing, 1)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(lang.t("Send failed", "发送失败"))
+                    .accessibilityLabel(PocketIonWords.couldntSend(lang))
                     .accessibilityIdentifier("sidebar-trigger-failed-dot")
             }
             .padding(.leading, PocketIonSpec.Distance.edge)
@@ -738,8 +767,8 @@ public struct AgentsHomeViewController: View {
             } label: {
                 PocketIonGroupedCard {
                     HomeListRow(
-                        title: lang.t("Offline Demo · Sample data", "离线演示模式 · 本地示例数据"),
-                        note: lang.t("Pair Host", "配对主机"),
+                        title: lang.t("Offline demo · Sample data", "离线演示 · 示例数据"),
+                        note: PocketIonWords.pairComputer(lang),
                         minHeight: HomeListMetrics.moreRowHeight
                     ) {
                         HomeDotMark(color: PocketIonAccentSlot.ionBlue.swatchColor)
@@ -755,7 +784,7 @@ public struct AgentsHomeViewController: View {
         } else if usesLiveStoreData,
                   let syncErr = store.connectionErrorText,
                   syncErr.contains("Cloud state sync failed") {
-            cloudSyncErrorBanner(syncErr)
+            cloudSyncErrorBanner
         } else if usesLiveStoreData, store.isSelectedConversationListMissing {
             MissingConversationListNotice(store: store, lang: lang)
         }
@@ -866,17 +895,13 @@ public struct AgentsHomeViewController: View {
     private func homeCountsText(waitingCount: Int, unreadCount: Int, runningCount: Int) -> String {
         var parts: [String] = []
         if waitingCount > 0 {
-            parts.append(
-                waitingCount == 1
-                    ? lang.t("1 needs you", "1 项待处理")
-                    : lang.t("\(waitingCount) need you", "\(waitingCount) 项待处理")
-            )
+            parts.append(PocketIonWords.needYou(waitingCount, lang))
         }
         if unreadCount > 0 {
-            parts.append(lang.t("\(unreadCount) unread", "\(unreadCount) 项未读"))
+            parts.append(PocketIonWords.unread(unreadCount, lang))
         }
         if runningCount > 0 {
-            parts.append(lang.t("\(runningCount) running", "\(runningCount) 项运行中"))
+            parts.append(PocketIonWords.running(runningCount, lang))
         }
         return parts.joined(separator: " · ")
     }
@@ -1036,9 +1061,8 @@ public struct AgentsHomeViewController: View {
 
     /// The computer a conversation runs on, or the cloud.
     private func homePlaceLabel(for summary: CascadeSummary) -> String {
-        if store.isSummaryCloudRuntime(summary) { return lang.t("Cloud", "云端") }
-        guard let host = summary.originHostName, !host.isEmpty else { return lang.t("Local", "本地") }
-        return host
+        if store.isSummaryCloudRuntime(summary) { return PocketIonWords.cloud(lang) }
+        return PocketIonComputerWords.label(summary.originHostName, lang)
     }
 
     private func triggerOneTapApproveAll(_ summaries: [CascadeSummary]) {
@@ -1106,7 +1130,6 @@ public struct AgentsHomeViewController: View {
         batch: Int,
         countsInBatch: Bool
     ) {
-        let isChinese = lang == .zhHans
         let failure: String?
         let isOpen: Bool
         switch outcome {
@@ -1114,10 +1137,15 @@ public struct AgentsHomeViewController: View {
             failure = nil
             isOpen = false
         case .failed(let rawReason):
-            failure = AntigravitySessionStore.conciseBatchApprovalFailureReason(rawReason, isChinese: isChinese)
+            failure = AntigravitySessionStore.conciseBatchApprovalFailureReason(
+                rawReason,
+                computer: store.summaries.first { $0.cascadeId == cid }.map { store.computerName(of: $0, lang) },
+                lang,
+                isCloudRelay: store.isOverRelay
+            )
             isOpen = true
         case .changed:
-            failure = isChinese ? "内容已变化" : "action changed"
+            failure = lang.t("The request has changed", "请求已变化")
             isOpen = true
         case .checking, .skippedQuestion:
             failure = nil
@@ -1139,7 +1167,7 @@ public struct AgentsHomeViewController: View {
     ) -> some View {
         let visibleUnread = Array(summaries.prefix(rowLimit))
         let overflowCount = summaries.count - visibleUnread.count
-        let title = lang.t("Unread", "未读")
+        let title = PocketIonConversationState.unread.voice(lang) ?? ""
 
         return VStack(alignment: .leading, spacing: HomeListMetrics.blockGap) {
             HomeListHead(
@@ -1222,10 +1250,10 @@ public struct AgentsHomeViewController: View {
             }
             let fallback: String
             if isError {
-                fallback = lang.t("Failed", "执行失败")
+                fallback = PocketIonConversationState.failed.word(lang) ?? ""
             } else {
                 let rawSub = summary.statusSubtitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                fallback = rawSub.isEmpty ? lang.t("Completed", "已完成") : rawSub
+                fallback = rawSub.isEmpty ? PocketIonWords.finished(lang) : rawSub
             }
             return selectedHost == .allHosts ? "\(envLabel) · \(fallback)" : fallback
         }()
@@ -1253,7 +1281,7 @@ public struct AgentsHomeViewController: View {
         rowLimit: Int
     ) -> some View {
         let visibleRunning = Array(summaries.prefix(rowLimit))
-        let title = lang.t("Running", "运行中")
+        let title = PocketIonConversationState.running.voice(lang) ?? ""
 
         return VStack(alignment: .leading, spacing: HomeListMetrics.blockGap) {
             HomeListHead(
@@ -1307,7 +1335,7 @@ public struct AgentsHomeViewController: View {
                 .prefix(while: { $0.type != .userInput }).compactMap(\.focusUpdate).first
             let raw = (focus ?? summary.statusSubtitle).trimmingCharacters(in: .whitespacesAndNewlines)
             let action = raw.isEmpty || ["running", "运行中"].contains(raw.lowercased()) || raw.lowercased().hasPrefix("step ") || raw.lowercased().contains(" · step ")
-                ? lang.t("Working…", "正在处理…") : raw
+                ? PocketIonWords.nowWorking(lang) : raw
             return selectedHost == .allHosts ? "\(envLabel) · \(action)" : action
         }()
 
@@ -1344,7 +1372,7 @@ public struct AgentsHomeViewController: View {
         index: Int = 0
     ) -> some View {
         let title: String = switch section {
-        case .waiting: lang.t("\(count) more waiting", "还有 \(count) 项待处理")
+        case .waiting: lang.t("\(count) more waiting", "还有 \(count) 项等你处理")
         case .unread: lang.t("\(count) more unread", "还有 \(count) 项未读")
         case .running: lang.t("\(count) more running", "还有 \(count) 项运行中")
         }
@@ -1394,8 +1422,8 @@ public struct AgentsHomeViewController: View {
         let ids = rows.map(\.cascadeId)
         let title: String = switch section {
         case .waiting: PocketIonWords.needsYou(lang)
-        case .unread: lang.t("Unread", "未读")
-        case .running: lang.t("Running", "运行中")
+        case .unread: PocketIonConversationState.unread.voice(lang) ?? ""
+        case .running: PocketIonConversationState.running.voice(lang) ?? ""
         }
         let closeId: String = switch section {
         case .waiting: "btn-close-approvals-sheet"
@@ -1476,13 +1504,13 @@ public struct AgentsHomeViewController: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.statusWaiting)
-                Text(lang.t("Google sign-in session expired. Tap below to sign in again.", "Google 登录会话已过期，请点击下方重新登录。"))
+                Text(lang.t("Google sign-in expired", "Google 登录已过期"))
                     .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(AntigravityTheme.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             PocketIonCapsuleButton(
-                lang.t("Sign in with Google Again", "重新登录 Google"),
+                PocketIonWords.signInToGoogle(lang),
                 systemImage: "person.crop.circle.badge.checkmark",
                 size: .compact,
                 accessibilityIdentifier: "btn-home-google-reauth"
@@ -1501,16 +1529,13 @@ public struct AgentsHomeViewController: View {
         .accessibilityIdentifier("home-google-auth-expired-banner")
     }
 
-    private func cloudSyncErrorBanner(_ message: String) -> some View {
+    private var cloudSyncErrorBanner: some View {
         HStack(spacing: 10) {
             Circle()
                 .fill(AntigravityTheme.statusError)
                 .frame(width: 7, height: 7)
             Text(
-                lang.t(
-                    message,
-                    "Antigravity 云端状态同步重试 3 次后失败，请点击重试或下拉刷新。"
-                )
+                PocketIonWords.couldnt(lang.t("refresh Cloud", "刷新云端"), lang)
             )
             .font(.system(size: 13, weight: .medium))
             .foregroundStyle(AntigravityTheme.textPrimary)
@@ -1522,7 +1547,7 @@ public struct AgentsHomeViewController: View {
                     _ = await store.refreshConversationsForHostScope(selectedHost, forceFullSync: true, isUserInitiated: true)
                 }
             } label: {
-                Text(lang.t("Retry", "重试"))
+                Text(PocketIonWords.retry(lang))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.accentPeriwinkle)
                     .padding(.horizontal, 10)
@@ -1818,7 +1843,7 @@ private struct HomeHostSwitcherMenuView: View {
             isPaired: store.hasPairedBackend,
             offline: shownStatus.state != .offline ? nil : .init(
                 hint: offlineMenuSummaryText,
-                hostName: selectedHostDisplayName,
+                hostName: store.selectedComputerName,
                 needsGoogleSignIn: store.isCloudReauthRequired
             ),
             isLate: shownStatus.state == .delayed,
@@ -1850,7 +1875,7 @@ private struct HomeHostSwitcherMenuView: View {
     }
 
     private var unpairedMenuHost: HomeHostMenuSnapshot.Host {
-        let name = store.isVerificationMode ? store.activeHost.hostname : lang.t("Desktop", "桌面设备")
+        let name = store.isVerificationMode ? store.activeHost.hostname : PocketIonWords.thisComputer(lang)
         let target = AgentsHostFilterScope.localHost(id: store.activeHost.instanceId, name: name)
         return .init(
             id: store.activeHost.instanceId,
@@ -3202,20 +3227,13 @@ public struct AgentsSidebarDrawerPanelView: View {
         return AntigravityCloudDetector.noProjectDisplayName
     }
 
-    private func copyTextWithToast(_ value: String, label: String) {
+    private func copyProjectName(_ value: String) {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         #if canImport(UIKit)
         UIPasteboard.general.string = trimmed
         #endif
-        store.postActionFeedback(
-            ActionFeedback(
-                kind: .general,
-                textEn: "Copied \(label)",
-                textZh: "已复制\(label)",
-                tone: .success
-            )
-        )
+        store.postActionFeedback(.copied(what: "Project name", "项目名称"))
     }
 
     private func computeStructuralScopeKey() -> Int {
@@ -3306,7 +3324,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: PocketIonMetrics.IconSize.inline + 1, weight: .medium))
                         .foregroundStyle(AntigravityTheme.inkMuted)
-                    let placeholder = lang.t("Search chats & projects", "搜索对话与项目")
+                    let placeholder = PocketIonWords.searchEverything(lang)
                     TextField(
                         placeholder,
                         text: $searchQuery,
@@ -3425,7 +3443,7 @@ public struct AgentsSidebarDrawerPanelView: View {
             VStack(spacing: 0) {
                 drawerPrimaryNavRow(
                     badge: AntigravityIconBadge(systemName: "plus", slot: .neutral),
-                    title: lang.t("New conversation", "新建对话"),
+                    title: PocketIonWords.newConversation(lang),
                     testId: "btn-new-conversation",
                     trailing: { EmptyView() }
                 ) {
@@ -3703,7 +3721,7 @@ public struct AgentsSidebarDrawerPanelView: View {
         .ignoresSafeArea(.keyboard, edges: .bottom)
 
         .alert(
-            lang.t("Rename Conversation", "重命名对话"),
+            PocketIonWords.renameConversation(lang),
             isPresented: Binding(
                 get: { renameTargetRow != nil },
                 set: { presented in
@@ -3714,8 +3732,8 @@ public struct AgentsSidebarDrawerPanelView: View {
                 }
             )
         ) {
-            TextField(lang.t("Conversation name", "对话名称"), text: $renameDraftTitle)
-            Button(lang.t("Cancel", "取消"), role: .cancel) {
+            TextField(PocketIonWords.conversationName(lang), text: $renameDraftTitle)
+            Button(PocketIonWords.cancel(lang), role: .cancel) {
                 renameTargetRow = nil
                 renameDraftTitle = ""
             }
@@ -3966,7 +3984,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(lang.t("New project", "新建项目"))
+            .accessibilityLabel(PocketIonWords.newProject(lang))
             .accessibilityIdentifier(isSticky ? "sticky-btn-new-project" : "btn-new-project")
         }
         .frame(minHeight: 36)
@@ -4033,7 +4051,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                         _ = store.createConversationInProject(recentsTargetProjectId)
                     }
                 } label: {
-                    Label(lang.t("New Conversation", "新建对话"), systemImage: "plus.bubble")
+                    Label(PocketIonWords.newConversation(lang), systemImage: "plus.bubble")
                 }
             } preview: {
                 CompactContextPreviewCard(
@@ -4114,7 +4132,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                 PocketIonStateCard(
                     systemImage: "magnifyingglass",
                     title: PocketIonWords.noMatches(query, lang),
-                    message: lang.t("Search looks at titles and project names.", "只搜索标题和项目名。"),
+                    message: PocketIonWords.searchLooksAt(lang),
                     actionTitle: PocketIonWords.clearSearch(lang),
                     actionIdentifier: "btn-clear-search"
                 ) {
@@ -4125,8 +4143,8 @@ public struct AgentsSidebarDrawerPanelView: View {
                 PocketIonStateCard(
                     systemImage: isArchive ? "archivebox" : "line.3.horizontal.decrease",
                     title: isArchive
-                        ? lang.t("No archived conversations", "暂无已归档对话")
-                        : lang.t("No matching conversations", "暂无符合条件的对话"),
+                        ? PocketIonWords.noArchived(lang)
+                        : PocketIonWords.noMatching(lang),
                     actionTitle: lang.t("Show all conversations", "显示全部对话"),
                     actionIdentifier: "btn-sidebar-clear-filter"
                 ) {
@@ -4417,15 +4435,15 @@ public struct AgentsSidebarDrawerPanelView: View {
                     }
                 } label: {
                     Label(
-                        isProjectPinned ? lang.t("Unpin Project", "取消置顶项目") : lang.t("Pin Project", "置顶项目"),
+                        isProjectPinned ? lang.t("Unpin project", "取消置顶项目") : lang.t("Pin project", "置顶项目"),
                         systemImage: isProjectPinned ? "pin.slash" : "pin"
                     )
                 }
 
                 Button {
-                    copyTextWithToast(group.displayName, label: lang.t("project name", "项目名称"))
+                    copyProjectName(group.displayName)
                 } label: {
-                    Label(lang.t("Copy Project Name", "复制项目名称"), systemImage: "doc.on.doc")
+                    Label(lang.t("Copy project name", "复制项目名称"), systemImage: "doc.on.doc")
                 }
 
                 Divider()
@@ -4438,7 +4456,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                         _ = store.createConversationInProject(group.id)
                     }
                 } label: {
-                    Label(lang.t("New Conversation in Project", "在项目中新建会话"), systemImage: "plus.bubble")
+                    Label(lang.t("New conversation in project", "在项目中新建对话"), systemImage: "plus.bubble")
                 }
 
                 Button {
@@ -4449,7 +4467,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                         store.openProjectCustomizations(projectId: group.id)
                     }
                 } label: {
-                    Label(lang.t("Project Rules & Skills", "项目规则与技能"), systemImage: "doc.text")
+                    Label(lang.t("Project rules & skills", "项目规则与技能"), systemImage: "doc.text")
                 }
 
                 if !group.isCloud {
@@ -4567,7 +4585,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                     : lang.t("\(bgCount) tasks running", "\(bgCount) 个后台任务运行中")
             )
         } else if row.status == .inProgress || row.status == .pending || row.hasRunningSubagents {
-            metaParts.append(lang.t("Running", "运行中"))
+            metaParts.append(PocketIonConversationState.running.voice(lang) ?? "")
         } else if let model = summary?.modelLabel, !model.isEmpty {
             metaParts.append(model)
         }
@@ -4704,14 +4722,14 @@ public struct AgentsSidebarDrawerPanelView: View {
                     .frame(width: 8, height: 8)
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(lang.t("Send failed", "发送失败"))
+            .accessibilityLabel(PocketIonWords.couldntSend(lang))
             .accessibilityIdentifier("drawer-failed-dot-\(row.id)")
         } else if row.isRetryingSend {
             PocketIonRingSpinner(
                 isAnimated: isVisible && (!store.isVerificationMode || store.isLiveBackendConnected),
                 size: PocketIonSpec.Ring.inline,
                 tint: PocketIonAccentSlot.amber.swatchColor,
-                label: lang.t("Retrying send", "正在重试发送")
+                label: PocketIonWords.sendingAgain(lang)
             )
             .accessibilityIdentifier("drawer-retrying-\(row.id)")
         } else if row.statusCategory == .waiting {
@@ -4732,7 +4750,7 @@ public struct AgentsSidebarDrawerPanelView: View {
             PocketIonRingSpinner(
                 isAnimated: isVisible && (!store.isVerificationMode || store.isLiveBackendConnected),
                 size: PocketIonSpec.Ring.inline,
-                label: lang.t("Running", "运行中")
+                label: PocketIonConversationState.running.voice(lang) ?? ""
             )
             .accessibilityIdentifier("loading-four-dots-\(row.id)")
         } else if row.statusCategory == .failed {
@@ -5405,7 +5423,7 @@ private struct HomeComposerDockSection: View {
                 )
                 store.composerWorkflowCommand = nil
                 let cleanTitle = String(combinedPrompt.prefix(48))
-                let fallbackTitle = attachments.first?.label ?? language.t("New Conversation", "新建对话")
+                let fallbackTitle = attachments.first?.label ?? PocketIonWords.newConversation(language)
                 let branchSelection = store.homeBranchSelectionByProjectId[resolvedProjectSlug]
                 let resolvedBranchNameForSend: String? = {
                     if let explicit = branchSelection?.branchName.trimmingCharacters(in: .whitespacesAndNewlines),

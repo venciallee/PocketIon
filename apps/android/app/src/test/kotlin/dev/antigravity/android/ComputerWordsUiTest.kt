@@ -216,7 +216,7 @@ class ComputerWordsUiTest {
     fun `Chinese writes your computer without a space`() {
         val coordinator = offlineCoordinator("Antigravity Desktop")
         show(AppLanguage.ZH_HANS) { SettingsAndCustomizationsScreen(coordinator = coordinator, onOpenPairing = {}) }
-        assertShown("你的电脑已离线 · 点按重试或切换电脑")
+        assertShown("你的电脑已离线 · 点击重试或切换电脑")
         composeRule.onNodeWithTag("row-settings-hosts").performClick()
         composeRule.waitForIdle()
         assertShown("你的电脑已离线")
@@ -430,7 +430,7 @@ class ComputerWordsUiTest {
     @Test
     fun `settings of a computer that is offline are readable in full in Chinese`() {
         showSettingsOffline(AppLanguage.ZH_HANS)
-        assertNotCut("$LONG_NAME 已离线 · 点按重试或切换电脑")
+        assertNotCut("$LONG_NAME 已离线 · 点击重试或切换电脑")
         assertNotCut("$LONG_NAME · 离线")
     }
 

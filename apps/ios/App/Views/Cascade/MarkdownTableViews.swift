@@ -346,7 +346,7 @@ internal struct MarkdownTableCardView: View {
                 Button {
                     MarkdownClipboardHelper.copyText(table.plainText)
                 } label: {
-                    Label(lang.t("Copy table", "拷贝表格"), systemImage: "doc.on.doc")
+                    Label(lang.t("Copy table", "复制表格"), systemImage: "doc.on.doc")
                 }
             }
             .accessibilityElement(children: .contain)

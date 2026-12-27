@@ -290,7 +290,7 @@ public data class ActionFeedback(
             return ActionFeedback(
                 id = id,
                 kind = ActionFeedbackKind.GENERAL,
-                textEn = "Couldn't add ${onlyName ?: if (count == 1) "1 file" else "$count files"} \u00B7 " +
+                textEn = "Couldn’t add ${onlyName ?: if (count == 1) "1 file" else "$count files"} \u00B7 " +
                     "Unreadable or too large (pictures 24 MB, files 8 MB)",
                 textZh = "无法添加 ${onlyName ?: "$count 个文件"} \u00B7 打不开或太大（图片上限 24 MB，其他文件 8 MB）",
                 tone = ActionFeedbackTone.ERROR,

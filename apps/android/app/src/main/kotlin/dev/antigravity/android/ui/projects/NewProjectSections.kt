@@ -36,6 +36,7 @@ import dev.antigravity.android.core.ui.components.SheetListScope
 import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
@@ -223,7 +224,7 @@ internal fun SheetListScope.cloudSource(
     onConfigure: () -> Unit,
 ) {
     section(
-        title = language.t("Source · Optional", "资源 · 可选"),
+        title = UeWords.sourceOptional(language),
         trailing = if (form.source == ProjectSourceKind.NONE) null else ({ ClearSourceButton(form::clearSource) }),
     ) {
         item(key = "github") {
@@ -240,7 +241,7 @@ internal fun SheetListScope.cloudSource(
                 form = form,
                 kind = ProjectSourceKind.DRIVE_FOLDER,
                 title = tr("Google Drive folder", "Google Drive 文件夹"),
-                subtitle = form.driveLink.trim().ifEmpty { tr("Mount a Drive folder in Cloud", "挂载到云端的 Drive 文件夹") },
+                subtitle = form.driveLink.trim().ifEmpty { UeWords.mountDrive(language) },
                 tag = "source-drive",
             )
         }
@@ -308,7 +309,7 @@ private fun SheetListScope.repositories(form: NewProjectForm, repos: List<GitHub
         section(key = "repositories") {
             item(key = "none") {
                 PocketIonListRow(
-                    title = tr("No GitHub repositories connected", "暂未连接 GitHub 仓库"),
+                    title = UeWords.noRepositories(LocalAppLanguage.current),
                     subtitle = tr("Configure on GitHub", "前往 GitHub 配置"),
                     showChevron = true,
                     onClick = onConfigure,

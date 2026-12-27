@@ -14,6 +14,7 @@ import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.util.Log
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -40,6 +41,7 @@ import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.VoiceDictationDraftSession
 import dev.antigravity.shared.model.VoiceDictationLanguage
 import dev.antigravity.shared.model.VoiceLocaleResolver
@@ -246,7 +248,7 @@ class VoiceDictationController(
                 draftSession.cancelSession()
                 pendingOnDraftUpdated = null
                 errorMessage = appLanguage.t(
-                    "Enable Microphone permission in Settings to dictate prompts.",
+                    "Enable Microphone access in Settings to dictate prompts.",
                     "请在系统设置中开启麦克风权限以使用语音输入。",
                 )
                 return
@@ -257,8 +259,8 @@ class VoiceDictationController(
                 draftSession.cancelSession()
                 pendingOnDraftUpdated = null
                 errorMessage = appLanguage.t(
-                    "Unable to request Microphone permission on this device.",
-                    "当前设备无法请求麦克风权限。",
+                    "Couldn’t ask for the microphone. Allow it for PocketIon in Settings.",
+                    "无法请求麦克风权限，请在系统设置中为 PocketIon 开启。",
                 )
             }
         }
@@ -271,7 +273,7 @@ class VoiceDictationController(
             draftSession.cancelSession()
             pendingOnDraftUpdated = null
             errorMessage = pendingAppLanguage.t(
-                "Enable Microphone permission in Settings to dictate prompts.",
+                "Enable Microphone access in Settings to dictate prompts.",
                 "请在系统设置中开启麦克风权限以使用语音输入。",
             )
             return
@@ -732,10 +734,7 @@ class VoiceDictationController(
                 isRecording = false
                 draftSession.cancelSession()
                 pendingOnDraftUpdated = null
-                errorMessage = appLanguage.t(
-                    "Speech recognition service is unavailable on this device.",
-                    "当前设备的语音识别服务暂不可用。",
-                )
+                errorMessage = UeWords.speechUnavailable(appLanguage)
                 return@runOnMainThread
             }
 
@@ -750,8 +749,8 @@ class VoiceDictationController(
                 draftSession.cancelSession()
                 pendingOnDraftUpdated = null
                 errorMessage = appLanguage.t(
-                    "Unable to initialize Speech Recognizer on this device.",
-                    "无法初始化当前设备的语音识别器。",
+                    "Couldn’t start speech recognition on this phone.",
+                    "无法在这台手机上启动语音识别。",
                 )
                 return@runOnMainThread
             }
@@ -911,9 +910,10 @@ class VoiceDictationController(
                 recognizer.startListening(intent)
                 true
             }.getOrElse { err ->
+                Log.w("VoiceDictation", "The speech recognizer didn't start", err)
                 errorMessage = appLanguage.t(
-                    "Unable to start voice dictation: ${err.localizedMessage ?: "audio error"}",
-                    "无法启动语音输入：${err.localizedMessage ?: "音频异常"}",
+                    "Couldn’t start speech recognition on this phone.",
+                    "无法在这台手机上启动语音识别。",
                 )
                 tearDownRecognizerLocked()
                 false
@@ -967,13 +967,10 @@ class VoiceDictationController(
         internal fun humanReadableSpeechError(code: Int, language: AppLanguage = AppLanguage.ENGLISH): String =
             when (code) {
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> language.t(
-                    "Enable Microphone permission in Settings to dictate prompts.",
+                    "Enable Microphone access in Settings to dictate prompts.",
                     "请在系统设置中开启麦克风权限以使用语音输入。",
                 )
-                SpeechRecognizer.ERROR_AUDIO -> language.t(
-                    "Microphone audio input is temporarily unavailable.",
-                    "麦克风音频输入暂不可用。",
-                )
+                SpeechRecognizer.ERROR_AUDIO -> UeWords.microphoneUnavailable(language)
                 SpeechRecognizer.ERROR_NETWORK,
                 SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
                 -> language.t(
@@ -981,12 +978,12 @@ class VoiceDictationController(
                     "语音识别需要网络连接或已下载的离线语音包。",
                 )
                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> language.t(
-                    "Speech recognizer is busy. Please try again.",
+                    "Speech recognition is busy. Retry in a moment.",
                     "语音识别服务正忙，请稍后重试。",
                 )
                 else -> language.t(
-                    "Voice dictation stopped. Please try again.",
-                    "语音输入已停止，请重试。",
+                    "Voice input stopped. Tap the microphone to retry.",
+                    "语音输入已停止，点击麦克风重试。",
                 )
             }
     }

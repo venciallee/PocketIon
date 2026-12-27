@@ -282,12 +282,21 @@ final class HomeApprovalResolutionTests: XCTestCase {
         XCTAssertEqual(attemptsByCascade["cas-forbidden-fail"], 1)
 
         XCTAssertEqual(
-            AntigravitySessionStore.conciseBatchApprovalFailureReason("504 Gateway Timeout", isChinese: false),
-            "host didn’t answer"
+            AntigravitySessionStore.conciseBatchApprovalFailureReason("504 Gateway Timeout", computer: nil, .english),
+            "Your computer didn’t answer"
         )
         XCTAssertEqual(
-            AntigravitySessionStore.conciseBatchApprovalFailureReason("504 Gateway Timeout", isChinese: true),
-            "主机未响应"
+            AntigravitySessionStore.conciseBatchApprovalFailureReason("504 Gateway Timeout", computer: "MacBook Pro", .zhHans),
+            "MacBook Pro 没有回应"
+        )
+        XCTAssertEqual(
+            AntigravitySessionStore.conciseBatchApprovalFailureReason("HTTP 403 forbidden", computer: "MacBook Pro", .english),
+            "MacBook Pro refused access"
+        )
+        XCTAssertEqual(
+            AntigravitySessionStore.conciseBatchApprovalFailureReason("Could not approve", computer: "MacBook Pro", .english),
+            "",
+            "The row then says only that it failed"
         )
     }
 }

@@ -56,10 +56,14 @@ import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.review.couldntBecause
+import dev.antigravity.android.ui.review.rememberConversationComputerName
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.InteractionDecision
+import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.StructuredQuestionStepItem
 import dev.antigravity.shared.model.TopBarPolicy
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -82,6 +86,7 @@ fun StructuredQuestionScreen(
     val lang = LocalAppLanguage.current
     val chatState by coordinator.chatState.collectAsStateWithLifecycle()
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
+    val computerName = rememberConversationComputerName(coordinator, chatState.activeCascadeId)
     val screenScope = rememberCoroutineScope()
     val scope = sendScope ?: screenScope
     val activeSummary = syncState.summaries.firstOrNull { it.cascadeId == chatState.activeCascadeId }
@@ -133,10 +138,7 @@ fun StructuredQuestionScreen(
         val waiting = chatState.activePendingWaitingStep
         if (waiting == null) {
             haptics.failed()
-            answerError = lang.t(
-                "This question is no longer waiting for an answer.",
-                "这个问题已不再等待回答。",
-            )
+            answerError = "${UeWords.couldnt(lang.t("send your answer", "发送回答"), lang)} · ${UeWords.requestIsOver(lang)}"
             return false
         }
         haptics.sent()
@@ -155,8 +157,13 @@ fun StructuredQuestionScreen(
                 throw e
             } catch (e: Throwable) {
                 if (coordinator.isComputerThere) haptics.failed()
-                answerError = e.message?.takeIf { it.isNotBlank() }
-                    ?: lang.t("Couldn't send your answer. Try again.", "回答发送失败，请重试。")
+                answerError = couldntBecause(
+                    what = lang.t("send your answer", "发送回答"),
+                    error = e,
+                    computerName = computerName,
+                    isCloudRelay = coordinator.connectionState.value.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY,
+                    lang = lang,
+                )
             } finally {
                 isSubmitting = false
                 isSubmittingChoices = false

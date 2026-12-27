@@ -203,21 +203,41 @@ public struct PocketIonStatusBanner: View {
         }
     }
 
-    /// As big as a finger, without making the box higher or its edge wider.
     @ViewBuilder
     private var closeButton: some View {
         if let onDismiss {
-            Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.system(size: PocketIonSpec.Icon.inline, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .frame(width: PocketIonSpec.Button.bar, height: PocketIonSpec.Button.bar)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(AntigravityTactileButtonStyle())
-            .accessibilityLabel(PocketIonWords.close(language))
-            .accessibilityIdentifier(dismissIdentifier ?? "\(accessibilityIdentifier)-close")
-            .padding(-PocketIonSpec.Distance.iconGap)
+            PocketIonBannerCloseButton(
+                language: language,
+                identifier: dismissIdentifier ?? "\(accessibilityIdentifier)-close",
+                action: onDismiss
+            )
         }
+    }
+}
+
+/// The × of a banner. As big as a finger, without making the box higher or its edge wider.
+public struct PocketIonBannerCloseButton: View {
+    private let language: AppLanguage
+    private let identifier: String
+    private let action: () -> Void
+
+    public init(language: AppLanguage, identifier: String, action: @escaping () -> Void) {
+        self.language = language
+        self.identifier = identifier
+        self.action = action
+    }
+
+    public var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: PocketIonSpec.Icon.inline, weight: .semibold))
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .frame(width: PocketIonSpec.Button.bar, height: PocketIonSpec.Button.bar)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(AntigravityTactileButtonStyle())
+        .accessibilityLabel(PocketIonWords.close(language))
+        .accessibilityIdentifier(identifier)
+        .padding(-PocketIonSpec.Distance.iconGap)
     }
 }

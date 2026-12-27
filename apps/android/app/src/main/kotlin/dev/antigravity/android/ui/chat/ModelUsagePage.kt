@@ -54,7 +54,7 @@ internal fun ModelUsagePage(
         if (note != null) item(key = "note") { ModelListNoteRow(note) }
         item(key = "gemini") {
             UsagePoolCard(
-                title = tr("Gemini Models", "Gemini 模型"),
+                title = tr("Gemini models", "Gemini 模型"),
                 weeklyPercent = quota.geminiWeeklyPercent,
                 weeklyFraction = quota.geminiWeeklyRemaining.toFloat(),
                 weeklyResetText = quota.resolvedGeminiWeeklyResetText(lang),

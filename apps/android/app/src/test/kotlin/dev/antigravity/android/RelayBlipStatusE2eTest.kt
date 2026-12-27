@@ -306,12 +306,12 @@ class RelayBlipStatusE2eTest {
             // The automatic checks stay quiet about their failures. Only the user's own check says why it did not help.
             composeRule.waitUntil(30_000L) {
                 if (shows("Approval unconfirmed · Check status")) check.performClick()
-                shows("Couldn't check: no answer yet · Check status")
+                shows("Couldn’t check · No answer from Demo-Mac yet · Check status")
             }
 
             isOutcomeMissing = false
             composeRule.waitUntil(20_000L) {
-                if (shows("Couldn't check: no answer yet · Check status")) check.performClick()
+                if (shows("Couldn’t check · No answer from Demo-Mac yet · Check status")) check.performClick()
                 cid !in coordinator.pendingApprovalChecks.value
             }
             composeRule.waitUntil(10_000L) { !has("btn-chat-check-approval") }

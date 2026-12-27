@@ -3264,7 +3264,7 @@ public sealed interface CascadeDisplayItem {
                 if (subagents > 0) {
                     secondary.add(
                         subagents to (
-                            if (isChinese) "运行 $subagents 个子代理"
+                            if (isChinese) "运行 $subagents 个子 Agent"
                             else if (subagents == 1) "1 subagent" else "$subagents subagents"
                         ),
                     )
@@ -3842,10 +3842,10 @@ public sealed interface CascadeTimelineRow {
         public fun formatTitle(isChinese: Boolean = false): String {
             if (subagents > 0 && files == 0 && searches == 0 && commands == 0 && edits == 0 && !other) {
                 return if (isLive) {
-                    if (isChinese) "正在运行 $subagents 个子代理"
+                    if (isChinese) "正在运行 $subagents 个子 Agent"
                     else if (subagents == 1) "Running 1 subagent" else "Running $subagents subagents"
                 } else {
-                    if (isChinese) "运行了 $subagents 个子代理"
+                    if (isChinese) "运行了 $subagents 个子 Agent"
                     else if (subagents == 1) "Ran 1 subagent" else "Ran $subagents subagents"
                 }
             }
@@ -3881,7 +3881,7 @@ public sealed interface CascadeTimelineRow {
                 }
                 if (subagents > 0) {
                     add(
-                        if (isChinese) "$subagents 个子代理"
+                        if (isChinese) "$subagents 个子 Agent"
                         else if (subagents == 1) "1 subagent" else "$subagents subagents",
                     )
                 }

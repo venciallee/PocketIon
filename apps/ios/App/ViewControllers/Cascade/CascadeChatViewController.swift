@@ -239,16 +239,12 @@ public struct CascadeChatViewController: View {
     /// What the unsent page says of its computer, in the middle and in the pill.
     private var unsentPageHostStatus: HostStatusShown {
         let id = unsentPage?.originInstanceUuid ?? store.activeHost.instanceId
-        let scope: AgentsHostFilterScope = isActiveSessionCloud ? .antigravityCloud : .localHost(id: id, name: unsentPageHostName)
+        let scope: AgentsHostFilterScope = isActiveSessionCloud ? .antigravityCloud : .localHost(id: id, name: activeHostDisplayName)
         return store.shownHostStatus(for: scope).forUnsentPage(
             isSendBlocked: isUnsentPageSendBlocked,
             isTooShortToShow: store.isHostLossTooShortToShow(for: scope),
             hasInternet: store.isDeviceNetworkReachable
         )
-    }
-
-    private var unsentPageHostName: String {
-        isActiveSessionCloud ? PocketIonWords.cloud(lang) : activeHostDisplayName
     }
 
     /// The middle goes with the first message. Under Reduce Motion it fades out.
@@ -264,31 +260,18 @@ public struct CascadeChatViewController: View {
 
     private var lang: AppLanguage { store.appearancePreferences.language }
 
-    /// Spoken host name for the header subtitle. The v3 subtitle only shows `repo · branch`, so the
-    /// VoiceOver label is the one place the runtime is announced: a paired Cloud chat would otherwise
-    /// read as plain "Antigravity" and sound like a local host. Matches the popover's "Antigravity Cloud".
+    /// What VoiceOver says after the project and the branch, the only place that says where the conversation runs.
     private var activeHostAccessibilityName: String {
-        let display = activeHostDisplayName
-        guard isActiveSessionCloud else { return display }
-        let cloudName = lang.t("Antigravity Cloud", "Antigravity 云端")
-        if display == "Antigravity" { return cloudName }
-        if display.hasSuffix("· Antigravity") {
-            return String(display.dropLast("Antigravity".count)) + cloudName
-        }
-        return display
+        let name = PocketIonComputerWords.label(activeHostDisplayName, lang)
+        guard store.hasPairedBackend, !isActiveSessionHostOnline else { return name }
+        let isConnecting = (isActiveSessionCloud || !store.isLiveBackendConnected)
+            && (store.isConnectingToBackend || store.connectionLifecyclePhase == .connecting)
+        return "\(isConnecting ? PocketIonWords.connecting(lang) : PocketIonWords.offline(lang)) · \(name)"
     }
 
+    /// The computer as it was stored, or Cloud. Said through `PocketIonComputerWords`: it may be no name.
     private var activeHostDisplayName: String {
-        if isActiveSessionCloud {
-            let base = (store.hasPairedBackend || store.isLiveBackendConnected) ? "Antigravity" : lang.t("Cloud", "云端")
-            if store.hasPairedBackend && !isActiveSessionHostOnline {
-                if store.isConnectingToBackend || store.connectionLifecyclePhase == .connecting {
-                    return lang.t("Connecting · \(base)", "连接中 · \(base)")
-                }
-                return lang.t("Offline · \(base)", "离线 · \(base)")
-            }
-            return base
-        }
+        if isActiveSessionCloud { return PocketIonWords.cloud(lang) }
         let originUuid = activePendingDraft?.originInstanceUuid
             ?? store.activeSummary?.originInstanceUuid
             ?? activeProjectWorkspace?.originInstanceUuid
@@ -298,20 +281,6 @@ public struct CascadeChatViewController: View {
                 ?? store.activeSummary?.originHostName
                 ?? activeProjectWorkspace?.hostName
         )
-    }
-
-    private var effectiveHeaderHostLabel: String {
-        let hostTitle = activeHostDisplayName
-        if isActiveSessionCloud {
-            return hostTitle
-        }
-        if store.hasPairedBackend && !isActiveSessionHostOnline {
-            if !store.isLiveBackendConnected && (store.isConnectingToBackend || store.connectionLifecyclePhase == .connecting) {
-                return lang.t("Connecting · \(hostTitle)", "连接中 · \(hostTitle)")
-            }
-            return lang.t("Offline · \(hostTitle)", "离线 · \(hostTitle)")
-        }
-        return hostTitle
     }
 
     private var shouldAnimateLive: Bool {
@@ -450,44 +419,21 @@ public struct CascadeChatViewController: View {
         // Without a message the page itself waits, with grey bars.
         guard isShowingHistoryLoadPill, !store.displayItems.isEmpty else { return nil }
         if isActivelyConnectingForChat {
-            let cleanHost = effectiveHeaderHostLabel
-                .replacingOccurrences(of: "Connecting · ", with: "")
-                .replacingOccurrences(of: "连接中 · ", with: "")
-            return (
-                PocketIonComputerWords.connectingTo(cleanHost, lang),
-                "chat-loading-steps"
-            )
+            return (PocketIonComputerWords.connectingTo(activeHostDisplayName, lang), "chat-loading-steps")
         }
         if store.isSyncingLatestSteps {
-            return (
-                lang.t("Syncing latest messages...", "正在同步最新消息..."),
-                "chat-syncing-latest-pill"
-            )
+            return (PocketIonWords.syncing(lang), "chat-syncing-latest-pill")
         }
         if isAwaitingHistoricalPrefix {
-            return (
-                lang.t("Loading older messages...", "正在加载历史消息..."),
-                "chat-loading-steps"
-            )
+            return (PocketIonWords.gettingEarlier(lang), "chat-loading-steps")
         }
         if CascadeStep.hasUnansweredLatestUserTurn(in: store.activeSteps)
             && !store.isCascadeStreaming
-            && !store.isSendingActiveMessage {
-            if store.isFirstOpenSlowHintVisible(for: store.activeCascadeId) {
-                return (
-                    lang.t("Taking longer than usual...", "响应较慢，仍在加载..."),
-                    "chat-loading-steps"
-                )
-            }
-            return (
-                lang.t("Loading conversation...", "正在加载对话..."),
-                "chat-loading-steps"
-            )
+            && !store.isSendingActiveMessage
+            && store.isFirstOpenSlowHintVisible(for: store.activeCascadeId) {
+            return (PocketIonWords.slowConnection(lang), "chat-loading-steps")
         }
-        return (
-            lang.t("Syncing latest messages...", "正在同步最新消息..."),
-            "chat-loading-steps"
-        )
+        return (PocketIonWords.syncing(lang), "chat-loading-steps")
     }
 
     /// Resolves the unified `HistoryPaginationTopState` for the constant-height top status slot.
@@ -2031,7 +1977,7 @@ public struct CascadeChatViewController: View {
                                             limit: LongTextDeviceThreshold.lineLimit
                                         )
                                     } label: {
-                                        Label(lang.t("Edit", "编辑"), systemImage: "pencil")
+                                        Label(PocketIonWords.edit(lang), systemImage: "pencil")
                                     }
                                 }
                                 if store.isStepRevertible(
@@ -2054,7 +2000,7 @@ public struct CascadeChatViewController: View {
                                     Button {
                                         store.composerDraftText += (store.composerDraftText.isEmpty ? "" : "\n") + "> \(String(responseText.prefix(240)))\n"
                                     } label: {
-                                        Label(lang.t("Quote in Reply", "引用回复"), systemImage: "text.quote")
+                                        Label(lang.t("Quote in reply", "引用回复"), systemImage: "text.quote")
                                     }
                                 }
                                 if showAssistantFooter,
@@ -2092,8 +2038,8 @@ public struct CascadeChatViewController: View {
                                                 } label: {
                                                     Label(
                                                         target == .newWorktree
-                                                            ? lang.t("Fork in New Git Worktree", "在新的 Git Worktree 中分叉")
-                                                            : lang.t("Fork in Current Folder", "在当前文件夹中分叉"),
+                                                            ? lang.t("Fork in new worktree", "在新的 Worktree 中分叉")
+                                                            : lang.t("Fork in current folder", "在当前文件夹中分叉"),
                                                         systemImage: target == .newWorktree ? "arrow.triangle.branch" : "folder"
                                                     )
                                                 }
@@ -2307,11 +2253,7 @@ public struct CascadeChatViewController: View {
                 Circle()
                     .fill(AntigravityTheme.statusWaiting)
                     .frame(width: 7, height: 7)
-                Text(
-                    count == 1
-                        ? lang.t("1 subagent blocked", "1 个子代理等待审批")
-                        : lang.t("\(count) subagents blocked", "\(count) 个子代理等待审批")
-                )
+                Text(PocketIonWords.subagentsNeedApproval(count, lang))
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(AntigravityTheme.inkSecondary)
             }
@@ -2326,12 +2268,12 @@ public struct CascadeChatViewController: View {
                     Text(
                         (roleTitle?.isEmpty == false ? roleTitle! : nil)
                             ?? (summaryText?.isEmpty == false ? summaryText! : nil)
-                            ?? lang.t("Subagent action pending approval", "子代理操作等待审批")
+                            ?? lang.t("An action of a subagent", "子 Agent 的操作")
                     )
                     .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .lineLimit(2)
-                    Text(lang.t("Waiting for user input.", "等待你的确认。"))
+                    Text(PocketIonConversationState.needsYou.word(lang) ?? "")
                         .font(.system(size: 13))
                         .foregroundStyle(AntigravityTheme.inkMuted)
                 }
@@ -2476,9 +2418,9 @@ public struct CascadeChatViewController: View {
             case .sending:
                 return lang.t("Sending…", "正在发送…")
             case .working:
-                return lang.t("Working…", "处理中…")
+                return PocketIonWords.nowWorking(lang)
             case .thinking:
-                return lang.t("Thinking…", "思考中…")
+                return PocketIonWords.nowThinking(lang)
             case .focus:
                 if let rawFocus = liveStatus.focusText {
                     let sanitized = StepDisplayPathFormatter.sanitizeDisplayText(
@@ -2490,9 +2432,9 @@ public struct CascadeChatViewController: View {
                         return sanitized
                     }
                 }
-                return lang.t("Working…", "处理中…")
+                return PocketIonWords.nowWorking(lang)
             case .subagentsRunning:
-                return lang.t("Subagents running…", "子代理运行中…")
+                return lang.t("Subagents running…", "子 Agent 运行中…")
             case .backgroundWorking:
                 return lang.t("Background tasks running…", "后台任务运行中…")
             }
@@ -2597,74 +2539,6 @@ public struct CascadeChatViewController: View {
             }
         }
         return (latestConversational, lastUser)
-    }
-
-    private func hasInlineFailedBubble(lastUserStepIndex: Int?) -> Bool {
-        guard let failed = store.activeFailedSend else { return false }
-        let trimmedFailed = failed.message.trimmingCharacters(in: .whitespacesAndNewlines)
-        return store.activeSteps.contains { step in
-            guard step.type == .userInput else { return false }
-            if step.stepIndex == failed.stepIndex { return true }
-            return step.stepIndex == lastUserStepIndex
-                && !trimmedFailed.isEmpty
-                && step.userInput?.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedFailed
-        }
-    }
-
-    private func chatInlineErrorBanner(errText: String) -> some View {
-        HStack(alignment: .center, spacing: 8) {
-            Circle()
-                .fill(AntigravityTheme.statusError)
-                .frame(width: 7, height: 7)
-            Text(errText)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(AntigravityTheme.statusError)
-                .lineLimit(4)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
-            HStack(spacing: 10) {
-                Button(lang.t("Retry", "重试")) {
-                    if store.activeFailedSend != nil {
-                        store.retryLastFailedSend()
-                    } else {
-                        store.stepLoadErrorText = nil
-                        store.syncStepsForCascade(
-                            store.activeCascadeId,
-                            pollUntilIdle: true,
-                            forceRefresh: true,
-                            showLatestSyncIndicator: true
-                        )
-                    }
-                }
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("chat-inline-error-retry")
-
-                Button(lang.t("Dismiss", "关闭")) {
-                    if store.activeFailedSend != nil {
-                        store.dismissFailedSend()
-                    } else {
-                        store.stepLoadErrorText = nil
-                    }
-                }
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(AntigravityTheme.textSecondary)
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("chat-inline-error-dismiss")
-            }
-            .fixedSize()
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(AntigravityTheme.surfaceCard)
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(AntigravityTheme.statusError.opacity(0.35), lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .padding(.horizontal, PocketIonSpacing.pageMargin)
-        .padding(.top, 4)
     }
 
     public var body: some View {
@@ -3158,17 +3032,17 @@ public struct CascadeChatViewController: View {
                         switch store.forkProgressTarget {
                         case .newWorktree:
                             return lang.t(
-                                "Creating git worktree for the forked conversation...",
-                                "正在为分叉对话创建 Git Worktree…"
+                                "Creating a worktree for the forked conversation…",
+                                "正在为分叉对话创建 Worktree…"
                             )
                         case .newWorkspace:
                             return lang.t(
-                                "Creating workspace for the forked conversation...",
-                                "正在为分叉对话创建工作区…"
+                                "Creating a project for the forked conversation…",
+                                "正在为分叉对话创建项目…"
                             )
                         default:
                             return lang.t(
-                                "Creating the forked conversation...",
+                                "Creating the forked conversation…",
                                 "正在创建分叉对话…"
                             )
                         }
@@ -3212,13 +3086,9 @@ public struct CascadeChatViewController: View {
                             .lineLimit(4)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 4)
-                        Button(lang.t("Dismiss", "关闭")) {
+                        PocketIonBannerCloseButton(language: lang, identifier: "chat-fork-warning-dismiss") {
                             store.dismissForkWarning()
                         }
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.textSecondary)
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("chat-fork-warning-dismiss")
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
@@ -3243,14 +3113,22 @@ public struct CascadeChatViewController: View {
                         Circle()
                             .fill(AntigravityTheme.statusError)
                             .frame(width: 7, height: 7)
-                        Text(missingSkill.map { PocketIonWords.couldntFind($0, lang) } ?? errText)
+                        Text(
+                            missingSkill.map { PocketIonWords.couldntFind($0, lang) }
+                                ?? PocketIonStoredErrorWords.line(
+                                    errText,
+                                    computer: activeHostDisplayName,
+                                    lang,
+                                    isCloudRelay: store.isOverRelay
+                                )
+                        )
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(AntigravityTheme.statusError)
                             .lineLimit(4)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 4)
                         HStack(spacing: 10) {
-                            Button(missingSkill == nil ? lang.t("Retry", "重试") : PocketIonWords.edit(lang)) {
+                            Button(missingSkill == nil ? PocketIonWords.retry(lang) : PocketIonWords.edit(lang)) {
                                 if missingSkill != nil {
                                     editFailedSend(for: store.activeCascadeId)
                                 } else if store.activeFailedSend != nil {
@@ -3270,17 +3148,13 @@ public struct CascadeChatViewController: View {
                             .buttonStyle(.plain)
                             .accessibilityIdentifier(missingSkill == nil ? "chat-inline-error-retry" : "chat-inline-error-edit")
 
-                            Button(lang.t("Dismiss", "关闭")) {
+                            PocketIonBannerCloseButton(language: lang, identifier: "chat-inline-error-dismiss") {
                                 if store.activeFailedSend != nil {
                                     store.dismissFailedSend()
                                 } else {
                                     store.stepLoadErrorText = nil
                                 }
                             }
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.textSecondary)
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("chat-inline-error-dismiss")
                         }
                         .fixedSize()
                     }
@@ -3355,7 +3229,7 @@ public struct CascadeChatViewController: View {
                                         store: store,
                                         draft: draft,
                                         activeProjectWorkspaceName: activeProjectWorkspace?.name,
-                                        hostName: unsentPageHostName,
+                                        hostName: activeHostDisplayName,
                                         hostStatus: unsentPageHostStatus
                                     )
                                     .padding(.horizontal, PocketIonSpacing.pageMargin)
@@ -3799,7 +3673,7 @@ public struct CascadeChatViewController: View {
                                 Menu {
                                     chatOverflowMenuActions
                                 } label: {
-                                    Label(lang.t("More options", "更多操作"), systemImage: "ellipsis")
+                                    Label(PocketIonWords.moreOptions(lang), systemImage: "ellipsis")
                                 }
                             }
                         }
@@ -3808,7 +3682,7 @@ public struct CascadeChatViewController: View {
                             Menu {
                                 chatOverflowMenuActions
                             } label: {
-                                Label(lang.t("More options", "更多操作"), systemImage: "ellipsis")
+                                Label(PocketIonWords.moreOptions(lang), systemImage: "ellipsis")
                             }
                         }
                         #endif
@@ -3837,9 +3711,9 @@ public struct CascadeChatViewController: View {
                         Text(kind.alertMessage(language: lang))
                     }
             }
-            .alert(lang.t("Rename Conversation", "重命名对话"), isPresented: $isRenameAlertPresented) {
-                TextField(lang.t("Conversation name", "对话名称"), text: $renameDraftTitle)
-                Button(lang.t("Cancel", "取消"), role: .cancel) {}
+            .alert(PocketIonWords.renameConversation(lang), isPresented: $isRenameAlertPresented) {
+                TextField(PocketIonWords.conversationName(lang), text: $renameDraftTitle)
+                Button(PocketIonWords.cancel(lang), role: .cancel) {}
                 Button(lang.t("Save", "保存")) {
                     let trimmed = renameDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmed.isEmpty && !store.activeCascadeId.isEmpty {
@@ -3983,7 +3857,7 @@ public struct CascadeChatViewController: View {
                     draft,
                     isComputerOffline: status.state == .offline,
                     hasInternet: status.reason != .noNetwork,
-                    computerName: unsentPageHostName,
+                    computerName: activeHostDisplayName,
                     computers: store.pairedLocalHosts.count
                 ),
                 lang: lang,
@@ -4012,8 +3886,13 @@ public struct CascadeChatViewController: View {
             .id(store.activeCascadeId)
         } else if let failed = store.activeFailedSend {
             let missingSkill = MissingSkill.name(in: failed.errorMessage)
-            let trimmedReason = missingSkill.map { PocketIonWords.couldntFind($0, lang) }
-                ?? failed.errorMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+            let reason = missingSkill.map { PocketIonWords.couldntFind($0, lang) }
+                ?? PocketIonStoredErrorWords.why(
+                    failed.errorMessage,
+                    computer: activeHostDisplayName,
+                    lang,
+                    isCloudRelay: store.isOverRelay
+                )
             let retrySuffix = failed.attemptCount > 0
                 ? lang.t(" (retried \(failed.attemptCount)×)", "（已重试 \(failed.attemptCount) 次）")
                 : ""
@@ -4027,7 +3906,7 @@ public struct CascadeChatViewController: View {
                             .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(.white)
                     }
-                    Text(lang.t("Couldn’t send\(retrySuffix)", "发送失败\(retrySuffix)"))
+                    Text(PocketIonWords.couldntSend(lang) + retrySuffix)
                         .font(.system(size: 14.5, weight: .semibold))
                         .foregroundStyle(AntigravityTheme.inkReading)
                 }
@@ -4041,14 +3920,14 @@ public struct CascadeChatViewController: View {
                         .background(AntigravityTheme.surfaceElevated)
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
-                if !trimmedReason.isEmpty {
-                    Text(trimmedReason)
+                if let reason {
+                    Text(reason)
                         .font(.system(size: 12.5))
                         .foregroundStyle(AntigravityTheme.statusError)
                 }
                 HStack(spacing: 10) {
                     PocketIonCapsuleButton(
-                        missingSkill == nil ? lang.t("Retry Send", "重试发送") : PocketIonWords.edit(lang),
+                        missingSkill == nil ? PocketIonWords.retry(lang) : PocketIonWords.edit(lang),
                         systemImage: missingSkill == nil ? "arrow.clockwise" : "pencil",
                         role: .secondary,
                         size: .compact,
@@ -4062,7 +3941,7 @@ public struct CascadeChatViewController: View {
                     }
 
                     PocketIonCapsuleButton(
-                        lang.t("Delete", "删除"),
+                        PocketIonWords.delete(lang),
                         role: .quietDestructive,
                         size: .compact,
                         accessibilityIdentifier: "btn-empty-failed-dismiss"
@@ -4113,7 +3992,7 @@ public struct CascadeChatViewController: View {
                     systemImage: "bubble.left.fill",
                     title: store.activeSteps.isEmpty
                         ? lang.t("No conversation history loaded", "未加载到对话记录")
-                        : lang.t("No visible messages in this conversation", "该对话暂无可显示的消息"),
+                        : PocketIonWords.nothingToShow(lang),
                     message: PocketIonComputerWords.fill(
                         lang.t("{name} has sent nothing to show yet.", "{name} 还没有发来可显示的内容。"),
                         store.openConversationComputerName(lang),
@@ -4430,7 +4309,7 @@ public struct CascadeChatViewController: View {
                     systemImage: "sidebar.left",
                     diameter: PocketIonMetrics.GlassControl.iconButtonSize,
                     iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
-                    accessibilityLabel: lang.t("Open conversations", "打开会话列表"),
+                    accessibilityLabel: lang.t("Open conversations", "打开对话列表"),
                     accessibilityIdentifier: "btn-back-sessions"
                 ) {
                     dismissChatKeyboard()
@@ -4460,7 +4339,7 @@ public struct CascadeChatViewController: View {
                     PocketIonPageBarButtonFace(systemImage: "ellipsis")
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(lang.t("Session menu", "会话菜单"))
+                .accessibilityLabel(PocketIonWords.moreOptions(lang))
                 .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.moreButton)
             }
         }
@@ -4601,14 +4480,14 @@ public struct CascadeChatViewController: View {
             if let summary = requested.rawSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
                 return summary
             }
-            return lang.t("Tap to answer agent question", "点击回答 Agent 的问题")
+            return lang.t("Tap to answer the agent’s question", "点击回答 Agent 的问题")
         }()
         let subtitleText: String = {
             if let role = waitingStep.subagentRole?.trimmingCharacters(in: .whitespacesAndNewlines), !role.isEmpty {
                 return lang.t("\(role) · Question pending", "\(role) · 待回答问题")
             }
             if waitingStep.isSubagentWaitingStep {
-                return lang.t("Subagent question · Step \(waitingStep.stepIndex + 1)", "子代理提问 · 第 \(waitingStep.stepIndex + 1) 步")
+                return lang.t("Subagent question · Step \(waitingStep.stepIndex + 1)", "子 Agent 提问 · 第 \(waitingStep.stepIndex + 1) 步")
             }
             return lang.t("Question pending · Step \(waitingStep.stepIndex + 1)", "待回答问题 · 第 \(waitingStep.stepIndex + 1) 步")
         }()
@@ -4895,7 +4774,7 @@ private struct CascadeDraftTargetSelectorBarView: View {
             if localHosts.count > 1 {
                 let selectedHostId = draft.originInstanceUuid ?? store.activeHost.instanceId
                 Menu {
-                    Section(lang.t("Target Device", "目标设备")) {
+                    Section(lang.t("Computer", "电脑")) {
                         ForEach(localHosts, id: \.instanceId) { host in
                             let isSelected = !draft.isCloud && (host.instanceId == selectedHostId
                                 || (draft.originInstanceUuid == nil && host.hostname == hostName))
@@ -4908,7 +4787,7 @@ private struct CascadeDraftTargetSelectorBarView: View {
                                 }
                             } label: {
                                 Label {
-                                    Text(host.hostname)
+                                    Text(PocketIonComputerWords.label(host.hostname, lang))
                                     Text(status.hostStatusText(lang))
                                 } icon: {
                                     Image(systemName: isSelected ? "checkmark" : (hostOnline ? "laptopcomputer" : "laptopcomputer.slash"))
@@ -4918,13 +4797,13 @@ private struct CascadeDraftTargetSelectorBarView: View {
                         }
                     }
                 } label: {
-                    ComposerTargetPill(title: hostName) {
+                    ComposerTargetPill(title: PocketIonComputerWords.label(hostName, lang)) {
                         Circle()
                             .fill(hostStatus.hostStatusSlot(cloud: draft.isCloud).swatchColor)
                             .frame(width: PocketIonSpec.Computer.dot, height: PocketIonSpec.Computer.dot)
                     }
                 }
-                .accessibilityLabel(PocketIonWords.targetComputer(hostName, lang))
+                .accessibilityLabel(PocketIonWords.targetComputer(PocketIonComputerWords.label(hostName, lang), lang))
                 .accessibilityValue(hostStatus.hostStatusText(lang))
                 .accessibilityHint(PocketIonWords.pickAnotherComputer(lang))
                 .accessibilityIdentifier("draft-host-selector")
@@ -7531,21 +7410,10 @@ private struct ChatOfflineReconnectingLiveLine: View {
     let shouldAnimateLive: Bool
     let lang: AppLanguage
 
-    private var cleanHostName: String {
-        hostDisplayName
-            .replacingOccurrences(of: "Offline · ", with: "")
-            .replacingOccurrences(of: "Connecting · ", with: "")
-            .replacingOccurrences(of: "离线 · ", with: "")
-            .replacingOccurrences(of: "连接中 · ", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
     private var titleText: String {
-        if isNoInternet {
-            return lang.t("No Internet Connection", "无网络连接")
-        }
-        let host = cleanHostName.isEmpty ? lang.t("host", "主机") : cleanHostName
-        return lang.t("Reconnecting to \(host)…", "正在重连 \(host)…")
+        if isNoInternet { return PocketIonWords.noInternet(lang) }
+        let sentence = PocketIonWords.reconnectingTo(PocketIonComputerWords.place, lang)
+        return PocketIonComputerWords.fill(sentence, hostDisplayName, lang)
     }
 
     private var subtitle: TimedText {
@@ -7555,19 +7423,19 @@ private struct ChatOfflineReconnectingLiveLine: View {
     private func subtitleText(lastSynced: String?) -> String {
         if isUncachedEmpty {
             return isNoInternet
-                ? lang.t("No internet · history loads when back online", "无网络连接 · 恢复联网后自动加载历史")
-                : lang.t("Not cached on this device · history loads on reconnect", "当前设备未缓存 · 重连后自动加载历史")
+                ? lang.t("Messages come when back online", "恢复联网后自动加载消息")
+                : lang.t("Messages come after reconnecting", "重连后自动加载消息")
         }
         if isNoInternet {
             if pendingOutboxCount > 0 {
                 return lang.t(
-                    "No internet · \(pendingOutboxCount) queued until back online",
-                    "无网络连接 · \(pendingOutboxCount) 条消息将在恢复联网后发送"
+                    "\(pendingOutboxCount) queued until back online",
+                    "\(pendingOutboxCount) 条消息将在恢复联网后发送"
                 )
             }
             return lang.t(
-                "No internet · messages queue until back online",
-                "无网络连接 · 消息将在恢复联网后自动发送"
+                "Messages queue until back online",
+                "消息将在恢复联网后自动发送"
             )
         }
         if pendingOutboxCount > 0 {
@@ -7578,8 +7446,8 @@ private struct ChatOfflineReconnectingLiveLine: View {
                 )
             }
             return lang.t(
-                "\(pendingOutboxCount) queued for reconnect · showing cached state",
-                "\(pendingOutboxCount) 条消息将在重连后发送 · 当前展示缓存状态"
+                "\(pendingOutboxCount) queued for reconnect · showing state as of last sync",
+                "\(pendingOutboxCount) 条消息将在重连后发送 · 当前展示为上次同步时的状态"
             )
         }
         if let relative = lastSynced {

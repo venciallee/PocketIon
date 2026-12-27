@@ -986,12 +986,12 @@ public struct AutomationsViewController: View {
                 let enNames = pendingNames.joined(separator: ", ")
                 let zhNames = pendingNames.joined(separator: "、")
                 return lang.t(
-                    "Connect an account for \(enNames) so the agent can run automations while you're offline.",
+                    "Connect an account for \(enNames) so the agent can run automations while you’re offline.",
                     "关联 \(zhNames) 账号，以便在你离线时运行云端自动化。"
                 )
             }
             return lang.t(
-                "Connect an account so the agent can run automations while you're offline.",
+                "Connect an account so the agent can run automations while you’re offline.",
                 "关联账号，以便在你离线时运行云端自动化。"
             )
         }()

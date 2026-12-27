@@ -1337,7 +1337,7 @@ public struct FullScreenImagePreviewSheet: View {
         }
         #endif
         if let stepIndex = activeItem?.stepIndex, stepIndex >= 0 {
-            parts.append(lang.t("from step \(stepIndex + 1)", "来自步骤 \(stepIndex + 1)"))
+            parts.append(lang.t("from step \(stepIndex + 1)", "来自第 \(stepIndex + 1) 步"))
         }
         parts.append(lang.t("pinch to zoom, swipe down to close", "双指缩放，下滑关闭"))
         return parts.joined(separator: " · ")
@@ -1423,7 +1423,7 @@ public struct FullScreenImagePreviewSheet: View {
             if let image = activeImage {
                 Button {
                     UIPasteboard.general.image = image
-                    confirmCopy(en: "Image copied", zh: "已复制图片")
+                    confirmCopy("Image", "图片")
                 } label: {
                     Label(lang.t("Copy image", "复制图片"), systemImage: "doc.on.doc")
                 }
@@ -1432,14 +1432,14 @@ public struct FullScreenImagePreviewSheet: View {
             if let path = activeItem?.hostResourceURI ?? activeItem?.remoteURL?.absoluteString, !path.isEmpty {
                 Button {
                     MarkdownClipboardHelper.copyText(path)
-                    confirmCopy(en: "Path copied", zh: "已复制路径")
+                    confirmCopy("Path", "路径")
                 } label: {
                     Label(lang.t("Copy path", "复制路径"), systemImage: "link")
                 }
             } else if let title = activeItem?.title, !title.isEmpty {
                 Button {
                     MarkdownClipboardHelper.copyText(title)
-                    confirmCopy(en: "Filename copied", zh: "已复制文件名")
+                    confirmCopy("File name", "文件名")
                 } label: {
                     Label(lang.t("Copy file name", "复制文件名"), systemImage: "text.cursor")
                 }
@@ -1450,12 +1450,12 @@ public struct FullScreenImagePreviewSheet: View {
         } label: {
             PocketIonPageBarButtonFace(systemImage: "ellipsis", tint: .white)
         }
-        .accessibilityLabel(lang.t("More options", "更多操作"))
+        .accessibilityLabel(PocketIonWords.moreOptions(lang))
         .accessibilityIdentifier("image-preview-more")
     }
 
-    private func confirmCopy(en: String, zh: String) {
-        (toastStore ?? store)?.postActionFeedback(.copied(en: en, zh: zh))
+    private func confirmCopy(_ en: String, _ zh: String) {
+        (toastStore ?? store)?.postActionFeedback(.copied(what: en, zh))
     }
 
     /// The name, then its size, where it is from and how to close it, then a dot for every picture.

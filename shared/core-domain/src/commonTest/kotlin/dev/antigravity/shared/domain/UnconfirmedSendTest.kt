@@ -210,7 +210,7 @@ class UnconfirmedSendTest {
                         title = "Demo",
                         workspaceUri = "file:///Users/dev/demo",
                         status = CortexStepStatus.ERROR,
-                        statusSubtitle = "Send failed · Tap to retry",
+                        statusSubtitle = "Couldn’t send · Tap to retry",
                         stepCount = 100,
                     ),
                 )

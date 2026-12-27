@@ -280,8 +280,8 @@ public enum ConversationMenuModel {
             nowItems.append(
                 ConversationMenuItem(
                     id: .stop,
-                    labelEn: "Stop",
-                    labelZh: "停止",
+                    labelEn: PocketIonWords.stop(.english),
+                    labelZh: PocketIonWords.stop(.zhHans),
                     iconKey: .stop
                 )
             )
@@ -341,8 +341,8 @@ public enum ConversationMenuModel {
             putAwayItems.append(
                 ConversationMenuItem(
                     id: .delete,
-                    labelEn: "Delete",
-                    labelZh: "删除",
+                    labelEn: PocketIonWords.delete(.english),
+                    labelZh: PocketIonWords.delete(.zhHans),
                     iconKey: .delete,
                     isDestructive: true,
                     needsConfirm: true

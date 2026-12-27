@@ -898,7 +898,7 @@ fun AutomationDetailScreen(
             val tz = automation.timezoneLabel.trim()
             if (tz.isNotEmpty()) "${automation.timeLabel} ($tz)" else automation.timeLabel
         }
-        else -> tr("Scheduled", "已计划")
+        else -> tr("Scheduled", "定时")
     }
 
     val haptics = rememberAntigravityHaptics()
@@ -936,7 +936,7 @@ fun AutomationDetailScreen(
                 actions = {
                     PocketIonTopBarIconButton(
                         icon = LineGlyphs.Edit,
-                        contentDescription = tr("Edit automation", "编辑自动化"),
+                        contentDescription = UeWords.editAutomation(LocalAppLanguage.current),
                         onClick = { onEdit(automation.id) },
                         tint = colors.inkReading,
                         modifier = Modifier.testTag("btn-edit-automation"),
@@ -1202,7 +1202,7 @@ fun AutomationDetailScreen(
                     PocketIonSegmentedGroup {
                         PocketIonListRow(
                             title = UeWords.noneYet(tr("runs", "运行记录"), lang),
-                            subtitle = tr("Tap Run now or wait for the next trigger.", "点按“立即运行”或等待下次触发后显示"),
+                            subtitle = tr("Tap Run now or wait for the next trigger.", "点击“立即运行”或等待下次触发"),
                             segmentPosition = PocketIonSegmentedPosition.SINGLE,
                             leadingContent = {
                                 PocketIonLeadingIconBox(
