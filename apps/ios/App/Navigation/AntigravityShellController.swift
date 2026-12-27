@@ -1627,7 +1627,10 @@ public struct AntigravityRootContainerView: View {
         case .topBar:
             TopBarShowcaseView(store: store)
         case .artifactPage:
-            RichArtifactViewerSheet(store: store, artifactPath: ShowcaseSceneCase.webPage.artifactPath)
+            // The app opens a document only in a sheet.
+            SheetShowcaseScene(store: store) {
+                RichArtifactViewerSheet(store: store, artifactPath: ShowcaseSceneCase.webPage.artifactPath)
+            }
         case .waitingAndEmpty:
             WaitingAndEmptyShowcase()
         }
