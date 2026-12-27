@@ -1130,11 +1130,10 @@ public struct StepInlineApprovalCardView: View {
 
             // 2. Why it is risky, all of it (ONLY when classifier marks command risky or explicit risk warning exists)
             if let riskLine {
-                HStack(alignment: .top, spacing: PocketIonSpacing.s6) {
+                HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s6) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(PocketIonAccentSlot.amber.swatchColor)
-                        .padding(.top, 1.5)
                         .accessibilityHidden(true)
                     Text(riskLine)
                         .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
