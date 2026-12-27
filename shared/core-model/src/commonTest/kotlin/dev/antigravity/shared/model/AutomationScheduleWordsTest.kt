@@ -132,8 +132,10 @@ class AutomationScheduleWordsTest {
     fun aTimeTheClocksSkipIsNotARun() {
         // 13 March 2027, 12:00 in Los Angeles. In the night after it 2:30 doesn't exist.
         val noon = 1_804_968_000_000L
-        assertEquals("Mon, 2:30 AM (GMT-8)", item(cron = "CRON_TZ=America/Los_Angeles 30 2 * * *").nextRun(en, atMs = noon))
-        assertEquals("tonight, 3:30 AM (GMT-8)", item(cron = "CRON_TZ=America/Los_Angeles 30 3 * * *").nextRun(en, atMs = noon))
+        // Summer time has begun by then, so the zone is an hour nearer to Greenwich than it is now.
+        assertEquals("Mon, 2:30 AM (GMT-7)", item(cron = "CRON_TZ=America/Los_Angeles 30 2 * * *").nextRun(en, atMs = noon))
+        assertEquals("tonight, 3:30 AM (GMT-7)", item(cron = "CRON_TZ=America/Los_Angeles 30 3 * * *").nextRun(en, atMs = noon))
+        assertEquals("tonight, 1:30 AM (GMT-8)", item(cron = "CRON_TZ=America/Los_Angeles 30 1 * * *").nextRun(en, atMs = noon))
     }
 
     @Test

@@ -115,7 +115,8 @@ internal sealed interface AutomationNextRun {
     /** Within the hour. */
     data class InMinutes(val minutes: Int) : AutomationNextRun
 
-    data class At(val day: Day, val hour: Int, val minute: Int) : AutomationNextRun
+    /** [offsetSeconds] is the distance from Greenwich at that time. Until then the clocks may change. */
+    data class At(val day: Day, val hour: Int, val minute: Int, val offsetSeconds: Int) : AutomationNextRun
 
     sealed interface Day {
         data object Today : Day
@@ -160,7 +161,8 @@ internal sealed interface AutomationNextRun {
             if (wait < SECONDS_PER_HOUR) {
                 return InMinutes(((wait + SECONDS_PER_MINUTE - 1) / SECONDS_PER_MINUTE).toInt())
             }
-            val local = next + clock(next)
+            val offsetSeconds = clock(next)
+            val local = next + offsetSeconds
             val nextDay = local.floorDiv(SECONDS_PER_DAY)
             val minuteOfDay = (local.mod(SECONDS_PER_DAY) / SECONDS_PER_MINUTE).toInt()
             val hour = minuteOfDay / MINUTES_PER_HOUR
@@ -173,7 +175,7 @@ internal sealed interface AutomationNextRun {
                     UeTime.civil(nextDay).let { (_, month, date) -> Day.Date(month, date) }
                 }
             }
-            return At(day, hour, minuteOfDay % MINUTES_PER_HOUR)
+            return At(day, hour, minuteOfDay % MINUTES_PER_HOUR, offsetSeconds)
         }
     }
 }
@@ -206,13 +208,16 @@ public fun AutomationItem.scheduleText(language: AppLanguage): String =
  */
 public fun AutomationItem.nextRunText(language: AppLanguage, nowMs: Long, clockOf: (zoneId: String?) -> ZoneClock): String? {
     if (cronExpression.isBlank()) return hostNextRunText(language)
-    val clock = clockOf(zoneId)
     val now = nowMs.floorDiv(MILLIS_PER_SECOND)
-    val next = AutomationNextRun.of(AutomationCron.of(cronExpression), now, clock) ?: return null
+    val next = AutomationNextRun.of(AutomationCron.of(cronExpression), now, clockOf(zoneId)) ?: return null
     val text = next.textInSentence(language)
-    if (next is AutomationNextRun.InMinutes) return text
-    val label = AutomationScheduleWords.zone(clock(now))
-    return language.t("$text ($label)", "$text（$label）")
+    return when (next) {
+        is AutomationNextRun.InMinutes -> text
+        is AutomationNextRun.At -> {
+            val label = AutomationScheduleWords.zone(next.offsetSeconds)
+            language.t("$text ($label)", "$text（$label）")
+        }
+    }
 }
 
 /** Without a schedule there is only what the computer wrote, in English. Its words for a state are no time. */
