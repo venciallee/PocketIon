@@ -132,6 +132,35 @@ extension AntigravityInteractiveUITests {
         assertNowhere(["桌面端", "电脑端"], in: app)
     }
 
+    /// The refused answer names the computer, and the answer for the whole conversation is never cut: with large text
+    /// "Always allow" goes under it.
+    @MainActor
+    func testARequestSaysItsWholeAnswersAndWhoRefusedOne() throws {
+        for (language, here, always, refused) in [
+            ("en", "Allow in this conversation", "Always allow", "Couldn’t answer the request · "),
+            ("zh-Hans", "本对话内允许", "始终允许", "无法回应这条请求 · "),
+        ] {
+            for largeText in [false, true] {
+                let app = openWordState("approvals", language: language, largeText: largeText)
+                let first = app.buttons["btn-step-allow-chat-7"].firstMatch
+                let second = app.buttons["btn-step-allow-always-7"].firstMatch
+                XCTAssertTrue(first.waitForExistence(timeout: 10))
+                XCTAssertEqual(first.label, here)
+                XCTAssertEqual(second.label, always)
+                if !largeText {
+                    XCTAssertEqual(first.frame.minY, second.frame.minY, accuracy: 1, "Both have room on one line")
+                    XCTAssertLessThanOrEqual(first.frame.maxX, second.frame.minX)
+                    XCTAssertGreaterThanOrEqual(first.frame.width, second.frame.width - 1)
+                } else if language == "en" {
+                    XCTAssertGreaterThanOrEqual(second.frame.minY, first.frame.maxY - 1, "The second goes under the first")
+                }
+                assertBannerSays([refused], in: app)
+                assertNowhere(["403", "HTTP", "host", "主机"], in: app)
+                attachScreenshot(named: "Approvals_\(language)_\(largeText ? "large" : "normal")")
+            }
+        }
+    }
+
     // MARK: - Helpers
 
     private func openWordState(

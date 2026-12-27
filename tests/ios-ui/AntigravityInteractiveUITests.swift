@@ -2493,10 +2493,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
         // From here on, background checks turn the host to Syncing and back, which must not reach the open menu.
         XCTAssertTrue(waitUntilCondition(timeout: 15) { (hostPill.value as? String) == "Online" })
         for round in 1...6 {
-            let row = app.buttons["All Hosts (Cloud & Local)"].firstMatch
-            openAndTapOnce(hostPill, row, "All Hosts (Cloud & Local)", round: round)
+            let row = app.buttons["All computers"].firstMatch
+            openAndTapOnce(hostPill, row, "All computers", round: round)
             // The pill can show the same name for both choices. A tap that arrives closes the menu.
-            XCTAssertTrue(waitForNonExistence(row, timeout: 4), "Round \(round): the tap on All Hosts was dropped")
+            XCTAssertTrue(waitForNonExistence(row, timeout: 4), "Round \(round): the tap on All computers was dropped")
         }
     }
 
@@ -2788,21 +2788,21 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "App must automatically reconnect and restore online status when Desktop returns"
         )
 
-        // 1b. Verify Host Switcher menu shows "All Hosts (Cloud & Local)" and hides "Host & Pairing Settings" once paired
+        // 1b. Verify Host Switcher menu shows "All computers" and hides "Pair a computer" once paired
         hostPill.tap()
         let allHostsOption = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label == %@", "All Hosts (Cloud & Local)"))
+            .matching(NSPredicate(format: "label == %@", "All computers"))
             .firstMatch
         XCTAssertTrue(
             allHostsOption.waitForExistence(timeout: 5),
-            "Host switcher menu must display 'All Hosts (Cloud & Local)'"
+            "Host switcher menu must display 'All computers'"
         )
         let pairingSettingsOption = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS[c] %@", "Host & Pairing Settings"))
+            .matching(NSPredicate(format: "label CONTAINS[c] %@", "Pair a computer"))
             .firstMatch
         XCTAssertFalse(
             pairingSettingsOption.exists,
-            "Host switcher menu must not display 'Host & Pairing Settings' once a backend is already paired"
+            "Host switcher menu must not display 'Pair a computer' once a backend is already paired"
         )
         allHostsOption.tap()
         _ = waitForNonExistence(allHostsOption, timeout: 3)
@@ -3165,7 +3165,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             app.descendants(matching: .any)["composer-image-chip-broken.png"].exists,
             "A picture that cannot be opened must not be sent"
         )
-        let problem = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Couldn't add broken.png")).firstMatch
+        let problem = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Couldn’t add broken.png")).firstMatch
         XCTAssertTrue(problem.waitForExistence(timeout: 5), "The input box must name the picture it could not add")
         attachScreenshot(named: "Shared_Picture_In_Draft")
 
@@ -4909,11 +4909,11 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(heroGreeting.waitForExistence(timeout: 12))
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
 
-        // 0. Switch Home host scope to Antigravity (Cloud) to verify Cloud Add Context shows
+        // 0. Switch Home to Cloud to verify Cloud Add Context shows
         //    Photos, Device Files, Mentions, Actions, Browser and HIDES Files/Folder/Drive.
         switchHomeHostScope(
             in: app,
-            toMenuItemTitle: "Antigravity (Cloud)",
+            toMenuItemTitle: "Cloud",
             expectedProjectScopeValue: "cloud"
         )
         let addContextButton = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.addContext].firstMatch
@@ -4933,8 +4933,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
         closeAddContext.tap()
         XCTAssertTrue(waitForNonExistence(app.descendants(matching: .any)[PocketIonAccessibilityID.AddContext.liveMenu].firstMatch, timeout: 4))
 
-        // Switch Home back to All Hosts and select local Desktop project `sample_app_ai`
-        switchHomeHostScope(in: app, toMenuItemTitle: "All Hosts (Cloud & Local)")
+        // Switch Home back to All computers and select local Desktop project `sample_app_ai`
+        switchHomeHostScope(in: app, toMenuItemTitle: "All computers")
         let projectSelector = app.descendants(matching: .any)["home-project-selector"].firstMatch
         XCTAssertTrue(projectSelector.waitForExistence(timeout: 5))
         selectHomeProject("sample_app_ai", selector: projectSelector, in: app)
@@ -5668,7 +5668,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         hostPill.tap()
 
-        let allHostsOption = app.buttons["All Hosts (Cloud & Local)"].firstMatch
+        let allHostsOption = app.buttons["All computers"].firstMatch
         XCTAssertTrue(allHostsOption.waitForExistence(timeout: 5), "Host switcher menu must open")
         let initialFrame = allHostsOption.frame
         XCTAssertLessThanOrEqual(
@@ -5862,8 +5862,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         // 1. Online top host menu omits "Sync ... Now" while keeping host scope choices.
         hostPill.tap()
-        let allHostsOption = app.buttons["All Hosts (Cloud & Local)"].firstMatch
-        XCTAssertTrue(allHostsOption.waitForExistence(timeout: 5), "Host switcher menu must expose All Hosts")
+        let allHostsOption = app.buttons["All computers"].firstMatch
+        XCTAssertTrue(allHostsOption.waitForExistence(timeout: 5), "Host switcher menu must expose All computers")
         let syncNowPredicate = NSPredicate(format: "label CONTAINS[c] %@ OR label CONTAINS %@", "Sync ", "立即同步")
         XCTAssertFalse(
             app.buttons.matching(syncNowPredicate).firstMatch.exists,
