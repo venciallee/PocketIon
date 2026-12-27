@@ -980,7 +980,7 @@ private fun EmbedFullScreen(load: EmbedLoad, uri: String, explicitTitle: String?
                 )
                 if (showsMenu) {
                     val source = ReplyHoldAction(
-                        label = if (showsSource) tr("Show the page", "查看页面") else tr("View source", "查看源码"),
+                        label = if (showsSource) tr("View page", "查看页面") else tr("View source", "查看源码"),
                         tag = "embed-source",
                     ) { showsSource = !showsSource }
                     val copy = ReplyHoldAction(

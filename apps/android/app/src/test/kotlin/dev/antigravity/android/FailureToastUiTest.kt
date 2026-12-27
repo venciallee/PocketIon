@@ -161,7 +161,7 @@ class FailureToastUiTest {
         show { PocketIonMarkdownContentView(markdown = "![Load test](data:image/png;base64,$PIXEL)") }
         composeRule.waitUntil(WAIT_MS) { composeRule.onAllNodes(picture).fetchSemanticsNodes().isNotEmpty() }
         composeRule.onNode(picture).performTouchInput { longClick() }
-        composeRule.onNodeWithText("Copy picture").performClick()
+        composeRule.onNodeWithText("Copy image").performClick()
         awaitToast("Image copied")
         composeRule.onNodeWithTag(ACTION).assertDoesNotExist()
     }
@@ -174,7 +174,7 @@ class FailureToastUiTest {
         composeRule.waitUntil(WAIT_MS) { composeRule.onAllNodes(picture).fetchSemanticsNodes().isNotEmpty() }
 
         composeRule.onNode(picture).performTouchInput { longClick() }
-        composeRule.onNodeWithText("Copy picture").performClick()
+        composeRule.onNodeWithText("Copy image").performClick()
         awaitToast("Couldn’t copy this picture")
 
         composeRule.onNode(picture).performTouchInput { longClick() }

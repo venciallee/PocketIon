@@ -456,7 +456,7 @@ fun SettingsAndCustomizationsScreen(
                 val activePermissionSummary = settingsState.permissionPresetFor(isRemote = false).localizedTitle(lang)
                 val notificationsSummary = if (appearance.notificationsEnabled) tr("On", "已开启") else tr("Off", "已关闭")
                 val midTurnSummary = if (appearance.queuedMessageDeliveryStrategy == MessageDeliveryStrategy.NEXT_INVOCATION) {
-                    tr("Steer", "立即插话")
+                    tr("Steer now", "立即插话")
                 } else {
                     tr("Queue", "排队等待")
                 }

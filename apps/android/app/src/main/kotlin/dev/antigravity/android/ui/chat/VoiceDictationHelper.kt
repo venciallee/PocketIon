@@ -246,7 +246,7 @@ class VoiceDictationController(
                 draftSession.cancelSession()
                 pendingOnDraftUpdated = null
                 errorMessage = appLanguage.t(
-                    "Enable Microphone permission in Settings to dictate prompts.",
+                    "Enable Microphone access in Settings to dictate prompts.",
                     "请在系统设置中开启麦克风权限以使用语音输入。",
                 )
                 return
@@ -271,7 +271,7 @@ class VoiceDictationController(
             draftSession.cancelSession()
             pendingOnDraftUpdated = null
             errorMessage = pendingAppLanguage.t(
-                "Enable Microphone permission in Settings to dictate prompts.",
+                "Enable Microphone access in Settings to dictate prompts.",
                 "请在系统设置中开启麦克风权限以使用语音输入。",
             )
             return
@@ -968,7 +968,7 @@ class VoiceDictationController(
         internal fun humanReadableSpeechError(code: Int, language: AppLanguage = AppLanguage.ENGLISH): String =
             when (code) {
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> language.t(
-                    "Enable Microphone permission in Settings to dictate prompts.",
+                    "Enable Microphone access in Settings to dictate prompts.",
                     "请在系统设置中开启麦克风权限以使用语音输入。",
                 )
                 SpeechRecognizer.ERROR_AUDIO -> language.t(

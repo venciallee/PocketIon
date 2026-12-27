@@ -427,7 +427,7 @@ private fun SwarmWorkerButtons(
     }
     Column(verticalArrangement = Arrangement.spacedBy(LocalPocketIonStyle.current.spacing.s12)) {
         PocketIonPrimaryButton(
-            text = tr("Open @$name Conversation", "查看 @$name 对话"),
+            text = tr("Open @$name’s conversation", "查看 @$name 对话"),
             onClick = { onOpenConversation(conversationId) },
             leadingIcon = Icons.Rounded.OpenInNew,
             size = PocketIonButtonSize.REGULAR_48,
