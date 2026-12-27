@@ -349,7 +349,7 @@ fun StructuredQuestionScreen(
                                 .testTag("question-freeform-input"),
                             singleLine = true,
                             textStyle = style.typography.body.copy(color = colors.inkReading),
-                            cursorBrush = SolidColor(colors.inkReading),
+                            cursorBrush = SolidColor(colors.slotIonBlue),
                             decorationBox = { inner ->
                                 if (freeformReply.isEmpty()) {
                                     Text(

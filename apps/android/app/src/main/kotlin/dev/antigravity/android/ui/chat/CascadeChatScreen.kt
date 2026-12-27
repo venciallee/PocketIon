@@ -938,7 +938,7 @@ fun CascadeChatScreen(
     ) {
         chatState.pendingOptimisticStepIndicesByCascadeId[activeCascadeId].orEmpty()
     }
-    val pendingExtraWaitingSteps = remember(
+    val pendingExtraWaitingSteps = rememberSame(remember(
         chatState.activeSteps,
         pendingOptimisticStepIndices,
         chatState.pendingSubagentWaitingStepsByCascadeId,
@@ -956,18 +956,18 @@ fun CascadeChatScreen(
                     (ws.isSubagentWaitingStep || ws.waitingInteractionKey !in mainKeys)
             }
             .distinctBy { it.waitingInteractionKey }
-    }
+    })
     val pendingSubagentWaitingSteps = remember(pendingExtraWaitingSteps) {
         pendingExtraWaitingSteps.filter { it.isSubagentWaitingStep }
     }
-    val allPendingWaitingSteps = remember(
+    val allPendingWaitingSteps = rememberSame(remember(
         chatState.activeSteps,
         pendingOptimisticStepIndices,
         pendingExtraWaitingSteps,
     ) {
         (pendingExtraWaitingSteps + CascadeStep.activeMainWaitingSteps(chatState.activeSteps, pendingOptimisticStepIndices))
             .distinctBy { it.waitingInteractionKey }
-    }
+    })
     val pendingWaitingStep = allPendingWaitingSteps.firstOrNull()
     val pendingWaitingCount = allPendingWaitingSteps.size
 
@@ -1109,12 +1109,12 @@ fun CascadeChatScreen(
             }
         }
     }
-    val activeQueuedMessages = remember(orchState.queuedMessages, activeCascadeId, chatState.activeSteps) {
+    val activeQueuedMessages = rememberSame(remember(orchState.queuedMessages, activeCascadeId, chatState.activeSteps) {
+        val queuedHere = orchState.queuedMessagesFor(activeCascadeId)
+        if (queuedHere.isEmpty()) return@remember queuedHere
         val activeClientIds = chatState.activeSteps.mapNotNull { it.clientMessageId }.toSet()
-        orchState.queuedMessagesFor(activeCascadeId).filterNot { queued ->
-            "msg-queued-${queued.id}" in activeClientIds
-        }
-    }
+        queuedHere.filterNot { queued -> "msg-queued-${queued.id}" in activeClientIds }
+    })
     val activeEditingQueuedId = orchState.editingQueuedMessageId?.takeIf {
         orchState.isEditingQueuedMessageFor(activeCascadeId)
     }
@@ -1685,6 +1685,32 @@ fun CascadeChatScreen(
             activeSummary.stepCount == 0 &&
             activeSummary.needsTitleHydration &&
             chatState.activeSteps.isEmpty())
+    // The bar and the composer read these instead of the steps: a new piece of the answer changes the steps, not them.
+    val latestForkableStepIndex by remember(coordinator.isVerificationMode, resolvedIsCloud, isCascadeStreaming, isForkUnsupported) {
+        derivedStateOf {
+            if (coordinator.isVerificationMode || isForkUnsupported) {
+                null
+            } else {
+                chatState.activeSteps.lastOrNull { step ->
+                    canForkAssistantStep(
+                        step = step,
+                        isCloudConversation = resolvedIsCloud,
+                        isStepActivelyStreaming = isCascadeStreaming &&
+                            (step.status == CortexStepStatus.IN_PROGRESS || step.status == CortexStepStatus.PENDING),
+                    )
+                }?.stepIndex
+            }
+        }
+    }
+    val lastQuestions by remember(activeCascadeId) {
+        derivedStateOf {
+            chatState.activeSteps.asReversed().asSequence()
+                .mapNotNull { it.userInput?.trim()?.takeIf(String::isNotEmpty) }
+                .take(2)
+                .toList()
+                .asReversed()
+        }
+    }
     val longTextLineLimit = LongTextDeviceThreshold.rememberLimit()
     var activeLongTextPresentation by remember(activeCascadeId) {
         mutableStateOf<LongTextViewerPresentation?>(null)
@@ -1745,28 +1771,8 @@ fun CascadeChatScreen(
                         val hasPersistedConversation = activePendingDraft == null && activeCascadeId.isNotBlank()
                         val isPinned = activeSummary?.isPinned == true
                         val isArchived = activeSummary?.isArchived == true
-                        val latestForkableStep = remember(
-                            chatState.activeSteps,
-                            resolvedIsCloud,
-                            isCascadeStreaming,
-                            isForkUnsupported,
-                            coordinator.isVerificationMode,
-                        ) {
-                            if (coordinator.isVerificationMode || isForkUnsupported) {
-                                null
-                            } else {
-                                chatState.activeSteps.lastOrNull { step ->
-                                    canForkAssistantStep(
-                                        step = step,
-                                        isCloudConversation = resolvedIsCloud,
-                                        isStepActivelyStreaming = isCascadeStreaming &&
-                                            (step.status == CortexStepStatus.IN_PROGRESS || step.status == CortexStepStatus.PENDING),
-                                    )
-                                }
-                            }
-                        }
-                        val sessionForkTargets = remember(activeSummary?.workspaceUri, latestForkableStep) {
-                            if (latestForkableStep == null) {
+                        val sessionForkTargets = remember(activeSummary?.workspaceUri, latestForkableStepIndex) {
+                            if (latestForkableStepIndex == null) {
                                 emptyList()
                             } else {
                                 availableForkTargets(hasWorkspace = !activeSummary?.workspaceUri.isNullOrBlank())
@@ -1799,7 +1805,7 @@ fun CascadeChatScreen(
                                     activeCascadeId,
                                     totalAdditions,
                                     totalDeletions,
-                                    latestForkableStep?.stepIndex,
+                                    latestForkableStepIndex,
                                     sessionForkTargets,
                                     hasPersistedConversation,
                                     activePendingDraft,
@@ -1813,7 +1819,7 @@ fun CascadeChatScreen(
                                         isRunningOverride = isCascadeStreamingForDisplay,
                                         additionsOverride = totalAdditions,
                                         deletionsOverride = totalDeletions,
-                                        hasForkableStep = latestForkableStep != null && sessionForkTargets.isNotEmpty(),
+                                        hasForkableStep = latestForkableStepIndex != null && sessionForkTargets.isNotEmpty(),
                                         forkTargets = sessionForkTargets,
                                         isPersistedOverride = hasPersistedConversation,
                                         showOverview = activePendingDraft == null,
@@ -1839,7 +1845,7 @@ fun CascadeChatScreen(
                                         renameDraftTitle = rawTitle
                                         isRenameDialogVisible = true
                                     },
-                                    onFork = { target -> latestForkableStep?.let { fork(it.stepIndex, target) } },
+                                    onFork = { target -> latestForkableStepIndex?.let { fork(it, target) } },
                                     onBackgroundTasks = {
                                         onOpenActivityCenter()
                                     },
@@ -2096,15 +2102,12 @@ fun CascadeChatScreen(
 
                 val voiceContextHint = remember(
                     localDraftText,
-                    chatState.activeSteps,
+                    lastQuestions,
                     activeSummary?.title,
                 ) {
                     buildList {
                         localDraftText.trim().takeIf { it.isNotEmpty() }?.let(::add)
-                        chatState.activeSteps
-                            .mapNotNull { it.userInput?.trim()?.takeIf(String::isNotEmpty) }
-                            .takeLast(2)
-                            .forEach(::add)
+                        addAll(lastQuestions)
                         activeSummary?.title?.trim()
                             ?.takeIf { it.isNotEmpty() && it != "New Conversation" }
                             ?.let(::add)
@@ -3556,7 +3559,7 @@ fun CascadeChatScreen(
                     }
                 }
                 var anchoredCascadeId by remember { mutableStateOf<String?>(null) }
-                val isContentOccludedBelowComposer by rememberIsLazyListContentOccludedBelow(listState)
+                val isContentOccludedBelowComposer by rememberIsLazyListContentOccludedBelow(listState, threshold = RoomBelowMessages)
                 val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
                 var programmaticScrollDepth by remember(activeCascadeId, listState) { mutableIntStateOf(0) }
                 var scrollToBottomJob by remember(activeCascadeId, listState) { mutableStateOf<Job?>(null) }
@@ -5007,7 +5010,7 @@ fun CascadeChatScreen(
                         start = style.spacing.screenHorizontal,
                         end = style.spacing.screenHorizontal,
                         top = TopBarPolicy.contentTop().dp,
-                        bottom = 20.dp,
+                        bottom = RoomBelowMessages,
                     ),
                     verticalArrangement = if (renderedRows.isEmpty()) Arrangement.Bottom else ChatShortListArrangement,
                 ) {
@@ -6579,6 +6582,19 @@ fun CascadeChatScreen(
 
 /** The box of a conversation that doesn't exist yet. Home has a box of its own. */
 private const val NEW_CONVERSATION_BOX = "new-conversation"
+
+/** The instance from before while [value] equals it, so whoever is given it is not composed for a list with the same content. */
+@Composable
+private fun <T> rememberSame(value: T): T {
+    val kept = remember { Kept(value) }
+    if (kept.value != value) kept.value = value
+    return kept.value
+}
+
+private class Kept<T>(var value: T)
+
+/** Kept free under the last message. As long as only this is hidden, the message is in view and needs no button to it. */
+private val RoomBelowMessages = 20.dp
 
 /** How much of the text over the composer fades out (`v2-and-chat-type-open`). */
 private val ComposerEdgeFade = 36.dp

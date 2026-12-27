@@ -11692,6 +11692,12 @@ public class AntigravityCoreCoordinator(
         }
     }
 
+    /** The person stopped this turn. What it had asked for may still stand there until its computer answers. */
+    public fun isTurnManuallyCancelled(cascadeId: String): Boolean =
+        manuallyCancelledCascadeIds.value.any {
+            it == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it, cascadeId)
+        }
+
     @Throws(Throwable::class)
     public suspend fun cancelActiveTurn(
         cascadeId: String,
@@ -11721,12 +11727,6 @@ public class AntigravityCoreCoordinator(
         withInteractivePriority(cascadeId.takeIf { it.isNotBlank() }) {
             chatStore.cancelActiveTurn(
                 client = connectionStore.activeClient(),
-    /** The person stopped this turn. What it had asked for may still stand there until its computer answers. */
-    public fun isTurnManuallyCancelled(cascadeId: String): Boolean =
-        manuallyCancelledCascadeIds.value.any {
-            it == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it, cascadeId)
-        }
-
                 cascadeId = cascadeId,
                 instanceUuidOverride = resolvedCancelOrigin,
             )

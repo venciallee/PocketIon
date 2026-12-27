@@ -14,6 +14,7 @@ import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
+import dev.antigravity.shared.model.UeConversationState
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.stepSentence
 
@@ -95,8 +96,8 @@ internal fun ToolDetailsBottomSheet(step: CascadeStep, workspacePath: String?, o
 }
 
 private fun CascadeStep.howItStands(language: AppLanguage): String = when {
-    isRailFailed -> language.t("Failed", "失败")
+    isRailFailed -> UeConversationState.FAILED.word(language).orEmpty()
     isSkippedStep -> language.t("Skipped", "已跳过")
-    status == CortexStepStatus.IN_PROGRESS || status == CortexStepStatus.PENDING -> language.t("Running", "运行中")
+    status == CortexStepStatus.IN_PROGRESS || status == CortexStepStatus.PENDING -> UeConversationState.RUNNING.voice(language).orEmpty()
     else -> UeWords.finished(language)
 }

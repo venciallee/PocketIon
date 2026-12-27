@@ -457,7 +457,7 @@ fun QueuedInlineCaptionRow(
                                 onSendAllNow()
                             },
                         )
-                        .padding(start = 4.dp, top = 2.dp, bottom = 2.dp)
+                        .padding(start = style.spacing.s4, top = style.spacing.s2, bottom = style.spacing.s2)
                         .testTag("btn-queued-send-now"),
                 )
             }
@@ -506,7 +506,7 @@ fun QueuedUnsentSlotRow(
                     role = Role.Button,
                     onClick = onReEdit,
                 )
-                .padding(start = 4.dp, top = 2.dp, bottom = 2.dp)
+                .padding(start = style.spacing.s4, top = style.spacing.s2, bottom = style.spacing.s2)
                 .testTag(buttonTag),
         )
     }

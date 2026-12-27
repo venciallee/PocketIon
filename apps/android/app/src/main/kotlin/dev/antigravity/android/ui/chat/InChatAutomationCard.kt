@@ -15,7 +15,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,7 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -38,6 +36,7 @@ import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
 import dev.antigravity.android.core.ui.components.PocketIonDrawnSizeLayout
+import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
@@ -47,6 +46,7 @@ import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationRunStatus
@@ -54,10 +54,6 @@ import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.localizedTitle
-
-private val AutoViolet = Color(0xFF8B5CF6)
-private val AutoEmerald = Color(0xFF10B981)
-private val AutoCoral = Color(0xFFEF5350)
 
 object InChatAutomationMatcher {
     fun matchedAutomations(
@@ -142,20 +138,7 @@ fun InChatAutomationCard(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(verticalAlignment = Alignment.Top) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(AutoViolet.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = SolidGlyphs.Clock,
-                        contentDescription = null,
-                        tint = AutoViolet,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
+                PocketIonLeadingIconBox(icon = SolidGlyphs.Clock, slot = PocketIonAccentSlot.VIOLET)
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -214,7 +197,7 @@ fun InChatAutomationCard(
                 )
                 AutoCardState.FAILED -> Text(
                     text = item.lastError ?: tr("Last run failed", "上次运行失败"),
-                    color = AutoCoral,
+                    color = colors.slotCoralText,
                     fontSize = 13.sp,
                 )
             }
@@ -289,10 +272,10 @@ private fun AutoCardStatePill(state: AutoCardState, lang: AppLanguage) {
     fun tr(en: String, zh: String): String = if (isZh) zh else en
     val (bg, fg, label) = when (state) {
         AutoCardState.OFF -> Triple(colors.surfaceElevated, colors.inkSecondary, tr("Off", "已关闭"))
-        AutoCardState.ON -> Triple(AutoEmerald.copy(alpha = 0.14f), AutoEmerald, tr("On", "已开启"))
+        AutoCardState.ON -> Triple(colors.slotEmerald.copy(alpha = 0.14f), colors.slotEmeraldText, tr("On", "已开启"))
         AutoCardState.STARTING -> Triple(colors.surfaceElevated, colors.inkReading, tr("Starting", "正在启动"))
         AutoCardState.RUNNING -> Triple(colors.surfaceElevated, colors.inkReading, AutomationRunStatus.RUNNING.localizedTitle(lang))
-        AutoCardState.FAILED -> Triple(AutoCoral.copy(alpha = 0.14f), AutoCoral, AutomationRunStatus.FAILED.localizedTitle(lang))
+        AutoCardState.FAILED -> Triple(colors.slotCoral.copy(alpha = 0.14f), colors.slotCoralText, AutomationRunStatus.FAILED.localizedTitle(lang))
     }
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -308,7 +291,7 @@ private fun AutoCardStatePill(state: AutoCardState, lang: AppLanguage) {
                     modifier = Modifier
                         .size(6.dp)
                         .clip(CircleShape)
-                        .background(AutoEmerald),
+                        .background(colors.slotEmerald),
                 )
                 AutoCardState.STARTING, AutoCardState.RUNNING -> PocketIonBrandRingSpinner(
                     size = UeSpec.Ring.INLINE.dp,

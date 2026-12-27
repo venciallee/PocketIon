@@ -855,9 +855,11 @@ class CoreProtocolParityTest {
 
         val displayItems = dev.antigravity.shared.model.CascadeDisplayItem.buildDisplayItems(listOf(legacyCorrupted))
         assertEquals(1, displayItems.size)
-        val single = displayItems.first() as dev.antigravity.shared.model.CascadeDisplayItem.Single
-        assertEquals(CortexStepType.BROWSER_SUBAGENT, single.step.type)
-        assertEquals("execute_url · github.com", single.step.plannerResponse?.response)
+        // A page the agent opened is a line of its work.
+        val work = displayItems.first() as dev.antigravity.shared.model.CascadeDisplayItem.EvidenceGroup
+        val healedStep = work.steps.single()
+        assertEquals(CortexStepType.BROWSER_SUBAGENT, healedStep.type)
+        assertEquals("execute_url · github.com", healedStep.plannerResponse?.response)
 
         // JSON decoder parity for browserSubagent & executeUrl steps
         val executeUrlJson = kotlinx.serialization.json.buildJsonObject {
