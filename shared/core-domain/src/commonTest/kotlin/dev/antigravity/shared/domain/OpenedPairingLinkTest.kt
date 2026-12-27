@@ -12,12 +12,17 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -31,7 +36,7 @@ class OpenedPairingLinkTest {
     fun besideAPairedComputerAToastSaysWhatThePairingPageWouldSay() = runTest {
         val app = pairedApp()
         app.actionFeedbackAutoDismissEnabled = false
-        withContext(Dispatchers.Default) { app.openPairingLink(noUse) }
+        assertFalse(withContext(Dispatchers.Default) { app.openPairingLink(noUse) })
         assertTrue(app.connectionState.value.hasPairedBackend, "the computer stays paired")
         val said = assertNotNull(app.currentActionFeedback.value)
         assertEquals(ActionFeedbackTone.ERROR, said.tone)
@@ -55,6 +60,37 @@ class OpenedPairingLinkTest {
             ConnectionErrorWords.pairing(connection.errorText, null, connection.isDeviceNetworkReachable, AppLanguage.ENGLISH),
         )
         assertNull(app.currentActionFeedback.value, "said once, not twice")
+        app.close()
+    }
+
+    @Test
+    fun retryTriesTheLinkAgainAndSaysItWhenThatFailsToo() = runTest {
+        val app = pairedApp()
+        app.actionFeedbackAutoDismissEnabled = false
+        val asked = Channel<Unit>(Channel.UNLIMITED)
+        app.sayPairingLinkFailed(IllegalStateException("made-up")) {
+            asked.send(Unit)
+            error("made-up")
+        }
+        val first = assertNotNull(app.currentActionFeedback.value)
+        assertNotNull(first.action, "it can be tried again")
+        app.invokeCurrentActionFeedbackAction()
+        val second = withContext(Dispatchers.Default) {
+            withTimeout(10_000) {
+                asked.receive()
+                app.currentActionFeedback.first { it != null && it.id != first.id }
+            }
+        }
+        assertEquals(first.textEn, second?.textEn)
+        assertNotNull(second?.action)
+        app.close()
+    }
+
+    @Test
+    fun aConnectionThatWasStoppedByHandIsNoFailure() = runTest {
+        val app = pairedApp()
+        app.sayPairingLinkFailed(CancellationException("stopped")) {}
+        assertNull(app.currentActionFeedback.value)
         app.close()
     }
 

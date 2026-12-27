@@ -3331,40 +3331,48 @@ public class AntigravityCoreCoordinator(
         handshake
     }
 
-    /**
-     * A pairing link that was opened outside the app. Why it failed is said in the words of the page to pair on: by that page
-     * while nothing is paired, else in a toast.
-     */
+    /** A pairing link that was scanned, typed or opened outside the app. False when it didn't connect, which is said then. */
     @Throws(Throwable::class)
-    public suspend fun openPairingLink(rawUri: String) {
-        try {
-            connectWithPairingUri(rawUri)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Throwable) {
-            val note = ConnectionErrorWords.note(error)
-            val connection = connectionStore.state.value
-            if (!connection.hasPairedBackend && !connection.errorText.isNullOrBlank()) return
-            fun words(language: AppLanguage) =
-                ConnectionErrorWords.pairing(note, computer = null, connection.isDeviceNetworkReachable, language)
-            postActionFeedback(
-                ActionFeedback.failedPairingLink(
-                    id = nextActionFeedbackId("pairing-link"),
-                    textEn = words(AppLanguage.ENGLISH),
-                    textZh = words(AppLanguage.ZH_HANS),
-                    canRetry = !ConnectionErrorWords.isForeignCode(note) && !ConnectionErrorWords.isSignInMissing(note),
-                ),
-                onAction = {
-                    scope.launch {
-                        try {
-                            openPairingLink(rawUri)
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        }
+    public suspend fun openPairingLink(rawUri: String): Boolean = try {
+        connectWithPairingUri(rawUri)
+        true
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Throwable) {
+        sayPairingLinkFailed(error) { openPairingLink(rawUri) }
+        false
+    }
+
+    /**
+     * Why a link didn't connect, in the words of the page to pair on: by that page while nothing is paired, else in a toast.
+     * Its Retry does [again].
+     */
+    public fun sayPairingLinkFailed(error: Throwable, again: suspend () -> Unit) {
+        if (error is CancellationException) return
+        val note = ConnectionErrorWords.note(error)
+        val connection = connectionStore.state.value
+        if (!connection.hasPairedBackend && !connection.errorText.isNullOrBlank()) return
+        fun words(language: AppLanguage) =
+            ConnectionErrorWords.pairing(note, computer = null, connection.isDeviceNetworkReachable, language)
+        postActionFeedback(
+            ActionFeedback.failedPairingLink(
+                id = nextActionFeedbackId("pairing-link"),
+                textEn = words(AppLanguage.ENGLISH),
+                textZh = words(AppLanguage.ZH_HANS),
+                canRetry = !ConnectionErrorWords.isForeignCode(note) && !ConnectionErrorWords.isSignInMissing(note),
+            ),
+            onAction = {
+                scope.launch {
+                    try {
+                        again()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Throwable) {
+                        sayPairingLinkFailed(failure, again)
                     }
-                },
-            )
-        }
+                }
+            },
+        )
     }
 
     private val restoreCoalesceMutex = Mutex()

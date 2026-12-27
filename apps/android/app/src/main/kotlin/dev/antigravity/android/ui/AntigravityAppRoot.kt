@@ -2143,14 +2143,15 @@ private fun AntigravityAppShell(
                                         )
                                         userExplicitlyOpenedPairing = false
                                         navigateTo(AppRoute.NewConversationHome)
-                                        val askedAtMs = SystemClock.elapsedRealtime()
-                                        val result = runCatching {
+                                        val connect: suspend () -> Unit = {
                                             coordinator.connectCloudRelay(
                                                 relayUrlString = relayTarget.canonicalRelayUrlString,
                                                 sessionCookie = existingCookie,
                                                 authUser = relayTarget.authUser,
                                             )
                                         }
+                                        val askedAtMs = SystemClock.elapsedRealtime()
+                                        val result = runCatching { connect() }
                                         if (result.isSuccess) {
                                             haptics.ended(hasWorked = true, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
                                             if (currentRoute is AppRoute.Pairing) {
@@ -2158,21 +2159,25 @@ private fun AntigravityAppShell(
                                             }
                                         } else if (result.exceptionOrNull() is dev.antigravity.shared.protocol.AntigravityRpcError.Unauthorized) {
                                             navigateTo(AppRoute.CloudRelaySignIn(relayTarget.canonicalRelayUrlString))
+                                        } else if (coordinator.connectionState.value.hasPairedBackend) {
+                                            // The toast is felt by itself.
+                                            result.exceptionOrNull()?.let { coordinator.sayPairingLinkFailed(it, connect) }
                                         } else {
                                             haptics.connectingFailed(result.exceptionOrNull(), coordinator.connectionState.value)
-                                            if (!coordinator.connectionState.value.hasPairedBackend) navigateTo(AppRoute.Pairing)
+                                            navigateTo(AppRoute.Pairing)
                                         }
                                     }
                                 }
                             } else {
                                 scope.launch {
                                     val askedAtMs = SystemClock.elapsedRealtime()
-                                    runCatching { coordinator.connectWithPairingUri(trimmed) }
-                                        .onSuccess {
-                                            haptics.ended(hasWorked = true, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
-                                            navigateTo(AppRoute.NewConversationHome)
-                                        }
-                                        .onFailure { haptics.connectingFailed(it, coordinator.connectionState.value) }
+                                    if (coordinator.openPairingLink(trimmed)) {
+                                        haptics.ended(hasWorked = true, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
+                                        navigateTo(AppRoute.NewConversationHome)
+                                    } else if (!coordinator.connectionState.value.hasPairedBackend) {
+                                        // The page to pair on says why. Beside a paired computer a toast does, and is felt by itself.
+                                        haptics.connectingFailed(null, coordinator.connectionState.value)
+                                    }
                                 }
                             }
                         },
