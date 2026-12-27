@@ -89,6 +89,7 @@ import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -962,12 +963,14 @@ fun AgentsHomeScreen(
         }
     }
 
+    val currentHostScope by rememberUpdatedState(hostScope)
+
     fun launchBatchApprovals(
         targetSummaries: List<CascadeSummary>,
         isSingleRetry: Boolean,
     ) {
         if (!isCurrentHostOnline) return
-        if (!isSingleRetry && approvals.isBatchRunning) return
+        if (!isSingleRetry && approvals.button != HomeApproveState.Idle) return
         val items = coordinator.buildBatchApprovalItems(targetSummaries)
             .filter { !it.isQuestionOnly && it.cascadeId !in pendingChecks }
         val targets = items.map { it.toTarget() }
@@ -976,56 +979,67 @@ fun AgentsHomeScreen(
         val isBatch = !isSingleRetry
         val targetIds = targets.map { it.cascadeId }.toSet()
         val computers = targetSummaries.associate { it.cascadeId to if (it.isCloud) UeWords.cloud(lang) else it.originHostName }
-        approvals.begin(ids = targetIds, live = waitingApprovalSummaries, isBatch = isBatch)
-        targetIds.forEach { failedApprovalReasons.remove(it) }
+        val launchedHostScope = hostScope
+        val launchedApprovals = approvals
+        val launchedFailedReasons = failedApprovalReasons
+        launchedApprovals.begin(ids = targetIds, live = waitingApprovalSummaries, isBatch = isBatch)
+        targetIds.forEach { launchedFailedReasons.remove(it) }
 
         val askedAtMs = SystemClock.elapsedRealtime()
         effectiveSendScope.launch {
             val approvedIds = HashSet<String>()
             val unanswered = targetIds.toHashSet()
             var failedCount = 0
-            coordinator.resolveBatchApprovals(
-                targets = targets,
-                maxConcurrency = 4,
-                onItemResolved = { cid, outcome ->
-                    unanswered.remove(cid)
-                    approvals.answer(cid, isApproved = outcome == BatchApprovalItemOutcome.Approved, isBatch = isBatch)
-                    when (outcome) {
-                        BatchApprovalItemOutcome.Approved -> {
-                            approvedIds += cid
-                            failedApprovalReasons.remove(cid)
+            var completedNormally = false
+            try {
+                coordinator.resolveBatchApprovals(
+                    targets = targets,
+                    maxConcurrency = 4,
+                    onItemResolved = { cid, outcome ->
+                        unanswered.remove(cid)
+                        launchedApprovals.answer(cid, isApproved = outcome == BatchApprovalItemOutcome.Approved, isBatch = isBatch)
+                        when (outcome) {
+                            BatchApprovalItemOutcome.Approved -> {
+                                approvedIds += cid
+                                launchedFailedReasons.remove(cid)
+                            }
+                            is BatchApprovalItemOutcome.Failed -> {
+                                failedCount += 1
+                                launchedFailedReasons[cid] = ApprovalRiskClassifier.conciseFailureReason(
+                                    rawReason = outcome.message,
+                                    computer = computers[cid],
+                                    language = lang,
+                                    isCloudRelay = coordinator.connectionState.value.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY,
+                                )
+                            }
+                            BatchApprovalItemOutcome.Changed -> {
+                                failedCount += 1
+                                launchedFailedReasons[cid] = lang.t("The request has changed", "请求已变化")
+                            }
+                            BatchApprovalItemOutcome.Checking -> { launchedFailedReasons.remove(cid) }
+                            BatchApprovalItemOutcome.SkippedQuestion -> Unit
                         }
-                        is BatchApprovalItemOutcome.Failed -> {
-                            failedCount += 1
-                            failedApprovalReasons[cid] = ApprovalRiskClassifier.conciseFailureReason(
-                                rawReason = outcome.message,
-                                computer = computers[cid],
-                                language = lang,
-                                isCloudRelay = coordinator.connectionState.value.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY,
-                            )
-                        }
-                        BatchApprovalItemOutcome.Changed -> {
-                            failedCount += 1
-                            failedApprovalReasons[cid] = lang.t("The request has changed", "请求已变化")
-                        }
-                        BatchApprovalItemOutcome.Checking -> { failedApprovalReasons.remove(cid) }
-                        BatchApprovalItemOutcome.SkippedQuestion -> Unit
-                    }
-                },
-            )
-            unanswered.forEach { approvals.answer(it, isApproved = false, isBatch = isBatch) }
-            if (isBatch) approvals.finishBatch(isAllApproved = approvedIds.size == targetIds.size)
+                    },
+                )
+                unanswered.forEach { launchedApprovals.answer(it, isApproved = false, isBatch = isBatch) }
+                if (isBatch) launchedApprovals.finishBatch(isAllApproved = approvedIds.size == targetIds.size)
 
-            val isFelt = if (failedCount > 0) coordinator.isComputerThere else approvedIds.isNotEmpty()
-            if (isFelt) {
-                haptics.ended(hasWorked = failedCount == 0, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
+                val isFelt = if (failedCount > 0) coordinator.isComputerThere else approvedIds.isNotEmpty()
+                if (isFelt && currentHostScope == launchedHostScope) {
+                    haptics.ended(hasWorked = failedCount == 0, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
+                }
+
+                // "Approved" for half a second, then the approved rows leave together.
+                if (homeMotion != HomeMotion.NONE) delay(HomeListTiming.THROUGH_HOLD_MS.toLong())
+                launchedApprovals.release(approvedIds)
+                if (homeMotion != HomeMotion.NONE) delay(HomeListTiming.leaveMs(homeMotion).toLong())
+                launchedApprovals.forget(approvedIds, isBatch = isBatch)
+                completedNormally = true
+            } finally {
+                if (!completedNormally) {
+                    launchedApprovals.abort(targetIds, isBatch = isBatch)
+                }
             }
-
-            // "Approved" for half a second, then the approved rows leave together.
-            if (homeMotion != HomeMotion.NONE) delay(HomeListTiming.THROUGH_HOLD_MS.toLong())
-            approvals.release(approvedIds)
-            if (homeMotion != HomeMotion.NONE) delay(HomeListTiming.leaveMs(homeMotion).toLong())
-            approvals.forget(approvedIds, isBatch = isBatch)
         }
     }
 

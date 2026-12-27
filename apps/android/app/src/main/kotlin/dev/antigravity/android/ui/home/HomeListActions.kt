@@ -169,6 +169,17 @@ internal class HomeApprovals {
         ids.forEach { if (it !in kept) marks.remove(it) }
         if (isBatch && button == HomeApproveState.Through) button = HomeApproveState.Idle
     }
+
+    /**
+     * Cleans up an interrupted batch or retry (cancellation or unexpected error) so the button
+     * never stays stuck in [HomeApproveState.Busy] or [HomeApproveState.Through].
+     */
+    fun abort(ids: Set<String>, isBatch: Boolean) {
+        ids.forEach { marks.remove(it) }
+        kept = kept - ids
+        if (kept.isEmpty()) held = emptyList()
+        if (isBatch && button != HomeApproveState.Idle) button = HomeApproveState.Idle
+    }
 }
 
 /**
