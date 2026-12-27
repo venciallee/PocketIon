@@ -107,9 +107,9 @@ public struct ConversationContextPreviewMenu: View {
             }
         }
         .accessibilityIdentifier("sheet-context-preview")
-        .alert(lang.t("Rename conversation", "重命名对话"), isPresented: $isRenameAlertPresented) {
-            TextField(lang.t("Conversation name", "对话名称"), text: $renameDraftTitle)
-            Button(lang.t("Cancel", "取消"), role: .cancel) {}
+        .alert(PocketIonWords.renameConversation(lang), isPresented: $isRenameAlertPresented) {
+            TextField(PocketIonWords.conversationName(lang), text: $renameDraftTitle)
+            Button(PocketIonWords.cancel(lang), role: .cancel) {}
             Button(lang.t("Save", "保存")) {
                 let trimmed = renameDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty {

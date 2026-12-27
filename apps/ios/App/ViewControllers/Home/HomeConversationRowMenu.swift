@@ -96,12 +96,12 @@ struct HomeConversationDialogs: ViewModifier {
                 if case .rename(_, let title) = new { draftTitle = title }
             }
             .alert(
-                lang.t("Rename Conversation", "重命名对话"),
+                PocketIonWords.renameConversation(lang),
                 isPresented: Binding(get: { renameTarget != nil }, set: { if !$0 { dialog = nil } }),
                 presenting: renameTarget
             ) { cascadeId in
-                TextField(lang.t("Conversation name", "对话名称"), text: $draftTitle)
-                Button(lang.t("Cancel", "取消"), role: .cancel) {}
+                TextField(PocketIonWords.conversationName(lang), text: $draftTitle)
+                Button(PocketIonWords.cancel(lang), role: .cancel) {}
                 Button(lang.t("Save", "保存")) {
                     guard !trimmedDraft.isEmpty else { return }
                     store.renameCascade(cascadeId, newTitle: trimmedDraft)

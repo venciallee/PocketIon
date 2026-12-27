@@ -100,7 +100,7 @@ extension ConversationContextPreviewCardView {
                 : lang.t("\(count) tasks running", "\(count) 个后台任务运行中")
         }
         if summary.isEffectivelyRunning { return lang.t("Running", "运行中") }
-        if summary.status == .error { return lang.t("Error", "出错") }
+        if summary.status == .error { return PocketIonConversationState.failed.word(lang) ?? "" }
         return summary.modelLabel
     }
 

@@ -185,7 +185,7 @@ private struct GlobalSearchSecondLine {
         case .newReply: .emerald
         case .retryingSend, .backgroundTask, .running: nil
         }
-        let words = activity.localizedLabel(isChinese: language == .zhHans)
+        let words = activity.label(language)
         let isColoured = slot != nil && activity != .newReply
         state = isColoured ? words : nil
         text = isColoured ? project : "\(words) · \(project)"
