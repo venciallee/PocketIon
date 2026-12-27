@@ -88,6 +88,36 @@ final class PocketIonFeelUITests: XCTestCase {
     }
 
     @MainActor
+    func testAFailingMessagePlaysFailedOnceHoweverOftenItIsTried() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.setRefusingMessages(true)
+        let app = launch(on: server)
+        let input = app.descendants(matching: .any)["composer-text-input"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 15))
+        input.tap()
+        input.typeText("Raise the limit")
+        app.buttons["composer-btn-send"].firstMatch.tap()
+        let retry = app.buttons["btn-user-failed-retry"].firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 20))
+        expect("sent failed", app)
+
+        let tries = messagesSent(to: server)
+        retry.tap()
+        let end = Date().addingTimeInterval(20)
+        while messagesSent(to: server) == tries, Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        XCTAssertGreaterThan(messagesSent(to: server), tries, "Retry must send it again")
+        XCTAssertTrue(retry.waitForExistence(timeout: 20), "It failed again")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        XCTAssertEqual(felt(app), "sent failed")
+    }
+
+    private func messagesSent(to server: EmbeddedDesktopMockServer) -> Int {
+        server.requestLogSnapshot(matching: "SendUserCascadeMessage", last: 100)
+            .components(separatedBy: "SendUserCascadeMessage").count - 1
+    }
+
+    @MainActor
     private func launch(on server: EmbeddedDesktopMockServer) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-feel-log", "-antigravity.ios.appLanguage", "en"]
