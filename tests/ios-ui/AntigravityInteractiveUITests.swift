@@ -751,6 +751,26 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         }
     }
 
+    /// Replaces what a conversation holds. `status` is the short name, e.g. "WAITING_FOR_USER".
+    func setSteps(_ steps: [[String: Any]], status: String, cascadeId: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        let numbered = steps.enumerated().map { index, step in step.merging(["stepIndex": index]) { _, new in new } }
+        trajectoriesByCascadeId[cascadeId] = numbered
+        summariesMap[cascadeId]?.merge([
+            "stepCount": numbered.count,
+            "status": "CASCADE_RUN_STATUS_\(status)",
+            "lastModifiedTime": nextLiveModifiedTime(),
+        ]) { _, new in new }
+    }
+
+    /// Automations the computer already has.
+    func setSidecars(_ sidecars: [[String: Any]]) {
+        lock.lock()
+        savedSidecars = sidecars
+        lock.unlock()
+    }
+
     /// Simulates an outside-workspace permission waiting gate (e.g. listDirectory + requestedInteraction.permission).
     func injectWaitingPermissionStep(cascadeId: String) -> Int {
         lock.lock()

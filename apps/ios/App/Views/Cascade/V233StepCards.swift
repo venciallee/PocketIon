@@ -631,83 +631,6 @@ public struct ProcessAskHistoryRowView: View {
     }
 }
 
-internal struct McpToolStepCardView: View {
-    let mcp: McpToolCallPayload
-    @Environment(\.appLanguage) private var lang
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isExpanded: Bool = false
-
-    private var trimmedArgs: String {
-        let trimmed = mcp.argumentsPreview.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed == "{}" ? "" : trimmed
-    }
-
-    private var subtitleText: String? {
-        if !trimmedArgs.isEmpty {
-            return trimmedArgs
-        }
-        return mcp.pluginName
-    }
-
-    private var hasExpandablePayload: Bool {
-        !trimmedArgs.isEmpty || !(mcp.resultPreview?.isEmpty ?? true)
-    }
-
-    var body: some View {
-        PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
-            VStack(alignment: .leading, spacing: 0) {
-                Button {
-                    guard hasExpandablePayload else { return }
-                    let anim = isExpanded
-                        ? AntigravityMotion.collapseHeight(reduceMotion: reduceMotion)
-                        : AntigravityMotion.expandHeight(reduceMotion: reduceMotion)
-                    withAnimation(anim) {
-                        isExpanded.toggle()
-                    }
-                } label: {
-                    PocketIonListRow(
-                        leading: .badge(
-                            systemName: "puzzlepiece.extension.fill",
-                            slot: mcp.isError ? .coral : .cyan
-                        ),
-                        title: "\(mcp.serverName) · \(mcp.toolName)",
-                        subtitle: subtitleText,
-                        minHeight: PocketIonSpacing.streamCardMinHeight,
-                        trailingInset: PocketIonSpacing.rowTrailingInset
-                    ) {
-                        Text(mcp.isError ? PocketIonConversationState.failed.word(lang) ?? "" : PocketIonWords.finished(lang))
-                            .pocketIonFont(.caption1, maxPointSize: 14)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(
-                                mcp.isError
-                                    ? PocketIonAccentSlot.coral.textColor
-                                    : PocketIonAccentSlot.emerald.textColor
-                            )
-                    }
-                }
-                .buttonStyle(.plain)
-
-                if isExpanded, let res = mcp.resultPreview, !res.isEmpty {
-                    PocketIonInsetDivider()
-                    Text(res)
-                        .pocketIonFont(.monoSmall, maxPointSize: 14)
-                        .foregroundStyle(mcp.isError ? PocketIonAccentSlot.coral.textColor : AntigravityTheme.inkLabel)
-                        .lineLimit(8)
-                        .padding(PocketIonSpacing.s10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            AntigravityTheme.surfaceCodeBlock,
-                            in: RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
-                        )
-                        .padding(.horizontal, PocketIonSpacing.s14)
-                        .padding(.vertical, PocketIonSpacing.s10)
-                        .transition(.opacity)
-                }
-            }
-        }
-    }
-}
-
 internal struct VoiceCallSummaryCardView: View {
     let summary: VoiceCallTranscriptSummary
     @Environment(\.appLanguage) private var lang
@@ -1253,7 +1176,6 @@ public struct StepInlineApprovalCardView: View {
                     lineSpacing: 3.5,
                     horizontalPadding: PocketIonSpacing.s12,
                     verticalPadding: PocketIonSpacing.s10,
-                    maxHeight: isCommandExpanded ? 320 : .infinity,
                     maxCollapsedLines: lineMetrics.shouldCollapse ? ApprovalCodeWellMetrics.maxCollapsedLines : nil,
                     showsContainerChrome: true,
                     fadePillTitle: lineMetrics.shouldCollapse
@@ -1448,24 +1370,15 @@ internal struct ApprovalScrollableCodeBox: View {
 
     @ViewBuilder
     private var coreBox: some View {
-        if !isExpanded, let limit = maxCollapsedLines {
-            wrappedText(lineLimit: limit)
+        // It scrolls in itself only when the page has no room for it, as with the keyboard up.
+        ViewThatFits(in: .vertical) {
+            wrappedText(lineLimit: isExpanded ? nil : maxCollapsedLines)
                 .textSelection(.enabled)
-        } else if maxHeight.isFinite {
-            wrappedText(lineLimit: nil)
-                .hidden()
-                .accessibilityHidden(true)
-                .frame(minHeight: 40, maxHeight: maxHeight, alignment: .topLeading)
-                .clipped()
-                .overlay {
-                    ScrollView(.vertical, showsIndicators: isExpanded) {
-                        wrappedText(lineLimit: nil)
-                            .textSelection(.enabled)
-                    }
-                }
-        } else {
-            wrappedText(lineLimit: nil)
-                .textSelection(.enabled)
+            ScrollView(.vertical) {
+                wrappedText(lineLimit: nil)
+                    .textSelection(.enabled)
+            }
+            .frame(minHeight: 40, maxHeight: maxHeight)
         }
     }
 

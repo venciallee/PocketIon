@@ -3,10 +3,11 @@ import SwiftUI
 /// Pure geometry helpers determining whether scrollable content extends below the unobscured
 /// bottom edge of its viewport (for example, covered by a bottom input bar / composer).
 public enum AntigravityScrollOcclusionMetrics {
-    /// Default distance (in pt) past the bottom edge before surfacing the scroll-to-bottom button.
-    /// Absorbs typical bottom content padding (e.g. 8pt) and sub-pixel rounding while reacting
-    /// immediately once real content slides beneath the input box.
-    public static let defaultOcclusionThreshold: CGFloat = 16
+    /// Empty room under the last line of a conversation.
+    public static let roomBelowContent: CGFloat = 64
+
+    /// The scroll-to-bottom button shows once something you can read is covered: the empty room under it may be.
+    public static let defaultOcclusionThreshold: CGFloat = roomBelowContent
 
     /// Distance (in pt) from the unobscured bottom viewport edge to the bottom of the scroll content.
     /// Positive values indicate content extending below the bottom edge (covered by the input bar).

@@ -25,6 +25,22 @@ enum InChatAutomationMatcher {
         }
         return matched
     }
+
+    /// Without those an earlier reply named already: there is one card for each automation, never one further down.
+    static func newlyNamed(
+        in prose: String,
+        stepIndex: Int,
+        automations: [AutomationItem],
+        steps: () -> [CascadeStep]
+    ) -> [AutomationItem] {
+        let named = matchedAutomations(in: prose, from: automations)
+        guard !named.isEmpty else { return [] }
+        let earlier = steps().compactMap { step -> String? in
+            guard step.stepIndex < stepIndex, step.type == .plannerResponse || step.type == .notifyUser else { return nil }
+            return step.plannerResponse?.response
+        }
+        return named.filter { item in !earlier.contains { !matchedAutomations(in: $0, from: [item]).isEmpty } }
+    }
 }
 
 /// Interactive in-chat automation card matching UE `v2-ds-auto-cards` (Antigravity 2.42.0 parity):
@@ -61,14 +77,7 @@ struct InChatAutomationCardView: View {
         VStack(alignment: .leading, spacing: 10) {
             // Header: violet clock badge · title + schedule · state pill
             HStack(alignment: .top, spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(Color.purple.opacity(0.16))
-                        .frame(width: 34, height: 34)
-                    Image(systemName: "clock.fill")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Color.purple)
-                }
+                AntigravityIconBadge(systemName: "clock.fill", slot: .violet)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.title)
@@ -145,15 +154,15 @@ struct InChatAutomationCardView: View {
         case .on:
             HStack(spacing: 5) {
                 Circle()
-                    .fill(Color(red: 0.06, green: 0.73, blue: 0.51))
+                    .fill(PocketIonAccentSlot.emerald.swatchColor)
                     .frame(width: 6, height: 6)
                 Text(lang.t("On", "已开启"))
             }
             .font(.system(size: 12.5, weight: .semibold))
-            .foregroundStyle(Color(red: 0.06, green: 0.73, blue: 0.51))
+            .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
             .padding(.horizontal, 9)
             .frame(minHeight: 24)
-            .background(Color(red: 0.06, green: 0.73, blue: 0.51).opacity(0.14))
+            .background(PocketIonAccentSlot.emerald.swatchColor.opacity(0.14))
             .clipShape(Capsule())
         case .starting, .running:
             HStack(spacing: 5) {
@@ -169,10 +178,10 @@ struct InChatAutomationCardView: View {
         case .failed:
             Text(AutomationRunStatus.failed.localizedTitle(for: lang))
                 .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(Color(red: 0.94, green: 0.34, blue: 0.34))
+                .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                 .padding(.horizontal, 9)
                 .frame(minHeight: 24)
-                .background(Color(red: 0.94, green: 0.34, blue: 0.34).opacity(0.14))
+                .background(PocketIonAccentSlot.coral.swatchColor.opacity(0.14))
                 .clipShape(Capsule())
         }
     }
@@ -200,7 +209,7 @@ struct InChatAutomationCardView: View {
         case .failed:
             Text(item.lastError ?? lang.t("Last run failed", "上次运行失败"))
                 .font(.system(size: 13))
-                .foregroundStyle(Color(red: 0.94, green: 0.34, blue: 0.34))
+                .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -248,7 +257,7 @@ struct InChatAutomationCardView: View {
                     )
                 )
                 .labelsHidden()
-                .tint(Color(red: 0.06, green: 0.73, blue: 0.51))
+                .tint(AntigravityTheme.switchOn)
 
             case .starting, .running:
                 PocketIonCapsuleButton(lang.t("Open run", "查看运行"), role: .quiet, size: .compact) {

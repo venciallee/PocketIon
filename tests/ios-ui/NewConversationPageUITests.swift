@@ -148,6 +148,7 @@ extension AntigravityInteractiveUITests {
         XCTAssertTrue(app.buttons[Self.retry].exists, line: sourceLine)
         assertOnlyTheNameInTheBar("New conversation", in: app, line: sourceLine)
         let input = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
+        XCTAssertEqual(input.placeholderValue, "Ask anything…", "A first message can't wait in a queue", line: sourceLine)
         input.tap()
         input.typeText("A page for refunds")
         let send = app.buttons[PocketIonAccessibilityID.Composer.send].firstMatch
