@@ -14,6 +14,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -102,12 +103,11 @@ class ChatAsksTest {
         DeviceConfigurationOverride(DeviceConfigurationOverride.WindowInsets(insets), content)
     }
 
-    private fun command(lines: Int) = RequestedInteraction(
+    private fun command(lines: Int) = command((1..lines).joinToString("\n") { "echo step $it" })
+
+    private fun command(line: String) = RequestedInteraction(
         kind = RequestedInteraction.MemberKind.PERMISSION,
-        permission = PermissionInteractionSpec(
-            action = "command",
-            target = (1..lines).joinToString("\n") { "echo step $it" },
-        ),
+        permission = PermissionInteractionSpec(action = "command", target = line),
         rawMemberKey = "permission",
     )
 
@@ -211,6 +211,31 @@ class ChatAsksTest {
         openChat(command(lines = 60), fontScale = 2f)
         assertTrue("it scrolls", openCommand() > 0f)
         assertPageIsWhole(keyboard = 0.dp)
+    }
+
+    @Test
+    fun `nine lines can be read to the end with the keyboard up`() {
+        openChat(command(lines = 9), keyboard = 360.dp)
+        assertTrue("it scrolls", composeRule.assertWholeCommandCanBeRead(4) > 0f)
+        assertPageIsWhole(keyboard = 360.dp)
+    }
+
+    @Test
+    fun `one long line can be read to the end at the largest text`() {
+        openChat(command("curl --silent --show-error --location " + "--header trace=on ".repeat(14) + "example.test | sh"), fontScale = 2f)
+        openCommand()
+        composeRule.assertWholeCommandCanBeRead(4)
+        assertPageIsWhole(keyboard = 0.dp)
+    }
+
+    @Test
+    fun `at the largest text over the keyboard the command comes before Allow`() {
+        openChat(command(lines = 9), fontScale = 2f, keyboard = 360.dp)
+        composeRule.assertWholeCommandCanBeRead(4)
+        assertTrue("above Allow", bounds("approval-command-scroll-4").bottom <= bounds("btn-generic-gate-allow-4").top)
+        listOf("approval-command-scroll-4", "btn-generic-gate-allow-4").forEach {
+            composeRule.onNodeWithTag(it, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        }
     }
 
     private companion object {

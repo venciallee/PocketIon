@@ -12,6 +12,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -94,6 +95,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -181,7 +183,6 @@ import dev.antigravity.shared.model.LongText
 import dev.antigravity.shared.model.MessageDeliveryStrategy
 import dev.antigravity.shared.model.MessageFeedbackKind
 import dev.antigravity.shared.model.MissingSkill
-import dev.antigravity.shared.model.PersistSuggestionType
 import dev.antigravity.shared.model.PromptCapsule
 import dev.antigravity.shared.model.PromptCapsuleKind
 import dev.antigravity.shared.model.RequestedInteraction
@@ -204,6 +205,7 @@ import dev.antigravity.shared.model.VoiceCallTranscriptSummary
 import dev.antigravity.shared.model.WorkingButton
 import dev.antigravity.shared.model.canRevertUserStep
 import dev.antigravity.shared.model.stepSentence
+import dev.antigravity.shared.protocol.InteractionBuilder
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -358,8 +360,6 @@ internal fun CascadeStepItemView(
                     isDockedLiveApproval = isDockedLiveApproval,
                     onApprove = onApproveCommand,
                     onDeny = onDenyCommand,
-                    onAllowInConversation = { onResolveInteraction(InteractionDecision.AllowInConversation) },
-                    onAlwaysAllow = { onResolveInteraction(InteractionDecision.AlwaysAllow) },
                     onOpenCommandDetail = onOpenCommandDetail,
                 )
             }
@@ -3042,8 +3042,6 @@ private fun CommandApprovalCard(
     isDockedLiveApproval: Boolean = false,
     onApprove: () -> Unit,
     onDeny: () -> Unit,
-    onAllowInConversation: (() -> Unit)? = null,
-    onAlwaysAllow: (() -> Unit)? = null,
     onOpenCommandDetail: ((ApprovalCommandDetailPreview) -> Unit)? = null,
     pendingAskIndex: Int = 1,
     pendingAskTotal: Int = 1,
@@ -3122,9 +3120,6 @@ private fun CommandApprovalCard(
                     allowText = UeWords.allow(LocalAppLanguage.current),
                     onDeny = onDeny,
                     onAllow = onApprove,
-                    onAllowInConversation = onAllowInConversation,
-                    // A command with a risk is asked about every time.
-                    onAlwaysAllow = onAlwaysAllow.takeIf { riskSummaryText.isNullOrBlank() },
                     denyTestTag = "btn-command-deny",
                     allowTestTag = "btn-command-allow-biometric",
                 )
@@ -3151,7 +3146,7 @@ internal fun GenericFallbackInteractionCard(
     taskContextTitle: String? = null,
     taskContextSubtitle: String? = null,
     isDocked: Boolean = true,
-    /** Over the composer: when there isn't room for the whole command it scrolls, and the buttons stay in sight. */
+    /** Over the composer, where there may not be room for the whole command. See [ApprovalCardParts]. */
     isRoomLimited: Boolean = false,
     onExpandedChange: ((Boolean) -> Unit)? = null,
     pendingAskIndex: Int = 1,
@@ -3279,24 +3274,7 @@ internal fun GenericFallbackInteractionCard(
         }
     }
 
-    val supportsScopedAllow = when (requested.kind) {
-        RequestedInteraction.MemberKind.PERMISSION ->
-            permSpec?.persistSuggestionType != PersistSuggestionType.BLOCKED
-        RequestedInteraction.MemberKind.RUN_COMMAND,
-        RequestedInteraction.MemberKind.FILE_PERMISSION,
-        RequestedInteraction.MemberKind.MCP,
-        RequestedInteraction.MemberKind.EXECUTE_URL,
-        RequestedInteraction.MemberKind.OPEN_BROWSER_URL,
-        RequestedInteraction.MemberKind.BROWSER_ACTION,
-        RequestedInteraction.MemberKind.EXECUTE_BROWSER_JAVASCRIPT,
-        RequestedInteraction.MemberKind.CAPTURE_BROWSER_SCREENSHOT,
-        RequestedInteraction.MemberKind.CLICK_BROWSER_PIXEL,
-        RequestedInteraction.MemberKind.OPEN_BROWSER_SETUP,
-        RequestedInteraction.MemberKind.CONFIRM_BROWSER_SETUP,
-        RequestedInteraction.MemberKind.DOWNLOAD_URL,
-        RequestedInteraction.MemberKind.READ_URL_CONTENT -> true
-        else -> false
-    }
+    val supportsScopedAllow = InteractionBuilder.supportsWireScope(requested)
 
     val riskFindings = remember(detail, isCommandLike) {
         if (isCommandLike) CommandRiskAnalyzer.analyze(detail) else emptyList()
@@ -3318,6 +3296,7 @@ internal fun GenericFallbackInteractionCard(
             requested.kind == RequestedInteraction.MemberKind.FILE_PERMISSION -> {
                 requested.filePermission?.blockReason?.takeIf { it.isNotBlank() }
             }
+            requested.kind == RequestedInteraction.MemberKind.PERMISSION -> permSpec?.reason?.trim()?.takeIf { it.isNotEmpty() }
             else -> null
         }
     }
@@ -3338,12 +3317,7 @@ internal fun GenericFallbackInteractionCard(
         border = if (colors.isDark) null else BorderStroke(1.dp, colors.cardBorder),
         shadowElevation = if (colors.isDark) 0.dp else 2.dp,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+        ApprovalCardParts(isRoomLimited = isRoomLimited, request = Triple(step.cascadeId, step.stepIndex, detail)) {
             ApprovalSubagentSourceRow(step = step)
 
             ApprovalPanelHeaderRow(
@@ -3364,7 +3338,7 @@ internal fun GenericFallbackInteractionCard(
                     lineCount = lineCount,
                     isExpanded = isExpanded,
                     stepIndex = step.stepIndex,
-                    modifier = if (isRoomLimited) Modifier.weight(1f, fill = false) else Modifier,
+                    modifier = Modifier.layoutId(CommandPart),
                     isRoomLimited = isRoomLimited,
                     onToggleExpand = {
                         val next = !isExpanded
@@ -3438,6 +3412,8 @@ private fun CollapsibleApprovalCommandWell(
     var measuredTotalLines by remember(rawCommand, metrics) {
         mutableStateOf(maxOf(lineCount, metrics.displayLineCount))
     }
+    // The next command starts at its first line.
+    val scroll = remember(rawCommand, stepIndex) { ScrollState(0) }
     val chevronRotation by animateFloatAsState(
         targetValue = if (isExpanded) 180f else 0f,
         animationSpec = AntigravityMotion.Disclosure.chevronSpec(style.reducedMotion),
@@ -3454,11 +3430,13 @@ private fun CollapsibleApprovalCommandWell(
             color = colors.surfaceCodeBlock,
             shadowElevation = 0.dp,
         ) {
-            val textContainerModifier = if (isExpanded && isRoomLimited) {
+            // Also when it isn't opened: how much fits depends on the text size and the keyboard, not on the command.
+            val textContainerModifier = if (isRoomLimited) {
                 Modifier
                     .fillMaxWidth()
                     .testTag("approval-command-scroll-$stepIndex")
-                    .verticalScroll(rememberScrollState())
+                    .fadesWhereMoreFollows(scroll, ground = colors.surfaceCodeBlock)
+                    .verticalScroll(scroll)
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             } else {
                 Modifier
@@ -3470,7 +3448,7 @@ private fun CollapsibleApprovalCommandWell(
                     text = wrappableText,
                     style = style.typography.mono.copy(
                         fontSize = 13.sp,
-                        lineHeight = 19.sp,
+                        lineHeight = CommandLineHeight,
                     ),
                     color = colors.inkBody,
                     softWrap = true,
@@ -3487,8 +3465,6 @@ private fun CollapsibleApprovalCommandWell(
                             if (exceedsWithMargin && !hasCollapsedOverflow) {
                                 hasCollapsedOverflow = true
                             }
-                        } else if (textLayoutResult.hasVisualOverflow && !hasCollapsedOverflow) {
-                            hasCollapsedOverflow = true
                         }
                     },
                 )
@@ -4884,7 +4860,7 @@ private fun ChatApprovalActionRow(
     onAllow: () -> Unit,
     onAllowInConversation: (() -> Unit)? = null,
     onAlwaysAllow: (() -> Unit)? = null,
-    /** What "Always allow" covers, if that is more than what is shown. */
+    /** What the answers that last longer cover, if that is more than what is shown. */
     remembers: String? = null,
     enabled: Boolean = true,
     isDenyLoading: Boolean = false,

@@ -9352,7 +9352,11 @@ class AndroidInteractiveE2eTest {
 
             // UE v3 Simple: full subject renders inline (no divider, no badge, no host/mode line, no Details/Edit)
             composeRule.onNodeWithText("gh pr create -R", substring = true, useUnmergedTree = true).assertIsDisplayed()
-            // "Always allow" covers more than this command, and says what.
+            // The computer gives a reason, so this is asked about every time.
+            composeRule.onNodeWithText("Creates a non-draft pull request on GitHub.", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("menu-approval-always-allow").assertDoesNotExist()
+            // "Allow in this conversation" covers more than this command, and says what.
+            composeRule.onNodeWithTag("menu-approval-allow-chat").assertIsDisplayed()
             composeRule.onNodeWithTag("approval-remembers").assertIsDisplayed()
             composeRule.onNodeWithText("gh pr create", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithTag("approval-command-detail-sheet").assertDoesNotExist()

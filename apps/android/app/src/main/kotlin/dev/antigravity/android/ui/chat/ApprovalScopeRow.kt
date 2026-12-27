@@ -20,7 +20,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -33,7 +32,7 @@ import dev.antigravity.shared.model.UeWords
  * tap, nothing hides behind a long press.
  *
  * @param onAlwaysAllow null for a command with a risk, and when the computer doesn't let it be remembered.
- * @param remembers what "Always allow" covers, if that is more than what is shown in the panel.
+ * @param remembers what the computer allows from then on after either of them, if that is more than what is shown in the panel.
  */
 @Composable
 internal fun ApprovalScopeAnswers(
@@ -53,7 +52,7 @@ internal fun ApprovalScopeAnswers(
                 ScopeAnswer(tr("Always allow", "始终允许"), "menu-approval-always-allow", enabled, it)
             }
         }
-        if (onAlwaysAllow != null && !remembers.isNullOrBlank()) {
+        if (!remembers.isNullOrBlank()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -71,8 +70,6 @@ internal fun ApprovalScopeAnswers(
                     text = remembers,
                     style = style.typography.mono12,
                     color = style.colors.inkSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false).alignByBaseline(),
                 )
             }
