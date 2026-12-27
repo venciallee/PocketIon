@@ -744,6 +744,20 @@ That is iPhone. Android has the ripple.
 | Retrying | 正在重试 | Only read aloud, for Retry while it works | Loading Retry |
 | New conversations show up here. | 新对话会显示在这里。 | The line under No conversations yet, in Search | The title alone |
 | Pick another folder above. | 可以在上方换一个文件夹。 | The line under This folder is empty | The title alone |
+| Allow in this conversation | 本对话内允许 | Lets the agent do the same again, only in this conversation. Beside Always allow it gets the width it needs, and wraps before it is cut | Allow for this chat, Always allow in this conversation |
+| Couldn’t send | 无法发送 | Under a message that didn’t go out, and on its conversation in a list. With Retry | Send failed · 发送失败 |
+| Sending again | 正在重新发送 | The same message after Retry | Retrying send · 正在重试发送 |
+| Switch computer | 切换电脑 | Shows your computers, to work on another one | Switch host · 切换主机 |
+| Pair a computer | 配对电脑 | Adds a computer to this phone | Pair host, Connect to Remote Host |
+| Connect to a computer | 连接电脑 | The title while no computer is connected | Connect to Remote Host, Connect host |
+| Connect to Antigravity on your computer to go on with your conversations. | 连接电脑上的 Antigravity，继续你的对话。 | The line under it on the first page | Desktop, session |
+| Working… | 正在处理… | Under the last message while the agent is at it and nothing better is known | Processing, Running… · 处理中, 执行中 |
+| Thinking… | 正在思考… | The same while it thinks | 思考中 |
+| Review | 查看 | Opens what waits for you, when it can’t be answered right there | Check, View · 审批 |
+| More options | 更多操作 | Only read aloud, for ⋯ and ⋮ | Actions, More · 更多选项 |
+| Search conversations | 搜索对话 | The magnifier on Home and in the sidebar | Search chats · 搜索会话 |
+| Rename conversation | 重命名对话 | In its menu, and the title of the question for the name | Rename session · 重命名会话 |
+| Conversation name | 对话名称 | The field in that question | Title, Session name · 会话名称 |
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
 | No matches for “{what}” | 没有找到“{what}” | A search without results | No results |
@@ -767,6 +781,9 @@ That is iPhone. Android has the ripple.
 | Project, {what} | 项目，{what} | Only read aloud, for the project above the composer. what: its name, or No project · 无项目 | The name alone |
 | Computer, {what} | 电脑，{what} | Only read aloud, for the computer above the composer. what: its name | The name alone |
 | Add them in Antigravity on {what}. | 请在 {what} 的 Antigravity 中添加。 | The line under No plugins yet, No skills yet, No rules yet, No custom agents yet. what: the computer’s name | The title alone |
+| Thought for {what} | 思考了 {what} | What the agent thought, folded. what: how long, 12s · 12 秒 | Thinking took · 思考过程 |
+| Reconnecting to {what} | 正在重连 {what} | Over the box, while the computer of this conversation can’t be reached and the app tries again. what: its name | Reconnecting to host |
+| Sends when {what} is back | {what} 恢复连接后发送 | Over a message that waits for its computer. what: its name | Sends when host is back · 主机恢复连接后发送 |
 
 ## Time and numbers
 

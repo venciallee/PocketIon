@@ -1,8 +1,11 @@
 package dev.antigravity.shared.domain
 
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeSummary
+import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.RequestedInteraction
+import dev.antigravity.shared.model.StoredErrorWords
 
 /**
  * Risk tier for a pending agent command approval.
@@ -103,12 +106,12 @@ public object ApprovalRiskClassifier {
 
     /**
      * Formats a batch approval failure reason into a concise single-line detail for the Home row.
+     * [computer] is the name of the one that was asked. Empty when nobody knows why.
      */
-    public fun conciseFailureReason(rawReason: String, isChinese: Boolean = false): String {
+    public fun conciseFailureReason(rawReason: String, computer: String?, language: AppLanguage): String {
         val trimmed = rawReason.trim()
-        if (trimmed.isEmpty()) {
-            return if (isChinese) "主机未响应" else "host didn’t answer"
-        }
+        val noAnswer = ComputerWords.didntAnswer(computer, language).trimEnd('.', '。')
+        if (trimmed.isEmpty()) return noAnswer
         val lower = trimmed.lowercase()
         val isHostNoAnswer = lower.contains("timed out") ||
             lower.contains("timeout") ||
@@ -122,11 +125,9 @@ public object ApprovalRiskClassifier {
             lower.contains("unreachable") ||
             lower.contains("connection refused") ||
             lower.contains("network connection was lost")
-        if (isHostNoAnswer) {
-            return if (isChinese) "主机未响应" else "host didn’t answer"
-        }
+        if (isHostNoAnswer) return noAnswer
         val firstLine = trimmed.lineSequence().firstOrNull()?.trim().orEmpty().ifEmpty { trimmed }
-        return if (firstLine.endsWith(".")) firstLine.dropLast(1) else firstLine
+        return StoredErrorWords.why(firstLine, computer, language).orEmpty().removeSuffix(".").removeSuffix("。")
     }
 }
 

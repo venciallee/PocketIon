@@ -225,6 +225,44 @@ class ActionFeedbackCoordinatorTest {
         }
     }
 
+    /** The toast says what didn't work and which computer it was, not "HTTP 500". */
+    @Test
+    fun aRenameTheComputerRefusesIsTakenBackAndSaysWhy() = runTest {
+        withContext(Dispatchers.Default) {
+            var isRefusing = false
+            val json = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["uuid-online",["demo-mac","2.42.0",1],1,[1794406100,0]]],5]""",
+                        status = HttpStatusCode.OK,
+                        headers = json,
+                    )
+                    path.endsWith("/ProxyCommand") && isRefusing ->
+                        respond(content = "", status = HttpStatusCode.InternalServerError)
+                    path.endsWith("/ProxyCommand") -> respond(
+                        content = """["e30=",[["content-type","application/json"]]]""",
+                        status = HttpStatusCode.OK,
+                        headers = json,
+                    )
+                    else -> respond(content = "{}", status = HttpStatusCode.OK)
+                }
+            }
+            val cascadeId = "cas-live-refused-rename"
+            val coordinator = createLiveCoordinatorWithMockEngine(engine = engine, cascadeId = cascadeId)
+            isRefusing = true
+
+            coordinator.renameConversation(cascadeId, "Another name")
+
+            assertTrue(waitUntil { coordinator.currentActionFeedback.value != null }, "The refusal must be told")
+            val said = coordinator.currentActionFeedback.value?.textEn.orEmpty()
+            assertTrue(said.startsWith("Couldn’t rename the conversation \u00B7 "), said)
+            assertFalse("HTTP" in said || "500" in said, said)
+            assertEquals("Live test conversation", coordinator.syncState.value.summaries.first { it.cascadeId == cascadeId }.title)
+        }
+    }
+
     @Test
     fun archiveUndoRestoresConversationAndPostsMovedBackToast() {
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()

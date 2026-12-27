@@ -14,7 +14,7 @@ public object HomeListActionLabel {
         language: AppLanguage = AppLanguage.ENGLISH,
     ): String = when {
         total == 1 -> language.t("Approve", "批准")
-        approvable == total -> language.t("Approve all", "全部批准")
+        approvable == total -> UeWords.approveAll(language)
         else -> language.t("Approve $approvable", "批准 $approvable 项")
     }
 

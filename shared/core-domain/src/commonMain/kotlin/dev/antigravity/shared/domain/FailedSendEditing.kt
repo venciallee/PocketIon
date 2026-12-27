@@ -1,6 +1,8 @@
 package dev.antigravity.shared.domain
 
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.MissingSkill
+import dev.antigravity.shared.model.UeWords
 
 /**
  * A message that wasn't sent and is back in the box. [text] is the whole draft now, with its commands.
@@ -13,4 +15,4 @@ public data class EditedFailedSend(
 
 /** What the list says about a conversation whose last message wasn't sent. */
 internal fun failedSendSubtitle(error: String?): String =
-    error?.takeIf { MissingSkill.nameIn(it) != null } ?: "Send failed · Tap to retry"
+    error?.takeIf { MissingSkill.nameIn(it) != null } ?: "${UeWords.couldntSend(AppLanguage.ENGLISH)} · Tap to retry"

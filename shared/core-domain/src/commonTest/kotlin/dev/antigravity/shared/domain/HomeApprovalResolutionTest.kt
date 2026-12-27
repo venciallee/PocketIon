@@ -1,5 +1,6 @@
 package dev.antigravity.shared.domain
 
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
@@ -246,8 +247,16 @@ class HomeApprovalResolutionTest {
             assertEquals(BatchApprovalItemOutcome.Failed("HTTP 403 forbidden"), outcomes["cas-forbidden-fail"])
             assertEquals(1, attemptsByCascade["cas-forbidden-fail"])
 
-            assertEquals("host didn’t answer", ApprovalRiskClassifier.conciseFailureReason("504 Gateway Timeout", isChinese = false))
-            assertEquals("主机未响应", ApprovalRiskClassifier.conciseFailureReason("504 Gateway Timeout", isChinese = true))
+            fun said(computer: String?, language: AppLanguage) =
+                ApprovalRiskClassifier.conciseFailureReason("504 Gateway Timeout", computer, language)
+            assertEquals("MacBook Pro didn’t answer", said("MacBook Pro", AppLanguage.ENGLISH))
+            assertEquals("MacBook Pro 没有回应", said("MacBook Pro", AppLanguage.ZH_HANS))
+            assertEquals("Your computer didn’t answer", said(null, AppLanguage.ENGLISH))
+            assertEquals("你的电脑没有回应", said(null, AppLanguage.ZH_HANS))
+            assertEquals(
+                "MacBook Pro refused access",
+                ApprovalRiskClassifier.conciseFailureReason("HTTP 403 forbidden", "MacBook Pro", AppLanguage.ENGLISH),
+            )
         } finally {
             coordinator.batchApprovalItemHandlerForTesting = null
             coordinator.close()

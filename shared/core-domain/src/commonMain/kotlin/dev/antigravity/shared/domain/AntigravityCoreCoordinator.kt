@@ -2906,6 +2906,16 @@ public class AntigravityCoreCoordinator(
         presentCapabilityNotice(message)
     }
 
+    private fun failedConversationWrite(cascadeId: String, en: String, zh: String): FailedWrite {
+        val language = appLanguage()
+        return FailedWrite(language.t(en, zh), conversationComputerName(cascadeId), language)
+    }
+
+    private fun reportFailedWrite(cascadeId: String, en: String, zh: String, error: Throwable) {
+        val failed = failedConversationWrite(cascadeId, en, zh)
+        reportCapabilityError(ComputerFailureWords.couldnt(failed.couldnt, error, failed.computer, failed.language))
+    }
+
     public fun postActionFeedback(
         feedback: ActionFeedback,
         onAction: (() -> Unit)? = null,
@@ -13567,6 +13577,7 @@ public class AntigravityCoreCoordinator(
                 performLiveCapabilityWrite(
                     client = client,
                     capability = HostCapability.CONVERSATION_ANNOTATIONS,
+                    failed = failedConversationWrite(cascadeId, "pin the conversation", "置顶对话"),
                     onUnsupported = ::reportCapabilityError,
                     rollback = {
                         conversationSyncStore.clearPendingPinOverride(cascadeId)
@@ -13582,7 +13593,7 @@ public class AntigravityCoreCoordinator(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                reportCapabilityError(e.message ?: "Failed to update pin state")
+                reportFailedWrite(cascadeId, "pin the conversation", "置顶对话", e)
             }
         }
     }
@@ -13769,6 +13780,7 @@ public class AntigravityCoreCoordinator(
                     performLiveCapabilityWrite(
                         client = client,
                         capability = HostCapability.CONVERSATION_ANNOTATIONS,
+                        failed = failedConversationWrite(cascadeId, "rename the conversation", "重命名对话"),
                         onUnsupported = ::reportCapabilityError,
                         rollback = { conversationSyncStore.upsertSummary(existing) },
                     ) { rpc ->
@@ -13781,7 +13793,7 @@ public class AntigravityCoreCoordinator(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
-                    reportCapabilityError(e.message ?: "Failed to rename conversation")
+                    reportFailedWrite(cascadeId, "rename the conversation", "重命名对话", e)
                 }
             }
         }
@@ -13873,7 +13885,7 @@ public class AntigravityCoreCoordinator(
             if (isExplicitHostRefusalForMarkRead(e)) {
                 revertRefusedMarkRead(record.cascadeId)
                 if (emitErrors) {
-                    reportCapabilityError(e.message ?: "Failed to mark conversation read")
+                    reportFailedWrite(record.cascadeId, "mark the conversation as read", "把对话标为已读", e)
                 }
                 MarkReadOutcome.REFUSED
             } else {
@@ -14082,6 +14094,7 @@ public class AntigravityCoreCoordinator(
                 performLiveCapabilityWrite(
                     client = client,
                     capability = HostCapability.BACKGROUND_TASK_CONTROL,
+                    failed = failedConversationWrite(cascadeId, "stop the conversation", "停止对话"),
                     onUnsupported = ::reportCapabilityError,
                     rollback = {
                         if (existing != null) {
@@ -14098,7 +14111,7 @@ public class AntigravityCoreCoordinator(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                reportCapabilityError(e.message ?: "Failed to stop conversation")
+                reportFailedWrite(cascadeId, "stop the conversation", "停止对话", e)
             }
         }
     }
@@ -14262,6 +14275,8 @@ public class AntigravityCoreCoordinator(
         val existing = conversationSyncStore.state.value.summaries.firstOrNull {
             it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
         }
+        // Its computer is known only as long as the conversation is in the list.
+        val deletion = failedConversationWrite(cascadeId, "delete the conversation", "删除对话")
         conversationSyncStore.deleteConversation(cascadeId)
         chatStore.removeDraftForCascade(cascadeId)
         scope.launch {
@@ -14276,6 +14291,7 @@ public class AntigravityCoreCoordinator(
                     performLiveCapabilityWrite(
                         client = client,
                         capability = HostCapability.CONVERSATION_ANNOTATIONS,
+                        failed = deletion,
                         onUnsupported = ::reportCapabilityError,
                         rollback = { conversationSyncStore.upsertSummary(existing) },
                     ) { rpc ->
@@ -14287,7 +14303,7 @@ public class AntigravityCoreCoordinator(
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Throwable) {
-                    reportCapabilityError(e.message ?: "Failed to delete conversation")
+                    reportCapabilityError(ComputerFailureWords.couldnt(deletion.couldnt, e, deletion.computer, deletion.language))
                 }
             }
         }

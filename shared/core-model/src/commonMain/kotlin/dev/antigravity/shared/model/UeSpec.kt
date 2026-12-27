@@ -889,6 +889,34 @@ public object UeWords {
     public fun newConversationsShowHere(language: AppLanguage): String = language.t("New conversations show up here.", "新对话会显示在这里。")
     /** The line under This folder is empty. Not: The title alone */
     public fun pickAnotherFolderAbove(language: AppLanguage): String = language.t("Pick another folder above.", "可以在上方换一个文件夹。")
+    /** Lets the agent do the same again, only in this conversation. Beside Always allow it gets the width it needs, and wraps before it is cut. Not: Allow for this chat, Always allow in this conversation */
+    public fun allowHere(language: AppLanguage): String = language.t("Allow in this conversation", "本对话内允许")
+    /** Under a message that didn’t go out, and on its conversation in a list. With Retry. Not: Send failed · 发送失败 */
+    public fun couldntSend(language: AppLanguage): String = language.t("Couldn’t send", "无法发送")
+    /** The same message after Retry. Not: Retrying send · 正在重试发送 */
+    public fun sendingAgain(language: AppLanguage): String = language.t("Sending again", "正在重新发送")
+    /** Shows your computers, to work on another one. Not: Switch host · 切换主机 */
+    public fun switchComputer(language: AppLanguage): String = language.t("Switch computer", "切换电脑")
+    /** Adds a computer to this phone. Not: Pair host, Connect to Remote Host */
+    public fun pairComputer(language: AppLanguage): String = language.t("Pair a computer", "配对电脑")
+    /** The title while no computer is connected. Not: Connect to Remote Host, Connect host */
+    public fun connectComputer(language: AppLanguage): String = language.t("Connect to a computer", "连接电脑")
+    /** The line under it on the first page. Not: Desktop, session */
+    public fun welcomeLine(language: AppLanguage): String = language.t("Connect to Antigravity on your computer to go on with your conversations.", "连接电脑上的 Antigravity，继续你的对话。")
+    /** Under the last message while the agent is at it and nothing better is known. Not: Processing, Running… · 处理中, 执行中 */
+    public fun nowWorking(language: AppLanguage): String = language.t("Working…", "正在处理…")
+    /** The same while it thinks. Not: 思考中 */
+    public fun nowThinking(language: AppLanguage): String = language.t("Thinking…", "正在思考…")
+    /** Opens what waits for you, when it can’t be answered right there. Not: Check, View · 审批 */
+    public fun review(language: AppLanguage): String = language.t("Review", "查看")
+    /** Only read aloud, for ⋯ and ⋮. Not: Actions, More · 更多选项 */
+    public fun moreOptions(language: AppLanguage): String = language.t("More options", "更多操作")
+    /** The magnifier on Home and in the sidebar. Not: Search chats · 搜索会话 */
+    public fun searchConversations(language: AppLanguage): String = language.t("Search conversations", "搜索对话")
+    /** In its menu, and the title of the question for the name. Not: Rename session · 重命名会话 */
+    public fun renameConversation(language: AppLanguage): String = language.t("Rename conversation", "重命名对话")
+    /** The field in that question. Not: Title, Session name · 会话名称 */
+    public fun conversationName(language: AppLanguage): String = language.t("Conversation name", "对话名称")
     public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")
     public fun unread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 项未读")
     public fun running(count: Int, language: AppLanguage): String = language.t("$count running", "$count 项运行中")
@@ -901,6 +929,7 @@ public object UeWords {
     public fun conversationsFailed(count: Int, language: AppLanguage): String = language.t("$count failed", "$count 条失败")
     public fun conversationsRunning(count: Int, language: AppLanguage): String = language.t("$count running", "$count 条运行中")
     public fun conversationsUnread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 条未读")
+    public fun subagentsNeedApproval(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count subagent needs approval" else "$count subagents need approval", "$count 个子 Agent 需要确认")
     /** Something failed. what: open the conversation · 打开对话. Not: Failed to, Unable to, Could not */
     public fun couldnt(what: String, language: AppLanguage): String = language.t("Couldn’t ${what}", "无法${what}")
     /** The computer can’t be reached. what: its name. Not: Host offline */
@@ -947,6 +976,12 @@ public object UeWords {
     public fun targetComputer(what: String, language: AppLanguage): String = language.t("Computer, ${what}", "电脑，${what}")
     /** The line under No plugins yet, No skills yet, No rules yet, No custom agents yet. what: the computer’s name. Not: The title alone */
     public fun addInAntigravity(what: String, language: AppLanguage): String = language.t("Add them in Antigravity on ${what}.", "请在 ${what} 的 Antigravity 中添加。")
+    /** What the agent thought, folded. what: how long, 12s · 12 秒. Not: Thinking took · 思考过程 */
+    public fun thoughtFor(what: String, language: AppLanguage): String = language.t("Thought for ${what}", "思考了 ${what}")
+    /** Over the box, while the computer of this conversation can’t be reached and the app tries again. what: its name. Not: Reconnecting to host */
+    public fun reconnectingTo(what: String, language: AppLanguage): String = language.t("Reconnecting to ${what}", "正在重连 ${what}")
+    /** Over a message that waits for its computer. what: its name. Not: Sends when host is back · 主机恢复连接后发送 */
+    public fun sendsWhenBack(what: String, language: AppLanguage): String = language.t("Sends when ${what} is back", "${what} 恢复连接后发送")
     /** 7, 99+ */
     public fun short(count: Int): String = if (count > 99) "99+" else "$count"
 }

@@ -107,23 +107,23 @@ public enum class MarkdownDesktopOnlyLinkKind(
 
     public fun alertTitle(language: AppLanguage): String = when (this) {
         SWARM_UI -> language.t(
-            "View Swarm UI on Desktop",
-            "请在电脑端查看 Swarm UI",
+            "View Swarm UI on your computer",
+            "请在电脑上查看 Swarm UI",
         )
         DESKTOP_PANEL -> language.t(
-            "View on Desktop",
-            "请在电脑端查看",
+            "View on your computer",
+            "请在电脑上查看",
         )
     }
 
     public fun alertMessage(language: AppLanguage): String = when (this) {
         SWARM_UI -> language.t(
-            "Swarm UI is only available in Antigravity on your computer. Open this conversation on Desktop to view it.",
-            "Swarm UI 仅支持在电脑端打开，请前往电脑端 Antigravity 查看此对话。",
+            "Swarm UI is only available in Antigravity on your computer. Open this conversation there to view it.",
+            "Swarm UI 只能在电脑上的 Antigravity 中打开，请在那里查看此对话。",
         )
         DESKTOP_PANEL -> language.t(
-            "This UI panel is only available in Antigravity on your computer. Open this conversation on Desktop to view it.",
-            "此界面面板仅支持在电脑端打开，请前往电脑端 Antigravity 查看此对话。",
+            "This panel is only available in Antigravity on your computer. Open this conversation there to view it.",
+            "这个面板只能在电脑上的 Antigravity 中打开，请在那里查看此对话。",
         )
     }
 

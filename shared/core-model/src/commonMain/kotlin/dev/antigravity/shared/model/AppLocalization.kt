@@ -87,7 +87,7 @@ public fun AgentPermissionPreset.localizedSummaryDescription(language: AppLangua
     AgentPermissionPreset.DEFAULT_POLICY,
     -> language.t("Runs in sandbox; asks before sensitive operations.", "沙箱内自动运行，敏感操作前征求确认。")
     AgentPermissionPreset.AUTO -> language.t("Automatically decide if commands run.", "自动判断是否直接执行命令。")
-    AgentPermissionPreset.TURBO -> language.t("Run all commands without restrictions.", "无限制自动执行所有命令。")
+    AgentPermissionPreset.TURBO -> language.t("Run all commands without restrictions.", "直接运行所有命令。")
     AgentPermissionPreset.INHERIT_GLOBAL -> language.t(
         "Follows the permissions set on your computer or in Cloud.",
         "沿用电脑或云端的全局权限设置。",
@@ -134,7 +134,7 @@ public fun AutomationSectionKind.localizedTitle(language: AppLanguage): String =
 
 public fun AutomationRunStatus.localizedTitle(language: AppLanguage): String = when (this) {
     AutomationRunStatus.SUCCEEDED -> language.t("Succeeded", "成功")
-    AutomationRunStatus.NEEDS_REVIEW -> language.t("Needs review", "待审核")
+    AutomationRunStatus.NEEDS_REVIEW -> UeWords.needsReview(language)
     AutomationRunStatus.FAILED -> language.t("Failed", "失败")
     AutomationRunStatus.STARTING -> language.t("Starting", "正在启动")
     AutomationRunStatus.RUNNING -> language.t("Running", "运行中")
