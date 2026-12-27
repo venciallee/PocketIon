@@ -122,9 +122,11 @@ class NewProjectSheetTest {
         assertTrue("still nothing after 450 ms", exists("sheet-skeleton"))
 
         composeRule.mainClock.autoAdvance = true
+        host.answers["ReadDir"] = """{"entries":[{"uri":"file://$FOLDER/ledger-svc/docs","fileType":2}]}"""
         answer.complete(Unit)
         composeRule.waitUntil("the grey rows stay", WAIT_MS) { !exists("sheet-skeleton") }
-        composeRule.onNodeWithTag("folder-row-ledger-svc").assertIsDisplayed()
+        composeRule.onNodeWithTag("folder-row-docs").assertIsDisplayed()
+        assertFalse("a row of the folder before", exists("folder-row-ledger-svc"))
     }
 
     @Test
