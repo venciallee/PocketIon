@@ -228,8 +228,19 @@ final class SignInPageUITests: XCTestCase {
         let cancel = app.buttons["btn-welcome-cancel-connecting"]
         XCTAssertEqual(cancel.label, "Cancel")
         XCTAssertGreaterThanOrEqual(cancel.frame.height, 44)
+
+        // The mark stands 20 above the name, so it stays when the name does.
+        let words = [
+            app.staticTexts["PocketIon"].firstMatch,
+            app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Connect to Antigravity")).firstMatch,
+        ]
+        let connecting = words.map(\.frame)
         cancel.tap()
         XCTAssertTrue(app.buttons["btn-welcome-get-started"].waitForExistence(timeout: 5), "Cancel must stop connecting")
+        for (word, before) in zip(words, connecting) {
+            XCTAssertEqual(before.minY, word.frame.minY, accuracy: 1, "\(word.label): stands where it stood while connecting")
+            XCTAssertEqual(before.height, word.frame.height, accuracy: 1, "\(word.label): as many lines as while connecting")
+        }
     }
 
     // MARK: Checks

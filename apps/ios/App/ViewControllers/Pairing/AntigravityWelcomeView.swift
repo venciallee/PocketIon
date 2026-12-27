@@ -204,6 +204,8 @@ public struct AntigravityWelcomeView: View {
                         .lineSpacing(PocketIonSpacing.s4)
                         .frame(maxWidth: 304)
                     }
+                    // The words are never cut to make room for what stands under them, so the mark stays where it is.
+                    .fixedSize(horizontal: false, vertical: true)
 
                     heroActionArea
                         .padding(.top, 18)
@@ -398,7 +400,6 @@ public struct AntigravityWelcomeView: View {
                     .accessibilityIdentifier("btn-welcome-cancel-connecting")
                 }
             }
-            .frame(minHeight: 52)
         } else {
             VStack(spacing: PocketIonSpacing.s14) {
                 if isSessionExpired {
