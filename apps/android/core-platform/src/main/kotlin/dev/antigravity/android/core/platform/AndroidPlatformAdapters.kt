@@ -36,6 +36,7 @@ import dev.antigravity.shared.domain.StoredOutbox
 import dev.antigravity.shared.domain.StoredSkillLists
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CloudRelayWebNavigationPolicy
+import dev.antigravity.shared.model.QueuedMessageItem
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.platform.KeyValuePreferencesStore
@@ -867,6 +868,26 @@ class AndroidProjectionStorage(
         }
     }
 
+    override suspend fun loadQueuedMessages(): List<QueuedMessageItem> = withContext(Dispatchers.IO) {
+        lockFor(FILE_QUEUED_MESSAGES).withLock {
+            val raw = readText(FILE_QUEUED_MESSAGES) ?: return@withLock emptyList()
+            runCatching { PlatformJson.decodeFromString<List<QueuedMessageItem>>(raw) }
+                .getOrDefault(emptyList())
+        }
+    }
+
+    override suspend fun saveQueuedMessages(items: List<QueuedMessageItem>) {
+        withContext(Dispatchers.IO) {
+            lockFor(FILE_QUEUED_MESSAGES).withLock {
+                if (items.isEmpty()) {
+                    delete(FILE_QUEUED_MESSAGES)
+                } else {
+                    writeText(FILE_QUEUED_MESSAGES, PlatformJson.encodeToString(items))
+                }
+            }
+        }
+    }
+
     private suspend fun changeOutbox(change: (List<DurableOutboxEntry>) -> List<DurableOutboxEntry>) {
         withContext(Dispatchers.IO) {
             lockFor(FILE_PENDING_OUTBOX).withLock {
@@ -939,6 +960,7 @@ class AndroidProjectionStorage(
         private const val FILE_PENDING_OUTBOX = "pending_outbox.json"
         private const val FILE_FAILED_SENDS = "failed_sends.json"
         private const val FILE_SKILL_LISTS = "skill_lists.json"
+        private const val FILE_QUEUED_MESSAGES = "queued_messages.json"
         private const val MAX_CACHED_CONVERSATIONS = 48
         const val DEFAULT_MAX_PERSISTED_STEP_FILES = 80
         const val DEFAULT_MAX_PERSISTED_STEPS_BYTES = 40L * 1024L * 1024L

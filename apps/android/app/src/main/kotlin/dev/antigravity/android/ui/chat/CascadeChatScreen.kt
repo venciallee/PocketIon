@@ -1139,7 +1139,11 @@ fun CascadeChatScreen(
         val queuedHere = orchState.queuedMessagesFor(activeCascadeId)
         if (queuedHere.isEmpty()) return@remember queuedHere
         val activeClientIds = chatState.activeSteps.mapNotNull { it.clientMessageId }.toSet()
-        queuedHere.filterNot { queued -> "msg-queued-${queued.id}" in activeClientIds }
+        queuedHere.filterNot { queued ->
+            val explicitClientId = queued.clientMessageId?.takeIf { it.isNotBlank() }
+            (explicitClientId != null && explicitClientId in activeClientIds) ||
+                "msg-queued-${queued.id}" in activeClientIds
+        }
     })
     val activeEditingQueuedId = orchState.editingQueuedMessageId?.takeIf {
         orchState.isEditingQueuedMessageFor(activeCascadeId)

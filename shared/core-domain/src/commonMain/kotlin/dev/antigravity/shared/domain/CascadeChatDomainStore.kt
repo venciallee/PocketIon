@@ -24,6 +24,7 @@ import dev.antigravity.shared.model.LongText
 import dev.antigravity.shared.model.MessageDeliveryStrategy
 import dev.antigravity.shared.model.MessageFeedbackKind
 import dev.antigravity.shared.model.MessageIdentity
+import dev.antigravity.shared.model.PendingAgentMessage
 import dev.antigravity.shared.model.PendingDraftConversation
 import dev.antigravity.shared.model.RevertPreviewResult
 import dev.antigravity.shared.model.SheetListFailure
@@ -569,6 +570,7 @@ public class CascadeChatDomainStore(
     private val migratedDraftCascadeIds = mutableMapOf<String, String>()
     private val inFlightDraftStartDeferreds = mutableMapOf<String, CompletableDeferred<String?>>()
     private val sendChainState = MutableStateFlow(SendChainState())
+    private val serverPendingSteersByCascadeId = MutableStateFlow<Map<String, List<PendingAgentMessage>>>(emptyMap())
     private val fetchMutex = Mutex()
     private val sendSequenceCounter = MutableStateFlow(0L)
     public val messageDeliveryDiagnostics: MessageDeliveryDiagnostics = MessageDeliveryDiagnostics.shared
@@ -1230,6 +1232,7 @@ public class CascadeChatDomainStore(
         lastRepairReasonByCascadeId.update { it - cascadeId }
         syncedMarkersByCascadeId.update { it - cascadeId }
         pendingOptimisticTurnsByCascadeId.update { it - cascadeId }
+        serverPendingSteersByCascadeId.update { it - cascadeId }
         stepReadsByCascadeId.update { it - cascadeId }
         lastRealUserAccessEpochMsByCascadeId.update { it - cascadeId }
         userVisitCountByCascadeId.update { it - cascadeId }
@@ -2377,6 +2380,37 @@ public class CascadeChatDomainStore(
             }
         }
     }
+
+    /**
+     * Reconciles server-authoritative pending Steer (`NEXT_INVOCATION`) messages delivered by
+     * `AgentStateUpdate.pending_agent_messages_update` (field 20) into the visible timeline so
+     * mid-turn Steer messages survive App restarts and sync across PC/Browser/Phone.
+     */
+    public fun applyServerPendingSteerMessages(
+        cascadeId: String,
+        pendingSteers: List<PendingAgentMessage>,
+    ): Boolean {
+        if (cascadeId.isBlank()) return false
+        val filtered = pendingSteers.filter { it.isSteerNextInvocation }
+        val prevList = serverPendingSteersByCascadeId.value[cascadeId].orEmpty()
+        if (prevList == filtered) return false
+        serverPendingSteersByCascadeId.update { prev ->
+            if (filtered.isEmpty()) prev - cascadeId else prev + (cascadeId to filtered)
+        }
+        val baseConfirmed = confirmedServerSteps(cascadeId).ifEmpty {
+            MessageEchoReconciler.extractConfirmedServerSteps(_state.value.stepsByCascadeId[cascadeId].orEmpty())
+        }
+        val merged = mergeRemoteStepsPreservingOptimisticTurn(
+            cascadeId = cascadeId,
+            remoteSteps = baseConfirmed,
+            source = StepMergeSource.STREAM_DELTA,
+        )
+        putSteps(cascadeId = cascadeId, steps = merged)
+        return true
+    }
+
+    public fun serverPendingSteersFor(cascadeId: String): List<PendingAgentMessage> =
+        serverPendingSteersByCascadeId.value[cascadeId].orEmpty()
 
     public fun syncSubagentWaitingStepsFromSummaries(summaries: List<CascadeSummary>) {
         if (summaries.isEmpty()) return
@@ -7202,6 +7236,7 @@ public class CascadeChatDomainStore(
         pendingCoalescedDiskPayloadByCascadeId.clear()
         syncedMarkersByCascadeId.value = emptyMap()
         pendingOptimisticTurnsByCascadeId.value = emptyMap()
+        serverPendingSteersByCascadeId.value = emptyMap()
         confirmedServerStepsByCascadeId.value = emptyMap()
         confirmedMappingsByCascadeId.value = emptyMap()
         stepMergeRevisionByCascadeId.value = emptyMap()
@@ -7712,7 +7747,8 @@ public class CascadeChatDomainStore(
     ): List<CascadeStep> {
         if (cascadeId.isEmpty()) return remoteSteps
         val pendingBeforeList = pendingOptimisticTurnsByCascadeId.value[cascadeId].orEmpty()
-        if (remoteSteps.isEmpty() && pendingBeforeList.isEmpty()) return remoteSteps
+        val serverPendingSteers = serverPendingSteersByCascadeId.value[cascadeId].orEmpty()
+        if (remoteSteps.isEmpty() && pendingBeforeList.isEmpty() && serverPendingSteers.isEmpty()) return remoteSteps
         val revBefore = stepMergeRevisionByCascadeId.value[cascadeId] ?: 0L
         val confirmedBeforeCount = confirmedServerSteps(cascadeId).size
         val cleanRemote = MessageEchoReconciler.extractConfirmedServerSteps(remoteSteps)
@@ -7762,7 +7798,92 @@ public class CascadeChatDomainStore(
             staleRejected = false,
             duplicateCandidates = result.duplicateCandidateCount,
         )
-        return result.presentationSteps
+        return appendUnmatchedServerPendingSteers(
+            cascadeId = cascadeId,
+            presentationSteps = result.presentationSteps,
+            serverPendingSteers = serverPendingSteers,
+        )
+    }
+
+    private fun appendUnmatchedServerPendingSteers(
+        cascadeId: String,
+        presentationSteps: List<CascadeStep>,
+        serverPendingSteers: List<PendingAgentMessage>,
+    ): List<CascadeStep> {
+        if (serverPendingSteers.isEmpty()) return presentationSteps
+        val existingClientIds = hashSetOf<String>()
+        val existingServerMsgIds = hashSetOf<String>()
+        val latestConfirmedUserStepCreatedAt = presentationSteps
+            .lastOrNull { it.type == CortexStepType.USER_INPUT && !it.isOptimisticLocal }
+            ?.createdAtEpochMs ?: 0L
+        val optimisticSteerTexts = mutableListOf<String>()
+        for (step in presentationSteps) {
+            step.clientMessageId?.trim()?.takeIf { it.isNotEmpty() }?.let { existingClientIds.add(it) }
+            step.serverMessageId?.trim()?.takeIf { it.isNotEmpty() }?.let { existingServerMsgIds.add(it) }
+            if (step.type == CortexStepType.USER_INPUT && step.isOptimisticLocal && step.deliveryStrategy.isSteer) {
+                step.userInput?.trim()?.takeIf { it.isNotEmpty() }?.let { optimisticSteerTexts.add(it) }
+            }
+        }
+        val toAppend = mutableListOf<CascadeStep>()
+        var nextIndex = (presentationSteps.maxOfOrNull { it.stepIndex } ?: -1) + 1
+        for (pending in serverPendingSteers) {
+            val cleanSrvId = pending.id.trim().takeIf { it.isNotEmpty() }
+            val cleanClientId = pending.clientMessageId?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleanSrvId != null && cleanSrvId in existingServerMsgIds) continue
+            if (cleanClientId != null && cleanClientId in existingClientIds) continue
+            // Match Antigravity Browser E5d: if a confirmed USER_INPUT step already landed at or after
+            // this pending message's creation timestamp with the same text, don't duplicate it.
+            val normText = pending.text.trim()
+            if (pending.createdAtEpochMs > 0L && latestConfirmedUserStepCreatedAt >= pending.createdAtEpochMs &&
+                presentationSteps.any { s ->
+                    s.type == CortexStepType.USER_INPUT &&
+                        !s.isOptimisticLocal &&
+                        s.createdAtEpochMs >= pending.createdAtEpochMs &&
+                        s.userInput?.trim() == normText
+                }
+            ) {
+                continue
+            }
+            // If an optimistic local Steer bubble with identical text is already displayed (before server
+            // echoes clientMessageId), avoid showing a duplicate bubble while keeping the local one.
+            val optIdx = optimisticSteerTexts.indexOf(normText)
+            if (optIdx >= 0) {
+                optimisticSteerTexts.removeAt(optIdx)
+                continue
+            }
+            val baseStep = pending.step
+            val syntheticStep = if (baseStep != null) {
+                baseStep.copy(
+                    cascadeId = cascadeId,
+                    stepIndex = nextIndex,
+                    type = CortexStepType.USER_INPUT,
+                    status = CortexStepStatus.DONE,
+                    deliveryStrategy = MessageDeliveryStrategy.NEXT_INVOCATION,
+                    serverMessageId = cleanSrvId ?: baseStep.serverMessageId,
+                    clientMessageId = cleanClientId ?: baseStep.clientMessageId,
+                    localDisplayId = "srv-pending-${cleanSrvId ?: cleanClientId ?: nextIndex}",
+                    isOptimisticLocal = true,
+                )
+            } else {
+                CascadeStep(
+                    cascadeId = cascadeId,
+                    stepIndex = nextIndex,
+                    type = CortexStepType.USER_INPUT,
+                    status = CortexStepStatus.DONE,
+                    createdAtEpochMs = pending.createdAtEpochMs,
+                    userInput = pending.text,
+                    attachedMentions = pending.attachments.map { it.label },
+                    deliveryStrategy = MessageDeliveryStrategy.NEXT_INVOCATION,
+                    serverMessageId = cleanSrvId,
+                    clientMessageId = cleanClientId,
+                    localDisplayId = "srv-pending-${cleanSrvId ?: cleanClientId ?: nextIndex}",
+                    isOptimisticLocal = true,
+                )
+            }
+            toAppend.add(syntheticStep)
+            nextIndex += 1
+        }
+        return if (toAppend.isEmpty()) presentationSteps else presentationSteps + toAppend
     }
 
     private fun updateRetryingOutboxStatus(status: OutboxRetryStatus) {

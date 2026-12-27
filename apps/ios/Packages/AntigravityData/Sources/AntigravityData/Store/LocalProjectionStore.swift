@@ -1380,6 +1380,7 @@ public actor LocalProjectionStore {
         ]
         if includeOutbox {
             fixedFiles.append("outbox_queue.json")
+            fixedFiles.append("queued_messages.json")
         }
         for name in fixedFiles {
             let file = storageDirectory.appendingPathComponent(name)
@@ -1420,5 +1421,29 @@ public actor LocalProjectionStore {
         }
         guard let data = try? JSONEncoder().encode(records) else { return }
         writeAtomically(data, to: pendingMarkReadFileURL)
+    }
+
+    // MARK: - Durable Queued Follow-Up Messages Persistence
+
+    private var queuedMessagesFileURL: URL {
+        storageDirectory.appendingPathComponent("queued_messages.json")
+    }
+
+    public func loadQueuedMessages() -> [QueuedMessageItem] {
+        migrateFromLegacyCachesIfNeeded()
+        guard let data = try? Data(contentsOf: queuedMessagesFileURL),
+              let decoded = try? JSONDecoder().decode([QueuedMessageItem].self, from: data) else {
+            return []
+        }
+        return decoded.filter { !$0.cascadeId.isEmpty }
+    }
+
+    public func saveQueuedMessages(_ items: [QueuedMessageItem]) {
+        if items.isEmpty {
+            try? FileManager.default.removeItem(at: queuedMessagesFileURL)
+            return
+        }
+        guard let data = try? JSONEncoder().encode(items) else { return }
+        writeAtomically(data, to: queuedMessagesFileURL)
     }
 }

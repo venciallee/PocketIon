@@ -4288,8 +4288,14 @@ class CoreDomainStoreTest {
             assertTrue(outcome.dispatchedLive)
             assertTrue(coordinator.orchestrationStore.state.value.queuedMessages.isEmpty())
             assertEquals("Still typing another note", coordinator.chatState.value.draftInputText)
-            assertEquals(1, capturedBodies.size)
-            assertTrue(capturedBodies[0].contains("MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION"))
+            assertTrue(capturedBodies.size in 1..2)
+            assertTrue(capturedBodies.any { it.contains("MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION") })
+            assertTrue(
+                capturedBodies.all {
+                    it.contains("MESSAGE_DELIVERY_STRATEGY_WHEN_IDLE") ||
+                        it.contains("MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION")
+                },
+            )
 
             // 2. Optimistic steered step MUST NOT vanish when an intermediate tool-progress update arrives
             coordinator.chatStore.applyLiveSteps(

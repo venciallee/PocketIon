@@ -969,6 +969,11 @@ public final class AntigravitySessionStore {
     internal var preEditQueuedComposerAttachments: [ComposerAttachmentChip]? = nil
     internal var preEditQueuedComposerWorkflowCommand: String? = nil
     internal var preEditQueuedPickedCommands: [String] = []
+    @ObservationIgnored internal var serverPendingSteersByCascadeId: [String: [PendingAgentMessage]] = [:]
+    @ObservationIgnored internal var inFlightServerQueueIds: Set<String> = []
+    @ObservationIgnored internal var pendingDeletedServerQueueIds: Set<String> = []
+    @ObservationIgnored internal var pendingDeletedClientQueueIds: Set<String> = []
+    @ObservationIgnored internal var queueServerMutationTaskByCascadeId: [String: Task<Void, Never>] = [:]
     public var customizations: CustomizationsCatalog = CustomizationsCatalog.empty
     public var customizationsLoadPhase: CustomizationsLoadPhase = .idle
     @ObservationIgnored internal var startedPluginsPageReads = 0
@@ -3063,7 +3068,8 @@ public final class AntigravitySessionStore {
     ) -> [CascadeStep] {
         guard !cascadeId.isEmpty else { return remoteSteps }
         let pendingBeforeList = pendingOptimisticTurnsByCascadeId[cascadeId] ?? []
-        if remoteSteps.isEmpty && pendingBeforeList.isEmpty {
+        let serverPendingSteers = serverPendingSteersByCascadeId[cascadeId] ?? []
+        if remoteSteps.isEmpty && pendingBeforeList.isEmpty && serverPendingSteers.isEmpty {
             return remoteSteps
         }
         let revBefore = stepMergeRevisionByCascadeId[cascadeId] ?? 0
@@ -3110,7 +3116,91 @@ public final class AntigravitySessionStore {
             staleRejected: false,
             duplicateCandidates: result.duplicateCandidateCount
         )
-        return result.presentationSteps
+        return appendUnmatchedServerPendingSteers(
+            cascadeId: cascadeId,
+            presentationSteps: result.presentationSteps,
+            serverPendingSteers: serverPendingSteers
+        )
+    }
+
+    private func appendUnmatchedServerPendingSteers(
+        cascadeId: String,
+        presentationSteps: [CascadeStep],
+        serverPendingSteers: [PendingAgentMessage]
+    ) -> [CascadeStep] {
+        guard !serverPendingSteers.isEmpty else { return presentationSteps }
+        var existingClientIds: Set<String> = []
+        var existingServerMsgIds: Set<String> = []
+        let latestConfirmedUserCreatedAt = presentationSteps
+            .last(where: { $0.type == .userInput && !$0.isOptimisticLocal })?.createdAt
+        var optimisticSteerTexts: [String] = []
+        for step in presentationSteps {
+            if let cid = step.clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines), !cid.isEmpty {
+                existingClientIds.insert(cid)
+            }
+            if let sid = step.serverMessageId?.trimmingCharacters(in: .whitespacesAndNewlines), !sid.isEmpty {
+                existingServerMsgIds.insert(sid)
+            }
+            if step.type == .userInput, step.isOptimisticLocal, step.deliveryStrategy.isSteer,
+               let text = step.userInput?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                optimisticSteerTexts.append(text)
+            }
+        }
+        var toAppend: [CascadeStep] = []
+        var nextIndex = (presentationSteps.map(\.stepIndex).max() ?? -1) + 1
+        for pending in serverPendingSteers {
+            let cleanSrvId = pending.id.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanCliId = pending.clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !cleanSrvId.isEmpty && existingServerMsgIds.contains(cleanSrvId) { continue }
+            if !cleanCliId.isEmpty && existingClientIds.contains(cleanCliId) { continue }
+            let normText = pending.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if pending.createdAt.timeIntervalSince1970 > 0,
+               let latestConfirmedUserCreatedAt,
+               latestConfirmedUserCreatedAt >= pending.createdAt,
+               presentationSteps.contains(where: { s in
+                   s.type == .userInput
+                       && !s.isOptimisticLocal
+                       && s.createdAt >= pending.createdAt
+                       && s.userInput?.trimmingCharacters(in: .whitespacesAndNewlines) == normText
+               }) {
+                continue
+            }
+            if let optIdx = optimisticSteerTexts.firstIndex(of: normText) {
+                optimisticSteerTexts.remove(at: optIdx)
+                continue
+            }
+            let resolvedKey = !cleanSrvId.isEmpty ? cleanSrvId : (!cleanCliId.isEmpty ? cleanCliId : "\(nextIndex)")
+            if var base = pending.step {
+                base.cascadeId = cascadeId
+                base.stepIndex = nextIndex
+                base.type = .userInput
+                base.status = .done
+                base.deliveryStrategy = .nextInvocation
+                base.serverMessageId = cleanSrvId.isEmpty ? base.serverMessageId : cleanSrvId
+                base.clientMessageId = cleanCliId.isEmpty ? base.clientMessageId : cleanCliId
+                base.localDisplayId = "srv-pending-\(resolvedKey)"
+                base.isOptimisticLocal = true
+                toAppend.append(base)
+            } else {
+                let synthetic = CascadeStep(
+                    cascadeId: cascadeId,
+                    stepIndex: nextIndex,
+                    type: .userInput,
+                    status: .done,
+                    createdAt: pending.createdAt.timeIntervalSince1970 > 0 ? pending.createdAt : Date(),
+                    userInput: pending.text,
+                    attachedMentions: pending.attachments.map(\.label),
+                    deliveryStrategy: .nextInvocation,
+                    clientMessageId: cleanCliId.isEmpty ? nil : cleanCliId,
+                    serverMessageId: cleanSrvId.isEmpty ? nil : cleanSrvId,
+                    localDisplayId: "srv-pending-\(resolvedKey)",
+                    isOptimisticLocal: true
+                )
+                toAppend.append(synthetic)
+            }
+            nextIndex += 1
+        }
+        return toAppend.isEmpty ? presentationSteps : (presentationSteps + toAppend)
     }
 
     public var isSummaryStreamHealthy: Bool {
@@ -3652,6 +3742,8 @@ public final class AntigravitySessionStore {
             var latestRunStatus: String? = nil
             var latestWaitingSteps: [CascadeStep] = []
             var hadWaitingUpdate = false
+            var latestPendingAgentMessages: [PendingAgentMessage] = []
+            var hadPendingAgentMessagesUpdate = false
             var retainedOthers: [(generation: UInt64, update: KmpLiveChatUpdate)] = []
             for entry in deferredKmpLiveChatUpdates {
                 if entry.update.cascadeId == update.cascadeId && entry.generation == generation {
@@ -3661,6 +3753,10 @@ public final class AntigravitySessionStore {
                     if entry.update.hasWaitingStepsUpdate {
                         hadWaitingUpdate = true
                         latestWaitingSteps = entry.update.pendingWaitingSteps
+                    }
+                    if entry.update.hasPendingAgentMessagesUpdate {
+                        hadPendingAgentMessagesUpdate = true
+                        latestPendingAgentMessages = entry.update.pendingAgentMessages
                     }
                 } else {
                     retainedOthers.append(entry)
@@ -3674,7 +3770,9 @@ public final class AntigravitySessionStore {
                 runStatus: update.runStatus ?? latestRunStatus,
                 isSnapshotComplete: false,
                 pendingWaitingSteps: update.hasWaitingStepsUpdate ? update.pendingWaitingSteps : latestWaitingSteps,
-                hasWaitingStepsUpdate: update.hasWaitingStepsUpdate || hadWaitingUpdate
+                hasWaitingStepsUpdate: update.hasWaitingStepsUpdate || hadWaitingUpdate,
+                pendingAgentMessages: update.hasPendingAgentMessagesUpdate ? update.pendingAgentMessages : latestPendingAgentMessages,
+                hasPendingAgentMessagesUpdate: update.hasPendingAgentMessagesUpdate || hadPendingAgentMessagesUpdate
             )
             deferredKmpLiveChatUpdates = retainedOthers
             deferredKmpLiveChatUpdates.append((generation: generation, update: mergedUpdate))
@@ -3829,8 +3927,31 @@ public final class AntigravitySessionStore {
         self.lastBackendActivityAt = Date()
 
         let hadPendingOptimistic = hasPendingOptimisticUserTurn(for: cid)
+        if update.hasPendingAgentMessagesUpdate {
+            let serverSteers = update.pendingAgentMessages.filter(\.isSteerNextInvocation)
+            let serverQueued = update.pendingAgentMessages.filter(\.isQueuedWhenIdle)
+            if serverSteers.isEmpty {
+                serverPendingSteersByCascadeId.removeValue(forKey: cid)
+            } else {
+                serverPendingSteersByCascadeId[cid] = serverSteers
+            }
+            reconcileServerPendingQueuedMessages(for: cid, serverQueued: serverQueued)
+        }
         let incomingSteps = update.steps
         let rawServerOnlyIncoming = MessageEchoReconciler.extractConfirmedServerSteps(incomingSteps)
+        if rawServerOnlyIncoming.isEmpty && update.hasPendingAgentMessagesUpdate {
+            let baseConfirmed = confirmedServerSteps(for: cid)
+            let reprojected = mergeRemoteStepsPreservingOptimisticTurn(
+                cascadeId: cid,
+                remoteSteps: baseConfirmed,
+                source: .streamDelta,
+                totalLengthHint: update.totalLength,
+                isSnapshotComplete: update.isSnapshotComplete
+            )
+            if (stepsByCascadeId[cid] ?? []) != reprojected {
+                stepsByCascadeId[cid] = reprojected
+            }
+        }
         if !rawServerOnlyIncoming.isEmpty {
             self.locallyCreatedEmptyCascadeIds.remove(cid)
             let existing = self.stepsByCascadeId[cid] ?? []

@@ -18,6 +18,8 @@ import dev.antigravity.shared.model.ErrorMessagePayload
 import dev.antigravity.shared.model.ExecuteUrlInteractionSpec
 import dev.antigravity.shared.model.FilePermissionInteractionSpec
 import dev.antigravity.shared.model.McpToolCallPayload
+import dev.antigravity.shared.model.MessageDeliveryStrategy
+import dev.antigravity.shared.model.PendingAgentMessage
 import dev.antigravity.shared.model.PermissionInteractionSpec
 import dev.antigravity.shared.model.PersistSuggestionType
 import dev.antigravity.shared.model.PlannerResponsePayload
@@ -1054,6 +1056,10 @@ public object JsonStepAndSummaryDecoder {
         public val hasMainWaitingStepsField: Boolean = false,
         public val subtrajectoryWaitingStepsByKey: Map<String, List<CascadeStep>> = emptyMap(),
         public val hasSubtrajectoryUpdates: Boolean = false,
+        public val pendingAgentMessages: List<PendingAgentMessage> = emptyList(),
+        public val pendingAgentMessagesIndices: List<Int> = emptyList(),
+        public val pendingAgentMessagesTotalLength: Int? = null,
+        public val hasPendingAgentMessagesUpdate: Boolean = false,
     )
 
     /**
@@ -1262,6 +1268,66 @@ public object JsonStepAndSummaryDecoder {
             }
         }
 
+        val pendingUpdateObj = updateObj.obj("pendingAgentMessagesUpdate")
+            ?: updateObj.obj("pending_agent_messages_update")
+        val hasPendingAgentMessagesUpdate = pendingUpdateObj != null
+        val pendingIndices = mutableListOf<Int>()
+        val pendingMessages = mutableListOf<PendingAgentMessage>()
+        val pendingTotalLength = pendingUpdateObj?.int("totalLength")
+            ?: pendingUpdateObj?.int("total_length")
+        if (pendingUpdateObj != null) {
+            val rawPendingArr = pendingUpdateObj.arr("pendingAgentMessages")
+                ?: pendingUpdateObj.arr("pending_agent_messages")
+                ?: JsonArray(emptyList())
+            val rawPendingIndices = pendingUpdateObj.arr("indices")
+                ?.mapNotNull { el -> (el as? JsonPrimitive)?.fastIntOrNull() }
+                .orEmpty()
+            val usePendingExplicitIndices = rawPendingIndices.size == rawPendingArr.size
+            rawPendingArr.forEachIndexed { idx, msgEl ->
+                val msgObj = msgEl as? JsonObject ?: return@forEachIndexed
+                if (msgObj.bool("hideFromUser") == true || msgObj.bool("hide_from_user") == true) {
+                    return@forEachIndexed
+                }
+                val msgId = nonEmpty(msgObj.str("id")).orEmpty()
+                val recipient = nonEmpty(msgObj.str("recipient")).orEmpty()
+                val effectiveCid = cascadeId.ifBlank { recipient }
+                val strategyRaw = msgObj["deliveryStrategy"] ?: msgObj["delivery_strategy"]
+                val parsedStrategy = when (val prim = strategyRaw as? JsonPrimitive) {
+                    null -> MessageDeliveryStrategy.NEXT_INVOCATION
+                    else -> prim.fastIntOrNull()?.let { MessageDeliveryStrategy.fromProtoInt(it) }
+                        ?: MessageDeliveryStrategy.fromRawOrWire(prim.content)
+                }
+                val tsMs = parseProtoTimestampEpochMs(msgObj["timestamp"]) ?: 0L
+                val stepPayloadEl = msgObj["stepPayload"] ?: msgObj["step_payload"]
+                val decodedStep: CascadeStep? = when (stepPayloadEl) {
+                    is JsonPrimitive -> {
+                        val b64 = stepPayloadEl.content.trim()
+                        val rawBytes = if (b64.isNotEmpty()) CloudRelayJspbCodec.decodeBase64Flexible(b64) else null
+                        if (rawBytes != null && rawBytes.isNotEmpty()) {
+                            ProtobufStepCodec.decodePendingAgentMessageStepPayload(rawBytes, effectiveCid)
+                        } else {
+                            null
+                        }
+                    }
+                    is JsonObject -> decodeJsonStep(stepPayloadEl, effectiveCid, fallbackIndex = -1, nowEpochMs = nowEpochMs)
+                    else -> null
+                }
+                val fallbackContent = nonEmpty(msgObj.str("content"))
+                val built = ProtobufStepCodec.buildPendingAgentMessageFromDecoded(
+                    id = msgId,
+                    cascadeId = effectiveCid,
+                    deliveryStrategy = parsedStrategy,
+                    timestampMs = tsMs,
+                    step = decodedStep,
+                    fallbackContent = fallbackContent,
+                ) ?: return@forEachIndexed
+                pendingMessages.add(built)
+                if (usePendingExplicitIndices) {
+                    pendingIndices.add(rawPendingIndices[idx])
+                }
+            }
+        }
+
         return AgentStateStepsUpdate(
             steps = decoded,
             totalLength = totalLength,
@@ -1271,6 +1337,10 @@ public object JsonStepAndSummaryDecoder {
             hasMainWaitingStepsField = hasMainWaitingStepsField,
             subtrajectoryWaitingStepsByKey = subtrajWaitingByKey,
             hasSubtrajectoryUpdates = subtrajMap != null && subtrajWaitingByKey.isNotEmpty(),
+            pendingAgentMessages = pendingMessages,
+            pendingAgentMessagesIndices = pendingIndices,
+            pendingAgentMessagesTotalLength = pendingTotalLength,
+            hasPendingAgentMessagesUpdate = hasPendingAgentMessagesUpdate,
         )
     }
 
