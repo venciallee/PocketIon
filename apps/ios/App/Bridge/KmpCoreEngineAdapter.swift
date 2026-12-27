@@ -762,12 +762,14 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
 
     public func loadAutomations(
         includeAllOnlineLocalHosts: Bool,
-        targetInstanceUuid: String?
+        targetInstanceUuid: String?,
+        isUserWaiting: Bool
     ) async throws -> AntigravityData.AutomationListResult? {
         do {
             guard let kmpResult = try await coordinator.loadAutomations(
                 includeAllOnlineLocalHosts: includeAllOnlineLocalHosts,
-                targetInstanceUuid: targetInstanceUuid
+                targetInstanceUuid: targetInstanceUuid,
+                isUserWaiting: isUserWaiting
             ) else {
                 return nil
             }
@@ -1738,7 +1740,8 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
             },
             isHostUnsupported: result.isHostUnsupported,
             unsupportedMessage: result.unsupportedMessage,
-            errorMessage: result.errorMessage
+            errorMessage: result.errorMessage,
+            failure: result.failure.map(KmpModelConverters.toSwiftListFailure)
         )
     }
 
@@ -1860,17 +1863,8 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     }
 
     public func repoBranchFailure(repoUri: String, instanceUuid: String?) -> AntigravityData.SheetListFailure? {
-        guard let failure = coordinator.workspaceStore.repoBranchFailure(repoUri: repoUri, instanceUuid: instanceUuid) else {
-            return nil
-        }
-        let kind: AntigravityData.SheetListFailure.Kind = switch failure.kind {
-        case .noAnswer: .noAnswer
-        case .signIn: .signIn
-        default: .other
-        }
-        return AntigravityData.SheetListFailure(
-            kind: kind, detail: failure.detail, isHostRefusal: failure.isHostRefusal
-        )
+        coordinator.workspaceStore.repoBranchFailure(repoUri: repoUri, instanceUuid: instanceUuid)
+            .map(KmpModelConverters.toSwiftListFailure)
     }
 
     public func createWorktree(
@@ -2017,13 +2011,8 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
 
     public func swarmBoardFailure(cascadeId: String) async -> AntigravityData.SheetListFailure? {
         let state = coordinator.orchestrationStore.state.value
-        guard state.swarmBoardCascadeId == cascadeId, let failure = state.swarmBoardFailure else { return nil }
-        let kind: AntigravityData.SheetListFailure.Kind = switch failure.kind {
-        case .noAnswer: .noAnswer
-        case .signIn: .signIn
-        case .other: .other
-        }
-        return .init(kind: kind, detail: failure.detail, isHostRefusal: failure.isHostRefusal)
+        guard state.swarmBoardCascadeId == cascadeId else { return nil }
+        return state.swarmBoardFailure.map(KmpModelConverters.toSwiftListFailure)
     }
 
     public func activateSwarmForConversation(cascadeId: String) async {

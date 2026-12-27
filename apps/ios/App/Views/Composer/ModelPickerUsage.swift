@@ -50,7 +50,7 @@ struct ModelQuotaSection: View {
                 .contentShape(Rectangle())
                 .padding(.vertical, -PocketIonSpacing.s12)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(AntigravityTactileButtonStyle())
             .accessibilityIdentifier("btn-view-usage")
         }
         .accessibilityElement(children: .contain)
@@ -108,7 +108,7 @@ private struct ModelQuotaTile: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pocketIonRow)
         .accessibilityElement(children: .combine)
     }
 }
@@ -192,10 +192,12 @@ struct ModelUsagePage: View {
 private struct ModelUsageRefreshRow: View {
     @Environment(\.appLanguage) private var lang
     let store: AntigravitySessionStore
+    @State private var showsRing = false
 
     var body: some View {
         PocketIonSheetSection {
             Button {
+                guard WorkingButton.takesTaps(isEnabled: true, isWorking: store.isRefreshingModels) else { return }
                 Task { await ModelListNote.refresh(store) }
             } label: {
                 HStack(spacing: PocketIonSpec.Distance.iconGap) {
@@ -203,19 +205,18 @@ private struct ModelUsageRefreshRow: View {
                         .pocketIonFont(.callout)
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    if store.isRefreshingModels {
-                        PocketIonRingSpinner(isLoading: true, size: PocketIonMetrics.Progress.inlineRingSize)
-                    } else {
+                    PocketIonWorkingLabel(showsRing: showsRing, tint: AntigravityTheme.inkSecondary) {
                         Image(systemName: "arrow.counterclockwise")
                             .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
                             .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .accessibilityHidden(true)
                     }
+                    .accessibilityHidden(true)
                 }
                 .pocketIonSheetRow(lines: 1, hasIcon: false)
             }
             .buttonStyle(.pocketIonRow)
-            .disabled(store.isRefreshingModels)
+            .pocketIonWorking(store.isRefreshingModels, showsRing: $showsRing)
+            .accessibilityLabel(lang.t("Refresh", "刷新"))
             .accessibilityIdentifier("btn-usage-refresh")
         }
     }

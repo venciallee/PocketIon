@@ -136,7 +136,7 @@ public struct LongTextCardView: View, Equatable {
         } label: {
             cardSurface
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.94))
+        .buttonStyle(.pocketIonRow)
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(accessibilityLabelText)
@@ -391,7 +391,8 @@ public struct LongTextViewerView: View {
                 }
             }
             .padding(.horizontal, 20)
-            .padding(.vertical, 12)
+            .padding(.top, TopBarPolicy.contentTop())
+            .padding(.bottom, 12)
 
         case .mono:
             let chunks = LongTextViewerChunker.lineChunks(card.text)
@@ -408,7 +409,8 @@ public struct LongTextViewerView: View {
                 }
             }
             .padding(.horizontal, 20)
-            .padding(.vertical, 12)
+            .padding(.top, TopBarPolicy.contentTop())
+            .padding(.bottom, 12)
 
         case .prose:
             let chunks = LongTextViewerChunker.lineChunks(card.text)
@@ -425,7 +427,8 @@ public struct LongTextViewerView: View {
                 }
             }
             .padding(.horizontal, 20)
-            .padding(.vertical, 12)
+            .padding(.top, TopBarPolicy.contentTop())
+            .padding(.bottom, 12)
         }
     }
 

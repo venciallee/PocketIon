@@ -17,6 +17,7 @@ import dev.antigravity.shared.model.HomeBranchSelection
 import dev.antigravity.shared.model.NewProjectDraft
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
+import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteDirectoryEntry
 import dev.antigravity.shared.model.RemoteFolderPathUtils
 import dev.antigravity.shared.model.RemotePathStat
@@ -83,6 +84,8 @@ public data class WorkspaceAndAutomationState(
     public val unavailableAutomationHosts: List<UnavailableAutomationHost> = emptyList(),
     /** Why the last read of the whole list failed. */
     public val automationsLoadError: String? = null,
+    /** The same for people: whether the computer said nothing, refused, or answered with an error. */
+    public val automationsLoadFailure: SheetListFailure? = null,
     /** Changes with the set of hosts to read, so that an answer about the previous set is dropped. */
     internal val automationsReadGeneration: Int = 0,
     public val cloudTriggerAuthState: CloudTriggerAuthState = CloudTriggerAuthState(),
@@ -527,6 +530,7 @@ public class WorkspaceAndAutomationStore(
                     client.loadAutomations(
                         includeAllOnlineLocalHosts = includeAllOnlineLocalHosts,
                         targetInstanceUuid = targetInstanceUuid,
+                        isUserWaiting = !silent,
                     )
                 }
                 val optionsDeferred = async {
@@ -553,6 +557,7 @@ public class WorkspaceAndAutomationStore(
                         hasLoadedAutomations = true,
                         unavailableAutomationHosts = result.unavailableHosts,
                         automationsLoadError = null,
+                        automationsLoadFailure = null,
                         lastCapabilityError = null,
                         automationSetupIssue = prev.automationSetupIssue?.stillOpenIn(remote),
                     )
@@ -584,7 +589,12 @@ public class WorkspaceAndAutomationStore(
                 val message = client.failureSentence(e, HostCapability.SIDECAR_AUTOMATIONS, language())
                 // The page says it itself, so it isn't a notice as well.
                 _state.update {
-                    it.copy(automationsLoadError = message, lastCapabilityError = message, capabilityErrorAutomationId = null)
+                    it.copy(
+                        automationsLoadError = message,
+                        automationsLoadFailure = failureToShow(e, client.channel),
+                        lastCapabilityError = message,
+                        capabilityErrorAutomationId = null,
+                    )
                 }
             } else if (isAboutCurrentHosts) {
                 onFailureBesideList?.invoke()
@@ -592,6 +602,11 @@ public class WorkspaceAndAutomationStore(
             _state.value.automations
         }
     }
+
+    /** A computer without this request has answered, too: with an error. */
+    private fun failureToShow(error: Throwable, channel: RemoteConnectionChannel): SheetListFailure =
+        SheetListFailure.from(error, channel)
+            ?: SheetListFailure(SheetListFailure.Kind.OTHER, detail = error.message.orEmpty())
 
     private fun endLoadingAutomations(readGeneration: Int) {
         _state.update {
@@ -616,6 +631,7 @@ public class WorkspaceAndAutomationStore(
                 hasLoadedAutomations = false,
                 unavailableAutomationHosts = emptyList(),
                 automationsLoadError = null,
+                automationsLoadFailure = null,
                 automationSetupIssue = null,
             )
         }
@@ -1803,6 +1819,7 @@ public class WorkspaceAndAutomationStore(
                     // The host is back, but the list has still not been read.
                     hasLoadedAutomations = prev.hasLoadedAutomations && prev.automationsLoadError == null,
                     automationsLoadError = null,
+                    automationsLoadFailure = null,
                     repoBranchFailureByKey = emptyMap(),
                 )
             }
@@ -2021,6 +2038,7 @@ public class WorkspaceAndAutomationStore(
                 deferred.complete(normalizedSnapshot)
                 return normalizedSnapshot
             } else {
+                // The host answered: a folder without branches is not one that is still being read.
                 val fallbackSnapshot = RepoBranchesSnapshot(
                     repoUri = AntigravityCloudDetector.normalizeWorkspaceUri(trimmedUri, isCloud = false),
                     branches = cached?.branches.orEmpty(),
@@ -2028,7 +2046,7 @@ public class WorkspaceAndAutomationStore(
                 )
                 _state.update { prev ->
                     prev.copy(
-                        repoBranchesByKey = if (cached != null) prev.repoBranchesByKey + (key to fallbackSnapshot) else prev.repoBranchesByKey,
+                        repoBranchesByKey = prev.repoBranchesByKey + (key to fallbackSnapshot),
                         loadingRepoBranchKeys = prev.loadingRepoBranchKeys - key,
                         refreshingRepoBranchKeys = prev.refreshingRepoBranchKeys - key,
                         repoBranchFailureByKey = prev.repoBranchFailureByKey - key,
@@ -2048,7 +2066,7 @@ public class WorkspaceAndAutomationStore(
             throw e
         } catch (e: Throwable) {
             // A computer that can't list branches at all has just its default one, which isn't a failure.
-            val failure = SheetListFailure.from(e, client.host.channel)
+            val failure = SheetListFailure.from(e, client.channel)
             _state.update { prev ->
                 prev.copy(
                     loadingRepoBranchKeys = prev.loadingRepoBranchKeys - key,

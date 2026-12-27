@@ -330,7 +330,7 @@ class AndroidUeV5BehaviorTest {
         assertDp(fieldTop, bounds("search-input").top, "field with one result")
         composeRule.onNodeWithTag("search-input").performTextInput(" nothing like it")
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("No matches for", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("No matches for “Conversation 2 nothing like it”").assertIsDisplayed()
         assertDp(fullTop, searchTop, "sheet without results")
         assertDp(fieldTop, bounds("search-input").top, "field without results")
     }

@@ -1,20 +1,34 @@
 import SwiftUI
 import AntigravityData
 
+/// The pill is as wide as its name, so the grey bar takes its share of a usual one.
+private let usualNameWidth: CGFloat = 160
+
 /// Where something new will go, above the composer: what kind of place, its name, and that a tap opens a list.
 /// The same on Home and on a page that wasn't sent yet.
 struct ComposerTargetPill<Mark: View>: View {
-    let title: String
+    @Environment(\.appLanguage) private var lang
+
+    /// nil: the name is still on its way, and a grey bar stands in its place.
+    let title: String?
+    /// What VoiceOver says is loading while `title` is nil.
+    var loadingWhat = ""
     @ViewBuilder let mark: () -> Mark
 
     var body: some View {
         HStack(spacing: PocketIonSpacing.s6) {
             mark()
-            Text(title)
-                .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            if let title {
+                Text(title)
+                    .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            } else {
+                PocketIonSkeletonBar(width: PocketIonSpec.Bars.oneWidths[1] * usualNameWidth)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(PocketIonWords.loading(loadingWhat, lang))
+            }
             Image(systemName: "chevron.down")
                 .pocketIonFont(.caption2, maxPointSize: 11)
                 .fontWeight(.semibold)

@@ -2,6 +2,7 @@ package dev.antigravity.shared.protocol
 
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.SkillSummary
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -213,7 +214,7 @@ class SkillInventoryTest {
         assertTrue(result.hasPartialPrimaryFailure)
         val page = client.fetchCustomizationsCatalog(repoA, skillRead = SkillRead.REFRESH)
         assertEquals(2, page.skills.size)
-        assertTrue(page.hasSkillFailure)
+        assertEquals(SheetListFailure.Kind.NO_ANSWER, page.skillFailure?.kind)
         host.skillsStatus = HttpStatusCode.OK
         assertFalse(client.fetchCustomizationsCatalog(repoA, skillRead = SkillRead.REFRESH).hasSkillFailure)
     }

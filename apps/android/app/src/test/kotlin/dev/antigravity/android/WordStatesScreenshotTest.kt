@@ -18,17 +18,17 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
+import dev.antigravity.android.core.ui.components.rememberPocketIonLoadingState
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.ui.automations.AutomationActionFeedback
-import dev.antigravity.android.ui.automations.AutomationsEmptyState
+import dev.antigravity.android.ui.automations.AutomationsNothing
 import dev.antigravity.android.ui.chat.DesktopCompatBanner
 import dev.antigravity.android.ui.chat.DesktopCompatUpdateGuideSheet
 import dev.antigravity.android.ui.pairing.SettingsAndCustomizationsScreen
-import dev.antigravity.android.ui.projects.LiveCustomizationsStateCard
-import dev.antigravity.android.ui.review.DiffEmptyStateView
-import dev.antigravity.android.ui.review.DiffLoadFailureView
+import dev.antigravity.android.ui.projects.CustomizationsStateCard
 import dev.antigravity.android.ui.review.DiffLoadingSkeleton
+import dev.antigravity.android.ui.review.DiffNothingToReview
 import dev.antigravity.android.ui.review.DiffRefreshFailedBanner
 import dev.antigravity.android.ui.review.DiffSyncStrip
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
@@ -36,9 +36,11 @@ import dev.antigravity.shared.domain.DiffLoadFailure
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.CustomizationsLoadPhase
+import dev.antigravity.shared.model.PageContent
 import dev.antigravity.shared.model.PluginWords
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.protocol.AntigravityRpcError
 import dev.antigravity.shared.protocol.DesktopCompatibilityAction
@@ -85,22 +87,25 @@ class WordStatesScreenshotTest(private val case: String) {
     }
 
     @Composable
-    private fun Plugins(phase: CustomizationsLoadPhase, computer: String?, message: String? = null) =
-        LiveCustomizationsStateCard(phase, computer, message, isGlobalMode = true, onRetry = {})
+    private fun Plugins(
+        phase: CustomizationsLoadPhase,
+        computer: String,
+        message: String? = null,
+        failure: SheetListFailure? = null,
+    ) = CustomizationsStateCard(phase, computer, failure, message, isRetrying = false, onRetry = {})
 
     @Test
     fun plugins() {
         show {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Plugins(CustomizationsLoadPhase.LOADING, named)
                 Plugins(CustomizationsLoadPhase.DISCONNECTED, named, PluginWords.computerOffline(lang))
-                Plugins(CustomizationsLoadPhase.DISCONNECTED, null, PluginWords.notPaired(lang))
+                Plugins(CustomizationsLoadPhase.DISCONNECTED, "", PluginWords.notPaired(lang))
                 Plugins(CustomizationsLoadPhase.DISCONNECTED, "Cloud", PluginWords.cloudProject(lang))
-                Plugins(CustomizationsLoadPhase.DISCONNECTED, null, PluginWords.signInExpired(lang))
-                Plugins(CustomizationsLoadPhase.DISCONNECTED, null, PluginWords.noInternet(lang))
+                Plugins(CustomizationsLoadPhase.DISCONNECTED, "", failure = GOOGLE_SIGN_IN)
+                Plugins(CustomizationsLoadPhase.DISCONNECTED, "", PluginWords.noInternet(lang))
                 Plugins(CustomizationsLoadPhase.UNSUPPORTED, named)
-                Plugins(CustomizationsLoadPhase.ERROR, null)
-                Plugins(CustomizationsLoadPhase.LOADED, null)
+                Plugins(CustomizationsLoadPhase.ERROR, "")
+                Plugins(CustomizationsLoadPhase.LOADED, "")
             }
         }
         capture("plugins")
@@ -121,11 +126,11 @@ class WordStatesScreenshotTest(private val case: String) {
                 DiffRefreshFailedBanner(signedOut, named, onRetry = {})
                 DiffRefreshFailedBanner(old, named, onRetry = {})
                 DiffRefreshFailedBanner(DiffLoadFailure(DiffLoadFailure.Kind.UNSUPPORTED, ""), named, onRetry = {})
-                DiffLoadingSkeleton(contentDescription = "Loading")
-                Box(Modifier.height(part)) { DiffLoadFailureView(refused, null, onRetry = {}) }
-                Box(Modifier.height(part)) { DiffLoadFailureView(signedOut, named, onRetry = {}) }
-                Box(Modifier.height(part)) { DiffLoadFailureView(old, named, onRetry = {}) }
-                Box(Modifier.height(part)) { DiffEmptyStateView() }
+                DiffLoadingSkeleton()
+                Box(Modifier.height(part)) { DiffNothingToReview(PageContent.REFUSED, refused, "", onRetry = {}) }
+                Box(Modifier.height(part)) { DiffNothingToReview(PageContent.FAILED, signedOut, named, onRetry = {}) }
+                Box(Modifier.height(part)) { DiffNothingToReview(PageContent.FAILED, old, named, onRetry = {}) }
+                Box(Modifier.height(part)) { DiffNothingToReview(PageContent.EMPTY, null, named, onRetry = {}) }
             }
         }
         capture("changes")
@@ -167,19 +172,19 @@ class WordStatesScreenshotTest(private val case: String) {
     @Test
     fun automationsWithoutAList() {
         @Composable
-        fun state(hasLoaded: Boolean, offline: List<String>, offersRetry: Boolean) = AutomationsEmptyState(
-            hasLoaded = hasLoaded,
-            isComplete = false,
-            offlineHosts = offline,
-            offersRetry = offersRetry,
+        fun state(content: PageContent, computers: List<String>) = AutomationsNothing(
+            content = content,
+            computers = computers,
+            loading = rememberPocketIonLoadingState(isLoading = false),
             onRetry = {},
+            onNewAutomation = {},
             hostAccessory = {},
-            onCreateWithPrompt = {},
         )
         show {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                state(hasLoaded = true, offline = listOf(named, "Mac Studio"), offersRetry = true)
-                state(hasLoaded = false, offline = emptyList(), offersRetry = true)
+                state(PageContent.OFFLINE, listOf(named, "Mac Studio"))
+                state(PageContent.FAILED, emptyList())
+                state(PageContent.EMPTY, listOf(named))
                 AutomationActionFeedback(error = ComputerWords.didntAnswer(named, lang), isAwaitingRunReport = false, computerName = named)
             }
         }
@@ -232,6 +237,8 @@ class WordStatesScreenshotTest(private val case: String) {
     }
 
     companion object {
+        private val GOOGLE_SIGN_IN = SheetListFailure(SheetListFailure.Kind.SIGN_IN, isHostRefusal = false)
+
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
         fun cases() = listOf("en-light", "zh-dark", "en-dark-large", "zh-light-large")

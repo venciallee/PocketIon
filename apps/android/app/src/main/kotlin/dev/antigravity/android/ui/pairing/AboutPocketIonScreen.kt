@@ -83,8 +83,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.BuildConfig
 import dev.antigravity.android.core.ui.components.AntigravityBackButton
-import dev.antigravity.android.core.ui.components.AntigravityThinSpinner
 import dev.antigravity.android.core.ui.components.LocalPocketIonToast
+import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonBrandTile
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
@@ -113,6 +113,7 @@ import dev.antigravity.shared.model.OpenSourceLicensePlatform
 import dev.antigravity.shared.model.PocketIonAppMetadata
 import dev.antigravity.shared.model.PocketIonFeatureCatalog
 import dev.antigravity.shared.model.PocketIonLicenseCatalog
+import dev.antigravity.shared.model.TopBarPolicy
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
@@ -380,7 +381,7 @@ fun AboutPocketIonScreen(
                             .fillMaxWidth()
                             .heightIn(min = minViewportHeight)
                             .padding(horizontal = spacing.s12)
-                            .padding(top = spacing.s8, bottom = spacing.s24),
+                            .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s24),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -518,11 +519,7 @@ fun AboutPocketIonScreen(
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                                                 ) {
-                                                    AntigravityThinSpinner(
-                                                        size = style.metrics.progressRingInlineSize,
-                                                        strokeWidth = style.metrics.progressRingStrokeWidth,
-                                                        tint = colors.slotIonBlue,
-                                                    )
+                                                    PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
                                                     Text(
                                                         text = tr("Checking…", "检查中…"),
                                                         style = style.typography.secondary,
@@ -665,7 +662,7 @@ fun AboutFeaturesScreen(
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = spacing.s12)
-                .padding(top = spacing.s8, bottom = spacing.s28),
+                .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s28),
             verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
         ) {
             // 1. Current Release Highlights
@@ -853,7 +850,7 @@ fun OpenSourceLicensesScreen(
                     .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = spacing.s12)
-                    .padding(top = spacing.s8, bottom = spacing.s28),
+                    .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s28),
                 verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
             ) {
                 Text(

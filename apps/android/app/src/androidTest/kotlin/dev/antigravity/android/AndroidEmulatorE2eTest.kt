@@ -2,8 +2,22 @@ package dev.antigravity.android
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -20,6 +34,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
+import dev.antigravity.android.core.ui.components.WORKING_RING_TEST_TAG
+import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.shared.model.UeSpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -227,6 +244,44 @@ class AndroidEmulatorE2eTest {
         return top
     }
 
+    /** With real touches: a button that works shows its ring, keeps its size and its words, and lets no tap through. */
+    @Test
+    fun emulatorWorkingButtonKeepsItsSizeAndItsTaps() {
+        var isWorking by mutableStateOf(false)
+        var saves = 0
+        var pageTaps = 0
+        launchVerifyScene("UE01_AGENTS_HOME").use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    AntigravityTheme {
+                        Box(Modifier.fillMaxSize().clickable { pageTaps += 1 }, contentAlignment = Alignment.Center) {
+                            PocketIonPrimaryButton(
+                                text = "Save",
+                                onClick = { saves += 1 },
+                                isLoading = isWorking,
+                                modifier = Modifier.testTag("working-button"),
+                            )
+                        }
+                    }
+                }
+            }
+            val button = composeRule.onNodeWithTag("working-button")
+            val idle = button.assertIsDisplayed().getUnclippedBoundsInRoot()
+            button.performClick()
+
+            scenario.onActivity { isWorking = true }
+            composeRule.waitUntil("the ring shows", timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithTag(WORKING_RING_TEST_TAG, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            button.assertIsNotEnabled().assertTextEquals("Save").performClick()
+            composeRule.waitForIdle()
+
+            assertEquals(idle, button.getUnclippedBoundsInRoot())
+            assertEquals("Only the tap before it worked counts", 1, saves)
+            assertEquals("The page behind the button got its tap", 0, pageTaps)
+        }
+    }
+
     @Test
     fun emulatorPlanReviewAndTurnDiffScreens() {
         launchVerifyScene("UE11_PLAN_REVIEW").use {
@@ -239,6 +294,36 @@ class AndroidEmulatorE2eTest {
             composeRule.onNodeWithTag("diff-line-29").assertIsDisplayed()
         }
     }
+
+    /** One bar on every page: the way back at the left, beside it what the page is, on one line. */
+    @Test
+    fun emulatorEveryPageHasTheSameTopBar() {
+        listOf(
+            Triple("UE07_CHAT_AND_COMPOSER", "btn-chat-back", "chat-nav-title"),
+            Triple("UE11_PLAN_REVIEW", "btn-back-from-plan", "page-bar-title"),
+            Triple("UE12_TURN_DIFF_REVIEW", "btn-back-diff-review", "page-bar-title"),
+            Triple("UE15_SETTINGS", "btn-settings-back", "page-bar-title"),
+        ).forEach { (scene, backTag, titleTag) ->
+            launchVerifyScene(scene).use {
+                composeRule.onNodeWithTag(titleTag, useUnmergedTree = true).assertIsDisplayed()
+                val back = boundsOf(backTag)
+                val title = boundsOf(titleTag)
+                assertTrue("$scene: the title is beside the way back", title.left >= back.right)
+                assertTrue("$scene: the title is in the bar", title.top < back.bottom && title.bottom > back.top)
+            }
+        }
+        // The name of an automation can be long, so it stands below the bar. The bar stays when the page scrolls.
+        launchVerifyScene("UE06B_AUTOMATION_DETAIL").use {
+            val back = boundsOf("btn-back")
+            assertTrue("the name is below the bar", boundsOf("automation-detail-title").top >= back.bottom)
+            composeRule.onNodeWithTag("btn-retry-run-3").performScrollTo()
+            composeRule.onNodeWithTag("btn-back").assertIsDisplayed()
+            assertEquals("the bar stays", back, boundsOf("btn-back"))
+        }
+    }
+
+    private fun boundsOf(tag: String): Rect =
+        composeRule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInWindow
 
     @Test
     fun emulatorLiveUpdatesNotificationShade() {

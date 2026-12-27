@@ -34,16 +34,17 @@ extension AntigravityInteractiveUITests {
     @MainActor
     func testAutomationsWaitForTheComputerByItsName() throws {
         var app = openWordState("automations-waiting")
-        assertSays(["Waiting for a connection to Studio Mac."], in: app)
+        assertSays(["Connecting to Studio Mac"], in: app)
 
         app = openWordState("automations-not-paired")
         assertSays(
-            ["Pair a computer to use automations", "Connect a computer in Settings to see, create and run automations."],
+            ["No computer yet", "Connect one to see and start automations."],
             in: app
         )
 
         app = openWordState("automations-offline", computer: "none", language: "zh-Hans")
-        assertSays(["你的电脑离线，无法读取其自动化。"], in: app)
+        assertSays(["你的电脑已离线"], in: app)
+        XCTAssertTrue(app.buttons["重试"].firstMatch.exists)
     }
 
     @MainActor
@@ -61,14 +62,21 @@ extension AntigravityInteractiveUITests {
         assertNowhere(["主机", "桌面", "你的电脑 "], in: app)
     }
 
-    /// Nobody refused anything when only the Google sign-in of the phone has run out.
+    /// Nobody refused anything when only the Google sign-in of the phone has run out. The button leads to a new one.
     @MainActor
     func testAnExpiredGoogleSignInIsNotCalledARefusal() throws {
         var app = openWordState("changes-old")
         assertSays(["Couldn’t refresh · Your Google sign-in has expired. Sign in again, then retry."], in: app)
+        XCTAssertTrue(app.buttons["Sign in to Google"].firstMatch.exists)
 
         app = openWordState("changes-none")
         assertSays(["Couldn’t load changes", "Your Google sign-in has expired. Sign in again, then retry."], in: app)
+        XCTAssertTrue(app.buttons["Sign in to Google"].firstMatch.exists)
+
+        app = openWordState("plugins-sign-in")
+        assertSays(["Couldn’t load plugins", "Your Google sign-in has expired. Sign in again, then retry."], in: app)
+        XCTAssertTrue(app.buttons["Sign in to Google"].firstMatch.exists)
+        assertNowhere(["Studio Mac is offline", "Studio Mac refused"], in: app)
     }
 
     @MainActor
@@ -146,7 +154,7 @@ extension AntigravityInteractiveUITests {
 
     private func assertSays(_ texts: [String], in app: XCUIApplication, line: UInt = #line) {
         for text in texts {
-            XCTAssertTrue(app.staticTexts[text].firstMatch.waitForExistence(timeout: 10), "Missing: \(text)", line: line)
+            XCTAssertTrue(said(text, in: app).waitForExistence(timeout: 10), "Missing: \(text)", line: line)
         }
     }
 

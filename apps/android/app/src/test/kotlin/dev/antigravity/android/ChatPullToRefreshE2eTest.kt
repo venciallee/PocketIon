@@ -2,6 +2,7 @@ package dev.antigravity.android
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
@@ -14,6 +15,7 @@ import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.PlannerResponsePayload
+import dev.antigravity.shared.model.UeSpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -337,6 +339,9 @@ class ChatPullToRefreshE2eTest {
             )
             coordinator.chatStore.setLoadingSteps(cascadeId, false)
             composeRule.waitForIdle()
+            // The swipe took long enough for grey bars to show, and those stay for half a second.
+            composeRule.onNodeWithTag("chat-loading-messages").assertIsDisplayed()
+            composeRule.mainClock.advanceTimeBy(UeSpec.Wait.HOLD)
             composeRule.onNodeWithText("Check deployment status").assertIsDisplayed()
 
             val callsWhileStreaming = getStepsCalls.get()
@@ -382,7 +387,11 @@ class ChatPullToRefreshE2eTest {
                         it.plannerResponse?.response?.contains("Deployment is healthy after pull refresh.") == true
                     }
             }
-            composeRule.waitForIdle()
+            // The store has it a moment before the page does: a thread of its own brings it.
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithText("Deployment is healthy after pull refresh.", substring = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
             composeRule.onNodeWithText("Deployment is healthy after pull refresh.", substring = true).assertIsDisplayed()
         } finally {
             kotlinx.coroutines.runBlocking { coordinator.close() }

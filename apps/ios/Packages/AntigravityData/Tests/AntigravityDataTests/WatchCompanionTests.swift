@@ -2153,6 +2153,31 @@ final class WatchCompanionTests: XCTestCase {
         XCTAssertTrue(denied)
     }
 
+    /// The card puts the ring on the button that was tapped, so a Deny must not look like an Allow.
+    @MainActor
+    func testTheAnswerThatIsOnItsWayIsKnown() async {
+        let step = Self.requestStep(Self.fileRequest("file:///workspace/app/a.txt"))
+        for decision in [InteractionDecision.reject, .allowOnce, .allowInConversation, .alwaysAllow] {
+            let engine = WatchSyncTestKmpEngineDouble()
+            await engine.configure(summaries: [], stepsByCascadeId: [:])
+            let store = AntigravitySessionStore.makeLiveStore()
+            store.kmpEngine = engine
+            store.hasPairedBackend = true
+            store.isLiveBackendConnected = true
+            store.activeCascadeId = Self.notificationCascadeId
+            store.stepsByCascadeId = [Self.notificationCascadeId: [step]]
+            XCTAssertNil(store.submittingApproval(for: step))
+
+            store.resolveWaitingStep(stepIndex: 3, decision: decision, stepOverride: step)
+            XCTAssertEqual(store.submittingApproval(for: step), decision)
+
+            for _ in 0..<200 where store.isSubmittingApproval(for: step) {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertNil(store.submittingApproval(for: step), "It has arrived")
+        }
+    }
+
     /// The finger was already on its way when the sync put another request under it.
     @MainActor
     func testARequestThatTheSyncReplacedIsNotAllowedAtOnce() async {
@@ -2181,12 +2206,12 @@ final class WatchCompanionTests: XCTestCase {
             store.resolveWaitingStep(stepIndex: 3, decision: .allowOnce, stepOverride: current)
 
             let key = AntigravitySessionStore.approvalStateKey(cascadeId: Self.notificationCascadeId, step: current)
-            XCTAssertFalse(store.submittingApprovalKeys.contains(key))
+            XCTAssertNil(store.submittingApprovals[key])
             XCTAssertTrue(store.approvalFailureByKey[key]?.contains("changed") == true, "The card has to say why")
 
             try? await Task.sleep(for: .seconds(AntigravitySessionStore.unreadRequestHold))
             store.resolveWaitingStep(stepIndex: 3, decision: .allowOnce, stepOverride: current)
-            XCTAssertTrue(store.submittingApprovalKeys.contains(key))
+            XCTAssertEqual(store.submittingApprovals[key], .allowOnce)
         }
     }
 

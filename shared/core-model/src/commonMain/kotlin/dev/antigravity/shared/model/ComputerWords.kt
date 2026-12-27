@@ -44,16 +44,23 @@ public object ComputerWords {
         }
     }
 
-    /** [fill] for several [computers]: by name, and as "another computer" when only some of them have one. */
-    public fun fillAll(sentence: String, computers: List<String>, language: AppLanguage): String {
+    /** [fill] for several [computers]. */
+    public fun fillAll(sentence: String, computers: List<String>, language: AppLanguage): String =
+        fill(sentence, joined(computers, language), language)
+
+    /** Several [computers] as one name: "another computer" stands for the ones without, unless none has one. */
+    public fun joined(computers: List<String>, language: AppLanguage): String {
         val known = computers.filter { name(it) != null }.map { label(it, language) }
         val others = if (known.isEmpty() || known.size == computers.size) {
             emptyList()
         } else {
             listOf(language.t("another computer", "另一台电脑"))
         }
-        return fill(sentence, (known + others).joinToString(language.t(", ", "、")), language)
+        return (known + others).joinToString(language.t(", ", "、"))
     }
+
+    public fun connectingTo(raw: String?, language: AppLanguage): String =
+        fill(UeWords.connectingTo(PLACE, language), raw, language)
 
     public fun isOffline(raw: String?, language: AppLanguage): String = fill(UeWords.isOffline(PLACE, language), raw, language)
 
@@ -65,6 +72,9 @@ public object ComputerWords {
     public fun signInAgain(raw: String?, language: AppLanguage): String = fill(UeWords.signInAgain(PLACE, language), raw, language)
 
     public fun refusedAccess(raw: String?, language: AppLanguage): String = fill(UeWords.refusedAccess(PLACE, language), raw, language)
+
+    public fun addInAntigravity(raw: String?, language: AppLanguage): String =
+        fill(UeWords.addInAntigravity(PLACE, language), raw, language)
 
     private fun Char.isHan(): Boolean = this in '\u4E00'..'\u9FFF'
 }

@@ -9,7 +9,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +36,7 @@ import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
+import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.components.PocketIonChoiceMenuItem
@@ -45,6 +45,7 @@ import dev.antigravity.android.core.ui.components.PocketIonDropdownMenu
 import dev.antigravity.android.core.ui.components.PocketIonPageSection
 import dev.antigravity.android.ui.chat.DesktopCompatUpdateGuideSheet
 import dev.antigravity.android.ui.chat.whereAutoRuns
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.protocol.DesktopVersionCompatibilityEvaluator
 import dev.antigravity.shared.protocol.DesktopVersionSettingsStatus
 import androidx.compose.material.icons.rounded.Language
@@ -61,6 +62,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -94,7 +96,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.BuildConfig
 import dev.antigravity.android.core.ui.components.AntigravityBackButton
 import dev.antigravity.android.core.ui.components.AntigravityPullToRefreshIndicator
-import dev.antigravity.android.core.ui.components.AntigravityThinSpinner
 import dev.antigravity.android.core.ui.components.PocketIonBannerTone
 import dev.antigravity.android.core.ui.components.PocketIonBrandMark
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
@@ -111,7 +112,6 @@ import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.icons.toAccentSlot
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
-import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.ui.hostStatusSlot
@@ -145,6 +145,7 @@ import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.MessageDeliveryStrategy
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
+import dev.antigravity.shared.model.TopBarPolicy
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.localizedSummaryDescription
 import dev.antigravity.shared.model.localizedTitle
@@ -488,7 +489,7 @@ fun SettingsAndCustomizationsScreen(
                             .navigationBarsPadding()
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = spacing.s16)
-                            .padding(top = spacing.s8, bottom = spacing.s24),
+                            .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s24),
                         verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
                     ) {
                         if (showRecoveryBanner) {
@@ -865,7 +866,7 @@ fun SettingsAndCustomizationsScreen(
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
                                 .padding(horizontal = spacing.s16)
-                                .padding(top = spacing.s8, bottom = spacing.s28),
+                                .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s28),
                             verticalArrangement = Arrangement.spacedBy(spacing.s8),
                         ) {
                             // The page keeps a title 8 from its box; between two sections this comes on top.
@@ -1108,10 +1109,8 @@ fun SettingsAndCustomizationsScreen(
                                                                 horizontalArrangement = Arrangement.spacedBy(spacing.s4),
                                                             ) {
                                                                 if (isDeleting) {
-                                                                    AntigravityThinSpinner(
-                                                                        size = style.metrics.progressRingInlineSize,
-                                                                        strokeWidth = style.metrics.progressRingStrokeWidth,
-                                                                        tint = colors.slotIonBlue,
+                                                                    PocketIonBrandRingSpinner(
+                                                                        label = tr("Removing ${host.hostname}", "正在移除 ${host.hostname}"),
                                                                     )
                                                                 } else if (!hostOnline) {
                                                                     HostOfflinePill(label = UeWords.offline(lang))
@@ -1629,7 +1628,7 @@ private fun SettingsSubpageScaffold(
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = spacing.s16)
-                .padding(top = spacing.s8, bottom = spacing.s28),
+                .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s28),
             verticalArrangement = Arrangement.spacedBy(spacing.s14),
             content = content,
         )
@@ -1754,7 +1753,6 @@ private fun AppearancePreviewCard(
     val spacing = style.spacing
     val lightPalette = remember { AntigravityDesignTokens.extendedColors(darkTheme = false) }
     val darkPalette = remember { AntigravityDesignTokens.extendedColors(darkTheme = true) }
-    val interactionSource = remember { MutableInteractionSource() }
     val borderColor by animateColorAsState(
         targetValue = if (selected) colors.inkReading else colors.cardBorder,
         animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = style.reducedMotion),
@@ -1764,10 +1762,10 @@ private fun AppearancePreviewCard(
 
     Column(
         modifier = modifier
-            .antigravityTactilePress(interactionSource = interactionSource)
+            .clip(previewShape)
             .clickable(
-                interactionSource = interactionSource,
-                indication = null,
+                interactionSource = null,
+                indication = ripple(),
                 role = Role.RadioButton,
                 onClick = onClick,
             )
@@ -1986,11 +1984,7 @@ private fun SettingsPermissionsSubpage(
                 modifier = Modifier.weight(1f),
             )
             if (isUpdating) {
-                AntigravityThinSpinner(
-                    size = style.metrics.progressRingInlineSize,
-                    strokeWidth = style.metrics.progressRingStrokeWidth,
-                    tint = colors.slotIonBlue,
-                )
+                PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
             }
         }
 

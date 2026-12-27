@@ -266,10 +266,43 @@ class PocketIonSheetBehaviorTest {
     }
 
     @Test
+    fun `what failed stays while it is tried again, with a ring in its button`() {
+        val failed = SheetContentState.Failed("Couldn’t load branches", "MacBook Pro didn’t answer.", onRetry = {})
+        var state by mutableStateOf<SheetContentState>(failed)
+        open { SampleBranchesSheet(onDismiss = close, state = state) }
+        composeRule.mainClock.autoAdvance = false
+        node("btn-sheet-retry").performClick()
+        change { state = SheetContentState.Loading }
+        repeat(60) { frame ->
+            composeRule.mainClock.advanceTimeByFrame()
+            assertEquals("grey rows in frame $frame", 0, count("sheet-skeleton"))
+        }
+        node("sheet-failed").assertIsDisplayed()
+        node("btn-sheet-retry").assertIsNotEnabled()
+
+        change { state = SheetContentState.Content }
+        composeRule.mainClock.advanceTimeBy(1_500)
+        assertEquals(0, count("sheet-failed"))
+        composeRule.onNodeWithText("main").assertIsDisplayed()
+    }
+
+    @Test
+    fun `where only a new Google sign-in helps, the button leads there and not to another try`() {
+        var signIns = 0
+        var retries = 0
+        val failed = SheetContentState.Failed("Couldn’t load branches", "…", onRetry = { retries += 1 }, signIn = { signIns += 1 })
+        open { SampleBranchesSheet(onDismiss = close, state = failed) }
+        composeRule.onNodeWithText("Sign in to Google").assertIsDisplayed()
+        node("btn-sheet-retry").performClick()
+        assertEquals(1 to 0, signIns to retries)
+    }
+
+    @Test
     fun `an empty list says so and is read out`() {
         open { SampleBranchesSheet(onDismiss = close, state = SheetContentState.Empty("No branches yet", "They show up here.")) }
         node("sheet-empty").assertIsDisplayed()
-        composeRule.onNodeWithText("No branches yet", useUnmergedTree = true)
+        // Title and line are one element for TalkBack.
+        composeRule.onNodeWithText("No branches yet")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         assertEquals("nothing to retry", 0, count("btn-sheet-retry"))
     }

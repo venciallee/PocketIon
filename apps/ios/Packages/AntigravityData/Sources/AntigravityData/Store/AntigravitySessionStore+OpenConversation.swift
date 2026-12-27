@@ -118,7 +118,7 @@ extension AntigravitySessionStore {
     }
 
     /// What a list says when there is nobody to ask. Nil without a paired computer: then nothing went wrong.
-    var failureWithoutClient: SheetListFailure? {
+    public var failureWithoutClient: SheetListFailure? {
         guard hasPairedBackend else { return nil }
         return needsGoogleSignIn
             ? SheetListFailure(kind: .signIn, isHostRefusal: false)

@@ -429,9 +429,6 @@ public class AntigravityCoreCoordinator(
     private val _historyPageUxHintActiveByCascadeId = MutableStateFlow<Set<String>>(emptySet())
     public val historyPageUxHintActiveByCascadeId: StateFlow<Set<String>> =
         _historyPageUxHintActiveByCascadeId.asStateFlow()
-    private val _firstOpenSlowHintActiveByCascadeId = MutableStateFlow<Set<String>>(emptySet())
-    public val firstOpenSlowHintActiveByCascadeId: StateFlow<Set<String>> =
-        _firstOpenSlowHintActiveByCascadeId.asStateFlow()
     private val _lastFirstOpenDeadlineTelemetry = MutableStateFlow<OperationDeadlineTelemetrySnapshot?>(null)
     public val lastFirstOpenDeadlineTelemetry: StateFlow<OperationDeadlineTelemetrySnapshot?> =
         _lastFirstOpenDeadlineTelemetry.asStateFlow()
@@ -7703,14 +7700,11 @@ public class AntigravityCoreCoordinator(
                     delay(uxHintDelayMs)
                     val hasReadableNow = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
                         .any { it.hasReadableConversationText }
-                    if (!hasReadableNow) {
-                        _firstOpenSlowHintActiveByCascadeId.update { it + cascadeId }
-                        recordChatOpenStage(cascadeId, "budgetHint")
-                    }
+                    if (!hasReadableNow) recordChatOpenStage(cascadeId, "budgetHint")
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
-                    // Best-effort lightweight UX hint timer.
+                    // Best-effort: it only writes down that the first page came late.
                 }
             }
         } else {
@@ -7770,9 +7764,6 @@ public class AntigravityCoreCoordinator(
                     if (partial.isNotEmpty() && partial != lastEmittedPartialSteps) {
                         didEmitPartial = true
                         recordChatOpenStage(cascadeId, "partial")
-                        if (partial.any { it.hasReadableConversationText }) {
-                            _firstOpenSlowHintActiveByCascadeId.update { it - cascadeId }
-                        }
                         lastEmittedPartialSteps = partial
                         val effectiveRun = derivedTerminalRunStatus(partial) ?: latestPageRunStatus
                         val effectiveTotal = maxOf(
@@ -7919,7 +7910,6 @@ public class AntigravityCoreCoordinator(
             throw e
         } finally {
             slowHintJob?.cancel()
-            _firstOpenSlowHintActiveByCascadeId.update { it - cascadeId }
             firstOpenBudget?.let { _lastFirstOpenDeadlineTelemetry.value = it.telemetrySnapshot() }
             activeForegroundSyncCount.update { (it - 1).coerceAtLeast(0) }
         }
@@ -10859,7 +10849,7 @@ public class AntigravityCoreCoordinator(
         }
         val initialStepForLock = resolvedStepOverride ?: waitingStepForConversation(targetCid, resolvedStepIndex)
         val preClaimedApprovalKey = initialStepForLock?.let { step ->
-            chatStore.tryBeginApprovalSubmission(targetCid, step)
+            chatStore.tryBeginApprovalSubmission(targetCid, step, decision)
                 ?: throw AntigravityRpcError.InteractionRejected("Approval already in progress")
         }
         var isHandedToChatStore = false
@@ -12263,17 +12253,23 @@ public class AntigravityCoreCoordinator(
             )
         }
 
-    /** Like [listAutomations], but also names the hosts whose automations could not be read. */
+    /**
+     * Like [listAutomations], but also names the hosts whose automations could not be read.
+     *
+     * @param isUserWaiting asks also while a host recovers, as the client does
+     */
     @Throws(Throwable::class)
     public suspend fun loadAutomations(
         includeAllOnlineLocalHosts: Boolean = true,
         targetInstanceUuid: String? = null,
+        isUserWaiting: Boolean = false,
     ): AutomationListResult? =
         withContext(workDispatcher) {
             val client = awaitActiveClientIfConnecting() ?: return@withContext null
             client.loadAutomations(
                 includeAllOnlineLocalHosts = includeAllOnlineLocalHosts,
                 targetInstanceUuid = targetInstanceUuid,
+                isUserWaiting = isUserWaiting,
             )
         }
 
@@ -14835,13 +14831,19 @@ public class AntigravityCoreCoordinator(
         val brainHints = collectBrainPathHintsForSwarm(cleanId, activeSteps)
         val workspaceUri = matchedSummary?.workspaceUri?.takeIf { it.isNotBlank() }
         val isCloudHint = matchedSummary?.isCloud == true || cleanId in knownCloudCascadeIds.value
-        val client = connectionStore.activeClient() ?: return@withContext orchestrationStore.state.value.swarmBoard
+        val client = awaitActiveClientIfConnecting()
+        if (client == null) {
+            val orchestration = orchestrationStore.state.value
+            orchestrationStore.recordSwarmBoardFailure(cleanId, connectionStore.state.value.failureWithoutClient)
+            return@withContext orchestration.swarmBoard.takeIf { orchestration.swarmBoardCascadeId == cleanId }
+        }
 
         orchestrationStore.refreshSwarmBoard(
             cascadeId = cleanId,
             isConversationRunning = isRunning,
             forceRefresh = forceRefresh,
             protectedCascadeIds = chatStore.protectedHighValueCascadeIds(),
+            channel = client.channel,
         ) {
             client.fetchSwarmBoard(
                 cascadeId = cleanId,

@@ -73,7 +73,7 @@ internal fun GlobalSearchSheet(
                 message = UeWords.searchLooksAt(lang),
                 action = SheetAction(UeWords.clearSearch(lang)) { query = "" },
             )
-            else -> SheetContentState.Empty(UeWords.noConversations(lang))
+            else -> SheetContentState.Empty(UeWords.noConversations(lang), UeWords.newConversationsShowHere(lang))
         },
         tags = SheetTags(searchField = "search-input", emptyAction = "btn-clear-search"),
         listState = listState,

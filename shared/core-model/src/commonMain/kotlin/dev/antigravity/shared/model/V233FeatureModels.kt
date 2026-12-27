@@ -1,6 +1,7 @@
 package dev.antigravity.shared.model
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -544,9 +545,13 @@ public data class CustomizationsCatalog(
     public val customAgents: List<String> = emptyList(),
     public val loadedTokensLabel: String = "",
     public val supportsPluginToggle: Boolean = false,
-    /** The skills could not be loaded; [skills] holds what was known before, or nothing. */
-    public val hasSkillFailure: Boolean = false,
+    /** Why the skills could not be loaded; [skills] holds what was known before, or nothing. */
+    @Transient
+    public val skillFailure: SheetListFailure? = null,
 ) {
+    public val hasSkillFailure: Boolean
+        get() = skillFailure != null
+
     public val isEmpty: Boolean
         get() = skills.isEmpty() &&
             rules.isEmpty() &&

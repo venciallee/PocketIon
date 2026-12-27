@@ -12,31 +12,23 @@ struct MissingConversationListNotice: View {
                 .fill(AntigravityTheme.statusError)
                 .frame(width: 7, height: 7)
                 .accessibilityHidden(true)
-            Text(lang.t("Couldn't load conversations", "会话列表加载失败"))
+            Text(PocketIonWords.couldnt(lang.t("load conversations", "加载对话"), lang))
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(AntigravityTheme.textPrimary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if store.isReloadingSelectedConversationList {
-                ProgressView()
-                    .controlSize(.small)
-                    .padding(.horizontal, PocketIonSpacing.s12)
-                    .accessibilityLabel(lang.t("Loading conversations", "正在加载会话"))
-            } else {
-                Button {
-                    Task { await store.reloadMissingConversationList() }
-                } label: {
-                    Text(lang.t("Retry", "重试"))
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                        .padding(.horizontal, PocketIonSpacing.s12)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("btn-missing-conversation-list-retry")
+            PocketIonCapsuleButton(
+                PocketIonWords.retry(lang),
+                role: .secondary,
+                size: .compact,
+                isLoading: store.isReloadingSelectedConversationList,
+                accessibilityIdentifier: "btn-missing-conversation-list-retry"
+            ) {
+                Task { await store.reloadMissingConversationList() }
             }
         }
         .padding(.leading, PocketIonSpacing.s14)
+        .padding(.trailing, PocketIonSpacing.s4)
+        .padding(.vertical, PocketIonSpacing.s4)
         .frame(minHeight: 44)
         .background(AntigravityTheme.surfaceCard)
         .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))

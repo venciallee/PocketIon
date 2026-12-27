@@ -24,6 +24,7 @@ import dev.antigravity.shared.model.MessageFeedbackKind
 import dev.antigravity.shared.model.MessageIdentity
 import dev.antigravity.shared.model.PendingDraftConversation
 import dev.antigravity.shared.model.RevertPreviewResult
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.StepInterval
 import dev.antigravity.shared.model.StepMediaAttachment
@@ -281,6 +282,16 @@ public data class ChatConsistencyDiagnosticSummary(
     }
 }
 
+/** The computer knows messages of the conversation and sent none. */
+private const val NO_STEPS_ERROR_TEXT = "Could not load trajectory steps. Tap retry to reload."
+
+/** @param errorText the [CascadeChatState.stepLoadErrorText] this belongs to */
+public data class StepReadFailure(
+    public val cascadeId: String,
+    public val errorText: String,
+    public val failure: SheetListFailure,
+)
+
 public data class CascadeChatState(
     public val activeCascadeId: String = "",
     public val stepsByCascadeId: Map<String, List<CascadeStep>> = emptyMap(),
@@ -315,6 +326,8 @@ public data class CascadeChatState(
     public val forkWarningText: String? = null,
     public val pendingSubagentWaitingStepsByCascadeId: Map<String, List<CascadeStep>> = emptyMap(),
     public val submittingApprovalKeys: Set<String> = emptySet(),
+    /** Those of [submittingApprovalKeys] that say no. */
+    public val submittingDenialKeys: Set<String> = emptySet(),
     public val approvalFailureByKey: Map<String, String> = emptyMap(),
     public val timelineRevisionByCascadeId: Map<String, Long> = emptyMap(),
     public val contentRevisionByCascadeId: Map<String, Long> = emptyMap(),
@@ -323,7 +336,18 @@ public data class CascadeChatState(
     public val isPrefetchingEarlierHistoryByCascadeId: Map<String, Boolean> = emptyMap(),
     public val isRepairingStepDetailByCascadeId: Map<String, Boolean> = emptyMap(),
     public val historyPaginationTopStateByCascadeId: Map<String, HistoryPaginationTopState> = emptyMap(),
+    /** The last read of the messages that failed. Ask [stepLoadFailure]: it knows when this is out of date. */
+    public val lastStepReadFailure: StepReadFailure? = null,
 ) {
+    /**
+     * Why the messages of the open conversation could not be read. It is gone with [stepLoadErrorText], and `null` when
+     * that text is about something else, a failed send for example.
+     */
+    public val stepLoadFailure: SheetListFailure?
+        get() = lastStepReadFailure
+            ?.takeIf { it.cascadeId == activeCascadeId && it.errorText == stepLoadErrorText }
+            ?.failure
+
     /** First-open initial chat loading (strictly isolated from earlier-history paging & latest sync). */
     public val isLoadingInitialChat: Boolean
         get() = isLoadingSteps
@@ -408,6 +432,23 @@ public data class CascadeChatState(
 
     public fun isSubmittingApproval(cascadeId: String, step: CascadeStep): Boolean =
         approvalStateKey(cascadeId, step) in submittingApprovalKeys
+
+    public fun isSubmittingDenial(cascadeId: String, step: CascadeStep): Boolean =
+        approvalStateKey(cascadeId, step) in submittingDenialKeys
+
+    internal fun withSubmission(approvalKey: String, decision: InteractionDecision): CascadeChatState = copy(
+        submittingApprovalKeys = submittingApprovalKeys + approvalKey,
+        submittingDenialKeys = if (decision is InteractionDecision.Reject) {
+            submittingDenialKeys + approvalKey
+        } else {
+            submittingDenialKeys - approvalKey
+        },
+    )
+
+    internal fun withoutSubmission(approvalKey: String): CascadeChatState = copy(
+        submittingApprovalKeys = submittingApprovalKeys - approvalKey,
+        submittingDenialKeys = submittingDenialKeys - approvalKey,
+    )
 
     public fun approvalFailureMessage(cascadeId: String, step: CascadeStep): String? =
         approvalFailureByKey[approvalStateKey(cascadeId, step)]
@@ -4732,10 +4773,22 @@ public class CascadeChatDomainStore(
                         val fallbackError = when {
                             keepFailedSendError || keepFailedApprovalError -> it.stepLoadErrorText
                             mergedSteps.isEmpty() && knownStepCount > 0 && storedNow.isEmpty() && !isActiveSummary ->
-                                "Could not load trajectory steps. Tap retry to reload."
+                                NO_STEPS_ERROR_TEXT
                             else -> null
                         }
                         it.copy(
+                            lastStepReadFailure = if (fallbackError == NO_STEPS_ERROR_TEXT) {
+                                StepReadFailure(
+                                    cascadeId = cascadeId,
+                                    errorText = fallbackError,
+                                    failure = SheetListFailure(
+                                        SheetListFailure.Kind.OTHER,
+                                        "0 of $knownStepCount steps",
+                                    ),
+                                )
+                            } else {
+                                null
+                            },
                             isLoadingSteps = stillWaitingForFirstVisibleStep,
                             isSyncingLatestSteps = false,
                             stepLoadErrorText = fallbackError,
@@ -4757,6 +4810,7 @@ public class CascadeChatDomainStore(
             val isTransientTimeout = (e is AntigravityRpcError.HttpError && e.statusCode in setOf(408, 504)) ||
                 (e.message?.lowercase()?.let { it.contains("timed out") || it.contains("timeout") } == true)
             val formatted = ProtocolCompatibilityEngine.formatUserFacingRpcError(e)
+            val readFailure = SheetListFailure.from(e, activeClient.channel)?.let { StepReadFailure(cascadeId, formatted, it) }
             _state.update {
                 if (it.activeCascadeId == cascadeId && stepReads(cascadeId).isCurrent(generation)) {
                     val existingForChat = it.stepsByCascadeId[cascadeId].orEmpty()
@@ -4786,6 +4840,7 @@ public class CascadeChatDomainStore(
                         isLoadingSteps = false,
                         isSyncingLatestSteps = false,
                         stepLoadErrorText = nextErrorText,
+                        lastStepReadFailure = readFailure ?: it.lastStepReadFailure,
                         stepReadTimeoutSinceMs = if (suppressPassiveTimeout) it.stepReadTimeoutSinceMs ?: currentTimeMillis() else null,
                     )
                 } else {
@@ -6151,7 +6206,11 @@ public class CascadeChatDomainStore(
      * network verification begins so UI controls reflect submitting state on Frame 0 and
      * suppress duplicate taps. Returns the claimed key, or `null` if already submitting.
      */
-    internal fun tryBeginApprovalSubmission(cascadeId: String, step: CascadeStep): String? {
+    internal fun tryBeginApprovalSubmission(
+        cascadeId: String,
+        step: CascadeStep,
+        decision: InteractionDecision,
+    ): String? {
         val targetCascadeId = cascadeId.ifBlank { _state.value.activeCascadeId }
         val approvalKey = CascadeChatState.approvalStateKey(targetCascadeId, step)
         var claimed = false
@@ -6161,8 +6220,7 @@ public class CascadeChatDomainStore(
                 prev
             } else {
                 claimed = true
-                prev.copy(
-                    submittingApprovalKeys = prev.submittingApprovalKeys + approvalKey,
+                prev.withSubmission(approvalKey, decision).copy(
                     approvalFailureByKey = prev.approvalFailureByKey - approvalKey,
                     stepLoadErrorText = if (prev.activeCascadeId == targetCascadeId &&
                         prev.stepLoadErrorText?.startsWith("Approval failed:") == true
@@ -6197,11 +6255,7 @@ public class CascadeChatDomainStore(
     internal fun endApprovalSubmission(approvalKey: String) {
         if (approvalKey.isEmpty()) return
         _state.update { prev ->
-            if (approvalKey !in prev.submittingApprovalKeys) {
-                prev
-            } else {
-                prev.copy(submittingApprovalKeys = prev.submittingApprovalKeys - approvalKey)
-            }
+            if (approvalKey !in prev.submittingApprovalKeys) prev else prev.withoutSubmission(approvalKey)
         }
     }
 
@@ -6249,9 +6303,8 @@ public class CascadeChatDomainStore(
             if (!submissionAlreadyClaimed && approvalKey in it.submittingApprovalKeys) {
                 throw AntigravityRpcError.InteractionRejected("Approval already in progress")
             }
-            it.copy(
+            it.withSubmission(approvalKey, decision).copy(
                 lastDispatchedInteraction = payload,
-                submittingApprovalKeys = it.submittingApprovalKeys + approvalKey,
                 approvalFailureByKey = it.approvalFailureByKey - approvalKey,
                 stepLoadErrorText = if (it.activeCascadeId == targetCascadeId && it.stepLoadErrorText?.startsWith("Approval failed:") == true) {
                     null
@@ -6364,9 +6417,7 @@ public class CascadeChatDomainStore(
             showApprovalFailure(targetCascadeId, approvalKey, e)
             throw e
         } finally {
-            _state.update { prev ->
-                prev.copy(submittingApprovalKeys = prev.submittingApprovalKeys - approvalKey)
-            }
+            _state.update { prev -> prev.withoutSubmission(approvalKey) }
             projectionStorage.removeOutbox(outboxEntry.id)
             refreshOutboxCount()
         }

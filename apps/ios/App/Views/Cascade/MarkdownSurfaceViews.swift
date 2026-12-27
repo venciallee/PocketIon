@@ -65,7 +65,7 @@ internal struct MarkdownExpandCapsule: View {
             .frame(height: touchHeight)
             .contentShape(Rectangle())
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.8))
+        .buttonStyle(AntigravityTactileButtonStyle())
         // The touch area is taller than the capsule; the layout only counts the capsule.
         .padding(.vertical, (height - touchHeight) / 2)
         .accessibilityLabel(accessibilityLabel)
@@ -240,7 +240,7 @@ internal struct MarkdownLoadingSurface: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            PocketIonRingSpinner(size: 14, tint: AntigravityTheme.inkSecondary)
+            PocketIonRingSpinner(size: PocketIonSpec.Ring.inline, tint: AntigravityTheme.inkSecondary)
             Text(verbatim: name)
                 .markdownText(.footnote)
                 .foregroundStyle(AntigravityTheme.inkMuted)

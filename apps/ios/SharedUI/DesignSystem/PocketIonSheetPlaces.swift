@@ -64,8 +64,10 @@ public struct PocketIonSheetAction {
     /// Takes the word's place in the header. The word is still what VoiceOver says.
     let systemImage: String?
     let isEnabled: Bool
-    /// The ring takes the place of the glyph. Asked by the button itself, so that the rest of the sheet isn't drawn again.
+    /// The ring takes the place of the word or the glyph. Asked by the button itself, so that the rest of the sheet isn't drawn again.
     let isWorking: () -> Bool
+    /// What VoiceOver says while it works.
+    let workingLabel: String?
     let run: () -> Void
 
     public init(
@@ -73,12 +75,14 @@ public struct PocketIonSheetAction {
         systemImage: String? = nil,
         isEnabled: Bool = true,
         isWorking: @escaping () -> Bool = { false },
+        workingLabel: String? = nil,
         run: @escaping () -> Void
     ) {
         self.title = title
         self.systemImage = systemImage
         self.isEnabled = isEnabled
         self.isWorking = isWorking
+        self.workingLabel = workingLabel
         self.run = run
     }
 }
@@ -90,13 +94,15 @@ public enum PocketIonSheetState {
     case content
     /// What will be here, in one line. A search that found nothing offers to clear it.
     case empty(title: String, message: String, action: PocketIonSheetAction? = nil)
-    /// What failed, why, and one button. `isRetrying` is for a sheet without grey rows.
-    case failed(title: String, message: String, isRetrying: Bool = false, retry: () -> Void)
+    /// What failed, why, and one button. After Retry say `.loading`: the message stays, with a ring in its button.
+    /// `signIn`: only a new Google sign-in helps, so the button opens it.
+    case failed(title: String, message: String, signIn: (() -> Void)? = nil, retry: () -> Void)
 
     struct Message {
         let title: String
         let text: String
         var isRetrying = false
+        var signIn: (() -> Void)?
         var retry: (() -> Void)?
         var action: PocketIonSheetAction?
     }
@@ -110,8 +116,8 @@ public enum PocketIonSheetState {
         switch self {
         case .loading, .content: nil
         case .empty(let title, let message, let action): Message(title: title, text: message, action: action)
-        case .failed(let title, let message, let isRetrying, let retry):
-            Message(title: title, text: message, isRetrying: isRetrying, retry: retry)
+        case .failed(let title, let message, let signIn, let retry):
+            Message(title: title, text: message, signIn: signIn, retry: retry)
         }
     }
 }
@@ -121,7 +127,8 @@ public enum PocketIonSheetLastRow {
     /// More rows are coming, or the ones there are being checked.
     case loading
     case note(String)
-    case failed(String, retry: () -> Void)
+    /// `signIn`: only a new Google sign-in helps, so the button opens it.
+    case failed(String, signIn: (() -> Void)? = nil, retry: () -> Void)
 
     var isLoading: Bool {
         if case .loading = self { return true }
@@ -132,7 +139,7 @@ public enum PocketIonSheetLastRow {
     var text: String? {
         switch self {
         case .loading: nil
-        case .note(let text), .failed(let text, _): text
+        case .note(let text), .failed(let text, _, _): text
         }
     }
 }

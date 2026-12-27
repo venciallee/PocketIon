@@ -25,8 +25,10 @@ public enum PocketIonSwipeToClose: Sendable {
 /// The one frame for looking at one thing closely: a table, a diagram, a page, a picture, a long text. Close at the left,
 /// what it is in the middle, Share at the right.
 ///
+/// Its bar is as high as `PocketIonPageBar`, so give the first thing in it `.padding(.top, TopBarPolicy.contentTop())` too.
+///
 /// It covers the app, so it shows the app's toast itself.
-public struct PocketIonFullScreenFrame<Extra: View, BottomBar: View, Content: View>: View {
+public struct PocketIonFullScreenFrame<Extra: View, MoreMenu: View, BottomBar: View, Content: View>: View {
     private let title: String
     private let subtitle: String
     private let look: PocketIonFullScreenLook
@@ -39,6 +41,7 @@ public struct PocketIonFullScreenFrame<Extra: View, BottomBar: View, Content: Vi
     private let onClose: (() -> Void)?
     private let onShare: (() -> Void)?
     private let extra: Extra
+    private let menu: MoreMenu
     private let bottomBar: BottomBar
     private let content: Content
 
@@ -56,7 +59,8 @@ public struct PocketIonFullScreenFrame<Extra: View, BottomBar: View, Content: Vi
     ///   - standsBelowBar: content with a pinned head of its own stands between the bars instead of running on under them.
     ///   - onClose: only if closing is more than leaving the view.
     ///   - onShare: `nil` if there is nothing to share, or not yet.
-    ///   - extra: buttons left of Share, 44 high. Over a picture they are right of it.
+    ///   - extra: buttons left of Share, 44 high.
+    ///   - menu: the more menu, right of Share. `PocketIonPageBarButtonFace` is its face.
     ///   - bottomBar: Copy and Edit, or the name of a picture.
     public init(
         title: String,
@@ -71,6 +75,7 @@ public struct PocketIonFullScreenFrame<Extra: View, BottomBar: View, Content: Vi
         onClose: (() -> Void)? = nil,
         onShare: (() -> Void)?,
         @ViewBuilder extra: () -> Extra = { EmptyView() },
+        @ViewBuilder menu: () -> MoreMenu = { EmptyView() },
         @ViewBuilder bottomBar: () -> BottomBar = { EmptyView() },
         @ViewBuilder content: () -> Content
     ) {
@@ -86,6 +91,7 @@ public struct PocketIonFullScreenFrame<Extra: View, BottomBar: View, Content: Vi
         self.onClose = onClose
         self.onShare = onShare
         self.extra = extra()
+        self.menu = menu()
         self.bottomBar = bottomBar()
         self.content = content()
     }
@@ -175,7 +181,7 @@ public struct PocketIonFullScreenFrame<Extra: View, BottomBar: View, Content: Vi
                 AntigravityGlassIconButton(
                     systemImage: isPushed ? "chevron.left" : "xmark",
                     diameter: PocketIonSpec.Button.bar,
-                    iconSize: PocketIonSpec.Icon.bar,
+                    iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
                     iconTint: ink,
                     accessibilityLabel: isPushed ? lang.t("Back", "返回") : PocketIonWords.close(lang),
                     accessibilityIdentifier: closeIdentifier,
@@ -184,9 +190,9 @@ public struct PocketIonFullScreenFrame<Extra: View, BottomBar: View, Content: Vi
                 .accessibilitySortPriority(3)
                 Spacer(minLength: 0)
                 HStack(spacing: PocketIonSpec.Distance.inline) {
-                    if look == .page { extra }
+                    extra
                     shareButton
-                    if look == .picture { extra }
+                    menu
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { buttonsWidth = $0 }
                 .accessibilitySortPriority(1)
@@ -198,7 +204,8 @@ public struct PocketIonFullScreenFrame<Extra: View, BottomBar: View, Content: Vi
             }
         }
         .padding(.horizontal, PocketIonSpec.Distance.edge)
-        .padding(.vertical, PocketIonSpacing.s8)
+        // As high as a page's bar, so the buttons are where they are on every page.
+        .padding(.vertical, (PocketIonSpec.Bar.height - PocketIonSpec.Button.bar) / 2)
         .opacity(chromeOpacity)
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { barBottom = $0 }
         .accessibilityElement(children: .contain)
@@ -210,7 +217,7 @@ public struct PocketIonFullScreenFrame<Extra: View, BottomBar: View, Content: Vi
             AntigravityGlassIconButton(
                 systemImage: "square.and.arrow.up",
                 diameter: PocketIonSpec.Button.bar,
-                iconSize: PocketIonSpec.Icon.bar,
+                iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
                 iconTint: ink,
                 accessibilityLabel: lang.t("Share", "分享"),
                 accessibilityIdentifier: shareIdentifier,

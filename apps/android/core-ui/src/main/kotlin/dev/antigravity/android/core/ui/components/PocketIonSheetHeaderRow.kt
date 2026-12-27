@@ -23,11 +23,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -38,7 +35,7 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.shared.model.UeWords
 
-/** From here a title gets a second line instead of being cut. */
+/** From here a title or a button gets a second line instead of being cut. */
 @Composable
 fun isLargeText(): Boolean = LocalDensity.current.fontScale >= LocalPocketIonStyle.current.typography.largeTextFrom
 
@@ -76,35 +73,17 @@ internal fun SheetHeaderRow(
     }
 }
 
-/** A word or a glyph that ends where the boxes do, or the ring in its place. All are the same button to a screen reader. */
+/** A word or a glyph that ends where the boxes do. While it works it shows the ring of every button and keeps its size. */
 @Composable
 private fun SheetActionButton(action: SheetAction, tag: String) {
     val style = LocalPocketIonStyle.current
-    val beside = (PocketIonPopupSpec.headerHeight - style.iconSizes.androidBar) / 2
-    if (action.isLoading) {
-        Box(
-            modifier = Modifier
-                .overhangEnd(beside)
-                .testTag(tag)
-                .size(PocketIonPopupSpec.headerHeight)
-                .semantics(mergeDescendants = true) {
-                    contentDescription = action.text
-                    role = Role.Button
-                    disabled()
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            PocketIonBrandRingSpinner(
-                size = style.iconSizes.toolbar,
-                strokeWidth = style.spacing.s2,
-                tint = style.colors.inkSecondary,
-            )
-        }
-    } else if (action.icon == null) {
+    if (action.icon == null) {
         PocketIonTextActionButton(
             text = action.text,
             onClick = action.onClick,
             enabled = action.enabled,
+            isLoading = action.isLoading,
+            workingLabel = action.workingLabel,
             size = PocketIonButtonSize.REGULAR_48,
             horizontalPadding = style.spacing.s12,
             modifier = Modifier.overhangEnd(style.spacing.s12).testTag(tag),
@@ -115,8 +94,11 @@ private fun SheetActionButton(action: SheetAction, tag: String) {
             contentDescription = action.text,
             onClick = action.onClick,
             enabled = action.enabled,
-            iconSize = style.iconSizes.androidBar,
-            modifier = Modifier.overhangEnd(beside).testTag(tag),
+            isLoading = action.isLoading,
+            workingLabel = action.workingLabel,
+            modifier = Modifier
+                .overhangEnd((PocketIonPopupSpec.headerHeight - style.iconSizes.androidBar) / 2)
+                .testTag(tag),
         )
     }
 }

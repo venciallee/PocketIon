@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
@@ -34,6 +35,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
+import dev.antigravity.android.ui.LocalGoogleSignIn
 import dev.antigravity.android.ui.automations.AutomationLiveHost
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeSummary
@@ -62,6 +64,8 @@ class ArtifactsSheetStatesTest {
 
     private val host = AutomationLiveHost(name = "MacBook Pro").apply { openSampleConversation() }
 
+    private var signIns = 0
+
     @After
     fun close() = host.close()
 
@@ -69,7 +73,9 @@ class ArtifactsSheetStatesTest {
         composeRule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
                 AntigravityTheme(darkTheme = true, language = language) {
-                    ArtifactsSheet(coordinator = host.coordinator, onDismiss = {})
+                    CompositionLocalProvider(LocalGoogleSignIn provides { signIns += 1 }) {
+                        ArtifactsSheet(coordinator = host.coordinator, onDismiss = {})
+                    }
                 }
             }
         }
@@ -125,7 +131,12 @@ class ArtifactsSheetStatesTest {
         host.failsWith = null
         host.answers["GetArtifactSnapshots"] = SAMPLE_ANSWER
         composeRule.onNodeWithTag("btn-sheet-retry", useUnmergedTree = true).performClick()
-        waitFor("sheet-skeleton")
+        repeat(60) { frame ->
+            composeRule.mainClock.advanceTimeByFrame()
+            assertEquals("grey rows in frame $frame", false, exists("sheet-skeleton"))
+        }
+        composeRule.onNodeWithTag("artifacts-failed").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-sheet-retry").assertIsNotEnabled()
         second.complete(Unit)
         waitForText("Move transfers to the outbox")
     }
@@ -144,7 +155,9 @@ class ArtifactsSheetStatesTest {
         open()
         waitFor("artifacts-failed")
         composeRule.onNodeWithText(GOOGLE_SIGN_IN).assertIsDisplayed()
-        assertEquals("it can be tried again", true, exists("btn-sheet-retry"))
+        composeRule.onNodeWithText("Sign in to Google").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-sheet-retry").performClick()
+        assertEquals(1, signIns)
     }
 
     @Test

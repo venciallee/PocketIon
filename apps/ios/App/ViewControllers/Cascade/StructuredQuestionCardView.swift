@@ -489,7 +489,6 @@ public struct V3DockedQuestionPanelView: View {
         let step = activeStep
         let isMultiStep = steps.count > 1
         let isLastStep = currentStepIndex >= steps.count - 1
-        let canAdvance = hasCurrentSelection && !isSubmitting
 
         VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
             // Title row: 17pt semibold question + optional muted "1 of N" counter
@@ -564,7 +563,7 @@ public struct V3DockedQuestionPanelView: View {
                     ) {
                         advanceOrSubmit(steps: steps)
                     }
-                    .disabled(!canAdvance)
+                    .disabled(!hasCurrentSelection)
                 }
                 .padding(.horizontal, PocketIonSpacing.s16)
             }
@@ -647,7 +646,7 @@ public struct V3DockedQuestionPanelView: View {
             .background(isSelected ? selectedWash : Color.clear, in: rowShape)
             .contentShape(rowShape)
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.985))
+        .buttonStyle(.pocketIonRow)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier(option.testId)
     }
@@ -840,8 +839,6 @@ public struct StructuredQuestionCardView: View {
 
     private var v3AskQuestionShowcaseBody: some View {
         VStack(spacing: 0) {
-            showcaseNavBar
-
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
                     HStack {
@@ -870,7 +867,7 @@ public struct StructuredQuestionCardView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.top, PocketIonSpacing.s24)
+                .padding(.top, TopBarPolicy.contentTop())
                 .padding(.bottom, PocketIonSpacing.s16)
                 .antigravityReadableContentWidth()
             }
@@ -893,10 +890,13 @@ public struct StructuredQuestionCardView: View {
             .padding(.bottom, PocketIonSpacing.s10)
             .antigravityReadableContentWidth()
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            questionBar
+        }
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
     }
 
-    private var showcaseNavBar: some View {
+    private var questionBar: some View {
         let navTitle = store.isVerificationMode
             ? "Add rate limiter"
             : (store.activeSummary?.title ?? lang.t("Plan interview", "规划访谈"))
@@ -908,35 +908,29 @@ public struct StructuredQuestionCardView: View {
                 fallback: lang.t(AntigravityCloudDetector.noProjectDisplayName, "最近")
             )
 
-        return HStack(spacing: PocketIonSpacing.s10) {
+        return PocketIonPageBar(keepsButtonsBesideSystemBar: true) {
+            VStack(alignment: .leading, spacing: PocketIonSpec.Distance.lines) {
+                PocketIonPageBarName(navTitle)
+
+                Text("\(projectLabel) · main")
+                    .pocketIonPageBarDetailFont()
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .lineLimit(1)
+            }
+        } leading: {
             AntigravityBackButton(
-                diameter: 40,
-                iconSize: 15.5,
+                diameter: PocketIonMetrics.GlassControl.iconButtonSize,
                 accessibilityLabel: lang.t("Back", "返回"),
                 accessibilityIdentifier: "btn-back-from-question"
             ) {
                 store.presentedSheet = nil
                 store.currentRoute = .chatAndComposer
             }
-
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                Text(navTitle)
-                    .pocketIonFont(.calloutSemibold, maxPointSize: 20)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1)
-
-                Text("\(projectLabel) · main")
-                    .pocketIonFont(.caption1, maxPointSize: 15)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .lineLimit(1)
-            }
-
-            Spacer()
-
+        } trailing: {
             AntigravityGlassIconButton(
                 systemImage: "ellipsis",
-                diameter: 40,
-                iconSize: 15,
+                diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
                 accessibilityLabel: lang.t("More", "更多"),
                 accessibilityIdentifier: "btn-question-more"
             ) {
@@ -944,8 +938,6 @@ public struct StructuredQuestionCardView: View {
                 store.currentRoute = .chatAndComposer
             }
         }
-        .padding(.horizontal, PocketIonSpacing.s12)
-        .padding(.vertical, PocketIonSpacing.s6)
     }
 
     private var showcaseComposerBar: some View {

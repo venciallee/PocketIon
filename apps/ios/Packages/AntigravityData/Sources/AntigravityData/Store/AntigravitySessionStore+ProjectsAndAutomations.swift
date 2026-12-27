@@ -1952,7 +1952,8 @@ extension AntigravitySessionStore {
                     do {
                         if let kmpList = try await engineRef.loadAutomations(
                             includeAllOnlineLocalHosts: includeAllOnlineHosts,
-                            targetInstanceUuid: scopedTargetInstanceUuid
+                            targetInstanceUuid: scopedTargetInstanceUuid,
+                            isUserWaiting: !silent
                         ) {
                             return (kmpList, false)
                         }
@@ -2049,6 +2050,9 @@ extension AntigravitySessionStore {
             } else if isSaidBesideList {
                 didLastAutomationsReadFail = true
                 onFailureBesideList?()
+            }
+            if didLastAutomationsReadFail {
+                automationsLoadFailure = SheetListFailure.toShow(error, channel: activeHost.channel)
             }
         }
     }
@@ -2935,7 +2939,8 @@ extension AntigravitySessionStore {
         if let engineRef = kmpEngine, engineRef.hasActiveBackendClient,
            let list = try await engineRef.loadAutomations(
                includeAllOnlineLocalHosts: false,
-               targetInstanceUuid: DirectOnePlatformCodec.cloudTriggerOriginUuid
+               targetInstanceUuid: DirectOnePlatformCodec.cloudTriggerOriginUuid,
+               isUserWaiting: false
            ) {
             return list.items.first { $0.id == automationId }
         }
@@ -3666,6 +3671,14 @@ extension AntigravitySessionStore {
                     fetched = repos.first(where: {
                         AntigravityCloudDetector.normalizeWorkspaceURI($0.repoUri, isCloud: false).lowercased() == target
                     }) ?? repos.first
+                    if fetched == nil, cached == nil, let self, !Task.isCancelled {
+                        // It answered: a folder without branches is not one that is still being read.
+                        self.repoBranchesByKey[key] = RepoBranchesSnapshot(
+                            repoUri: AntigravityCloudDetector.normalizeWorkspaceURI(trimmedUri, isCloud: false),
+                            branches: [],
+                            fetchedAt: Date()
+                        )
+                    }
                 }
                 guard let self, !Task.isCancelled else { return fetched ?? cached }
                 if let fetched {
@@ -3694,7 +3707,8 @@ extension AntigravitySessionStore {
                 return cached
             } catch {
                 guard let self else { return cached }
-                self.setRepoBranchFailure(SheetListFailure.from(error, channel: self.activeHost.channel), forKey: key)
+                let channel = self.connectionChannel(of: instanceUuidOverride)
+                self.setRepoBranchFailure(SheetListFailure.from(error, channel: channel), forKey: key)
                 return cached
             }
         }

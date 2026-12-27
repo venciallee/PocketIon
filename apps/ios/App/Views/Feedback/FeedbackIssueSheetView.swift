@@ -224,11 +224,12 @@ public struct FeedbackIssueSheetView: View {
                         size: .large,
                         isFullWidth: true,
                         isLoading: isSubmitting,
+                        workingLabel: language.t("Posting…", "正在提交…"),
                         accessibilityIdentifier: "btn-feedback-submit"
                     ) {
                         handlePrimarySubmit()
                     }
-                    .disabled(!draft.canSubmit || isSubmitting)
+                    .disabled(!draft.canSubmit)
                 }
 
                 if activeError?.mayHavePosted == true {
@@ -311,15 +312,11 @@ public struct FeedbackIssueSheetView: View {
         )
     }
 
-    private var primaryCtaSystemImage: String? {
-        if isSubmitting { return nil }
-        return usesDirectBrowserSubmit ? "arrow.up.right" : "paperplane.fill"
+    private var primaryCtaSystemImage: String {
+        usesDirectBrowserSubmit ? "arrow.up.right" : "paperplane.fill"
     }
 
     private var primaryCtaTitle: String {
-        if isSubmitting {
-            return language.t("Posting…", "正在提交…")
-        }
         if usesDirectBrowserSubmit {
             return language.t("Open on GitHub", "前往 GitHub 提交")
         }
@@ -399,12 +396,13 @@ public struct FeedbackIssueSheetView: View {
                 size: .large,
                 isFullWidth: true,
                 isLoading: isSubmitting,
+                workingLabel: language.t("Posting…", "正在提交…"),
                 accessibilityIdentifier: "btn-feedback-preview-submit"
             ) {
                 path = []
                 handlePrimarySubmit()
             }
-            .disabled(!draft.canSubmit || isSubmitting)
+            .disabled(!draft.canSubmit)
         }
         .accessibilityIdentifier("view-feedback-preview")
     }
@@ -486,8 +484,7 @@ public struct FeedbackIssueSheetView: View {
 
                 // Live polling countdown
                 HStack(spacing: PocketIonSpacing.s8) {
-                    ProgressView()
-                        .controlSize(.small)
+                    PocketIonRingSpinner(size: PocketIonSpec.Ring.inline)
                     Text(language.t(
                         "Waiting for approval · \(formatCountdown(remainingSeconds))",
                         "等待授权确认 · \(formatCountdown(remainingSeconds))"
@@ -511,7 +508,7 @@ public struct FeedbackIssueSheetView: View {
                 }
             } else {
                 HStack(spacing: PocketIonSpacing.s10) {
-                    ProgressView()
+                    PocketIonRingSpinner()
                     Text(language.t("Requesting one-time code from GitHub…", "正在向 GitHub 获取一次性验证码…"))
                         .pocketIonFont(.footnote, maxPointSize: 15)
                         .foregroundStyle(AntigravityTheme.inkSecondary)

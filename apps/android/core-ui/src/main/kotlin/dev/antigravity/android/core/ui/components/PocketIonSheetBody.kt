@@ -62,23 +62,48 @@ import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
-/** Grey rows that were seen stay for at least half a second, so that a quick answer doesn't make them flash. */
+/**
+ * Grey rows that were seen stay for at least half a second, so that a quick answer doesn't make them flash.
+ *
+ * After Retry there are none: the message stays, with a ring in its button, until the answer.
+ */
 @Composable
 internal fun rememberShownState(state: SheetContentState): SheetContentState {
     val isLoading by rememberUpdatedState(state is SheetContentState.Loading)
     var holds by remember { mutableStateOf(false) }
+    var retried by remember { mutableStateOf<SheetContentState.Failed?>(null) }
+    LaunchedEffect(retried) {
+        if (retried == null) return@LaunchedEffect
+        // The list may start to load a moment after the tap.
+        withTimeoutOrNull(UeSpec.Wait.HOLD) { snapshotFlow { isLoading }.first { it } }
+        snapshotFlow { isLoading }.first { !it }
+        retried = null
+    }
     LaunchedEffect(Unit) {
         snapshotFlow { isLoading }.collect { loads ->
-            if (loads) {
+            if (loads && retried == null) {
                 holds = true
                 delay(UeSpec.Wait.HOLD)
                 holds = false
             }
         }
     }
-    return if (holds) SheetContentState.Loading else state
+    val stays = retried
+    return when {
+        stays != null && state is SheetContentState.Loading -> stays.copy(isRetrying = true)
+        holds -> SheetContentState.Loading
+        state is SheetContentState.Failed -> state.copy(
+            onRetry = {
+                retried = state
+                state.onRetry()
+            },
+        )
+        else -> state
+    }
 }
 
 /** Everything between a sheet's header and what is pinned. */
@@ -112,8 +137,12 @@ internal fun SheetBody(
                 target.action?.let { SheetMessageButton(it, tags.emptyAction) }
             }
             is SheetContentState.Failed -> SheetMessage(place, target.title, target.message, tags.failed) {
-                val retry = UeWords.retry(LocalAppLanguage.current)
-                SheetMessageButton(SheetAction(retry, isLoading = target.isRetrying, onClick = target.onRetry), tags.retry)
+                val wayOut = SheetAction(
+                    text = wayOutText(target.signIn),
+                    isLoading = target.isRetrying,
+                    onClick = target.signIn ?: target.onRetry,
+                )
+                SheetMessageButton(wayOut, tags.retry)
             }
         }
     }
@@ -195,16 +224,15 @@ private fun SheetLastRowView(row: SheetLastRow, tags: SheetTags) {
             is SheetLastRow.Loading -> {
                 val spoken = UeWords.loading("", LocalAppLanguage.current).trim()
                 PocketIonBrandRingSpinner(
-                    size = style.spacing.s16,
-                    strokeWidth = style.spacing.s2,
+                    size = UeSpec.Ring.ROW.dp,
                     tint = style.colors.inkSecondary,
-                    modifier = Modifier.semantics { contentDescription = spoken },
+                    label = spoken,
                 )
             }
             is SheetLastRow.Note -> LastRowWords(row.text, TextAlign.Center)
             is SheetLastRow.Failed -> {
                 LastRowWords(row.text, TextAlign.Start, Modifier.weight(1f))
-                RetryInRow(row.onRetry, tags.lastRowRetry)
+                RetryInRow(row.onRetry, tags.lastRowRetry, signIn = row.signIn)
             }
         }
     }
@@ -212,7 +240,15 @@ private fun SheetLastRowView(row: SheetLastRow, tags: SheetTags) {
 
 /** What went wrong while the rows stay, and Retry at the right. For the top of a list whose last row is far away. */
 @Composable
-fun SheetFailedLine(text: String, onRetry: () -> Unit, retryTag: String, modifier: Modifier = Modifier, isRetrying: Boolean = false) {
+fun SheetFailedLine(
+    text: String,
+    onRetry: () -> Unit,
+    retryTag: String,
+    modifier: Modifier = Modifier,
+    isRetrying: Boolean = false,
+    /** As in [SheetContentState.Failed]. */
+    signIn: (() -> Unit)? = null,
+) {
     val spacing = LocalPocketIonStyle.current.spacing
     Row(
         modifier = modifier.fillMaxWidth().heightIn(min = spacing.streamCardMinHeight).padding(horizontal = spacing.s16),
@@ -220,14 +256,25 @@ fun SheetFailedLine(text: String, onRetry: () -> Unit, retryTag: String, modifie
         horizontalArrangement = Arrangement.spacedBy(spacing.s12),
     ) {
         LastRowWords(text, TextAlign.Start, Modifier.weight(1f))
-        RetryInRow(onRetry, retryTag, isRetrying)
+        RetryInRow(onRetry, retryTag, isRetrying, signIn)
     }
 }
 
 @Composable
-private fun RetryInRow(onRetry: () -> Unit, tag: String, isRetrying: Boolean = false) = PocketIonInkButton(
-    text = UeWords.retry(LocalAppLanguage.current),
-    onClick = onRetry,
+private fun wayOutText(signIn: (() -> Unit)?): String {
+    val language = LocalAppLanguage.current
+    return if (signIn != null) UeWords.signInToGoogle(language) else UeWords.retry(language)
+}
+
+@Composable
+private fun RetryInRow(
+    onRetry: () -> Unit,
+    tag: String,
+    isRetrying: Boolean = false,
+    signIn: (() -> Unit)? = null,
+) = PocketIonInkButton(
+    text = wayOutText(signIn),
+    onClick = signIn ?: onRetry,
     size = PocketIonButtonSize.SMALL_40,
     isLoading = isRetrying,
     modifier = Modifier.testTag(tag),
@@ -274,7 +321,6 @@ private fun SheetSkeletonRows(skeleton: SheetSkeleton, what: String, tags: Sheet
                     PocketIonSkeletonBox(
                         modifier = Modifier.size(width = style.metrics.filterPillHeight * 2, height = style.metrics.filterPillHeight),
                         cornerRadius = style.radii.chip,
-                        baseColor = boneColor(),
                     )
                 }
             }
@@ -294,7 +340,6 @@ private fun SheetSkeletonRows(skeleton: SheetSkeleton, what: String, tags: Sheet
                 PocketIonSkeletonBox(
                     modifier = Modifier.size(width = PocketIonPopupSpec.greyTitle, height = spacing.s12),
                     cornerRadius = spacing.s10 / 2,
-                    baseColor = boneColor(),
                 )
             }
         }
@@ -350,11 +395,12 @@ private fun SheetMessage(
 }
 
 @Composable
-private fun SheetMessageButton(action: SheetAction, tag: String) = PocketIonInkButton(
+internal fun SheetMessageButton(action: SheetAction, tag: String) = PocketIonInkButton(
     text = action.text,
     onClick = action.onClick,
     enabled = action.enabled,
     isLoading = action.isLoading,
+    workingLabel = action.workingLabel,
     modifier = Modifier.padding(top = LocalPocketIonStyle.current.spacing.s16).testTag(tag),
 )
 
@@ -391,29 +437,34 @@ internal fun SheetPinned(place: SheetPlace, tag: String, content: @Composable ()
 private const val SKELETON_TABS = 3
 private val NoGap = 0.dp
 
+/** [PocketIonStateCard] in a sheet: straight on it, without card and icon. */
 @Composable
-private fun PlainStateMessage(title: String, message: String?, button: @Composable () -> Unit, modifier: Modifier) {
+internal fun PlainStateMessage(title: String, message: String?, button: @Composable () -> Unit, modifier: Modifier) {
     val style = LocalPocketIonStyle.current
     val spacing = style.spacing
     Column(
         modifier = modifier.fillMaxWidth().padding(horizontal = spacing.s16),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(
-            text = title,
-            style = style.typography.titleMedium.wholeLines(),
-            color = style.colors.inkReading,
-            textAlign = TextAlign.Center,
-            // It takes the place of grey rows, which said nothing: read it out.
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        )
-        if (!message.isNullOrBlank()) {
+        // It takes the place of grey rows, which said nothing: read it out, title and line as one.
+        Column(
+            modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Text(
-                text = message,
-                style = style.typography.bodyMedium.wholeLines(),
-                color = style.colors.inkSecondary,
+                text = title,
+                style = style.typography.titleMedium.wholeLines(),
+                color = style.colors.inkReading,
                 textAlign = TextAlign.Center,
             )
+            if (!message.isNullOrBlank()) {
+                Text(
+                    text = message,
+                    style = style.typography.bodyMedium.wholeLines(),
+                    color = style.colors.inkSecondary,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
         button()
     }

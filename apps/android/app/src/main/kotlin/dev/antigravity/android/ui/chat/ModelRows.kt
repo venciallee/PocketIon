@@ -7,7 +7,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -47,7 +46,6 @@ import dev.antigravity.android.core.ui.components.isLargeText
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
-import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
@@ -143,14 +141,12 @@ internal fun ChosenModelCard(
 @Composable
 internal fun ModelRow(model: CascadeModelConfig, onClick: () -> Unit) {
     val spacing = LocalPocketIonStyle.current.spacing
-    val touches = remember { MutableInteractionSource() }
     val height = if (model.subtitle.isBlank()) spacing.androidRowSingleLineHeight else spacing.androidRowTwoLineHeight
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = height)
-            .antigravityTactilePress(interactionSource = touches, pressedScale = AntigravityMotion.ModelSwitch.PRESS_SCALE)
-            .clickable(interactionSource = touches, indication = null, role = Role.Button, onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .testTag("model-row-${model.modelId}")
             .padding(horizontal = spacing.s16, vertical = spacing.s12),
         verticalAlignment = Alignment.CenterVertically,
@@ -335,22 +331,16 @@ private fun QuotaMetricTile(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
-    val interactionSource = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(style.radii.card)
 
     Surface(
         onClick = onClick,
-        interactionSource = interactionSource,
         shape = shape,
         color = colors.surfacePopover,
         border = if (colors.isDark) null else BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
         shadowElevation = 0.dp,
         modifier = modifier
-            .defaultMinSize(minHeight = spacing.s48 + spacing.s16)
-            .antigravityTactilePress(
-                interactionSource = interactionSource,
-                pressedScale = AntigravityMotion.ModelSwitch.PRESS_SCALE,
-            ),
+            .defaultMinSize(minHeight = spacing.s48 + spacing.s16),
     ) {
         Row(
             modifier = Modifier

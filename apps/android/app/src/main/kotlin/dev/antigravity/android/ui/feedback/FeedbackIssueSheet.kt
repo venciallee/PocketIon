@@ -143,24 +143,18 @@ private fun FeedbackIssueSheetContent(
 }
 
 /** What the button that sends the report says. */
-internal class FeedbackSubmitButton(val text: String, val icon: ImageVector?)
+internal class FeedbackSubmitButton(val text: String, val icon: ImageVector)
 
 private fun FeedbackReport.submitButton(account: String?, language: AppLanguage): FeedbackSubmitButton {
     val opensBrowser = account == null && !canConnect
     val text = when {
-        isSubmitting -> language.t("Posting…", "正在提交…")
         opensBrowser -> language.t("Open on GitHub", "前往 GitHub 提交")
         error?.requiresReconnect == true -> language.t("Connect again", "重新连接 GitHub")
         error != null -> UeWords.retry(language)
         account != null -> language.t("Post issue", "提交 Issue")
         else -> language.t("Continue with GitHub", "连接 GitHub 并提交")
     }
-    val icon = when {
-        isSubmitting -> null
-        opensBrowser -> Icons.Rounded.NorthEast
-        else -> Icons.Rounded.Send
-    }
-    return FeedbackSubmitButton(text, icon)
+    return FeedbackSubmitButton(text, icon = if (opensBrowser) Icons.Rounded.NorthEast else Icons.Rounded.Send)
 }
 
 private fun SheetListScope.writing(report: FeedbackReport) {
@@ -309,7 +303,6 @@ internal fun FeedbackNote(text: String, textAlign: TextAlign = TextAlign.Start) 
 @Composable
 private fun FeedbackButtons(report: FeedbackReport, submit: FeedbackSubmitButton, account: String?, language: AppLanguage) {
     val opensBrowser = account == null && !report.canConnect
-    val canSend = report.draft.canSubmit && !report.isSubmitting
     val isClosedRepository = report.error is FeedbackGitHubError.IssuesDisabled
     Column(verticalArrangement = Arrangement.spacedBy(LocalPocketIonStyle.current.spacing.s12)) {
         FeedbackNote(whereItGoes(account, opensBrowser), textAlign = TextAlign.Center)
@@ -325,7 +318,9 @@ private fun FeedbackButtons(report: FeedbackReport, submit: FeedbackSubmitButton
                 text = submit.text,
                 onClick = report::submit,
                 leadingIcon = submit.icon,
-                enabled = canSend,
+                enabled = report.draft.canSubmit,
+                isLoading = report.isSubmitting,
+                workingLabel = tr("Posting…", "正在提交…"),
                 modifier = Modifier.fillMaxWidth().testTag("btn-feedback-submit"),
             )
         }

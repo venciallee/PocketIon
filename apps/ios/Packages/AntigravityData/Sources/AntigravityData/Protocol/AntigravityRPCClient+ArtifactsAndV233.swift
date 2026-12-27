@@ -2744,7 +2744,8 @@ extension AntigravityRPCClient {
                 files: [],
                 isHostUnsupported: false,
                 unsupportedMessage: nil,
-                errorMessage: userMessage
+                errorMessage: userMessage,
+                failure: SheetListFailure.from(error, channel: channel)
             )
         }
     }
@@ -2891,7 +2892,8 @@ extension AntigravityRPCClient {
                 files: [],
                 isHostUnsupported: false,
                 unsupportedMessage: nil,
-                errorMessage: userMessage
+                errorMessage: userMessage,
+                failure: SheetListFailure.from(error, channel: channel)
             )
         }
     }

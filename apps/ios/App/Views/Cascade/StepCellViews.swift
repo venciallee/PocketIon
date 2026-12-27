@@ -405,7 +405,7 @@ public struct UserPromptContextBubbleView: View {
                     HStack(spacing: PocketIonSpacing.s8) {
                         if retryingStatus?.isRetryingNow == true {
                             PocketIonRingSpinner(
-                                size: 11,
+                                size: PocketIonSpec.Ring.inline,
                                 tint: AntigravityTheme.inkSecondary,
                                 respectsShowDelay: false
                             )
@@ -463,50 +463,43 @@ public struct UserPromptContextBubbleView: View {
             lang.t("Couldn’t send · \(trimmedReason)\(retrySuffix)", "发送失败 · \(trimmedReason)\(retrySuffix)")
         }
 
-        HStack(spacing: PocketIonSpacing.s6) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+        VStack(alignment: .trailing, spacing: PocketIonSpacing.s6) {
+            HStack(spacing: PocketIonSpacing.s6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(PocketIonAccentSlot.coral.textColor)
 
-            Text(summaryLabel)
-                .font(.system(size: 12))
-                .foregroundStyle(PocketIonAccentSlot.coral.textColor)
-                .multilineTextAlignment(.trailing)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("step-user-failed-reason")
-
-            // Sent again, it would fail again: a message with a skill that is gone is edited instead.
-            if let sendAgain = missingSkill == nil ? onRetryFailedSend : onEditFailedSend {
-                Text("·")
+                Text(summaryLabel)
                     .font(.system(size: 12))
                     .foregroundStyle(PocketIonAccentSlot.coral.textColor)
-                Button {
-                    AntigravityHaptics.selection()
-                    sendAgain()
-                } label: {
-                    Text(missingSkill == nil ? lang.t("Retry", "重试") : PocketIonWords.edit(lang))
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(PocketIonAccentSlot.coral.textColor)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier(missingSkill == nil ? "btn-user-failed-retry" : "btn-user-failed-edit")
+                    .multilineTextAlignment(.trailing)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("step-user-failed-reason")
             }
 
-            if let onDismissFailedSend {
-                Text("·")
-                    .font(.system(size: 12))
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-                Button {
-                    AntigravityHaptics.selection()
-                    onDismissFailedSend()
-                } label: {
-                    Text(lang.t("Delete", "删除"))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
+            HStack(spacing: PocketIonSpacing.s8) {
+                if let onDismissFailedSend {
+                    PocketIonCapsuleButton(
+                        lang.t("Delete", "删除"),
+                        role: .quietDestructive,
+                        size: .compact,
+                        accessibilityIdentifier: "btn-user-failed-dismiss",
+                        action: onDismissFailedSend
+                    )
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("btn-user-failed-dismiss")
+
+                // Sent again, it would fail again: a message with a skill that is gone is edited instead.
+                if let sendAgain = missingSkill == nil ? onRetryFailedSend : onEditFailedSend {
+                    PocketIonCapsuleButton(
+                        missingSkill == nil ? lang.t("Retry", "重试") : PocketIonWords.edit(lang),
+                        systemImage: missingSkill == nil ? "arrow.clockwise" : "pencil",
+                        role: .secondary,
+                        size: .compact,
+                        accessibilityIdentifier: missingSkill == nil ? "btn-user-failed-retry" : "btn-user-failed-edit",
+                        action: sendAgain
+                    )
+                }
             }
         }
         .padding(.trailing, 2)
@@ -633,10 +626,14 @@ private struct AssistantMessageFooterRow: View {
 
                 if !forkTargets.isEmpty {
                     if isForking {
-                        PocketIonRingSpinner(size: 13, tint: AntigravityTheme.inkSecondary, respectsShowDelay: false)
-                            .frame(width: Self.hitWidth, height: Self.buttonSize)
-                            .accessibilityLabel(lang.t("Creating Fork...", "正在分叉对话…"))
-                            .accessibilityIdentifier("btn-assistant-fork-\(stepIndex)")
+                        PocketIonRingSpinner(
+                            size: PocketIonSpec.Ring.inline,
+                            tint: AntigravityTheme.inkSecondary,
+                            respectsShowDelay: false,
+                            label: lang.t("Creating Fork...", "正在分叉对话…")
+                        )
+                        .frame(width: Self.hitWidth, height: Self.buttonSize)
+                        .accessibilityIdentifier("btn-assistant-fork-\(stepIndex)")
                     } else {
                         Menu {
                             ForEach(forkTargets, id: \.self) { target in
@@ -799,7 +796,7 @@ public struct CollapsibleThoughtRowView: View {
                     Group {
                         if isStreaming {
                             PocketIonRingSpinner(
-                                size: 14,
+                                size: PocketIonSpec.Ring.inline,
                                 tint: AntigravityTheme.inkReading,
                                 respectsShowDelay: false
                             )
@@ -897,7 +894,7 @@ public struct EmbeddedImplementationPlanCardView: View {
                 )
             }
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.94))
+        .buttonStyle(.pocketIonRow)
         .accessibilityIdentifier("card-artifact-plan")
     }
 }
@@ -1037,7 +1034,7 @@ public struct SevenSegmentTaskProgressCardView: View {
                     if let status = taskStatus?.trimmingCharacters(in: .whitespacesAndNewlines), !status.isEmpty {
                         HStack(spacing: PocketIonSpacing.s8) {
                             PocketIonRingSpinner(
-                                size: 12,
+                                size: PocketIonSpec.Ring.inline,
                                 tint: AntigravityTheme.inkReading,
                                 respectsShowDelay: false
                             )
@@ -1084,7 +1081,7 @@ public struct SevenSegmentTaskProgressCardView: View {
             PocketIonStatusDot(slot: .amber, diameter: 8)
                 .frame(width: 14)
         case .inProgress:
-            PocketIonRingSpinner(size: 13, tint: AntigravityTheme.inkReading, respectsShowDelay: false)
+            PocketIonRingSpinner(size: PocketIonSpec.Ring.inline, tint: AntigravityTheme.inkReading, respectsShowDelay: false)
                 .frame(width: 14)
         case .pending:
             Circle()
@@ -1731,13 +1728,12 @@ private struct StepsLineRingView: View {
     let isAnimated: Bool
 
     var body: some View {
-        AntigravityRunningArcIndicatorView(
+        // The rail is drawn to this size.
+        PocketIonRingSpinner(
             isAnimated: isAnimated,
             size: StepsRailMetrics.lineRingSize,
             tint: AntigravityTheme.inkSecondary
         )
-        .frame(width: StepsRailMetrics.lineRingSize, height: StepsRailMetrics.lineRingSize)
-        .accessibilityHidden(true)
     }
 }
 
@@ -3523,7 +3519,7 @@ public struct CascadeStepCellView: View {
                             .contentShape(Rectangle())
                         }
                     }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.94))
+                    .buttonStyle(.pocketIonRow)
                 }
 
             case .viewFile, .listDirectory, .viewContentChunk:

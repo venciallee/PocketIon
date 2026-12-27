@@ -134,9 +134,12 @@ internal struct ProgressiveCodePreviewView: View {
         let metrics = MarkdownTextStyle.code.metrics(at: textSize)
         VStack(alignment: .leading, spacing: 0) {
             if isPreparing && blocks.isEmpty {
-                PocketIonRingSpinner(size: 18, tint: AntigravityTheme.inkSecondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityLabel(lang.t("Loading", "正在加载"))
+                PocketIonRingSpinner(
+                    size: PocketIonSpec.Ring.alone,
+                    tint: AntigravityTheme.inkSecondary,
+                    label: PocketIonWords.loading(lang.t("the text", "文本"), lang)
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView([.vertical, .horizontal]) {
                     LazyVStack(alignment: .leading, spacing: metrics.lineSpacing) {
@@ -150,6 +153,7 @@ internal struct ProgressiveCodePreviewView: View {
                         }
                     }
                     .padding(.horizontal, 16)
+                    .padding(.top, TopBarPolicy.contentTop())
                     .padding(.bottom, 16)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -184,39 +188,25 @@ internal struct ProgressiveCodePreviewView: View {
                     .monospacedDigit()
                     .foregroundStyle(AntigravityTheme.inkMuted)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if isLoadingRemoteMore {
-                    PocketIonRingSpinner(size: 14, tint: AntigravityTheme.inkSecondary, respectsShowDelay: false)
-                        .frame(minHeight: 44)
-                } else if hasMoreLocalLines {
-                    footerButton(lang.t("Load more", "加载更多")) {
+                if hasMoreLocalLines, !isLoadingRemoteMore {
+                    EmbedFooterButton(title: lang.t("Load more", "加载更多")) {
                         visibleLineLimit += Self.localPageStepLines
                     }
                     if totalLines - displayedLineCount > Self.localPageStepLines {
-                        footerButton(lang.t("Show all", "显示全部")) {
+                        EmbedFooterButton(title: lang.t("Show all", "显示全部")) {
                             visibleLineLimit = totalLines
                         }
                     }
-                } else if hasMoreRemoteBytes, onLoadMoreRemote != nil {
-                    footerButton(
-                        remoteLoadFailed ? PocketIonWords.retry(lang) : lang.t("Load more", "加载更多"),
+                } else if isLoadingRemoteMore || hasMoreRemoteBytes, onLoadMoreRemote != nil {
+                    EmbedFooterButton(
+                        title: remoteLoadFailed ? PocketIonWords.retry(lang) : lang.t("Load more", "加载更多"),
+                        isLoading: isLoadingRemoteMore,
                         action: loadMoreRemote
                     )
                 }
             }
             .padding(.horizontal, 16)
         }
-    }
-
-    private func footerButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(verbatim: title)
-                .markdownText(.cell, weight: .medium)
-                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                .fixedSize()
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     private var footerText: String {
@@ -239,14 +229,12 @@ internal struct ProgressiveCodePreviewView: View {
     private func loadMoreRemote() {
         guard !isLoadingRemoteMore, let onLoadMoreRemote else { return }
         isLoadingRemoteMore = true
-        remoteLoadFailed = false
         Task {
             let didLoad = await onLoadMoreRemote()
             isLoadingRemoteMore = false
+            remoteLoadFailed = !didLoad
             if didLoad {
                 visibleLineLimit += Self.localPageStepLines
-            } else {
-                remoteLoadFailed = true
             }
         }
     }
@@ -266,6 +254,34 @@ internal struct ProgressiveCodePreviewView: View {
             start = end
         }
         return (blocks, lines.count)
+    }
+}
+
+/// `Load more`, `Show all` and `Retry` under a long file.
+private struct EmbedFooterButton: View {
+    let title: String
+    var isLoading = false
+    let action: () -> Void
+
+    @State private var showsRing = false
+
+    var body: some View {
+        Button {
+            guard WorkingButton.takesTaps(isEnabled: true, isWorking: isLoading) else { return }
+            action()
+        } label: {
+            PocketIonWorkingLabel(showsRing: showsRing, tint: AntigravityTheme.accentPeriwinkle) {
+                Text(verbatim: title)
+                    .markdownText(.cell, weight: .medium)
+                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                    .fixedSize()
+            }
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(AntigravityTactileButtonStyle())
+        .pocketIonWorking(isLoading, showsRing: $showsRing)
+        .accessibilityLabel(title)
     }
 }
 
@@ -350,7 +366,7 @@ internal struct EmbedFullScreenModalView: View {
                 closeIdentifier: "embed-fullscreen-done",
                 shareIdentifier: "embed-fullscreen-share",
                 onShare: resource == nil ? nil : { share() },
-                extra: { if resource != nil { moreMenu } },
+                menu: { if resource != nil { moreMenu } },
                 content: { content }
             )
             .sheet(item: $shared) { file in
@@ -392,12 +408,7 @@ internal struct EmbedFullScreenModalView: View {
                 }
             }
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: PocketIonSpec.Icon.bar, weight: .semibold))
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .frame(width: PocketIonSpec.Button.bar, height: PocketIonSpec.Button.bar)
-                .antigravityLiquidGlass(in: Circle(), isInteractive: true)
-                .contentShape(Circle())
+            PocketIonPageBarButtonFace(systemImage: "ellipsis")
         }
         .accessibilityLabel(lang.t("More options", "更多操作"))
     }
@@ -413,9 +424,12 @@ internal struct EmbedFullScreenModalView: View {
                 onRetry: nil
             ))
         } else if isLoading {
-            PocketIonRingSpinner(size: 18, tint: AntigravityTheme.inkSecondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityLabel(lang.t("Loading \(title)", "正在加载 \(title)"))
+            PocketIonRingSpinner(
+                size: PocketIonSpec.Ring.alone,
+                tint: AntigravityTheme.inkSecondary,
+                label: PocketIonWords.loading(title, lang)
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             notice(MarkdownUnavailableRow(
                 name: title,
@@ -426,7 +440,9 @@ internal struct EmbedFullScreenModalView: View {
     }
 
     private func notice(_ row: some View) -> some View {
-        row.padding(.horizontal, 16)
+        row
+            .padding(.horizontal, 16)
+            .padding(.top, TopBarPolicy.contentTop())
     }
 
     @ViewBuilder
@@ -447,6 +463,7 @@ internal struct EmbedFullScreenModalView: View {
                 isDarkMode: colorScheme == .dark,
                 measuredHeight: $unusedHeight
             )
+            .padding(.top, TopBarPolicy.contentTop())
             .ignoresSafeArea(edges: .bottom)
         } else if resource.isVideo, resource.binaryData != nil || remoteURL != nil {
             SandboxedVideoPlayerView(
@@ -455,6 +472,7 @@ internal struct EmbedFullScreenModalView: View {
                 fileNameHint: MarkdownLinkFormatting.shortFileBadge(src)
             )
             .background(Color.black)
+            .padding(.top, TopBarPolicy.contentTop())
         } else if resource.isAudio, resource.binaryData != nil || remoteURL != nil {
             notice(InlineAudioPlayerCardView(title: title, binaryData: resource.binaryData, remoteURL: remoteURL))
         } else if let remoteURL {
@@ -465,9 +483,11 @@ internal struct EmbedFullScreenModalView: View {
                 isDarkMode: colorScheme == .dark,
                 measuredHeight: $unusedHeight
             )
+            .padding(.top, TopBarPolicy.contentTop())
             .ignoresSafeArea(edges: .bottom)
         } else if resource.isPDF, let data = resource.binaryData {
             SandboxedPDFPreviewView(data: data)
+                .padding(.top, TopBarPolicy.contentTop())
                 .ignoresSafeArea(edges: .bottom)
         } else if resource.isDocument, let data = resource.binaryData, !data.isEmpty {
             notice(
@@ -491,6 +511,7 @@ internal struct EmbedFullScreenModalView: View {
                 ScrollView {
                     MarkdownMermaidCardView(source: text)
                         .padding(.horizontal, 16)
+                        .padding(.top, TopBarPolicy.contentTop())
                 }
             } else if MarkdownEmbedKind.detect(from: src) == .markdown {
                 AntigravityMarkdownDocumentView(
@@ -498,7 +519,7 @@ internal struct EmbedFullScreenModalView: View {
                     variant: .assistant,
                     store: store,
                     horizontalPadding: 16,
-                    topInset: 0,
+                    topInset: TopBarPolicy.contentTop(),
                     bottomInset: 24
                 )
             } else {
@@ -879,9 +900,7 @@ internal struct SandboxedVideoPlayerView: View {
             if let player {
                 VideoPlayer(player: player)
             } else {
-                ProgressView()
-                    .tint(AntigravityTheme.accentPeriwinkle)
-                    .accessibilityLabel(PocketIonWords.loading(fileNameHint, lang))
+                PocketIonRingSpinner(size: PocketIonSpec.Ring.alone, label: PocketIonWords.loading(fileNameHint, lang))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -960,7 +979,7 @@ internal struct QuickLookDocumentLauncher<Label: View>: View {
             } label: {
                 label
             }
-            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 1, pressedOpacity: 0.6))
+            .buttonStyle(.pocketIonRow)
             if didFail {
                 Text(PocketIonWords.couldnt(lang.t("open the document", "打开文档"), lang))
                     .markdownText(.footnote)

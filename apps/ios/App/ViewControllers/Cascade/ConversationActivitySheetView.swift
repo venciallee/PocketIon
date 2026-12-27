@@ -39,10 +39,13 @@ public struct ConversationActivitySheetView: View {
     @State private var runningTasks: [BackgroundTaskItem]?
     @State private var runningTasksCascadeId: String?
     @State private var taskFailure: SheetListFailure?
+    /// The conversation whose tasks the computer was asked for. Before that nobody knows that there are none.
+    @State private var tasksAnsweredFor: String?
     /// The conversation whose swarm was asked for: there is one, there is none, or `swarmBoardFailure` says what went wrong.
     @State private var swarmAnsweredFor: String?
-    /// What failed before Retry was tapped. Set until the answer is there.
-    @State private var retriedBody: SheetListState.Body?
+    /// From the tap on Retry until the answer is there.
+    @State private var isRetrying = false
+    @State private var isShowingSignIn = false
 
     public init(
         store: AntigravitySessionStore,
@@ -106,22 +109,26 @@ public struct ConversationActivitySheetView: View {
         return taskFailure ?? (snapshot.hasAnyActivity ? nil : swarmFailure)
     }
 
-    private var isRetrying: Bool { retriedBody != nil }
-
-    /// Nothing is stored of the swarm, and the computer hasn't said whether there is one.
-    private var isWaitingForSwarm: Bool {
-        guard isAboutSwarm, !snapshot.hasAnyActivity else { return false }
+    /// Nothing is on the phone, and the computer hasn't said whether there is something.
+    private var isWaiting: Bool {
+        guard !snapshot.hasAnyActivity else { return false }
         if isRetrying || showcase == .loading { return true }
         guard !isOffline, failure == nil, !store.isVerificationMode else { return false }
-        return swarmAnsweredFor != store.activeCascadeId || store.isRefreshingSwarmBoard
+        if isAboutSwarm { return swarmAnsweredFor != store.activeCascadeId || store.isRefreshingSwarmBoard }
+        return asksForTasks && tasksAnsweredFor != store.activeCascadeId
     }
 
-    /// The tasks come from the conversation, which is on the phone already, so there is nothing to wait for. Only Retry
-    /// shows that it is asking again. A swarm comes from the computer.
+    /// Only a computer has a list of what runs on it.
+    private var asksForTasks: Bool {
+        !store.isVerificationMode && store.activeSummary?.isCloud == false
+    }
+
+    /// Tasks that are in the conversation are on the phone already, so there is nothing to wait for. Only Retry shows that
+    /// it is asking again.
     private var listState: SheetListState {
         .of(
             hasRows: snapshot.hasAnyActivity,
-            isLoading: snapshot.hasAnyActivity ? isRetrying : isWaitingForSwarm,
+            isLoading: snapshot.hasAnyActivity ? isRetrying : isWaiting,
             isOffline: isOffline,
             failure: failure,
             what: isAboutSwarm
@@ -139,7 +146,7 @@ public struct ConversationActivitySheetView: View {
     }
 
     private func loadRunningTasks() async {
-        guard !store.isVerificationMode, store.activeSummary?.isCloud == false else { return }
+        guard asksForTasks else { return }
         let cascadeId = store.activeCascadeId
         if runningTasksCascadeId != cascadeId {
             runningTasks = nil
@@ -152,9 +159,13 @@ public struct ConversationActivitySheetView: View {
             runningTasks = tasks
             taskFailure = nil
         } catch {
-            guard !Task.isCancelled, !SheetListFailure.isCancellation(error) else { return }
-            taskFailure = SheetListFailure.from(error, channel: store.activeHost.channel)
+            guard !Task.isCancelled else { return }
+            if !SheetListFailure.isCancellation(error) {
+                let channel = store.connectionChannel(of: store.activeSummary?.originInstanceUuid)
+                taskFailure = SheetListFailure.from(error, channel: channel)
+            }
         }
+        tasksAnsweredFor = cascadeId
     }
 
     private func loadSwarm(forceRefresh: Bool) async {
@@ -166,12 +177,12 @@ public struct ConversationActivitySheetView: View {
 
     private func retry() {
         guard !isRetrying else { return }
-        retriedBody = listState.body
+        isRetrying = true
         Task {
-            if store.isOpenConversationOffline { await store.reconnectNow() }
+            await store.reachConversationComputer()
             if isAboutSwarm || !snapshot.hasAnyActivity { await loadSwarm(forceRefresh: true) }
             await loadRunningTasks()
-            retriedBody = nil
+            isRetrying = false
         }
     }
 
@@ -203,6 +214,7 @@ public struct ConversationActivitySheetView: View {
             guard !Task.isCancelled else { return }
             await loadRunningTasks()
         }
+        .googleSignInSheet(isPresented: $isShowingSignIn, store: store, onSignedIn: retry)
     }
 
     private var sheet: some View {
@@ -213,20 +225,21 @@ public struct ConversationActivitySheetView: View {
             header: .title(rootNavigationTitle),
             action: refreshSwarm,
             state: sheetState(listState.body),
-            // The tasks are on the phone, so there are grey rows for a swarm only.
-            skeleton: isAboutSwarm ? .init("Swarm") : nil,
-            lastRow: PocketIonSheetLastRow(listState.lastRow, retry: retry),
-            identifiers: .init(close: "btn-activity-close", action: "btn-swarm-refresh", failed: "activity-failed"),
+            skeleton: .init(isAboutSwarm ? "Swarm" : lang.t("background tasks", "后台任务")),
+            lastRow: PocketIonSheetLastRow(listState.lastRow, signIn: signIn, retry: retry),
+            identifiers: .init(
+                close: "btn-activity-close",
+                action: "btn-swarm-refresh",
+                empty: "activity-empty-state",
+                emptyAction: "btn-swarm-empty-refresh",
+                failed: "activity-failed"
+            ),
             onClose: { store.presentedSheet = nil }
         ) {
             if snapshot.showsTabSwitcher {
                 PocketIonSheetTabs(tabs(snapshot), selection: $selectedTab, identifier: "activity-tabs")
             }
-            if !snapshot.hasAnyActivity {
-                EmptyActivity(lang: lang, isAboutSwarm: isAboutSwarm) {
-                    Task { await loadSwarm(forceRefresh: true) }
-                }
-            } else if effectiveTab == .swarm {
+            if effectiveTab == .swarm {
                 swarmTopologySection
             } else {
                 ActivityTaskSections(snapshot: snapshot, isOffline: isOffline, showsFinished: $showsFinished) { task in
@@ -236,17 +249,29 @@ public struct ConversationActivitySheetView: View {
         }
     }
 
-    /// Without tasks the sheet says it in its own words, unless something went wrong.
+    private var signIn: (() -> Void)? {
+        store.asksForGoogleSignIn(failure) ? { isShowingSignIn = true } : nil
+    }
+
     private func sheetState(_ body: SheetListState.Body) -> PocketIonSheetState {
-        // After Retry the card stays until the answer, also when the computer is back before its tasks are.
-        let shown = snapshot.hasAnyActivity || isAboutSwarm ? body : retriedBody ?? body
-        switch shown {
+        switch body {
         case .loading:
             return .loading
         case .failed(let title, let message):
-            return .failed(title: title, message: message, isRetrying: isRetrying, retry: retry)
-        case .content, .empty:
+            return .failed(title: title, message: message, signIn: signIn, retry: retry)
+        case .content:
             return .content
+        case .empty where isAboutSwarm:
+            return .empty(
+                title: PocketIonWords.noneYet(lang.t("Swarm", " Swarm"), lang),
+                message: lang.t("Type /swarm to start one.", "输入 /swarm 即可开始。"),
+                action: PocketIonSheetAction(lang.t("Refresh", "刷新")) { Task { await loadSwarm(forceRefresh: true) } }
+            )
+        case .empty:
+            return .empty(
+                title: PocketIonWords.noneYet(lang.t("background tasks", "后台任务"), lang),
+                message: lang.t("Commands show up here while they run.", "命令运行时会显示在这里。")
+            )
         }
     }
 
@@ -498,7 +523,7 @@ public struct ConversationActivitySheetView: View {
                 .frame(maxWidth: .infinity, minHeight: 118, alignment: .topLeading)
             }
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.975, pressedOpacity: 0.90))
+        .buttonStyle(.pocketIonRow)
         .accessibilityIdentifier("swarm-member-\(member.name)")
     }
 
@@ -851,7 +876,7 @@ internal struct ChatHeaderActivityMenuCluster<MenuContent: View>: View {
                         .frame(minHeight: 36)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.94, pressedOpacity: 0.88))
+                    .buttonStyle(AntigravityTactileButtonStyle())
                     .accessibilityLabel(
                         lang.t(
                             "Background tasks and Swarm (\(activity.badgeCount))",
@@ -964,54 +989,5 @@ internal struct ChatHeaderActivityToolbarButton: View {
             }
             .accessibilityIdentifier("toolbar-chat-activity")
         }
-    }
-}
-
-/// No task and no swarm, and what would be here.
-private struct EmptyActivity: View {
-    let lang: AppLanguage
-    let isAboutSwarm: Bool
-    let refresh: () -> Void
-
-    var body: some View {
-        VStack(spacing: PocketIonSpacing.s12) {
-            AntigravityBrandMark(size: 36)
-            Text(
-                isAboutSwarm
-                    ? lang.t("No active Swarm found", "暂未检测到活跃的 Swarm")
-                    : lang.t("No background tasks yet", "暂无后台任务")
-            )
-            .pocketIonFont(.headline, maxPointSize: 20)
-            .foregroundStyle(AntigravityTheme.inkReading)
-            Text(
-                isAboutSwarm
-                    ? lang.t(
-                        "Start a /swarm conversation or tap Refresh to load the latest roster and board posts.",
-                        "发起 /swarm 协作或点击刷新以拉取最新的成员状态与共享讨论板。"
-                    )
-                    : lang.t(
-                        "Shell commands, subagents, workflows and the agents of a swarm in this conversation show up here.",
-                        "当前对话运行的终端命令、子 Agent、工作流与多 Agent 协作状态会显示在这里。"
-                    )
-            )
-            .pocketIonFont(.footnote, maxPointSize: 16)
-            .foregroundStyle(AntigravityTheme.inkSecondary)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, PocketIonSpacing.s28)
-
-            if isAboutSwarm {
-                PocketIonCapsuleButton(
-                    lang.t("Refresh Swarm", "刷新 Swarm"),
-                    systemImage: "arrow.clockwise",
-                    role: .secondary,
-                    size: .regular,
-                    accessibilityIdentifier: "btn-swarm-empty-refresh",
-                    action: refresh
-                )
-                .padding(.top, PocketIonSpacing.s4)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityIdentifier("activity-empty-state")
     }
 }

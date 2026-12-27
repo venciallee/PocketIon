@@ -364,12 +364,12 @@ public struct RemotePairingViewController: View {
                 .frame(maxWidth: .infinity)
             }
             .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s10)
+            .padding(.top, TopBarPolicy.contentTop())
             .padding(.bottom, PocketIonSpacing.s28)
         }
         .antigravitySoftTopScrollEdge()
         .safeAreaInset(edge: .top, spacing: 0) {
-            settingsRootTopBar
+            settingsBar
         }
         .toolbar {
             if duoLayout.usesVerticalSystemBar {
@@ -547,7 +547,7 @@ public struct RemotePairingViewController: View {
     // MARK: - Top Bars (Boards 121–127)
 
     /// Scan QR lives in Hosts & Connection, where a host is added; the page's own bar is Back and the title.
-    private var settingsRootTopBar: some View {
+    private var settingsBar: some View {
         PocketIonPageBar(title: lang.t("Settings", "设置")) {
             AntigravityBackButton(
                 diameter: PocketIonMetrics.GlassControl.iconButtonSize,
@@ -562,34 +562,6 @@ public struct RemotePairingViewController: View {
                     store.activeRoute = .tabRoot
                 }
             }
-        }
-    }
-
-    @ViewBuilder
-    private func subpageCenteredTopBar(title: String, onBack: @escaping () -> Void) -> some View {
-        if !duoLayout.usesVerticalSystemBar {
-            ZStack {
-                Text(title)
-                    .pocketIonFont(.headline, maxPointSize: 20)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1)
-                    .padding(.horizontal, 56)
-                    .accessibilityAddTraits(.isHeader)
-
-                HStack {
-                    AntigravityBackButton(
-                        diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                        accessibilityLabel: lang.t("Back", "返回"),
-                        accessibilityIdentifier: "btn-settings-subpage-back",
-                        action: onBack
-                    )
-                    Spacer()
-                }
-            }
-            .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s6)
-            .padding(.bottom, PocketIonSpacing.s6)
-            .antigravityTopChromeBackdrop(fadeHeight: 6)
         }
     }
 
@@ -790,7 +762,7 @@ public struct RemotePairingViewController: View {
                 }
             }
             .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s4)
+            .padding(.top, TopBarPolicy.contentTop())
             .padding(.bottom, PocketIonSpacing.s28)
             .antigravityPullToRefreshStyle(isEnabled: subpage == .hosts)
         }
@@ -801,8 +773,15 @@ public struct RemotePairingViewController: View {
         .antigravitySoftTopScrollEdge()
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
         .safeAreaInset(edge: .top, spacing: 0) {
-            subpageCenteredTopBar(title: title) {
-                activeSubpage = nil
+            // The subpages hide the system's bar, also the vertical one, so Back is always here.
+            PocketIonPageBar(title: title, keepsButtonsBesideSystemBar: true) {
+                AntigravityBackButton(
+                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                    accessibilityLabel: lang.t("Back", "返回"),
+                    accessibilityIdentifier: "btn-settings-subpage-back"
+                ) {
+                    activeSubpage = nil
+                }
             }
         }
         .toolbar(.hidden, for: .navigationBar)
@@ -875,30 +854,7 @@ public struct RemotePairingViewController: View {
 
         // 1. Hosts Section Eyebrow
         PocketIonSectionEyebrow(lang.t("Hosts", "主机")) {
-            Button {
-                AntigravityHaptics.selection()
-                Task {
-                    await store.refreshAvailableRelayHosts(verifyEndToEnd: true)
-                }
-            } label: {
-                HStack(spacing: PocketIonSpacing.s4) {
-                    if store.isRefreshingRelayHosts {
-                        PocketIonRingSpinner(
-                            isLoading: true,
-                            size: PocketIonMetrics.Progress.inlineRingSize - 2,
-                            tint: AntigravityTheme.inkSecondary
-                        )
-                        Text(lang.t("Refreshing…", "刷新中…"))
-                    } else {
-                        Text(lang.t("Pull to refresh", "下拉刷新"))
-                    }
-                }
-                .pocketIonFont(.footnote, maxPointSize: 15)
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-            }
-            .buttonStyle(.plain)
-            .disabled(store.isRefreshingRelayHosts)
-            .accessibilityIdentifier("btn-refresh-hosts")
+            HostsRefreshButton(store: store, lang: lang)
         }
 
         // 2. Unified Grouped Hosts Card (Board 124 1:1)
@@ -1212,7 +1168,7 @@ public struct RemotePairingViewController: View {
                     if isDeletingThisHost || isRefreshingThisHost {
                         PocketIonRingSpinner(
                             isLoading: true,
-                            size: PocketIonMetrics.Progress.inlineRingSize,
+                            size: PocketIonSpec.Ring.row,
                             tint: AntigravityTheme.brandRingStroke
                         )
                     } else if isSelected {
@@ -1288,7 +1244,7 @@ public struct RemotePairingViewController: View {
                 if store.isConnectingToBackend || store.isSwitchingHost {
                     PocketIonRingSpinner(
                         isLoading: true,
-                        size: PocketIonMetrics.Progress.inlineRingSize,
+                        size: PocketIonSpec.Ring.inline,
                         tint: slot.glyphColor
                     )
                 } else {
@@ -1531,7 +1487,7 @@ public struct RemotePairingViewController: View {
                         .frame(maxWidth: .infinity)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.97))
+                    .buttonStyle(.pocketIonRow)
                     .accessibilityIdentifier(appearanceModeAccessibilityId(for: mode))
                     .accessibilityAddTraits(isSelected ? [.isSelected] : [])
                     .accessibilityValue(isSelected ? "selected" : "unselected")
@@ -1889,20 +1845,14 @@ public struct RemotePairingViewController: View {
                                 .foregroundStyle(AntigravityTheme.inkSecondary)
                         }
                         Spacer()
-                        Button(role: .destructive) {
-                            AntigravityHaptics.lightImpact()
+                        PocketIonCapsuleButton(
+                            lang.t("Disconnect", "断开"),
+                            role: .destructive,
+                            size: .compact,
+                            accessibilityIdentifier: "btn-settings-github-disconnect"
+                        ) {
                             githubService.disconnect()
-                        } label: {
-                            Text(lang.t("Disconnect", "断开"))
-                                .pocketIonFont(.caption1, maxPointSize: 13)
-                                .fontWeight(.semibold)
-                                .foregroundStyle(PocketIonAccentSlot.coral.textColor)
-                                .padding(.horizontal, PocketIonSpacing.s10)
-                                .padding(.vertical, PocketIonSpacing.s6)
-                                .background(PocketIonAccentSlot.coral.softCarrierFill, in: Capsule())
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("btn-settings-github-disconnect")
                     }
                     .padding(.horizontal, PocketIonSpacing.s16)
                     .padding(.vertical, PocketIonSpacing.s10)
@@ -2146,5 +2096,34 @@ public struct RemotePairingViewController: View {
 
         // 2. First-time pairing -> automatically present Google Sign-In sheet (`WKWebView`)
         presentModalSheet(.googleSignIn)
+    }
+}
+
+/// `Pull to refresh` over the list of computers. A tap does the same.
+private struct HostsRefreshButton: View {
+    let store: AntigravitySessionStore
+    let lang: AppLanguage
+    @State private var showsRing = false
+
+    var body: some View {
+        let isWorking = store.isRefreshingRelayHosts
+        let title = lang.t("Pull to refresh", "下拉刷新")
+        let touchShape = Rectangle().pocketIonTouchTarget(height: PocketIonTypography.Style.footnote.lineHeight)
+        Button {
+            guard WorkingButton.takesTaps(isEnabled: true, isWorking: isWorking) else { return }
+            AntigravityHaptics.selection()
+            Task { await store.refreshAvailableRelayHosts(verifyEndToEnd: true) }
+        } label: {
+            PocketIonWorkingLabel(showsRing: showsRing, tint: AntigravityTheme.inkSecondary) {
+                Text(title)
+                    .pocketIonFont(.footnote, maxPointSize: 15)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+            }
+            .contentShape(touchShape)
+        }
+        .buttonStyle(AntigravityTactileButtonStyle())
+        .pocketIonWorking(isWorking, showsRing: $showsRing, touchShape: touchShape)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier("btn-refresh-hosts")
     }
 }

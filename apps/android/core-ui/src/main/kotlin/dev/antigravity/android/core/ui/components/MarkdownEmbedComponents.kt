@@ -76,6 +76,9 @@ import dev.antigravity.shared.model.EmbedSignInException
 import dev.antigravity.shared.model.FileTypeIconKind
 import dev.antigravity.shared.model.FileTypeIconResolver
 import dev.antigravity.shared.model.ResolvedEmbedResource
+import dev.antigravity.shared.model.TopBarPolicy
+import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 import java.io.File
 import java.text.NumberFormat
 import java.util.UUID
@@ -957,6 +960,7 @@ private fun EmbedFullScreen(load: EmbedLoad, uri: String, explicitTitle: String?
     PocketIonFullScreenFrame(
         title = name,
         subtitle = subtitle,
+        titleOverflow = TextOverflow.MiddleEllipsis,
         onClose = onDismiss,
         closeTag = "embed-close",
         containerTag = "dialog-remote-artifact-preview",
@@ -1011,7 +1015,8 @@ private fun EmbedFullScreen(load: EmbedLoad, uri: String, explicitTitle: String?
                 )
 
                 load.isWaiting -> PocketIonBrandRingSpinner(
-                    size = 24.dp,
+                    size = UeSpec.Ring.ALONE.dp,
+                    label = UeWords.loading(name, LocalAppLanguage.current),
                     modifier = Modifier.align(Alignment.Center),
                 )
 
@@ -1020,7 +1025,9 @@ private fun EmbedFullScreen(load: EmbedLoad, uri: String, explicitTitle: String?
                     reason = embedHostReason(load.refusal),
                     actionLabel = if (LocalEmbedResourceResolver.current != null) tr("Retry", "重试") else null,
                     onAction = load::retry,
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp)
+                        .padding(top = TopBarPolicy.contentTop().dp, bottom = 16.dp),
                 )
             }
         }
@@ -1055,7 +1062,10 @@ private fun EmbedFullScreenContent(
                 remoteUrl = if (html == null) resource.uri else null,
                 isDarkMode = colors.isDark,
                 allowInternalScroll = true,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = TopBarPolicy.contentTop().dp)
+                    .testTag("embed-full-page"),
             )
         }
 
@@ -1063,7 +1073,9 @@ private fun EmbedFullScreenContent(
             binaryData = bytes,
             remoteUrl = resource.uri.takeIf { isOnWeb },
             fileNameHint = name,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = TopBarPolicy.contentTop().dp),
         )
 
         text != null && !resource.isMermaid && ResolvedEmbedResource.fileCategory(uri) != EmbedFileCategory.MARKDOWN ->
@@ -1072,7 +1084,12 @@ private fun EmbedFullScreenContent(
         text != null && !resource.isMermaid && !resource.isImage && !resource.isAudio && !resource.isPdf ->
             PocketIonMarkdownDocumentLazyList(
                 markdown = text,
-                contentPadding = PaddingValues(LocalPocketIonStyle.current.spacing.s16),
+                contentPadding = PaddingValues(
+                    start = LocalPocketIonStyle.current.spacing.s16,
+                    end = LocalPocketIonStyle.current.spacing.s16,
+                    top = TopBarPolicy.contentTop().dp,
+                    bottom = LocalPocketIonStyle.current.spacing.s16,
+                ),
                 modifier = Modifier.fillMaxSize(),
             )
 
@@ -1080,7 +1097,8 @@ private fun EmbedFullScreenContent(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
+                .padding(horizontal = 16.dp)
+                .padding(top = TopBarPolicy.contentTop().dp, bottom = 16.dp),
         ) {
             when {
                 resource.isImage && bytes != null -> MarkdownInlineImageCard(

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -33,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -55,6 +57,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.components.AntigravityMaterialElevatedPopupSurface
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
+import dev.antigravity.android.core.ui.components.PocketIonSkeletonListCard
 import dev.antigravity.android.core.ui.components.TimedLine
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -75,8 +78,8 @@ private val TileCorner = 9.dp
 
 /** What stands at the end of the hint line. */
 internal sealed interface SuggestionTrailing {
-    /** A ring: more may come. */
-    data class Working(val tag: String) : SuggestionTrailing
+    /** A ring: more [what] may come. */
+    data class Working(val what: String, val tag: String) : SuggestionTrailing
 
     data class Retry(val tag: String, val onClick: () -> Unit) : SuggestionTrailing
 }
@@ -89,8 +92,12 @@ internal class SuggestionNotice(
     val onRetry: (() -> Unit)? = null,
 )
 
-/** The line that stands in for the rows, while there are none. */
-internal class SuggestionEmptyLine(val text: String, val tag: String)
+/** What stands in for the rows, while there are none: one line, or grey rows while it isn't known whether there are any. */
+internal sealed interface SuggestionEmptyLine {
+    class Says(val text: String, val tag: String) : SuggestionEmptyLine
+
+    class Waiting(val what: String, val tag: String) : SuggestionEmptyLine
+}
 
 /**
  * The suggestions above a composer, for `/` and for `@`: a hint line and rows, no title and no ×.
@@ -128,12 +135,23 @@ internal fun PocketIonSuggestionPanel(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.fillMaxWidth().closesWhenPulled(onDismiss)) {
-                HintLine(hint = hint, tag = hintTag, rowCount = if (emptyLine == null) rowCount else 0, trailing = trailing)
+                HintLine(
+                    hint = hint,
+                    tag = hintTag,
+                    rowCount = if (emptyLine == null) rowCount else 0,
+                    // The grey rows say it already.
+                    trailing = trailing.takeUnless { it is SuggestionTrailing.Working && emptyLine is SuggestionEmptyLine.Waiting },
+                )
                 notice?.let { NoticeLine(it) }
-                emptyLine?.let { EmptyLine(it) }
+                if (emptyLine is SuggestionEmptyLine.Says) EmptyLine(emptyLine)
             }
-            if (emptyLine == null) {
-                LazyColumn(
+            when (emptyLine) {
+                is SuggestionEmptyLine.Says -> Unit
+                is SuggestionEmptyLine.Waiting -> GreyRows(
+                    emptyLine,
+                    modifier = Modifier.weight(1f, fill = false).closesWhenPulled(onDismiss),
+                )
+                null -> LazyColumn(
                     state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -236,9 +254,12 @@ private fun HintLine(hint: String, tag: String, rowCount: Int, trailing: Suggest
                 },
         )
         when (trailing) {
-            is SuggestionTrailing.Working -> Box(modifier = Modifier.testTag(trailing.tag)) {
-                PocketIonBrandRingSpinner(size = UeSpec.Icon.INLINE.dp)
-            }
+            is SuggestionTrailing.Working -> PocketIonBrandRingSpinner(
+                size = UeSpec.Ring.INLINE.dp,
+                // Without rows, the line in their place says it already.
+                label = UeWords.loading(trailing.what, LocalAppLanguage.current).takeIf { rowCount > 0 },
+                modifier = Modifier.testTag(trailing.tag),
+            )
             is SuggestionTrailing.Retry -> RetryText(tag = trailing.tag, onClick = trailing.onClick)
             null -> Unit
         }
@@ -314,8 +335,23 @@ private fun NoticeLine(notice: SuggestionNotice) {
     }
 }
 
+/** As high as there is room for, so the last one may be cut. */
 @Composable
-private fun EmptyLine(line: SuggestionEmptyLine) {
+private fun GreyRows(line: SuggestionEmptyLine.Waiting, modifier: Modifier) {
+    Box(modifier = modifier.fillMaxWidth().clipToBounds()) {
+        PocketIonSkeletonListCard(
+            label = line.what,
+            lines = 2,
+            hasLead = true,
+            inBox = false,
+            rowHeight = UeSpec.Suggestion.ROW.dp,
+            modifier = Modifier.wrapContentHeight(Alignment.Top, unbounded = true).testTag(line.tag),
+        )
+    }
+}
+
+@Composable
+private fun EmptyLine(line: SuggestionEmptyLine.Says) {
     val style = LocalPocketIonStyle.current
     Text(
         text = line.text,

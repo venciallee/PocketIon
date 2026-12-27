@@ -1147,6 +1147,30 @@ public struct StepInlineApprovalCardView: View {
 
     // MARK: - v3 Simple Approval Panel (`v2-ios-chat`, `v2-ios-approval-long`, `v2-ios-steps-asks`)
 
+    private var allowingLabel: String { lang.t("Allowing…", "允许中…") }
+
+    private func scopedAllowButton(
+        _ title: String,
+        decision: InteractionDecision,
+        submitting: InteractionDecision?,
+        identifier: String
+    ) -> some View {
+        PocketIonCapsuleButton(
+            title,
+            role: .quiet,
+            size: .compact,
+            isFullWidth: true,
+            horizontalPadding: 0,
+            isLoading: submitting == decision,
+            workingLabel: allowingLabel,
+            accessibilityIdentifier: identifier
+        ) {
+            resolve(decision: decision)
+        }
+        .disabled(submitting != nil && submitting != decision)
+        .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
+    }
+
     private var standardApprovalCard: some View {
         let info = descriptor
         let lineMetrics = ApprovalCodeWellMetrics.measure(info.detail)
@@ -1161,7 +1185,7 @@ public struct StepInlineApprovalCardView: View {
             let trimmed = info.riskNote?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return trimmed.isEmpty ? nil : trimmed
         }()
-        let isSubmitting = store.isSubmittingApproval(for: step)
+        let submitting = store.submittingApproval(for: step)
         let failureMessage = store.approvalFailureMessage(for: step)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let isDocked = (presentationStyle == .docked)
         let cardCornerRadius: CGFloat = isDocked ? PocketIonRadii.dock : PocketIonRadii.card
@@ -1213,7 +1237,7 @@ public struct StepInlineApprovalCardView: View {
             }
 
             // Transparent submission failure feedback (never silently drop approval errors)
-            if !isSubmitting, let failure = failureMessage, !failure.isEmpty {
+            if submitting == nil, let failure = failureMessage, !failure.isEmpty {
                 HStack(alignment: .top, spacing: PocketIonSpacing.s6) {
                     Image(systemName: "exclamationmark.circle.fill")
                         .font(.system(size: 13, weight: .semibold))
@@ -1308,9 +1332,11 @@ public struct StepInlineApprovalCardView: View {
             } else {
                 PocketIonApprovalActionPair(
                     denyTitle: lang.t("Deny", "拒绝"),
-                    allowTitle: isSubmitting ? lang.t("Allowing…", "允许中…") : lang.t("Allow", "允许"),
+                    allowTitle: lang.t("Allow", "允许"),
                     allowSystemImage: nil,
-                    isSubmitting: isSubmitting,
+                    submitting: submitting,
+                    denyWorkingLabel: lang.t("Denying…", "拒绝中…"),
+                    allowWorkingLabel: allowingLabel,
                     denyWidth: 104,
                     denyRole: isDocked ? .glass : .secondary,
                     spacing: PocketIonSpacing.s8,
@@ -1330,38 +1356,19 @@ public struct StepInlineApprovalCardView: View {
                     let allowAlways = (riskLine == nil)
                     VStack(spacing: 4) {
                         HStack(spacing: PocketIonSpacing.s8) {
-                            Button {
-                                AntigravityHaptics.selection()
-                                resolve(decision: .allowInConversation)
-                            } label: {
-                                Text(lang.t("Allow in this chat", "本会话内允许"))
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(AntigravityTheme.inkReading)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.85)
-                                    .frame(maxWidth: .infinity, minHeight: 44)
-                                    .contentShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(isSubmitting)
-                            .accessibilityIdentifier("btn-step-allow-chat-\(step.stepIndex)")
-
+                            scopedAllowButton(
+                                lang.t("Allow in this chat", "本会话内允许"),
+                                decision: .allowInConversation,
+                                submitting: submitting,
+                                identifier: "btn-step-allow-chat-\(step.stepIndex)"
+                            )
                             if allowAlways {
-                                Button {
-                                    AntigravityHaptics.selection()
-                                    resolve(decision: .alwaysAllow)
-                                } label: {
-                                    Text(lang.t("Always allow", "始终允许"))
-                                        .font(.system(size: 15, weight: .semibold))
-                                        .foregroundStyle(AntigravityTheme.inkReading)
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.85)
-                                        .frame(maxWidth: .infinity, minHeight: 44)
-                                        .contentShape(Capsule())
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(isSubmitting)
-                                .accessibilityIdentifier("btn-step-allow-always-\(step.stepIndex)")
+                                scopedAllowButton(
+                                    lang.t("Always allow", "始终允许"),
+                                    decision: .alwaysAllow,
+                                    submitting: submitting,
+                                    identifier: "btn-step-allow-always-\(step.stepIndex)"
+                                )
                             }
                         }
 

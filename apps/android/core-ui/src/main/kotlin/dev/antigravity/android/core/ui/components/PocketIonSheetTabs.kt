@@ -2,7 +2,6 @@ package dev.antigravity.android.core.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
@@ -14,7 +13,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -27,7 +25,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
-import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.shared.model.UeSpec
 
@@ -64,7 +61,6 @@ private fun SheetTabChip(label: String, spoken: String, isSelected: Boolean, onC
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
-    val interactionSource = remember { MutableInteractionSource() }
     val fill by animateColorAsState(
         targetValue = if (isSelected) colors.surfaceActiveTab else Color.Transparent,
         animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = style.reducedMotion),
@@ -77,12 +73,10 @@ private fun SheetTabChip(label: String, spoken: String, isSelected: Boolean, onC
     )
     Surface(
         onClick = onClick,
-        interactionSource = interactionSource,
         shape = RoundedCornerShape(style.radii.chip),
         color = fill,
         border = BorderStroke(style.metrics.dividerThickness, line),
         modifier = modifier
-            .antigravityTactilePress(interactionSource = interactionSource)
             .semantics {
                 role = Role.Tab
                 selected = isSelected

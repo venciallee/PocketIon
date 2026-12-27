@@ -167,7 +167,7 @@ public struct DisplayOptionsSheetView: View {
             .background(AntigravityTheme.surfaceWell, in: Capsule())
             .contentShape(Rectangle().inset(by: -10))
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.80))
+        .buttonStyle(AntigravityTactileButtonStyle())
         .accessibilityIdentifier(store.displayOptions.newestFirst ? "sort-dir-newest" : "sort-dir-oldest")
     }
 

@@ -26,6 +26,11 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         var repoBranchesErrorToThrow: Error? = nil
         var repoBranchFailureToReport: SheetListFailure? = nil
         var repoBranchesToReturn: RepoBranchesSnapshot? = nil
+        var swarmBoardFailureToReport: SheetListFailure? = nil
+
+        func refreshSwarmBoard(cascadeId: String, forceRefresh: Bool) async -> SwarmBoardPayload? { nil }
+
+        func swarmBoardFailure(cascadeId: String) async -> SheetListFailure? { swarmBoardFailureToReport }
 
         func connectDirectLan(endpointURLString: String, csrfToken: String, certSHA256: String?, hostName: String, isRestoringSavedSession: Bool) async throws -> BackendHandshakeResult {
             throw AntigravityRPCError.invalidEndpoint
@@ -86,6 +91,10 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         func notifyExplicitUserReconnect(hostId: String?) {
             lock.withLock {
                 explicitReconnectHostIds.append(hostId)
+                // As the shared core does: the next request is let through to see whether the computer answers.
+                for (id, state) in circuitStateByHost where state == "circuit-open" && (hostId == nil || hostId == id) {
+                    circuitStateByHost[id] = "half-open"
+                }
             }
         }
 
@@ -543,6 +552,70 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         XCTAssertNil(store.connectionErrorText)
         XCTAssertNil(store.automationsErrorText)
         XCTAssertTrue(store.repoBranchFailureByKey.isEmpty)
+        XCTAssertFalse(store.adaptiveNetworkTracker.isTargetTemporarilyUnreachable(targetId: "demo-mac-a"))
+    }
+
+    @MainActor
+    func testBranchesRefusedThroughTheKmpEngineAreMarkedAsRefused() async {
+        let repo = "file:///Users/dev/workspace/sample-svc"
+        let key = RepoBranchesSnapshot.cacheKey(repoUri: repo, instanceUuid: nil)
+        for refusal in [
+            AntigravityRPCError.unauthorized("sign in again"),
+            AntigravityRPCError.httpError(statusCode: 401, body: ""),
+            AntigravityRPCError.httpError(statusCode: 403, body: "")
+        ] {
+            let engine = MockKmpTelemetryAndFallbackEngine()
+            engine.repoBranchesErrorToThrow = refusal
+            let store = makeTestStore(kmpEngine: engine)
+            await store.refreshRepoBranches(repoUri: repo, forceRefresh: true)
+            XCTAssertEqual(store.repoBranchFailureByKey[key]?.kind, .signIn, "\(refusal)")
+
+            engine.repoBranchesErrorToThrow = AntigravityRPCError.httpError(statusCode: 502, body: "")
+            await store.refreshRepoBranches(repoUri: repo, forceRefresh: true)
+            XCTAssertEqual(store.repoBranchFailureByKey[key]?.kind, .noAnswer)
+        }
+    }
+
+    /// “No Swarm yet” may only be said once the computer has answered. Which answer is which decides the shared store
+    /// (`ListLoadFailureTest.kt`).
+    @MainActor
+    func testASwarmThatCouldNotBeReadIsNotAMissingSwarm() async {
+        let engine = MockKmpTelemetryAndFallbackEngine()
+        let store = makeTestStore(kmpEngine: engine)
+        store.activeCascadeId = "cas-swarm"
+
+        for kind in [SheetListFailure.Kind.signIn, .other, .noAnswer] {
+            let failure = SheetListFailure(kind: kind, detail: "host error", isHostRefusal: false)
+            engine.swarmBoardFailureToReport = failure
+            await store.refreshSwarmBoard(forceRefresh: true)
+            XCTAssertEqual(store.swarmBoardFailure, failure, "As the engine wrote it down")
+            XCTAssertFalse(store.isRefreshingSwarmBoard)
+        }
+
+        engine.swarmBoardFailureToReport = nil
+        await store.refreshSwarmBoard(forceRefresh: true)
+        XCTAssertNil(store.swarmBoardFailure)
+    }
+
+    @MainActor
+    func testRetryAsksForTheBranchesOfAComputerThatWasNotAskedForAWhile() async {
+        let repo = "file:///Users/dev/workspace/sample-svc"
+        let engine = MockKmpTelemetryAndFallbackEngine()
+        engine.circuitStateByHost = ["demo-mac-a": "circuit-open", "demo-mac-b": "circuit-open"]
+        let store = makeOnlineStore(kmpEngine: engine)
+        store.adaptiveNetworkTracker.setTargetTemporarilyUnreachable(targetId: "demo-mac-a", unreachable: true)
+
+        await store.refreshRepoBranches(repoUri: repo, instanceUuidOverride: "demo-mac-a", forceRefresh: true)
+        XCTAssertEqual(engine.repoBranchesCalls, 0)
+
+        store.askAgainNow(instanceId: "demo-mac-a")
+        await store.refreshRepoBranches(repoUri: repo, instanceUuidOverride: "demo-mac-a", forceRefresh: true)
+        XCTAssertEqual(engine.repoBranchesCalls, 1)
+        XCTAssertEqual(engine.hostCircuitStateLabel(hostId: "demo-mac-b"), "circuit-open", "Nobody asked for that one")
+
+        store.adaptiveNetworkTracker.setTargetTemporarilyUnreachable(targetId: "demo-mac-a", unreachable: true)
+        store.askAgainNow()
+        XCTAssertEqual(engine.hostCircuitStateLabel(hostId: "demo-mac-b"), "half-open", "Without a name it is all of them")
         XCTAssertFalse(store.adaptiveNetworkTracker.isTargetTemporarilyUnreachable(targetId: "demo-mac-a"))
     }
 

@@ -2026,6 +2026,7 @@ extension AntigravitySessionStore {
             turnDiffLoadFailure = nil
             artifactsLoadFailure = nil
             modelCatalogFailure = nil
+            hasReadArtifacts = false
             planChanges = []
             planComments = []
             composerAttachments = []
@@ -5030,6 +5031,7 @@ extension AntigravitySessionStore {
         turnDiffLoadFailure = nil
         artifactsLoadFailure = nil
         modelCatalogFailure = nil
+        hasReadArtifacts = false
         let shouldPreserveActiveComposer = isEditingPendingDraft || (wasAlreadyPaired && isViewingActiveChat)
         if !shouldPreserveActiveComposer {
             pendingDraftConversation = nil

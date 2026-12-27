@@ -26,7 +26,7 @@ public enum PocketIonComputerWords: Sendable {
     }
 
     /// Whether a name stands for the cloud, where no computer can be asked and the Google sign-in decides.
-    static func isCloud(_ raw: String?) -> Bool {
+    public static func isCloud(_ raw: String?) -> Bool {
         name(raw).map { cloudNames.contains($0.lowercased()) } ?? false
     }
 
@@ -44,6 +44,10 @@ public enum PocketIonComputerWords: Sendable {
                 : after
             return left + name + right
         }
+    }
+
+    public static func connectingTo(_ raw: String?, _ language: AppLanguage) -> String {
+        fill(PocketIonWords.connectingTo(place, language), raw, language)
     }
 
     public static func isOffline(_ raw: String?, _ language: AppLanguage) -> String {
@@ -64,6 +68,10 @@ public enum PocketIonComputerWords: Sendable {
 
     public static func refusedAccess(_ raw: String?, _ language: AppLanguage) -> String {
         fill(PocketIonWords.refusedAccess(place, language), raw, language)
+    }
+
+    public static func addInAntigravity(_ raw: String?, _ language: AppLanguage) -> String {
+        fill(PocketIonWords.addInAntigravity(place, language), raw, language)
     }
 
     private static func unnamed(after before: String, _ language: AppLanguage) -> String {

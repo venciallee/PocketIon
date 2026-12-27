@@ -103,7 +103,7 @@ private fun PlanRow(plan: String, isRefreshing: Boolean, onRefresh: (() -> Unit)
             PocketIonTextActionButton(
                 text = tr("Refresh", "刷新"),
                 onClick = onRefresh,
-                enabled = !isRefreshing,
+                isLoading = isRefreshing,
                 tint = style.colors.slotIonBlueText,
                 leadingIcon = Icons.Rounded.Refresh,
                 modifier = Modifier.testTag("btn-usage-refresh"),

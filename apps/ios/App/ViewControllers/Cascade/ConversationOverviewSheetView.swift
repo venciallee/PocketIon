@@ -36,6 +36,7 @@ public struct ConversationOverviewSheetView: View {
     /// The computer was asked while it was there, and the answer is in the store.
     @State private var hasAsked = false
     @State private var isRetrying = false
+    @State private var isShowingSignIn = false
     @State private var selectedTab: ArtifactTab = .all
     @State private var navigationPath: [DrilldownRoute] = []
 
@@ -173,12 +174,20 @@ public struct ConversationOverviewSheetView: View {
             hasRows: hasAnyOverviewContent,
             isLoading: isLoading,
             isOffline: isOffline,
-            failure: store.artifactsSheetFailure(hasRows: hasAnyOverviewContent),
+            failure: failure,
             what: lang.t("load artifacts", "加载产物"),
             computer: store.openConversationComputerName(lang),
             language: lang,
             isPhoneOffline: store.hasPairedBackend && !store.isDeviceNetworkReachable
         )
+    }
+
+    private var failure: SheetListFailure? {
+        store.artifactsSheetFailure(hasRows: hasAnyOverviewContent)
+    }
+
+    private var signIn: (() -> Void)? {
+        store.asksForGoogleSignIn(failure) ? { isShowingSignIn = true } : nil
     }
 
     private func refresh() async {
@@ -199,7 +208,7 @@ public struct ConversationOverviewSheetView: View {
         guard !isRetrying else { return }
         isRetrying = true
         Task {
-            if store.isOpenConversationOffline { await store.reconnectNow() }
+            await store.reachConversationComputer()
             await store.refreshConversationOverview()
             hasAsked = true
             isRetrying = false
@@ -240,6 +249,7 @@ public struct ConversationOverviewSheetView: View {
         // Again when the computer comes back while the sheet is open.
         .pageNow()
         .task(id: isOffline) { await refresh() }
+        .googleSignInSheet(isPresented: $isShowingSignIn, store: store, onSignedIn: retry)
     }
 
     private var sheet: some View {
@@ -250,13 +260,14 @@ public struct ConversationOverviewSheetView: View {
             state: PocketIonSheetState(
                 listState.body,
                 empty: (
-                    lang.t("No artifacts yet", "暂无产物"),
+                    PocketIonWords.noneYet(lang.t("artifacts", "产物"), lang),
                     lang.t("Plans, files and recordings show up here.", "计划、文件和录屏会出现在这里。")
                 ),
+                signIn: signIn,
                 retry: retry
             ),
             skeleton: .init(lang.t("artifacts", "产物"), tabs: true, sectionTitle: true),
-            lastRow: PocketIonSheetLastRow(listState.lastRow, retry: retry),
+            lastRow: PocketIonSheetLastRow(listState.lastRow, signIn: signIn, retry: retry),
             identifiers: .init(
                 close: "btn-close-overview",
                 empty: "overview-empty-state",

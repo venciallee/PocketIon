@@ -21,6 +21,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/** The button whose tap has the typed path checked. The ring is in that one. */
+internal enum class PathCheck { GO, USE_THIS_FOLDER }
+
 /** The folders of a computer (`GetLocalUserInfo`, `ReadDir`, `StatUri`, `CreateDirectory`), and the path that is typed instead. */
 @Stable
 internal class RemoteFolderBrowser(
@@ -54,6 +57,10 @@ internal class RemoteFolderBrowser(
         private set
     var typedPath by mutableStateOf("")
 
+    /** Which button has the typed path checked, and shows the ring. */
+    var pathCheck by mutableStateOf<PathCheck?>(null)
+        private set
+
     /** Something is asked or made on the computer. */
     var isWorking by mutableStateOf(false)
         private set
@@ -72,7 +79,8 @@ internal class RemoteFolderBrowser(
     /** What the button at the end would take. */
     val chosenPath: String get() = typedPath.trim().takeIf { isTyping && it.isNotEmpty() } ?: path.ifEmpty { "/" }
     val canChoose: Boolean
-        get() = (hasRead && path.isNotEmpty() && !isLoading) || (isTyping && typedPath.isNotBlank() && !isWorking)
+        get() = pathCheck == null &&
+            ((hasRead && path.isNotEmpty() && !isLoading) || (isTyping && typedPath.isNotBlank() && !isWorking))
     val canMakeFolder: Boolean get() = path.isNotEmpty() && !isUnsupported && !isWorking
 
     private suspend fun client() = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
@@ -122,6 +130,7 @@ internal class RemoteFolderBrowser(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            coordinator.connectionStore.recordDiagnosticEvent("FolderPicker.readFailed", e.message.orEmpty())
             if (wantedPath == wanted) take(e, wanted)
         } finally {
             // A later tap has its own answer coming.
@@ -166,9 +175,10 @@ internal class RemoteFolderBrowser(
 
     /** Opens the folder that was typed. Where none can be opened, it is returned to be taken as it is. */
     suspend fun openTyped(): String? {
+        if (pathCheck != null) return null
         val typed = typedPath.trim().ifEmpty { return null }
         if (isUnsupported) return RemoteFolderPathUtils.normalizeDisplayPath(typed)
-        checkTyped(typed, onFolder = { openInstead(it) }, onUnknown = { openInstead(typed) })
+        checkTyped(typed, PathCheck.GO, onFolder = { openInstead(it) }, onUnknown = { openInstead(typed) })
         return null
     }
 
@@ -179,17 +189,23 @@ internal class RemoteFolderBrowser(
 
     /** @return the folder to take, or `null` when something has to be said first. */
     suspend fun choose(): String? {
+        if (pathCheck != null) return null
         val typed = typedPath.trim().takeIf { isTyping && it.isNotEmpty() && it != path } ?: return path.takeIf { it.isNotEmpty() }
         val wanted = RemoteFolderPathUtils.normalizeDisplayPath(typed)
         if (isUnsupported) return wanted
         var chosen: String? = null
-        checkTyped(wanted, onFolder = { chosen = it }, onUnknown = { problem = whyNot(it) })
+        checkTyped(wanted, PathCheck.USE_THIS_FOLDER, onFolder = { chosen = it }, onUnknown = { problem = whyNot(it) })
         return chosen
     }
 
-    private suspend fun checkTyped(typed: String, onFolder: suspend (String) -> Unit, onUnknown: suspend (Exception) -> Unit) {
+    private suspend fun checkTyped(
+        typed: String,
+        by: PathCheck,
+        onFolder: suspend (String) -> Unit,
+        onUnknown: suspend (Exception) -> Unit,
+    ) {
         val wanted = RemoteFolderPathUtils.normalizeDisplayPath(typed)
-        working {
+        working(by) {
             val stat = try {
                 coordinator.workspaceStore.resolveRemotePathStat(client(), wanted, hostId, coordinator.isVerificationMode)
             } catch (e: CancellationException) {
@@ -252,13 +268,15 @@ internal class RemoteFolderBrowser(
         )
     }
 
-    private suspend fun working(block: suspend () -> Unit) {
+    private suspend fun working(by: PathCheck? = null, block: suspend () -> Unit) {
         isWorking = true
+        pathCheck = by
         problem = null
         try {
             block()
         } finally {
             isWorking = false
+            pathCheck = null
         }
     }
 }

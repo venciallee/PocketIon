@@ -849,7 +849,7 @@ internal struct MarkdownTableFullScreenView: View {
                     guard width > 1 else { return }
                     plan = makePlan()
                 }
-                .padding(.top, 12)
+                .padding(.top, TopBarPolicy.contentTop())
             }
         )
         .sharesText($sharedText)

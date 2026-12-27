@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
@@ -32,6 +33,7 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.FeedbackDeviceFlowCode
 import dev.antigravity.shared.model.FeedbackMarkdownBuilder
 import dev.antigravity.shared.model.PocketIonAppMetadata
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeTime
 
 private val PageTags = SheetTags(back = "btn-feedback-back")
@@ -49,7 +51,9 @@ internal fun FeedbackPreviewPage(report: FeedbackReport, submit: FeedbackSubmitB
                 text = submit.text,
                 onClick = report::submit,
                 leadingIcon = submit.icon,
-                enabled = report.draft.canSubmit && !report.isSubmitting,
+                enabled = report.draft.canSubmit,
+                isLoading = report.isSubmitting,
+                workingLabel = tr("Posting…", "正在提交…"),
                 modifier = Modifier.fillMaxWidth().testTag("btn-feedback-preview-submit"),
             )
         },
@@ -171,7 +175,7 @@ private fun FeedbackWaiting(text: String) {
         horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PocketIonBrandRingSpinner(size = style.iconSizes.row)
+        PocketIonBrandRingSpinner(size = UeSpec.Ring.ROW.dp)
         Text(text = text, style = style.typography.bodyMedium, color = style.colors.inkSecondary)
     }
 }

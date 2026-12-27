@@ -1424,12 +1424,14 @@ extension AntigravitySessionStore {
         switch answer {
         case .success(let snapshots):
             artifactsLoadFailure = nil
+            hasReadArtifacts = true
             showArtifacts(remote: snapshots, steps: steps)
         case .failure(let error) where SheetListFailure.isCancellation(error):
             break
         case .failure(let error):
             let failure = SheetListFailure.from(error, channel: activeHost.channel)
             artifactsLoadFailure = failure
+            hasReadArtifacts = failure == nil
             // The sheet only says that the computer answered with an error. What it said is in the diagnostics.
             if let failure {
                 recordConnectionDiagnostic(code: "Artifacts.failed", detail: "kind=\(failure.kind) \(failure.detail)")
@@ -2048,6 +2050,7 @@ extension AntigravitySessionStore {
                 || (pendingHostName != nil && customizationsHostName != pendingHostName)
             if scopeOrHostChanged {
                 customizations = .empty
+                customizationsFailure = nil
             }
             customizationsLoadPhase = .loading
             customizationsErrorMessage = nil
@@ -2059,6 +2062,12 @@ extension AntigravitySessionStore {
             return
 
         case .offline(let offlineHostName, let message, _):
+            if needsGoogleSignIn && isDeviceNetworkReachable {
+                customizationsFailure = failureWithoutClient
+            } else if customizationsScopeKey != scopeKey || customizationsHostName != offlineHostName
+                || customizationsFailure?.isGoogleSignIn == true {
+                customizationsFailure = nil
+            }
             customizations = .empty
             customizationsLoadPhase = .disconnected
             customizationsHostName = offlineHostName
@@ -2075,6 +2084,7 @@ extension AntigravitySessionStore {
         let scopeOrHostChanged = customizationsScopeKey != scopeKey || customizationsHostName != targetHostName
         if scopeOrHostChanged {
             customizations = .empty
+            customizationsFailure = nil
         }
         customizationsLoadPhase = .loading
         customizationsErrorMessage = nil
@@ -2112,6 +2122,7 @@ extension AntigravitySessionStore {
             customizations = fetched
             customizationsLoadPhase = .loaded
             customizationsErrorMessage = nil
+            customizationsFailure = nil
             isRefreshingCustomizations = false
             hasLiveCustomizationsCatalog = true
             await refreshHostCapabilitiesFromClient()
@@ -2121,6 +2132,7 @@ extension AntigravitySessionStore {
             guard mayShow() else { return }
             let isUnimplemented = ProtocolCompatibilityEngine.isMethodUnimplementedError(error)
             customizations = .empty
+            customizationsFailure = SheetListFailure.from(error, channel: connectionChannel(of: targetInstanceUuid))
             customizationsLoadPhase = isUnimplemented ? .unsupported : .error
             customizationsErrorMessage = isUnimplemented
                 ? PocketIonPluginWords.unsupported(appearancePreferences.language)

@@ -69,6 +69,25 @@ public object UeSpec {
         public const val CHIP: Int = 32
     }
 
+    public object Bar {
+        /** The bar with its buttons is at least as high as */
+        public const val HEIGHT: Int = 64
+        /** From a button to the title */
+        public const val GAP: Int = 4
+        /** From its buttons to the first thing on the page */
+        public const val UNDER: Int = 16
+        /** Its title gets smaller, down to this many % of its size, before it is cut */
+        public const val TITLE_LEAST: Int = 80
+        /** From a text size of this many % on, its title goes under it. On iPhone these are the accessibility sizes */
+        public const val TITLE_UNDER: Int = 150
+        /** Under the bar its title has at most this many lines */
+        public const val TITLE_LINES: Int = 3
+        /** Under the bar a conversation’s name has at most this many lines */
+        public const val NAME_LINES: Int = 2
+        /** Under the bar the second line has at most this many lines. On iPhone its size is limited instead */
+        public const val SUBTITLE_LINES: Int = 2
+    }
+
     public object Icon {
         /** In a line of text */
         public const val INLINE: Int = 16
@@ -78,6 +97,17 @@ public object UeSpec {
         public const val ROW: Int = 20
         /** In a bar, in the composer */
         public const val BAR: Int = 24
+        /** The badge on a page with nothing to show, how high */
+        public const val STATE: Int = 28
+    }
+
+    public object Ring {
+        /** In a line of text */
+        public const val INLINE: Int = 14
+        /** In a button, in a row, at the end of a list */
+        public const val ROW: Int = 16
+        /** Alone on a page or in a box */
+        public const val ALONE: Int = 22
     }
 
     public object Tile {
@@ -253,7 +283,7 @@ public object UeSpec {
         public const val PINNED: Int = 5
         /** Text size in per cent from which a name in the sidebar has two lines, its time or its number a line of its own, and the model a line of its own in the composer. On iPhone the accessibility sizes */
         public const val LARGE_TEXT: Int = 150
-        /** Grey rows while a list comes */
+        /** Grey rows while a list comes, each as high as the one it stands for */
         public const val SKELETON_ROWS: Int = 5
         /** Lines of a toast */
         public const val TOAST_LINES: Int = 2
@@ -263,6 +293,26 @@ public object UeSpec {
         public const val CHIP_NAME: Int = 12
         /** Lines of chips above the text, and half of the next one, which shows that there are more. The rest scrolls */
         public const val CHIP_LINES: Int = 3
+    }
+
+    /** Grey bars, where a list will be. Heights in dp, widths and opacity as shares of 1 */
+    public object Bars {
+        /** The bar for a title, how high */
+        public const val TITLE: Int = 12
+        /** The bar for a second line, how high */
+        public const val LINE: Int = 10
+        /** Between the two */
+        public const val GAP: Int = 8
+        /** Ink at, in light */
+        public const val LIGHT: Float = 0.08f
+        /** Ink at, in dark */
+        public const val DARK: Float = 0.1f
+        /** Rows with one line: how wide, of the room for the text */
+        public val oneWidths: List<Float> = listOf(0.24f, 0.46f, 0.58f, 0.4f, 0.66f)
+        /** Rows with two lines: the title. Then from the first again */
+        public val titleWidths: List<Float> = listOf(0.62f, 0.48f, 0.7f)
+        /** and its second line */
+        public val lineWidths: List<Float> = listOf(0.38f, 0.52f, 0.3f)
     }
 
     /** 0xAARRGGBB */
@@ -412,6 +462,11 @@ public object UeSpec {
             public const val FADE: Int = 200
             /** A toast and suggestions come up by */
             public const val RISE: Float = 8f
+        }
+
+        public object Ring {
+            /** The ring of something that works goes round once, at an even pace */
+            public const val TURN: Int = 1000
         }
 
         public object Word {
@@ -774,10 +829,14 @@ public object UeWords {
     public fun needsUpdate(language: AppLanguage): String = language.t("Needs an update", "需要更新")
     /** Shows how to update Antigravity or this app. In the title it stands before the name of what is behind: Update Antigravity, and under it the computer; Update PocketIon. Not: Update PC, Upgrade · 更新电脑端 */
     public fun update(language: AppLanguage): String = language.t("Update", "更新")
+    /** The one button under that sentence. Not: Retry, Sign in with Google Again */
+    public fun signInToGoogle(language: AppLanguage): String = language.t("Sign in to Google", "重新登录 Google")
     /** Only read aloud, for a row that can’t be picked. Its second line says why. Not: Disabled */
     public fun notAvailable(language: AppLanguage): String = language.t("Not available", "不可用")
     /** Puts a message back into the box. Not: Modify, Re-edit */
     public fun edit(language: AppLanguage): String = language.t("Edit", "编辑")
+    /** Only read aloud: the button you tapped is at it, the ring says it to the eye. Not: Loading, Processing, Please wait */
+    public fun working(language: AppLanguage): String = language.t("Working", "正在处理")
     /** On top of a conversation, the button that gets more. Not: Load earlier messages */
     public fun earlierMessages(language: AppLanguage): String = language.t("Earlier messages", "更早消息")
     /** On top of a conversation, while they come, for more than 2 s. Not: Loading earlier messages */
@@ -824,6 +883,12 @@ public object UeWords {
     public fun pickAnotherProject(language: AppLanguage): String = language.t("Pick another project", "换一个项目")
     /** Only read aloud, for what a tap on the computer above the composer does. Not: Target Device, Switch host */
     public fun pickAnotherComputer(language: AppLanguage): String = language.t("Pick another computer", "换一台电脑")
+    /** Only read aloud, for Retry while it works. Not: Loading Retry */
+    public fun retrying(language: AppLanguage): String = language.t("Retrying", "正在重试")
+    /** The line under No conversations yet, in Search. Not: The title alone */
+    public fun newConversationsShowHere(language: AppLanguage): String = language.t("New conversations show up here.", "新对话会显示在这里。")
+    /** The line under This folder is empty. Not: The title alone */
+    public fun pickAnotherFolderAbove(language: AppLanguage): String = language.t("Pick another folder above.", "可以在上方换一个文件夹。")
     public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")
     public fun unread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 项未读")
     public fun running(count: Int, language: AppLanguage): String = language.t("$count running", "$count 项运行中")
@@ -850,7 +915,7 @@ public object UeWords {
     public fun refusedAccess(what: String, language: AppLanguage): String = language.t("${what} refused access", "${what} 拒绝了访问")
     /** The computer rejected this phone. what: its name. Not: Unauthorized, HTTP 401 */
     public fun signInAgain(what: String, language: AppLanguage): String = language.t("Sign in again on ${what}, then retry.", "请在 ${what} 上重新登录，然后重试。")
-    /** Only read aloud, while grey bars show. what: artifacts · 产物. Not: Loading… */
+    /** Only read aloud, for grey bars and for a ring that stands alone. what: artifacts · 产物. Not: Loading… */
     public fun loading(what: String, language: AppLanguage): String = language.t("Loading ${what}", "正在加载${what}")
     /** After why the branches didn’t load. what: the default branch. Not: Use {what} for now */
     public fun startOn(what: String, language: AppLanguage): String = language.t("You can start on ${what}.", "可以先从 ${what} 开始。")
@@ -860,6 +925,8 @@ public object UeWords {
     public fun copied(what: String, language: AppLanguage): String = language.t("${what} copied", "已复制${what}")
     /** Under grey bars or a ring, after 2 s. what: the computer’s name. Not: Loading, Please wait */
     public fun connectingTo(what: String, language: AppLanguage): String = language.t("Connecting to ${what}", "正在连接 ${what}")
+    /** The title where a list will be. what: automations · 自动化. Not: Nothing here · 暂无 */
+    public fun noneYet(what: String, language: AppLanguage): String = language.t("No ${what} yet", "还没有${what}")
     /** The computer doesn’t know a skill any more, under the message that asked for it. what: its name. Not: Unknown skill, Skill not found */
     public fun couldntFind(what: String, language: AppLanguage): String = language.t("Couldn’t find ${what}", "没有找到 ${what}")
     /** The ✕ of a chip, only read aloud. what: /automation. Not: Remove workflow, Tap to remove */
@@ -878,6 +945,8 @@ public object UeWords {
     public fun targetProject(what: String, language: AppLanguage): String = language.t("Project, ${what}", "项目，${what}")
     /** Only read aloud, for the computer above the composer. what: its name. Not: The name alone */
     public fun targetComputer(what: String, language: AppLanguage): String = language.t("Computer, ${what}", "电脑，${what}")
+    /** The line under No plugins yet, No skills yet, No rules yet, No custom agents yet. what: the computer’s name. Not: The title alone */
+    public fun addInAntigravity(what: String, language: AppLanguage): String = language.t("Add them in Antigravity on ${what}.", "请在 ${what} 的 Antigravity 中添加。")
     /** 7, 99+ */
     public fun short(count: Int): String = if (count > 99) "99+" else "$count"
 }

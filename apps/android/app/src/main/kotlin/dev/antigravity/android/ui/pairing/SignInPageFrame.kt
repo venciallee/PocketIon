@@ -215,7 +215,6 @@ private fun SignInBar(address: String, actions: SignInPageActions) {
     var isMenuOpen by remember { mutableStateOf(false) }
     PocketIonTopAppBar(
         title = CloudRelaySignInWords.title(lang),
-        titleMaxLines = 2,
         navigationIcon = {
             PocketIonTopBarIconButton(
                 icon = Icons.Rounded.Close,

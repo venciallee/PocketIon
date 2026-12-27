@@ -2,6 +2,7 @@ package dev.antigravity.android
 
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -15,6 +16,7 @@ import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.domain.InMemoryProjectionStorage
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.platform.InMemoryPreferencesStore
 import dev.antigravity.shared.platform.InMemorySecretStore
 import dev.antigravity.shared.platform.LiveCookieProvider
@@ -30,6 +32,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -194,7 +197,9 @@ class CloudRelayReauthBannerUiTest {
                 }
             }
 
-            composeRule.onNodeWithTag("home-google-reauth-banner").assertIsDisplayed()
+            val banner = composeRule.onNodeWithTag("home-google-reauth-banner").assertIsDisplayed().getUnclippedBoundsInRoot()
+            val button = composeRule.onNodeWithTag("btn-sidebar").getUnclippedBoundsInRoot()
+            assertEquals("Under the buttons", UeSpec.Bar.UNDER.toFloat(), (banner.top - button.bottom).value, 0.5f)
             composeRule.onNodeWithText("demo-mac-studio", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithTag("host-switcher-pill").assert(hasStateDescription("Sign in needed"))
 

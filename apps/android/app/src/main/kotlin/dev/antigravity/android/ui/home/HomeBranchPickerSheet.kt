@@ -1,6 +1,7 @@
 package dev.antigravity.android.ui.home
 
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -28,6 +29,7 @@ import dev.antigravity.android.core.ui.components.toContentState
 import dev.antigravity.android.core.ui.components.toLastRow
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.googleSignInFor
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.ConnectionState
@@ -35,13 +37,13 @@ import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.BranchSheet
 import dev.antigravity.shared.model.DeviceGroupingHelper
-import dev.antigravity.shared.protocol.HostBusinessSyncState
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.UeWords
+import dev.antigravity.shared.protocol.HostBusinessSyncState
 
 /**
  * The branch a new conversation starts on (`v2-ds-branch`, `v2-and-branch-picker`). Stored branches show at once and are
@@ -148,6 +150,7 @@ fun HomeBranchPickerSheet(
             "${UeWords.couldntRefresh(lang)} · ${it.why(computer, isOffline, lang)}"
         },
         isRetrying = load.isRetrying,
+        signIn = googleSignInFor(failure),
     )
 }
 
@@ -172,6 +175,8 @@ internal fun BranchPickerSheet(
     /** The list was pulled and nothing came: says so over the rows, instead of in the last one. */
     notRefreshed: String? = null,
     isRetrying: Boolean = false,
+    /** Only a new Google sign-in helps: it takes the place of Retry. */
+    signIn: (() -> Unit)? = null,
 ) {
     val lang = LocalAppLanguage.current
     val query = typed.trim()
@@ -195,6 +200,7 @@ internal fun BranchPickerSheet(
             emptyMessage = null,
             emptyAction = SheetAction(UeWords.clearSearch(lang)) { onType("") },
             onRetry = onRetry,
+            signIn = signIn,
         ),
         skeleton = SheetSkeleton(
             titleText = project.name,
@@ -202,7 +208,7 @@ internal fun BranchPickerSheet(
             showsSecondLine = false,
             what = tr("branches", "分支"),
         ),
-        lastRow = if (notRefreshed == null) sheet.list.toLastRow(onRetry) else null,
+        lastRow = if (notRefreshed == null) sheet.list.toLastRow(onRetry, signIn) else null,
         tags = BranchPickerTags,
         onRefresh = onRefresh,
         pinned = onNewWorktree?.let { onChange -> { NewWorktreeSwitch(isOn = createNewWorktree, onChange = onChange) } },
@@ -216,6 +222,7 @@ internal fun BranchPickerSheet(
                     retryTag = "branch-picker-refresh-retry",
                     modifier = Modifier.testTag("branch-picker-refresh-failed"),
                     isRetrying = isRetrying,
+                    signIn = signIn,
                 )
             }
         }
