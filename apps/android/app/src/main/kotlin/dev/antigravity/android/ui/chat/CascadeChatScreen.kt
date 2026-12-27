@@ -5790,7 +5790,7 @@ fun CascadeChatScreen(
                     slideOutVertically(animationSpec = tween(durationMillis = 180)) { -it / 2 },
             ) {
                 AntigravityFloatingLoadingPill(
-                    title = pillKind.words(computerName),
+                    title = pillKind.words(computerName).orEmpty(),
                     showsTitle = pillPhase >= LoadingPhase.SAYS,
                     animated = !coordinator.isVerificationMode,
                     onRetry = if (pillPhase == LoadingPhase.WAY_OUT) {
