@@ -41,7 +41,7 @@ struct AutomationInstructionsSection: View {
     }
 }
 
-/// `Every day ⌄ at 9:00 AM ⌄ GMT+8`, and the days of the week when it runs once a week.
+/// `Every day ⌄ at 9:00 AM ⌄ GMT+8` (`每天 ⌄ 于 09:00 ⌄ GMT+8`), and the days of the week when it runs once a week.
 struct AutomationScheduleSection: View {
     let lang: AppLanguage
     @Binding var schedule: AutomationSchedule
@@ -50,12 +50,8 @@ struct AutomationScheduleSection: View {
     let repeatIdentifier: String
     let timeIdentifier: String
 
-    private static var weekdayItems: [(Int, String, String)] {
-        [
-            (1, "Mon", "周一"), (2, "Tue", "周二"), (3, "Wed", "周三"),
-            (4, "Thu", "周四"), (5, "Fri", "周五"), (6, "Sat", "周六"), (0, "Sun", "周日")
-        ]
-    }
+    /// Monday first. `0` is Sunday.
+    private static let weekdays = [1, 2, 3, 4, 5, 6, 0]
     private static let quarterHours = [0, 15, 30, 45]
     private static let minutesPerHour = 60
 
@@ -134,7 +130,7 @@ struct AutomationScheduleSection: View {
                     let hour = start / Self.minutesPerHour
                     let minute = start % Self.minutesPerHour
                     AutomationMenuChoice(
-                        title: AutomationSchedule.timeLabel(hour: hour, minute: minute),
+                        title: AutomationClock.page.time(hour: hour, minute: minute, lang),
                         isSelected: start == current
                     ) {
                         schedule.hour = hour
@@ -143,20 +139,20 @@ struct AutomationScheduleSection: View {
                 }
             }
         } label: {
-            AutomationPickPill(title: schedule.timeLabel)
+            AutomationPickPill(title: schedule.timeLabel(for: lang))
         }
         .accessibilityIdentifier(timeIdentifier)
     }
 
     private var weekdayRow: some View {
         HStack(spacing: PocketIonSpacing.s6) {
-            ForEach(Self.weekdayItems, id: \.0) { day, enLabel, zhLabel in
+            ForEach(Self.weekdays, id: \.self) { day in
                 let isActive = schedule.weekday == day
                 Button {
                     if !isActive { AntigravityHaptics.changed() }
                     schedule.weekday = day
                 } label: {
-                    Text(lang.t(enLabel, zhLabel))
+                    Text(AutomationScheduleCodec.weekdayName(day, lang))
                         .pocketIonFont(.caption1Bold, maxPointSize: 14)
                         .foregroundStyle(isActive ? AntigravityTheme.pillActiveForeground : AntigravityTheme.inkSecondary)
                         .frame(maxWidth: .infinity, minHeight: 30)

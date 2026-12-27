@@ -14,8 +14,15 @@ public struct AutomationsViewController: View {
     public struct ScheduledAutomationCardModel: Identifiable {
         public let id: String
         public var title: String
-        public var subtitle: String
+        public let cron: String
+        /// The project and the model, after the time.
+        public let details: [String]
         public let cardAccessibilityId: String
+
+        func subtitle(_ language: AppLanguage) -> String {
+            ([AutomationScheduleCodec.humanReadableSchedule(from: cron, language: language)] + details)
+                .joined(separator: " · ")
+        }
     }
 
     private enum AutomationSectionFilter: String, CaseIterable, Identifiable {
@@ -56,13 +63,15 @@ public struct AutomationsViewController: View {
         ScheduledAutomationCardModel(
             id: "auto-nightly-audit",
             title: "Nightly dependency audit",
-            subtitle: "Daily at 02:00 · ledger-svc · Flash",
+            cron: "0 2 * * *",
+            details: ["ledger-svc", "Flash"],
             cardAccessibilityId: "automation-card-nightly"
         ),
         ScheduledAutomationCardModel(
             id: "auto-standup-summary",
             title: "Standup summary",
-            subtitle: "Weekdays at 09:30 · Flash",
+            cron: "30 9 * * 1-5",
+            details: ["Flash"],
             cardAccessibilityId: "automation-card-standup"
         )
     ]
@@ -452,7 +461,7 @@ public struct AutomationsViewController: View {
                             PocketIonListRow(
                                 leading: .badge(systemName: "clock.fill", slot: .violet),
                                 title: item.title,
-                                subtitle: item.subtitle,
+                                subtitle: item.subtitle(lang),
                                 showsChevron: true
                             )
                         }
@@ -476,7 +485,7 @@ public struct AutomationsViewController: View {
                     PocketIonListRow(
                         leading: .badge(systemName: "clock.fill", slot: .neutral),
                         title: "Bundle size watch",
-                        subtitle: "Weekdays at 08:00 · web-console"
+                        subtitle: "\(AutomationScheduleCodec.humanReadableSchedule(from: "0 8 * * 1-5", language: lang)) · web-console"
                     ) {
                         resumeButton(accessibilityIdentifier: "btn-resume-paused") {
                             withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
@@ -781,15 +790,8 @@ public struct AutomationsViewController: View {
 
     private func scheduleSubtitle(for item: AutomationItem) -> String {
         let base: String = {
-            let summary = AutomationListPresentation.rowSubtitle(
-                scheduleSummary: item.scheduleSummary,
-                projectSlug: item.projectSlug
-            )
+            let summary = item.rowText(for: lang)
             if !summary.isEmpty { return summary }
-            let next = item.nextRunText.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !next.isEmpty && next != "Paused" {
-                return lang.t("Next: \(next)", "下次：\(next)")
-            }
             return AutomationListPresentation.namesNoProject(item.projectSlug) ? "" : item.projectSlug
         }()
         // With several computers in one list, the row has to say which one; otherwise the section title does.
@@ -1033,13 +1035,11 @@ public struct AutomationsViewController: View {
         let trimmed = quickPromptText.trimmingCharacters(in: .whitespacesAndNewlines)
         let title = trimmed.isEmpty ? "Weekday morning summary" : trimmed
         let projectLabel = store.selectedProject?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let subtitle = projectLabel.isEmpty
-            ? "Weekdays at 09:00"
-            : "Weekdays at 09:00 · \(projectLabel)"
         let newCard = ScheduledAutomationCardModel(
             id: "auto-\(scheduledAutomations.count + 1)",
             title: title,
-            subtitle: subtitle,
+            cron: "0 9 * * 1-5",
+            details: projectLabel.isEmpty ? [] : [projectLabel],
             cardAccessibilityId: "automation-card-custom-\(scheduledAutomations.count + 1)"
         )
         scheduledAutomations.insert(newCard, at: 0)

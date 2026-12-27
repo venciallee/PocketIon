@@ -46,7 +46,8 @@ public struct AutomationDetailView: View {
         if item.section == .alwaysOn {
             return PocketIonWords.alwaysOn(lang)
         }
-        let base = item.repeatsLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let schedule = item.scheduleText(for: lang) { return schedule }
+        let base = AutomationItem.hostWord(item.repeatsLabel.trimmingCharacters(in: .whitespacesAndNewlines), lang)
         let time = item.timeLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         if base.isEmpty {
             return time.isEmpty ? lang.t("Scheduled", "定时") : time
@@ -83,31 +84,21 @@ public struct AutomationDetailView: View {
         return "\(model) · \(scope)"
     }
 
-    private func displayNextRunCaption(for item: AutomationItem) -> String {
+    private func displayNextRunCaption(for item: AutomationItem, now: Date) -> String {
         if isPaused(item) || item.nextRunText == "Paused" {
             return lang.t("Paused · toggle Active to resume scheduled runs", "已暂停 · 开启开关以恢复定时运行")
         }
         if item.section == .alwaysOn {
             return lang.t("Listening continuously for matching events", "持续监听匹配事件并自动触发")
         }
-        let trimmed = item.nextRunText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
+        guard let next = item.nextRunText(for: lang, after: now) else {
             return PocketIonComputerWords.fill(
                 lang.t("Scheduled on {name}", "已在 {name} 上排期"),
                 store.automationComputerName(item),
                 lang
             )
         }
-        let tz = item.timezoneLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-        let hasTz = tz.isEmpty
-            || trimmed.contains("(")
-            || trimmed.contains("GMT")
-            || trimmed.contains("PDT")
-            || trimmed.contains("UTC")
-        if hasTz {
-            return lang.t("Next run \(trimmed)", "下次运行 \(trimmed)")
-        }
-        return lang.t("Next run \(trimmed) \(tz)", "下次运行 \(trimmed) \(tz)")
+        return lang.t("Next run \(next)", "下次运行 \(next)")
     }
 
     private func openEdit(for item: AutomationItem) {
@@ -134,9 +125,11 @@ public struct AutomationDetailView: View {
                             actionFeedback(for: item)
                             metadataCard(for: item)
 
-                            Text(displayNextRunCaption(for: item))
-                                .pocketIonFont(.footnote, maxPointSize: 16)
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
+                            AtPageNow { page in
+                                Text(displayNextRunCaption(for: item, now: page.now))
+                                    .pocketIonFont(.footnote, maxPointSize: 16)
+                                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                            }
                         }
 
                         instructionsSection(for: item)
@@ -476,7 +469,7 @@ public struct AutomationDetailView: View {
                     .foregroundStyle(AntigravityTheme.inkLabel)
                     .lineSpacing(3.5)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, PocketIonSpacing.s20)
+                    .padding(.horizontal, PocketIonSpec.Distance.inset)
                     .padding(.vertical, PocketIonSpacing.s14)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -500,10 +493,6 @@ public struct AutomationDetailView: View {
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                     }
                     .buttonStyle(.plain)
-                } else if !runs.isEmpty {
-                    Text(lang.t("All runs", "全部记录"))
-                        .pocketIonFont(.footnote, maxPointSize: 16)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
                 }
             }
 
@@ -526,6 +515,20 @@ public struct AutomationDetailView: View {
                 }
             }
         }
+    }
+
+    /// `Needs review · 2d ago`: a state that asks for something has its colour, the time stays as the rest of the row.
+    private static func runTitle(_ text: String, status: AutomationRunStatus, words: String) -> AttributedString {
+        let slot: PocketIonAccentSlot? = switch status {
+        case .needsReview: .amber
+        case .failed: .coral
+        case .succeeded, .starting, .running: nil
+        }
+        var title = AttributedString(text)
+        if let slot, let state = title.range(of: words) {
+            title[state].foregroundColor = slot.textColor
+        }
+        return title
     }
 
     @ViewBuilder
@@ -555,25 +558,27 @@ public struct AutomationDetailView: View {
             }
         }()
 
-        let rowView = PocketIonListRow(
-            leading: leading,
-            title: status,
-            subtitle: summaryText,
-            subtitleLineLimit: 3,
-            showsChevron: run.status != .failed || hasLinkedConversation
-        ) {
-            if run.status == .failed && !hasLinkedConversation {
-                PocketIonCapsuleButton(
-                    PocketIonWords.retry(lang),
-                    role: .glass,
-                    size: .compact,
-                    accessibilityIdentifier: "btn-retry-run-\(run.id)"
-                ) {
-                    store.retryAutomationRun(automationId: item.id, runId: run.id)
+        let rowView = AtPageNow { page in
+            PocketIonListRow(
+                leading: leading,
+                title: header.string(at: page, .voice),
+                titleParts: Self.runTitle(header.string(at: page), status: run.status, words: status),
+                subtitle: summaryText,
+                subtitleLineLimit: 3,
+                showsChevron: run.status != .failed || hasLinkedConversation
+            ) {
+                if run.status == .failed && !hasLinkedConversation {
+                    PocketIonCapsuleButton(
+                        PocketIonWords.retry(lang),
+                        role: .glass,
+                        size: .compact,
+                        accessibilityIdentifier: "btn-retry-run-\(run.id)"
+                    ) {
+                        store.retryAutomationRun(automationId: item.id, runId: run.id)
+                    }
                 }
             }
         }
-        .title(header)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("automation-run-row-\(run.id)")
 
@@ -781,7 +786,7 @@ public struct AutomationEditSheetView: View {
                 AutomationScheduleSection(
                     lang: lang,
                     schedule: $schedule,
-                    customLabel: original?.repeatsLabel ?? "",
+                    customLabel: original.map { $0.scheduleText(for: lang) ?? AutomationItem.hostWord($0.repeatsLabel, lang) } ?? "",
                     repeatIdentifier: "picker-automation-repeat",
                     timeIdentifier: "picker-automation-time"
                 )
@@ -959,6 +964,7 @@ public struct AutomationEditSheetView: View {
         }
         AntigravityHaptics.ended(worked: true, since: start)
         if let idx = store.automations.firstIndex(where: { $0.id == id }) {
+            if !isEventAutomation { store.automations[idx].cronExpression = schedule.savedCron(replacing: existing) }
             if let cadence = schedule.cadence {
                 store.automations[idx].repeatsLabel = "\(cadence.rawValue) · \(schedule.timeLabel)"
                 store.automations[idx].timeLabel = schedule.timeLabel

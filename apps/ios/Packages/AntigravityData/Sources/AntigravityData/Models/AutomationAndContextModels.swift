@@ -805,62 +805,63 @@ public enum AutomationScheduleCodec: Sendable {
         return String(format: "%d:%02d %@", hour12, min, amPm)
     }
 
-    /// Formats a 5-field cron expression (with optional `CRON_TZ=`) into concise UE06 cadence text
-    /// such as `"Daily at 02:00"`, `"Weekdays at 09:00"`, `"Mondays at 09:00"`, or `"Hourly"`.
-    public static func humanReadableSchedule(from rawCron: String) -> String {
+    /// How often a 5-field cron expression (with optional `CRON_TZ=`) runs: `"Daily at 02:00"`, `"Weekdays at 09:00"`,
+    /// `"Mondays at 09:00"`, `"Hourly"`. Hosts get it in English. What the app shows passes its own language.
+    public static func humanReadableSchedule(
+        from rawCron: String,
+        language: AppLanguage = .english,
+        clock: AutomationClock = .list
+    ) -> String {
         let (_, expr) = splitCronAndTimeZone(rawCron)
         let fields = expr.split(whereSeparator: { $0.isWhitespace }).map(String.init)
         guard fields.count == 5 else {
-            return expr.isEmpty ? "Custom schedule" : expr
+            return expr.isEmpty ? language.t("Custom schedule", "自定义时间") : expr
         }
-        let minF = fields[0]
-        let hourF = fields[1]
-        let domF = fields[2]
-        let monF = fields[3]
-        let dowF = fields[4]
+        let minF = fields[0], hourF = fields[1], dowF = fields[4]
+        guard fields[2] == "*", fields[3] == "*" else { return expr }
 
-        if minF.hasPrefix("*/"), hourF == "*", domF == "*", monF == "*", dowF == "*" {
-            let step = String(minF.dropFirst(2))
-            return "Every \(step)m"
-        }
-        if hourF == "*", domF == "*", monF == "*", dowF == "*" {
-            if minF == "0" || minF == "00" { return "Hourly" }
-            if let m = Int(minF) { return String(format: "Hourly at :%02d", m) }
-            return "Hourly"
-        }
-        if hourF.hasPrefix("*/"), domF == "*", monF == "*", dowF == "*" {
-            let step = String(hourF.dropFirst(2))
-            return "Every \(step)h"
-        }
-
-        if let m = Int(minF), let h = Int(hourF), domF == "*", monF == "*" {
-            let timeStr = String(format: "%02d:%02d", h, m)
-            switch dowF {
-            case "*":
-                return "Daily at \(timeStr)"
-            case "1-5", "MON-FRI", "mon-fri":
-                return "Weekdays at \(timeStr)"
-            case "0,6", "6,0", "6-7", "SAT,SUN":
-                return "Weekends at \(timeStr)"
-            case "0", "7", "SUN", "sun":
-                return "Sundays at \(timeStr)"
-            case "1", "MON", "mon":
-                return "Mondays at \(timeStr)"
-            case "2", "TUE", "tue":
-                return "Tuesdays at \(timeStr)"
-            case "3", "WED", "wed":
-                return "Wednesdays at \(timeStr)"
-            case "4", "THU", "thu":
-                return "Thursdays at \(timeStr)"
-            case "5", "FRI", "fri":
-                return "Fridays at \(timeStr)"
-            case "6", "SAT", "sat":
-                return "Saturdays at \(timeStr)"
-            default:
-                return "\(dowF) at \(timeStr)"
+        if hourF == "*", dowF == "*" {
+            if minF.hasPrefix("*/") {
+                let step = String(minF.dropFirst(2))
+                return language.t("Every \(step)m", "每 \(step) 分钟")
             }
+            guard let minute = Int(minF), minute != 0 else { return language.t("Hourly", "每小时") }
+            return language.t(String(format: "Hourly at :%02d", minute), "每小时第 \(minute) 分钟")
         }
-        return expr
+        if hourF.hasPrefix("*/"), dowF == "*" {
+            let step = String(hourF.dropFirst(2))
+            return language.t("Every \(step)h", "每 \(step) 小时")
+        }
+        guard let minute = Int(minF), let hour = Int(hourF) else { return expr }
+        let time = clock.time(hour: hour, minute: minute, language)
+        let days = runDays(dowF, language)
+        return language.t("\(days) at \(time)", "\(days) \(time)")
+    }
+
+    /// `Daily`, `Weekdays`, `Mondays` for the weekday field of a cron expression.
+    private static func runDays(_ field: String, _ language: AppLanguage) -> String {
+        if field == "*" { return language.t("Daily", "每天") }
+        guard let days = parseCronWeekdayField(field) else { return field }
+        if days == Set(1...5) { return language.t("Weekdays", "工作日") }
+        if days == [0, 6] { return language.t("Weekends", "周末") }
+        if days.count == 1, let day = days.first { return weekdayPlural(day, language) }
+        // The week begins on Monday, as in the form.
+        let names = days.sorted { ($0 + 6) % 7 < ($1 + 6) % 7 }.map { weekdayName($0, language) }
+        return language.t(names.joined(separator: ", "), "每" + names.joined(separator: "、"))
+    }
+
+    /// `Mon`, `周一`. `0` is Sunday.
+    public static func weekdayName(_ weekday: Int, _ language: AppLanguage) -> String {
+        let names = [
+            ("Sun", "周日"), ("Mon", "周一"), ("Tue", "周二"), ("Wed", "周三"), ("Thu", "周四"), ("Fri", "周五"), ("Sat", "周六")
+        ]
+        let name = names[((weekday % 7) + 7) % 7]
+        return language.t(name.0, name.1)
+    }
+
+    private static func weekdayPlural(_ weekday: Int, _ language: AppLanguage) -> String {
+        let english = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"]
+        return language.t(english[weekday % 7], "每" + weekdayName(weekday, language))
     }
 
     /// Computes the next matching firing `Date` for a standard 5-field cron expression.
@@ -939,34 +940,11 @@ public enum AutomationScheduleCodec: Sendable {
         return nil
     }
 
-    /// Formats the next fire date into concise UE06 `NEXT RUN` display copy
-    /// (`"Today, 14:00"`, `"Tonight, 22:00"`, `"Tomorrow, 09:00"`, `"Mon, 09:00"`).
+    /// The next run in the phone's own time zone: `"Today, 14:00"`, `"Tonight, 22:00"`, `"Tomorrow, 09:00"`,
+    /// `"Mon, 09:00"`. What the app shows is made by `AutomationItem.nextRunText(for:after:)`.
     public static func nextFireDescription(from rawCron: String, after now: Date = Date()) -> String {
-        guard let next = nextFireDate(from: rawCron, after: now) else {
-            return humanReadableSchedule(from: rawCron)
-        }
-        let deltaSec = next.timeIntervalSince(now)
-        if deltaSec > 0 && deltaSec < 3600 {
-            let mins = max(1, Int(ceil(deltaSec / 60.0)))
-            return "In \(mins)m"
-        }
-
-        let cal = Calendar.current
-        let timeComps = cal.dateComponents([.hour, .minute], from: next)
-        let hh = timeComps.hour ?? 0
-        let mm = timeComps.minute ?? 0
-        let hm = String(format: "%02d:%02d", hh, mm)
-
-        if cal.isDate(next, inSameDayAs: now) {
-            return (hh >= 19 || hh < 5) ? "Tonight, \(hm)" : "Today, \(hm)"
-        }
-        if let tomorrow = cal.date(byAdding: .day, value: 1, to: now),
-           cal.isDate(next, inSameDayAs: tomorrow) {
-            return (hh < 5) ? "Tonight, \(hm)" : "Tomorrow, \(hm)"
-        }
-        let weekdayIdx = (cal.component(.weekday, from: next) - 1) % 7
-        let names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-        return "\(names[weekdayIdx]), \(hm)"
+        AutomationNextRun(cron: rawCron, after: now)?.text(.english, clock: .list)
+            ?? humanReadableSchedule(from: rawCron)
     }
 
     /// Parses natural-language English or Chinese schedule input into a native `CRON_TZ` schedule + title + prompt.

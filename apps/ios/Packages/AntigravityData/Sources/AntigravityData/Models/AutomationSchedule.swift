@@ -112,9 +112,14 @@ public struct AutomationSchedule: Equatable, Sendable {
         return cron ?? original.cronExpression
     }
 
-    /// `9:15 AM`, or only `:15` for a run every hour.
-    public var timeLabel: String {
-        cadence == .hourly ? Self.minuteLabel(minute) : Self.timeLabel(hour: hour, minute: minute)
+    /// `9:15 AM`, or only `:15` for a run every hour. This is what the store keeps.
+    public var timeLabel: String { timeLabel(for: .english) }
+
+    /// The same for the form, in the app's language.
+    public func timeLabel(for language: AppLanguage) -> String {
+        cadence == .hourly
+            ? Self.minuteLabel(minute)
+            : AutomationClock.page.time(hour: hour, minute: minute, language)
     }
 
     public static func minuteLabel(_ minute: Int) -> String { String(format: ":%02d", minute) }
