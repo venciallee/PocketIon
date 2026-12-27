@@ -51,10 +51,9 @@ import kotlin.math.min
  *
  * The chip is drawn behind the text and takes its room from the text itself, so nothing is added to what the agent wrote
  * and copying gives it back as it is:
- * - the first character of a chip is a placeholder as wide as the character plus the chip's padding, and the character is
- *   drawn into it. That keeps the padding also where a line starts, so the chip starts on the text margin;
- * - after the chip a space gets the padding as letter spacing; only before a character without a space in between the last
- *   character of the chip is a placeholder too.
+ * - every word of a chip is a placeholder as wide as the word plus the chip's padding before it, and the word is drawn into
+ *   it. That keeps the padding also where a line starts, so on each of its lines the chip starts on the text margin;
+ * - in the middle of a line the space before a word is narrower by that padding, so the words stand as far apart as typed.
  */
 
 internal val CHIP_PADDING_X = 4.dp
@@ -88,27 +87,27 @@ internal val REPLY_WORD_ROOM = 220.dp
 
 private const val INLINE_CONTENT_TAG = "androidx.compose.foundation.text.inlineContent"
 
-/** One chip in the text: `[start, end)`, and the characters at its edges that are drawn by hand. */
+/** One chip in the text. */
 internal class ReplyChip(
-    val start: Int,
-    val end: Int,
     val fontSizePx: Float,
     val color: Color,
-    /** The first piece, drawn into the placeholder at [start]: nearly always the whole of it. */
-    val first: TextLayoutResult,
-    /** The air before the chip and its padding. */
-    val firstInset: Float,
+    /** The words, each drawn into its own placeholder. */
+    val pieces: List<ReplyChipPiece>,
+    /** Which of the text's placeholders is the first of [pieces]; the others follow it. */
+    val firstPlaceholder: Int,
+    /** The air before the chip, in the room of its first piece. */
     val airBefore: Float,
-    /** The last piece, drawn into the placeholder that ends at [end]. Null when a space follows, which gives the room. */
-    val last: TextLayoutResult?,
-    val airAfter: Float,
-    /** Which of the text's placeholders is the first piece; the last piece is the one after it. */
-    val firstPiece: Int,
-) {
-    val firstLength: Int get() = first.layoutInput.text.length
-    val lastLength: Int get() = last?.layoutInput?.text?.length ?: 0
-    val isOnePiece: Boolean get() = firstLength == end - start
-}
+)
+
+internal class ReplyChipPiece(
+    /** Where it starts in the text. */
+    val start: Int,
+    val glyphs: TextLayoutResult,
+    /** What is free before the glyphs: the chip's padding, for the first piece the air as well. */
+    val inset: Float,
+    /** The next piece follows without a space, and its padding is in the room of this one. */
+    val isCut: Boolean,
+)
 
 /** The words of one block, ready to be laid out. Built once per text, size and theme. */
 internal class ReplyTextContent(
@@ -148,8 +147,7 @@ internal data class ReplyTextColors(
 }
 
 /**
- * The first and the last word of chips, laid out once. A chip has one or two, and a reply says the same names again and
- * again. Bounded.
+ * The words of chips, laid out once: a reply says the same names again and again. Bounded.
  */
 internal class ReplyEdgeCharacters(
     private val resolver: FontFamily.Resolver,
@@ -333,50 +331,7 @@ internal fun replyTextMarks(content: ReplyTextContent, layout: TextLayoutResult,
         }
         val padX = CHIP_PADDING_X.toPx()
         val padY = CHIP_PADDING_Y.toPx()
-        val pieces = layout.placeholderRects
-        for (chip in content.chips) {
-            // Null when it is past the last line that shows.
-            val first = pieces.getOrNull(chip.firstPiece) ?: continue
-            val last = if (chip.last != null) pieces.getOrNull(chip.firstPiece + 1) else null
-            // One piece stays on one line; only a longer chip is looked at line by line.
-            val end = if (chip.isOnePiece) chip.start + 1 else chip.end
-            val startsLine = first.left < 0.5f
-            // At the start of a line no air is needed: a short chip has it behind it instead.
-            val unusedAir = if (startsLine && chip.isOnePiece) chip.airBefore else 0f
-            layout.forEachLineOf(chip.start, end) { line, from, to ->
-                val baseline = layout.getLineBaseline(line)
-                val startsHere = from == chip.start
-                val endsHere = to == chip.end
-                val left = when {
-                    // Further lines of a long name: the characters stand on the margin, the padding reaches out of it.
-                    !startsHere && from == chip.end - chip.lastLength && last != null -> last.left - padX
-                    !startsHere -> layout.getBoundingBox(from).left - padX
-                    // On the margin when it starts a line.
-                    startsLine -> first.left
-                    else -> first.left + chip.airBefore
-                }
-                val right = when {
-                    endsHere && last != null -> last.right - chip.airAfter
-                    startsHere && chip.isOnePiece -> first.right - chip.airAfter - unusedAir
-                    startsHere && to - from <= chip.firstLength -> min(size.width, first.right + padX)
-                    else -> min(size.width, layout.getBoundingBox(to - 1).right + padX)
-                }
-                chips.add(
-                    Rect(
-                        left = left,
-                        top = baseline - chip.fontSizePx * CHIP_ASCENT - padY,
-                        right = max(left, right),
-                        bottom = baseline + chip.fontSizePx * CHIP_DESCENT + padY,
-                    ),
-                )
-                if (startsHere) {
-                    glyphs.add(ReplyGlyphMark(chip.first, chip.color, Offset(first.left + chip.firstInset - unusedAir, baseline - chip.first.firstBaseline)))
-                }
-                if (endsHere && chip.last != null && last != null) {
-                    glyphs.add(ReplyGlyphMark(chip.last, chip.color, Offset(last.left, baseline - chip.last.firstBaseline)))
-                }
-            }
-        }
+        for (chip in content.chips) addChip(chip, layout, size.width, padX, padY, chips, glyphs)
         val offset = LINK_LINE_OFFSET.toPx()
         val thickness = LINK_LINE.toPx()
         for (link in content.links) {
@@ -389,6 +344,50 @@ internal fun replyTextMarks(content: ReplyTextContent, layout: TextLayoutResult,
         }
     }
     return ReplyTextMarks(chips, links, marked, glyphs)
+}
+
+/** The ground of [chip] on every line it is on, and its words. */
+private fun addChip(
+    chip: ReplyChip,
+    layout: TextLayoutResult,
+    width: Float,
+    padX: Float,
+    padY: Float,
+    chips: MutableList<Rect>,
+    glyphs: MutableList<ReplyGlyphMark>,
+) {
+    val rects = layout.placeholderRects
+    var at = 0
+    while (at < chip.pieces.size) {
+        // Null when it is past the last line that shows.
+        val opening = rects.getOrNull(chip.firstPlaceholder + at) ?: return
+        val line = layout.getLineForOffset(chip.pieces[at].start)
+        val baseline = layout.getLineBaseline(line)
+        // At the start of a line no air is needed: what is on this line moves up to the margin.
+        val air = if (at == 0) chip.airBefore else 0f
+        val unusedAir = if (opening.left < 0.5f) air else 0f
+        val left = opening.left + air - unusedAir
+        var right = left
+        while (at < chip.pieces.size && layout.getLineForOffset(chip.pieces[at].start) == line) {
+            val piece = chip.pieces[at]
+            val rect = rects.getOrNull(chip.firstPlaceholder + at) ?: break
+            val wide = piece.glyphs.size.width
+            var x = rect.left + piece.inset - unusedAir
+            // Its room is narrower than it. At the end of a line it would reach out of the text.
+            if (piece.isCut) x = min(x, max(rect.left, width - wide))
+            glyphs.add(ReplyGlyphMark(piece.glyphs, chip.color, Offset(x, baseline - piece.glyphs.firstBaseline)))
+            at += 1
+            right = (x + wide + padX).let { if (at < chip.pieces.size) min(width, it) else it }
+        }
+        chips.add(
+            Rect(
+                left = left,
+                top = baseline - chip.fontSizePx * CHIP_ASCENT - padY,
+                right = max(left, right),
+                bottom = baseline + chip.fontSizePx * CHIP_DESCENT + padY,
+            ),
+        )
+    }
 }
 
 private inline fun TextLayoutResult.forEachLineOf(start: Int, end: Int, block: (line: Int, from: Int, to: Int) -> Unit) {
@@ -576,51 +575,53 @@ private class ReplyTextBuilder(
         // and push it away from its neighbour, which shows between Chinese characters.
         val airBefore = if (before != null && needsAir(before)) air else 0f
 
+        val airAfter = if (after != null && needsAir(after)) air else 0f
+
         val em = with(density) { code.span.fontSize.toPx() }
         val keepWhole = with(density) { minOf(wordRoom, keepWhole).toPx() } / em
         val room = with(density) { wordRoom.toPx() } / em
-        val firstEnd = leadEnd(code.start, code.end, keepWhole, room)
-        val first = glyphs.layout(plain.substring(code.start, firstEnd), code.span)
-        val isSingle = firstEnd == code.end
-        val airAfter = if (after != null && needsAir(after)) air else 0f
-        val firstInset = pad + airBefore
-        val firstWidth = first.size.width + firstInset + if (isSingle) pad + airAfter else 0f
-        val firstPiece = pieceCount
-        placeholder(code.start, firstEnd, firstWidth, code.span, density, content)
-
-        var last: TextLayoutResult? = null
-        if (!isSingle) {
-            if (after == ' ') {
-                out.addStyle(SpanStyle(letterSpacing = with(density) { pad.toSp() }), code.end, code.end + 1)
-            } else {
-                val lastStart = tailStart(firstEnd, code.end, keepWhole, room)
-                last = glyphs.layout(plain.substring(lastStart, code.end), code.span)
-                placeholder(lastStart, code.end, last.size.width + pad + airAfter, code.span, density, content)
+        val firstPlaceholder = pieceCount
+        val pieces = ArrayList<ReplyChipPiece>()
+        var start = code.start
+        while (start < code.end) {
+            val end = pieceEnd(start, code.end, keepWhole, room)
+            var next = end
+            while (next < code.end && plain[next].isGap()) next += 1
+            // Spaces at the end of the code belong to its last word, or the chip would end before them.
+            val isLast = next == code.end
+            val word = glyphs.layout(plain.substring(start, if (isLast) code.end else end), code.span)
+            val isCut = !isLast && next == end
+            val inset = pad + if (start == code.start) airBefore else 0f
+            val behind = when {
+                isLast -> pad + airAfter
+                isCut -> -pad
+                else -> 0f
             }
+            placeholder(start, if (isLast) code.end else end, word.size.width + inset + behind, code.span, density, content)
+            pieces.add(ReplyChipPiece(start, word, inset, isCut))
+            if (!isLast && !isCut) {
+                out.addStyle(SpanStyle(letterSpacing = with(density) { (-pad).toSp() }), next - 1, next)
+            }
+            start = next
         }
         return ReplyChip(
-            start = code.start,
-            end = code.end,
-            fontSizePx = with(density) { code.span.fontSize.toPx() },
+            fontSizePx = em,
             color = code.span.color,
-            first = first,
-            firstInset = firstInset,
+            pieces = pieces,
+            firstPlaceholder = firstPlaceholder,
             airBefore = airBefore,
-            last = last,
-            airAfter = airAfter,
-            firstPiece = firstPiece,
         )
     }
 
     /**
-     * Where the first piece of a chip ends. A line can break at a placeholder's edges, so a piece is a whole word: `limits`
-     * never becomes `l` and `imits`. Only a long path is cut, after a slash or a hyphen.
+     * Where the piece of a chip that starts at [start] ends. A line can break at a placeholder's edges, so a piece is a whole
+     * word: `limits` never becomes `l` and `imits`. Only a long path is cut, after a slash or a hyphen.
      */
-    private fun leadEnd(start: Int, end: Int, keepWhole: Float, room: Float): Int {
+    private fun pieceEnd(start: Int, end: Int, keepWhole: Float, room: Float): Int {
         var width = 0f
         var cut = -1
         var at = start
-        while (at < end && (plain[at] != ' ' || at == start)) {
+        while (at < end && (!plain[at].isGap() || at == start)) {
             width += emWidth(plain[at])
             if (width > keepWhole && cut > 0) return cut
             if (width > room && at > start) return if (plain[at].isLowSurrogate()) at - 1 else at
@@ -630,20 +631,7 @@ private class ReplyTextBuilder(
         return at
     }
 
-    /** Where the last piece starts, by the same rule, seen from the end. */
-    private fun tailStart(from: Int, end: Int, keepWhole: Float, room: Float): Int {
-        var width = 0f
-        var cut = -1
-        var at = end
-        while (at > from && (plain[at - 1] != ' ' || at == end)) {
-            width += emWidth(plain[at - 1])
-            if (width > keepWhole && cut > 0) return cut
-            if (width > room && at < end) return if (plain[at].isLowSurrogate()) at + 1 else at
-            at -= 1
-            if (at > from && end - at > 1 && isBreakBetween(plain[at - 1], plain[at])) cut = at
-        }
-        return at
-    }
+    private fun Char.isGap(): Boolean = this == ' ' || this == '\t' || this == '\n'
 
     private fun isBreakBetween(before: Char, after: Char): Boolean =
         (before in "/-|?&" && after !in "/-|?&.,") || (before.code >= 0x2E80 && !before.isHighSurrogate())
