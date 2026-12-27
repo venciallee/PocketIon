@@ -333,10 +333,10 @@ public enum ConnectionPowerPolicy: Sendable {
         isChinese: Bool = false
     ) -> String {
         if !isDeviceNetworkReachable {
-            return isChinese ? "手机未连接网络" : "No internet connection"
+            return PocketIonWords.noInternet(isChinese ? .zhHans : .english)
         }
         if requiresCloudSignIn {
-            return isChinese ? "Google 登录已过期，需重新登录" : "Google Sign-In expired"
+            return isChinese ? "Google 登录已过期，需重新登录" : "Google sign-in expired"
         }
         let lower = errorText?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
         if lower.isEmpty {

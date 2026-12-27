@@ -50,6 +50,20 @@ struct PagePresentationTests {
         #expect(ConversationRowActivity.of(summary(isUnread: true, backgroundTaskCount: 2)) == .backgroundTask)
     }
 
+    @Test("A row says what is going on in the words of every other place", arguments: [
+        (ConversationRowActivity.sendFailed, "Couldn’t send", "无法发送"),
+        (.retryingSend, "Sending again", "正在重新发送"),
+        (.needsApproval, "Needs approval", "需要确认"),
+        (.failed, "Failed", "失败"),
+        (.backgroundTask, "Background task running", "后台任务运行中"),
+        (.running, "Running", "运行中"),
+        (.newReply, "New reply", "新回复"),
+    ])
+    func rowWords(activity: ConversationRowActivity, en: String, zh: String) {
+        #expect(activity.label(.english) == en)
+        #expect(activity.label(.zhHans) == zh)
+    }
+
     @Test("The time comes first, then the project")
     func timeFirst() {
         #expect(

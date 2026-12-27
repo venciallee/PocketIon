@@ -33,8 +33,26 @@ public enum WordStateScene: String, CaseIterable, Sendable {
     case sideQuestion = "side-question"
     case projectOffline = "project-offline"
     case projectComputer = "project-computer"
+    case approvals
 
     public static let artifactPath = "/Users/dev/code/ledger-svc/notes.bin"
+
+    /// Two requests that can also be answered for the whole conversation. The computer refused the answer to the second.
+    public static let approvalSteps = [7, 8].map { index in
+        CascadeStep(
+            cascadeId: "approvals",
+            stepIndex: index,
+            type: .listDirectory,
+            status: .waiting,
+            requestedInteraction: RequestedInteraction(
+                kind: .filePermission,
+                filePermission: FilePermissionInteractionSpec(
+                    absolutePathUri: "file:///Users/dev/code/shared-config",
+                    isDirectory: true
+                )
+            )
+        )
+    }
 }
 
 extension AntigravitySessionStore {
@@ -133,6 +151,9 @@ extension AntigravitySessionStore {
                 computer: computer,
                 language: appearancePreferences.language
             )
+        case .approvals:
+            guard let refused = WordStateScene.approvalSteps.last else { return }
+            approvalFailureByKey[Self.approvalStateKey(cascadeId: refused.cascadeId, step: refused)] = "HTTP 403: forbidden"
         case .planEmpty:
             showArtifacts([])
         case .planWithoutText:

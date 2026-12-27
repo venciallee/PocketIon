@@ -111,8 +111,8 @@ public enum CloudRelaySignInUXPolicy {
              NSURLErrorInternationalRoamingOff,
              NSURLErrorCallIsActive:
             return language.t(
-                "Network unavailable (\(code)). Check Wireless Data permission for PocketIon in iOS Settings and your VPN/proxy connection.",
-                "当前无法联网（\(code)）。请检查系统设置中 PocketIon 的「无线数据」联网权限及 VPN / 代理连接。"
+                "No internet connection. Check Wireless Data for PocketIon in Settings, and your VPN or proxy.",
+                "无网络连接。请检查系统设置中 PocketIon 的「无线数据」联网权限及 VPN / 代理连接。"
             )
 
         case NSURLErrorTimedOut,
@@ -121,8 +121,8 @@ public enum CloudRelaySignInUXPolicy {
              NSURLErrorNetworkConnectionLost,
              NSURLErrorDNSLookupFailed:
             return language.t(
-                "Cannot reach Google Sign-In (\(code)). Check your VPN/proxy route and tap Retry.",
-                "无法连接 Google 登录服务（\(code)）。请检查 VPN / 代理线路是否可达后点击重试。"
+                "Google can’t be reached. Check your VPN or proxy, then retry.",
+                "连不上 Google。请检查 VPN / 代理，然后重试。"
             )
 
         case NSURLErrorSecureConnectionFailed,
@@ -133,17 +133,14 @@ public enum CloudRelaySignInUXPolicy {
              NSURLErrorClientCertificateRejected,
              NSURLErrorClientCertificateRequired:
             return language.t(
-                "Secure connection to Google failed (\(code)). Check VPN/proxy TLS settings or system time.",
-                "Google 安全连接验证失败（\(code)）。请检查 VPN / 代理证书设置或系统时间。"
+                "Couldn’t connect to Google securely. Check the certificate of your VPN or proxy, and the time on this phone.",
+                "无法安全连接 Google。请检查 VPN / 代理证书设置或系统时间。"
             )
 
         default:
-            let cleaned = rawDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-            let fallbackDetail = cleaned.isEmpty ? language.t("Network error", "网络错误") : cleaned
-            return language.t(
-                "Failed to load sign-in page (\(code)): \(fallbackDetail)",
-                "登录页面加载失败（\(code)）：\(fallbackDetail)"
-            )
+            let couldnt = PocketIonWords.couldnt(language.t("load the sign-in page", "加载登录页面"), language)
+            let why = rawDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+            return why.isEmpty ? couldnt : "\(couldnt) · \(why)"
         }
     }
 
@@ -164,41 +161,41 @@ public enum CloudRelaySignInUXPolicy {
         }
         if !isOnRelayHost {
             return language.t(
-                "Finishing Google Sign-In redirect...",
-                "正在完成 Google 登录跳转…"
+                "Finishing the Google sign-in…",
+                "正在完成 Google 登录…"
             )
         }
         if didObserveApiServiceSuccess {
             return language.t(
-                "Google session verified — pairing host...",
-                "Google 登录态已验证 — 正在配对主机…"
+                "Signed in · Pairing your computer…",
+                "已登录 · 正在配对你的电脑…"
             )
         }
         return isLoading
             ? language.t(
-                "Loading Remote Control & verifying session...",
-                "正在加载 Remote Control 并验证会话…"
+                "Opening Remote Control…",
+                "正在打开 Remote Control…"
             )
             : language.t(
-                "Google session detected — capturing Cloud Relay API key...",
-                "已检测到 Google 登录态 — 正在获取配对密钥…"
+                "Signed in · Getting the key for pairing…",
+                "已登录 · 正在获取配对密钥…"
             )
     }
 
     public static func localizedLoadingHostHint(host: String?, language: AppLanguage) -> String {
         let trimmed = host?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let target = trimmed.isEmpty ? language.t("Google Sign-In", "Google 登录") : trimmed
-        return language.t("Loading \(target)...", "正在加载 \(target)…")
+        let target = trimmed.isEmpty ? "Google" : trimmed
+        return language.t("Opening \(target)…", "正在打开 \(target)…")
     }
 
     public static func localizedClearingCookiesHint(language: AppLanguage) -> String {
-        language.t("Clearing Google cookies...", "正在清除 Google Cookie…")
+        language.t("Clearing Google cookies…", "正在清除 Google Cookie…")
     }
 
     public static func localizedWebContentTerminatedMessage(language: AppLanguage) -> String {
         language.t(
-            "Sign-in page process restarted unexpectedly. Tap Retry to reload.",
-            "登录页面渲染进程意外中断，请点击重试重新加载。"
+            "The sign-in page closed unexpectedly. Tap Retry to load it again.",
+            "登录页面意外关闭，请点击重试重新加载。"
         )
     }
 

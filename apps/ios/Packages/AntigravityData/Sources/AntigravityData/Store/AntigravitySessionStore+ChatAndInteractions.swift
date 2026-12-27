@@ -3122,7 +3122,7 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .backgroundTaskControl,
-                    what: ("stop the agent", "停止 Agent"),
+                    what: ("stop the conversation", "停止对话"),
                     retry: { [weak self] in self?.stopCascadeStreaming(cid) }
                 )
             }
@@ -3467,10 +3467,17 @@ extension AntigravitySessionStore {
     }
 
     /// Formats a batch approval failure reason into a concise single-line detail for the Home row.
-    public static func conciseBatchApprovalFailureReason(_ rawReason: String, isChinese: Bool = false) -> String {
+    /// `computer` is the name of the one that was asked. Empty when nobody knows why.
+    public static func conciseBatchApprovalFailureReason(
+        _ rawReason: String,
+        computer: String?,
+        _ language: AppLanguage
+    ) -> String {
+        let noAnswer = PocketIonComputerWords.didntAnswer(computer, language)
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".。"))
         let trimmed = rawReason.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            return isChinese ? "主机未响应" : "host didn’t answer"
+            return noAnswer
         }
         let lower = trimmed.lowercased()
         if lower.contains("timed out")
@@ -3486,16 +3493,14 @@ extension AntigravitySessionStore {
             || lower.contains("connection refused")
             || lower.contains("network connection was lost")
         {
-            return isChinese ? "主机未响应" : "host didn’t answer"
+            return noAnswer
         }
         let firstLine = trimmed
             .components(separatedBy: .newlines)
             .first?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? trimmed
-        if firstLine.hasSuffix(".") {
-            return String(firstLine.dropLast())
-        }
-        return firstLine
+        let reason = PocketIonStoredErrorWords.why(firstLine, computer: computer, language) ?? ""
+        return reason.hasSuffix(".") || reason.hasSuffix("。") ? String(reason.dropLast()) : reason
     }
 
     /// Builds the oldest-first snapshot of pending conversations for Home batch approval.

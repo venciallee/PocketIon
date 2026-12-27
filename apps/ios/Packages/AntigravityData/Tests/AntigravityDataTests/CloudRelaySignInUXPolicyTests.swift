@@ -37,7 +37,7 @@ final class CloudRelaySignInUXPolicyTests: XCTestCase {
             rawDescription: "The internet connection appears to be offline.",
             language: .english
         )
-        XCTAssertTrue(offlineEn.contains("-1009"))
+        XCTAssertFalse(offlineEn.contains("-1009"), "A code says nothing to a reader")
         XCTAssertTrue(offlineEn.contains("Wireless Data"))
         XCTAssertTrue(offlineEn.contains("VPN"))
 
@@ -47,7 +47,7 @@ final class CloudRelaySignInUXPolicyTests: XCTestCase {
             rawDescription: "The internet connection appears to be offline.",
             language: .zhHans
         )
-        XCTAssertTrue(offlineZh.contains("-1009"))
+        XCTAssertFalse(offlineZh.contains("-1009"))
         XCTAssertTrue(offlineZh.contains("无线数据"))
         XCTAssertTrue(offlineZh.contains("VPN"))
 
@@ -57,8 +57,8 @@ final class CloudRelaySignInUXPolicyTests: XCTestCase {
             rawDescription: "The request timed out.",
             language: .zhHans
         )
-        XCTAssertTrue(timeoutZh.contains("-1001"))
-        XCTAssertTrue(timeoutZh.contains("无法连接 Google 登录服务"))
+        XCTAssertFalse(timeoutZh.contains("-1001"))
+        XCTAssertTrue(timeoutZh.contains("连不上 Google"))
 
         let tlsEn = CloudRelaySignInUXPolicy.localizedLoadErrorMessage(
             domain: NSURLErrorDomain,
@@ -66,8 +66,8 @@ final class CloudRelaySignInUXPolicyTests: XCTestCase {
             rawDescription: "An SSL error has occurred.",
             language: .english
         )
-        XCTAssertTrue(tlsEn.contains("-1200"))
-        XCTAssertTrue(tlsEn.contains("Secure connection"))
+        XCTAssertFalse(tlsEn.contains("-1200"))
+        XCTAssertTrue(tlsEn.contains("Couldn’t connect to Google securely"))
     }
 
     func testNoReadinessHintWithoutCookiesOrAfterAFailedLoad() {
@@ -115,7 +115,7 @@ final class CloudRelaySignInUXPolicyTests: XCTestCase {
             loadErrorText: nil,
             language: .zhHans
         )
-        XCTAssertEqual(cookieReadyHint, "已检测到 Google 登录态 — 正在获取配对密钥…")
+        XCTAssertEqual(cookieReadyHint, "已登录 · 正在获取配对密钥…")
     }
 
     func testAutoRetryGateCoalescesNetworkAndForegroundRecoveryWithoutInfiniteLoops() {

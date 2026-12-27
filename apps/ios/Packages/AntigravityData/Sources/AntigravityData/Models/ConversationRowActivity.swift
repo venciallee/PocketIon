@@ -13,32 +13,16 @@ public enum ConversationRowActivity: String, Sendable, Equatable, Hashable, Case
     case running
     case newReply
 
-    public var labelEn: String {
+    public func label(_ language: AppLanguage) -> String {
         switch self {
-        case .sendFailed: return "Send failed"
-        case .retryingSend: return "Sending again"
-        case .needsApproval: return "Needs approval"
-        case .failed: return "Failed"
-        case .backgroundTask: return "Background task running"
-        case .running: return "Running"
-        case .newReply: return "New reply"
+        case .sendFailed: return PocketIonWords.couldntSend(language)
+        case .retryingSend: return PocketIonWords.sendingAgain(language)
+        case .needsApproval: return PocketIonConversationState.needsYou.word(language) ?? ""
+        case .failed: return PocketIonConversationState.failed.word(language) ?? ""
+        case .backgroundTask: return language.t("Background task running", "后台任务运行中")
+        case .running: return PocketIonConversationState.running.voice(language) ?? ""
+        case .newReply: return PocketIonConversationState.unread.word(language) ?? ""
         }
-    }
-
-    public var labelZh: String {
-        switch self {
-        case .sendFailed: return "发送失败"
-        case .retryingSend: return "正在重新发送"
-        case .needsApproval: return "需要确认"
-        case .failed: return "失败"
-        case .backgroundTask: return "后台任务运行中"
-        case .running: return "运行中"
-        case .newReply: return "新回复"
-        }
-    }
-
-    public func localizedLabel(isChinese: Bool) -> String {
-        isChinese ? labelZh : labelEn
     }
 
     /// The one thing worth saying, or `nil` when nothing is going on. Trouble first, then work, then news.

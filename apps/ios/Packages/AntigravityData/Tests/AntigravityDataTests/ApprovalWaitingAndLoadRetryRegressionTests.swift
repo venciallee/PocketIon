@@ -1562,12 +1562,12 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
             "Pre-execution verification timeout must remain retryable instead of entering uncertain check state"
         )
         XCTAssertEqual(
-            AntigravitySessionStore.conciseBatchApprovalFailureReason(err.localizedDescription, isChinese: false),
-            "host didn’t answer"
+            AntigravitySessionStore.conciseBatchApprovalFailureReason(err.localizedDescription, computer: "MacBook Pro", .english),
+            "MacBook Pro didn’t answer"
         )
         XCTAssertEqual(
-            AntigravitySessionStore.conciseBatchApprovalFailureReason(err.localizedDescription, isChinese: true),
-            "主机未响应"
+            AntigravitySessionStore.conciseBatchApprovalFailureReason(err.localizedDescription, computer: nil, .zhHans),
+            "你的电脑没有回应"
         )
     }
 

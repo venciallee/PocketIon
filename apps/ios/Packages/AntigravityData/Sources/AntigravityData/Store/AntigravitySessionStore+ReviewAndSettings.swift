@@ -2632,14 +2632,14 @@ extension AntigravitySessionStore {
         switch newStatus {
         case .waiting, .blocked:
             if let resolvedPreview, !resolvedPreview.isEmpty {
-                body = isZh ? "需要你确认：\(resolvedPreview)" : "Confirmation required: \(resolvedPreview)"
+                body = isZh ? "需要确认：\(resolvedPreview)" : "Needs approval: \(resolvedPreview)"
             } else {
-                body = isZh ? "\(title) 需要你确认后继续" : "Approval or input required in \(title)"
+                body = isZh ? "\(title) 需要你确认或回答" : "\(title) needs your approval or an answer"
             }
         case .done, .unspecified:
             body = isZh ? "\(title) 已完成" : "Agent finished working on \(title)"
         case .error:
-            body = isZh ? "\(title) 执行出错" : "Run encountered an error in \(title)"
+            body = isZh ? "\(title) 失败" : "\(title) failed"
         default:
             body = isZh ? "\(title) 状态已更新" : "Status updated in \(title)"
         }

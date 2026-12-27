@@ -216,6 +216,22 @@ final class MentionAutocompleteEngineTests: XCTestCase {
         XCTAssertEqual(genericErr?.isRetryable, true)
         XCTAssertFalse(genericErr?.message.contains("500") == true)
 
+        // A computer without a name is "your computer", never a host.
+        let unnamed = [
+            (nil, "HTTP 503: Selected Antigravity Desktop host is offline", "你的电脑已离线 · 无法搜索文件和规则"),
+            (nil, "HTTP 500: internal rpc timeout", "无法搜索你的电脑上的文件"),
+            ("SearchWorkspaceFiles UNIMPLEMENTED (404)", nil, "更新你的电脑上的 Antigravity 以搜索文件"),
+        ] as [(String?, String?, String)]
+        for (unsupported, error, expected) in unnamed {
+            let notice = MentionAutocompleteEngine.formatHostNotice(
+                hostDisplayName: "Antigravity Desktop",
+                unsupportedMessage: unsupported,
+                errorMessage: error,
+                language: .zhHans
+            )
+            XCTAssertEqual(notice?.message, expected)
+        }
+
         XCTAssertNil(
             MentionAutocompleteEngine.formatHostNotice(
                 hostDisplayName: "MacBook Pro",

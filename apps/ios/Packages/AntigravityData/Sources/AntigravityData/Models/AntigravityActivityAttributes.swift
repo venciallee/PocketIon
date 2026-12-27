@@ -532,7 +532,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                 case .unread:
                     return isChinese ? "新回复" : "New reply"
                 case .running:
-                    return isChinese ? "任务执行中..." : "Working..."
+                    return PocketIonWords.nowWorking(isChinese ? .zhHans : .english)
                 }
             }
             if isChinese {
@@ -596,7 +596,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             case .unread:
                 return isChinese ? "新回复" : "new reply"
             case .running:
-                return isChinese ? "进行中" : "running"
+                return isChinese ? "运行中" : "running"
             }
         }
 
@@ -625,9 +625,9 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             switch phase {
             case .waitingApproval:
                 if hasPendingCommandApproval == true || pendingApprovalCommand != nil {
-                    return isChinese ? "执行命令？\n解锁以查看" : "Run a command?\nUnlock to see it"
+                    return isChinese ? "运行命令？\n解锁以查看" : "Run a command?\nUnlock to see it"
                 }
-                return isChinese ? "需要你的确认\n解锁以查看" : "Needs your approval\nUnlock to see it"
+                return isChinese ? "需要确认\n解锁以查看" : "Needs approval\nUnlock to see it"
             case .unread:
                 return isChinese ? "新回复" : "New reply"
             case .completed:
@@ -673,7 +673,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                 next.statusRaw = "CORTEX_STEP_STATUS_IN_PROGRESS"
                 let label = rpcSucceeded
                     ? action.confirmationLabel(isChinese: isChinese)
-                    : (isChinese ? "已排队确认 · 打开 App 同步" : "Approval queued · Open app to sync")
+                    : (isChinese ? "批准已排队 · 打开应用同步" : "Approval queued · Open the app to sync")
                 next.actionFeedback = label
                 next.activeToolAction = label
 
@@ -694,7 +694,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                 }
                 let label = rpcSucceeded
                     ? action.confirmationLabel(isChinese: isChinese)
-                    : (isChinese ? "已排队拒绝 · 打开 App 同步" : "Deny queued · Open app to sync")
+                    : (isChinese ? "拒绝已排队 · 打开应用同步" : "Deny queued · Open the app to sync")
                 next.actionFeedback = label
                 next.activeToolAction = label
 
@@ -713,7 +713,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                 }
                 let label = rpcSucceeded
                     ? action.confirmationLabel(isChinese: isChinese)
-                    : (isChinese ? "已排队停止 · 打开 App 同步" : "Stop queued · Open app to sync")
+                    : (isChinese ? "停止已排队 · 打开应用同步" : "Stop queued · Open the app to sync")
                 next.actionFeedback = label
                 next.activeToolAction = label
 

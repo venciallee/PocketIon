@@ -130,7 +130,7 @@ public extension AgentPermissionPreset {
         case .auto:
             return language.t("Automatically decide if commands run.", "自动判断是否直接执行命令。")
         case .turbo:
-            return language.t("Run all commands without restrictions.", "无限制自动执行所有命令。")
+            return language.t("Run all commands without restrictions.", "直接运行所有命令。")
         case .inheritGlobal:
             return language.t(
                 "Follows the permissions set on your computer or in Cloud.",
@@ -198,7 +198,7 @@ public extension AutomationRunStatus {
     func localizedTitle(for language: AppLanguage) -> String {
         switch self {
         case .succeeded: return language.t("Succeeded", "成功")
-        case .needsReview: return language.t("Needs review", "待审核")
+        case .needsReview: return PocketIonWords.needsReview(language)
         case .failed: return language.t("Failed", "失败")
         case .starting: return language.t("Starting", "正在启动")
         case .running: return language.t("Running", "运行中")
