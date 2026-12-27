@@ -14,6 +14,7 @@ import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.util.Log
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -910,9 +911,10 @@ class VoiceDictationController(
                 recognizer.startListening(intent)
                 true
             }.getOrElse { err ->
+                Log.w("VoiceDictation", "The speech recognizer didn't start", err)
                 errorMessage = appLanguage.t(
-                    "Couldn’t start voice input: ${err.localizedMessage ?: "audio error"}",
-                    "无法启动语音输入：${err.localizedMessage ?: "音频异常"}",
+                    "Couldn’t start speech recognition on this phone.",
+                    "无法在这台手机上启动语音识别。",
                 )
                 tearDownRecognizerLocked()
                 false

@@ -729,7 +729,7 @@ object AndroidLiveUpdateBuilder {
                     }
                 !useFront && completedCount > 0 -> {
                     val batchTotal = completedCount + chipRunning
-                    if (isChinese) "完成 $completedCount/$batchTotal" else "$completedCount/$batchTotal done"
+                    if (isChinese) "已完成 $completedCount/$batchTotal" else "$completedCount/$batchTotal done"
                 }
                 chipDeterminate -> "$chipCurrentStep/$chipTotalSteps"
                 chipRunning > 1 -> if (isChinese) "$chipRunning 运行中" else "$chipRunning running"
@@ -749,7 +749,7 @@ object AndroidLiveUpdateBuilder {
                 "$staleTaskCount tasks"
             }
             !isJustRead && snapshot.phase == LiveProgressPhase.COMPLETED -> when {
-                completedCount > 1 -> if (isChinese) "完成 $completedCount" else "$completedCount done"
+                completedCount > 1 -> if (isChinese) "$completedCount 已完成" else "$completedCount done"
                 snapshot.additions == 0 && snapshot.deletions == 0 -> if (isChinese) "已完成" else "Done"
                 else -> "+${snapshot.additions} -${snapshot.deletions}"
             }

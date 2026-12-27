@@ -336,7 +336,7 @@ class DesignSystemAndPlatformUnitTest {
         assertTrue(mixedSpec.subtitle.contains("2 running · 1 done"))
 
         val mixedZhSpec = AndroidLiveUpdateBuilder.buildRenderSpec(mixedBatch, isChinese = true)
-        assertEquals("完成 1/3", mixedZhSpec.shortCriticalText)
+        assertEquals("已完成 1/3", mixedZhSpec.shortCriticalText)
         assertTrue(mixedZhSpec.subtitle.contains("2 项运行中 · 1 项已完成"))
 
         // Multiple running tasks (e.g. 13 running): always includes clear semantic status word
@@ -355,7 +355,7 @@ class DesignSystemAndPlatformUnitTest {
 
         val multiDone = doneZeroDiff.copy(completedTaskCount = 3)
         assertEquals("3 done", AndroidLiveUpdateBuilder.buildRenderSpec(multiDone).shortCriticalText)
-        assertEquals("完成 3", AndroidLiveUpdateBuilder.buildRenderSpec(multiDone, isChinese = true).shortCriticalText)
+        assertEquals("3 已完成", AndroidLiveUpdateBuilder.buildRenderSpec(multiDone, isChinese = true).shortCriticalText)
         assertEquals("已完成", AndroidLiveUpdateBuilder.buildRenderSpec(doneZeroDiff, isChinese = true).shortCriticalText)
 
         // Build real Android notification without crashing on Robolectric API 35

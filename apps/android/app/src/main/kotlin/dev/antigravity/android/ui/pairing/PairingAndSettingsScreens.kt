@@ -69,7 +69,7 @@ import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.RemoteControlPairingGuide
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
-import dev.antigravity.shared.protocol.ConnectionLifecyclePolicy
+import dev.antigravity.shared.protocol.ConnectionPowerPolicy
 
 /**
  * PocketIon v2 Android Welcome & Onboarding Screen (UE Boards 012, 013, 014, 015):
@@ -127,7 +127,7 @@ fun WelcomeAndPairingScreen(
         expiredHeadline
     } else {
         // The text itself is English and carries codes.
-        ConnectionLifecyclePolicy.formatConciseOfflineReason(
+        ConnectionPowerPolicy.formatConciseOfflineReason(
             isDeviceNetworkReachable = isDeviceNetworkReachable,
             requiresCloudSignIn = false,
             errorText = errorText,
