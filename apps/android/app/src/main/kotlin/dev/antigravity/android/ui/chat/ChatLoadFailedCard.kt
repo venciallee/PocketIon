@@ -153,7 +153,7 @@ internal fun ChatMessagesSkeleton(modifier: Modifier = Modifier) {
             .fillMaxWidth()
             .testTag("chat-loading-messages")
             .clearAndSetSemantics { contentDescription = description },
-        verticalArrangement = Arrangement.spacedBy(style.spacing.s28),
+        verticalArrangement = Arrangement.spacedBy(style.spacing.s24),
     ) {
         repeat(WAITING_TURNS) { turn ->
             Column(verticalArrangement = Arrangement.spacedBy(style.spacing.s20)) {

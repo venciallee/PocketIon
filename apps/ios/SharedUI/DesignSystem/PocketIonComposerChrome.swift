@@ -326,10 +326,12 @@ public struct PocketIonComposerQueuedEditBar: View {
         self.onCancel = onCancel
     }
 
+    private static let controlSize: CGFloat = 28
+
     public var body: some View {
         HStack(spacing: PocketIonSpacing.s8) {
             Image(systemName: "pencil")
-                .font(.system(size: 13.5, weight: .medium))
+                .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .medium))
                 .foregroundStyle(AntigravityTheme.inkSecondary)
                 .accessibilityHidden(true)
 
@@ -343,16 +345,16 @@ public struct PocketIonComposerQueuedEditBar: View {
                 onCancel()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .frame(width: PocketIonSpacing.s28, height: PocketIonSpacing.s28)
-                    .composerTouchTarget(drawn: PocketIonSpacing.s28)
+                    .frame(width: Self.controlSize, height: Self.controlSize)
+                    .composerTouchTarget(drawn: Self.controlSize)
             }
             .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.88, pressedOpacity: 0.72))
             .accessibilityLabel(cancelAccessibilityLabel)
             .accessibilityIdentifier(cancelAccessibilityIdentifier)
         }
-        .frame(height: PocketIonSpacing.s28)
+        .frame(height: Self.controlSize)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(accessibilityIdentifier)
     }

@@ -109,7 +109,7 @@ struct DiffSkeletonRows: View {
                 }
                 .frame(minHeight: 24 * max(1, textScale))
                 .padding(.leading, PocketIonSpacing.s16)
-                .padding(.trailing, PocketIonSpacing.s14)
+                .padding(.trailing, PocketIonSpacing.s16)
             }
         }
         .accessibilityHidden(true)
@@ -152,7 +152,7 @@ struct DiffSyncStrip: View {
 
     var body: some View {
         PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
-            HStack(spacing: PocketIonSpacing.s10) {
+            HStack(spacing: PocketIonSpacing.s8) {
                 PocketIonRingSpinner(size: PocketIonSpec.Ring.inline)
                 Text(PocketIonComputerWords.fill(
                     lang.t("Syncing changes from {name}", "正在从 {name} 同步变更"),
@@ -164,7 +164,7 @@ struct DiffSyncStrip: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, PocketIonSpacing.s14)
+            .padding(.horizontal, PocketIonSpacing.s16)
             .padding(.vertical, PocketIonSpacing.s12)
         }
         .accessibilityElement(children: .combine)
@@ -326,7 +326,8 @@ struct DiffHunkGapRow: View {
                     Spacer()
                         .frame(width: 60)
                     Text(header)
-                        .font(.system(size: 12, design: .monospaced).italic())
+                        .pocketIonFont(.monoSmall)
+                        .italic()
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -350,7 +351,7 @@ struct DiffHunkGapRow: View {
                 PocketIonRingSpinner(size: PocketIonSpec.Ring.inline)
             } else {
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .bold))
                     .foregroundStyle(AntigravityTheme.inkSecondary)
             }
             Text(labelText)
@@ -438,24 +439,25 @@ struct DiffUnifiedCodeLineRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             Text(lineNumberLabel)
-                .font(.system(size: 11, design: .monospaced))
+                .pocketIonFont(.caption2)
+                .monospaced()
                 .foregroundStyle(AntigravityTheme.inkMuted.opacity(0.7))
                 .frame(width: 36, alignment: .trailing)
-                .padding(.trailing, PocketIonSpacing.s10)
+                .padding(.trailing, PocketIonSpacing.s8)
 
             Text(signSymbol)
-                .font(.system(size: 13, design: .monospaced))
+                .pocketIonFont(.monoRegular)
                 .foregroundStyle(signColor)
                 .frame(width: 14, alignment: .leading)
 
             Text(code)
-                .font(.system(size: 13, design: .monospaced))
+                .pocketIonFont(.monoRegular)
                 .foregroundStyle(AntigravityTheme.inkLabel)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.trailing, PocketIonSpacing.s12)
-        .padding(.vertical, 3)
+        .padding(.vertical, PocketIonSpacing.s2)
         .frame(minHeight: 24)
         .background(rowBackground)
         .overlay(alignment: .leading) {

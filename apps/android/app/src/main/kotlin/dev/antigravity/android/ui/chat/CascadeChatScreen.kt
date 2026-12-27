@@ -1960,18 +1960,18 @@ fun CascadeChatScreen(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = style.spacing.screenHorizontal, vertical = 4.dp)
+                            .padding(horizontal = style.spacing.screenHorizontal, vertical = style.spacing.s4)
                             .testTag("chat-fork-progress-banner"),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(style.radii.codeBlock),
                         color = colors.surfaceCard,
                         border = BorderStroke(1.dp, colors.cardBorder),
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                .padding(horizontal = style.spacing.s12, vertical = style.spacing.s8),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
                         ) {
                             PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
                             Text(
@@ -2016,16 +2016,16 @@ fun CascadeChatScreen(
                                 dismissedCompatKeys = dismissedCompatKeys + key
                             }
                         },
-                        modifier = Modifier.padding(horizontal = style.spacing.screenHorizontal, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = style.spacing.screenHorizontal, vertical = style.spacing.s4),
                     )
                 }
                 if (!chatState.forkWarningText.isNullOrBlank()) {
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = style.spacing.screenHorizontal, vertical = 4.dp)
+                            .padding(horizontal = style.spacing.screenHorizontal, vertical = style.spacing.s4)
                             .testTag("chat-fork-warning-banner"),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(style.radii.codeBlock),
                         color = colors.surfaceCard,
                         border = BorderStroke(1.dp, colors.statusWaiting.copy(alpha = 0.4f)),
                     ) {
@@ -2074,9 +2074,9 @@ fun CascadeChatScreen(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = style.spacing.screenHorizontal, vertical = 4.dp)
+                            .padding(horizontal = style.spacing.screenHorizontal, vertical = style.spacing.s4)
                             .testTag("chat-step-load-error-banner"),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(style.radii.codeBlock),
                         color = colors.surfaceCard,
                         border = BorderStroke(1.dp, colors.statusError.copy(alpha = 0.35f)),
                     ) {
@@ -2190,7 +2190,7 @@ fun CascadeChatScreen(
                             ?.let { StoredErrorWords.unanswered(it, hostNameInSentences, lang, isCloudRelay) },
                         modifier = Modifier
                             .weight(1f, fill = false)
-                            .padding(start = style.spacing.screenHorizontal, end = style.spacing.screenHorizontal, top = 8.dp, bottom = style.spacing.s16),
+                            .padding(start = style.spacing.screenHorizontal, end = style.spacing.screenHorizontal, top = style.spacing.s8, bottom = style.spacing.s16),
                     )
                 }
 
@@ -2233,7 +2233,7 @@ fun CascadeChatScreen(
                             // The composer is measured first, so the card gets what is left.
                             .weight(1f, fill = false)
                             .fillMaxWidth()
-                            .padding(start = style.spacing.screenHorizontal, end = style.spacing.screenHorizontal, top = 8.dp, bottom = style.spacing.s16),
+                            .padding(start = style.spacing.screenHorizontal, end = style.spacing.screenHorizontal, top = style.spacing.s8, bottom = style.spacing.s16),
                     ) {
                         GenericFallbackInteractionCard(
                             step = takeoverStep,
@@ -2350,7 +2350,7 @@ fun CascadeChatScreen(
                         chatAutocompleteActionHolder.selectHighlighted?.invoke() == true
                     },
                     onInputFocusChanged = { isComposerInputFocused.value = it },
-                    modifier = Modifier.padding(start = style.spacing.screenHorizontal, end = style.spacing.screenHorizontal, top = 0.dp, bottom = 8.dp),
+                    modifier = Modifier.padding(start = style.spacing.screenHorizontal, end = style.spacing.screenHorizontal, top = 0.dp, bottom = style.spacing.s8),
                 )
             }
         },
@@ -3397,13 +3397,13 @@ fun CascadeChatScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = style.spacing.screenHorizontal, vertical = 16.dp),
+                        .padding(horizontal = style.spacing.screenHorizontal, vertical = style.spacing.s16),
                     contentAlignment = Alignment.TopCenter,
                 ) {
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 8.dp)
+                            .padding(top = style.spacing.s8)
                             .testTag("chat-empty-failed-send-card"),
                         shape = RoundedCornerShape(style.radii.card),
                         color = colors.surfaceErrorCardTint.compositeOver(colors.surfaceCard),
@@ -3412,12 +3412,12 @@ fun CascadeChatScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                                .padding(style.spacing.s16),
+                            verticalArrangement = Arrangement.spacedBy(style.spacing.s8),
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -3442,7 +3442,7 @@ fun CascadeChatScreen(
                             if (activeFailedSend.message.isNotBlank()) {
                                 Surface(
                                     modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(style.radii.codeBlock),
                                     color = colors.surfaceElevated,
                                 ) {
                                     Text(
@@ -3451,7 +3451,7 @@ fun CascadeChatScreen(
                                         color = colors.inkReading,
                                         maxLines = 4,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(10.dp),
+                                        modifier = Modifier.padding(style.spacing.s12),
                                     )
                                 }
                             }
@@ -3464,7 +3464,7 @@ fun CascadeChatScreen(
                             }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
                             ) {
                                 val retryFailedSend: () -> Unit = {
                                     isAutoScrollPinnedToBottom = true
@@ -3564,7 +3564,7 @@ fun CascadeChatScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = style.spacing.screenHorizontal, vertical = 16.dp),
+                        .padding(horizontal = style.spacing.screenHorizontal, vertical = style.spacing.s16),
                     contentAlignment = Alignment.TopCenter,
                 ) {
                     if ((connectionState.hasPairedBackend || connectionState.isConnected) && !isBrandNewEmpty) {
@@ -5550,10 +5550,10 @@ fun CascadeChatScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = ChatRowSpacingPolicy.MESSAGE_DP.dp, bottom = 4.dp)
+                                    .padding(top = ChatRowSpacingPolicy.MESSAGE_DP.dp, bottom = style.spacing.s4)
                                     .testTag("chat-subagent-blocked-header"),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(style.spacing.s6),
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -5578,16 +5578,15 @@ fun CascadeChatScreen(
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(vertical = 4.dp)
+                                            .padding(vertical = style.spacing.s4)
                                             .testTag("row-subagent-waiting-status-${subStep.stepIndex}"),
-                                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                                        verticalArrangement = Arrangement.spacedBy(style.spacing.s2),
                                     ) {
                                         Text(
                                             text = subStep.subagentRole?.takeIf { it.isNotBlank() }
                                                 ?: subStep.displayToolSummary?.takeIf { it.isNotBlank() }
                                                 ?: tr("An action of a subagent", "子 Agent 的操作"),
-                                            style = MaterialTheme.typography.bodySmall.copy(
-                                                fontSize = 13.5.sp,
+                                            style = style.typography.bodyMedium.copy(
                                                 fontWeight = FontWeight.Medium,
                                             ),
                                             color = colors.inkSecondary,
@@ -5596,12 +5595,12 @@ fun CascadeChatScreen(
                                         )
                                         Text(
                                             text = UeConversationState.NEEDS_YOU.word(lang).orEmpty(),
-                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                                            style = style.typography.bodyMedium,
                                             color = colors.inkMuted,
                                         )
                                     }
                                 } else {
-                                    Box(modifier = Modifier.padding(top = 8.dp)) {
+                                    Box(modifier = Modifier.padding(top = style.spacing.s8)) {
                                         GenericFallbackInteractionCard(
                                             step = subStep,
                                             requested = req,
@@ -5848,7 +5847,7 @@ fun CascadeChatScreen(
                 visible = pillWait.isShowing,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 10.dp),
+                    .padding(top = style.spacing.s12),
                 enter = fadeIn(animationSpec = tween(durationMillis = 180)) +
                     slideInVertically(animationSpec = tween(durationMillis = 200)) { -it / 2 },
                 exit = fadeOut(animationSpec = tween(durationMillis = 160)) +
@@ -6110,7 +6109,7 @@ fun CascadeChatScreen(
                         },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(horizontal = style.spacing.screenHorizontal, vertical = 8.dp),
+                            .padding(horizontal = style.spacing.screenHorizontal, vertical = style.spacing.s8),
                     )
                 } else if (shownMention != null) {
                     MentionAutocompletePopup(
@@ -6167,7 +6166,7 @@ fun CascadeChatScreen(
                         onDismiss = { isMentionPopupDismissed = true },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(horizontal = style.spacing.screenHorizontal, vertical = 8.dp),
+                            .padding(horizontal = style.spacing.screenHorizontal, vertical = style.spacing.s8),
                     )
                 }
             }
@@ -6243,11 +6242,11 @@ fun CascadeChatScreen(
                     .clip(RoundedCornerShape(style.radii.md12))
                     .background(colors.surfaceElevated)
                     .border(1.dp, colors.cardBorder, RoundedCornerShape(style.radii.md12))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = style.spacing.s12, vertical = style.spacing.s8),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Column(modifier = Modifier.weight(1f).padding(end = style.spacing.s8)) {
                     Text(
                         text = tr("Revert file changes", "同时还原文件改动"),
                         style = style.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
@@ -6259,7 +6258,7 @@ fun CascadeChatScreen(
                                 "To undo only the conversation, update Antigravity on your computer to 2.15 or later.",
                                 "如需仅回退对话，请将电脑上的 Antigravity 更新到 2.15 或更高版本。",
                             ),
-                            style = style.typography.secondary,
+                            style = style.typography.bodyMedium,
                             color = colors.inkMuted,
                         )
                     }
@@ -6277,7 +6276,7 @@ fun CascadeChatScreen(
             }
 
             Column(
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(style.spacing.s6),
                 modifier = Modifier
                     .fillMaxWidth()
                     .alpha(if (effectiveConversationOnly) 0.45f else 1f),
@@ -6285,12 +6284,12 @@ fun CascadeChatScreen(
                 if (isLoadingRevertPreview) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
                     ) {
                         PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
                         Text(
                             text = tr("Checking affected files…", "正在检查受影响的文件…"),
-                            style = style.typography.secondary,
+                            style = style.typography.bodyMedium,
                             color = colors.inkMuted,
                         )
                     }
@@ -6300,7 +6299,7 @@ fun CascadeChatScreen(
                     if (problem != null) {
                         Text(
                             text = problem,
-                            style = style.typography.secondary,
+                            style = style.typography.bodyMedium,
                             color = colors.slotAmberText,
                         )
                     }
@@ -6312,18 +6311,18 @@ fun CascadeChatScreen(
                                     "No file changes to revert",
                                     "没有要还原的文件改动",
                                 ),
-                                style = style.typography.secondary,
+                                style = style.typography.bodyMedium,
                                 color = colors.inkMuted,
                             )
                         }
                     } else {
                         Text(
                             text = tr("Affected files (${files.size})", "受影响的文件（${files.size}）"),
-                            style = style.typography.secondary.copy(fontWeight = FontWeight.Medium),
+                            style = style.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                             color = colors.inkSecondary,
                         )
                         Column(
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(style.spacing.s6),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(max = 150.dp)
@@ -6338,11 +6337,11 @@ fun CascadeChatScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(RoundedCornerShape(style.radii.codeBlock))
                                         .background(colors.surfaceElevated)
-                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                        .padding(horizontal = style.spacing.s12, vertical = style.spacing.s6),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
                                 ) {
                                     AntigravityFileIcon(
                                         path = file.displayPath,
@@ -6350,14 +6349,14 @@ fun CascadeChatScreen(
                                     )
                                     Text(
                                         text = file.displayPath,
-                                        style = style.typography.mono.copy(fontWeight = FontWeight.Medium),
+                                        style = style.typography.mono14.copy(fontWeight = FontWeight.Medium),
                                         color = colors.inkReading,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f),
                                     )
                                     if (file.additions > 0 || file.deletions > 0) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(style.spacing.s4)) {
                                             if (file.additions > 0) {
                                                 Text(
                                                     text = "+${file.additions}",
@@ -6381,7 +6380,7 @@ fun CascadeChatScreen(
                                         modifier = Modifier
                                             .clip(CircleShape)
                                             .background(badgeSlot.androidIconBoxFill(colors))
-                                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                                            .padding(horizontal = style.spacing.s6, vertical = style.spacing.s2),
                                     )
                                 }
                             }
@@ -6855,7 +6854,7 @@ private fun ChatComposerCard(
                 color = colors.slotAmberText,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 8.dp)
+                    .padding(start = style.spacing.s16, end = style.spacing.s16, top = style.spacing.s8)
                     .clickable(onClick = { voiceController.clearError() })
                     .testTag("composer-voice-error"),
             )
@@ -7027,7 +7026,7 @@ internal fun OfflineReconnectingLiveLine(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
         ) {
             PocketIonBrandRingSpinner(
                 size = UeSpec.Ring.INLINE.dp,
@@ -7040,10 +7039,8 @@ internal fun OfflineReconnectingLiveLine(
                 } else {
                     ComputerWords.fill(UeWords.reconnectingTo("{name}", language), hostLabel, language)
                 },
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 14.sp,
+                style = style.typography.bodyMedium.copy(
                     fontWeight = FontWeight.Medium,
-                    lineHeight = 20.sp,
                 ),
                 color = colors.inkSecondary,
                 maxLines = 1,
@@ -7053,16 +7050,13 @@ internal fun OfflineReconnectingLiveLine(
         }
         Text(
             text = subtitle,
-            style = MaterialTheme.typography.bodySmall.copy(
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
-            ),
+            style = style.typography.bodySmall,
             color = colors.inkMuted,
             // The sentence is never longer than two lines at the usual size. Larger text needs more, and cutting would take the time.
             maxLines = if (LocalDensity.current.fontScale > 1f) Int.MAX_VALUE else 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
-                .padding(start = 21.dp, top = 2.dp)
+                .padding(start = UeSpec.Ring.INLINE.dp + style.spacing.s8, top = style.spacing.s2)
                 .spokenAs(subtitle, if (saysWhen) lastSyncedText(UeTime.Style.VOICE) else null),
         )
     }

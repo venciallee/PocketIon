@@ -322,11 +322,10 @@ public struct ConversationActivitySheetView: View {
             VStack(alignment: .leading, spacing: 0) {
                 if !contextSubtitle.isEmpty {
                     Text(contextSubtitle)
-                        .font(.system(size: 13.5, weight: .medium))
+                        .pocketIonFont(.footnoteSemibold)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .lineLimit(1)
-                        .padding(.horizontal, PocketIonSpacing.s4)
-                        .padding(.bottom, PocketIonSpacing.s10)
+                        .padding(.bottom, PocketIonSpacing.s8)
                 }
 
                 // Orchestrator Hero Card (Board 097)
@@ -461,11 +460,12 @@ public struct ConversationActivitySheetView: View {
 
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                     Text(lang.t("Orchestrator", "编排器"))
-                        .font(.system(size: 16.5, weight: .bold))
+                        .pocketIonFont(.calloutSemibold)
+                        .fontWeight(.bold)
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .lineLimit(1)
                     Text(taskSummary)
-                        .font(.system(size: 13))
+                        .pocketIonFont(.footnote)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .lineLimit(1)
                 }
@@ -476,7 +476,7 @@ public struct ConversationActivitySheetView: View {
                     statusDotColor: snapshot.waitingCount > 0 ? AntigravityTheme.statusWaiting : nil
                 )
             }
-            .padding(PocketIonSpacing.s14)
+            .padding(PocketIonSpacing.s16)
         }
     }
 
@@ -500,13 +500,14 @@ public struct ConversationActivitySheetView: View {
                         .padding(.bottom, PocketIonSpacing.s2)
 
                     Text("@\(member.name)")
-                        .font(.system(size: 14, weight: .bold))
+                        .pocketIonFont(.subheadSemibold)
+                        .fontWeight(.bold)
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .lineLimit(1)
                         .truncationMode(.tail)
 
                     Text(descriptionText)
-                        .font(.system(size: 12.5))
+                        .pocketIonFont(.footnote)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
@@ -514,7 +515,7 @@ public struct ConversationActivitySheetView: View {
                     Spacer(minLength: PocketIonSpacing.s8)
 
                     Text(workerStatusCaption(member.status))
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .pocketIonFont(.footnoteSemibold)
                         .foregroundStyle(workerStatusTextColor(for: member.status))
                         .lineLimit(1)
                 }
@@ -759,11 +760,13 @@ public struct ConversationActivitySheetView: View {
             VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
                 HStack(spacing: PocketIonSpacing.s6) {
                     Text("@\(post.authorName)")
-                        .font(.system(size: 13, weight: .bold, design: .monospaced))
+                        .pocketIonFont(.monoRegular)
+                        .fontWeight(.bold)
                         .foregroundStyle(PocketIonAccentSlot.ionBlue.textColor)
                     if !post.mentions.isEmpty {
                         Text("→ " + post.mentions.map { "@\($0)" }.joined(separator: " "))
-                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                            .pocketIonFont(.monoSmall)
+                            .fontWeight(.medium)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                             .lineLimit(1)
                     }
@@ -781,7 +784,7 @@ public struct ConversationActivitySheetView: View {
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(PocketIonSpacing.s14)
+            .padding(PocketIonSpacing.s16)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -803,7 +806,8 @@ public struct ConversationActivitySheetView: View {
                         .frame(width: 7, height: 7)
                 }
                 Text(label)
-                    .font(.system(size: 12.5, weight: .semibold, design: dotColor != nil ? .monospaced : .default))
+                    .pocketIonFont(dotColor != nil ? .monoRegular : .footnoteSemibold)
+                    .fontWeight(.semibold)
             }
             .foregroundStyle(isSelected ? AntigravityTheme.pillActiveForeground : AntigravityTheme.inkReading)
             .padding(.horizontal, PocketIonMetrics.FilterPill.horizontalPadding)

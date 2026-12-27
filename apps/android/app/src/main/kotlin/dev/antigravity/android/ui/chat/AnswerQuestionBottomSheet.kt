@@ -63,11 +63,11 @@ import dev.antigravity.shared.model.UeWords
 internal const val AGENT_QUESTION_COMPOSER_PLACEHOLDER_EN: String = "Or type your own answer…"
 internal const val AGENT_QUESTION_COMPOSER_PLACEHOLDER_ZH: String = "或直接输入你的回答…"
 
-/** Shared v3 Simple docked panel shape matching the v3 approval surface (`r28`). */
-internal val DockedQuestionPanelShape: RoundedCornerShape = RoundedCornerShape(28.dp)
+/** Shared v3 Simple docked panel shape matching the v3 approval surface (`UeSpec.Corner.SHEET`). */
+internal val DockedQuestionPanelShape: RoundedCornerShape = RoundedCornerShape(UeSpec.Corner.SHEET.dp)
 
-private val OptionRowShape: RoundedCornerShape = RoundedCornerShape(14.dp)
-private val CheckboxShape: RoundedCornerShape = RoundedCornerShape(6.dp)
+private val OptionRowShape: RoundedCornerShape = RoundedCornerShape(UeSpec.Corner.CONTENT.dp)
+private val CheckboxShape: RoundedCornerShape = RoundedCornerShape(UeSpec.Corner.IN_TEXT.dp)
 internal val QuestionBackMinWidth = 104.dp
 
 private data class ModalQuestionStep(
@@ -154,7 +154,7 @@ internal fun dockedQuestionSurfaceColor(): Color {
  * PocketIon UE v3 Simple inline docked agent question panel (`v2-and-ask-question`).
  *
  * Uses the exact same docked elevated surface above the composer as the v3 approval panel
- * (`RoundedCornerShape(28.dp)`, `16.dp` padding, `12.dp` spacing, `#222326` dark / light
+ * (`UeSpec.Corner.SHEET` corner radius, `16dp` padding, `12dp` spacing, `#222326` dark / light
  * `surfaceContainerHigh`):
  * - Title: agent's question (`16.sp` Medium `inkReading`, optional `"1 of N"` muted counter)
  * - Options: `20.dp` monochrome radio/checkbox rows with `14.dp` rounded subtle row highlight,
@@ -224,8 +224,8 @@ internal fun ColumnScope.QuestionOverOptions(
     val spacing = LocalPocketIonStyle.current.spacing
     val scroll = remember(questionKey) { ScrollState(0) }
     val inRoomLeft = Modifier.weight(1f, fill = false).fillMaxWidth()
-    // 6dp outer + 10dp inner horizontal padding aligns the radio circles at 16dp with the title and Submit.
-    val inset = Modifier.padding(horizontal = spacing.s6)
+    // 4dp outer + 12dp inner horizontal padding aligns the radio circles at 16dp with the title and Submit.
+    val inset = Modifier.padding(horizontal = spacing.s4)
     if (isAccessibilityTextSize()) {
         Column(
             modifier = inRoomLeft.testTag("question-scroll").verticalScroll(scroll),
@@ -363,11 +363,12 @@ private fun AgentQuestionPanelContent(
         }
     }
 
+    val spacing = style.spacing
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(vertical = spacing.s16),
+        verticalArrangement = Arrangement.spacedBy(spacing.s12),
     ) {
         QuestionOverOptions(
             questionKey = step.waitingInteractionKey to safeIndex,
@@ -377,8 +378,8 @@ private fun AgentQuestionPanelContent(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                        .padding(horizontal = spacing.s16),
+                    verticalArrangement = Arrangement.spacedBy(spacing.s4),
                 ) {
                     AgentQuestionTitleRow(
                         title = promptSplit.first,
@@ -387,7 +388,7 @@ private fun AgentQuestionPanelContent(
                     promptSplit.second?.let { sub ->
                         Text(
                             text = sub,
-                            style = style.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),
+                            style = style.typography.bodyMedium,
                             color = colors.inkSecondary,
                         )
                     }
@@ -427,18 +428,18 @@ private fun AgentQuestionPanelContent(
         if (activeStep.options.isEmpty()) {
             Text(
                 text = UeWords.answerBelow(LocalAppLanguage.current),
-                style = style.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),
+                style = style.typography.bodyMedium,
                 color = colors.inkSecondary,
-                modifier = Modifier.padding(horizontal = 16.dp),
+                modifier = Modifier.padding(horizontal = spacing.s16),
             )
         }
 
         if (!failureMessage.isNullOrBlank()) {
             Text(
                 text = failureMessage,
-                style = style.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 18.sp),
+                style = style.typography.bodyMedium,
                 color = colors.destructiveForeground,
-                modifier = Modifier.padding(horizontal = 16.dp),
+                modifier = Modifier.padding(horizontal = spacing.s16),
             )
         }
 
@@ -447,8 +448,8 @@ private fun AgentQuestionPanelContent(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(horizontal = spacing.s16),
+                horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (isMultiStep && safeIndex > 0) {
@@ -491,27 +492,19 @@ internal fun AgentQuestionTitleRow(
     if (counterText.isNullOrBlank()) {
         Text(
             text = title,
-            style = style.typography.titleMedium.copy(
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium,
-                lineHeight = 21.sp,
-            ),
+            style = style.typography.titleMedium.copy(lineHeight = 21.sp),
             color = colors.inkReading,
             modifier = modifier.fillMaxWidth(),
         )
     } else {
         Row(
             modifier = modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
             verticalAlignment = Alignment.Top,
         ) {
             Text(
                 text = title,
-                style = style.typography.titleMedium.copy(
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium,
-                    lineHeight = 21.sp,
-                ),
+                style = style.typography.titleMedium.copy(lineHeight = 21.sp),
                 color = colors.inkReading,
                 modifier = Modifier
                     .weight(1f)
@@ -584,9 +577,12 @@ internal fun AgentQuestionOptionRow(
             modifier = Modifier
                 .fillMaxWidth()
                 // One line alone sits in the middle of its 48dp.
-                .padding(horizontal = 10.dp, vertical = if (parsed.subtitle == null) 13.dp else 10.dp),
+                .padding(
+                    horizontal = style.spacing.s12,
+                    vertical = if (parsed.subtitle == null) style.spacing.s12 else style.spacing.s8,
+                ),
             verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(style.spacing.s12),
         ) {
             if (isMultiSelect) {
                 Box(
@@ -648,24 +644,17 @@ internal fun AgentQuestionOptionRow(
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(style.spacing.s2),
             ) {
                 Text(
                     text = optionTitleAnnotated,
-                    style = style.typography.titleMedium.copy(
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Medium,
-                        lineHeight = 21.sp,
-                    ),
+                    style = style.typography.titleMedium.copy(lineHeight = 21.sp),
                     color = colors.inkReading,
                 )
                 parsed.subtitle?.let { sub ->
                     Text(
                         text = sub,
-                        style = style.typography.bodyMedium.copy(
-                            fontSize = 14.sp,
-                            lineHeight = 20.sp,
-                        ),
+                        style = style.typography.bodyMedium,
                         color = colors.inkSecondary,
                     )
                 }

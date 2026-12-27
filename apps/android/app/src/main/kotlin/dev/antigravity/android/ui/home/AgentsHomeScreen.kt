@@ -1453,7 +1453,7 @@ fun AgentsHomeScreen(
                             expanded = hostMenuExpanded,
                             onDismissRequest = { hostMenuExpanded = false },
                             containerColor = MaterialTheme.antigravityColors.surfaceMenu,
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(style.radii.card),
                         ) {
                             if (shownStatus.state == HostShown.OFFLINE) {
                                 var menuRemainingSec by remember(hostMenuExpanded, connectionState.nextReconnectAtEpochMs) {
@@ -1499,7 +1499,7 @@ fun AgentsHomeScreen(
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier
-                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                        .padding(horizontal = spacing.s12, vertical = spacing.s6)
                                         .testTag("host-menu-offline-reason"),
                                 )
                                 DropdownMenuItem(
@@ -1638,7 +1638,7 @@ fun AgentsHomeScreen(
                                             val versionBadge = RemoteHostInstance.formatHostVersionBadge(host.version, lang)
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(spacing.s4),
                                             ) {
                                                 Text(
                                                     text = stateLabel,
@@ -1654,7 +1654,7 @@ fun AgentsHomeScreen(
                                                     )
                                                     Row(
                                                         verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(spacing.s2),
                                                     ) {
                                                         Icon(
                                                             imageVector = Icons.Outlined.Sell,
@@ -1859,9 +1859,9 @@ fun AgentsHomeScreen(
                                                 Row(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
-                                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                                        .padding(horizontal = spacing.s16, vertical = spacing.s12),
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                                                 ) {
                                                     StatusDot(color = colors.accentPeriwinkle, size = 8.dp, glow = false)
                                                     Text(
@@ -1869,8 +1869,7 @@ fun AgentsHomeScreen(
                                                             "Offline demo · Sample data",
                                                             "离线演示 · 示例数据",
                                                         ),
-                                                        style = MaterialTheme.typography.bodySmall.copy(
-                                                            fontSize = 13.sp,
+                                                        style = style.typography.bodyMedium.copy(
                                                             fontWeight = FontWeight.Medium,
                                                         ),
                                                         color = colors.inkReading,
@@ -1912,9 +1911,9 @@ fun AgentsHomeScreen(
                                                 Row(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
-                                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                                        .padding(horizontal = spacing.s16, vertical = spacing.s12),
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                                                 ) {
                                                     StatusDot(color = colors.statusWaiting, size = 8.dp, glow = false)
                                                     Text(
@@ -1922,7 +1921,7 @@ fun AgentsHomeScreen(
                                                             "Google sign-in expired · Tap to sign in again",
                                                             "Google 登录已过期 · 点击重新登录",
                                                         ),
-                                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp, fontWeight = FontWeight.Medium),
+                                                        style = style.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                                         color = colors.inkReading,
                                                         modifier = Modifier.weight(1f),
                                                     )
@@ -1949,14 +1948,14 @@ fun AgentsHomeScreen(
                                                 Row(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
-                                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                                        .padding(horizontal = spacing.s16, vertical = spacing.s12),
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                                                 ) {
                                                     StatusDot(color = colors.statusError, size = 7.dp, glow = false)
                                                     Text(
                                                         text = UeWords.couldnt(tr("refresh Cloud", "刷新云端"), lang),
-                                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                                                        style = style.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                                         color = colors.inkReading,
                                                         maxLines = 3,
                                                         overflow = TextOverflow.Ellipsis,
@@ -2024,7 +2023,7 @@ fun AgentsHomeScreen(
                                 .fillMaxWidth()
                                 .padding(horizontal = HomeGreetingMetrics.Edge)
                                 .toastGround()
-                                .padding(bottom = 8.dp)
+                                .padding(bottom = spacing.s8)
                                 .onSizeChanged { size ->
                                     if (size.height > 0 && homeComposerHeightPx != size.height) {
                                         homeComposerHeightPx = size.height
@@ -2264,11 +2263,11 @@ fun AgentsHomeScreen(
                             voiceController.errorMessage?.let { voiceErr ->
                                 Text(
                                     text = voiceErr,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                                    style = style.typography.bodySmall,
                                     color = colors.statusWaiting,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(start = 16.dp, end = 16.dp, top = 8.dp)
+                                        .padding(start = spacing.s16, end = spacing.s16, top = spacing.s8)
                                         .clickable { voiceController.clearError() }
                                         .testTag("home-voice-error"),
                                 )
@@ -3486,8 +3485,8 @@ fun AgentsSidebarDrawerContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(spacing.androidRowSingleLineHeight)
-                .padding(start = spacing.s28, end = spacing.s16),
+                .heightIn(min = spacing.androidRowSingleLineHeight)
+                .padding(start = UeSpec.NameStart.SECTION.dp, end = spacing.s16),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s12),
         ) {
@@ -3536,7 +3535,7 @@ fun AgentsSidebarDrawerContent(
         )
 
         HorizontalDivider(
-            modifier = Modifier.padding(horizontal = spacing.s28, vertical = spacing.s8),
+            modifier = Modifier.padding(horizontal = UeSpec.NameStart.SECTION.dp, vertical = spacing.s8),
             color = colors.subtleDivider,
         )
 
@@ -4036,7 +4035,7 @@ fun AgentsSidebarDrawerContent(
             MissingConversationListNotice(
                 isReloading = syncState.isReloadingLists(hostScope),
                 onRetry = { scope.launch { coordinator.reloadMissingConversationList(hostScope) } },
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = spacing.s16, vertical = spacing.s6),
             )
         }
 
@@ -4070,7 +4069,7 @@ fun AgentsSidebarDrawerContent(
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("sidebar-drawer-list"),
-                contentPadding = PaddingValues(bottom = 12.dp),
+                contentPadding = PaddingValues(bottom = spacing.s12),
             ) {
                 items(
                     items = drawerListEntries,
@@ -4148,8 +4147,8 @@ fun AgentsSidebarDrawerContent(
                                 modifier = rowMotion
                                     .fillMaxWidth()
                                     .padding(
-                                        start = spacing.s28,
-                                        end = spacing.s28,
+                                        start = UeSpec.NameStart.SECTION.dp,
+                                        end = UeSpec.NameStart.SECTION.dp,
                                         top = if (entry.isFirstSection) spacing.s6 else spacing.s12,
                                         bottom = spacing.s4,
                                     ),
@@ -4159,7 +4158,7 @@ fun AgentsSidebarDrawerContent(
                                         .fillMaxWidth()
                                         .testTag(entry.testTag),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(spacing.s6),
                                 ) {
                                     Icon(
                                         imageVector = if (entry.isCloud) SolidGlyphs.Cloud else SolidGlyphs.Laptop,
@@ -4387,7 +4386,7 @@ fun AgentsSidebarDrawerContent(
                 .fillMaxWidth()
                 .heightIn(min = DrawerFooterHeight)
                 .clickable(onClick = onOpenSettings)
-                .padding(horizontal = spacing.s28, vertical = spacing.s8)
+                .padding(horizontal = UeSpec.NameStart.SECTION.dp, vertical = spacing.s8)
                 .testTag("drawer-settings"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s12),
@@ -4912,7 +4911,7 @@ private fun DrawerRecentsSectionHeader(
                 expanded = true,
                 onDismissRequest = { recentsMenuExpanded = false },
                 containerColor = MaterialTheme.antigravityColors.surfaceMenu,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(style.radii.card),
                 modifier = Modifier.testTag(if (isSticky) "sticky-project-context-menu-$recentsGroupId" else "project-context-menu-$recentsGroupId"),
             ) {
                 DropdownMenuItem(
@@ -5275,7 +5274,7 @@ private fun DrawerProjectHeaderRow(
                 expanded = true,
                 onDismissRequest = { projectMenuExpanded = false },
                 containerColor = MaterialTheme.antigravityColors.surfaceMenu,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(style.radii.card),
                 modifier = Modifier.testTag(if (isSticky) "sticky-project-context-menu-${project.id}" else "project-context-menu-${project.id}"),
             ) {
                 DropdownMenuItem(
@@ -5420,7 +5419,7 @@ private fun DrawerConversationRow(
                 .padding(start = nameStart - spacing.s12, end = spacing.s16, top = spacing.s6, bottom = spacing.s6)
                 .testTag("conversation-row-${summary.cascadeId}"),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.s10),
+            horizontalArrangement = Arrangement.spacedBy(spacing.s8),
         ) {
             val category = SidebarTaskStatusHelper.classifyConversation(
                 status = summary.status,

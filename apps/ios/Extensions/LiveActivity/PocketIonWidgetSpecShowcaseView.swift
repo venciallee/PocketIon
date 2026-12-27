@@ -102,7 +102,7 @@ struct PocketIonWidgetSpecShowcaseView: View {
         .environment(\.widgetRenderingMode, mode)
         .frame(width: width, height: height)
         .background(PocketIonPalette.cardDark.swiftUIColor)
-        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.popover, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
         .overlay { anchor("widget-spec-\(name)") }
     }
 

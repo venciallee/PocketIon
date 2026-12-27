@@ -507,19 +507,20 @@ public struct SingleFileDiffSheetView: View {
     private func plainCodeLineRow(lineNumber: Int, text: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             Text("\(lineNumber)")
-                .font(.system(size: 11, design: .monospaced))
+                .pocketIonFont(.caption2)
+                .monospaced()
                 .foregroundStyle(AntigravityTheme.inkMuted.opacity(0.7))
                 .frame(width: 36, alignment: .trailing)
                 .padding(.trailing, PocketIonSpacing.s12)
 
             Text(text.isEmpty ? " " : text)
-                .font(.system(size: 13, design: .monospaced))
+                .pocketIonFont(.monoRegular)
                 .foregroundStyle(AntigravityTheme.inkLabel)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.trailing, PocketIonSpacing.s14)
-        .padding(.vertical, 2.5)
+        .padding(.trailing, PocketIonSpacing.s16)
+        .padding(.vertical, PocketIonSpacing.s2)
         .frame(minHeight: 22)
     }
 

@@ -673,7 +673,7 @@ fun RemoteControlLinkDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("input-remote-control-link"),
-                textStyle = style.typography.mono.copy(color = colors.inkReading),
+                textStyle = style.typography.mono14.copy(color = colors.inkReading),
                 shape = RoundedCornerShape(style.radii.md12),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = colors.surfaceInput,

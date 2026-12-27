@@ -152,9 +152,9 @@ internal struct ProgressiveCodePreviewView: View {
                                 .textSelection(.enabled)
                         }
                     }
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, PocketIonSpacing.s16)
                     .padding(.top, TopBarPolicy.contentTop())
-                    .padding(.bottom, 16)
+                    .padding(.bottom, PocketIonSpacing.s16)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -182,7 +182,7 @@ internal struct ProgressiveCodePreviewView: View {
             Rectangle()
                 .fill(AntigravityTheme.glassHairline)
                 .frame(height: 1)
-            HStack(spacing: 16) {
+            HStack(spacing: PocketIonSpacing.s16) {
                 Text(footerText)
                     .markdownText(.footnote)
                     .monospacedDigit()
@@ -205,7 +205,7 @@ internal struct ProgressiveCodePreviewView: View {
                     )
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, PocketIonSpacing.s16)
         }
     }
 
@@ -441,7 +441,7 @@ internal struct EmbedFullScreenModalView: View {
 
     private func notice(_ row: some View) -> some View {
         row
-            .padding(.horizontal, 16)
+            .padding(.horizontal, PocketIonSpacing.s16)
             .padding(.top, TopBarPolicy.contentTop())
     }
 
@@ -510,7 +510,7 @@ internal struct EmbedFullScreenModalView: View {
             if resource.isMermaid {
                 ScrollView {
                     MarkdownMermaidCardView(source: text)
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, PocketIonSpacing.s16)
                         .padding(.top, TopBarPolicy.contentTop())
                 }
             } else if MarkdownEmbedKind.detect(from: src) == .markdown {
@@ -1017,7 +1017,7 @@ internal struct QuickLookDocumentLauncher<Label: View>: View {
                     .markdownText(.footnote)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .padding(.leading, MarkdownSurfaceMetrics.separatorInset)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, PocketIonSpacing.s12)
             }
         }
         .quickLookPreview($previewURL)

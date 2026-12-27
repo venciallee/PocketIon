@@ -176,9 +176,9 @@ public struct FeedbackIssueSheetView: View {
                 // Never included lock row
                 HStack(alignment: .top, spacing: PocketIonSpacing.s8) {
                     Image(systemName: "lock.fill")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
                         .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .padding(.top, 2)
+                        .padding(.top, PocketIonSpacing.s2)
                     Text(language.t(
                         "Never included: conversations, prompts, code, file paths, computer names, or screenshots.",
                         "绝不附带：对话内容、提示词、代码、文件路径、电脑名称或截图。"
@@ -203,7 +203,7 @@ public struct FeedbackIssueSheetView: View {
             }
 
             // Footer attribution + CTAs
-            VStack(spacing: PocketIonSpacing.s10) {
+            VStack(spacing: PocketIonSpacing.s8) {
                 Text(footerNoticeText)
                     .pocketIonFont(.caption1, maxPointSize: 13)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
@@ -336,12 +336,12 @@ public struct FeedbackIssueSheetView: View {
     }
 
     private func errorBanner(_ error: FeedbackGitHubError) -> some View {
-        HStack(alignment: .top, spacing: PocketIonSpacing.s10) {
+        HStack(alignment: .top, spacing: PocketIonSpacing.s8) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
                 .foregroundStyle(PocketIonAccentSlot.coral.glyphColor)
-                .padding(.top, 2)
-            VStack(alignment: .leading, spacing: 3) {
+                .padding(.top, PocketIonSpacing.s2)
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                 Text(error.localizedHeadline(for: language))
                     .pocketIonFont(.footnote, maxPointSize: 14)
                     .fontWeight(.semibold)
@@ -420,7 +420,8 @@ public struct FeedbackIssueSheetView: View {
                 // One-time code box
                 HStack {
                     Text(code.userCode)
-                        .font(.system(size: 26, weight: .bold, design: .monospaced))
+                        .pocketIonFont(.title1)
+                        .monospaced()
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .textSelection(.enabled)
                     Spacer()
@@ -431,7 +432,7 @@ public struct FeedbackIssueSheetView: View {
                             .pocketIonFont(.caption1, maxPointSize: 14)
                             .fontWeight(.semibold)
                             .foregroundStyle(PocketIonAccentSlot.ionBlue.textColor)
-                            .padding(.horizontal, PocketIonSpacing.s10)
+                            .padding(.horizontal, PocketIonSpacing.s12)
                             .padding(.vertical, PocketIonSpacing.s6)
                             .background(PocketIonAccentSlot.ionBlue.softCarrierFill, in: Capsule())
                     }
@@ -453,7 +454,7 @@ public struct FeedbackIssueSheetView: View {
                 ]
                 PocketIonSheetSection {
                     ForEach(Array(steps.enumerated()), id: \.offset) { index, line in
-                        HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s10) {
+                        HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s8) {
                             Text("\(index + 1).")
                                 .monospacedDigit()
                                 .foregroundStyle(AntigravityTheme.inkSecondary)
@@ -508,7 +509,7 @@ public struct FeedbackIssueSheetView: View {
                     }
                 }
             } else {
-                HStack(spacing: PocketIonSpacing.s10) {
+                HStack(spacing: PocketIonSpacing.s8) {
                     PocketIonRingSpinner()
                     Text(language.t("Requesting one-time code from GitHub…", "正在向 GitHub 获取一次性验证码…"))
                         .pocketIonFont(.footnote, maxPointSize: 15)

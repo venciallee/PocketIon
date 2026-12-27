@@ -386,7 +386,7 @@ internal fun AntigravityGlanceSmall2x2(presentation: GlanceWidgetPresentation) {
     ) {
         Box(
             modifier = GlanceModifier
-                .size(spacing.s48)
+                .size(48.dp)
                 .cornerRadius(radii.lg16)
                 .background(colors.tonalButtonBackground),
             contentAlignment = Alignment.Center,
@@ -446,7 +446,7 @@ internal fun AntigravityGlanceWide4x2(presentation: GlanceWidgetPresentation) {
             .fillMaxSize()
             .cornerRadius(radii.xxl28)
             .background(colors.surfaceElevated)
-            .padding(spacing.s14),
+            .padding(14.dp),
     ) {
         // Header row (32dp height: 16dp open-ring mark + "PocketIon" + 32dp circular "+" button)
         Row(
@@ -537,7 +537,7 @@ internal fun AntigravityGlanceWide4x2(presentation: GlanceWidgetPresentation) {
                 Box(
                     modifier = GlanceModifier
                         .fillMaxWidth()
-                        .height(spacing.s48)
+                        .height(48.dp)
                         .clickable(actionStartActivity(rowIntent)),
                     contentAlignment = Alignment.CenterStart,
                 ) {

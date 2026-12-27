@@ -150,8 +150,8 @@ private struct ToolDetailsPage: View, Equatable {
                     lines(part.text, color: color)
                         .textSelection(.enabled)
                         .padding(.horizontal, PocketIonSpec.Distance.inset)
-                        .padding(.top, part.id == parts.first?.id ? PocketIonSpacing.s10 : 0)
-                        .padding(.bottom, part.id == parts.last?.id ? PocketIonSpacing.s10 : 0)
+                        .padding(.top, part.id == parts.first?.id ? PocketIonSpacing.s12 : 0)
+                        .padding(.bottom, part.id == parts.last?.id ? PocketIonSpacing.s12 : 0)
                 }
             } else {
                 text(content, color: color).textSelection(.enabled)

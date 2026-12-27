@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -178,13 +179,13 @@ enum class PocketIonDividerInset {
 @Composable
 fun PocketIonInsetDivider(
     modifier: Modifier = Modifier,
-    inset: PocketIonDividerInset = PocketIonDividerInset.CAPSULE_BADGE,
+    inset: PocketIonDividerInset = PocketIonDividerInset.ANDROID_ROW,
     color: Color = LocalPocketIonStyle.current.colors.subtleDivider,
 ) {
     val style = LocalPocketIonStyle.current
     val startPadding = when (inset) {
-        PocketIonDividerInset.ANDROID_ROW -> style.spacing.androidRowTextStartX
-        PocketIonDividerInset.CAPSULE_BADGE -> style.spacing.compactRowDividerInset
+        PocketIonDividerInset.ANDROID_ROW,
+        PocketIonDividerInset.CAPSULE_BADGE -> style.spacing.androidRowTextStartX
         PocketIonDividerInset.TEXT_ONLY -> style.spacing.androidRowLeadingInset
         PocketIonDividerInset.FULL -> 0.dp
     }
@@ -333,28 +334,11 @@ fun PocketIonListRow(
     // M3 list item: two and three line rows breathe 12dp above and below, with no gap between the lines.
     val isRoomy = hasSubtitle && rhythm == PocketIonRowRhythm.ANDROID_M3
     val verticalPadding = if (isRoomy) spacing.s12 else spacing.s8
-    val leadingInset = when (rhythm) {
-        PocketIonRowRhythm.ANDROID_M3 -> spacing.androidRowLeadingInset
-        PocketIonRowRhythm.COMPACT_CAPSULE -> spacing.compactRowLeadingInset
-    }
-    val trailingInset = when (rhythm) {
-        PocketIonRowRhythm.ANDROID_M3 -> spacing.androidRowTrailingInset
-        PocketIonRowRhythm.COMPACT_CAPSULE -> spacing.compactRowTrailingInset
-    }
-    val leadSlotWidth = when (rhythm) {
-        PocketIonRowRhythm.ANDROID_M3 -> spacing.androidRowLeadSlotWidth
-        PocketIonRowRhythm.COMPACT_CAPSULE -> spacing.compactRowLeadSlotWidth
-    }
-    val leadGap = when (rhythm) {
-        PocketIonRowRhythm.ANDROID_M3 -> spacing.androidRowLeadToTextGap
-        PocketIonRowRhythm.COMPACT_CAPSULE -> spacing.compactRowLeadToTextGap
-    }
-    val minHeight = when (rhythm) {
-        PocketIonRowRhythm.ANDROID_M3 ->
-            if (hasSubtitle) spacing.androidRowTwoLineHeight else spacing.androidRowSingleLineHeight
-        PocketIonRowRhythm.COMPACT_CAPSULE ->
-            if (hasSubtitle) spacing.compactRowTwoLineHeight else spacing.compactRowSingleLineHeight
-    }
+    val leadingInset = spacing.androidRowLeadingInset
+    val trailingInset = spacing.androidRowTrailingInset
+    val leadSlotWidth = spacing.androidRowLeadSlotWidth
+    val leadGap = spacing.androidRowLeadToTextGap
+    val minHeight = if (hasSubtitle) spacing.androidRowTwoLineHeight else spacing.androidRowSingleLineHeight
 
     val resolvedBg by animateColorAsState(
         targetValue = when {
@@ -676,7 +660,7 @@ fun PocketIonCollapsibleDisclosureCard(
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = spacing.androidRowSingleLineHeight)
                     .clickable(role = Role.Button, onClick = onToggle)
-                    .padding(horizontal = spacing.s16, vertical = spacing.s10),
+                    .padding(horizontal = spacing.s16, vertical = spacing.s12),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(spacing.s12),
             ) {
@@ -747,8 +731,8 @@ fun PocketIonCollapsibleCodeWell(
                 .padding(
                     start = spacing.s12,
                     end = spacing.s12,
-                    top = spacing.s10,
-                    bottom = if (!expanded && showTogglePill) spacing.s32 else spacing.s10,
+                    top = spacing.s12,
+                    bottom = if (!expanded && showTogglePill) spacing.s32 else spacing.s12,
                 ),
         ) {
             codeContent()
@@ -759,7 +743,7 @@ fun PocketIonCollapsibleCodeWell(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(spacing.s48)
+                    .height(spacing.s32)
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(Color.Transparent, colors.surfaceCodeBlock),
@@ -780,7 +764,7 @@ fun PocketIonCollapsibleCodeWell(
             ) {
                 Row(
                     modifier = Modifier
-                        .height(style.metrics.attachmentChipHeight)
+                        .heightIn(min = style.metrics.attachmentChipHeight)
                         .padding(horizontal = spacing.s12),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(spacing.s6),

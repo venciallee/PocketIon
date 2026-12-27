@@ -104,7 +104,7 @@ internal fun ModelListNoteRow(note: ModelListNote) {
             .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
             .testTag("model-sync-status-banner"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(spacing.s10),
+        horizontalArrangement = Arrangement.spacedBy(spacing.s8),
     ) {
         if (note.isBusy) {
             PocketIonBrandRingSpinner(size = UeSpec.Ring.ROW.dp, tint = style.colors.slotIonBlue)

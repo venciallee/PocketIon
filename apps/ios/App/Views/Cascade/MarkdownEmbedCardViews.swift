@@ -535,7 +535,7 @@ internal struct MarkdownAgentEmbedCardView: View {
                         .allowsHitTesting(false)
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.contentSurface, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous))
                 if shown.isCut {
                     MarkdownFootLine(
                         text: name,
@@ -727,7 +727,7 @@ internal struct InlineEmbedImageView: View {
     var body: some View {
         Group {
             if let image {
-                let shape = RoundedRectangle(cornerRadius: PocketIonRadii.contentSurface, style: .continuous)
+                let shape = RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
                 Button {
                     onTap()
                 } label: {
@@ -903,7 +903,7 @@ internal struct InlineVideoPosterCardView: View {
         Button {
             onTapPlay()
         } label: {
-            let shape = RoundedRectangle(cornerRadius: PocketIonRadii.contentSurface, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
             InlineVideoLayout(ratio: ratio, maxInlineHeight: maxInlineHeight) { Color.black }
                 .overlay {
                     if let posterImage {
@@ -925,10 +925,11 @@ internal struct InlineVideoPosterCardView: View {
                 .overlay(alignment: .bottomTrailing) {
                     if let durationText {
                         Text(verbatim: durationText)
-                            .font(.system(size: 12).monospacedDigit())
+                            .pocketIonFont(.caption1)
+                            .monospacedDigit()
                             .foregroundStyle(.white.opacity(0.85))
-                            .padding(.trailing, 12)
-                            .padding(.bottom, 10)
+                            .padding(.trailing, PocketIonSpacing.s12)
+                            .padding(.bottom, PocketIonSpacing.s12)
                     }
                 }
                 .clipShape(shape)
@@ -1027,7 +1028,7 @@ internal struct InlineAudioPlayerCardView: View {
     }
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: PocketIonSpacing.s12) {
             Button {
                 togglePlayback()
             } label: {
@@ -1047,6 +1048,7 @@ internal struct InlineAudioPlayerCardView: View {
             )
 
             let played = Int((progressFraction * Double(Self.barHeights.count)).rounded())
+            // ui-standard-allow: ios-space audio waveform bar pitch
             HStack(spacing: 3) {
                 ForEach(Self.barHeights.indices, id: \.self) { index in
                     Capsule()
@@ -1068,8 +1070,8 @@ internal struct InlineAudioPlayerCardView: View {
                 .foregroundStyle(AntigravityTheme.inkMuted)
                 .fixedSize()
         }
-        .padding(.leading, 10)
-        .padding(.trailing, 16)
+        .padding(.leading, PocketIonSpacing.s12)
+        .padding(.trailing, PocketIonSpacing.s16)
         .frame(minHeight: 60)
         .markdownSurface()
         .onDisappear {

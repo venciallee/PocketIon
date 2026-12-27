@@ -420,9 +420,9 @@ internal fun CascadeStepItemView(
                     shadowElevation = 0.dp,
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = style.spacing.s12, vertical = style.spacing.s12),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
                     ) {
                         PocketIonLeadingIconBox(
                             icon = Icons.Rounded.Build,
@@ -430,7 +430,7 @@ internal fun CascadeStepItemView(
                         )
                         Text(
                             text = summary,
-                            style = style.typography.secondary,
+                            style = style.typography.bodyMedium,
                             color = colors.inkReading,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -514,9 +514,9 @@ internal fun CascadeStepItemView(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = style.spacing.s12, vertical = style.spacing.s12),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(style.spacing.s12),
                 ) {
                     AntigravityFileIcon(
                         path = ca.targetFileUri.ifBlank { ca.fileName },
@@ -525,7 +525,7 @@ internal fun CascadeStepItemView(
                     )
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(style.spacing.s2),
                     ) {
                         Text(
                             text = if (ca.hasResolvedFilePath) {
@@ -537,7 +537,7 @@ internal fun CascadeStepItemView(
                                 tr("Edited file", "已编辑文件")
                             },
                             style = if (ca.hasResolvedFilePath) {
-                                style.typography.mono.copy(fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                                style.typography.mono14.copy(fontWeight = FontWeight.Medium)
                             } else {
                                 style.typography.titleSmall
                             },
@@ -552,12 +552,11 @@ internal fun CascadeStepItemView(
                         )
                     }
                     if (ca.additions > 0 || ca.deletions > 0) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(style.spacing.s4)) {
                             if (ca.additions > 0) {
                                 Text(
                                     text = "+${ca.additions}",
-                                    style = style.typography.mono.copy(
-                                        fontSize = 12.sp,
+                                    style = style.typography.mono12.copy(
                                         fontWeight = FontWeight.SemiBold,
                                         fontFeatureSettings = "tnum",
                                     ),
@@ -567,8 +566,7 @@ internal fun CascadeStepItemView(
                             if (ca.deletions > 0) {
                                 Text(
                                     text = "−${ca.deletions}",
-                                    style = style.typography.mono.copy(
-                                        fontSize = 12.sp,
+                                    style = style.typography.mono12.copy(
                                         fontWeight = FontWeight.SemiBold,
                                         fontFeatureSettings = "tnum",
                                     ),
@@ -591,7 +589,7 @@ internal fun CascadeStepItemView(
         step.type == CortexStepType.PLANNER_RESPONSE || step.type == CortexStepType.NOTIFY_USER -> {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(style.spacing.s8),
             ) {
                 PlannerResponseStepView(
                     step = step,
@@ -791,11 +789,11 @@ internal fun UserInputStepView(
             .fillMaxWidth()
             .testTag("step-user-${step.stepIndex}"),
         horizontalAlignment = Alignment.End,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(style.spacing.s6),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(style.spacing.s6),
         ) {
             if (isFailed) {
                 val retryDesc = if (missingSkill != null) {
@@ -836,7 +834,7 @@ internal fun UserInputStepView(
 
             Column(
                 horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(style.spacing.s6),
             ) {
                 if (imageMedia.isNotEmpty()) {
                     if (imageMedia.size == 1) {
@@ -850,7 +848,7 @@ internal fun UserInputStepView(
                     } else {
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
                         ) {
                             imageMedia.forEachIndexed { idx, media ->
                                 StepMediaThumbnailTile(
@@ -869,7 +867,7 @@ internal fun UserInputStepView(
                     Box {
                         Column(
                             horizontalAlignment = Alignment.End,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(style.spacing.s6),
                         ) {
                             if (longTextSplit.cards.isNotEmpty()) {
                                 longTextSplit.cards.forEachIndexed { idx, card ->
@@ -931,8 +929,8 @@ internal fun UserInputStepView(
                                         },
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.padding(horizontal = style.spacing.s16, vertical = style.spacing.s12),
+                                        verticalArrangement = Arrangement.spacedBy(style.spacing.s6),
                                     ) {
                                         nonImageMedia.forEach { media ->
                                             val targetUri = media.uri ?: return@forEach
@@ -992,7 +990,7 @@ internal fun UserInputStepView(
                                 Row(
                                     modifier = Modifier.testTag("step-user-queued-badge"),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(style.spacing.s6),
                                 ) {
                                     if (retryingStatus?.isRetryingNow == true) {
                                         PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
@@ -1028,7 +1026,7 @@ internal fun UserInputStepView(
                             if (step.deliveryStrategy == MessageDeliveryStrategy.NEXT_INVOCATION && !step.isQueuedInOutbox && !isFailed) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(style.spacing.s4),
                                     modifier = Modifier.testTag("step-user-steered-badge"),
                                 ) {
                                     Icon(
@@ -1155,10 +1153,10 @@ internal fun UserInputStepView(
             }
             Column(
                 modifier = Modifier
-                    .padding(end = 4.dp)
+                    .padding(end = style.spacing.s4)
                     .testTag("step-user-failed-actions"),
                 horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(style.spacing.s6),
             ) {
                 Text(
                     text = summaryText,
@@ -1171,7 +1169,7 @@ internal fun UserInputStepView(
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
                 ) {
                     PocketIonDestructiveButton(
                         text = UeWords.delete(LocalAppLanguage.current),
@@ -1443,7 +1441,7 @@ private fun StepsRailSentenceLine(
     val verbColor = if (isLive) colors.inkBody else colors.inkSecondary
     val objectColor = if (isLive) colors.inkReading else colors.inkBody
     val verbWeight = if (isLive) FontWeight.Medium else FontWeight.Normal
-    val monoFamily = style.typography.mono.fontFamily ?: FontFamily.Monospace
+    val monoFamily = style.typography.mono14.fontFamily ?: FontFamily.Monospace
     val baseStyle = MaterialTheme.typography.bodyMedium.copy(
         fontSize = StepsRailFontSize,
         lineHeight = StepsRailLineHeight,
@@ -1579,11 +1577,11 @@ private fun StepsRailSentenceLine(
 
         if ((diffAdditions > 0 || diffDeletions > 0) && !isSkipped) {
             Spacer(Modifier.width(StepsRailDiffGap))
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(style.spacing.s4)) {
                 if (diffAdditions > 0) {
                     Text(
                         text = "+$diffAdditions",
-                        style = style.typography.mono.copy(
+                        style = style.typography.mono12.copy(
                             fontSize = StepsRailDiffFontSize,
                             fontWeight = FontWeight.Normal,
                             fontFeatureSettings = "tnum",
@@ -1596,7 +1594,7 @@ private fun StepsRailSentenceLine(
                 if (diffDeletions > 0) {
                     Text(
                         text = "−$diffDeletions",
-                        style = style.typography.mono.copy(
+                        style = style.typography.mono12.copy(
                             fontSize = StepsRailDiffFontSize,
                             fontWeight = FontWeight.Normal,
                             fontFeatureSettings = "tnum",
@@ -1844,7 +1842,7 @@ internal fun LiveTurnRunningLine(
             .fillMaxWidth()
             .then(clickMod)
             .padding(top = StepsRailProcessTopSpacing, bottom = StepsRailProcessBottomSpacing),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(LocalPocketIonStyle.current.spacing.s2),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -1863,10 +1861,7 @@ internal fun LiveTurnRunningLine(
         if (!offlineStatusSubtitle.isNullOrBlank()) {
             Text(
                 text = offlineStatusSubtitle,
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                ),
+                style = LocalPocketIonStyle.current.typography.bodySmall,
                 color = colors.inkMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -2003,7 +1998,11 @@ internal fun EvidenceNoteSegmentRow(
                     strokeWidth = StepsRailLineWidth.toPx(),
                 )
             }
-            .padding(start = StepsRailGutterWidth + StepsRailTextLeadingFromGutter, top = 5.dp, bottom = 5.dp)
+            .padding(
+                start = StepsRailGutterWidth + StepsRailTextLeadingFromGutter,
+                top = noteStyle.spacing.s4,
+                bottom = noteStyle.spacing.s4,
+            )
             .testTag("row-evidence-note-${step.stepIndex}"),
     ) {
         CompositionLocalProvider(LocalPocketIonStyle provides noteStyle) {
@@ -2097,8 +2096,8 @@ private fun ExpandableCommandRowContent(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = StepsRailTextLeadingFromGutter, bottom = 8.dp),
-                    shape = RoundedCornerShape(12.dp),
+                        .padding(start = StepsRailTextLeadingFromGutter, bottom = style.spacing.s8),
+                    shape = RoundedCornerShape(style.radii.codeBlock),
                     color = colors.surfaceCodeBlock,
                     border = BorderStroke(1.dp, colors.cardBorder),
                     shadowElevation = 0.dp,
@@ -2106,19 +2105,19 @@ private fun ExpandableCommandRowContent(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 11.dp, vertical = 9.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                            .padding(horizontal = style.spacing.s12, vertical = style.spacing.s8),
+                        verticalArrangement = Arrangement.spacedBy(style.spacing.s6),
                     ) {
                         Text(
                             text = "$ $sanitizedCommandLine",
-                            style = style.typography.mono.copy(fontSize = 12.sp, lineHeight = 18.sp),
+                            style = style.typography.mono12.copy(lineHeight = 18.sp),
                             color = colors.inkBody,
                         )
 
                         if (tailPreview != null && tailPreview.tailLines.isNotEmpty()) {
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalArrangement = Arrangement.spacedBy(style.spacing.s2),
                             ) {
                                 if (tailPreview.hiddenAboveCount > 0) {
                                     Text(
@@ -2126,14 +2125,14 @@ private fun ExpandableCommandRowContent(
                                             "··· ${tailPreview.hiddenAboveCount} lines above",
                                             "··· 上方还有 ${tailPreview.hiddenAboveCount} 行",
                                         ),
-                                        style = style.typography.mono.copy(fontSize = 12.sp, lineHeight = 18.sp),
+                                        style = style.typography.mono12.copy(lineHeight = 18.sp),
                                         color = colors.inkMuted,
                                     )
                                 }
                                 tailPreview.tailLines.forEach { line ->
                                     Text(
                                         text = line.ifEmpty { " " },
-                                        style = style.typography.mono.copy(fontSize = 12.sp, lineHeight = 18.sp),
+                                        style = style.typography.mono12.copy(lineHeight = 18.sp),
                                         color = colors.inkSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -2145,18 +2144,18 @@ private fun ExpandableCommandRowContent(
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(style.spacing.s12),
                         ) {
                             Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(RoundedCornerShape(style.radii.xs4))
                                     .clickable(role = Role.Button) {
                                         clipboard.setText(AnnotatedString(command.commandLine))
                                         didCopyCommand = true
                                     }
-                                    .padding(vertical = 2.dp),
+                                    .padding(vertical = style.spacing.s2),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(style.spacing.s4),
                             ) {
                                 Icon(
                                     imageVector = if (didCopyCommand) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
@@ -2166,8 +2165,7 @@ private fun ExpandableCommandRowContent(
                                 )
                                 Text(
                                     text = if (didCopyCommand) tr("Copied", "已复制") else tr("Copy", "复制"),
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontSize = 12.5.sp,
+                                    style = style.typography.bodySmall.copy(
                                         fontWeight = FontWeight.SemiBold,
                                     ),
                                     color = if (didCopyCommand) colors.statusDone else colors.inkSecondary,
@@ -2177,11 +2175,11 @@ private fun ExpandableCommandRowContent(
                             if (onOpenFullScreen != null) {
                                 Row(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
+                                        .clip(RoundedCornerShape(style.radii.xs4))
                                         .clickable(role = Role.Button, onClick = onOpenFullScreen)
-                                        .padding(vertical = 2.dp),
+                                        .padding(vertical = style.spacing.s2),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(style.spacing.s4),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.OpenInFull,
@@ -2191,8 +2189,7 @@ private fun ExpandableCommandRowContent(
                                     )
                                     Text(
                                         text = tr("Full screen", "全屏"),
-                                        style = MaterialTheme.typography.bodySmall.copy(
-                                            fontSize = 12.5.sp,
+                                        style = style.typography.bodySmall.copy(
                                             fontWeight = FontWeight.SemiBold,
                                         ),
                                         color = colors.inkSecondary,
@@ -2686,9 +2683,9 @@ internal fun EvidenceStepVirtualizedRow(
                         ) {
                             Text(
                                 text = cleanQuery,
-                                style = style.typography.mono.copy(fontSize = 12.sp),
+                                style = style.typography.mono12,
                                 color = colors.inkSecondary,
-                                modifier = Modifier.padding(start = StepsRailTextLeadingFromGutter, bottom = 8.dp),
+                                modifier = Modifier.padding(start = StepsRailTextLeadingFromGutter, bottom = style.spacing.s8),
                             )
                         }
                     },
@@ -2754,9 +2751,9 @@ internal fun EvidenceStepVirtualizedRow(
                         ) {
                             Text(
                                 text = thinkingText,
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                                style = style.typography.bodySmall,
                                 color = colors.inkSecondary,
-                                modifier = Modifier.padding(start = StepsRailTextLeadingFromGutter, bottom = 8.dp),
+                                modifier = Modifier.padding(start = StepsRailTextLeadingFromGutter, bottom = style.spacing.s8),
                             )
                         }
                     },
@@ -2815,7 +2812,9 @@ private fun StepPlanList(
     onOpenPlanReview: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalPocketIonStyle.current.colors
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -2827,7 +2826,7 @@ private fun StepPlanList(
                 },
             )
             .testTag("card-step-plan-$groupId")
-            .padding(start = 3.dp),
+            .padding(start = spacing.s2),
     ) {
         plan.steps.forEach { stepItem ->
             val isOver = stepItem.status == StepPlanStatus.DONE || stepItem.status == StepPlanStatus.SKIPPED
@@ -2836,7 +2835,7 @@ private fun StepPlanList(
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 28.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(spacing.s8),
             ) {
                 val isCurrent = isRunning && stepItem.status == StepPlanStatus.IN_PROGRESS
                 if (isCurrent) {
@@ -2925,13 +2924,14 @@ private const val APPROVAL_CODE_MAX_LINES = 8
 @Composable
 private fun ApprovalSubagentSourceRow(step: CascadeStep) {
     if (!step.isSubagentWaitingStep) return
-    val colors = LocalPocketIonStyle.current.colors
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
     val subagentSourceLabel = step.subagentRole?.trim()?.takeIf { it.isNotEmpty() }
         ?: tr("Subagent", "子 Agent")
     Row(
         modifier = Modifier.testTag("label-approval-subagent-source"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(style.spacing.s6),
     ) {
         Box(
             modifier = Modifier
@@ -2960,13 +2960,11 @@ private fun ApprovalPanelHeaderRow(
     val colors = style.colors
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
     ) {
         Text(
             text = title,
             style = style.typography.titleMedium.copy(
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium,
                 lineHeight = 21.sp,
             ),
             color = titleColor,
@@ -2980,9 +2978,7 @@ private fun ApprovalPanelHeaderRow(
             val clampedIndex = pendingAskIndex.coerceIn(1, pendingAskTotal)
             Text(
                 text = tr("$clampedIndex of $pendingAskTotal", "$clampedIndex / $pendingAskTotal"),
-                style = style.typography.secondary.copy(
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Normal,
+                style = style.typography.bodyMedium.copy(
                     fontFeatureSettings = "tnum",
                 ),
                 color = colors.inkMuted,
@@ -3007,7 +3003,7 @@ private fun ApprovalRiskWarningRow(
             .fillMaxWidth()
             .testTag("approval-risk-line"),
         verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(style.spacing.s6),
     ) {
         // As high as one line of the text, so it stays beside the first when the reason needs more.
         Box(
@@ -3023,8 +3019,7 @@ private fun ApprovalRiskWarningRow(
         }
         Text(
             text = text,
-            style = style.typography.bodySmall.copy(
-                fontSize = 13.sp,
+            style = style.typography.bodyMedium.copy(
                 lineHeight = RiskLineHeight,
             ),
             color = colors.inkSecondary,
@@ -3081,7 +3076,7 @@ private fun CommandApprovalCard(
             .fillMaxWidth()
             .animateContentSize(animationSpec = AntigravityMotion.Disclosure.expandSizeSpec(style.profile, style.reducedMotion))
             .testTag("card-command-approval"),
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(style.radii.sheet),
         color = colors.surfacePopover,
         border = if (colors.isDark) null else BorderStroke(1.dp, colors.cardBorder),
         shadowElevation = if (colors.isDark) 0.dp else 2.dp,
@@ -3089,8 +3084,8 @@ private fun CommandApprovalCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(style.spacing.s16),
+            verticalArrangement = Arrangement.spacedBy(style.spacing.s12),
         ) {
             ApprovalSubagentSourceRow(step = step)
 
@@ -3312,7 +3307,7 @@ internal fun GenericFallbackInteractionCard(
             .fillMaxWidth()
             .animateContentSize(animationSpec = AntigravityMotion.Disclosure.expandSizeSpec(style.profile, style.reducedMotion))
             .testTag("card-generic-gate-${step.stepIndex}"),
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(style.radii.sheet),
         color = colors.surfacePopover,
         border = if (colors.isDark) null else BorderStroke(1.dp, colors.cardBorder),
         shadowElevation = if (colors.isDark) 0.dp else 2.dp,
@@ -3431,11 +3426,11 @@ private fun CollapsibleApprovalCommandWell(
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(style.spacing.s6),
     ) {
         Surface(
             modifier = (if (isRoomLimited) Modifier.weight(1f, fill = false) else Modifier).fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(style.radii.codeBlock),
             color = colors.surfaceCodeBlock,
             shadowElevation = 0.dp,
         ) {
@@ -3446,17 +3441,16 @@ private fun CollapsibleApprovalCommandWell(
                     .testTag("approval-command-scroll-$stepIndex")
                     .fadesWhereMoreFollows(scroll, ground = colors.surfaceCodeBlock)
                     .verticalScroll(scroll)
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .padding(horizontal = style.spacing.s12, vertical = style.spacing.s12)
             } else {
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .padding(horizontal = style.spacing.s12, vertical = style.spacing.s12)
             }
             Box(modifier = textContainerModifier) {
                 Text(
                     text = wrappableText,
-                    style = style.typography.mono.copy(
-                        fontSize = 13.sp,
+                    style = style.typography.mono14.copy(
                         lineHeight = CommandLineHeight,
                     ),
                     color = colors.inkBody,
@@ -3492,18 +3486,17 @@ private fun CollapsibleApprovalCommandWell(
             }
             Row(
                 modifier = Modifier
-                    .defaultMinSize(minHeight = 32.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .defaultMinSize(minHeight = style.metrics.filterPillHeight)
+                    .clip(RoundedCornerShape(style.radii.sm8))
                     .clickable(role = Role.Button, onClick = onToggleExpand)
-                    .padding(horizontal = 2.dp, vertical = 4.dp)
+                    .padding(horizontal = style.spacing.s2, vertical = style.spacing.s4)
                     .testTag("btn-approval-expand-$stepIndex"),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(style.spacing.s4),
             ) {
                 Text(
                     text = toggleLabel,
-                    style = style.typography.secondary.copy(
-                        fontSize = 13.sp,
+                    style = style.typography.bodyMedium.copy(
                         fontWeight = FontWeight.SemiBold,
                     ),
                     color = colors.inkSecondary,
@@ -3580,7 +3573,7 @@ private fun PlannerResponseStepView(
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(style.spacing.s8),
     ) {
         // Collapsible Thought disclosure (Board 087 / UE07 ESDD row-thought-14s)
         if (isVerificationMode && seconds == 14 && !planner.thinking.isNullOrBlank()) {
@@ -3592,15 +3585,15 @@ private fun PlannerResponseStepView(
                 }
                 else -> null
             }
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(style.spacing.s6)) {
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(style.radii.sm8))
                         .clickable(onClick = onToggleThinking)
-                        .padding(vertical = 3.dp, horizontal = 2.dp)
+                        .padding(vertical = style.spacing.s2, horizontal = style.spacing.s2)
                         .testTag(thoughtTag),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(style.spacing.s6),
                 ) {
                     if (isStreamingThought) {
                         PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
@@ -3610,7 +3603,7 @@ private fun PlannerResponseStepView(
                             } else {
                                 UeWords.nowThinking(LocalAppLanguage.current)
                             },
-                            style = style.typography.secondary.copy(fontWeight = FontWeight.Medium),
+                            style = style.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                             color = PocketIonAccentSlot.ION_BLUE.textColor(colors),
                         )
                     } else {
@@ -3627,7 +3620,7 @@ private fun PlannerResponseStepView(
                             } else {
                                 tr("Thought", "思考")
                             },
-                            style = style.typography.secondary,
+                            style = style.typography.bodyMedium,
                             color = colors.inkSecondary,
                         )
                     }
@@ -3654,9 +3647,9 @@ private fun PlannerResponseStepView(
                     ) {
                         Text(
                             text = planner.thinking.orEmpty(),
-                            style = style.typography.secondary,
+                            style = style.typography.bodyMedium,
                             color = colors.inkSecondary,
-                            modifier = Modifier.padding(12.dp),
+                            modifier = Modifier.padding(style.spacing.s12),
                         )
                     }
                 }
@@ -3780,12 +3773,12 @@ private fun PlannerResponseStepView(
 
                 // Round, and not clipped: the touch area of each 32dp button reaches out to 48dp.
                 val actionRipple = ripple(bounded = false, radius = 16.dp)
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(style.spacing.s8)) {
                     Row(
                         // The first glyph sits on the text's margin, not its 32dp button.
                         modifier = Modifier.offset(x = (-7).dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(style.spacing.s4),
                     ) {
                         // Copy
                         Box(
@@ -3891,12 +3884,12 @@ private fun PlannerResponseStepView(
                                             },
                                             text = {
                                                 Column(
-                                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                                    modifier = Modifier.padding(vertical = 2.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(style.spacing.s2),
+                                                    modifier = Modifier.padding(vertical = style.spacing.s2),
                                                 ) {
                                                     Text(
                                                         text = itemTitle,
-                                                        style = style.typography.titleSmall.copy(fontSize = 14.sp),
+                                                        style = style.typography.titleSmall,
                                                         color = colors.inkReading,
                                                     )
                                                     Text(
@@ -3974,7 +3967,7 @@ private fun PlannerResponseStepView(
 
                         TimeText(
                             thenMs = step.createdAtEpochMs,
-                            modifier = Modifier.padding(start = 4.dp).testTag("reply-time-${step.stepIndex}"),
+                            modifier = Modifier.padding(start = style.spacing.s4).testTag("reply-time-${step.stepIndex}"),
                             style = UeTime.Style.LINE,
                         )
                     }
@@ -3988,7 +3981,7 @@ private fun PlannerResponseStepView(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("toast-assistant-feedback-${step.stepIndex}"),
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(style.radii.codeBlock),
                             color = colors.surfaceElevated,
                             border = BorderStroke(1.dp, colors.cardBorder),
                             shadowElevation = 0.dp,
@@ -3997,7 +3990,7 @@ private fun PlannerResponseStepView(
                                 text = tr("Thanks for your feedback!", "感谢你的反馈！"),
                                 style = style.typography.bodySmall,
                                 color = colors.inkReading,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(horizontal = style.spacing.s12, vertical = style.spacing.s8),
                             )
                         }
                     }
@@ -4009,7 +4002,7 @@ private fun PlannerResponseStepView(
         if (planner.referencedFiles.any { it.contains("plan", ignoreCase = true) }) {
             Surface(
                 modifier = Modifier
-                    .padding(top = 2.dp)
+                    .padding(top = style.spacing.s2)
                     .fillMaxWidth()
                     .testTag("card-artifact-plan"),
                 shape = RoundedCornerShape(style.radii.card),
@@ -4021,9 +4014,9 @@ private fun PlannerResponseStepView(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        .padding(horizontal = style.spacing.s16, vertical = style.spacing.s12),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(style.spacing.s12),
                 ) {
                     PocketIonLeadingIconBox(
                         icon = Icons.Rounded.Description,
@@ -4031,7 +4024,7 @@ private fun PlannerResponseStepView(
                     )
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(style.spacing.s2),
                     ) {
                         Text(
                             text = tr("Implementation plan", "实施计划"),
@@ -4128,16 +4121,16 @@ private fun ErrorMessageStepCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("step-error-${step.stepIndex}"),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(style.spacing.s6),
         ) {
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(style.radii.sm8))
                     .clickable { isCompactExpanded = !isCompactExpanded }
-                    .padding(vertical = 4.dp, horizontal = 2.dp)
+                    .padding(vertical = style.spacing.s4, horizontal = style.spacing.s2)
                     .testTag("row-step-error-collapsed-${step.stepIndex}"),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(style.spacing.s6),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Info,
@@ -4176,12 +4169,12 @@ private fun ErrorMessageStepCard(
                     shadowElevation = 0.dp,
                 ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(style.spacing.s12),
+                        verticalArrangement = Arrangement.spacedBy(style.spacing.s8),
                     ) {
                         Text(
                             text = displayHeadline,
-                            style = style.typography.secondary,
+                            style = style.typography.bodyMedium,
                             color = colors.inkReading,
                         )
                         if (shortReason != null) {
@@ -4238,23 +4231,20 @@ private fun ErrorMessageStepCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
+            .padding(vertical = style.spacing.s4)
             .testTag("step-error-${step.stepIndex}"),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(style.spacing.s6),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = EvidenceStepRowMinHeight),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(style.spacing.s12),
         ) {
             Text(
                 text = stoppedErrorLine,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
-                ),
+                style = style.typography.bodyMedium,
                 color = coralText,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -4263,7 +4253,7 @@ private fun ErrorMessageStepCard(
                     .then(
                         if (hasDiagnostics) {
                             Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(style.radii.xs4))
                                 .clickable(role = Role.Button) { isDetailExpanded = !isDetailExpanded }
                                 .testTag("btn-step-error-toggle-${step.stepIndex}")
                         } else {
@@ -4274,16 +4264,15 @@ private fun ErrorMessageStepCard(
             if (canRetry) {
                 Text(
                     text = UeWords.retry(LocalAppLanguage.current),
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontSize = 14.sp,
+                    style = style.typography.titleSmall.copy(
                         fontWeight = FontWeight.SemiBold,
                     ),
                     color = colors.inkReading,
                     maxLines = 1,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(style.radii.sm8))
                         .clickable(role = Role.Button, onClick = onRetry)
-                        .padding(start = 6.dp, top = 6.dp, bottom = 6.dp)
+                        .padding(start = style.spacing.s6, top = style.spacing.s6, bottom = style.spacing.s6)
                         .testTag("btn-step-error-retry-${step.stepIndex}"),
                 )
             }
@@ -4298,36 +4287,36 @@ private fun ErrorMessageStepCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 2.dp)
+                        .padding(top = style.spacing.s2)
                         .testTag("panel-step-error-details-${step.stepIndex}"),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(style.spacing.s6),
                 ) {
                     if (!rawErrorCode.isNullOrBlank()) {
                         Text(
                             text = rawErrorCode,
-                            style = style.typography.mono.copy(fontSize = 11.5.sp),
+                            style = style.typography.mono12,
                             color = colors.inkMuted,
                         )
                     }
                     if (!errorIdLabel.isNullOrBlank()) {
                         Text(
                             text = tr("Error ID: $errorIdLabel", "错误 ID：$errorIdLabel"),
-                            style = style.typography.mono.copy(fontSize = 11.5.sp),
+                            style = style.typography.mono12,
                             color = colors.inkMuted,
                         )
                     }
                     if (!detailText.isNullOrBlank()) {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(style.radii.codeBlock),
                             color = colors.surfaceCodeBlock,
                             shadowElevation = 0.dp,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
                                 text = detailText,
-                                style = style.typography.mono.copy(fontSize = 11.5.sp),
+                                style = style.typography.mono12,
                                 color = colors.inkSecondary,
-                                modifier = Modifier.padding(10.dp),
+                                modifier = Modifier.padding(style.spacing.s12),
                             )
                         }
                     }
@@ -4357,15 +4346,15 @@ private fun ErrorDetailDisclosureSection(
         animationSpec = AntigravityMotion.Disclosure.chevronSpec(style.reducedMotion),
         label = "error-detail-chevron",
     )
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(style.spacing.s6)) {
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(style.radii.sm8))
                 .clickable(role = Role.Button, onClick = onToggle)
-                .padding(vertical = 3.dp)
+                .padding(vertical = style.spacing.s2)
                 .testTag("btn-step-error-toggle-$stepIndex"),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(style.spacing.s4),
         ) {
             Text(
                 text = if (isExpanded) tr("Hide diagnostics", "隐藏诊断详情") else tr("Show diagnostics", "查看诊断详情"),
@@ -4387,7 +4376,7 @@ private fun ErrorDetailDisclosureSection(
             exit = AntigravityMotion.Disclosure.collapseExitTransition(style.reducedMotion),
         ) {
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(style.radii.codeBlock),
                 color = colors.surfaceCodeBlock,
                 border = BorderStroke(1.dp, colors.cardBorder),
                 shadowElevation = 0.dp,
@@ -4396,20 +4385,20 @@ private fun ErrorDetailDisclosureSection(
                     .testTag("panel-step-error-details-$stepIndex"),
             ) {
                 Column(
-                    modifier = Modifier.padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(style.spacing.s12),
+                    verticalArrangement = Arrangement.spacedBy(style.spacing.s6),
                 ) {
                     if (!errorIdLabel.isNullOrBlank()) {
                         Text(
                             text = tr("Error ID: $errorIdLabel", "错误 ID：$errorIdLabel"),
-                            style = style.typography.mono.copy(fontSize = 11.5.sp),
+                            style = style.typography.mono12,
                             color = colors.inkMuted,
                         )
                     }
                     if (!detailText.isNullOrBlank()) {
                         Text(
                             text = detailText,
-                            style = style.typography.mono.copy(fontSize = 11.5.sp),
+                            style = style.typography.mono12,
                             color = colors.inkSecondary,
                         )
                     }
@@ -4433,14 +4422,14 @@ private fun ErrorCopyDebugInfoPill(
         border = BorderStroke(1.dp, colors.cardBorder),
         shadowElevation = 0.dp,
         modifier = Modifier
-            .defaultMinSize(minHeight = 32.dp)
+            .defaultMinSize(minHeight = style.metrics.filterPillHeight)
             .testTag("btn-step-error-copy-$stepIndex")
             .clickable(role = Role.Button, onClick = onClick),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = style.spacing.s12, vertical = style.spacing.s6),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(style.spacing.s4),
         ) {
             Icon(
                 imageVector = if (didCopy) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
@@ -4482,8 +4471,8 @@ private fun TaskBoundaryProgressCard(taskBoundary: TaskBoundaryPayload) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = style.spacing.s16, vertical = style.spacing.s12),
+            verticalArrangement = Arrangement.spacedBy(style.spacing.s8),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -4505,7 +4494,7 @@ private fun TaskBoundaryProgressCard(taskBoundary: TaskBoundaryPayload) {
                 )
                 Text(
                     text = taskBoundary.elapsedLabel,
-                    style = style.typography.mono.copy(fontSize = 12.sp, fontFeatureSettings = "tnum"),
+                    style = style.typography.mono12.copy(fontFeatureSettings = "tnum"),
                     color = colors.inkSecondary,
                 )
             }
@@ -4520,7 +4509,7 @@ private fun TaskBoundaryProgressCard(taskBoundary: TaskBoundaryPayload) {
 
             Text(
                 text = waitingItem?.title?.let { tr("Waiting: $it", "等待中：$it") } ?: taskBoundary.taskStatus,
-                style = style.typography.secondary,
+                style = style.typography.bodyMedium,
                 color = if (hasWaiting) colors.statusWaiting else colors.inkSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -4531,14 +4520,14 @@ private fun TaskBoundaryProgressCard(taskBoundary: TaskBoundaryPayload) {
                 enter = AntigravityMotion.Disclosure.expandEnterTransition(style.profile, style.reducedMotion),
                 exit = AntigravityMotion.Disclosure.collapseExitTransition(style.reducedMotion),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(style.spacing.s6)) {
                     HorizontalDivider(thickness = 0.5.dp, color = colors.subtleDivider)
                     taskBoundary.checklist.forEach { item ->
                         val isWaiting = item.status == TaskChecklistStatus.WAITING
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
                         ) {
                             StatusDot(
                                 color = when (item.status) {
@@ -4576,12 +4565,13 @@ private fun ProcessLayerStepRow(
     textColor: Color = LocalPocketIonStyle.current.colors.inkSecondary,
     onClick: (() -> Unit)? = null,
 ) {
-    val colors = LocalPocketIonStyle.current.colors
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 32.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .defaultMinSize(minHeight = style.metrics.filterPillHeight)
+            .clip(RoundedCornerShape(style.radii.sm8))
             .then(
                 if (onClick != null) {
                     Modifier.clickable(role = Role.Button, onClick = onClick)
@@ -4589,14 +4579,11 @@ private fun ProcessLayerStepRow(
                     Modifier
                 },
             )
-            .padding(vertical = 4.dp),
+            .padding(vertical = style.spacing.s4),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(StepsRailChevronGap),
     ) {
-        val textStyle = MaterialTheme.typography.bodyMedium.copy(
-            fontSize = 14.sp,
-            lineHeight = 20.sp,
-        )
+        val textStyle = style.typography.bodyMedium
         if (spokenText != null) {
             TimedLine(text = text, spoken = spokenText, style = textStyle, color = textColor, modifier = Modifier.weight(1f, fill = false), maxLines = 2)
         } else {
@@ -4822,13 +4809,13 @@ private fun VoiceSummaryCard(summary: VoiceCallTranscriptSummary) {
             modifier = Modifier
                 .fillMaxWidth()
                 .animateContentSize(animationSpec = AntigravityMotion.Disclosure.expandSizeSpec(style.profile, style.reducedMotion))
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(style.spacing.s16),
+            verticalArrangement = Arrangement.spacedBy(style.spacing.s8),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(style.spacing.s12),
             ) {
                 PocketIonLeadingIconBox(
                     icon = Icons.Rounded.GraphicEq,
@@ -4851,7 +4838,7 @@ private fun VoiceSummaryCard(summary: VoiceCallTranscriptSummary) {
             }
             Text(
                 text = summary.summaryText,
-                style = style.typography.secondary,
+                style = style.typography.bodyMedium,
                 color = colors.inkSecondary,
                 maxLines = if (expanded) 10 else 2,
                 overflow = TextOverflow.Ellipsis,
@@ -4876,7 +4863,7 @@ private fun DenyAndAllow(
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    val pillShape = RoundedCornerShape(24.dp)
+    val pillShape = RoundedCornerShape(style.radii.capsule)
     val denyBorderColor = if (colors.isDark) Color.White.copy(alpha = 0.16f) else colors.cardBorder
     val showsDenyRing = rememberWorkingRing(isDenyLoading)
     val isDenyGrey = WorkingButton.looksDisabled(enabled, isDenyLoading || showsDenyRing)
@@ -4888,13 +4875,13 @@ private fun DenyAndAllow(
 
     Row(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Surface(
             modifier = Modifier
                 .width(120.dp)
-                .height(48.dp),
+                .defaultMinSize(minHeight = style.metrics.minTouchTarget),
             shape = pillShape,
             color = Color.Transparent,
             border = BorderStroke(1.dp, denyBorderColor),
@@ -4902,7 +4889,8 @@ private fun DenyAndAllow(
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = style.metrics.minTouchTarget)
                     .pocketIonWorking(isDenyLoading, tr("Denying…", "正在拒绝…"))
                     .clickable(
                         enabled = WorkingButton.takesTaps(enabled, isDenyLoading),
@@ -4916,10 +4904,7 @@ private fun DenyAndAllow(
                 PocketIonWorkingContent(showsRing = showsDenyRing, color = denyContentColor) { contentModifier ->
                     Text(
                         text = denyText,
-                        style = style.typography.labelLarge.copy(
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium,
-                        ),
+                        style = style.typography.titleMedium,
                         color = denyContentColor,
                         maxLines = 1,
                         softWrap = false,
@@ -4934,7 +4919,7 @@ private fun DenyAndAllow(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp),
+                    .defaultMinSize(minHeight = style.metrics.minTouchTarget),
                 shape = pillShape,
                 color = allowContainerColor,
                 contentColor = allowContentColor,
@@ -4942,7 +4927,8 @@ private fun DenyAndAllow(
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = style.metrics.minTouchTarget)
                         .pocketIonWorking(isAllowLoading, tr("Allowing…", "正在允许…"))
                         .clickable(
                             enabled = WorkingButton.takesTaps(enabled, isAllowLoading),
@@ -4956,10 +4942,7 @@ private fun DenyAndAllow(
                     PocketIonWorkingContent(showsRing = showsAllowRing, color = allowContentColor) { contentModifier ->
                         Text(
                             text = allowText,
-                            style = style.typography.labelLarge.copy(
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
+                            style = style.typography.titleMedium,
                             color = allowContentColor,
                             maxLines = 1,
                             softWrap = false,

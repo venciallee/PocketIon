@@ -932,7 +932,7 @@ internal struct MarkdownMermaidCardView: View {
                         }
                     }
                     // The button stands under the diagram, not on its words.
-                    .padding(.bottom, hasButton ? MarkdownExpandCapsule.height(at: textSize) + PocketIonSpacing.s10 : 0)
+                    .padding(.bottom, hasButton ? MarkdownExpandCapsule.height(at: textSize) + PocketIonSpacing.s12 : 0)
                     .overlay(alignment: .bottomTrailing) {
                         if hasButton {
                             MarkdownExpandCapsule(
@@ -940,7 +940,7 @@ internal struct MarkdownMermaidCardView: View {
                                 accessibilityIdentifier: "mermaid-expand-fullscreen-pill",
                                 action: { openFullScreen(.diagram) }
                             )
-                            .padding(PocketIonSpacing.s10)
+                            .padding(PocketIonSpacing.s12)
                         }
                     }
                     .markdownSurface()
@@ -1319,7 +1319,7 @@ internal struct MermaidFullScreenModalView: View {
                 zoomCommand = MermaidZoomCommand(.zoomOut)
             } label: {
                 Image(systemName: "minus")
-                    .font(.system(size: 14.5, weight: .semibold))
+                    .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .frame(width: 44, height: 44)
                     .contentShape(Circle())
@@ -1331,7 +1331,8 @@ internal struct MermaidFullScreenModalView: View {
                 zoomCommand = MermaidZoomCommand(.reset100)
             } label: {
                 Text(zoomPercentageText)
-                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    .pocketIonFont(.monoRegular)
+                    .fontWeight(.semibold)
                     .monospacedDigit()
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .frame(minWidth: 52, minHeight: 44)
@@ -1344,7 +1345,7 @@ internal struct MermaidFullScreenModalView: View {
                 zoomCommand = MermaidZoomCommand(.zoomIn)
             } label: {
                 Image(systemName: "plus")
-                    .font(.system(size: 14.5, weight: .semibold))
+                    .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .frame(width: 44, height: 44)
                     .contentShape(Circle())
@@ -1361,9 +1362,9 @@ internal struct MermaidFullScreenModalView: View {
                 zoomCommand = MermaidZoomCommand(.fit)
             } label: {
                 Text(lang.t("Fit", "适配"))
-                    .font(.system(size: 14, weight: .semibold))
+                    .pocketIonFont(.subheadSemibold)
                     .foregroundStyle(AntigravityTheme.inkReading)
-                    .padding(.horizontal, PocketIonSpacing.s14)
+                    .padding(.horizontal, PocketIonSpacing.s16)
                     .frame(height: 44)
                     .contentShape(Capsule())
             }

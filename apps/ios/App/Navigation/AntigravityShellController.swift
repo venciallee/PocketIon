@@ -96,19 +96,19 @@ public struct AntigravityFloatingTabBar: View {
             ? AntigravityTheme.inkLabel
             : AntigravityTheme.inkSecondary
 
-        HStack(spacing: 12) {
+        HStack(spacing: PocketIonSpacing.s12) {
             // Left: Floating Liquid Glass 3-Tab Capsule
-            HStack(spacing: 2) {
+            HStack(spacing: PocketIonSpacing.s2) {
                 ForEach(ShellTab.allCases) { tab in
                     let isSelected = (tab == selectedTab)
                     Button {
                         onSelectTab(tab)
                     } label: {
-                        VStack(spacing: 3) {
+                        VStack(spacing: PocketIonSpacing.s2) {
                             Image(systemName: tab.symbolName)
-                                .font(.system(size: 17, weight: .semibold))
+                                .font(.system(size: PocketIonMetrics.IconSize.row, weight: .semibold))
                             Text(tab.localizedTitle(for: lang))
-                                .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                                .pocketIonFont(isSelected ? .caption2Bold : .caption2)
                                 .lineLimit(1)
                         }
                         .foregroundStyle(
@@ -131,7 +131,7 @@ public struct AntigravityFloatingTabBar: View {
                     .accessibilityIdentifier("tab-item-\(tab.rawValue)")
                 }
             }
-            .padding(4)
+            .padding(PocketIonSpacing.s4)
             .frame(height: 60)
             .background(
                 ZStack {
@@ -166,9 +166,9 @@ public struct AntigravityFloatingTabBar: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier(fabAccessibilityId)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 6)
-        .padding(.bottom, 6)
+        .padding(.horizontal, PocketIonSpacing.screenHorizontalPadding)
+        .padding(.top, PocketIonSpacing.s6)
+        .padding(.bottom, PocketIonSpacing.s6)
     }
 }
 

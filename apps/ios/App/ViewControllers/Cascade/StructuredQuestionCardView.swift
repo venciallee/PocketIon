@@ -160,7 +160,7 @@ private struct V3DockedGlassSurfaceModifier: ViewModifier {
         #if compiler(>=6.2)
         if #available(iOS 26.0, *), !reduceTransparency {
             let strongTint: Color = colorScheme == .dark
-                ? Color(red: 46.0 / 255.0, green: 48.0 / 255.0, blue: 53.0 / 255.0, opacity: 0.58)
+                ? AntigravityTheme.surfaceFloatingSheet.opacity(0.76)
                 : Color.white.opacity(0.76)
             content
                 .glassEffect(.regular.tint(strongTint), in: shape)
@@ -184,11 +184,11 @@ private struct V3DockedGlassSurfaceModifier: ViewModifier {
         } else {
             let isDark = (colorScheme == .dark)
             let topFill = isDark
-                ? Color(red: 72.0 / 255.0, green: 74.0 / 255.0, blue: 80.0 / 255.0, opacity: 0.50)
+                ? AntigravityTheme.surfaceElevated.opacity(0.50)
                 : Color.white.opacity(0.70)
             let bottomFill = isDark
-                ? Color(red: 40.0 / 255.0, green: 41.0 / 255.0, blue: 45.0 / 255.0, opacity: 0.66)
-                : Color(red: 250.0 / 255.0, green: 251.0 / 255.0, blue: 252.0 / 255.0, opacity: 0.82)
+                ? AntigravityTheme.surfacePopover.opacity(0.66)
+                : AntigravityTheme.surfaceObsidian.opacity(0.82)
             let rimStroke = isDark
                 ? Color.white.opacity(0.17)
                 : Color.white.opacity(0.95)
@@ -197,7 +197,7 @@ private struct V3DockedGlassSurfaceModifier: ViewModifier {
                 : Color.white
             let dropShadow = isDark
                 ? Color.black.opacity(0.30)
-                : Color(red: 12.0 / 255.0, green: 13.0 / 255.0, blue: 16.0 / 255.0, opacity: 0.10)
+                : AntigravityTheme.glassShadow
 
             content
                 .background(
@@ -459,7 +459,7 @@ public struct V3DockedQuestionPanelView: View {
         VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
             // Title row: 17pt semibold question + optional muted "1 of N" counter
             VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
-                HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s10) {
+                HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s8) {
                     Text(step.prompt)
                         .pocketIonFont(.headline, maxPointSize: 21)
                         .foregroundStyle(AntigravityTheme.inkReading)
@@ -574,10 +574,10 @@ public struct V3DockedQuestionPanelView: View {
         step: V3QuestionStepModel
     ) -> some View {
         let isSelected = currentSelection.contains(option.rawTitle)
-        let rowShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let rowShape = RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
         let selectedWash: Color = colorScheme == .dark
             ? Color.white.opacity(0.06)
-            : Color(red: 12.0 / 255.0, green: 13.0 / 255.0, blue: 16.0 / 255.0, opacity: 0.04)
+            : AntigravityTheme.inkReading.opacity(0.04)
 
         return Button {
             if step.isMultiSelect || !isSelected { AntigravityHaptics.changed() }
@@ -617,7 +617,7 @@ public struct V3DockedQuestionPanelView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(PocketIonSpacing.s10)
+            .padding(PocketIonSpacing.s12)
             .background(isSelected ? selectedWash : Color.clear, in: rowShape)
             .contentShape(rowShape)
         }
@@ -629,14 +629,14 @@ public struct V3DockedQuestionPanelView: View {
     @ViewBuilder
     private func selectionIndicator(isSelected: Bool, isMultiSelect: Bool) -> some View {
         if isMultiSelect {
-            let boxShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+            let boxShape = RoundedRectangle(cornerRadius: PocketIonRadii.inlineChip, style: .continuous)
             if isSelected {
                 ZStack {
                     boxShape
                         .fill(AntigravityTheme.inkReading)
                         .frame(width: 20, height: 20)
                     Image(systemName: "checkmark")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .bold))
                         .foregroundStyle(AntigravityTheme.canvasObsidian)
                 }
             } else {
@@ -829,8 +829,8 @@ public struct StructuredQuestionCardView: View {
                         Text("Add a token-bucket limiter to POST /transfers.")
                             .pocketIonFont(.subhead, maxPointSize: 18)
                             .foregroundStyle(AntigravityTheme.inkReading)
-                            .padding(.horizontal, PocketIonSpacing.s14)
-                            .padding(.vertical, PocketIonSpacing.s10)
+                            .padding(.horizontal, PocketIonSpacing.s16)
+                            .padding(.vertical, PocketIonSpacing.s12)
                             .background(
                                 AntigravityTheme.surfaceBubble,
                                 in: UnevenRoundedRectangle(
@@ -855,7 +855,7 @@ public struct StructuredQuestionCardView: View {
                 .antigravityReadableContentWidth()
             }
 
-            VStack(spacing: PocketIonSpacing.s10) {
+            VStack(spacing: PocketIonSpacing.s8) {
                 V3DockedQuestionPanelView(
                     store: store,
                     stepIndex: stepIndex,
@@ -869,8 +869,8 @@ public struct StructuredQuestionCardView: View {
 
                 showcaseComposerBar
             }
-            .padding(.horizontal, PocketIonSpacing.s12)
-            .padding(.bottom, PocketIonSpacing.s10)
+            .padding(.horizontal, PocketIonSpacing.screenHorizontalPadding)
+            .padding(.bottom, PocketIonSpacing.s12)
             .antigravityReadableContentWidth()
         }
         .safeAreaInset(edge: .top, spacing: 0) {

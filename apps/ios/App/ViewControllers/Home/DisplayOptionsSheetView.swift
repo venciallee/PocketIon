@@ -162,8 +162,8 @@ public struct DisplayOptionsSheetView: View {
                     .fontWeight(.semibold)
             }
             .foregroundStyle(AntigravityTheme.inkReading)
-            .padding(.horizontal, PocketIonSpacing.s10)
-            .frame(height: 24)
+            .padding(.horizontal, PocketIonSpacing.s12)
+            .frame(minHeight: 24)
             .background(AntigravityTheme.surfaceWell, in: Capsule())
             .contentShape(Rectangle().inset(by: -10))
         }

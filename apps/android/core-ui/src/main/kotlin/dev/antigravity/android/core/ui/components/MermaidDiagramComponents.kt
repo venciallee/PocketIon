@@ -824,7 +824,7 @@ internal fun MermaidDiagramCard(
                     label = tr("Expand the diagram", "展开图表"),
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(10.dp)
+                        .padding(LocalPocketIonStyle.current.spacing.s12)
                         // Lines of the diagram don't show through the button.
                         .background(colors.surfaceReply, CircleShape)
                         .testTag("mermaid-expand-fullscreen-pill"),
@@ -971,7 +971,7 @@ private fun MermaidFullScreenDialog(
                     ) {
                         Text(
                             text = source,
-                            style = style.typography.mono,
+                            style = style.typography.mono14,
                             color = colors.inkBody,
                         )
                     }
@@ -1040,7 +1040,7 @@ private fun MermaidFullScreenDialog(
                         ) {
                             Text(
                                 text = zoomPercentText,
-                                style = style.typography.mono,
+                                style = style.typography.mono14,
                                 color = colors.inkReading,
                                 textAlign = TextAlign.Center,
                             )
@@ -1071,10 +1071,10 @@ private fun MermaidFullScreenDialog(
 
                         Box(
                             modifier = Modifier
-                                .height(style.metrics.toolbarPillHeight)
+                                .defaultMinSize(minHeight = style.metrics.buttonSmallHeight)
                                 .clip(CircleShape)
                                 .clickable { dispatchZoom(AndroidMermaidZoomAction.FIT) }
-                                .padding(horizontal = spacing.s14),
+                                .padding(horizontal = spacing.s16),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(

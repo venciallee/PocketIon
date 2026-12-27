@@ -103,7 +103,7 @@ internal fun embedHostReason(refusal: EmbedSignInException? = null): String {
 }
 
 internal object ReplyContentMetrics {
-    val SurfaceShape = RoundedCornerShape(12.dp)
+    val SurfaceShape = RoundedCornerShape(UeSpec.Corner.CONTENT.dp)
     val SurfacePadding = 16.dp
     val CaptionGap = 8.dp
     val CodeHeader = 44.dp
@@ -153,11 +153,12 @@ internal fun ReplyFootLine(
     expandTag: String = "reply-expand",
     label: @Composable () -> Unit,
 ) {
+    val spacing = LocalPocketIonStyle.current.spacing
     Row(
         modifier = modifier
             .fillMaxWidth()
             .padding(top = ReplyContentMetrics.CaptionGap),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(spacing.s16),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(modifier = Modifier.weight(1f)) { label() }
@@ -182,9 +183,9 @@ internal fun ReplyExpandCapsule(
             .clip(CircleShape)
             .background(colors.surfaceCapsule)
             .clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
-            .heightIn(min = 32.dp)
-            .padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .heightIn(min = style.metrics.filterPillHeight)
+            .padding(horizontal = style.spacing.s12),
+        horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
@@ -218,8 +219,8 @@ internal fun ReplyRowButton(
             .background(colors.surfaceRowButton)
             .pocketIonWorking(isWorking, UeWords.whileItWorks(text, LocalAppLanguage.current))
             .clickable(enabled = !isWorking, role = Role.Button, onClick = onClick)
-            .heightIn(min = 32.dp)
-            .padding(horizontal = 14.dp),
+            .heightIn(min = style.metrics.filterPillHeight)
+            .padding(horizontal = style.spacing.s16),
         contentAlignment = Alignment.Center,
     ) {
         PocketIonWorkingContent(showsRing = rememberWorkingRing(isWorking), color = colors.inkReading) { contentModifier ->
@@ -258,8 +259,8 @@ internal fun ReplyRow(
             .fillMaxWidth()
             .then(tap)
             .heightIn(min = ReplyContentMetrics.RowHeight)
-            .padding(horizontal = ReplyContentMetrics.SurfacePadding, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+            .padding(horizontal = ReplyContentMetrics.SurfacePadding, vertical = style.spacing.s8),
+        horizontalArrangement = Arrangement.spacedBy(style.spacing.androidRowLeadToTextGap),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(modifier = Modifier.width(ReplyContentMetrics.RowIconSlot), contentAlignment = Alignment.Center) { icon() }
@@ -307,7 +308,7 @@ internal fun ReplyLoading(name: String, modifier: Modifier = Modifier, height: D
                 .fillMaxWidth()
                 .height(height)
                 .padding(horizontal = ReplyContentMetrics.SurfacePadding),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            horizontalArrangement = Arrangement.spacedBy(style.spacing.s8, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp, tint = colors.inkSecondary)
@@ -339,8 +340,8 @@ internal fun ReplyFailedRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = ReplyContentMetrics.SurfacePadding, vertical = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(horizontal = ReplyContentMetrics.SurfacePadding, vertical = style.spacing.s16),
+            horizontalArrangement = Arrangement.spacedBy(style.spacing.s16),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {

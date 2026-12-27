@@ -448,7 +448,7 @@ fun AndroidShareIntakeScreen(
         )
 
         // 2. Share Context Hero (`v2-and-share.png`: top ~46dp below bar, left/right 20dp)
-        Spacer(modifier = Modifier.height(spacing.s40))
+        Spacer(modifier = Modifier.height(spacing.s32))
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -730,7 +730,7 @@ private class SharedPromptVisualTransformation(
                     SpanStyle(
                         color = urlColor,
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 14.sp,
+                        fontSize = dev.antigravity.android.core.ui.theme.AntigravityDesignTokens.TypographyScale.mono14.fontSize,
                     ),
                     start = match.range.first,
                     end = match.range.last + 1,

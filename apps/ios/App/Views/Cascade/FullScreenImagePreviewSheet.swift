@@ -1267,16 +1267,16 @@ internal struct StepMediaThumbnailView: View {
     #endif
 
     private var fallbackPlaceholder: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: PocketIonSpacing.s4) {
             Image(systemName: "photo")
-                .font(.system(size: 18, weight: .medium))
+                .font(.system(size: PocketIonMetrics.IconSize.row, weight: .medium))
                 .foregroundStyle(AntigravityTheme.accentPeriwinkle)
             Text(media.label)
-                .font(.system(size: 10.5, weight: .medium))
+                .pocketIonFont(.caption2Bold)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, PocketIonSpacing.s6)
         }
     }
 }
@@ -1491,7 +1491,7 @@ public struct FullScreenImagePreviewSheet: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, PocketIonSpacing.s20)
-        .padding(.bottom, 36)
+        .padding(.bottom, PocketIonSpacing.s32)
         .allowsHitTesting(false)
     }
 }
@@ -1838,26 +1838,26 @@ private struct ZoomableImagePageView: View {
                 if isShowingThumbnailOnly && loadPhase == .loading {
                     PocketIonRingSpinner(tint: .white, label: PocketIonWords.loading(lang.t("the full image", "原图"), lang))
                         .accessibilityIdentifier("image-preview-loading")
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
+                        .padding(.horizontal, PocketIonSpacing.s16)
+                        .padding(.vertical, PocketIonSpacing.s8)
                         .background(.ultraThinMaterial, in: Capsule())
                         .overlay(
                             Capsule()
                                 .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
                         )
                         .environment(\.colorScheme, .dark)
-                        .padding(.bottom, 54)
+                        .padding(.bottom, PocketIonMetrics.GlassControl.iconButtonSize + PocketIonSpacing.s12)
                 } else if isShowingThumbnailOnly && loadPhase == .failed && hasFetchableSource {
-                    HStack(spacing: 10) {
+                    HStack(spacing: PocketIonSpacing.s8) {
                         Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(Color.orange)
+                            .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                            .foregroundStyle(PocketIonAccentSlot.amber.glyphColor)
                         Text(refusalText ?? PocketIonWords.couldnt(lang.t("load the full image", "加载原图"), lang))
-                            .font(.system(size: 12.5, weight: .medium))
+                            .pocketIonFont(.footnoteSemibold)
                             .foregroundStyle(Color.white.opacity(0.9))
                         retryButton
                     }
-                    .padding(.leading, PocketIonSpacing.s14)
+                    .padding(.leading, PocketIonSpacing.s16)
                     .padding(.trailing, PocketIonSpacing.s4)
                     .padding(.vertical, PocketIonSpacing.s4)
                     .background(.ultraThinMaterial, in: Capsule())
@@ -1866,7 +1866,7 @@ private struct ZoomableImagePageView: View {
                             .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
                     )
                     .environment(\.colorScheme, .dark)
-                    .padding(.bottom, 54)
+                    .padding(.bottom, PocketIonMetrics.GlassControl.iconButtonSize + PocketIonSpacing.s12)
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("image-preview-error")
                 }
