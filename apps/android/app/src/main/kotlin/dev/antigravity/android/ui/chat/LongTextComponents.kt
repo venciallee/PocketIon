@@ -148,12 +148,10 @@ fun LongTextMessageCard(
         }
     }
     val clickActionLabel = if (isChinese) "打开文本" else "Opens the text"
-    val border = borderOverride ?: BorderStroke(1.dp, colors.cardBorder.copy(alpha = 0.8f))
-
     Surface(
         shape = LongTextCardShape,
         color = colors.surfaceBubble,
-        border = border,
+        border = borderOverride,
         modifier = modifier
             .alpha(alpha)
             .widthIn(max = 264.dp)

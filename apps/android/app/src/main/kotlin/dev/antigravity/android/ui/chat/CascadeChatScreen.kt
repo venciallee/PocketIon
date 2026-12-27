@@ -977,6 +977,7 @@ fun CascadeChatScreen(
     var fullScreenCommandOutputPreview by remember(activeCascadeId) {
         mutableStateOf<CommandOutputFullScreenPreview?>(null)
     }
+    var toolDetailsStep by remember(activeCascadeId) { mutableStateOf<CascadeStep?>(null) }
     var inspectedArtifactUri by remember(activeCascadeId) {
         mutableStateOf<String?>(null)
     }
@@ -1773,7 +1774,6 @@ fun CascadeChatScreen(
                         }
 
                         if (activePendingDraft == null || hasPersistedConversation) {
-                            val moreHighlight = colors.inkReading.copy(alpha = if (colors.isDark) 0.12f else 0.08f)
                             Box {
                                 IconButton(
                                     onClick = { isHeaderMoreMenuExpanded = true },
@@ -1783,7 +1783,6 @@ fun CascadeChatScreen(
                                             minHeight = style.metrics.minTouchTarget,
                                         )
                                         .clip(CircleShape)
-                                        .background(if (isHeaderMoreMenuExpanded) moreHighlight else Color.Transparent)
                                         .testTag("btn-chat-more"),
                                 ) {
                                     Icon(
@@ -2136,7 +2135,7 @@ fun CascadeChatScreen(
                         isSubmitting = chatState.isSubmittingApproval(activeCascadeId, waitingForDock),
                         failureMessage = chatState.approvalFailureMessage(activeCascadeId, waitingForDock)
                             ?.let { StoredErrorWords.unanswered(it, hostNameInSentences, lang, isCloudRelay) },
-                        modifier = Modifier.padding(start = style.spacing.screenHorizontal, end = style.spacing.screenHorizontal, top = 8.dp, bottom = 4.dp),
+                        modifier = Modifier.padding(start = style.spacing.screenHorizontal, end = style.spacing.screenHorizontal, top = 8.dp, bottom = style.spacing.s16),
                     )
                 }
 
@@ -2176,7 +2175,7 @@ fun CascadeChatScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = style.spacing.screenHorizontal, end = style.spacing.screenHorizontal, top = 8.dp, bottom = 4.dp),
+                            .padding(start = style.spacing.screenHorizontal, end = style.spacing.screenHorizontal, top = 8.dp, bottom = style.spacing.s16),
                     ) {
                         GenericFallbackInteractionCard(
                             step = takeoverStep,
@@ -2254,6 +2253,9 @@ fun CascadeChatScreen(
                     isMidTurnStreaming = isMidTurnStreamingForDisplay && !isFeedbackDraft,
                     isWaitingForApproval = hasDockedApprovalCard,
                     isWaitingForQuestion = waitingForDock != null && dockInteraction != null && isQuestionGate,
+                    canStopWaiting = pendingWaitingStep != null &&
+                        !isHeaderHostOffline &&
+                        !coordinator.isTurnManuallyCancelled(activeCascadeId),
                     isExistingChat = displayItems.isNotEmpty() || chatState.activeSteps.isNotEmpty(),
                     isEditingQueuedMessage = activeEditingQueuedId != null,
                     onCancelQueuedEdit = { cancelEditingQueued() },
@@ -4913,10 +4915,13 @@ fun CascadeChatScreen(
                     ChatRowSpacingPolicy.topGapsDp(
                         rows = renderedRows,
                         isDrawnElsewhere = { step ->
-                            !coordinator.isVerificationMode &&
-                                step.isWaitingForUser &&
-                                step.effectiveRequestedInteraction != null &&
-                                step.id !in supersededWaitingStepIds
+                            step.isWaitingForUser && (
+                                step.isToolOrPage || (
+                                    !coordinator.isVerificationMode &&
+                                        step.effectiveRequestedInteraction != null &&
+                                        step.id !in supersededWaitingStepIds
+                                    )
+                                )
                         },
                     )
                 }
@@ -5162,6 +5167,7 @@ fun CascadeChatScreen(
                                     onOpenFullScreenCommand = { preview ->
                                         fullScreenCommandOutputPreview = preview
                                     },
+                                    onOpenToolDetails = { toolDetailsStep = it },
                                     hostLabel = hostNameInSentences,
                                     workspacePath = activeSummary?.workspaceUri,
                                 )
@@ -5452,6 +5458,7 @@ fun CascadeChatScreen(
                                     onOpenFullScreenCommand = { preview ->
                                         fullScreenCommandOutputPreview = preview
                                     },
+                                    onOpenToolDetails = { toolDetailsStep = it },
                                     hostLabel = hostNameInSentences,
                                     isCloudRelay = isCloudRelay,
                                     workspacePath = activeSummary?.workspaceUri,
@@ -5696,6 +5703,25 @@ fun CascadeChatScreen(
                     count = activeUnreadCount,
                     isChinese = lang.isChinese,
                 )
+                // Text that goes on under the composer fades out over its last 36 dp; at the end there is nothing to fade.
+                if (isContentOccludedBelowComposer) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(ComposerEdgeFade)
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        colors.canvasObsidian.copy(alpha = 0f),
+                                        colors.canvasObsidian,
+                                    ),
+                                ),
+                            )
+                            .testTag("chat-composer-fade"),
+                    )
+                }
+
                 AntigravityScrollToBottomOverlay(
                     visible = (coordinator.isVerificationMode || hasSettledInitialScroll || !isAutoScrollPinnedToBottom) &&
                         (isContentOccludedBelowComposer || boundedWindow.trimmedSuffixCount > 0) &&
@@ -6420,6 +6446,14 @@ fun CascadeChatScreen(
         )
     }
 
+    toolDetailsStep?.let { step ->
+        ToolDetailsBottomSheet(
+            step = step,
+            workspacePath = activeSummary?.workspaceUri,
+            onDismiss = { toolDetailsStep = null },
+        )
+    }
+
     fullScreenCommandOutputPreview?.let { preview ->
         ApprovalCommandDetailBottomSheet(
             preview = ApprovalCommandDetailPreview.fromCommandOutput(preview = preview),
@@ -6546,6 +6580,9 @@ fun CascadeChatScreen(
 /** The box of a conversation that doesn't exist yet. Home has a box of its own. */
 private const val NEW_CONVERSATION_BOX = "new-conversation"
 
+/** How much of the text over the composer fades out (`v2-and-chat-type-open`). */
+private val ComposerEdgeFade = 36.dp
+
 /**
  * The composer of a conversation: [PocketIonComposerChrome] with the text, what is attached to it, and while
  * someone speaks the words that were said. The text field stays the same one with one line and with more, so the
@@ -6572,6 +6609,7 @@ private fun ChatComposerCard(
     isMidTurnStreaming: Boolean = false,
     isWaitingForApproval: Boolean = false,
     isWaitingForQuestion: Boolean = false,
+    canStopWaiting: Boolean = false,
     isExistingChat: Boolean = true,
     isEditingQueuedMessage: Boolean = false,
     onCancelQueuedEdit: () -> Unit = {},
@@ -6664,6 +6702,7 @@ private fun ChatComposerCard(
                     isRunning = isCascadeStreaming,
                     isSendBlocked = isSendBlocked,
                     isWaitingForInput = isWaitingForApproval || isWaitingForQuestion,
+                    canStopWaiting = canStopWaiting,
                     isHostOffline = isHostOffline,
                     isEditingQueuedMessage = isEditingQueuedMessage,
                     isVoiceActive = isVoiceActive,

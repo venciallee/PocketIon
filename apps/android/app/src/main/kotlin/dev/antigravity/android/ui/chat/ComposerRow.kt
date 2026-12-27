@@ -45,6 +45,8 @@ internal data class ComposerActionState(
     val isRunning: Boolean = false,
     val isSendBlocked: Boolean = false,
     val isWaitingForInput: Boolean = false,
+    /** A turn that waits for an answer is not over: with nothing written it can be stopped like one that runs. */
+    val canStopWaiting: Boolean = false,
     val isHostOffline: Boolean = false,
     val isEditingQueuedMessage: Boolean = false,
     val isVoiceActive: Boolean = false,
@@ -56,7 +58,7 @@ internal data class ComposerActionState(
             isVoiceActive -> PocketIonComposerActionMode.STOP_VOICE
             isEditingQueuedMessage -> PocketIonComposerActionMode.CONFIRM_EDIT
             hasContent -> PocketIonComposerActionMode.SEND
-            isRunning && !isSendBlocked -> PocketIonComposerActionMode.STOP
+            (isRunning || canStopWaiting) && !isSendBlocked -> PocketIonComposerActionMode.STOP
             else -> PocketIonComposerActionMode.MIC
         }
 

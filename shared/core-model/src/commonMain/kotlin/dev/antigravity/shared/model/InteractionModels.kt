@@ -248,6 +248,19 @@ public object ApprovalDisplayFormatter {
     public fun isFileAction(action: String): Boolean =
         action.trim().lowercase() in fileActions
 
+    /** What "Always allow" remembers (`go test *`), only if it is more than, or other than, what the panel shows. */
+    public fun remembersPatternLabel(spec: PermissionInteractionSpec?, displayedSubject: String): String? {
+        if (spec == null || spec.persistSuggestionType == PersistSuggestionType.BLOCKED) return null
+        val raw = spec.suggestedPersistPattern?.trim().orEmpty()
+        val prefix = "${spec.action}("
+        val clean = if (raw.startsWith(prefix, ignoreCase = true) && raw.endsWith(")")) {
+            raw.drop(prefix.length).dropLast(1).trim()
+        } else {
+            raw
+        }
+        return clean.takeIf { it.isNotEmpty() && it != displayedSubject.trim() && it != spec.target.trim() }
+    }
+
     public fun abbreviateHomePath(raw: String): String {
         val trimmed = raw.trim().removePrefix("file://")
         if (trimmed.isEmpty()) return ""

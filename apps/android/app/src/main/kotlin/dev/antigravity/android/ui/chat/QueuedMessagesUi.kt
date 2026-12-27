@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -373,7 +372,7 @@ fun QueuedInlineMessageBubble(
                     },
                     leadingIcon = {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Undo,
+                            imageVector = LineGlyphs.Undo,
                             contentDescription = null,
                             tint = colors.destructiveForeground,
                             modifier = Modifier.size(20.dp),
@@ -458,7 +457,7 @@ fun QueuedInlineCaptionRow(
                                 onSendAllNow()
                             },
                         )
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                        .padding(start = 4.dp, top = 2.dp, bottom = 2.dp)
                         .testTag("btn-queued-send-now"),
                 )
             }
@@ -507,7 +506,7 @@ fun QueuedUnsentSlotRow(
                     role = Role.Button,
                     onClick = onReEdit,
                 )
-                .padding(horizontal = 4.dp, vertical = 2.dp)
+                .padding(start = 4.dp, top = 2.dp, bottom = 2.dp)
                 .testTag(buttonTag),
         )
     }

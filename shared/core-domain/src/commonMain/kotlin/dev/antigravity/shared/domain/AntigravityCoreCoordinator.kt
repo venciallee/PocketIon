@@ -10912,7 +10912,12 @@ public class AntigravityCoreCoordinator(
         }
         val client = connectionStore.activeClient()
         if (client == null && !isVerificationMode && connectionStore.state.value.hasPairedBackend) {
-            throw AntigravityRpcError.InteractionRejected(AppNotes.RECONNECT_TO_ANSWER)
+            val refusal = AntigravityRpcError.InteractionRejected(AppNotes.RECONNECT_TO_ANSWER)
+            // Refused before the request was claimed, so nobody else says on its card why the tap did nothing.
+            (resolvedStepOverride ?: waitingStepForConversation(targetCid, resolvedStepIndex))?.let { step ->
+                chatStore.showApprovalFailure(targetCid, CascadeChatState.approvalStateKey(targetCid, step), refusal)
+            }
+            throw refusal
         }
         if (requiresExactStep) {
             resolvedStepOverride = requireOnlyWaitingStepAt(targetCid, stepIndex)
@@ -11688,6 +11693,12 @@ public class AntigravityCoreCoordinator(
         withInteractivePriority(cascadeId.takeIf { it.isNotBlank() }) {
             chatStore.cancelActiveTurn(
                 client = connectionStore.activeClient(),
+    /** The person stopped this turn. What it had asked for may still stand there until its computer answers. */
+    public fun isTurnManuallyCancelled(cascadeId: String): Boolean =
+        manuallyCancelledCascadeIds.value.any {
+            it == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it, cascadeId)
+        }
+
                 cascadeId = cascadeId,
                 instanceUuidOverride = resolvedCancelOrigin,
             )

@@ -7,12 +7,10 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
@@ -28,8 +26,10 @@ import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
+import dev.antigravity.shared.model.InteractionDecision
 import dev.antigravity.shared.model.PermissionInteractionSpec
 import dev.antigravity.shared.model.RequestedInteraction
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -68,7 +68,12 @@ class ConversationWordsUiTest {
         composeRule.onAllNodesWithText(it, substring = true, ignoreCase = true, useUnmergedTree = true).assertCountEquals(0)
     }
 
-    private fun assertBothWaysToAllow(language: AppLanguage, here: String, always: String) {
+    private fun assertBothWaysToAllow(
+        language: AppLanguage,
+        here: String,
+        always: String,
+        needsTwoRows: Boolean,
+    ) {
         val requested = RequestedInteraction(
             kind = RequestedInteraction.MemberKind.PERMISSION,
             permission = PermissionInteractionSpec(action = "command", target = "echo hello"),
@@ -82,22 +87,53 @@ class ConversationWordsUiTest {
             requestedInteraction = requested,
         )
         show(language) { GenericFallbackInteractionCard(step = step, requested = requested, onResolve = {}) }
-        composeRule.onNodeWithTag("btn-generic-gate-allow-7").performTouchInput { longClick() }
-        composeRule.waitForIdle()
+        // Nothing hides behind a long press.
         assertNotCut(here)
         assertNotCut(always)
         val first = composeRule.onNodeWithTag("menu-approval-allow-chat").fetchSemanticsNode().boundsInRoot
-        val second = composeRule.onNodeWithText(always, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-        assertTrue("$always has its own row", second.top >= first.bottom)
+        val second = composeRule.onNodeWithTag("menu-approval-always-allow").fetchSemanticsNode().boundsInRoot
+        if (needsTwoRows) {
+            assertTrue("$always has its own row", second.top >= first.bottom)
+        } else {
+            assertTrue("$always stands beside it", second.left >= first.right && second.top == first.top)
+        }
     }
 
     @Test
     fun `allow in this conversation has its own row beside always allow with the largest text`() =
-        assertBothWaysToAllow(AppLanguage.ENGLISH, here = "Allow in this conversation", always = "Always allow")
+        assertBothWaysToAllow(
+            AppLanguage.ENGLISH,
+            here = "Allow in this conversation",
+            always = "Always allow",
+            needsTwoRows = true,
+        )
 
     @Test
     fun `both ways to allow are readable in full in Chinese`() =
-        assertBothWaysToAllow(AppLanguage.ZH_HANS, here = "本对话内允许", always = "始终允许")
+        assertBothWaysToAllow(AppLanguage.ZH_HANS, here = "本对话内允许", always = "始终允许", needsTwoRows = false)
+
+    @Test
+    fun `a command with a risk can be allowed here but not for ever`() {
+        val requested = RequestedInteraction(
+            kind = RequestedInteraction.MemberKind.PERMISSION,
+            permission = PermissionInteractionSpec(action = "unsandboxed", target = "make deploy"),
+            rawMemberKey = "permission",
+        )
+        val step = CascadeStep(
+            cascadeId = "demo-chat",
+            stepIndex = 8,
+            type = CortexStepType.GENERIC,
+            status = CortexStepStatus.WAITING,
+            requestedInteraction = requested,
+        )
+        var answer: InteractionDecision? = null
+        show(AppLanguage.ENGLISH, fontScale = 1f) {
+            GenericFallbackInteractionCard(step = step, requested = requested, onResolve = { answer = it })
+        }
+        composeRule.onNodeWithTag("menu-approval-always-allow").assertDoesNotExist()
+        composeRule.onNodeWithTag("menu-approval-allow-chat").performClick()
+        assertEquals(InteractionDecision.AllowInConversation, answer)
+    }
 
     private fun showCheck(language: AppLanguage, computer: String?) = show(language) {
         ApprovalCheckButton(

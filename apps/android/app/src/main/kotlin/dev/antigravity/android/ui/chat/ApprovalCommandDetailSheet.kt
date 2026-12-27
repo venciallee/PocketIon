@@ -246,10 +246,10 @@ internal fun ApprovalCommandDetailBottomSheet(
         ),
         tags = SheetTags(action = "btn-command-detail-copy"),
     ) {
-        section(title = language.t("Command", "命令")) {
+        section(title = language.t("Command", "命令"), isCode = true) {
             item(key = "command") { CommandText(preview.detail, Modifier.testTag("command-detail-code-well")) }
         }
-        section(title = language.t("Output", "输出"), isOneText = true) {
+        section(title = language.t("Output", "输出"), isOneText = true, isCode = true) {
             items(blocks.withIndex().toList(), key = { it.index }) { (index, block) ->
                 OutputBlock(block, isFirst = index == 0, isLast = index == blocks.lastIndex)
             }

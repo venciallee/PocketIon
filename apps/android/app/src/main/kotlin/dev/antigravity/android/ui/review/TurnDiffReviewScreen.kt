@@ -492,7 +492,7 @@ fun TurnDiffReviewScreen(
                                     key = listItem.key,
                                     contentType = "gap",
                                 ) {
-                                    Box(modifier = Modifier.padding(horizontal = spacing.s12)) {
+                                    Box(modifier = Modifier.padding(horizontal = spacing.screenHorizontal)) {
                                         DiffHunkGapRow(
                                             header = listItem.header,
                                             hiddenLineCount = listItem.hiddenLineCount,
@@ -507,7 +507,7 @@ fun TurnDiffReviewScreen(
                                     DiffSkeletonRows(
                                         label = tr("the changes of this file", "此文件的变更"),
                                         modifier = Modifier
-                                            .padding(horizontal = spacing.s12)
+                                            .padding(horizontal = spacing.screenHorizontal)
                                             .background(colors.surfaceCodeBlock)
                                             .padding(vertical = spacing.s10)
                                             .testTag("diff-file-lines-loading"),
@@ -521,7 +521,7 @@ fun TurnDiffReviewScreen(
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = spacing.s12)
+                                            .padding(horizontal = spacing.screenHorizontal)
                                             .background(colors.surfaceCodeBlock)
                                             .padding(horizontal = spacing.s16, vertical = spacing.s14),
                                     ) {
@@ -553,7 +553,7 @@ fun TurnDiffReviewScreen(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = spacing.s12)
+                                            .padding(horizontal = spacing.screenHorizontal)
                                             .background(colors.surfaceCodeBlock),
                                     ) {
                                         UnifiedDiffCodeRow(
@@ -574,7 +574,7 @@ fun TurnDiffReviewScreen(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = spacing.s12)
+                                            .padding(horizontal = spacing.screenHorizontal)
                                             .height(spacing.s6)
                                             .clip(
                                                 RoundedCornerShape(
@@ -751,7 +751,12 @@ private fun DiffSummaryProportionalHeader(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = spacing.s12, end = spacing.s12, top = TopBarPolicy.contentTop().dp, bottom = spacing.s6),
+            .padding(
+                start = spacing.screenHorizontal,
+                end = spacing.screenHorizontal,
+                top = TopBarPolicy.contentTop().dp,
+                bottom = spacing.s6,
+            ),
         verticalArrangement = Arrangement.spacedBy(spacing.s10),
     ) {
         Text(
@@ -848,7 +853,7 @@ private fun DiffCollapsibleFileHeader(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = spacing.s12)
+            .padding(horizontal = spacing.screenHorizontal)
             .clip(cardShape)
             .background(colors.surfaceElevated)
             .testTag("diff-file-header-$index"),

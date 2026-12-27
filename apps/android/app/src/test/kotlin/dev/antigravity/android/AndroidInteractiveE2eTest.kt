@@ -4652,14 +4652,21 @@ class AndroidInteractiveE2eTest {
         }
         composeRule.waitForIdle()
 
-        // Corrupted legacy cached MCP step self-heals into clean BrowserActivityStepCard
-        composeRule.onNodeWithTag("card-browser-step-0").assertIsDisplayed()
-        composeRule.onNodeWithText("execute_url · github.com", useUnmergedTree = true).assertIsDisplayed()
+        // Both are lines of the work under its one line, not cards in the conversation.
+        coordinator.chatStore.toggleEvidenceGroupExpanded("$cid-group-0")
+        composeRule.waitForIdle()
+
+        // Corrupted legacy cached MCP step self-heals into a clean line
+        composeRule.onNodeWithTag("row-tool-0").assertIsDisplayed()
+        composeRule.onNodeWithText("execute_url · github.com", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("github.com*execute_url2", substring = true, useUnmergedTree = true).assertDoesNotExist()
 
-        // Genuine MCP tool step renders cleanly with plugin badge and hides meaningless `{}` args
-        composeRule.onNodeWithText("github · list_pull_requests", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("GitHub", useUnmergedTree = true).assertIsDisplayed()
+        // A tool call says what ran and where; its line opens the rest, without meaningless `{}` arguments
+        composeRule.onNodeWithText("Ran list_pull_requests · github").assertIsDisplayed()
+        composeRule.onNodeWithTag("row-tool-1").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet-tool-details").assertExists()
+        composeRule.onNodeWithText("GitHub · github · list_pull_requests", useUnmergedTree = true).assertExists()
         composeRule.onNodeWithText("{}", useUnmergedTree = true).assertDoesNotExist()
     }
 
@@ -13095,11 +13102,7 @@ class AndroidInteractiveE2eTest {
             // 2. Composer placeholder invites typing an alternative while waiting
             composeRule.onNodeWithText("Or tell the agent what to do instead…", useUnmergedTree = true).assertIsDisplayed()
 
-            // 3. Long-pressing Allow opens the scoped menu ("Allow in this conversation" / "Always allow")
-            composeRule.onNodeWithTag("btn-generic-gate-allow-20", useUnmergedTree = true).performTouchInput {
-                longClick()
-            }
-            composeRule.waitForIdle()
+            // 3. The answers that last longer are one tap each, under Deny and Allow
             composeRule.onNodeWithTag("menu-approval-allow-chat", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithText("Allow in this conversation", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithText("Always allow", useUnmergedTree = true).assertIsDisplayed()

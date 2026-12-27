@@ -133,6 +133,7 @@ internal fun SheetListScope.codeBlock(
     section(
         title = title,
         key = copyTag,
+        isCode = true,
         trailing = if (isPlaceholder) {
             null
         } else {

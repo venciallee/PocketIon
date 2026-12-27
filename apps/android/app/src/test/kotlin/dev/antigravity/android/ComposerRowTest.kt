@@ -497,6 +497,10 @@ class ComposerRowTest {
         assertEquals(PocketIonComposerActionMode.SEND, idle.copy(hasContent = true).mode)
         assertEquals(PocketIonComposerActionMode.STOP, idle.copy(isRunning = true).mode)
         assertEquals(PocketIonComposerActionMode.SEND, idle.copy(isRunning = true, hasContent = true).mode)
+        val waiting = idle.copy(isWaitingForInput = true, canStopWaiting = true)
+        assertEquals("a turn that waits for you isn't over", PocketIonComposerActionMode.STOP, waiting.mode)
+        assertEquals(PocketIonComposerActionMode.SEND, waiting.copy(hasContent = true).mode)
+        assertEquals("nobody to tell it to", PocketIonComposerActionMode.MIC, waiting.copy(canStopWaiting = false).mode)
         assertEquals(PocketIonComposerActionMode.CONFIRM_EDIT, idle.copy(isRunning = true, isEditingQueuedMessage = true).mode)
         assertEquals(PocketIonComposerActionMode.STOP_VOICE, idle.copy(isRunning = true, isVoiceActive = true).mode)
         assertEquals(

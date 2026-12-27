@@ -45,6 +45,7 @@ import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.shared.model.UeSpec
 
 @DslMarker
 annotation class SheetListDsl
@@ -64,6 +65,7 @@ class SheetListScope internal constructor() {
      * @param onToggle the whole line of the title opens and closes the section, and a chevron at its end says so.
      * @param movesRows rows that come and go while somebody looks make room for each other. Else they only fade.
      * @param isOneText the rows are the lines of one text: nothing between them.
+     * @param isCode a command, its output or a file: a piece of content, with the corners of content.
      */
     fun section(
         title: String? = null,
@@ -74,6 +76,7 @@ class SheetListScope internal constructor() {
         onToggle: (() -> Unit)? = null,
         movesRows: Boolean = false,
         isOneText: Boolean = false,
+        isCode: Boolean = false,
         rows: SheetSectionScope.() -> Unit,
     ) {
         val groups = SheetSectionScope().apply(rows).groups
@@ -88,6 +91,7 @@ class SheetListScope internal constructor() {
             groups = if (isOpen || toggle == null) groups else emptyList(),
             movesRows = movesRows || toggle != null,
             isOneText = isOneText,
+            isCode = isCode,
         )
     }
 
@@ -171,6 +175,7 @@ class SheetListScope internal constructor() {
                     tag = boxTag,
                     modifier = movement(moves),
                     innerRadius = if (section.isOneText) 0.dp else LocalPocketIonStyle.current.radii.xs4,
+                    outerRadius = if (section.isCode) UeSpec.Corner.CONTENT.dp else LocalPocketIonStyle.current.radii.card,
                 ) { group.row(index) }
             }
             before += group.count
@@ -314,6 +319,7 @@ private sealed interface SheetBlock {
         val groups: List<SheetRows>,
         val movesRows: Boolean,
         val isOneText: Boolean,
+        val isCode: Boolean,
     ) : SheetBlock
 }
 
@@ -325,6 +331,7 @@ internal fun SheetBoxRow(
     tag: String,
     modifier: Modifier = Modifier,
     innerRadius: Dp = LocalPocketIonStyle.current.radii.xs4,
+    outerRadius: Dp = LocalPocketIonStyle.current.radii.card,
     content: @Composable () -> Unit,
 ) {
     Box(
@@ -333,7 +340,7 @@ internal fun SheetBoxRow(
             .padding(horizontal = PocketIonPopupSpec.edge)
             .fillMaxWidth()
             .testTag(tag)
-            .clip(pocketIonSegmentedShape(position, innerRadius = innerRadius))
+            .clip(pocketIonSegmentedShape(position, outerRadius = outerRadius, innerRadius = innerRadius))
             .background(LocalPocketIonStyle.current.colors.surfacePopover),
     ) { content() }
 }
