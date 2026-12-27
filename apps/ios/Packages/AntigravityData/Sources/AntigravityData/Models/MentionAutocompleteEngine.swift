@@ -492,8 +492,8 @@ public enum MentionAutocompleteEngine: Sendable {
         if titleLower.hasPrefix(queryLower) { return 1 }
         if titleLower.contains(queryLower) { return 2 }
         if hay.contains(queryLower) { return 3 }
+        // Only the name: the letters of nearly every word are somewhere in a long path, in that order.
         if isSubsequence(needle: queryLower, haystack: titleLower) { return 4 }
-        if isSubsequence(needle: queryLower, haystack: hay) { return 5 }
         return nil
     }
 

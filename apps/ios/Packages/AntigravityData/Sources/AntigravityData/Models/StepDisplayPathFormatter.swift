@@ -239,7 +239,7 @@ public enum StepDisplayPathFormatter {
         case .filePermission:
             return isChinese ? "访问文件" : "File access"
         case .permission:
-            return isChinese ? "授予权限" : "Grant permission"
+            return permissionAskTitle(action: req?.permission?.action ?? "", isChinese: isChinese)
         case .mcp:
             return isChinese ? "调用 MCP 工具" : "Run an MCP tool"
         case .askQuestion, .elicitation:
@@ -255,6 +255,30 @@ public enum StepDisplayPathFormatter {
                 return isChinese ? "运行命令" : "Run a command"
             }
             return isChinese ? "需要确认" : "Approve action"
+        }
+    }
+
+    /// The line and the panel under it name the same thing: compare `ApprovalDisplayFormatter.permissionQuestionTitle`.
+    private static func permissionAskTitle(action: String, isChinese: Bool) -> String {
+        switch action.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "command", "unsandboxed":
+            return isChinese ? "运行命令" : "Run a command"
+        case "write_file", "edit_file":
+            return isChinese ? "写入文件" : "Write a file"
+        case "read_file":
+            return isChinese ? "读取文件" : "Read a file"
+        case "list_dir":
+            return isChinese ? "访问文件夹" : "Open a folder"
+        case "delete_file":
+            return isChinese ? "删除文件" : "Delete a file"
+        case "create_directory":
+            return isChinese ? "创建文件夹" : "Create a folder"
+        case "mcp", "mcp_tool", "use_mcp_tool", "mcp_tool_call":
+            return isChinese ? "调用 MCP 工具" : "Run an MCP tool"
+        case "read_url", "execute_url", "read_url_content":
+            return isChinese ? "打开网页" : "Open a URL"
+        default:
+            return isChinese ? "授予权限" : "Grant permission"
         }
     }
 

@@ -101,6 +101,7 @@ class WorkLinesTest {
         assertEquals("Read a file", title("read_file"))
         assertEquals("Open a URL", title("execute_url"))
         assertEquals("打开网页", title("execute_url", isChinese = true))
+        assertEquals("Run an MCP tool", title("mcp_tool_call"))
         assertEquals("Grant permission", title("something_new"))
     }
 

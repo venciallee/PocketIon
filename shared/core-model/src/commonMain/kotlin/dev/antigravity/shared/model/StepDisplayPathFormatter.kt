@@ -229,7 +229,7 @@ public object StepDisplayPathFormatter {
         "list_dir" -> if (isChinese) "访问文件夹" else "Open a folder"
         "delete_file" -> if (isChinese) "删除文件" else "Delete a file"
         "create_directory" -> if (isChinese) "创建文件夹" else "Create a folder"
-        "mcp" -> if (isChinese) "调用 MCP 工具" else "Run an MCP tool"
+        "mcp", "mcp_tool", "use_mcp_tool", "mcp_tool_call" -> if (isChinese) "调用 MCP 工具" else "Run an MCP tool"
         "read_url", "execute_url", "read_url_content" -> if (isChinese) "打开网页" else "Open a URL"
         else -> if (isChinese) "授予权限" else "Grant permission"
     }
