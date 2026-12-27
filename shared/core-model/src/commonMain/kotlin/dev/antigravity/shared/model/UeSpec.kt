@@ -917,6 +917,76 @@ public object UeWords {
     public fun renameConversation(language: AppLanguage): String = language.t("Rename conversation", "重命名对话")
     /** The field in that question. Not: Title, Session name · 会话名称 */
     public fun conversationName(language: AppLanguage): String = language.t("Conversation name", "对话名称")
+    /** The state of what is over: a step, a run, a conversation on a widget. The button Done is 完成. Not: Completed, Finished · 任务已完成 */
+    public fun finished(language: AppLanguage): String = language.t("Done", "已完成")
+    /** Under a computer in Settings that can’t be reached. Not: Paired · Connect to sync */
+    public fun offlineConnect(language: AppLanguage): String = language.t("Offline · Connect to sync", "离线 · 连接后同步")
+    /** Only read aloud, for what a tap on the running tasks does. Not: Opens Tasks */
+    public fun openTasks(language: AppLanguage): String = language.t("Open tasks", "打开任务")
+    /** Only read aloud, for what a tap on a plan does. Not: Opens plan review · 打开计划详情 */
+    public fun openPlan(language: AppLanguage): String = language.t("Open plan", "打开计划")
+    /** The question, when the computer sent none. Not: Agent needs your input to continue · 需要你的确认才能继续 */
+    public fun agentNeedsInput(language: AppLanguage): String = language.t("The agent needs your input", "Agent 需要你的回复")
+    /** Under a question without answers to pick from. Not: In the composer below */
+    public fun answerBelow(language: AppLanguage): String = language.t("Type your answer in the field below.", "请在下方输入框中直接回复。")
+    /** Pairing stopped because nobody has signed in on this phone yet. Not: Sign-in expired */
+    public fun signInToConnect(language: AppLanguage): String = language.t("Sign in to Google to connect", "登录 Google 后才能连接")
+    /** After Couldn’t connect to …, when a computer that isn’t paired yet refused or didn’t answer in time. Not: Connection interrupted · 正在自动重试 */
+    public fun pairingNoAnswer(language: AppLanguage): String = language.t("It didn’t answer. Check that Remote Control is on, then retry.", "它没有回应。请确认已开启 Remote Control，然后重试。")
+    /** After Couldn’t connect to …, when Google doesn’t know the computer. Not: Not registered */
+    public fun pairingOffline(language: AppLanguage): String = language.t("It is offline, or Remote Control is off", "它已离线，或未开启 Remote Control")
+    /** After Couldn’t connect to …, when the code has expired. Not: 401, Invalid token */
+    public fun pairingRefused(language: AppLanguage): String = language.t("It refused this phone. Scan a new QR code.", "它拒绝了这部手机。请扫描新的配对二维码。")
+    /** After Couldn’t connect to …, when Google’s side is down. Not: 502, 503 */
+    public fun relayUnavailable(language: AppLanguage): String = language.t("The relay isn’t available right now", "中继服务暂时不可用")
+    /** After Couldn’t answer the request. Not: Approval changed on Desktop */
+    public fun requestChanged(language: AppLanguage): String = language.t("The request has changed. Look at it again, then decide.", "请求已变化，请查看后再决定。")
+    /** After Couldn’t answer the request. Not: No longer waiting */
+    public fun requestIsOver(language: AppLanguage): String = language.t("It no longer waits for an answer", "它已不再等待回应")
+    /** After Couldn’t answer the request, while the computer isn’t connected. Not: Review it on Desktop */
+    public fun reconnectToAnswer(language: AppLanguage): String = language.t("Reconnect, then answer it", "请重新连接后再回应")
+    /** After Couldn’t send, while nobody knows whether the first one came through. Not: Waiting to verify delivery on server */
+    public fun checkingArrival(language: AppLanguage): String = language.t("Checking whether it arrived before it is sent again", "正在确认是否已送达，然后再重新发送")
+    /** The title over what a Cloud project starts from. Not: 资源 */
+    public fun sourceOptional(language: AppLanguage): String = language.t("Source · optional", "来源 · 可选")
+    /** Under it, when GitHub gave none. Not: No GitHub repos · 暂未连接 */
+    public fun noRepositories(language: AppLanguage): String = language.t("No GitHub repositories connected", "还没有连接 GitHub 仓库")
+    /** The line under Google Drive there. Not: Mount a Drive folder */
+    public fun mountDrive(language: AppLanguage): String = language.t("Mount a Drive folder in Cloud", "把 Drive 文件夹挂载到云端")
+    /** The big field of Feedback. Not: Description */
+    public fun whatHappened(language: AppLanguage): String = language.t("What happened (optional)", "详细说明（可选）")
+    /** Under Auto pin, in Display options. Not: Pin when you send a message */
+    public fun autoPinLine(language: AppLanguage): String = language.t("Pin a conversation when you message it", "发送消息后自动置顶该对话")
+    /** A switch in Display options. The others go away while it is on. Not: Show archived · 仅看已归档 */
+    public fun archivedOnly(language: AppLanguage): String = language.t("Archived only", "仅显示已归档")
+    /** The list while that switch is on, and nothing is archived. Not: 暂无已归档对话 */
+    public fun noArchived(language: AppLanguage): String = language.t("No archived conversations", "没有已归档的对话")
+    /** The list when the filters let nothing through. Not: 暂无符合条件的对话 */
+    public fun noMatching(language: AppLanguage): String = language.t("No matching conversations", "没有符合条件的对话")
+    /** A conversation that came, but has nothing to show. Not: 暂无可显示的消息 */
+    public fun nothingToShow(language: AppLanguage): String = language.t("No visible messages in this conversation", "这个对话里没有可显示的消息")
+    /** The page of a command that is over and wrote nothing. Not: 暂无捕获输出 */
+    public fun noOutput(language: AppLanguage): String = language.t("No output captured", "没有捕获到输出")
+    /** Connection diagnostics, when nothing went wrong. Not: 暂无近期连接事件 */
+    public fun noConnectionEvents(language: AppLanguage): String = language.t("No recent connection events", "最近没有连接事件")
+    /** Leaves the sample project. Not: Exit demo & pair */
+    public fun exitDemo(language: AppLanguage): String = language.t("Exit demo", "退出演示")
+    /** A step of one, when it says nothing itself. Not: Browser subagent activity */
+    public fun browserSubagent(language: AppLanguage): String = language.t("Browser subagent", "浏览器子 Agent")
+    /** Why a command is worth a look. Not: Runs container command */
+    public fun runsContainer(language: AppLanguage): String = language.t("Runs a container", "运行容器")
+    /** The line under it. Not: Docker on the host */
+    public fun runsContainerLine(language: AppLanguage): String = language.t("Runs a command in a container on your computer", "在电脑上的容器中运行命令")
+    /** On a request that asks to leave the sandbox. Not: Unsandboxed */
+    public fun outsideSandbox(language: AppLanguage): String = language.t("Runs outside the sandbox with full network and disk access", "将在沙箱外运行，并拥有完整的网络与磁盘访问权限")
+    /** After the name of a project, over its rules and skills. Not: Read-only · 仅查看 */
+    public fun viewAndSwitch(language: AppLanguage): String = language.t("view and switch only", "仅支持查看与开关")
+    /** Speaking didn’t start. Not: Recognizer unavailable */
+    public fun speechUnavailable(language: AppLanguage): String = language.t("Speech recognition is temporarily unavailable on this phone.", "这部手机的语音识别服务暂不可用。")
+    /** The same, when there is no sound. Not: Microphone audio input */
+    public fun microphoneUnavailable(language: AppLanguage): String = language.t("The microphone is temporarily unavailable. Retry in a moment.", "麦克风暂不可用，请稍后重试。")
+    /** In Settings, when this app is behind the computer. Not: 更新 App */
+    public fun updateApp(language: AppLanguage): String = language.t("Update app", "更新应用")
     public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")
     public fun unread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 项未读")
     public fun running(count: Int, language: AppLanguage): String = language.t("$count running", "$count 项运行中")
@@ -930,8 +1000,9 @@ public object UeWords {
     public fun conversationsRunning(count: Int, language: AppLanguage): String = language.t("$count running", "$count 条运行中")
     public fun conversationsUnread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 条未读")
     public fun subagentsNeedApproval(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count subagent needs approval" else "$count subagents need approval", "$count 个子 Agent 需要确认")
+    public fun addToMessage(count: Int, language: AppLanguage): String = language.t("Add $count to message", "添加 $count 项到消息")
     /** Something failed. what: open the conversation · 打开对话. Not: Failed to, Unable to, Could not */
-    public fun couldnt(what: String, language: AppLanguage): String = language.t("Couldn’t ${what}", "无法${what}")
+    public fun couldnt(what: String, language: AppLanguage): String = language.t("Couldn’t ${what}", "无法${spaced(what, before = true, after = false)}")
     /** The computer can’t be reached. what: its name. Not: Host offline */
     public fun isOffline(what: String, language: AppLanguage): String = language.t("${what} is offline", "${what} 已离线")
     /** A search without results. Not: No results */
@@ -945,17 +1016,17 @@ public object UeWords {
     /** The computer rejected this phone. what: its name. Not: Unauthorized, HTTP 401 */
     public fun signInAgain(what: String, language: AppLanguage): String = language.t("Sign in again on ${what}, then retry.", "请在 ${what} 上重新登录，然后重试。")
     /** Only read aloud, for grey bars and for a ring that stands alone. what: artifacts · 产物. Not: Loading… */
-    public fun loading(what: String, language: AppLanguage): String = language.t("Loading ${what}", "正在加载${what}")
+    public fun loading(what: String, language: AppLanguage): String = language.t("Loading ${what}", "正在加载${spaced(what, before = true, after = false)}")
     /** After why the branches didn’t load. what: the default branch. Not: Use {what} for now */
     public fun startOn(what: String, language: AppLanguage): String = language.t("You can start on ${what}.", "可以先从 ${what} 开始。")
     /** After Offline, when we know it. what: a time in a line with other words, 2h ago · 2 小时前. Not: Last online, Last active */
-    public fun lastSeen(what: String, language: AppLanguage): String = language.t("Last seen ${what}", "${what}在线")
+    public fun lastSeen(what: String, language: AppLanguage): String = language.t("Last seen ${what}", "${spaced(what, before = false, after = true)}在线")
     /** The toast after a tap that copies. what: Path · 路径. Not: Copied to clipboard */
-    public fun copied(what: String, language: AppLanguage): String = language.t("${what} copied", "已复制${what}")
+    public fun copied(what: String, language: AppLanguage): String = language.t("${what} copied", "已复制${spaced(what, before = true, after = false)}")
     /** Under grey bars or a ring, after 2 s. what: the computer’s name. Not: Loading, Please wait */
     public fun connectingTo(what: String, language: AppLanguage): String = language.t("Connecting to ${what}", "正在连接 ${what}")
     /** The title where a list will be. what: automations · 自动化. Not: Nothing here · 暂无 */
-    public fun noneYet(what: String, language: AppLanguage): String = language.t("No ${what} yet", "还没有${what}")
+    public fun noneYet(what: String, language: AppLanguage): String = language.t("No ${what} yet", "还没有${spaced(what, before = true, after = false)}")
     /** The computer doesn’t know a skill any more, under the message that asked for it. what: its name. Not: Unknown skill, Skill not found */
     public fun couldntFind(what: String, language: AppLanguage): String = language.t("Couldn’t find ${what}", "没有找到 ${what}")
     /** The ✕ of a chip, only read aloud. what: /automation. Not: Remove workflow, Tap to remove */
@@ -982,6 +1053,21 @@ public object UeWords {
     public fun reconnectingTo(what: String, language: AppLanguage): String = language.t("Reconnecting to ${what}", "正在重连 ${what}")
     /** Over a message that waits for its computer. what: its name. Not: Sends when host is back · 主机恢复连接后发送 */
     public fun sendsWhenBack(what: String, language: AppLanguage): String = language.t("Sends when ${what} is back", "${what} 恢复连接后发送")
+    /** Pairing didn’t work, with why after it. what: its name. Not: Connection interrupted, Handshake failed */
+    public fun couldntConnectTo(what: String, language: AppLanguage): String = language.t("Couldn’t connect to ${what}", "无法连接 ${what}")
+    /** A request this app doesn’t know yet. what: the computer’s name. Not: Newer Antigravity Desktop schema */
+    public fun onlyAnsweredOn(what: String, language: AppLanguage): String = language.t("This request can only be answered on ${what}", "这条请求只能在 ${what} 上回应")
+    /** A step that failed without saying why. what: the computer’s name, or Cloud · 云端. Not: Internal error */
+    public fun ranIntoProblem(what: String, language: AppLanguage): String = language.t("Antigravity ran into a problem on ${what}", "${what} 上的 Antigravity 出现了问题")
+    /** The list of projects to pick from. what: the computer’s name. Not: 暂无仓库 */
+    public fun noRepositoriesOn(what: String, language: AppLanguage): String = language.t("No repositories on ${what}", "${what} 上还没有仓库")
+    /** The posts of one subagent. what: @ and its name. Not: 暂无涉及 … 的讨论记录 */
+    public fun noPostsAbout(what: String, language: AppLanguage): String = language.t("No board posts mentioning ${what} yet", "还没有提到 ${what} 的讨论")
+    /** In Chinese a space stands between a Chinese word and a Latin letter or a number. */
+    private fun spaced(what: String, before: Boolean, after: Boolean): String {
+        fun isLatin(character: Char?) = character != null && character.code < 128 && character.isLetterOrDigit()
+        return (if (before && isLatin(what.firstOrNull())) " " else "") + what + (if (after && isLatin(what.lastOrNull())) " " else "")
+    }
     /** 7, 99+ */
     public fun short(count: Int): String = if (count > 99) "99+" else "$count"
 }
