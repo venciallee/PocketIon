@@ -558,9 +558,12 @@ private fun AntigravityAppShell(
     var pageBehindSignIn by rememberSaveable(stateSaver = OptionalAppRouteSaver) { mutableStateOf<AppRoute?>(null) }
     val automationForms = rememberSaveableStateHolder()
     val openAutomationForm = (if (currentRoute is AppRoute.CloudRelaySignIn) pageBehindSignIn else currentRoute)
-        ?.takeIf { it.isAutomationForm }
-    DisposableEffect(openAutomationForm) {
-        onDispose { openAutomationForm?.let { automationForms.removeState(it.toString()) } }
+        ?.takeIf { it.isAutomationForm }?.toString()
+    // Not when this page goes: it is made again after the phone was turned, and then the form is there as it was.
+    var keptAutomationForm by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(openAutomationForm) {
+        keptAutomationForm?.takeIf { it != openAutomationForm }?.let(automationForms::removeState)
+        keptAutomationForm = openAutomationForm
     }
 
     LaunchedEffect(currentRoute) {
