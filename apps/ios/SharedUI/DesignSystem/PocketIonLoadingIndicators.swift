@@ -503,26 +503,7 @@ public struct PocketIonSkeletonBar: View {
             if reduceMotion {
                 Capsule().fill(ink)
             } else {
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
-                    let phase = (context.date.timeIntervalSinceReferenceDate / PocketIonMotionSpec.skeletonShimmerDuration)
-                        .truncatingRemainder(dividingBy: 1.0)
-                    let center = -0.35 + phase * 1.70
-                    let startStop = max(0.0, min(1.0, center - 0.25))
-                    let midStop = max(0.0, min(1.0, center))
-                    let endStop = max(0.0, min(1.0, center + 0.25))
-
-                    Capsule().fill(
-                        LinearGradient(
-                            stops: [
-                                .init(color: ink, location: startStop),
-                                .init(color: light, location: midStop),
-                                .init(color: ink, location: endStop)
-                            ],
-                            startPoint: UnitPoint(x: 0.0, y: 0.2),
-                            endPoint: UnitPoint(x: 1.0, y: 0.8)
-                        )
-                    )
-                }
+                PocketIonSkeletonShimmer(ink: ink, light: light)
             }
         }
         .frame(width: width, height: height)

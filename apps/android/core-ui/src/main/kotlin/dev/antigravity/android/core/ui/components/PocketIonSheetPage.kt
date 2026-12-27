@@ -71,7 +71,8 @@ internal val LocalSheetSurroundings = staticCompositionLocalOf<SheetSurroundings
 internal fun SheetParts(
     header: SheetHeader,
     action: SheetAction?,
-    shown: SheetContentState,
+    /** `null`: nothing yet, see [rememberShownState]. */
+    shown: SheetContentState?,
     listState: LazyListState,
     skeleton: SheetSkeleton,
     lastRow: SheetLastRow?,
@@ -109,6 +110,7 @@ internal fun SheetParts(
                     loadingWhat = skeleton.what ?: header.spokenWhat,
                     lastRow = lastRow,
                     hasPinned = pinned != null,
+                    fills = bodyFills,
                     tags = tags,
                     onRefresh = onRefresh,
                     content = content,

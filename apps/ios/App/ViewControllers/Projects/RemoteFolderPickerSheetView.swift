@@ -31,8 +31,6 @@ struct RemoteFolderPickerPage: View {
     /// A folder was read. Its rows stay while the next one is on its way, and when that one can't be read.
     @State private var hasRead: Bool = false
     @State private var isLoading: Bool = true
-    /// Grey rows only when the answer takes a moment.
-    @State private var showsGrey: Bool = false
     @State private var failure: SheetListFailure? = nil
     /// From the tap on Retry until the answer is there. What failed stays, and its row shows the ring.
     @State private var isRetryingFirst: Bool = false
@@ -83,7 +81,7 @@ struct RemoteFolderPickerPage: View {
 
     private var listState: SheetListState {
         .of(
-            hasRows: hasRead && !showsGrey && (parentPath != nil || !visibleEntries.isEmpty || hiddenCount > 0),
+            hasRows: hasRead && !isLoading && (parentPath != nil || !visibleEntries.isEmpty || hiddenCount > 0),
             isLoading: isLoading,
             isOffline: false,
             failure: failure,
@@ -97,7 +95,7 @@ struct RemoteFolderPickerPage: View {
     /// A path can always be typed, so its row stays, also when the first folder can't be read. Next to a typed path the
     /// ring takes the place of the grey rows.
     private var state: PocketIonSheetState {
-        showsGrey && !isEditingPathManually && !isReadDirUnsupported && !isRetryingFirst ? .loading : .content
+        isLoading && !isEditingPathManually && !isReadDirUnsupported && !isRetryingFirst ? .loading : .content
     }
 
     /// The first folder couldn't be read, so there is nothing below the path.
@@ -117,7 +115,7 @@ struct RemoteFolderPickerPage: View {
         if isRetryingFirst { return .loading }
         if let firstFailure { return .failed(firstFailure, signIn: signIn, retry: retry) }
         // Not with the ring on Go.
-        if isEditingPathManually && showsGrey && checkingPath == nil { return .loading }
+        if isEditingPathManually && isLoading && checkingPath == nil { return .loading }
         if let row = PocketIonSheetLastRow(listState.lastRow, signIn: signIn, retry: retry) { return row }
         return hasNoFolders ? .note(lang.t("No folders here", "这里没有文件夹")) : nil
     }
@@ -488,22 +486,9 @@ struct RemoteFolderPickerPage: View {
         isLoading = true
         failure = nil
         createFolderError = nil
-        let grey = Task {
-            do {
-                try await Task.sleep(for: .seconds(PocketIonSpec.Wait.show))
-                // The folder that was opened after it may be there already.
-                if wantedPath == normalized { showsGrey = true }
-            } catch {
-                return // The answer was quicker.
-            }
-        }
         defer {
-            grey.cancel()
             // A later tap has its own answer coming.
-            if wantedPath == normalized {
-                isLoading = false
-                showsGrey = false
-            }
+            if wantedPath == normalized { isLoading = false }
         }
 
         do {

@@ -444,7 +444,6 @@ public struct SingleFileDiffSheetView: View {
     private func waitingOrNothing(hasContent: Bool) -> some View {
         PocketIonLoadingContent(
             isLoading: isWaitingForFile && !hasContent,
-            atOnce: true,
             says: PocketIonComputerWords.connectingTo(computer, lang),
             wayOut: (PocketIonWords.retry(lang), retryLoad),
             isShowing: $isShowingBars

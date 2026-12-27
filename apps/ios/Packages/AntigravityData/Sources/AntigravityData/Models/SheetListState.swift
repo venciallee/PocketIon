@@ -118,7 +118,7 @@ public struct SheetListFailure: Sendable, Equatable {
 /// `SheetListState.kt`. What is there stays: a list that can't refresh keeps its rows and says so in its last one.
 public struct SheetListState: Sendable, Equatable {
     public enum Body: Sendable, Equatable {
-        /// Grey rows, at once.
+        /// Grey rows, if it takes longer than `Wait.show`.
         case loading
         case content
         case empty

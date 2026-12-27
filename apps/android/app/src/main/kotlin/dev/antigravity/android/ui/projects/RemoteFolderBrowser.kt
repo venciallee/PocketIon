@@ -15,14 +15,10 @@ import dev.antigravity.shared.model.RemoteDirectoryEntry
 import dev.antigravity.shared.model.RemoteFolderPathUtils
 import dev.antigravity.shared.model.RemotePathBreadcrumb
 import dev.antigravity.shared.model.SheetListFailure
-import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.protocol.ComputerFailureWords
 import dev.antigravity.shared.protocol.HostCapability
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /** The button whose tap has the typed path checked. The ring is in that one. */
 internal enum class PathCheck { GO, USE_THIS_FOLDER }
@@ -44,10 +40,6 @@ internal class RemoteFolderBrowser(
     var hasRead by mutableStateOf(false)
         private set
     var isLoading by mutableStateOf(true)
-        private set
-
-    /** The answer takes longer than it takes to notice. */
-    var isSlow by mutableStateOf(false)
         private set
     var failure by mutableStateOf<SheetListFailure?>(null)
         private set
@@ -127,9 +119,7 @@ internal class RemoteFolderBrowser(
         failure = null
         problem = null
         try {
-            val loaded = showingSlowness(wanted) {
-                coordinator.workspaceStore.readRemoteDirectory(client(), wanted, hostId, coordinator.isVerificationMode)
-            }
+            val loaded = coordinator.workspaceStore.readRemoteDirectory(client(), wanted, hostId, coordinator.isVerificationMode)
             if (wantedPath == wanted) show(wanted, loaded)
         } catch (e: CancellationException) {
             throw e
@@ -138,23 +128,7 @@ internal class RemoteFolderBrowser(
             if (wantedPath == wanted) take(e, wanted)
         } finally {
             // A later tap has its own answer coming.
-            if (wantedPath == wanted) {
-                isLoading = false
-                isSlow = false
-            }
-        }
-    }
-
-    private suspend fun <T> showingSlowness(wanted: String, ask: suspend () -> T): T = coroutineScope {
-        val slow = launch {
-            delay(UeSpec.Wait.SHOW)
-            // The folder that was opened after it may be there already.
-            if (wantedPath == wanted) isSlow = true
-        }
-        try {
-            ask()
-        } finally {
-            slow.cancel()
+            if (wantedPath == wanted) isLoading = false
         }
     }
 

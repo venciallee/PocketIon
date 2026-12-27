@@ -18,6 +18,7 @@ import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -69,6 +70,30 @@ class FileAndArtifactStatesTest {
         answer.complete(Unit)
         waitFor("single-file-no-lines")
         assertFalse(exists(FILE_BARS))
+    }
+
+    @Test
+    fun `a file that isn't there yet shows nothing for 300 ms, and no empty box`() {
+        host.gate = CompletableDeferred()
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            AntigravityTheme {
+                SingleFileDiffSheet(
+                    coordinator = host.coordinator,
+                    filePath = "/Users/dev/ledger-svc/src/TransferLedger.kt",
+                    stepIndex = null,
+                    onDismiss = {},
+                    onOpenFullReview = null,
+                )
+            }
+        }
+        repeat(15) { frame ->
+            composeRule.mainClock.advanceTimeByFrame()
+            assertFalse("bars in frame $frame", exists(FILE_BARS))
+            assertFalse("an empty box in frame $frame", exists("sheet-section-box"))
+        }
+        composeRule.mainClock.advanceTimeBy(200)
+        assertTrue(exists(FILE_BARS))
     }
 
     private fun openArtifact() = composeRule.setContent {

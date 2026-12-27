@@ -15,13 +15,6 @@ final class LoadingPhaseTests: XCTestCase {
         }
     }
 
-    func testInASheetTheBarsAreThereAtOnceAndTheRestIsTheSame() {
-        XCTAssertEqual(LoadingPhase.at(waited: 0, atOnce: true), .shows)
-        XCTAssertEqual(LoadingPhase.at(waited: 1.999, atOnce: true), .shows)
-        XCTAssertEqual(LoadingPhase.at(waited: 2, atOnce: true), .says)
-        XCTAssertEqual(LoadingPhase.at(waited: 10, atOnce: true), .wayOut)
-    }
-
     func testTheEndOfAPhaseIsTheStartOfTheNext() {
         let all = LoadingPhase.allCases
         for (index, phase) in all.enumerated() {

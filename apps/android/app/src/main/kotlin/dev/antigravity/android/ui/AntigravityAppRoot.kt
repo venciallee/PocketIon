@@ -1307,7 +1307,8 @@ private fun AntigravityAppShell(
                     },
             ) {
                 AnimatedContent(
-                    targetState = currentRoute,
+                    // The model list opens over the Home that is there. As a page of its own it would need a second one.
+                    targetState = if (currentRoute == AppRoute.ModelAndMode) AppRoute.NewConversationHome else currentRoute,
                     transitionSpec = {
                         // Under the launch picture Home takes Welcome's place at once, or both would be there when it opens.
                         if (Snapshot.withoutReadObservation { launchMotion?.isCovering == true }) {
@@ -1332,7 +1333,7 @@ private fun AntigravityAppShell(
                     label = "antigravityRouteTransition",
                 ) { route ->
                     when (route) {
-                    AppRoute.NewConversationHome -> {
+                    AppRoute.NewConversationHome, AppRoute.ModelAndMode -> {
                         AgentsHomeScreen(
                             coordinator = coordinator,
                             onOpenSidebar = { openDrawer() },
@@ -1366,6 +1367,13 @@ private fun AntigravityAppShell(
                             sendScope = scope,
                         )
                         if (initialShowcaseScene?.isPickSheet == true) PickSheetShowcase(initialShowcaseScene, coordinator)
+                        if (currentRoute == AppRoute.ModelAndMode) {
+                            ModelAndModeSheetScreen(
+                                coordinator = coordinator,
+                                onDismiss = { navigateTo(AppRoute.NewConversationHome) },
+                                initialShowUsagePage = initialShowcaseScene == AndroidShowcaseScene.MODEL_USAGE,
+                            )
+                        }
                     }
 
                     is AppRoute.DisplayOptions -> {
@@ -1696,24 +1704,6 @@ private fun AntigravityAppShell(
                             onDismiss = { navigateTo(AppRoute.NewConversationHome) },
                             includeSideQuestionPreview = route.includeSideQuestionPreview,
                             showHomeBackdrop = true,
-                        )
-                    }
-
-                    AppRoute.ModelAndMode -> {
-                        // The sheet is a route of its own, so Home behind it is drawn here.
-                        AgentsHomeScreen(
-                            coordinator = coordinator,
-                            onOpenSidebar = {},
-                            onOpenConversation = {},
-                            showGreeting = false,
-                            showNeedsApprovalBanner = false,
-                            showSearchAction = false,
-                            showHostChevron = false,
-                        )
-                        ModelAndModeSheetScreen(
-                            coordinator = coordinator,
-                            onDismiss = { navigateTo(AppRoute.NewConversationHome) },
-                            initialShowUsagePage = initialShowcaseScene == AndroidShowcaseScene.MODEL_USAGE,
                         )
                     }
 

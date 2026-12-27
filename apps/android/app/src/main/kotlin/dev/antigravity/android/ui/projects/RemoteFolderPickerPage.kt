@@ -82,7 +82,7 @@ internal fun RemoteFolderPickerPage(
     LaunchedEffect(browser) { browser.start(initialPath) }
 
     val list = SheetListState.of(
-        hasRows = browser.hasRead && !browser.isSlow &&
+        hasRows = browser.hasRead && !browser.isLoading &&
             (browser.parentPath != null || browser.folders.isNotEmpty() || browser.hiddenCount > 0),
         isLoading = browser.isLoading,
         isOffline = false,

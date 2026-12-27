@@ -83,7 +83,6 @@ public struct PocketIonLoadingContent<Placeholder: View, Content: View>: View {
     }
 
     private let isLoading: Bool
-    private let atOnce: Bool
     private let says: String?
     private let wayOut: (title: String, action: () -> Void)?
     private let isShowing: Binding<Bool>?
@@ -98,13 +97,11 @@ public struct PocketIonLoadingContent<Placeholder: View, Content: View>: View {
     @State private var attempt = 0
 
     /// - Parameters:
-    ///   - atOnce: in a sheet, whose way up takes the time in which nothing shows
     ///   - says: `PocketIonWords.connectingTo`; nil where the computer's name and state are on the page already
     ///   - wayOut: Retry or Cancel
     ///   - isShowing: true as long as the placeholder has the room, for a list beside this view that must wait with it
     public init(
         isLoading: Bool,
-        atOnce: Bool = false,
         says: String? = nil,
         wayOut: (title: String, action: () -> Void)? = nil,
         isShowing: Binding<Bool>? = nil,
@@ -112,15 +109,12 @@ public struct PocketIonLoadingContent<Placeholder: View, Content: View>: View {
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.isLoading = isLoading
-        self.atOnce = atOnce
         self.says = says
         self.wayOut = wayOut
         self.isShowing = isShowing
         self.placeholder = placeholder()
         self.content = content
-        let start = isLoading ? LoadingPhase.at(waited: 0, atOnce: atOnce) : nil
-        self._phase = State(initialValue: start)
-        self._shownAt = State(initialValue: start == .shows ? Date() : nil)
+        self._phase = State(initialValue: isLoading ? LoadingPhase.nothing : nil)
         self._hasShownContent = State(initialValue: !isLoading)
     }
 
@@ -145,7 +139,7 @@ public struct PocketIonLoadingContent<Placeholder: View, Content: View>: View {
 
     /// `phase` follows `isLoading` one update later: until then the first phase stands in, never the old content.
     private var visiblePhase: LoadingPhase? {
-        if isLoading { return phase ?? LoadingPhase.at(waited: 0, atOnce: atOnce) }
+        if isLoading { return phase ?? .nothing }
         return phase == .nothing ? nil : phase
     }
 
@@ -182,10 +176,10 @@ public struct PocketIonLoadingContent<Placeholder: View, Content: View>: View {
         let clock = ContinuousClock()
         let start = clock.now
         // What still shows from the wait before stays, after a tap on the way out too: it doesn't go and come back.
-        let showsAtOnce = atOnce || (phase ?? .nothing) != .nothing
+        let first = (phase ?? .nothing) == .nothing ? LoadingPhase.nothing : .shows
         while !Task.isCancelled {
             let waited = start.duration(to: clock.now)
-            let next = LoadingPhase.at(waited: waited / .seconds(1), atOnce: showsAtOnce)
+            let next = max(first, LoadingPhase.at(waited: waited / .seconds(1)))
             enter(next)
             guard let end = next.endsAt else { return }
             try? await clock.sleep(until: start.advanced(by: .seconds(end)))

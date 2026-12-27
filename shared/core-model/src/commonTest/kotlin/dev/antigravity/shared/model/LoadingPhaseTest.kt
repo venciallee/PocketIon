@@ -17,14 +17,6 @@ class LoadingPhaseTest {
     }
 
     @Test
-    fun inASheetTheBarsAreThereAtOnceAndTheRestIsTheSame() {
-        assertEquals(LoadingPhase.SHOWS, LoadingPhase.at(0L, atOnce = true))
-        assertEquals(LoadingPhase.SHOWS, LoadingPhase.at(1_999L, atOnce = true))
-        assertEquals(LoadingPhase.SAYS, LoadingPhase.at(2_000L, atOnce = true))
-        assertEquals(LoadingPhase.WAY_OUT, LoadingPhase.at(10_000L, atOnce = true))
-    }
-
-    @Test
     fun theEndOfAPhaseIsTheStartOfTheNext() {
         LoadingPhase.entries.forEach { phase ->
             val end = phase.endsAtMs ?: return@forEach
