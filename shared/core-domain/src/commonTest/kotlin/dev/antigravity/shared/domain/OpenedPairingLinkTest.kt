@@ -94,14 +94,90 @@ class OpenedPairingLinkTest {
         app.close()
     }
 
+    // ---------------------------------------------------------------- a link from another app or a web page
+
+    private val elsewhere = "pocketion://pair?url=https://192.0.2.7:8443&csrf=other&name=demo-mac"
+
+    @Test
+    fun aLinkFromOutsideAsksAndSendsNothingBeforeTheYes() = runTest {
+        val app = pairedApp()
+        val before = app.connectionState.value
+        asked.clear()
+        app.receivePairingLink(elsewhere)
+        assertEquals("192.0.2.7:8443", app.pairingLinkQuestion.value?.address)
+        assertEquals(before, app.connectionState.value)
+        assertEquals(emptyList(), asked.filter { "192.0.2.7" in it })
+
+        app.forgetAskedLink()
+        assertNull(app.pairingLinkQuestion.value)
+        assertEquals(before, app.connectionState.value)
+        assertEquals("https://127.0.0.1:42100", secrets.loadCredentials()?.endpointUrlString)
+        app.connectAskedLink()
+        assertEquals(emptyList(), asked.filter { "192.0.2.7" in it }, "after the no there is nothing to connect")
+        app.close()
+    }
+
+    @Test
+    fun afterTheYesItConnectsToTheAddressThatWasShown() = runTest {
+        val app = pairedApp()
+        app.receivePairingLink(elsewhere)
+        app.connectAskedLink()
+        withContext(Dispatchers.Default) {
+            withTimeout(10_000) { app.connectionState.first { it.isConnected && it.activeHost?.endpointUrl == "https://192.0.2.7:8443" } }
+        }
+        assertNull(app.pairingLinkQuestion.value)
+        assertEquals("https://192.0.2.7:8443", secrets.loadCredentials()?.endpointUrlString)
+        app.close()
+    }
+
+    @Test
+    fun whenItDoesNotAnswerTheComputerBeforeStaysConnected() = runTest {
+        dead = "192.0.2.7"
+        val app = pairedApp()
+        app.actionFeedbackAutoDismissEnabled = false
+        val before = app.connectionState.value
+        app.receivePairingLink(elsewhere)
+        app.connectAskedLink()
+        val said = withContext(Dispatchers.Default) {
+            withTimeout(30_000) { app.currentActionFeedback.first { it?.tone == ActionFeedbackTone.ERROR } }
+        }
+        assertNotNull(said?.action, "it can be tried again")
+        val after = app.connectionState.value
+        assertTrue(after.isConnected)
+        assertFalse(after.isConnecting)
+        assertEquals(before.activeHost, after.activeHost)
+        assertEquals(before.knownHosts, after.knownHosts)
+        assertNull(after.errorText)
+        assertEquals("https://127.0.0.1:42100", secrets.loadCredentials()?.endpointUrlString)
+        app.close()
+    }
+
+    @Test
+    fun aLinkThatHidesItsAddressIsRefusedWithoutAQuestion() = runTest {
+        val app = pairedApp()
+        app.actionFeedbackAutoDismissEnabled = false
+        val before = app.connectionState.value
+        app.receivePairingLink("pocketion://pair?url=https://127.0.0.1@192.0.2.7&csrf=x")
+        assertNull(app.pairingLinkQuestion.value)
+        assertEquals(PairingScan.Notice.FOREIGN_CODE.text(AppLanguage.ENGLISH), app.currentActionFeedback.value?.textEn)
+        assertEquals(before, app.connectionState.value)
+        app.close()
+    }
+
+    private val secrets = InMemorySecretStore()
+    private val asked = mutableListOf<String>()
+    private var dead: String? = null
+
     private suspend fun pairedApp(): AntigravityCoreCoordinator {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         val engine = MockEngine { request ->
+            asked += request.url.toString()
+            if (request.url.host == dead) error("Connection refused")
             if (request.url.encodedPath.endsWith("/StreamAgentStateUpdates")) awaitCancellation()
             respond("{}", HttpStatusCode.OK, json)
         }
         return AntigravityCoreCoordinator(
-            secretStore = InMemorySecretStore(),
+            secretStore = secrets,
             projectionStorage = InMemoryProjectionStorage(),
             autoPreloadConversations = false,
             enableForegroundHeartbeatLoop = false,

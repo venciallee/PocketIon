@@ -17,6 +17,7 @@ import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationListResult
 import dev.antigravity.shared.model.CascadeExecutionMode
 import dev.antigravity.shared.model.CascadeStep
+import dev.antigravity.shared.model.PairingLinkQuestion
 import dev.antigravity.shared.model.PluginWords
 import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.CascadeSummary
@@ -3342,6 +3343,63 @@ public class AntigravityCoreCoordinator(
     } catch (error: Throwable) {
         sayPairingLinkFailed(error) { openPairingLink(rawUri) }
         false
+    }
+
+    private val _pairingLinkQuestion = MutableStateFlow<PairingLinkQuestion?>(null)
+
+    /** A link from outside the app that waits for a yes. */
+    public val pairingLinkQuestion: StateFlow<PairingLinkQuestion?> = _pairingLinkQuestion.asStateFlow()
+
+    /**
+     * A pairing link came from another app or a web page. Anybody can make one, so it asks first, and until
+     * [connectAskedLink] nothing is sent and nothing changes. A computer of the relay that is paired already opens at once.
+     */
+    @Throws(Throwable::class)
+    public suspend fun receivePairingLink(rawUri: String) {
+        val question = PairingLinkQuestion.of(rawUri)
+        when {
+            question == null -> sayPairingLinkFailed(connectionStore.refuseLink(rawUri)) {}
+            connectionStore.isLinkToPairedComputer(rawUri) -> connectOpenedLink(rawUri)
+            else -> _pairingLinkQuestion.value = question
+        }
+    }
+
+    /** No to [pairingLinkQuestion]. */
+    public fun forgetAskedLink() {
+        _pairingLinkQuestion.value = null
+    }
+
+    /** Yes to [pairingLinkQuestion]. It goes on when the page that asked is gone. */
+    public fun connectAskedLink() {
+        val link = _pairingLinkQuestion.getAndUpdate { null }?.link ?: return
+        scope.launch { connectOpenedLink(link) }
+    }
+
+    private suspend fun connectOpenedLink(rawUri: String) {
+        try {
+            withContext(workDispatcher) {
+                clearInteractiveDemoStateBeforeLiveConnect()
+                onHandshakeSucceeded(connectionStore.connectWithOpenedLink(rawUri), startSummaryStream = true)
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            sayPairingLinkFailed(error) { connectOpenedLink(rawUri) }
+            goOnWithTheComputerBefore()
+        }
+    }
+
+    /** It was not connected when the link came, so nothing else tries it now. */
+    private suspend fun goOnWithTheComputerBefore() {
+        val connection = connectionStore.state.value
+        if (!connection.hasPairedBackend || connection.isConnected || connection.isConnecting) return
+        try {
+            restoreSavedSession()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Throwable) {
+            // The connection says itself that the computer is offline, and tries again.
+        }
     }
 
     /**

@@ -1990,6 +1990,9 @@ public struct RemoteHostInstance: Codable, Sendable, Equatable, Identifiable {
         return trimmed
     }
 
+    /// Links of the app to itself. The one of the widget opens Home.
+    private static let ownPages: Set<String> = ["verify", "share", "home"]
+
     /// Parses an official Antigravity Remote Control QR URL (`https://antigravity.google.com/r/<id>?p=c%2F<conv>`),
     /// `/u/<authuser>/r/<id>`, Google `AccountChooser`/`ServiceLogin` wrappers, Google shortlinks (`g.co`, `c.gle`),
     /// scheme-less Antigravity links, custom `pocketion://` / `pocketagy://` / `antigravity://` / `agy://` URIs, JSON payloads, or bare device slugs.
@@ -2104,7 +2107,7 @@ public struct RemoteHostInstance: Codable, Sendable, Equatable, Identifiable {
         // 4. Custom PocketIon / Antigravity deep-link schemes (`pocketion://`, `pocketagy://`, `antigravity://`, `agy://`, `google-antigravity://`)
         if scheme == "pocketion" || scheme == "pocketagy" || scheme == "antigravity" || scheme == "agy" || scheme == "google-antigravity" {
             let hostLower = comps.host?.lowercased() ?? ""
-            if (scheme == "pocketion" || scheme == "pocketagy" || scheme == "antigravity") && (hostLower == "verify" || hostLower == "share") {
+            if (scheme == "pocketion" || scheme == "pocketagy" || scheme == "antigravity") && ownPages.contains(hostLower) {
                 return nil
             }
             if let nested = unwrapRedirectQueryParameter(from: comps, depth: depth, acceptsBareNames: true) {

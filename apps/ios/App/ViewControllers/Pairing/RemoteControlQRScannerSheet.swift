@@ -343,7 +343,7 @@ public struct RemoteControlQRScannerSheet: View {
             }
 
             PocketIonCapsuleButton(
-                lang.t("Connect", "连接"),
+                PocketIonWords.connect(lang),
                 role: .prominent,
                 size: .regular,
                 isFullWidth: true,

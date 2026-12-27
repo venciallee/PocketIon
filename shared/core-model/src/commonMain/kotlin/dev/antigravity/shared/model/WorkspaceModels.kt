@@ -1463,6 +1463,9 @@ public data class RemoteHostInstance(
             return canonicalizeRelayUrlString(trimmedFinal.ifEmpty { "https://antigravity.google.com" })
         }
 
+        /** Links of the app to itself. The one of the widget opens Home. */
+        private val ownPages = setOf("verify", "share", "home")
+
         public fun parseRemoteControlTarget(rawInput: String): ParsedRemoteControlTarget? =
             parseRemoteControlTargetInternal(rawInput, depth = 0)
 
@@ -1512,7 +1515,7 @@ public data class RemoteHostInstance(
             // 3. Custom PocketIon / Antigravity deep-link schemes
             if (scheme == "pocketion" || scheme == "pocketagy" || scheme == "antigravity" || scheme == "agy" || scheme == "google-antigravity") {
                 val hostLower = uri.host.lowercase()
-                if ((scheme == "pocketion" || scheme == "pocketagy" || scheme == "antigravity") && (hostLower == "verify" || hostLower == "share")) return null
+                if ((scheme == "pocketion" || scheme == "pocketagy" || scheme == "antigravity") && hostLower in ownPages) return null
                 unwrapRedirectQueryParameter(uri, depth, acceptsBareNames = true)?.let { return it }
                 val parts = uri.pathSegments
                 var meta = extractMetadata(parts, uri.queryParams, uri.fragment)

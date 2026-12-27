@@ -541,6 +541,9 @@ public struct AntigravityApp: App {
             case "share":
                 takePendingShares()
                 return
+            case "home":
+                resumeForegroundNetworkingIfNeededAfterDeepLink()
+                return
             case "cascade", "c":
                 ShortBackgroundGraceCoordinator.shared.cancel(store: store)
                 store.isAppInForeground = true
@@ -578,58 +581,49 @@ public struct AntigravityApp: App {
         let rawURL = url.absoluteString
         if RemoteHostInstance.isDirectLANPairingURI(rawURL)
             || RemoteHostInstance.parseRemoteControlTarget(rawURL) != nil {
-            activeVerifyCase = nil
-            launchAppearanceOverride = nil
-            if store.isVerificationMode {
-                let liveStore = AntigravitySessionStore.makeLiveStore()
-                Self.attachLiveWebKitCookieBridge(to: liveStore)
-                liveStore.isInitialSessionCheckComplete = true
-                liveStore.isLaunchDataReady = true
-                store = liveStore
+            Task { await receivePairingLink(rawURL) }
+        }
+    }
+
+    @MainActor
+    private func receivePairingLink(_ link: String) async {
+        switch await store.whatToDo(withOpenedLink: link) {
+        case .connect:
+            await connectPairingLink(link)
+        case .refuse:
+            store.refuseOpenedLink(link)
+        case .ask(let question):
+            PairingLinkAlert.ask(question, language: store.appearancePreferences.language, isDark: resolvedColorScheme.map { $0 == .dark }) {
+                Task { await connectPairingLink(link) }
             }
-            let activeStore = store
-            if RemoteHostInstance.isDirectLANPairingURI(rawURL),
-               let comps = URLComponents(string: rawURL),
-               let targetURL = comps.queryItems?.first(where: { $0.name == "url" })?.value {
-                let name = comps.queryItems?.first(where: { $0.name == "name" })?.value ?? "Desktop"
-                activeStore.beginOptimisticConnectingSession(
-                    hostName: name,
-                    channel: .directHost,
-                    endpointURLString: targetURL
-                )
-            } else if let target = RemoteHostInstance.parseRemoteControlTarget(rawURL) {
-                let displayHost = RemoteHostInstance.friendlyPlaceholderHostName(
-                    from: target.instanceId,
-                    channel: .cloudRelay
-                )
-                activeStore.beginOptimisticConnectingSession(
-                    hostName: displayHost,
-                    channel: .cloudRelay,
-                    endpointURLString: target.canonicalRelayURLString,
-                    instanceId: target.instanceId,
-                    deepLinkedConversationId: target.conversationId
-                )
+        }
+    }
+
+    @MainActor
+    private func connectPairingLink(_ link: String) async {
+        activeVerifyCase = nil
+        launchAppearanceOverride = nil
+        if store.isVerificationMode {
+            let liveStore = AntigravitySessionStore.makeLiveStore()
+            Self.attachLiveWebKitCookieBridge(to: liveStore)
+            liveStore.isInitialSessionCheckComplete = true
+            liveStore.isLaunchDataReady = true
+            store = liveStore
+        }
+        let activeStore = store
+        let isConnected = await activeStore.connectOpenedLink(link) { [weak activeStore] in
+            if activeStore?.kmpEngine == nil {
+                activeStore?.kmpEngine = await Task.detached(priority: .userInitiated) {
+                    KmpCoreEngineAdapter.makeDefault()
+                }.value
             }
-            Task {
-                if activeStore.kmpEngine == nil {
-                    activeStore.kmpEngine = await Task.detached(priority: .userInitiated) {
-                        KmpCoreEngineAdapter.makeDefault()
-                    }.value
-                }
-                let webCookie = await CloudRelayCookieExtractor.readGoogleCookieHeader() ?? ""
-                let ok = await activeStore.feelConnecting {
-                    await activeStore.connectWithPairingURI(rawURL, fallbackCookie: webCookie)
-                }
-                if ok {
-                    if case .cascadeChat = activeStore.activeRoute {
-                        // Keep deep-linked conversation open (`?p=c%2F<cascadeId>`)
-                    } else {
-                        activeStore.activeRoute = .tabRoot
-                    }
-                } else if activeStore.hasPairedBackend {
-                    activeStore.activeRoute = .pairingSettings
-                }
-            }
+            return await CloudRelayCookieExtractor.readGoogleCookieHeader() ?? ""
+        }
+        guard isConnected else { return }
+        if case .cascadeChat = activeStore.activeRoute {
+            // Keep deep-linked conversation open (`?p=c%2F<cascadeId>`)
+        } else {
+            activeStore.activeRoute = .tabRoot
         }
     }
 

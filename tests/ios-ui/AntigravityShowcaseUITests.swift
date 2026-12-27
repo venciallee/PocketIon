@@ -337,4 +337,27 @@ final class SignInPageUITests: XCTestCase {
         let matches = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: element)
         return XCTWaiter.wait(for: [matches], timeout: 5) == .completed
     }
+
+    /// Another app or a web page can open a pairing link. It asks with the address in it, and Cancel leaves the page.
+    func testAPairingLinkFromOutsideAsksWithItsRealAddress() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-verify", "UE01B_SIDEBAR_DRAWER"]
+        app.launch()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20))
+        let link = "pocketion://pair?url=https%3A%2F%2F192.0.2.7%3A8443&csrf=made-up&name=MacBook%20Pro"
+        XCUIDevice.shared.system.open(try XCTUnwrap(URL(string: link)))
+
+        let question = app.alerts["Connect to 192.0.2.7:8443?"]
+        XCTAssertTrue(question.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(question.buttons["Connect"].exists)
+        let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        picture.name = "pairing-link-question"
+        picture.lifetime = .keepAlways
+        add(picture)
+
+        question.buttons["Cancel"].tap()
+        let isGone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: question)
+        wait(for: [isGone], timeout: 5)
+        XCTAssertFalse(app.buttons["btn-welcome-get-started"].exists, "the page that was open is still there")
+    }
 }

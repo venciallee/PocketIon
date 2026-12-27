@@ -941,17 +941,12 @@ extension AntigravitySessionStore {
     @discardableResult
     public func connectWithPairingURI(_ rawURI: String, fallbackCookie: String = "") async -> Bool {
         let trimmed = rawURI.trimmingCharacters(in: .whitespacesAndNewlines)
-        if RemoteHostInstance.isDirectLANPairingURI(trimmed),
-           let comps = URLComponents(string: trimmed),
-           let targetURL = comps.queryItems?.first(where: { $0.name == "url" })?.value {
-            let csrf = comps.queryItems?.first(where: { $0.name == "csrf" })?.value ?? ""
-            let sha256 = comps.queryItems?.first(where: { $0.name == "sha256" })?.value
-            let name = comps.queryItems?.first(where: { $0.name == "name" })?.value ?? "Desktop"
+        if let link = DirectPairingLink(trimmed) {
             return await connectDirectLAN(
-                endpointURLString: targetURL,
-                csrfToken: csrf,
-                certSHA256: sha256,
-                hostName: name
+                endpointURLString: link.endpointURLString,
+                csrfToken: link.csrfToken,
+                certSHA256: link.certSHA256,
+                hostName: link.name ?? "Desktop"
             )
         }
 

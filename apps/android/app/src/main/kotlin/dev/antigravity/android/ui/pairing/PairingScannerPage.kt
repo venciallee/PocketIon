@@ -420,7 +420,7 @@ private fun LinkField(state: PairingScannerState, actions: PairingScannerActions
             ),
         )
         PocketIonPrimaryButton(
-            text = tr("Connect", "连接"),
+            text = UeWords.connect(LocalAppLanguage.current),
             onClick = actions.onConnect,
             enabled = state.link.isNotBlank(),
             size = PocketIonButtonSize.REGULAR_48,

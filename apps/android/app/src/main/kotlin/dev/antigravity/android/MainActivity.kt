@@ -502,14 +502,21 @@ class MainActivity : FragmentActivity() {
             } else if (RemoteHostInstance.isDirectLanPairingUri(dataUri.toString()) ||
                 RemoteHostInstance.parseRemoteControlTarget(dataUri.toString()) != null
             ) {
-                lifecycleScope.launch { coordinator.openPairingLink(dataUri.toString()) }
+                receivePairingLink(incomingIntent)
             }
         } else if (dataUri != null &&
             dataUri.scheme.equals("https", ignoreCase = true) &&
             RemoteHostInstance.parseRemoteControlTarget(dataUri.toString()) != null
         ) {
-            lifecycleScope.launch { coordinator.openPairingLink(dataUri.toString()) }
+            receivePairingLink(incomingIntent)
         }
+    }
+
+    /** Another app or a web page sent it. A page that is made again gets the same intent, which has been answered then. */
+    private fun receivePairingLink(from: Intent?) {
+        val link = from?.dataString ?: return
+        from.data = null
+        lifecycleScope.launch { coordinator.receivePairingLink(link) }
     }
 
     companion object {
