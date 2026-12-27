@@ -1848,6 +1848,7 @@ public struct CascadeChatViewController: View {
     }
     #endif
 
+    @ViewBuilder
     private func configuredTimelineCellView(
         for entry: ChatTimelineEntry,
         scrollProxy: ScrollViewProxy,
@@ -1855,7 +1856,7 @@ public struct CascadeChatViewController: View {
         hiddenPrefixCount: Int,
         firstRenderedItemId: String?
     ) -> some View {
-        timelineCellView(
+        let base = timelineCellView(
             for: entry,
             scrollProxy: scrollProxy,
             allItemIds: allItemIds,
@@ -1899,7 +1900,11 @@ public struct CascadeChatViewController: View {
         .environment(\.antigravityDuoLayoutProfile, duoLayout)
         .environment(\.appLanguage, lang)
         .environment(pageNow)
-        .knowsCommands(of: store)
+        if entry.needsKnownCommands {
+            base.knowsCommands(of: store)
+        } else {
+            base
+        }
     }
 
     @ViewBuilder
@@ -5468,6 +5473,17 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         topSpacing: CGFloat
     )
 
+    var needsKnownCommands: Bool {
+        switch self {
+        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, _):
+            return step.type == .userInput
+        case .queuedInlineSection:
+            return true
+        default:
+            return false
+        }
+    }
+
     var id: String {
         switch self {
         case .historyTopStatusSlot:
@@ -6713,7 +6729,6 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                     }
                 }
             } else if shouldSnapToBottomAfterApply {
-                collectionView.layoutIfNeeded()
                 if case .tailAppend = transitionMode, !isRefreshControlSettling {
                     // Defer offset glide to the smooth GPU transition block right after `CATransaction.commit()`.
                 } else if !isRefreshControlSettling || didRequestExplicitScroll {

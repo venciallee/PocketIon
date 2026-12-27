@@ -541,9 +541,13 @@ public extension View {
     @ViewBuilder
     func antigravityPullToRefreshStyle(isEnabled: Bool = true) -> some View {
         #if canImport(UIKit) && os(iOS)
-        self.background(
-            AntigravityScrollViewRefreshSkinBridge(isEnabled: isEnabled)
-        )
+        if isEnabled {
+            self.background(
+                AntigravityScrollViewRefreshSkinBridge(isEnabled: true)
+            )
+        } else {
+            self
+        }
         #else
         self
         #endif
