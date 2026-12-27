@@ -50,6 +50,7 @@ fun PocketIonSwitch(
             null
         },
         colors = SwitchDefaults.colors(
+            // ui-standard-allow: android-color dark emerald switch thumb contrasting with slotEmerald track
             checkedThumbColor = if (colors.isDark) Color(0xFF08290F) else Color.White,
             checkedIconColor = colors.slotEmerald,
             checkedTrackColor = colors.slotEmerald,

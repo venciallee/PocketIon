@@ -139,8 +139,7 @@ private struct HomeListCapsule<Icon: View>: View {
                 .contentTransition(.opacity)
         }
         .foregroundStyle(isSolid ? AntigravityTheme.inkOnPrimaryCTA : AntigravityTheme.inkReading)
-        .padding(.leading, 11)
-        .padding(.trailing, 13)
+        .padding(.horizontal, PocketIonSpacing.s12)
         .frame(maxWidth: isWide ? .infinity : nil)
         .frame(height: isWide ? PocketIonSpec.Button.full : PocketIonSpec.Button.chip)
         .background(isSolid ? AntigravityTheme.inkReading : AntigravityTheme.surfaceTonalCapsule, in: Capsule())
@@ -349,7 +348,7 @@ private struct HomeApprovalSubtitle: View {
 struct HomeChevron: View {
     var body: some View {
         Image(systemName: "chevron.right")
-            .font(.system(size: 11, weight: .semibold))
+            .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
             .foregroundStyle(AntigravityTheme.inkMuted)
             .flipsForRightToLeftLayoutDirection(true)
             .accessibilityHidden(true)

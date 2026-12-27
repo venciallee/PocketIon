@@ -172,17 +172,19 @@ fun LongTextMessageCard(
             }
             .testTag("card-long-text-$sourceId"),
     ) {
+        val cardStyle = LocalPocketIonStyle.current
+        val spacing = cardStyle.spacing
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 10.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
+                .padding(start = spacing.s12, end = spacing.s16, top = spacing.s12, bottom = spacing.s12),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(11.dp),
+            horizontalArrangement = Arrangement.spacedBy(spacing.s12),
         ) {
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(RoundedCornerShape(11.dp))
+                    .clip(RoundedCornerShape(cardStyle.radii.androidIconBox))
                     .background(colors.inkReading.copy(alpha = 0.08f)),
                 contentAlignment = Alignment.Center,
             ) {
@@ -196,22 +198,21 @@ fun LongTextMessageCard(
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(spacing.s2),
             ) {
                 Text(
                     text = card.title,
-                    fontSize = 16.sp,
-                    lineHeight = 20.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    style = cardStyle.typography.titleMedium.copy(
+                        lineHeight = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
                     color = colors.inkReading,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = subtitleText,
-                    fontSize = 13.sp,
-                    lineHeight = 16.sp,
-                    fontWeight = FontWeight.Normal,
+                    style = cardStyle.typography.bodyMedium,
                     color = colors.inkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -428,9 +429,7 @@ fun LongTextViewerOverlay(
                         LongTextLayout.MONO -> {
                             Text(
                                 text = chunk.text,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 13.sp,
-                                lineHeight = 19.5.sp,
+                                style = style.typography.mono14,
                                 color = colors.inkReading,
                                 modifier = Modifier.fillMaxWidth(),
                             )
@@ -439,8 +438,7 @@ fun LongTextViewerOverlay(
                         LongTextLayout.PROSE -> {
                             Text(
                                 text = chunk.text,
-                                fontSize = 16.sp,
-                                lineHeight = 24.sp,
+                                style = style.typography.bodyLarge,
                                 color = colors.inkReading,
                                 modifier = Modifier.fillMaxWidth(),
                             )

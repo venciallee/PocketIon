@@ -26,7 +26,7 @@ struct MissingConversationListNotice: View {
                 Task { await store.reloadMissingConversationList() }
             }
         }
-        .padding(.leading, PocketIonSpacing.s14)
+        .padding(.leading, PocketIonSpacing.s16)
         .padding(.trailing, PocketIonSpacing.s4)
         .padding(.vertical, PocketIonSpacing.s4)
         .frame(minHeight: 44)

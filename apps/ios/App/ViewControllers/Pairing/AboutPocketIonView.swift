@@ -113,7 +113,7 @@ public struct AboutPocketIonView: View {
 
     public var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: PocketIonSpacing.s14) {
+            VStack(spacing: PocketIonSpacing.s16) {
                 brandHeroSection
                     .padding(.top, TopBarPolicy.contentTop())
                     .padding(.bottom, PocketIonSpacing.s6)
@@ -130,7 +130,7 @@ public struct AboutPocketIonView: View {
                     .padding(.top, PocketIonSpacing.s4)
             }
             .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.bottom, PocketIonSpacing.s28)
+            .padding(.bottom, PocketIonSpacing.s32)
         }
         .antigravitySoftTopScrollEdge()
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
@@ -184,7 +184,8 @@ public struct AboutPocketIonView: View {
     }
 
     private var brandHeroSection: some View {
-        VStack(spacing: PocketIonSpacing.s10) {
+        VStack(spacing: PocketIonSpacing.s8) {
+            // ui-standard-allow: ios-radius app icon tile squircle proportion (72pt)
             AntigravityBrandAppIconView(size: PocketIonSpec.Tile.about, cornerRadius: 16)
 
             PocketIonWordmarkView(fontSize: 22, weight: .bold)
@@ -199,7 +200,7 @@ public struct AboutPocketIonView: View {
                 Text(lang.t("Version \(appShortVersion) (\(appBuildNumber))", "版本 \(appShortVersion) (\(appBuildNumber))"))
                     .pocketIonFont(.subhead, maxPointSize: 18)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .padding(.horizontal, PocketIonSpacing.s10)
+                    .padding(.horizontal, PocketIonSpacing.s12)
                     .padding(.vertical, PocketIonSpacing.s2)
                     .contentShape(Rectangle())
             }
@@ -441,8 +442,8 @@ public struct AboutPocketIonView: View {
             header: .title(PocketIonWords.updateAvailable(lang))
         ) {
             PocketIonSheetSection {
-                HStack(spacing: PocketIonSpacing.s14) {
-                    AntigravityBrandAppIconView(size: 52, cornerRadius: 13)
+                HStack(spacing: PocketIonSpacing.s12) {
+                    AntigravityBrandAppIconView(size: PocketIonSpec.Tile.home, cornerRadius: PocketIonRadii.codeBlock)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                         Text("PocketIon v\(result.latestVersion ?? "")")
@@ -505,7 +506,7 @@ public struct AboutFeaturesView: View {
             VStack(alignment: .leading, spacing: PocketIonSpacing.sectionGap) {
                 ForEach(PocketIonFeatureCatalog.latestReleases) { release in
                     PocketIonGroupedCard {
-                        VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+                        VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                             HStack(alignment: .firstTextBaseline) {
                                 Text(release.localizedTitle(for: lang))
                                     .pocketIonFont(.calloutSemibold, maxPointSize: 19)
@@ -565,7 +566,7 @@ public struct AboutFeaturesView: View {
             }
             .padding(.horizontal, PocketIonSpacing.s16)
             .padding(.top, TopBarPolicy.contentTop())
-            .padding(.bottom, PocketIonSpacing.s28)
+            .padding(.bottom, PocketIonSpacing.s32)
         }
         .antigravitySoftTopScrollEdge()
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
@@ -670,7 +671,7 @@ public struct OpenSourceLicensesView: View {
             }
             .padding(.horizontal, PocketIonSpacing.s16)
             .padding(.top, TopBarPolicy.contentTop())
-            .padding(.bottom, PocketIonSpacing.s28)
+            .padding(.bottom, PocketIonSpacing.s32)
         }
         .antigravitySoftTopScrollEdge()
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())

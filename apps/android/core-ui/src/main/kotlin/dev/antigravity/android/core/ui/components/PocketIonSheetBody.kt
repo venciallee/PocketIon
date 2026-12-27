@@ -377,7 +377,7 @@ private fun SheetSkeletonRows(skeleton: SheetSkeleton, what: String, tags: Sheet
             ) {
                 PocketIonSkeletonBox(
                     modifier = Modifier.size(width = PocketIonPopupSpec.greyTitle, height = spacing.s12),
-                    cornerRadius = spacing.s10 / 2,
+                    cornerRadius = spacing.s6,
                 )
             }
         }

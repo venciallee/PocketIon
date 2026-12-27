@@ -289,7 +289,7 @@ private fun PocketIonCapsuleButtonCore(
 
     val visualHeight = when (size) {
         PocketIonButtonSize.MEDIUM_56 -> metrics.buttonMediumHeight
-        PocketIonButtonSize.REGULAR_48 -> metrics.ctaHeight
+        PocketIonButtonSize.REGULAR_48 -> metrics.minTouchTarget
         PocketIonButtonSize.SMALL_40 -> metrics.buttonSmallHeight
     }
     val sidePadding = horizontalPadding ?: when (size) {
@@ -310,7 +310,7 @@ private fun PocketIonCapsuleButtonCore(
     // Half as high as one line, so that a second line doesn't make the corners rounder.
     val cornerRadius = when (size) {
         PocketIonButtonSize.MEDIUM_56 -> style.radii.buttonMedium
-        PocketIonButtonSize.REGULAR_48 -> metrics.ctaHeight / 2
+        PocketIonButtonSize.REGULAR_48 -> metrics.minTouchTarget / 2
         PocketIonButtonSize.SMALL_40 -> style.radii.buttonSmall
     }
 
@@ -433,7 +433,7 @@ fun PocketIonStatusPill(
 
     val pillContent: @Composable () -> Unit = {
         Row(
-            modifier = Modifier.padding(horizontal = spacing.s10, vertical = spacing.s4),
+            modifier = Modifier.padding(horizontal = spacing.s12, vertical = spacing.s4),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s6),
         ) {
@@ -520,13 +520,13 @@ fun PocketIonFilterPill(
     ) {
         Box(
             modifier = Modifier
-                .height(metrics.filterPillHeight)
+                .defaultMinSize(minHeight = metrics.filterPillHeight)
                 .padding(horizontal = metrics.filterPillHorizontalPadding),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = displayText,
-                style = style.typography.eyebrow,
+                style = style.typography.labelLarge,
                 color = fgColor,
                 maxLines = 1,
                 softWrap = false,
@@ -570,7 +570,7 @@ fun PocketIonOutlinedChip(
     ) {
         Row(
             modifier = Modifier
-                .height(style.metrics.filterPillHeight)
+                .defaultMinSize(minHeight = style.metrics.filterPillHeight)
                 .padding(start = spacing.s8, end = if (showDropdownChevron) spacing.s8 else spacing.s12),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s6),
@@ -617,7 +617,7 @@ fun PocketIonOutlinedChip(
 fun PocketIonFloatingGlassPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    height: Dp = LocalPocketIonStyle.current.metrics.toolbarPillHeight,
+    height: Dp = LocalPocketIonStyle.current.metrics.buttonSmallHeight,
     horizontalPadding: Dp = LocalPocketIonStyle.current.metrics.glassPillHorizontalPadding,
     contentDescription: String? = null,
     content: @Composable RowScope.() -> Unit,
@@ -687,7 +687,7 @@ fun PocketIonAttachmentChip(
     val height = if (useCapsuleShape) metrics.attachmentChipHeight else metrics.filterPillHeight
 
     Surface(
-        modifier = modifier.height(height),
+        modifier = modifier.defaultMinSize(minHeight = height),
         shape = shape,
         color = bgColor,
         border = BorderStroke(metrics.dividerThickness, borderColor),

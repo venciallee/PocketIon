@@ -247,18 +247,18 @@ struct NewProjectPage: View {
     }
 
     private var formContent: some View {
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.sectionGap) {
             runsOnSection
 
             if let activeTarget = effectiveRunsOn {
                 if activeTarget == .cloud {
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.sectionGap) {
                         cloudSourceSection
                         projectNameStackedCard
                     }
                     .transition(.opacity)
                 } else {
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.sectionGap) {
                         desktopSourceSection
                         projectNameStackedCard
                     }
@@ -290,7 +290,7 @@ struct NewProjectPage: View {
         let resolution = targetResolution
         let activeTarget = effectiveRunsOn
 
-        return VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
+        return VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
             PocketIonSectionEyebrow(lang.t("Runs on", "运行环境"))
 
             if !resolution.hasAnyAvailableTarget {
@@ -338,7 +338,7 @@ struct NewProjectPage: View {
                         }
                     }
                 }
-                .padding(3)
+                .padding(PocketIonSpacing.s2)
                 .background(AntigravityTheme.surfaceEffortTrack, in: Capsule())
             }
         }
@@ -361,9 +361,9 @@ struct NewProjectPage: View {
                 .foregroundStyle(isSelected ? AntigravityTheme.inkReading : AntigravityTheme.inkSecondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .padding(.horizontal, PocketIonSpacing.s10)
+                .padding(.horizontal, PocketIonSpacing.s12)
                 .frame(maxWidth: .infinity)
-                .frame(height: 32)
+                .frame(minHeight: PocketIonSpec.Button.chip)
                 .background {
                     if isSelected {
                         Capsule()
@@ -387,7 +387,7 @@ struct NewProjectPage: View {
         let hostName = selectedOnlineHost?.displayName
         let trimmedFolder = localFolderPath.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        return VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
+        return VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
             PocketIonSectionEyebrow(lang.t("Source", "来源"))
 
             PocketIonSheetSection {
@@ -483,7 +483,7 @@ struct NewProjectPage: View {
     // MARK: - What Cloud starts from
 
     private var cloudSourceSection: some View {
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
             PocketIonSectionEyebrow(PocketIonWords.sourceOptional(lang)) {
                 if sourceKind != .noResource {
                     Button {
@@ -590,7 +590,7 @@ struct NewProjectPage: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled(true)
                 }
-                .padding(.horizontal, PocketIonSpacing.s14)
+                .padding(.horizontal, PocketIonSpacing.s16)
                 .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
                 .pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())
                 .accessibilityIdentifier("repo-search-input")

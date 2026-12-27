@@ -11,7 +11,7 @@ struct MessagesLoadingBars: View {
 
     var body: some View {
         let scale = max(1, textScale)
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s28) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s24) {
             ForEach(0..<Self.turns, id: \.self) { turn in
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s20) {
                     WidthShareLayout(share: PocketIonSpec.Bars.titleWidths[turn], isTrailing: true) {

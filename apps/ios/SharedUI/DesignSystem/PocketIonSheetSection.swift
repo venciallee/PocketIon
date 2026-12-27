@@ -30,7 +30,7 @@ public struct PocketIonSheetSection<Rows: View, Trailing: View>: View {
 
     public var body: some View {
         PocketIonSheetBoxes(title, isOpen: isOpen, toggleIdentifier: toggleIdentifier) {
-            PocketIonGroupedCard(cornerRadius: PocketIonRadii.groupInSheet) {
+            PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
                 LazyVStack(alignment: .leading, spacing: 0) { rows }
                     .environment(\.pocketIonIsSheetRow, true)
             }
@@ -178,7 +178,7 @@ public extension View {
     /// line above it.
     func pocketIonSheetRow(lines: Int = 2, hasIcon: Bool = true, hasLine: Bool = true) -> some View {
         padding(.horizontal, PocketIonSpec.Distance.inset)
-            .padding(.vertical, PocketIonSpacing.s10)
+            .padding(.vertical, PocketIonSpacing.s12)
             .frame(maxWidth: .infinity, minHeight: lines > 1 ? PocketIonSpec.Row.two : PocketIonSpec.Row.one)
             .contentShape(Rectangle())
             .pocketIonSheetRowLine(hasIcon: hasIcon, isHidden: !hasLine)
@@ -265,7 +265,7 @@ public struct PocketIonSheetSkeleton: View {
                         .frame(minHeight: PocketIonTypography.Style.eyebrow.lineHeight)
                 }
 
-                PocketIonGroupedCard(cornerRadius: PocketIonRadii.groupInSheet) {
+                PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
                     ForEach(0..<PocketIonPopupSpec.skeletonRows, id: \.self) { index in
                         PocketIonSkeletonRow(index: index, lines: showsSecondLine ? 2 : 1, hasLead: showsIcon)
                             .pocketIonSheetRowLine(hasIcon: showsIcon)

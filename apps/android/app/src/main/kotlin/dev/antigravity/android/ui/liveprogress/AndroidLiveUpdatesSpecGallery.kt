@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.components.PocketIonBrandMark
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
@@ -114,13 +115,13 @@ fun AndroidLiveUpdatesSpecGallery(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = spacing.s20, vertical = spacing.s14),
+                .padding(horizontal = spacing.s20, vertical = spacing.s16),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Surface(
                 modifier = Modifier
-                    .height(spacing.s28)
+                    .height(28.dp)
                     .graphicsLayer {
                         scaleX = chipScale.value
                         scaleY = chipScale.value
@@ -130,7 +131,7 @@ fun AndroidLiveUpdatesSpecGallery(
                 color = colors.tonalButtonBackground,
             ) {
                 Row(
-                    modifier = Modifier.padding(start = spacing.s6, end = spacing.s10),
+                    modifier = Modifier.padding(start = spacing.s6, end = spacing.s12),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(spacing.s6),
                 ) {
@@ -138,7 +139,7 @@ fun AndroidLiveUpdatesSpecGallery(
                     PocketIonBrandMark(size = style.iconSizes.row, ringStops = null)
                     Text(
                         text = "$completedSteps/$totalSteps",
-                        style = type.monoEmphasis,
+                        style = type.mono12.copy(fontWeight = FontWeight.SemiBold),
                         color = colors.inkReading,
                         maxLines = 1,
                     )
@@ -147,7 +148,7 @@ fun AndroidLiveUpdatesSpecGallery(
 
             Text(
                 text = "9:41",
-                style = type.monoEmphasis,
+                style = type.mono12.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.inkReading,
                 maxLines = 1,
             )
@@ -158,6 +159,7 @@ fun AndroidLiveUpdatesSpecGallery(
         Text(
             text = "9:41",
             style = type.headlineMedium.copy(
+                // ui-standard-allow: android-text-size simulated Android lock screen clock in spec gallery
                 fontSize = 64.sp,
                 lineHeight = 72.sp,
                 fontWeight = FontWeight.Light,
@@ -176,7 +178,7 @@ fun AndroidLiveUpdatesSpecGallery(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        Spacer(modifier = Modifier.height(spacing.s28))
+        Spacer(modifier = Modifier.height(28.dp))
 
         // 3. Lock Screen Live Update Notification Stack (3 neutral cards, zero raw command text)
         Column(
@@ -196,8 +198,8 @@ fun AndroidLiveUpdatesSpecGallery(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = spacing.s16, vertical = spacing.s14),
-                    verticalArrangement = Arrangement.spacedBy(spacing.s10),
+                        .padding(horizontal = spacing.s16, vertical = spacing.s16),
+                    verticalArrangement = Arrangement.spacedBy(spacing.s8),
                 ) {
                     NotificationHeaderRow(
                         meta = "PocketIon · $hostName · now",
@@ -272,8 +274,8 @@ fun AndroidLiveUpdatesSpecGallery(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = spacing.s16, vertical = spacing.s14),
-                        verticalArrangement = Arrangement.spacedBy(spacing.s10),
+                            .padding(horizontal = spacing.s16, vertical = spacing.s16),
+                        verticalArrangement = Arrangement.spacedBy(spacing.s8),
                     ) {
                         NotificationHeaderRow(
                             meta = "PocketIon · $hostName · 2m",
@@ -318,7 +320,7 @@ fun AndroidLiveUpdatesSpecGallery(
                         .fillMaxWidth()
                         .padding(horizontal = spacing.s16, vertical = spacing.s12),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(spacing.s10),
+                    horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                 ) {
                     NotificationMiniBrandCircle()
                     Text(
@@ -387,7 +389,7 @@ private fun NotificationHeaderRow(meta: String) {
             imageVector = LineGlyphs.ChevronUp,
             contentDescription = null,
             tint = colors.inkSecondary,
-            modifier = Modifier.size(style.spacing.s14),
+            modifier = Modifier.size(14.dp),
         )
     }
 }

@@ -293,7 +293,7 @@ public struct AntigravityMarkdownView: View {
 
     private var markdownBody: some View {
         let blocks = MarkdownASTCache.parse(markdown)
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
             Group {
                 if blocks.isEmpty {
                     SafeChunkedPlainTextView(
@@ -620,7 +620,7 @@ internal struct MarkdownRenderedItemView: View {
             Rectangle()
                 .fill(AntigravityTheme.glassHairline)
                 .frame(height: 1)
-                .padding(.vertical, 8)
+                .padding(.vertical, PocketIonSpacing.s8)
                 .accessibilityHidden(true)
 
         case .mathBlock(_, let latex):
@@ -748,7 +748,7 @@ private struct MarkdownListItemView: View, Equatable {
                 }
             }
             .frame(width: 5, height: 5)
-            .padding(.leading, 4)
+            .padding(.leading, PocketIonSpacing.s4)
             .accessibilityHidden(true)
 
         case .ordered(let number):
@@ -807,7 +807,7 @@ private struct MarkdownPropertiesView: View {
         let scale = MarkdownTextStyle.cell.metrics(at: textSize).scale
         VStack(alignment: .leading, spacing: 0) {
             ForEach(entries) { entry in
-                HStack(alignment: .top, spacing: 16) {
+                HStack(alignment: .top, spacing: PocketIonSpacing.s16) {
                     Text(verbatim: entry.key)
                         .foregroundStyle(AntigravityTheme.inkMuted)
                         .frame(width: 72 * max(1, min(scale, 1.6)), alignment: .leading)
@@ -816,7 +816,7 @@ private struct MarkdownPropertiesView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .markdownText(.cell)
-                .padding(.vertical, 3)
+                .padding(.vertical, PocketIonSpacing.s2)
                 .accessibilityElement(children: .combine)
             }
         }

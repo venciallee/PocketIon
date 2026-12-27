@@ -213,13 +213,15 @@ extension EnvironmentValues {
 struct PocketIonSheetPresentation: ViewModifier {
     @Bindable var height: PocketIonSheetHeight
 
+    private static let keyboardInsetThreshold: CGFloat = 40
+
     func body(content: Content) -> some View {
         let resting = height.resting
         let isList = height.kind == .list
         content
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { inset in
                 // A keyboard counts as an inset too. The home indicator's strip is never this tall.
-                let isKeyboardUp = inset > PocketIonSpacing.s40
+                let isKeyboardUp = inset > Self.keyboardInsetThreshold
                 if height.isKeyboardUp != isKeyboardUp { height.isKeyboardUp = isKeyboardUp }
                 if !isKeyboardUp { height.homeIndicatorInset = inset }
             }

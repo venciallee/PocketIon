@@ -13,15 +13,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.components.PocketIonBannerTone
 import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
+import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.protocol.DesktopCompatibilityAction
 import dev.antigravity.shared.protocol.DesktopCompatibilityAssessment
 import dev.antigravity.shared.protocol.DesktopVersionSettingsStatus
-
-private val CompatAmber = Color(0xFFF59E0B)
-private val CompatEmerald = Color(0xFF10B981)
 
 /**
  * Strictly non-blocking top banner for bidirectional PC <-> Mobile version compatibility.
@@ -140,25 +139,28 @@ fun NeedsPcUpdateBadge(
     lang: AppLanguage,
     modifier: Modifier = Modifier,
 ) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
-        color = CompatAmber.copy(alpha = 0.14f),
+        shape = RoundedCornerShape(style.radii.codeBlock),
+        color = colors.slotAmber.copy(alpha = 0.14f),
     ) {
         Text(
             text = UeWords.needsUpdate(lang),
-            color = CompatAmber,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            style = style.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = colors.slotAmberText,
+            modifier = Modifier.padding(horizontal = style.spacing.s8, vertical = style.spacing.s4),
         )
     }
 }
 
-internal fun versionStatusColor(status: DesktopVersionSettingsStatus, fallbackInk: Color, fallbackSec: Color): Color =
-    when (status) {
-        DesktopVersionSettingsStatus.COMPATIBLE -> CompatEmerald
-        DesktopVersionSettingsStatus.UPDATE_PC -> CompatAmber
+internal fun versionStatusColor(status: DesktopVersionSettingsStatus, fallbackInk: Color, fallbackSec: Color): Color {
+    val colors = AntigravityDesignTokens.extendedColors()
+    return when (status) {
+        DesktopVersionSettingsStatus.COMPATIBLE -> colors.slotEmerald
+        DesktopVersionSettingsStatus.UPDATE_PC -> colors.slotAmber
         DesktopVersionSettingsStatus.UPDATE_APP -> fallbackInk
         DesktopVersionSettingsStatus.CHECK_VERSIONS -> fallbackSec
     }
+}

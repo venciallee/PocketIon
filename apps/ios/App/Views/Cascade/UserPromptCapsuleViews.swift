@@ -656,8 +656,8 @@ public struct QueuedDimmedUserBubbleView: View, Equatable {
             }
         }
         .multilineTextAlignment(.leading)
-        .padding(.horizontal, PocketIonSpacing.s14)
-        .padding(.vertical, PocketIonSpacing.s10)
+        .padding(.horizontal, PocketIonSpacing.s16)
+        .padding(.vertical, PocketIonSpacing.s12)
         .background(AntigravityTheme.surfaceBubble.opacity(opacity), in: Self.bubbleShape)
         .overlay {
             Self.bubbleShape

@@ -53,17 +53,17 @@ public struct AntigravityBackButton: View {
         Button(action: action) {
             Group {
                 if let labelText = trimmedTitle {
-                    HStack(spacing: 4) {
+                    HStack(spacing: PocketIonSpacing.s4) {
                         Image(systemName: "chevron.left")
-                            .font(.system(size: max(13, iconSize - 1.0), weight: iconWeight))
+                            .font(.system(size: max(PocketIonMetrics.IconSize.inline, iconSize - 1.0), weight: iconWeight))
                             .flipsForRightToLeftLayoutDirection(true)
                         Text(labelText)
-                            .font(.system(size: 15.5, weight: .medium))
+                            .pocketIonFont(.subheadSemibold)
                             .lineLimit(1)
                     }
                     .foregroundStyle(iconTint)
-                    .padding(.leading, 11)
-                    .padding(.trailing, 14)
+                    .padding(.leading, PocketIonSpacing.s12)
+                    .padding(.trailing, PocketIonSpacing.s16)
                     .frame(minHeight: diameter)
                     .antigravityLiquidGlass(in: Capsule(), isInteractive: true)
                 } else {

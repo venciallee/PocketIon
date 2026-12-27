@@ -771,7 +771,7 @@ private fun AutomationNotFound(
                 "This automation may have been deleted on another device.",
                 "该自动化可能已在其他设备上删除。",
             ),
-            style = style.typography.secondary,
+            style = style.typography.bodyMedium,
             color = style.colors.inkSecondary,
             modifier = Modifier.padding(horizontal = style.spacing.s24, vertical = style.spacing.s6),
         )
@@ -803,10 +803,10 @@ internal fun AutomationActionFeedback(error: String?, isAwaitingRunReport: Boole
             .fillMaxWidth()
             .clip(RoundedCornerShape(style.radii.card))
             .background(slotColor.copy(alpha = 0.12f))
-            .padding(horizontal = style.spacing.s12, vertical = style.spacing.s10)
+            .padding(horizontal = style.spacing.s16, vertical = style.spacing.s12)
             .testTag(if (hasError) "automation-detail-error" else "automation-detail-awaiting-run"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(style.spacing.s10),
+        horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
     ) {
         Icon(
             imageVector = if (hasError) Icons.Rounded.WarningAmber else Icons.Rounded.Schedule,
@@ -816,7 +816,7 @@ internal fun AutomationActionFeedback(error: String?, isAwaitingRunReport: Boole
         )
         Text(
             text = text,
-            style = style.typography.secondary,
+            style = style.typography.bodyMedium,
             color = colors.inkReading,
             modifier = Modifier.weight(1f),
         )
@@ -1013,10 +1013,10 @@ fun AutomationDetailScreen(
                                 haptics.changed(isPaused)
                                 togglePaused()
                             }
-                            .padding(end = spacing.s10)
+                            .padding(end = spacing.s12)
                             .testTag("btn-automation-pause-resume"),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(spacing.s10),
+                        horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                     ) {
                         PocketIonSwitch(
                             checked = !isPaused,
@@ -1237,7 +1237,7 @@ fun AutomationDetailScreen(
                                             )
                                             AutomationRunStatus.NEEDS_REVIEW -> StatusDot(
                                                 color = colors.slotAmber,
-                                                size = spacing.s10,
+                                                size = style.metrics.statusDotSize,
                                                 glow = false,
                                             )
                                             AutomationRunStatus.FAILED -> Icon(
@@ -1252,7 +1252,7 @@ fun AutomationDetailScreen(
                                             )
                                             AutomationRunStatus.RUNNING -> StatusDot(
                                                 color = colors.statusRunning,
-                                                size = spacing.s10,
+                                                size = style.metrics.statusDotSize,
                                                 glow = true,
                                             )
                                         }

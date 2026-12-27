@@ -408,7 +408,7 @@ private fun LinkField(state: PairingScannerState, actions: PairingScannerActions
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("input-remote-control-link"),
-            textStyle = style.typography.mono.copy(color = colors.inkReading),
+            textStyle = style.typography.mono14.copy(color = colors.inkReading),
             shape = RoundedCornerShape(style.radii.lg16),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = colors.surfaceInput,

@@ -410,7 +410,7 @@ public struct PocketIonFloatingProgressStrip: View {
 
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-        let cardContent = VStack(alignment: .leading, spacing: 7) {
+        let cardContent = VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
             HStack(spacing: PocketIonSpacing.sm) {
                 if showsSpinner {
                     PocketIonRingSpinner(size: PocketIonSpec.Ring.inline)
@@ -440,7 +440,7 @@ public struct PocketIonFloatingProgressStrip: View {
 
                 if let elapsedText, !elapsedText.isEmpty {
                     Text(elapsedText)
-                        .pocketIonFont(.mono, maxPointSize: 14)
+                        .pocketIonFont(.monoRegular, maxPointSize: 14)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .monospacedDigit()
                         .contentTransition(.numericText())
@@ -460,8 +460,7 @@ public struct PocketIonFloatingProgressStrip: View {
             }
         }
         .padding(.horizontal, PocketIonMetrics.GlassControl.pillHorizontalPadding)
-        .padding(.top, 9)
-        .padding(.bottom, 10)
+        .padding(.vertical, PocketIonSpacing.s12)
         .antigravityLiquidGlass(in: shape, isInteractive: onTap != nil)
 
         if let onTap {
@@ -563,7 +562,7 @@ public struct PocketIonSkeletonRow: View {
     }
 
     private var verticalPadding: CGFloat {
-        if isSheetRow { return PocketIonSpacing.s10 }
+        if isSheetRow { return PocketIonSpacing.s12 }
         return lines > 1 ? PocketIonSpacing.s8 : PocketIonSpacing.s6
     }
 

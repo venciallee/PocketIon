@@ -291,7 +291,7 @@ public struct UserPromptContextBubbleView: View {
                             store: store,
                             width: 210,
                             height: 150,
-                            cornerRadius: 16
+                            cornerRadius: PocketIonRadii.codeBlock
                         ) {
                             openImagePreview(
                                 ImagePreviewPresentation(
@@ -312,7 +312,7 @@ public struct UserPromptContextBubbleView: View {
                                         store: store,
                                         width: thumbnailSide,
                                         height: thumbnailSide,
-                                        cornerRadius: 14
+                                        cornerRadius: PocketIonRadii.codeBlock
                                     ) {
                                         openImagePreview(
                                             ImagePreviewPresentation(
@@ -330,7 +330,7 @@ public struct UserPromptContextBubbleView: View {
                 }
 
                 if longTextSplit.hasCards {
-                    VStack(alignment: .trailing, spacing: 6) {
+                    VStack(alignment: .trailing, spacing: PocketIonSpacing.s6) {
                         ForEach(longTextSplit.cards) { card in
                             let sourceId = "longtext-step-\(stepIndex ?? -1)-\(card.index)"
                             LongTextCardView(
@@ -347,7 +347,7 @@ public struct UserPromptContextBubbleView: View {
                 }
 
                 if hasTextBubbleBody {
-                    VStack(alignment: .leading, spacing: 7) {
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
                         if parsedPrompt.hasInlineCapsules {
                             UserPromptInlineTextView(
                                 parsed: parsedPrompt,
@@ -387,8 +387,8 @@ public struct UserPromptContextBubbleView: View {
                             }
                         }
                     }
-                    .padding(.horizontal, PocketIonSpacing.s14)
-                    .padding(.vertical, PocketIonSpacing.s10)
+                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .padding(.vertical, PocketIonSpacing.s12)
                     .background(
                         isDimmed
                             ? AntigravityTheme.surfaceBubble.opacity(bubbleOpacity)
@@ -410,7 +410,7 @@ public struct UserPromptContextBubbleView: View {
                             )
                         }
                         Text(queuedRetryStatusLabel(canSendNow: canSendNow))
-                            .font(.system(size: 12))
+                            .pocketIonFont(.caption1)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
 
                         if canSendNow, let store {
@@ -419,14 +419,14 @@ public struct UserPromptContextBubbleView: View {
                                 Task { await store.replayPendingOutboxNow() }
                             } label: {
                                 Text(lang.t("Send now", "立即发送"))
-                                    .font(.system(size: 12, weight: .semibold))
+                                    .pocketIonFont(.caption1Bold)
                                     .foregroundStyle(AntigravityTheme.inkReading)
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("btn-user-queued-send-now")
                         }
                     }
-                    .padding(.trailing, 2)
+                    .padding(.trailing, PocketIonSpacing.s2)
                     .accessibilityIdentifier("step-user-queued-badge")
                 }
 
@@ -435,11 +435,11 @@ public struct UserPromptContextBubbleView: View {
                 }
 
                 if deliveryStrategy == .nextInvocation && !isQueuedInOutbox && !isFailedSend {
-                    HStack(spacing: 4) {
+                    HStack(spacing: PocketIonSpacing.s4) {
                         Image(systemName: "bolt.fill")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .bold))
                         Text(lang.t("Steered · Next step", "已引导 · 下一步生效"))
-                            .font(.system(size: 11.5, weight: .medium))
+                            .pocketIonFont(.caption1Bold)
                     }
                     .foregroundStyle(PocketIonAccentSlot.amber.textColor)
                     .accessibilityIdentifier("step-user-steered-badge")
@@ -471,11 +471,11 @@ public struct UserPromptContextBubbleView: View {
         VStack(alignment: .trailing, spacing: PocketIonSpacing.s6) {
             HStack(spacing: PocketIonSpacing.s6) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
                     .foregroundStyle(PocketIonAccentSlot.coral.textColor)
 
                 Text(summaryLabel)
-                    .font(.system(size: 12))
+                    .pocketIonFont(.caption1)
                     .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                     .multilineTextAlignment(.trailing)
                     .lineLimit(2)
@@ -507,7 +507,7 @@ public struct UserPromptContextBubbleView: View {
                 }
             }
         }
-        .padding(.trailing, 2)
+        .padding(.trailing, PocketIonSpacing.s2)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("step-user-failed-actions")
     }
@@ -691,7 +691,7 @@ private struct AssistantMessageFooterRow: View {
                     .lineLimit(1)
                     .fixedSize()
                     .frame(minHeight: Self.buttonSize)
-                    .padding(.leading, 6)
+                    .padding(.leading, PocketIonSpacing.s6)
                     // The time isn't inside a button, so it grows with the text of the reply.
                     .dynamicTypeSize(textSize)
 
@@ -703,17 +703,17 @@ private struct AssistantMessageFooterRow: View {
 
             if showFeedbackToast {
                 Text(lang.t("Thanks for your feedback!", "感谢你的反馈！"))
-                    .font(.system(size: 12.5, weight: .regular))
+                    .pocketIonFont(.footnote)
                     .foregroundStyle(AntigravityTheme.inkReading)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, PocketIonSpacing.s12)
+                    .padding(.vertical, PocketIonSpacing.s8)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(AntigravityTheme.surfaceCard)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
                             .stroke(AntigravityTheme.glassHairline, lineWidth: 0.75)
                     )
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous))
                     .accessibilityIdentifier("toast-assistant-feedback-\(stepIndex)")
                     .transition(.opacity)
             }
@@ -804,25 +804,25 @@ public struct CollapsibleThoughtRowView: View {
 
                     if isStreaming {
                         Text(PocketIonWords.nowThinking(lang))
-                            .font(.system(size: 14, weight: .semibold))
+                            .pocketIonFont(.subheadSemibold)
                             .foregroundStyle(AntigravityTheme.inkReading)
                     } else {
                         Text(thoughtLabel)
-                            .font(.system(size: 14, weight: .semibold))
+                            .pocketIonFont(.subheadSemibold)
                             .foregroundStyle(AntigravityTheme.inkReading)
                     }
 
                     Spacer(minLength: PocketIonSpacing.s8)
 
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
                         .animation(AntigravityMotion.chevronRotate(reduceMotion: reduceMotion), value: isExpanded)
                 }
                 .padding(.leading, PocketIonSpacing.rowLeadingInset)
                 .padding(.trailing, PocketIonSpacing.rowTrailingInset)
-                .padding(.vertical, PocketIonSpacing.s10)
+                .padding(.vertical, PocketIonSpacing.s12)
                 .frame(minHeight: PocketIonSpacing.streamCardMinHeight)
                 .contentShape(Rectangle())
             }
@@ -840,7 +840,7 @@ public struct CollapsibleThoughtRowView: View {
                         AntigravityMarkdownView(markdown: reasoningSummary, variant: .thought, store: store)
                     } else if isStreaming {
                         Text(lang.t("Reading the project and planning the next steps…", "正在阅读项目并规划下一步…"))
-                            .font(.system(size: 13.5))
+                            .pocketIonFont(.footnote)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                     }
                 }
@@ -941,16 +941,17 @@ public struct SevenSegmentTaskProgressCardView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
             HStack(spacing: PocketIonSpacing.s8) {
                 Text(headerTitle)
-                    .font(.system(size: 14, weight: .bold))
+                    .pocketIonFont(.subheadSemibold)
+                    .fontWeight(.bold)
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .lineLimit(2)
                 Spacer(minLength: PocketIonSpacing.s6)
                 if !elapsedLabel.isEmpty {
                     Text(elapsedLabel)
-                        .font(.system(size: 12.5, weight: .regular, design: .monospaced))
+                        .pocketIonFont(.monoRegular)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                 }
             }
@@ -967,36 +968,36 @@ public struct SevenSegmentTaskProgressCardView: View {
 
             if isStaticShowcaseMode {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-                    HStack(spacing: PocketIonSpacing.s10) {
+                    HStack(spacing: PocketIonSpacing.s8) {
                         Image(systemName: "checkmark")
-                            .font(.system(size: 11.5, weight: .bold))
+                            .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .bold))
                             .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
                             .frame(width: 14)
                         Text("Wire limiter into router")
-                            .font(.system(size: 13.5))
+                            .pocketIonFont(.footnote)
                             .foregroundStyle(AntigravityTheme.inkReading)
                         Spacer()
                     }
 
-                    HStack(spacing: PocketIonSpacing.s10) {
+                    HStack(spacing: PocketIonSpacing.s8) {
                         Image(systemName: "checkmark")
-                            .font(.system(size: 11.5, weight: .bold))
+                            .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .bold))
                             .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
                             .frame(width: 14)
                         Text("go test ./internal/...")
-                            .font(.system(size: 13, design: .monospaced))
+                            .pocketIonFont(.monoRegular)
                             .foregroundStyle(AntigravityTheme.inkReading)
                         Spacer()
                         Text("42 passed")
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .pocketIonFont(.footnoteSemibold)
                             .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
                     }
 
-                    HStack(spacing: PocketIonSpacing.s10) {
+                    HStack(spacing: PocketIonSpacing.s8) {
                         PocketIonStatusDot(slot: .amber, diameter: 8)
                             .frame(width: 14)
                         Text("Load test with vegeta")
-                            .font(.system(size: 13.5, weight: .semibold))
+                            .pocketIonFont(.footnoteSemibold)
                             .foregroundStyle(PocketIonAccentSlot.amber.textColor)
                         Spacer()
                     }
@@ -1004,19 +1005,16 @@ public struct SevenSegmentTaskProgressCardView: View {
             } else if let checklist, !checklist.isEmpty {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                     ForEach(checklist) { item in
-                        HStack(spacing: PocketIonSpacing.s10) {
+                        HStack(spacing: PocketIonSpacing.s8) {
                             checklistStatusIcon(for: item.status)
                             Text(item.title)
-                                .font(.system(
-                                    size: 13.5,
-                                    weight: (item.status == .waiting || item.status == .inProgress) ? .semibold : .regular
-                                ))
+                                .pocketIonFont((item.status == .waiting || item.status == .inProgress) ? .footnoteSemibold : .footnote)
                                 .foregroundStyle(checklistTextColor(for: item.status))
                                 .lineLimit(2)
                             Spacer()
                             if let badge = item.trailingBadge, !badge.isEmpty {
                                 Text(badge)
-                                    .font(.system(size: 12, weight: .semibold))
+                                    .pocketIonFont(.caption1Bold)
                                     .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
                             }
                         }
@@ -1032,7 +1030,7 @@ public struct SevenSegmentTaskProgressCardView: View {
                                 respectsShowDelay: false
                             )
                             Text(status)
-                                .font(.system(size: 13.5, weight: .semibold))
+                                .pocketIonFont(.footnoteSemibold)
                                 .foregroundStyle(AntigravityTheme.inkReading)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -1041,7 +1039,7 @@ public struct SevenSegmentTaskProgressCardView: View {
                        !summary.isEmpty,
                        summary != taskStatus?.trimmingCharacters(in: .whitespacesAndNewlines) {
                         Text(summary)
-                            .font(.system(size: 13))
+                            .pocketIonFont(.footnote)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -1067,7 +1065,7 @@ public struct SevenSegmentTaskProgressCardView: View {
         switch status {
         case .done:
             Image(systemName: "checkmark")
-                .font(.system(size: 11.5, weight: .bold))
+                .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .bold))
                 .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
                 .frame(width: 14)
         case .waiting:
@@ -1169,7 +1167,7 @@ public struct InlineCommandApprovalCardView: View {
                 isMonospaced: true,
                 lineSpacing: 3.5,
                 horizontalPadding: PocketIonSpacing.s12,
-                verticalPadding: PocketIonSpacing.s10,
+                verticalPadding: PocketIonSpacing.s12,
                 maxHeight: .infinity,
                 maxCollapsedLines: lineMetrics.shouldCollapse ? ApprovalCodeWellMetrics.maxCollapsedLines : nil,
                 showsContainerChrome: true
@@ -1695,7 +1693,7 @@ private struct StepsRailSentenceLineView: View {
             }
 
             if (diffAdditions > 0 || diffDeletions > 0) && !isSkipped {
-                HStack(spacing: 4) {
+                HStack(spacing: PocketIonSpacing.s4) {
                     if diffAdditions > 0 {
                         Text("+\(diffAdditions)")
                             .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
@@ -2280,7 +2278,7 @@ private struct ExecutedCommandExpandableView: View {
     private var detailBox: some View {
         if isExpanded {
             let tail = outputTail
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
                 Text("$ \(sanitizedCommandLine)")
                     .font(.caption.monospaced())
                     .foregroundStyle(AntigravityTheme.inkLabel)
@@ -2290,7 +2288,7 @@ private struct ExecutedCommandExpandableView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                 if !tail.tailLines.isEmpty {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                         if tail.hiddenAboveCount > 0 {
                             Text(
                                 lang.t(
@@ -2300,7 +2298,7 @@ private struct ExecutedCommandExpandableView: View {
                             )
                             .font(.caption.monospaced())
                             .foregroundStyle(AntigravityTheme.inkMuted)
-                            .padding(.bottom, 2)
+                            .padding(.bottom, PocketIonSpacing.s2)
                         }
                         ForEach(tail.tailLines.indices, id: \.self) { idx in
                             let line = tail.tailLines[idx]
@@ -2314,7 +2312,7 @@ private struct ExecutedCommandExpandableView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                HStack(spacing: 14) {
+                HStack(spacing: PocketIonSpacing.s12) {
                     Button {
                         MarkdownClipboardHelper.copyText(command.commandLine)
                         didCopyCommand = true
@@ -2323,7 +2321,7 @@ private struct ExecutedCommandExpandableView: View {
                             didCopyCommand = false
                         }
                     } label: {
-                        HStack(spacing: 4) {
+                        HStack(spacing: PocketIonSpacing.s4) {
                             Image(systemName: didCopyCommand ? "checkmark" : "doc.on.doc")
                                 .font(.caption.weight(.semibold))
                             Text(didCopyCommand ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"))
@@ -2341,7 +2339,7 @@ private struct ExecutedCommandExpandableView: View {
                         Button {
                             onOpenFullScreen()
                         } label: {
-                            HStack(spacing: 4) {
+                            HStack(spacing: PocketIonSpacing.s4) {
                                 Image(systemName: "arrow.up.left.and.arrow.down.right")
                                     .font(.caption.weight(.semibold))
                                 Text(lang.t("Full screen", "全屏"))
@@ -2355,16 +2353,16 @@ private struct ExecutedCommandExpandableView: View {
                     Spacer(minLength: 0)
                 }
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 9)
+            .padding(.horizontal, PocketIonSpacing.s12)
+            .padding(.vertical, PocketIonSpacing.s8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(AntigravityTheme.surfaceCodeBlock, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(AntigravityTheme.surfaceCodeBlock, in: RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
                     .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
             )
             .padding(.leading, StepsRailMetrics.textLeadingFromGutter)
-            .padding(.bottom, 8)
+            .padding(.bottom, PocketIonSpacing.s8)
             .transition(.opacity.animation(AntigravityMotion.fade(0.15, reduceMotion: reduceMotion)))
         }
     }
@@ -2494,8 +2492,8 @@ public struct CommandOutputFullScreenSheetView: View {
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, PocketIonSpec.Distance.inset)
-                .padding(.top, index == 0 ? PocketIonSpacing.s10 : PocketIonSpacing.s2)
-                .padding(.bottom, index == lines.count - 1 ? PocketIonSpacing.s10 : 0)
+                .padding(.top, index == 0 ? PocketIonSpacing.s12 : PocketIonSpacing.s2)
+                .padding(.bottom, index == lines.count - 1 ? PocketIonSpacing.s12 : 0)
         }
     }
 
@@ -2831,6 +2829,7 @@ private struct StepPlanListView: View {
 
     private func glyph(_ systemName: String, color: Color, scale: CGFloat) -> some View {
         Image(systemName: systemName)
+            // ui-standard-allow: ios-icon-size miniature glyph inside step-rail bullet circle
             .font(.system(size: 7 * scale, weight: .bold))
             .foregroundStyle(color)
     }
@@ -3139,7 +3138,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, StepsRailMetrics.textLeadingFromGutter)
-                        .padding(.bottom, 8)
+                        .padding(.bottom, PocketIonSpacing.s8)
                         .transition(.opacity.animation(AntigravityMotion.fade(0.15, reduceMotion: reduceMotion)))
                 }
             }
@@ -3200,7 +3199,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, StepsRailMetrics.textLeadingFromGutter)
-                        .padding(.bottom, 8)
+                        .padding(.bottom, PocketIonSpacing.s8)
                         .transition(.opacity.animation(AntigravityMotion.fade(0.15, reduceMotion: reduceMotion)))
                 }
             }
@@ -3346,7 +3345,7 @@ public struct CascadeStepCellView: View {
             )
         }()
         let effectiveWaitingReq = isActiveWaiting ? step.effectiveRequestedInteraction : nil
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
             switch step.type {
             case .userInput:
                 let matchedFailedSend: PersistedFailedSendRecord? = {
@@ -3548,8 +3547,8 @@ public struct CascadeStepCellView: View {
                         }
                     )
                     // With its 34 row it takes the 52 of a work line, its words on the same height.
-                    .padding(.top, 13)
-                    .padding(.bottom, 5)
+                    .padding(.top, PocketIonSpacing.s12)
+                    .padding(.bottom, PocketIonSpacing.s6)
                 }
 
             case .codeAction:
@@ -3576,18 +3575,18 @@ public struct CascadeStepCellView: View {
                                     size: 20,
                                     style: .neutralCapsule
                                 )
-                                VStack(alignment: .leading, spacing: 2) {
+                                VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                                     Text(
                                         ca.hasResolvedFilePath
                                             ? lang.t("Edited \(ca.fileName)", "已编辑 \(ca.fileName)")
                                             : lang.t("Edited file", "已编辑文件")
                                     )
-                                    .font(.system(size: 14, weight: .semibold))
+                                    .pocketIonFont(.subheadSemibold)
                                     .foregroundStyle(AntigravityTheme.inkReading)
                                     .lineLimit(1)
                                     if let dirSubtitle {
                                         Text(dirSubtitle)
-                                            .font(.system(size: 12, design: .monospaced))
+                                            .pocketIonFont(.monoSmall)
                                             .foregroundStyle(AntigravityTheme.inkSecondary)
                                             .lineLimit(1)
                                             .truncationMode(.middle)
@@ -3595,7 +3594,7 @@ public struct CascadeStepCellView: View {
                                 }
                                 Spacer(minLength: PocketIonSpacing.s6)
                                 if ca.additions > 0 || ca.deletions > 0 {
-                                    HStack(spacing: 4) {
+                                    HStack(spacing: PocketIonSpacing.s4) {
                                         if ca.additions > 0 {
                                             Text("+\(ca.additions)")
                                                 .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
@@ -3605,15 +3604,16 @@ public struct CascadeStepCellView: View {
                                                 .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                                         }
                                     }
-                                    .font(.system(size: 12.5, weight: .medium, design: .monospaced))
+                                    .pocketIonFont(.monoRegular)
+                                    .fontWeight(.medium)
                                 }
                                 Image(systemName: "chevron.right")
-                                    .font(.system(size: 12, weight: .semibold))
+                                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
                                     .foregroundStyle(AntigravityTheme.inkMuted)
                             }
                             .padding(.leading, PocketIonSpacing.rowLeadingInset)
                             .padding(.trailing, PocketIonSpacing.rowTrailingInset)
-                            .padding(.vertical, PocketIonSpacing.s10)
+                            .padding(.vertical, PocketIonSpacing.s12)
                             .frame(minHeight: PocketIonSpacing.streamCardMinHeight)
                             .contentShape(Rectangle())
                         }
@@ -3692,19 +3692,19 @@ public struct CascadeStepCellView: View {
                 if !step.isWaitingForUser,
                    let summary = step.displayToolSummary,
                    !summary.isEmpty {
-                    HStack(spacing: 8) {
+                    HStack(spacing: PocketIonSpacing.s8) {
                         Image(systemName: "wrench.and.screwdriver")
-                            .font(.system(size: 12))
+                            .font(.system(size: PocketIonMetrics.IconSize.inline))
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                         Text(summary)
-                            .font(.system(size: 13))
+                            .pocketIonFont(.footnote)
                             .foregroundStyle(AntigravityTheme.inkReading)
                             .lineLimit(2)
                         Spacer()
                     }
-                    .padding(10)
+                    .padding(PocketIonSpacing.s12)
                     .background(AntigravityTheme.surfaceCard)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous))
                 }
 
             default:
@@ -3714,19 +3714,19 @@ public struct CascadeStepCellView: View {
                     if !step.isWaitingForUser,
                        let summary = step.displayToolSummary,
                        !summary.isEmpty {
-                        HStack(spacing: 8) {
+                        HStack(spacing: PocketIonSpacing.s8) {
                             Image(systemName: "wrench.and.screwdriver")
-                                .font(.system(size: 12))
+                                .font(.system(size: PocketIonMetrics.IconSize.inline))
                                 .foregroundStyle(AntigravityTheme.inkSecondary)
                             Text(summary)
-                                .font(.system(size: 13))
+                                .pocketIonFont(.footnote)
                                 .foregroundStyle(AntigravityTheme.inkReading)
                                 .lineLimit(2)
                             Spacer()
                         }
-                        .padding(10)
+                        .padding(PocketIonSpacing.s12)
                         .background(AntigravityTheme.surfaceCard)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous))
                     }
                 } else if let prose = step.plannerResponse?.response, !prose.isEmpty {
                     VStack(alignment: .leading, spacing: 0) {
@@ -3910,23 +3910,23 @@ private struct ErrorMessageStepCardView: View {
     }
 
     private var compactRecoveredErrorBody: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
             Button {
                 withAnimation(AntigravityMotion.contentCrossfade(reduceMotion: reduceMotion)) {
                     isCompactExpanded.toggle()
                 }
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: PocketIonSpacing.s6) {
                     Image(systemName: "exclamationmark.circle")
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .medium))
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                     Text(collapsedSummaryLine)
-                        .font(.system(size: 13, weight: .regular))
+                        .pocketIonFont(.footnote)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Image(systemName: isCompactExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                     Spacer(minLength: 0)
                 }
@@ -3937,38 +3937,38 @@ private struct ErrorMessageStepCardView: View {
             .accessibilityIdentifier("row-step-error-collapsed-\(step.stepIndex)")
 
             if isCompactExpanded {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                     if let message = primaryMessage {
                         AntigravityMarkdownView(markdown: message, variant: .thought, store: store)
                     } else {
                         Text(fallbackErrorText)
-                            .font(.system(size: 13))
+                            .pocketIonFont(.footnote)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
                     if let reason = shortReason {
                         Text(reason)
-                            .font(.system(size: 12.5))
+                            .pocketIonFont(.footnote)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
                     detailDisclosureBlock
 
-                    HStack(spacing: 8) {
+                    HStack(spacing: PocketIonSpacing.s8) {
                         copyDebugInfoButton
-                        Spacer(minLength: 4)
+                        Spacer(minLength: PocketIonSpacing.s4)
                     }
                 }
-                .padding(10)
+                .padding(PocketIonSpacing.s12)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(AntigravityTheme.surfaceCard)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
                         .stroke(AntigravityTheme.glassHairline, lineWidth: 1)
                 )
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous))
             }
         }
         .accessibilityElement(children: .contain)
@@ -4000,7 +4000,7 @@ private struct ErrorMessageStepCardView: View {
                     }
                 } label: {
                     Text(coralStoppedErrorLine)
-                        .font(.system(size: 13, weight: .regular))
+                        .pocketIonFont(.footnote)
                         .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                         .lineLimit(isDetailExpanded ? nil : 2)
                         .truncationMode(.tail)
@@ -4017,7 +4017,8 @@ private struct ErrorMessageStepCardView: View {
                         store.retryErrorTurn(forErrorStepIndex: step.stepIndex)
                     } label: {
                         Text(PocketIonWords.retry(lang))
-                            .font(.system(size: 13, weight: .bold))
+                            .pocketIonFont(.footnoteSemibold)
+                            .fontWeight(.bold)
                             .foregroundStyle(AntigravityTheme.inkReading)
                             .frame(minHeight: 28)
                     }
@@ -4031,14 +4032,15 @@ private struct ErrorMessageStepCardView: View {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                     if let reason = shortReason {
                         Text(reason)
-                            .font(.system(size: 12))
+                            .pocketIonFont(.caption1)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
                     if let errId = errorIdLabel {
                         Text(lang.t("Error ID: \(errId)", "错误 ID：\(errId)"))
-                            .font(.system(size: 11, design: .monospaced))
+                            .pocketIonFont(.caption2)
+                            .monospaced()
                             .foregroundStyle(AntigravityTheme.inkMuted)
                             .textSelection(.enabled)
                     }
@@ -4046,7 +4048,7 @@ private struct ErrorMessageStepCardView: View {
                     if let detail = detailText {
                         ScrollView(.vertical, showsIndicators: true) {
                             Text(detail)
-                                .font(.system(size: 11.5, design: .monospaced))
+                                .pocketIonFont(.monoSmall)
                                 .foregroundStyle(AntigravityTheme.inkSecondary)
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -4055,10 +4057,10 @@ private struct ErrorMessageStepCardView: View {
                         .frame(maxHeight: 200)
                         .background(
                             AntigravityTheme.surfaceCodeBlock,
-                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            in: RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
                                 .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
                         )
                     }
@@ -4071,7 +4073,7 @@ private struct ErrorMessageStepCardView: View {
                 .accessibilityIdentifier("panel-step-error-details-\(step.stepIndex)")
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, PocketIonSpacing.s2)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("step-error-\(step.stepIndex)")
@@ -4085,13 +4087,13 @@ private struct ErrorMessageStepCardView: View {
                     isDetailExpanded.toggle()
                 }
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: PocketIonSpacing.s4) {
                     Text(isDetailExpanded
                          ? lang.t("Hide details", "收起详情")
                          : lang.t("Show details", "查看详情"))
-                        .font(.system(size: 12, weight: .medium))
+                        .pocketIonFont(.caption1Bold)
                     Image(systemName: isDetailExpanded ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
                 }
                 .foregroundStyle(AntigravityTheme.inkSecondary)
             }
@@ -4100,14 +4102,14 @@ private struct ErrorMessageStepCardView: View {
             if isDetailExpanded {
                 ScrollView(.vertical, showsIndicators: true) {
                     Text(detail)
-                        .font(.system(size: 11.5, design: .monospaced))
+                        .pocketIonFont(.monoSmall)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(8)
+                        .padding(PocketIonSpacing.s8)
                 }
                 .frame(maxHeight: 200)
-                .background(AntigravityTheme.surfaceCodeBlock, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(AntigravityTheme.surfaceCodeBlock, in: RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous))
             }
         }
     }
@@ -4116,17 +4118,17 @@ private struct ErrorMessageStepCardView: View {
         Button {
             copyDebugInfo()
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: PocketIonSpacing.s4) {
                 Image(systemName: didCopyDebugInfo ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
                 Text(didCopyDebugInfo
                      ? lang.t("Copied", "已复制")
                      : lang.t("Copy debug info", "复制诊断信息"))
-                    .font(.system(size: 11.5, weight: .medium))
+                    .pocketIonFont(.caption1Bold)
             }
             .foregroundStyle(AntigravityTheme.inkSecondary)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
+            .padding(.horizontal, PocketIonSpacing.s8)
+            .padding(.vertical, PocketIonSpacing.s4)
             .background(AntigravityTheme.surfaceSubtleBox, in: Capsule())
             .overlay(
                 Capsule()

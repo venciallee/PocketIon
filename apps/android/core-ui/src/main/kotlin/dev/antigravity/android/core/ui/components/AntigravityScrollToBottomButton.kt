@@ -308,9 +308,9 @@ fun AntigravityScrollToBottomButton(
                 },
             ) {
                 Row(
-                    modifier = Modifier.padding(end = 6.dp),
+                    modifier = Modifier.padding(end = style.spacing.s6),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(style.spacing.s4),
                 ) {
                     Box(
                         modifier = Modifier
@@ -328,7 +328,7 @@ fun AntigravityScrollToBottomButton(
                     ) { labelText ->
                         Text(
                             text = labelText,
-                            style = style.typography.secondary.copy(fontWeight = FontWeight.SemiBold),
+                            style = style.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                             color = colors.accentPeriwinkle,
                             maxLines = 1,
                             softWrap = false,

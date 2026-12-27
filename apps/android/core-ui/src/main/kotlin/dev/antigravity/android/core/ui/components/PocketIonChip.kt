@@ -5,7 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
@@ -26,7 +26,7 @@ fun PocketIonChip(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     enabled: Boolean = true,
-    contentPadding: PaddingValues = PaddingValues(horizontal = 13.dp),
+    contentPadding: PaddingValues = PaddingValues(horizontal = LocalPocketIonStyle.current.metrics.filterPillHorizontalPadding),
     content: @Composable RowScope.() -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
@@ -34,7 +34,7 @@ fun PocketIonChip(
     Surface(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(style.spacing.s32),
+        modifier = modifier.defaultMinSize(minHeight = style.metrics.filterPillHeight),
         shape = RoundedCornerShape(style.radii.sm8),
         color = if (selected) colors.tonalButtonBackground else Color.Transparent,
         contentColor = colors.inkReading,

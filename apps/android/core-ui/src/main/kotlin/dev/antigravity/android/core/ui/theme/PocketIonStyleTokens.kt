@@ -196,57 +196,12 @@ data class PocketIonTypographyScale(
     ),
 
     // Semantic v2 cross-board & Monospace convenience tokens (Boards 001, 002, 005)
-    /** 28sp / 700 Bold — hero display title ("Pick up?"). */
-    val title: TextStyle = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 28.sp,
-        lineHeight = 34.sp,
-        letterSpacing = (-0.4).sp,
-    ),
-    /** 17sp / 600 SemiBold — confirmation headline ("Run this command?"). */
-    val headline: TextStyle = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 17.sp,
-        lineHeight = 23.sp,
-        letterSpacing = (-0.2).sp,
-    ),
     /** 16sp / 400 Normal — Android M3 list row primary label (Board 005 / v2-ds-standard). */
     val rowTitle: TextStyle = bodyLarge,
     /** 14sp / 400 Normal — Android M3 two-line list row subtitle (v2-ds-standard). */
     val rowSubtitle: TextStyle = bodyMedium,
     /** 16sp / 400 Normal — Chat reading prose (v2-ds-standard Android bodyLarge). */
     val body: TextStyle = bodyLarge,
-    /** 15sp / 600 SemiBold — emphasized labels & compact rows. */
-    val bodyEmphasis: TextStyle = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 15.sp,
-        lineHeight = 21.sp,
-    ),
-    /** 13sp / 400 Normal — compact secondary metadata. */
-    val secondary: TextStyle = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
-    ),
-    /** 13sp / 600 SemiBold — section eyebrows & filter pills (Board 001 / v2-ds-standard). */
-    val eyebrow: TextStyle = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
-    ),
-    /** 12sp / 600 SemiBold — uppercase section headers. */
-    val sectionCaption: TextStyle = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.4.sp,
-    ),
     /** 12sp / 400 Monospace — compact code & attachment chip filenames (`Roboto Mono 12–14`). */
     val mono12: TextStyle = TextStyle(
         fontFamily = FontFamily.Monospace,
@@ -254,34 +209,12 @@ data class PocketIonTypographyScale(
         fontSize = 12.sp,
         lineHeight = 16.sp,
     ),
-    /** 13sp / 400 Monospace — default shell commands, file paths, code blocks (`Roboto Mono 12–14`). */
-    val mono: TextStyle = TextStyle(
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.Normal,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
-    ),
-    /** 14sp / 400 Monospace — expanded command & diff reader (`Roboto Mono 12–14`). */
+    /** 14sp / 400 Monospace — code, shell commands, file paths & diff reader (`Roboto Mono 12–14`). */
     val mono14: TextStyle = TextStyle(
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
         lineHeight = 20.sp,
-    ),
-    /** 12.5sp / 600 Monospace — diff +/- counters, step counters, chip filenames (Board 002). */
-    val monoEmphasis: TextStyle = TextStyle(
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 12.5.sp,
-        lineHeight = 17.sp,
-    ),
-    /** 11sp / 500 Monospace — compact timestamps, risk badges & line numbers (never below 11sp). */
-    val monoCompact: TextStyle = TextStyle(
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.2.sp,
     ),
     /** From this text size setting on, the largest before those for accessibility, a title may take a second line. */
     val largeTextFrom: Float = 1.3f,
@@ -317,27 +250,22 @@ data class PocketIonIconSizes(
 /**
  * Centralized PocketIon v2 spacing & row-rhythm specification (`v2-ds-standard` + Board 005).
  *
- * Canonical step scale: `2 · 4 · 6 · 8 · 10 · 12 · 14 · 16 · 20 · 24 · 28 · 32 · 40 · 48 dp`.
+ * Allowed distances: `2 · 4 · 6 · 8 · 12 · 16 · 20 · 24 · 32 dp`.
  * Guarantees a single consistent leading slot per stack so text edges always align vertically
  * and no icon ever touches a card edge. What `specs/ue/ue-spec.json` has comes from there.
  */
 @Immutable
 data class PocketIonSpacing(
-    // Canonical 14-step scale (`v2-ds-standard`)
+    // Canonical 9-step scale (`v2-ds-standard`)
     val s2: Dp = 2.dp,
     val s4: Dp = 4.dp,
     val s6: Dp = 6.dp,
     val s8: Dp = 8.dp,
-    val s10: Dp = 10.dp,
     val s12: Dp = 12.dp,
-    val s14: Dp = 14.dp,
     val s16: Dp = 16.dp,
     val s20: Dp = 20.dp,
     val s24: Dp = 24.dp,
-    val s28: Dp = 28.dp,
     val s32: Dp = 32.dp,
-    val s40: Dp = 40.dp,
-    val s48: Dp = 48.dp,
 
     // Semantic aliases
     val xxs: Dp = 2.dp,
@@ -369,20 +297,8 @@ data class PocketIonSpacing(
     val androidRowTwoLineHeight: Dp = UeSpec.Row.TWO.dp,
     /** Segmented M3 list items use 2dp gaps instead of hairline dividers (Board 005). */
     val androidSegmentedRowGap: Dp = 2.dp,
-
-    // Compact Grouped-Card / Capsule Row Rhythm (Board 001 + Board 002 + Board 005)
-    val compactRowLeadingInset: Dp = 16.dp,
-    val compactRowLeadSlotWidth: Dp = 34.dp,
-    val compactRowLeadToTextGap: Dp = 12.dp,
-    val compactRowTextToTrailingGap: Dp = 12.dp,
-    val compactRowTrailingInset: Dp = 14.dp,
-    val compactRowTrailingButtonInset: Dp = 16.dp,
-    /** Hairline divider inset = 16 + 34 + 12 = 62dp (Board 002 + Board 005). */
-    val compactRowDividerInset: Dp = 62.dp,
-    val compactRowSingleLineHeight: Dp = 54.dp,
-    val compactRowTwoLineHeight: Dp = 60.dp,
     val streamCardMinHeight: Dp = 52.dp,
-    val streamCardVerticalPadding: Dp = 10.dp,
+    val streamCardVerticalPadding: Dp = 12.dp,
 )
 
 /**
@@ -407,8 +323,6 @@ data class PocketIonRadii(
     val capsule: Dp = 100.dp,
     /** A box: grouped content cards on Android (`v2-ds-standard`). */
     val card: Dp = UeSpec.Corner.BOX.dp,
-    /** Segmented Android M3 list item card corner radius (Board 005: 16dp). */
-    val segmentedRow: Dp = 16.dp,
     /** Bottom sheet / floating modal sheet corner radius (`v2-ds-standard`). */
     val sheet: Dp = UeSpec.Corner.SHEET.dp,
     /** Modal navigation drawer trailing corner radius. */
@@ -417,12 +331,10 @@ data class PocketIonRadii(
     val composerPill: Dp = UeSpec.Composer.CORNER.dp,
     /** Inline Android chip corner radius (Board 001: 8dp Android). */
     val chip: Dp = 8.dp,
-    /** 30dp floating glass-on-glass attachment chip radius (`v2-ds-standard`: 15dp). */
-    val attachmentChip: Dp = 15.dp,
+    /** Attachment chip: half its height (`UeSpec.Button.CHIP / 2` = 16dp). */
+    val attachmentChip: Dp = UeSpec.Button.CHIP.dp / 2,
     /** Filter pill: half its height. */
     val filterPill: Dp = UeSpec.Button.CHIP.dp / 2,
-    /** 36dp toolbar glass pill radius (`v2-ds-standard`: 18dp). */
-    val toolbarPill: Dp = 18.dp,
     /** Button in a row or a card: half its height. */
     val buttonSmall: Dp = UeSpec.Button.ROW.dp / 2,
     /** Full-width button: half its height. */
@@ -433,8 +345,6 @@ data class PocketIonRadii(
     val iconCapsule: Dp = 14.dp,
     /** Code / terminal command block, a picture. */
     val codeBlock: Dp = UeSpec.Corner.CONTENT.dp,
-    /** Popover / dropdown menu corner radius. */
-    val popover: Dp = 18.dp,
     /** Predictive back gesture corner radius (Board 155: 28dp). */
     val predictiveBack: Dp = 28.dp,
     /** Floating Action Button corner radius. */
@@ -446,7 +356,7 @@ data class PocketIonRadii(
  */
 @Immutable
 data class PocketIonComponentMetrics(
-    // Accessible touch target baseline (Android Material 3)
+    // Accessible touch target baseline (Android Material 3): 48dp in a bar
     val minTouchTarget: Dp = UeSpec.Button.BAR.dp,
 
     // Android M3 Expressive Round Buttons (`v2-ds-standard`)
@@ -471,27 +381,20 @@ data class PocketIonComponentMetrics(
     val androidIconBoxFileGlyphSize: Dp = 22.dp,
     val androidIconBoxWideGlyphSize: Dp = 29.dp,
 
-    // Filter Pill & Floating Glass Controls (`v2-ds-standard` + Board 002)
+    // Filter Pill & Floating Controls (`v2-ds-standard` + Board 002)
     /** Filter pill ("All 8" / "Docs 3", `v2-ds-standard`). */
     val filterPillHeight: Dp = UeSpec.Button.CHIP.dp,
-    val filterPillHorizontalPadding: Dp = 13.dp,
-    /** 36dp floating glass toolbar pill ("MacBook Pro", `+128 −14`, `v2-ds-standard`: height 36, padH 14, r18). */
-    val toolbarPillHeight: Dp = 36.dp,
-    val glassPillHeight: Dp = 40.dp,
-    val glassDiffPillHeight: Dp = 36.dp,
-    val glassDonePillHeight: Dp = 38.dp,
-    val glassPillHorizontalPadding: Dp = 14.dp,
+    val filterPillHorizontalPadding: Dp = 12.dp,
+    val glassPillHorizontalPadding: Dp = 16.dp,
     val glassBorderWidth: Dp = 1.dp,
 
-    // Legacy / Cross-Platform Capsule CTA Aliases
-    val ctaHeight: Dp = 48.dp,
-    val compactCtaHeight: Dp = 44.dp,
+    // Approval & CTA padding metrics
     val approvalCtaHeight: Dp = 56.dp,
     val approvalDenyMinWidth: Dp = 120.dp,
     val ctaHorizontalPadding: Dp = 20.dp,
 
-    // Attachment Chip (`v2-ds-standard` + Board 002: 30dp height, glass-on-glass fill)
-    val attachmentChipHeight: Dp = 30.dp,
+    // Attachment Chip (`v2-ds-standard`: 32dp height)
+    val attachmentChipHeight: Dp = UeSpec.Button.CHIP.dp,
     val attachmentChipStartPadding: Dp = 10.dp,
     val attachmentChipEndPadding: Dp = 10.dp,
     val attachmentChipGap: Dp = 6.dp,
