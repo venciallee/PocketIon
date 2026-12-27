@@ -44,4 +44,18 @@ struct ActivitySheetPageTests {
         #expect(page(tasks, initial: .swarm).tab == .tasks)
         #expect(page(tasks, initial: .swarm).isAboutSwarm)
     }
+
+    @Test("With nothing to show the computer is asked at once, so a quick answer meets no grey rows")
+    func asksAtOnce() {
+        #expect(page(.empty).timeBeforeAsking == .zero)
+        #expect(page(.empty, initial: .swarm).timeBeforeAsking == .zero)
+    }
+
+    @Test("Rows that are there don't change while the sheet comes up")
+    func asksAfterItCameUp() {
+        let settled = Duration.seconds(PocketIonSpec.Wait.settle)
+        #expect(page(tasks).timeBeforeAsking == settled)
+        #expect(page(tasks, initial: .swarm).timeBeforeAsking == settled)
+        #expect(page(ConversationActivitySnapshot(swarmBoard: swarm), initial: .swarm).timeBeforeAsking == settled)
+    }
 }

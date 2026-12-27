@@ -21,4 +21,10 @@ public struct ActivitySheetPage: Sendable {
         }
         isAboutSwarm = tab == .swarm || initialTab == .swarm
     }
+
+    /// Rows that are there don't change while the sheet comes up. With nothing to show somebody waits for the answer, so the
+    /// computer is asked at once.
+    public var timeBeforeAsking: Duration {
+        activity.hasAnyActivity ? .seconds(PocketIonSpec.Wait.settle) : .zero
+    }
 }

@@ -15,9 +15,6 @@ public struct ConversationActivitySheetView: View {
         case loading
     }
 
-    /// The sheet comes up first, so that it moves smoothly.
-    private static let loadDelay: Duration = .milliseconds(450)
-
     @Bindable private var store: AntigravitySessionStore
     private let initialTab: ConversationActivityTab?
     private let preferredSwarmStepIndex: Int?
@@ -142,6 +139,16 @@ public struct ConversationActivitySheetView: View {
         let isOffline: Bool
     }
 
+    /// False: the sheet was closed meanwhile, or this load starts again.
+    private func isTimeToAsk() async -> Bool {
+        do {
+            try await Task.sleep(for: currentPage.timeBeforeAsking)
+            return true
+        } catch {
+            return false
+        }
+    }
+
     private func loadRunningTasks() async {
         guard asksForTasks else { return }
         let cascadeId = store.activeCascadeId
@@ -202,14 +209,12 @@ public struct ConversationActivitySheetView: View {
         .task(id: "\(store.activeCascadeId)|\(initialTab == .swarm)|\(selectedTab == .swarm)") {
             guard !store.isVerificationMode else { return }
             guard initialTab == .swarm || selectedTab == .swarm || !snapshot.hasTasks else { return }
-            try? await Task.sleep(for: Self.loadDelay)
-            guard !Task.isCancelled else { return }
+            guard await isTimeToAsk() else { return }
             await loadSwarm(forceRefresh: false)
         }
         // Again when the computer comes back while the sheet is open.
         .task(id: LoadRun(cascadeId: store.activeCascadeId, isOffline: isOffline)) {
-            try? await Task.sleep(for: Self.loadDelay)
-            guard !Task.isCancelled else { return }
+            guard await isTimeToAsk() else { return }
             await loadRunningTasks()
         }
         .googleSignInSheet(isPresented: $isShowingSignIn, store: store, onSignedIn: retry)
