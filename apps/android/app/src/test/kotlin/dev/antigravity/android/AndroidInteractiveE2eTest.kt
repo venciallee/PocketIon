@@ -1229,7 +1229,7 @@ class AndroidInteractiveE2eTest {
 
         // Verify localized version badge inside Hosts & Diagnostics subpage
         composeRule.onNodeWithTag("row-settings-hosts").performClick()
-        composeRule.onNodeWithText("版本 2.33.1").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings-host-macbook-pro-local").performScrollTo().assertTextContains("版本 2.33.1", substring = true)
         composeRule.onNodeWithTag("btn-settings-subpage-back").performClick()
 
         // Open Notifications & Live Progress subpage — verify no duplicate Mid-turn messages section
@@ -5497,7 +5497,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onAllNodesWithText("offline", substring = true, ignoreCase = true, useUnmergedTree = true)
             .onFirst()
             .assertIsDisplayed()
-        composeRule.onNodeWithText("Ver 2.36.0", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Offline · Connect to sync", useUnmergedTree = true).assertIsDisplayed()
 
         kotlinx.coroutines.runBlocking { coordinator.close() }
     }

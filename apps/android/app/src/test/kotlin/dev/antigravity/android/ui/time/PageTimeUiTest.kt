@@ -26,6 +26,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Density
@@ -266,7 +267,7 @@ class PageTimeUiTest {
     fun largeTextGivesATimeBetweenWordsASecondLineInsteadOfCuttingIt() {
         val coordinator = home(summary(startMs - 8 * 60_000, CortexStepStatus.WAITING))
         show(fontScale = 2f) { AgentsHomeScreen(coordinator = coordinator, onOpenSidebar = {}, onOpenConversation = {}) }
-        val layout = layoutOf(composeRule.onNodeWithText("Review request · 8m ago", useUnmergedTree = true).assertIsDisplayed())
+        val layout = layoutOf(composeRule.onNodeWithText("Review request · 8m ago", useUnmergedTree = true).performScrollTo().assertIsDisplayed())
         assertFalse(layout.didOverflowHeight)
         val lines = (0 until layout.lineCount).map { layout.layoutInput.text.substring(layout.getLineStart(it), layout.getLineEnd(it)) }
         assertEquals(2, lines.size)

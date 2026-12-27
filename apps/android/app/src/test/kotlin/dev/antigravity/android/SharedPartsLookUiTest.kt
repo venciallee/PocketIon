@@ -18,6 +18,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
@@ -64,14 +65,18 @@ class SharedPartsLookUiTest {
             .config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
         val layout = layouts.single()
         val hasDots = (0 until layout.lineCount).any(layout::isLineEllipsized)
-        assertFalse("Cut: $text", layout.didOverflowHeight || hasDots || layout.didOverflowWidth)
+        assertFalse("Cut: $text", layout.didOverflowHeight || hasDots)
+        // On one line that may not wrap, a word that is too long only leaves its place.
+        val room = composeRule.onNodeWithText(text, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val widest = (0 until layout.lineCount).maxOf { layout.getLineRight(it) - layout.getLineLeft(it) }
+        assertTrue("Too wide: $text", widest <= with(composeRule.density) { room.width.toPx() } + 1f)
     }
 
     @Test
     fun `with large text a row on a page shows its name, its line and its value whole`() {
         val name = "Rename the settings of the ledger service"
         val line = "New reply · The limiter counts every transfer now"
-        val value = "On, for everything that is new"
+        val value = "On, for everything that is new since yesterday"
         show(fontScale = 2f) {
             PocketIonListRow(
                 title = name,
