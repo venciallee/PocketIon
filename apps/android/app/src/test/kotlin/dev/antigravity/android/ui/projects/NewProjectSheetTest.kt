@@ -105,6 +105,29 @@ class NewProjectSheetTest {
     }
 
     @Test
+    fun `a folder that takes long has grey rows after 300 ms, and until then the rows before it`() {
+        host.answers["ReadDir"] = """{"entries":[{"uri":"file://$FOLDER/ledger-svc","fileType":2}]}"""
+        openPicker()
+        waitFor("folder-row-ledger-svc")
+        val answer = CompletableDeferred<Unit>()
+        host.gate = answer
+        composeRule.mainClock.autoAdvance = false
+        composeRule.onNodeWithTag("folder-row-ledger-svc").performClick()
+        repeat(15) { frame ->
+            composeRule.mainClock.advanceTimeByFrame()
+            assertFalse("grey rows in frame $frame", exists("sheet-skeleton"))
+            assertTrue("no rows in frame $frame", exists("folder-row-ledger-svc"))
+        }
+        composeRule.mainClock.advanceTimeBy(200)
+        assertTrue("still nothing after 450 ms", exists("sheet-skeleton"))
+
+        composeRule.mainClock.autoAdvance = true
+        answer.complete(Unit)
+        composeRule.waitUntil("the grey rows stay", WAIT_MS) { !exists("sheet-skeleton") }
+        composeRule.onNodeWithTag("folder-row-ledger-svc").assertIsDisplayed()
+    }
+
+    @Test
     fun `an Antigravity that can't list folders says so, and the typed path is taken as it is`() {
         host.failingMethods["ReadDir"] = HttpStatusCode.NotImplemented
         openPicker()
