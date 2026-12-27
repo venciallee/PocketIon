@@ -49,7 +49,7 @@ struct TopBarShowcaseView: View {
                     } leading: {
                         button("sidebar.left", lang.t("Open sidebar", "打开侧边栏"))
                     } trailing: {
-                        button("magnifyingglass", lang.t("Search conversations", "搜索对话"))
+                        button("magnifyingglass", PocketIonWords.searchConversations(lang))
                     }
                 }
                 sample(7) { conversationBar(isOffline: false) }
@@ -78,7 +78,7 @@ struct TopBarShowcaseView: View {
 
     private var twoButtons: some View {
         HStack(spacing: PocketIonSpec.Distance.inline) {
-            button("pencil", lang.t("Edit", "编辑"))
+            button("pencil", PocketIonWords.edit(lang))
             button("ellipsis", lang.t("More", "更多"))
         }
     }

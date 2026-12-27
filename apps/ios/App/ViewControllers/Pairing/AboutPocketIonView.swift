@@ -195,9 +195,9 @@ public struct AboutPocketIonView: View {
                 #if canImport(UIKit)
                 UIPasteboard.general.string = fullVersion
                 #endif
-                store.postActionFeedback(.copied(en: PocketIonWords.copied(fullVersion, .english), zh: PocketIonWords.copied(fullVersion, .zhHans)))
+                store.postActionFeedback(.copied(what: fullVersion))
             } label: {
-                Text("Version \(appShortVersion) (\(appBuildNumber))")
+                Text(lang.t("Version \(appShortVersion) (\(appBuildNumber))", "版本 \(appShortVersion) (\(appBuildNumber))"))
                     .pocketIonFont(.subhead, maxPointSize: 18)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .padding(.horizontal, PocketIonSpacing.s10)

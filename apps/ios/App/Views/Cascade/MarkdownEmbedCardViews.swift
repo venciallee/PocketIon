@@ -580,7 +580,7 @@ internal struct MarkdownAgentEmbedCardView: View {
             MarkdownSurfaceRow(title: name, subtitle: fileSubtitle, icon: { fileIcon }) {
                 if store != nil {
                     Button(action: retry) {
-                        Text(lang.t("Retry", "重试"))
+                        Text(PocketIonWords.retry(lang))
                             .markdownText(.cell, weight: .medium)
                             .foregroundStyle(AntigravityTheme.accentPeriwinkle)
                             .fixedSize()

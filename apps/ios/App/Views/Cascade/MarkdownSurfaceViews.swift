@@ -282,7 +282,7 @@ internal struct MarkdownUnavailableRow: View {
             .accessibilityElement(children: .combine)
             if let onRetry {
                 Button(action: onRetry) {
-                    Text(lang.t("Retry", "重试"))
+                    Text(PocketIonWords.retry(lang))
                         .markdownText(.cell, weight: .medium)
                         .foregroundStyle(AntigravityTheme.accentPeriwinkle)
                         .lineLimit(1)

@@ -111,7 +111,7 @@ public struct CustomizationsSettingsView: View {
         case .global:
             return PocketIonComputerWords.label(activeHostLabel, lang)
         case .project(_, let projectName, _, _, _):
-            return projectName.isEmpty ? lang.t("No project", "无项目") : projectName
+            return projectName.isEmpty ? PocketIonWords.noProject(lang) : projectName
         }
     }
 
@@ -177,12 +177,7 @@ public struct CustomizationsSettingsView: View {
                 if isGlobalMode {
                     globalCustomizationsBody
                 } else {
-                    PocketIonPageNote(
-                        lang.t(
-                            "\(projectScopeName) · view and switch only",
-                            "\(projectScopeName) · 仅查看与开关"
-                        )
-                    )
+                    PocketIonPageNote("\(projectScopeName) · \(PocketIonWords.viewAndSwitch(lang))")
                     projectRulesAndSkillsBody
                 }
 

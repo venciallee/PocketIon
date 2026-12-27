@@ -115,7 +115,7 @@ struct WaitingAndEmptyShowcase: View {
             slot: .violet,
             title: PocketIonWords.noneYet(lang.t("automations", "自动化"), lang),
             message: lang.t("Say what should run, and when.", "说说要做什么、什么时候做。"),
-            actionTitle: lang.t("New automation", "新建自动化"),
+            actionTitle: PocketIonWords.newAutomation(lang),
             actionIdentifier: "showcase-btn-new"
         ) {}
     }

@@ -11,7 +11,7 @@ public enum ActivityTaskSection: CaseIterable, Sendable {
     public func title(_ count: Int, _ language: AppLanguage) -> String {
         let name = switch self {
         case .waiting: PocketIonWords.needsYou(language)
-        case .running: language.t("Running", "运行中")
+        case .running: PocketIonConversationState.running.voice(language) ?? ""
         case .finished: language.t("Finished", "已完成")
         }
         return name + SheetRowLine.separator + "\(count)"
@@ -67,7 +67,7 @@ public extension ConversationActivityTask {
                 asks.map { .init($0) },
             ].compactMap { $0 })
         case .failed:
-            let failed = language.t("Failed", "失败")
+            let failed = PocketIonConversationState.failed.word(language) ?? ""
             guard let exitCode, exitCode != 0 else { return SheetRowLine(failed, tone: .failed) }
             let exit = language.t("exit \(exitCode)", "退出码 \(exitCode)")
             return SheetRowLine(failed + SheetRowLine.separator + exit, tone: .failed)

@@ -44,7 +44,7 @@ public struct AutomationDetailView: View {
 
     private func displayScheduleTitle(for item: AutomationItem) -> String {
         if item.section == .alwaysOn {
-            return lang.t("Always on", "常驻运行")
+            return PocketIonWords.alwaysOn(lang)
         }
         let base = item.repeatsLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         let time = item.timeLabel.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -183,7 +183,7 @@ public struct AutomationDetailView: View {
                                 Menu {
                                     automationOverflowMenuActions(for: item)
                                 } label: {
-                                    Label(lang.t("Actions", "更多操作"), systemImage: "ellipsis")
+                                    Label(PocketIonWords.moreOptions(lang), systemImage: "ellipsis")
                                 }
                             }
                         }
@@ -192,7 +192,7 @@ public struct AutomationDetailView: View {
                             Menu {
                                 automationOverflowMenuActions(for: item)
                             } label: {
-                                Label(lang.t("Actions", "更多操作"), systemImage: "ellipsis")
+                                Label(PocketIonWords.moreOptions(lang), systemImage: "ellipsis")
                             }
                         }
                         #endif

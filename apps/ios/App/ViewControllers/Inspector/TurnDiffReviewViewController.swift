@@ -1036,14 +1036,7 @@ public struct TurnDiffReviewViewController: View {
                         #if canImport(UIKit)
                         UIPasteboard.general.string = file.displayPath
                         #endif
-                        store.postActionFeedback(
-                            ActionFeedback(
-                                kind: .general,
-                                textEn: "Path copied",
-                                textZh: "已复制路径",
-                                tone: .success
-                            )
-                        )
+                        store.postActionFeedback(.copied(what: "Path", "路径"))
                     } label: {
                         Label(lang.t("Copy path", "复制路径"), systemImage: "doc.on.doc")
                     }

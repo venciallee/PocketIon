@@ -123,7 +123,7 @@ public struct RemoteControlQRScannerSheet: View {
             PocketIonSheetNestedIconButton(
                 systemImage: "xmark",
                 diameter: PocketIonSpec.Button.bar,
-                accessibilityLabel: lang.t("Close", "关闭"),
+                accessibilityLabel: PocketIonWords.close(lang),
                 accessibilityIdentifier: "btn-qr-close",
                 action: onDismiss
             )

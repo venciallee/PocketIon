@@ -410,7 +410,7 @@ internal struct EmbedFullScreenModalView: View {
         } label: {
             PocketIonPageBarButtonFace(systemImage: "ellipsis")
         }
-        .accessibilityLabel(lang.t("More options", "更多操作"))
+        .accessibilityLabel(PocketIonWords.moreOptions(lang))
     }
 
     @ViewBuilder

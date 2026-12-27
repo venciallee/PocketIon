@@ -33,7 +33,7 @@ public struct ConversationPlace: Sendable, Equatable {
     ) -> String {
         let parts: [String?] = switch state {
         case .online:
-            [PocketIonWords.online(language), isCloud ? nil : language.t("This computer", "这台电脑")]
+            [PocketIonWords.online(language), isCloud ? nil : PocketIonWords.thisComputer(language)]
         case .reconnecting:
             [PocketIonWords.reconnecting(language)]
         case .offline:

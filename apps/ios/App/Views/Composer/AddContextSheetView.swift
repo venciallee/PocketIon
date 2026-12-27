@@ -380,7 +380,7 @@ struct AddContextAddButton: View {
         PocketIonSheetPinnedButton(
             count == 0
                 ? lang.t("Add to message", "添加到消息")
-                : lang.t("Add \(count) to message", "添加 \(count) 项到消息"),
+                : PocketIonWords.addToMessage(count, lang),
             isFilled: true,
             accessibilityIdentifier: "btn-add-to-message"
         ) {

@@ -254,7 +254,7 @@ public struct AntigravityMarkdownDocumentView<Header: View, Footer: View>: View 
                     return
                 }
                 MarkdownClipboardHelper.copyText(MarkdownLinkFormatting.cleanDisplayPath(targetRef))
-                toastStore?.postActionFeedback(.copied(en: "Copied \(shortBadge)", zh: "已复制 \(shortBadge)"))
+                toastStore?.postActionFeedback(.copied(what: shortBadge))
             }
             return .handled
         }

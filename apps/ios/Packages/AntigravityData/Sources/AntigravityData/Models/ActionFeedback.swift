@@ -362,6 +362,11 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
         ActionFeedback(id: id, kind: .copyID, textEn: en, textZh: zh, tone: .success)
     }
 
+    /// "Path copied". A name that is the same in both languages is given once.
+    public static func copied(what en: String, _ zh: String? = nil) -> ActionFeedback {
+        copied(en: PocketIonWords.copied(en, .english), zh: PocketIonWords.copied(zh ?? en, .zhHans))
+    }
+
     /// Something failed that isn't on the screen, so no row can say it. Its button does the same again.
     /// - Parameter retryActionId: `nil` where what failed has its own button. Then it stays as long as a notice.
     public static func failed(

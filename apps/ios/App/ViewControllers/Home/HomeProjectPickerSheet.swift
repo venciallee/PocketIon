@@ -166,7 +166,9 @@ private struct HomeNoRepositoriesRow: View {
                 Text(
                     isSyncing
                         ? lang.t("Syncing repositories…", "正在同步仓库…")
-                        : lang.t("No repositories on \(hostName)", "\(hostName) 上暂无仓库")
+                        : PocketIonComputerWords.fill(
+                            PocketIonWords.noRepositoriesOn(PocketIonComputerWords.place, lang), hostName, lang
+                        )
                 )
                 .pocketIonFont(.footnote)
                 .foregroundStyle(AntigravityTheme.inkSecondary)

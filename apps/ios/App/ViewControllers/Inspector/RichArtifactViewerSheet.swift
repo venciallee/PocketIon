@@ -778,7 +778,7 @@ public struct RichArtifactViewerSheet: View {
 
                     #if canImport(UIKit)
                     PocketIonCapsuleButton(
-                        didCopy ? lang.t("Copied path", "已复制路径") : lang.t("Copy artifact path", "复制产物路径"),
+                        didCopy ? PocketIonWords.copied(lang.t("Path", "路径"), lang) : lang.t("Copy artifact path", "复制产物路径"),
                         systemImage: didCopy ? "checkmark" : "doc.on.doc",
                         role: .prominent,
                         size: .regular,

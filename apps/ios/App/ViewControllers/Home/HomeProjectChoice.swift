@@ -67,7 +67,7 @@ struct HomeProjectChoice {
                 return store.isVerificationMode ? store.activeHost.hostname : language.t("Computer", "电脑")
             }
             if store.isCloudOnlyConnected { return PocketIonWords.cloud(language) }
-            return store.pairedLocalHosts.count > 1 ? language.t("All computers", "全部电脑") : store.activeHost.hostname
+            return store.pairedLocalHosts.count > 1 ? PocketIonWords.allComputers(language) : store.activeHost.hostname
         }
     }
 

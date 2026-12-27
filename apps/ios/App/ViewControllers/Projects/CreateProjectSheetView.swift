@@ -484,7 +484,7 @@ struct NewProjectPage: View {
 
     private var cloudSourceSection: some View {
         VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
-            PocketIonSectionEyebrow(lang.t("Source · optional", "来源 · 可选")) {
+            PocketIonSectionEyebrow(PocketIonWords.sourceOptional(lang)) {
                 if sourceKind != .noResource {
                     Button {
                         AntigravityHaptics.selection()
@@ -536,7 +536,7 @@ struct NewProjectPage: View {
                         leading: .badge(systemName: "folder.fill", slot: .neutral),
                         title: "Google Drive",
                         subtitle: driveFolderURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            ? lang.t("Mount a Drive folder", "挂载 Drive 文件夹")
+                            ? PocketIonWords.mountDrive(lang)
                             : driveFolderURL
                     ) {
                         if sourceKind == .driveFolder {
@@ -564,7 +564,7 @@ struct NewProjectPage: View {
             PocketIonSheetSection {
                 PocketIonListRow(
                     leading: .bareSymbol(systemName: "arrow.triangle.branch", color: AntigravityTheme.inkSecondary),
-                    title: lang.t("No GitHub repos connected", "暂未连接 GitHub 仓库")
+                    title: PocketIonWords.noRepositories(lang)
                 ) {
                     if let url = URL(string: "https://github.com/settings/installations") {
                         Link(lang.t("Configure", "去配置"), destination: url)

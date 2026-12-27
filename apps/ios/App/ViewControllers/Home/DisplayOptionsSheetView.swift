@@ -176,7 +176,7 @@ public struct DisplayOptionsSheetView: View {
             PocketIonListRow(
                 leading: .badge(systemName: "pin.fill", slot: .neutral),
                 title: lang.t("Auto pin", "自动置顶"),
-                subtitle: lang.t("Pin when you send a message", "发送消息后自动置顶")
+                subtitle: PocketIonWords.autoPinLine(lang)
             ) {
                 Toggle("", isOn: autoPinBinding)
                     .labelsHidden()
@@ -187,13 +187,13 @@ public struct DisplayOptionsSheetView: View {
 
             PocketIonListRow(
                 leading: .badge(systemName: "archivebox.fill", slot: .neutral),
-                title: lang.t("Archived only", "仅显示已归档"),
+                title: PocketIonWords.archivedOnly(lang),
                 subtitle: lang.t("Show archived conversations", "只展示已归档的对话")
             ) {
                 Toggle("", isOn: archivedOnlyBinding)
                     .labelsHidden()
                     .tint(AntigravityTheme.switchOn)
-                    .accessibilityLabel(lang.t("Archived only", "仅显示已归档"))
+                    .accessibilityLabel(PocketIonWords.archivedOnly(lang))
                     .accessibilityIdentifier("toggle-archived-only")
             }
 
