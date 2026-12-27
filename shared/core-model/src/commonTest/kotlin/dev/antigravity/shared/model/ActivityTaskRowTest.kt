@@ -148,6 +148,8 @@ class ActivityTaskRowTest {
         assertEquals("Run the race tests, Shell, Failed · exit 1, 4 minutes ago", failed.rowVoice(false, now, 0, en))
         assertEquals("Run the race tests，Shell，失败 · 退出码 1，4 分钟前", failed.rowVoice(false, now, 0, zh))
         assertEquals("Run the race tests, Shell, Stopped, 4 minutes ago", task(CortexStepStatus.CANCELLED).rowVoice(false, now, 0, en))
+        assertEquals("Run the race tests, Shell, Done, 4 minutes ago", task(CortexStepStatus.DONE).rowVoice(false, now, 0, en))
+        assertEquals("Run the race tests，Shell，已完成，4 分钟前", task(CortexStepStatus.DONE).rowVoice(false, now, 0, zh))
     }
 
     @Test
