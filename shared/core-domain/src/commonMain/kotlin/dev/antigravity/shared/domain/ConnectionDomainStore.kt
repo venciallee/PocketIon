@@ -36,6 +36,7 @@ import dev.antigravity.shared.protocol.HostTransportState
 import dev.antigravity.shared.protocol.OperationDeadlineBudget
 import dev.antigravity.shared.protocol.OperationDiagnosticTrace
 import dev.antigravity.shared.protocol.ProbeStrength
+import dev.antigravity.shared.protocol.ConnectionErrorWords
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import dev.antigravity.shared.protocol.RelayInstanceInfo
 import dev.antigravity.shared.protocol.RelayInstanceStatus
@@ -3690,11 +3691,7 @@ public class ConnectionDomainStore(
             isOptimisticInitialPairing = false
         }
         val isAuthError = error is AntigravityRpcError.Unauthorized
-        val errMsg = when (error) {
-            is AntigravityRpcError.Unauthorized -> error.detail.ifBlank { "Authentication rejected (401/403). Please re-authenticate." }
-            is AntigravityRpcError.HttpError -> ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
-            else -> error.message ?: "Connection failed"
-        }
+        val errMsg = ConnectionErrorWords.note(error)
         val nextDelay = ConnectionPowerPolicy.offlineBackoffBaseDelaySeconds(
             reconnectAttempt,
             powerStateProvider.isLowPowerModeEnabled,

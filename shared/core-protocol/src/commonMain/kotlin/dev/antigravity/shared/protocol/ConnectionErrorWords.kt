@@ -42,6 +42,17 @@ public object ConnectionErrorWords {
         }
     }
 
+    /** What connecting writes down for [error]: the note the other functions read. */
+    public fun note(error: Throwable): String = when (error) {
+        is AntigravityRpcError.Unauthorized ->
+            error.detail.ifBlank { "Authentication rejected (401/403). Please re-authenticate." }
+        is AntigravityRpcError.HttpError -> ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+        else -> error.message ?: "Connection failed"
+    }
+
+    /** The link or the code isn't one of ours: trying it again changes nothing. */
+    public fun isForeignCode(note: String?): Boolean = foreignCode.containsMatchIn(note.orEmpty())
+
     /** For a first pairing that failed. Nothing tries it again, so it never speaks of a retry that is under way. */
     public fun pairing(note: String?, computer: String?, isDeviceNetworkReachable: Boolean, language: AppLanguage): String {
         val said = note.orEmpty()

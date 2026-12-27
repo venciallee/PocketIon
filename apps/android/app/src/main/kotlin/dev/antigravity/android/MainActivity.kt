@@ -502,17 +502,13 @@ class MainActivity : FragmentActivity() {
             } else if (RemoteHostInstance.isDirectLanPairingUri(dataUri.toString()) ||
                 RemoteHostInstance.parseRemoteControlTarget(dataUri.toString()) != null
             ) {
-                lifecycleScope.launch {
-                    runCatching { coordinator.connectWithPairingUri(dataUri.toString()) }
-                }
+                lifecycleScope.launch { coordinator.openPairingLink(dataUri.toString()) }
             }
         } else if (dataUri != null &&
             dataUri.scheme.equals("https", ignoreCase = true) &&
             RemoteHostInstance.parseRemoteControlTarget(dataUri.toString()) != null
         ) {
-            lifecycleScope.launch {
-                runCatching { coordinator.connectWithPairingUri(dataUri.toString()) }
-            }
+            lifecycleScope.launch { coordinator.openPairingLink(dataUri.toString()) }
         }
     }
 

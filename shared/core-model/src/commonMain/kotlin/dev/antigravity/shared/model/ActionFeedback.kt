@@ -399,6 +399,32 @@ public data class ActionFeedback(
             )
         }
 
+        /** A pairing link that was opened outside the app. No page asked for it, so this is the only place that says it. */
+        public fun failedPairingLink(
+            id: String,
+            textEn: String,
+            textZh: String,
+            canRetry: Boolean,
+            retryActionId: String = "retry_pairing_link",
+        ): ActionFeedback = ActionFeedback(
+            id = id,
+            kind = ActionFeedbackKind.GENERAL,
+            textEn = textEn,
+            textZh = textZh,
+            action = if (canRetry) {
+                ActionFeedbackAction(
+                    id = retryActionId,
+                    labelEn = UeWords.retry(AppLanguage.ENGLISH),
+                    labelZh = UeWords.retry(AppLanguage.ZH_HANS),
+                )
+            } else {
+                null
+            },
+            tone = ActionFeedbackTone.ERROR,
+            autoDismissMs = AUTO_DISMISS_NOTICE_MS,
+            needs = ActionFeedbackNeed.NETWORK,
+        )
+
         /** [message] is in the app's language already. */
         public fun notice(id: String, message: String): ActionFeedback = ActionFeedback(
             id = id,
