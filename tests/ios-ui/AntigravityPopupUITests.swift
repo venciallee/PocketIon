@@ -173,7 +173,8 @@ extension AntigravityInteractiveUITests {
         XCTAssertTrue(action.exists && close.exists)
         XCTAssertEqual(banner.buttons.count, 2, "One button, and ×")
         XCTAssertEqual(banner.frame.minX, 16, accuracy: 1)
-        XCTAssertEqual(action.frame.height, 36, accuracy: 1)
+        // Drawn 36 high; what a finger can hit is 44, and that is the frame a test sees.
+        XCTAssertGreaterThanOrEqual(action.frame.height, 43.5)
         XCTAssertGreaterThanOrEqual(close.frame.width, 43.5)
         XCTAssertGreaterThanOrEqual(close.frame.height, 43.5)
         attachScreenshot(named: "Popup_Banners")
