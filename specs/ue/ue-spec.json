@@ -764,7 +764,8 @@
       "conversationsRunning": ["{n} running", "{n} running", "{n} 条运行中"],
       "conversationsUnread": ["{n} unread", "{n} unread", "{n} 条未读"],
       "subagentsNeedApproval": ["{n} subagent needs approval", "{n} subagents need approval", "{n} 个子 Agent 需要确认"],
-      "addToMessage": ["Add {n} to message", "Add {n} to message", "添加 {n} 项到消息"]
+      "addToMessage": ["Add {n} to message", "Add {n} to message", "添加 {n} 项到消息"],
+      "finishedCount": ["{n} done", "{n} done", "{n} 项已完成"]
     },
     "patterns": {
       "couldnt": ["Couldn’t {what}", "无法{what}", "Something failed. what: open the conversation · 打开对话", "Failed to, Unable to, Could not"],

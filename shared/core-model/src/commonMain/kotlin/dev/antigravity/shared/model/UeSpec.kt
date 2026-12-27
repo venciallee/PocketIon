@@ -1001,6 +1001,7 @@ public object UeWords {
     public fun conversationsUnread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 条未读")
     public fun subagentsNeedApproval(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count subagent needs approval" else "$count subagents need approval", "$count 个子 Agent 需要确认")
     public fun addToMessage(count: Int, language: AppLanguage): String = language.t("Add $count to message", "添加 $count 项到消息")
+    public fun finishedCount(count: Int, language: AppLanguage): String = language.t("$count done", "$count 项已完成")
     /** Something failed. what: open the conversation · 打开对话. Not: Failed to, Unable to, Could not */
     public fun couldnt(what: String, language: AppLanguage): String = language.t("Couldn’t ${what}", "无法${spaced(what, before = true, after = false)}")
     /** The computer can’t be reached. what: its name. Not: Host offline */

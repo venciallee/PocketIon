@@ -1019,6 +1019,7 @@ public enum PocketIonWords {
     public static func conversationsUnread(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) unread", "\(count) 条未读") }
     public static func subagentsNeedApproval(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) subagent needs approval" : "\(count) subagents need approval", "\(count) 个子 Agent 需要确认") }
     public static func addToMessage(_ count: Int, _ language: AppLanguage) -> String { language.t("Add \(count) to message", "添加 \(count) 项到消息") }
+    public static func finishedCount(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) done", "\(count) 项已完成") }
     /// Something failed. what: open the conversation · 打开对话. Not: Failed to, Unable to, Could not
     public static func couldnt(_ what: String, _ language: AppLanguage) -> String { language.t("Couldn’t \(what)", "无法\(spaced(what, before: true, after: false))") }
     /// The computer can’t be reached. what: its name. Not: Host offline
