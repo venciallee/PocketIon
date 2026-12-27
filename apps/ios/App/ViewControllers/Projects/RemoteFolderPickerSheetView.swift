@@ -34,6 +34,9 @@ struct RemoteFolderPickerPage: View {
     /// Grey rows only when the answer takes a moment.
     @State private var showsGrey: Bool = false
     @State private var failure: SheetListFailure? = nil
+    /// From the tap on Retry until the answer is there. What failed stays, and its row shows the ring.
+    @State private var isRetryingFirst: Bool = false
+    @State private var isShowingSignIn: Bool = false
     /// The folder on its way, or the one that couldn't be read.
     @State private var wantedPath: String = ""
     @State private var isReadDirUnsupported: Bool = false
@@ -94,7 +97,7 @@ struct RemoteFolderPickerPage: View {
     /// A path can always be typed, so its row stays, also when the first folder can't be read. Next to a typed path the
     /// ring takes the place of the grey rows.
     private var state: PocketIonSheetState {
-        showsGrey && !isEditingPathManually && !isReadDirUnsupported ? .loading : .content
+        showsGrey && !isEditingPathManually && !isReadDirUnsupported && !isRetryingFirst ? .loading : .content
     }
 
     /// The first folder couldn't be read, so there is nothing below the path.
@@ -111,21 +114,30 @@ struct RemoteFolderPickerPage: View {
         if isReadDirUnsupported {
             return .note(PocketIonWords.cantBrowseFolders(lang))
         }
-        if let firstFailure { return .failed(firstFailure, retry: retry) }
+        if isRetryingFirst { return .loading }
+        if let firstFailure { return .failed(firstFailure, signIn: signIn, retry: retry) }
         // Not with the ring on Go.
         if isEditingPathManually && showsGrey && checkingPath == nil { return .loading }
-        if let row = PocketIonSheetLastRow(listState.lastRow, retry: retry) { return row }
+        if let row = PocketIonSheetLastRow(listState.lastRow, signIn: signIn, retry: retry) { return row }
         return hasNoFolders ? .note(lang.t("No folders here", "这里没有文件夹")) : nil
     }
 
     private var lastRowIdentifier: String {
-        if firstFailure != nil { return "folder-picker-error-state" }
+        if isRetryingFirst || firstFailure != nil { return "folder-picker-error-state" }
         return hasNoFolders ? "folder-picker-empty-state" : "sheet-last-row"
     }
 
+    private var signIn: (() -> Void)? {
+        store.asksForGoogleSignIn(failure) ? { isShowingSignIn = true } : nil
+    }
+
     private func retry() {
+        guard !isRetryingFirst else { return }
+        isRetryingFirst = !hasRead
         Task {
+            store.askAgainNow(instanceId: targetHostId)
             if wantedPath.isEmpty { await loadInitialDirectory() } else { await loadDirectory(path: wantedPath) }
+            isRetryingFirst = false
         }
     }
 
@@ -151,6 +163,7 @@ struct RemoteFolderPickerPage: View {
         .task {
             await loadInitialDirectory()
         }
+        .googleSignInSheet(isPresented: $isShowingSignIn, store: store, onSignedIn: retry)
         .alert(
             lang.t("New folder", "新建文件夹"),
             isPresented: $showCreateFolderAlert
@@ -509,8 +522,7 @@ struct RemoteFolderPickerPage: View {
                 isEditingPathManually = true
                 if manualPathInput.isEmpty { manualPathInput = normalized }
             } else {
-                failure = SheetListFailure.from(error, channel: store.activeHost.channel)
-                    ?? SheetListFailure(kind: .other, detail: error.localizedDescription)
+                failure = SheetListFailure.toShow(error, channel: store.connectionChannel(of: targetHostId))
             }
         }
     }

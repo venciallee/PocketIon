@@ -20,15 +20,15 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.WorkingButton
 import kotlinx.coroutines.delay
 
 const val WORKING_RING_TEST_TAG: String = "button-working-ring"
-
-private const val RING_TRACK_ALPHA = 0.16f
 
 /** Too little to be seen. At 0 Compose hides the words from TalkBack too, and the button would lose its name. */
 private const val UNSEEN_ALPHA = 0.001f
@@ -66,11 +66,9 @@ fun PocketIonWorkingContent(
     modifier: Modifier = Modifier,
     content: @Composable (Modifier) -> Unit,
 ) {
-    val style = LocalPocketIonStyle.current
-    val metrics = style.metrics
     val ringAlpha = animateFloatAsState(
         targetValue = if (showsRing) 1f else 0f,
-        animationSpec = AntigravityMotion.Loading.showFadeSpec(style.reducedMotion),
+        animationSpec = AntigravityMotion.Loading.showFadeSpec(LocalPocketIonStyle.current.reducedMotion),
         label = "workingRingAlpha",
     )
     val isFading by remember { derivedStateOf { ringAlpha.value > 0f } }
@@ -85,11 +83,8 @@ fun PocketIonWorkingContent(
         )
         if (hasRing) {
             PocketIonBrandRingSpinner(
-                size = metrics.progressRingInlineSize,
-                strokeWidth = metrics.progressRingStrokeWidth,
+                size = UeSpec.Ring.ROW.dp,
                 tint = color,
-                trackColor = color.copy(alpha = RING_TRACK_ALPHA),
-                respectShowDelay = false,
                 modifier = Modifier
                     .graphicsLayer { alpha = ringAlpha.value }
                     .testTag(WORKING_RING_TEST_TAG),

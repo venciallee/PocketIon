@@ -7,7 +7,7 @@ import UIKit
 /// What stands at the right of the hint: nothing, a ring while more is on its way, or Retry.
 enum PocketIonSuggestionTrailing {
     case nothing
-    case working(identifier: String)
+    case working(on: String, identifier: String)
     case retry(identifier: String, action: () -> Void)
 }
 
@@ -19,10 +19,10 @@ struct PocketIonSuggestionNotice {
     var onRetry: (() -> Void)?
 }
 
-/// The line that stands where the rows would be.
-struct PocketIonSuggestionEmptyLine {
-    let text: String
-    let identifier: String
+/// What stands where the rows would be: one line, or grey rows while it isn't known whether there are any.
+enum PocketIonSuggestionEmptyLine {
+    case says(String, identifier: String)
+    case waiting(for: String, identifier: String)
 }
 
 /// The list right above the composer while you type `/` or `@`: a quiet hint, then the rows. It grows upward as high as
@@ -59,16 +59,9 @@ struct PocketIonSuggestionPanel<Rows: View>: View {
             .zIndex(1)
 
             if rowCount == 0 {
-                Text(emptyLine.text)
-                    .pocketIonFont(.subhead)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, PocketIonSpec.Distance.inset)
-                    .padding(.bottom, PocketIonSpec.Distance.inset)
+                noRows
                     .contentShape(Rectangle())
                     .gesture(swipeDown)
-                    .accessibilityIdentifier(emptyLine.identifier)
             } else {
                 scrollingRows
             }
@@ -88,7 +81,12 @@ struct PocketIonSuggestionPanel<Rows: View>: View {
     }
 
     private var announcement: String {
-        guard rowCount > 0 else { return emptyLine.text }
+        guard rowCount > 0 else {
+            return switch emptyLine {
+            case .says(let text, _): text
+            case .waiting(let what, _): PocketIonWords.loading(what, language)
+            }
+        }
         return language.t(rowCount == 1 ? "1 suggestion" : "\(rowCount) suggestions", "\(rowCount) 条建议")
     }
 
@@ -107,9 +105,15 @@ struct PocketIonSuggestionPanel<Rows: View>: View {
             switch trailing {
             case .nothing:
                 EmptyView()
-            case .working(let identifier):
-                PocketIonRingSpinner(size: PocketIonSpec.Icon.inline)
+            case .working(let what, let identifier):
+                // Without rows, what stands in their place says it already.
+                if rowCount > 0 || !isGrey {
+                    PocketIonRingSpinner(
+                        size: PocketIonSpec.Ring.inline,
+                        label: rowCount > 0 ? PocketIonWords.loading(what, language) : nil
+                    )
                     .accessibilityIdentifier(identifier)
+                }
             case .retry(let identifier, let action):
                 retryButton(identifier: identifier, action: action)
             }
@@ -166,6 +170,36 @@ struct PocketIonSuggestionPanel<Rows: View>: View {
 
     // MARK: The rows
 
+    private var isGrey: Bool {
+        if case .waiting = emptyLine { rowCount == 0 } else { false }
+    }
+
+    @ViewBuilder
+    private var noRows: some View {
+        switch emptyLine {
+        case .says(let text, let identifier):
+            Text(text)
+                .pocketIonFont(.subhead)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, PocketIonSpec.Distance.inset)
+                .padding(.bottom, PocketIonSpec.Distance.inset)
+                .accessibilityIdentifier(identifier)
+        case .waiting(let what, let identifier):
+            PocketIonSkeletonListCard(
+                label: what,
+                lines: 2,
+                hasLead: true,
+                isInBox: false,
+                minHeight: PocketIonSpec.Suggestion.row,
+                identifier: identifier
+            )
+            .frame(height: min(guessedHeight(of: PocketIonSpec.Limit.skeletonRows), room), alignment: .top)
+            .clipped()
+        }
+    }
+
     private var scrollingRows: some View {
         ScrollView(.vertical, showsIndicators: true) {
             LazyVStack(alignment: .leading, spacing: PocketIonSpec.Distance.lines) { rows }
@@ -187,10 +221,16 @@ struct PocketIonSuggestionPanel<Rows: View>: View {
 
     /// As high as the rows, at most what is left up to the bar. Before the first measuring it is guessed from their number.
     private var scrollHeight: CGFloat {
+        min(measuredContentHeight > 1 ? measuredContentHeight : guessedHeight(of: rowCount), room)
+    }
+
+    private var room: CGFloat {
         let chrome = measuredChromeHeight > 1 ? measuredChromeHeight : 36
-        let room = max(PocketIonSpec.Suggestion.row, maxHeight - chrome)
-        let guessed = CGFloat(rowCount) * (PocketIonSpec.Suggestion.row + PocketIonSpec.Distance.lines)
-        return min(measuredContentHeight > 1 ? measuredContentHeight : guessed, room)
+        return max(PocketIonSpec.Suggestion.row, maxHeight - chrome)
+    }
+
+    private func guessedHeight(of rows: Int) -> CGFloat {
+        CGFloat(rows) * (PocketIonSpec.Suggestion.row + PocketIonSpec.Distance.lines)
     }
 
     private var swipeDown: some Gesture {

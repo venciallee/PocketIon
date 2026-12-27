@@ -157,8 +157,7 @@ struct InChatAutomationCardView: View {
             .clipShape(Capsule())
         case .starting, .running:
             HStack(spacing: 5) {
-                ProgressView()
-                    .controlSize(.mini)
+                PocketIonRingSpinner(size: PocketIonSpec.Ring.inline, tint: AntigravityTheme.inkReading)
                 Text((visualState == .starting ? AutomationRunStatus.starting : .running).localizedTitle(for: lang))
             }
             .font(.system(size: 12.5, weight: .semibold))

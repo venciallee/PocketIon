@@ -130,6 +130,7 @@ internal class RemoteFolderBrowser(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            coordinator.connectionStore.recordDiagnosticEvent("FolderPicker.readFailed", e.message.orEmpty())
             if (wantedPath == wanted) take(e, wanted)
         } finally {
             // A later tap has its own answer coming.

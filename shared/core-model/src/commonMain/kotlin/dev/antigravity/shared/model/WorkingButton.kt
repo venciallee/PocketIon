@@ -11,7 +11,7 @@ public object WorkingButton {
     public fun changeAfter(isWorking: Boolean, showsRing: Boolean, ringShownFor: Long = 0L): Long? = when {
         isWorking == showsRing -> null
         isWorking -> UeSpec.Wait.SHOW
-        else -> (UeSpec.Wait.HOLD - ringShownFor).coerceIn(0L, UeSpec.Wait.HOLD)
+        else -> LoadingPhase.holdMs(ringShownFor)
     }
 
     /** One tap is enough: it takes no second one while it works, also before the ring shows. */

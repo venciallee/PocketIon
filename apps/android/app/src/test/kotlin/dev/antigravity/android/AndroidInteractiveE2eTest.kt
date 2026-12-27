@@ -1863,15 +1863,18 @@ class AndroidInteractiveE2eTest {
             }
         }
 
-        composeRule.onNodeWithTag("chat-step-load-error-card").assertIsDisplayed()
-        composeRule.onNodeWithText("Could not load trajectory steps").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-chat-retry-steps").performClick()
+        composeRule.onNodeWithTag("chat-load-failed").assertIsDisplayed()
+        composeRule.onNodeWithText("Couldn’t load the conversation").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-chat-load-retry").performClick()
         assertEquals(1, retryTapped)
         assertEquals(null, coordinator.chatState.value.stepLoadErrorText)
+        // While it is tried again the card stays, and only its button shows that.
+        composeRule.onNodeWithTag("chat-load-failed").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-loading-steps").assertDoesNotExist()
     }
 
     @Test
-    fun atc25b_offlineUncachedDesktopHistoryRendersCalmOfflineWaitingCardInsteadOfErrorCard() {
+    fun atc25b_offlineUncachedDesktopHistoryRendersOfflineCardInsteadOfErrorCard() {
         val coordinator = AntigravityCoreCoordinator(autoPreloadConversations = false)
         val offlineHost = dev.antigravity.shared.model.RemoteHostInstance(
             instanceId = "mbp01a2b3c-dark-ray",
@@ -1933,16 +1936,15 @@ class AndroidInteractiveE2eTest {
             }
         }
 
-        // UE v3 Simple: offline banner and Retry button are removed; live line reads "Reconnecting to <host>…"
+        // One card says it, with Retry. No banner, no pill, and no line at the bottom beside it.
         assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-status-banner").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-empty-history-card").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-status-pill").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-step-load-error-card").fetchSemanticsNodes().size)
-        assertTrue(
-            "Offline live line must show Reconnecting status",
-            composeRule.onAllNodesWithText("Reconnecting", substring = true, useUnmergedTree = true)
-                .fetchSemanticsNodes().isNotEmpty(),
-        )
+        composeRule.onNodeWithTag("chat-offline-card").assertIsDisplayed()
+        composeRule.onNodeWithText(" is offline", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-chat-load-retry").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-offline-live-line").assertDoesNotExist()
         assertEquals(0, checkAgainTapped)
     }
 
@@ -3762,25 +3764,20 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("btn-chat-reload-empty").performClick()
         assertEquals(2, retryTapCount)
 
-        // 3. UE v3 Simple: when mobile device loses internet, no offline banner or Retry button; live line shows Reconnecting/Offline
+        // 3. Without internet one card says so, instead of the empty one
         coordinator.connectionStore.onNetworkStatusChanged(
             dev.antigravity.shared.platform.NetworkReachabilityStatus.Unsatisfied
         )
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-status-banner").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-empty-history-card").fetchSemanticsNodes().size)
-        assertTrue(
-            "Offline state must display Reconnecting or No internet live line",
-            composeRule.onAllNodesWithText("Reconnecting", substring = true, useUnmergedTree = true)
-                .fetchSemanticsNodes().isNotEmpty() ||
-                composeRule.onAllNodesWithText("No internet", substring = true, useUnmergedTree = true)
-                    .fetchSemanticsNodes().isNotEmpty(),
-        )
+        composeRule.onNodeWithTag("chat-offline-card").assertIsDisplayed()
+        composeRule.onNodeWithText("No internet connection").assertIsDisplayed()
         assertEquals(2, retryTapCount)
     }
 
     @Test
-    fun atc35_enteringHistoricalConversationRendersFloatingTopLoadingPill() {
+    fun atc35_enteringHistoricalConversationRendersGreyBarsAndNoPill() {
         val coordinator = AntigravityCoreCoordinator(
             autoPreloadConversations = false,
             enableForegroundHeartbeatLoop = false,
@@ -3813,15 +3810,19 @@ class AndroidInteractiveE2eTest {
             }
         }
 
-        // Floating top-center pill appears during historical conversation entry (never the old bulky card)
-        composeRule.onNodeWithTag("chat-loading-steps").assertIsDisplayed()
-        composeRule.onNodeWithText("Loading conversation...", useUnmergedTree = true).assertIsDisplayed()
+        // Grey bars stand where the messages will be, and nothing else says it once more
+        composeRule.mainClock.advanceTimeBy(500)
+        composeRule.onNodeWithTag("chat-loading-messages").assertIsDisplayed().assertContentDescriptionEquals("Loading messages")
+        composeRule.onNodeWithTag("chat-loading-steps").assertDoesNotExist()
+        composeRule.onNodeWithTag("btn-loading-way-out").assertDoesNotExist()
+        composeRule.mainClock.advanceTimeBy(10_000)
+        composeRule.onNodeWithTag("btn-loading-way-out").assertIsDisplayed()
         assertEquals(
             0,
             composeRule.onAllNodesWithTag("chat-step-load-error-card").fetchSemanticsNodes().size,
         )
 
-        // Once historical steps arrive (> 60 items), floating pill dismisses and tail window renders
+        // Once historical steps arrive (> 60 items), the bars go and the tail window renders
         val longHistorySteps = (0 until 75).map { idx ->
             CascadeStep(
                 cascadeId = historyCid,
@@ -3837,6 +3838,7 @@ class AndroidInteractiveE2eTest {
         )
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("chat-loading-messages").assertDoesNotExist()
         assertEquals(0, composeRule.onAllNodesWithTag("chat-loading-steps").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("chat-steps-list").assertIsDisplayed()
         composeRule.onNodeWithText("Historical message #74", useUnmergedTree = true).assertIsDisplayed()
@@ -4051,7 +4053,7 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
-    fun atc41_newConversationDraftNeverShowsLoadingConversationPill() {
+    fun atc41_newConversationDraftNeverLooksLikeLoading() {
         val coordinator = AntigravityCoreCoordinator(
             autoPreloadConversations = false,
             enableForegroundHeartbeatLoop = false,
@@ -4097,27 +4099,18 @@ class AndroidInteractiveE2eTest {
         }
         composeRule.waitForIdle()
 
-        // 3. New Conversation must never display the floating "Loading conversation..." pill
-        assertEquals(
-            "New Conversation draft must never render chat-loading-steps pill",
-            0,
-            composeRule.onAllNodesWithTag("chat-loading-steps").fetchSemanticsNodes().size,
-        )
-        assertEquals(
-            0,
-            composeRule.onAllNodesWithText("Loading conversation...", useUnmergedTree = true)
-                .fetchSemanticsNodes()
-                .size,
-        )
+        // 3. A new conversation never shows the floating pill or grey bars
+        composeRule.mainClock.advanceTimeBy(500)
+        composeRule.onNodeWithTag("chat-loading-steps").assertDoesNotExist()
+        composeRule.onNodeWithTag("chat-loading-messages").assertDoesNotExist()
 
-        // 4. Even if setLoadingSteps(draftId, true) is triggered (e.g. lifecycle resume), pill stays hidden
+        // 4. Even if setLoadingSteps(draftId, true) is triggered (e.g. lifecycle resume), both stay hidden
         coordinator.chatStore.setLoadingSteps(draftId, true)
         composeRule.waitForIdle()
         assertFalse(coordinator.chatState.value.isLoadingSteps)
-        assertEquals(
-            0,
-            composeRule.onAllNodesWithTag("chat-loading-steps").fetchSemanticsNodes().size,
-        )
+        composeRule.mainClock.advanceTimeBy(500)
+        composeRule.onNodeWithTag("chat-loading-steps").assertDoesNotExist()
+        composeRule.onNodeWithTag("chat-loading-messages").assertDoesNotExist()
     }
 
     @Test
@@ -5332,6 +5325,7 @@ class AndroidInteractiveE2eTest {
 
         composeRule.onNodeWithTag("diff-load-failed").assertIsDisplayed()
         composeRule.onNodeWithText("Your computer refused access", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Sign in again on your computer, then retry.", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("btn-diff-retry").assertIsDisplayed()
         composeRule.onNodeWithTag("diff-empty-state").assertDoesNotExist()
     }
@@ -6452,14 +6446,17 @@ class AndroidInteractiveE2eTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Open Automations from sidebar -> "Create with a prompt" is immediately available with zero blocking spinner
-        // and without a duplicate inline Create card stacked above the empty-state card.
+        // 1. Open Automations from the sidebar: the computer is offline, so nobody knows whether it has any. The page
+        // says so at once, and an automation can still be written.
         composeRule.onNodeWithTag("btn-sidebar").performClick()
         composeRule.onNodeWithTag("drawer-automations").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("input-automation-prompt").assertDoesNotExist()
-        composeRule.onNodeWithTag("btn-create-automation").assertDoesNotExist()
-        composeRule.onNodeWithTag("btn-empty-agent-automation").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("automations-hosts-offline").assertIsDisplayed()
+        composeRule.onNodeWithText("Mac mini is offline").assertIsDisplayed()
+        composeRule.onNodeWithTag("automations-empty-card").assertDoesNotExist()
+        composeRule.onNodeWithTag("btn-empty-agent-automation").assertDoesNotExist()
+        composeRule.onNodeWithTag("input-automation-prompt").performTextInput("Check the build every morning")
+        composeRule.onNodeWithTag("btn-create-automation").performClick()
         composeRule.waitForIdle()
 
         // 2. Jumps directly into unsent /automation draft conversation (no loading pill, removable chip, target host selector).
@@ -6484,7 +6481,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("draft-host-option-$onlineHostId").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Say what should run, and when", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Check the build every morning", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("btn-draft-recheck-host").assertDoesNotExist()
         composeRule.onNodeWithTag("composer-btn-send").assertIsEnabled()
 
@@ -7372,9 +7369,10 @@ class AndroidInteractiveE2eTest {
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 getSidecarsCalls.get() >= 1 && !coordinator.workspaceStore.state.value.isLoadingAutomations
             }
-            composeRule.waitForIdle()
-
-            composeRule.onNodeWithTag("automations-empty-card").assertIsDisplayed()
+            // Bars that have come stay for half a second, so the card can be a moment behind the answer.
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithTag("automations-empty-card").fetchSemanticsNodes().isNotEmpty()
+            }
             composeRule.onNodeWithText("Refresh Automations", substring = true).assertDoesNotExist()
 
             val callsBeforePull = getSidecarsCalls.get()
@@ -11632,6 +11630,17 @@ class AndroidInteractiveE2eTest {
             availableRepos = emptyList(),
             contextCandidates = emptyList(),
             selectedProjectId = mainProject.id,
+        )
+        // What the computer gave last time. Without it the sheet waits for the computer with grey bars.
+        coordinator.workspaceStore.seedRepoBranchesForFixture(
+            RepoBranchesSnapshot(
+                repoUri = mainProject.workspaceUri,
+                repoPath = "/Users/dev/code/demo-main",
+                repoName = "demo-main",
+                branches = listOf(RepoBranchInfo(name = "main", isCurrentBranch = true)),
+                fetchedAtEpochMs = System.currentTimeMillis(),
+            ),
+            instanceUuid = "uuid-dev-mac",
         )
         coordinator.conversationSyncStore.seedFixtureData(
             workspaces = emptyList(),

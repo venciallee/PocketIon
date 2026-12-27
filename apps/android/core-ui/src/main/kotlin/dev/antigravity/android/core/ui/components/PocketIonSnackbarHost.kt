@@ -185,7 +185,7 @@ private fun PocketIonSnackbar(feedback: ActionFeedback, onAction: () -> Unit, on
 private fun ToastIcon(feedback: ActionFeedback) {
     val colors = LocalPocketIonStyle.current.colors
     if (feedback.tone == ActionFeedbackTone.PROGRESS) {
-        AntigravityThinSpinner(size = UeSpec.Icon.INLINE.dp, tint = colors.inkReading)
+        PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp, tint = colors.inkReading)
         return
     }
     val (icon, tint) = when {

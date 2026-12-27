@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -23,6 +24,7 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
 import androidx.test.espresso.Espresso
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
+import dev.antigravity.android.ui.LocalGoogleSignIn
 import dev.antigravity.android.ui.automations.AutomationLiveHost
 import dev.antigravity.android.ui.review.openSampleConversation
 import dev.antigravity.shared.model.ActionFeedbackKind
@@ -60,6 +62,7 @@ class ActivitySheetTest {
 
     private val host = AutomationLiveHost(name = "MacBook Pro").apply { openSampleConversation() }
     private var dismissed = 0
+    private var signIns = 0
 
     @After
     fun close() = host.close()
@@ -90,7 +93,10 @@ class ActivitySheetTest {
         fontScale: Float = 1f,
     ) {
         composeRule.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+            CompositionLocalProvider(
+                LocalDensity provides Density(LocalDensity.current.density, fontScale),
+                LocalGoogleSignIn provides { signIns += 1 },
+            ) {
                 AntigravityTheme(darkTheme = true, language = language) {
                     ConversationActivitySheet(coordinator = host.coordinator, onDismiss = { dismissed += 1 }, initialTab = tab)
                 }
@@ -291,6 +297,8 @@ class ActivitySheetTest {
         waitFor("sheet-last-row")
         showLastRow()
         composeRule.onNodeWithText("Your Google sign-in has expired. Sign in again, then retry.").assertIsDisplayed()
+        composeRule.onNodeWithText("Sign in to Google").performClick()
+        assertEquals("the way out is the sign-in, not Retry", 1, signIns)
     }
 
     @Test
@@ -353,6 +361,54 @@ class ActivitySheetTest {
         assertEquals("one sign is enough", false, exists("sheet-last-row"))
         answer.complete(Unit)
         composeRule.waitUntil("the grey rows stay", WAIT_MS) { !exists("sheet-skeleton") }
+    }
+
+    @Test
+    fun `background tasks that are on their way are grey rows, not an empty list`() {
+        val answer = CompletableDeferred<Unit>()
+        host.gate = answer
+        seed(items = emptyList())
+        open()
+        composeRule.onNodeWithTag("sheet-skeleton").assertIsDisplayed()
+        composeRule.waitUntil("nobody asks for them", WAIT_MS) { "ListBackgroundTasks" in host.calls }
+        assertEquals(true, exists("sheet-skeleton"))
+        assertEquals("called empty before the answer", false, exists("activity-empty-state"))
+        answer.complete(Unit)
+        waitFor("activity-empty-state")
+        composeRule.onNodeWithText("Commands show up here while they run.").assertIsDisplayed()
+    }
+
+    @Test
+    fun `without a swarm it says how to start one`() {
+        seed(items = emptyList())
+        open(tab = ConversationActivityTab.SWARM)
+        waitFor("activity-empty-state")
+        composeRule.onNodeWithText("No Swarm yet").assertIsDisplayed()
+        composeRule.onNodeWithText("Type /swarm to start one.").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-swarm-empty-refresh").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a swarm that couldn't be read is not called missing, and says so until the next answer`() {
+        host.failsWith = HttpStatusCode.InternalServerError
+        seed(items = emptyList())
+        open(tab = ConversationActivityTab.SWARM)
+        waitFor("activity-failed")
+        composeRule.onNodeWithText("Couldn’t load the Swarm board").assertIsDisplayed()
+        composeRule.onNodeWithText("MacBook Pro answered with an error.").assertIsDisplayed()
+        assertEquals(false, exists("activity-empty-state"))
+
+        val answer = CompletableDeferred<Unit>()
+        host.failsWith = null
+        host.gate = answer
+        val asked = host.calls.size
+        composeRule.onNodeWithTag("btn-sheet-retry").performClick()
+        composeRule.waitUntil("nobody is asked again", WAIT_MS) { host.calls.size > asked }
+        composeRule.onNodeWithTag("activity-failed").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-sheet-retry").assertIsNotEnabled()
+        assertEquals("grey rows in place of what failed", false, exists("sheet-skeleton"))
+        answer.complete(Unit)
+        waitFor("activity-empty-state")
     }
 
     private companion object {

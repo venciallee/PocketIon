@@ -294,7 +294,12 @@ struct NewProjectPage: View {
             PocketIonSectionEyebrow(lang.t("Runs on", "运行环境"))
 
             if !resolution.hasAnyAvailableTarget {
-                offlineUnavailableCard
+                PocketIonStateCard(
+                    title: lang.t("No computer is online", "没有在线的电脑"),
+                    message: lang.t("Turn one on, or sign in to Cloud.", "请打开一台电脑，或登录云端。"),
+                    place: .sheet
+                )
+                .accessibilityIdentifier("banner-no-online-targets")
             } else if resolution.onlineHosts.isEmpty {
                 PocketIonSheetSection {
                     PocketIonListRow(
@@ -374,22 +379,6 @@ struct NewProjectPage: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier(accessibilityId)
-    }
-
-    private var offlineUnavailableCard: some View {
-        PocketIonSheetSection {
-            PocketIonListRow(
-                leading: .badge(systemName: "wifi.slash", slot: .coral),
-                title: lang.t("No computer or Cloud online", "没有在线的电脑或云端"),
-                titleLines: 2,
-                subtitle: lang.t(
-                    "Connect a computer or sign in to Cloud first.",
-                    "请先连接电脑或登录云端。"
-                ),
-                subtitleLineLimit: 2
-            )
-        }
-        .accessibilityIdentifier("banner-no-online-targets")
     }
 
     // MARK: - A folder on the computer

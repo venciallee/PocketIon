@@ -18,10 +18,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,23 +35,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityBackButton
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSearchBarPill
-import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
-import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
+import dev.antigravity.android.core.ui.components.PocketIonLoadingContent
 import dev.antigravity.android.core.ui.components.PocketIonPageNote
 import dev.antigravity.android.core.ui.components.PocketIonPageSection
-import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedControl
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
@@ -62,6 +57,7 @@ import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
+import dev.antigravity.android.core.ui.components.PocketIonWayOut
 import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
@@ -70,11 +66,16 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.core.ui.theme.wholeLines
+import dev.antigravity.android.ui.LoadFailedCard
+import dev.antigravity.android.ui.LoadFailedLine
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.CustomizationsLoadPhase
+import dev.antigravity.shared.model.PageContent
 import dev.antigravity.shared.model.PluginCatalogItem
 import dev.antigravity.shared.model.PluginWords
+import dev.antigravity.shared.model.SheetListFailure
+import dev.antigravity.shared.model.SkillSummary
 import dev.antigravity.shared.model.TopBarPolicy
 import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
@@ -182,21 +183,58 @@ fun ProjectRulesAndSkillsScreen(
         catalog.customAgents.filter { it.lowercase().contains(normalizedQuery) }
     }
 
-    val triggerRefresh: () -> Unit = {
+    suspend fun refresh() {
+        try {
+            coordinator.refreshCustomizations(
+                workspaceUri = effectiveWorkspaceUri,
+                instanceUuidOverride = effectiveInstanceUuid,
+                isCloudProject = if (isGlobalCustomizations) false else isCloudProject,
+                probeIfOffline = true,
+            )
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Throwable) {
+            // Error state is surfaced via settingsState.customizationsLoadPhase.
+        }
+    }
+    val triggerRefresh: () -> Unit = { scope.launch { refresh() } }
+
+    // The card whose Retry runs. It stays, with a ring in its button, and never turns into bars.
+    var retriedPhase by remember { mutableStateOf<CustomizationsLoadPhase?>(null) }
+    var isRetryingSkills by remember { mutableStateOf(false) }
+    val isWaiting = loadPhase == CustomizationsLoadPhase.IDLE || loadPhase == CustomizationsLoadPhase.LOADING
+    val cardPhase = when {
+        !showLiveStateCard -> null
+        isWaiting -> retriedPhase ?: CustomizationsLoadPhase.LOADING
+        else -> loadPhase
+    }
+    val retryCard: () -> Unit = {
+        retriedPhase = loadPhase.takeUnless { isWaiting }
         scope.launch {
             try {
-                coordinator.refreshCustomizations(
-                    workspaceUri = effectiveWorkspaceUri,
-                    instanceUuidOverride = effectiveInstanceUuid,
-                    isCloudProject = if (isGlobalCustomizations) false else isCloudProject,
-                    probeIfOffline = true,
-                )
-            } catch (c: CancellationException) {
-                throw c
-            } catch (_: Throwable) {
-                // Error state is surfaced via settingsState.customizationsLoadPhase.
+                refresh()
+            } finally {
+                retriedPhase = null
             }
         }
+    }
+    val retrySkills: () -> Unit = {
+        // Under the bars nothing has failed yet, so they stay.
+        isRetryingSkills = catalog.hasSkillFailure && !settingsState.isRefreshingCustomizations
+        scope.launch {
+            try {
+                refresh()
+            } finally {
+                isRetryingSkills = false
+            }
+        }
+    }
+    val computerName = activeHostLabel.orEmpty()
+    // Plugins belong to a computer, so for a project in the cloud a sign-in wouldn't bring any.
+    val pluginsFailure = if (connectionState.needsGoogleSignIn && !ComputerWords.isCloud(computerName)) {
+        connectionState.failureWithoutClient
+    } else {
+        settingsState.customizationsFailure
     }
 
     fun setPluginEnabled(plugin: PluginCatalogItem, isEnabled: Boolean) {
@@ -285,23 +323,31 @@ fun ProjectRulesAndSkillsScreen(
                     )
                 }
 
-                if (showLiveStateCard) {
-                    LiveCustomizationsStateCard(
-                        loadPhase = loadPhase,
-                        hostName = activeHostLabel,
-                        errorMessage = settingsState.customizationsErrorMessage,
-                        isGlobalMode = true,
-                        onRetry = triggerRefresh,
-                    )
-                } else {
+                LiveCustomizations(
+                    cardPhase = cardPhase,
+                    computerName = computerName,
+                    failure = pluginsFailure,
+                    errorMessage = settingsState.customizationsErrorMessage,
+                    isRetrying = retriedPhase != null,
+                    onRetry = retryCard,
+                ) {
                     val installedPlugins = filteredPlugins.filterNot { it.isBuiltIn }
                     val builtInPlugins = filteredPlugins.filter { it.isBuiltIn }
 
                     if (installedPlugins.isEmpty() && builtInPlugins.isEmpty() && filteredAgents.isEmpty()) {
+                        val query = searchQuery.trim()
                         PocketIonStateCard(
-                            title = UeWords.noMatches(searchQuery.trim(), LocalAppLanguage.current),
-                            icon = LineGlyphs.Search,
+                            title = if (query.isEmpty()) {
+                                UeWords.noneYet(tr("plugins", "插件"), LocalAppLanguage.current)
+                            } else {
+                                UeWords.noMatches(query, LocalAppLanguage.current)
+                            },
+                            subtitle = ComputerWords.addInAntigravity(computerName, LocalAppLanguage.current).takeIf { query.isEmpty() },
+                            icon = if (query.isEmpty()) SolidGlyphs.Puzzle else LineGlyphs.Search,
                             iconSlot = PocketIonAccentSlot.NEUTRAL,
+                            actionText = UeWords.clearSearch(LocalAppLanguage.current).takeIf { query.isNotEmpty() },
+                            actionTestTag = "btn-state-clear-search",
+                            onActionClick = { searchQuery = "" },
                             modifier = Modifier.testTag("customizations-empty-card"),
                         )
                     } else {
@@ -405,15 +451,14 @@ fun ProjectRulesAndSkillsScreen(
                     }
                 }
 
-                if (showLiveStateCard) {
-                    LiveCustomizationsStateCard(
-                        loadPhase = loadPhase,
-                        hostName = activeHostLabel,
-                        errorMessage = settingsState.customizationsErrorMessage,
-                        isGlobalMode = false,
-                        onRetry = triggerRefresh,
-                    )
-                } else {
+                LiveCustomizations(
+                    cardPhase = cardPhase,
+                    computerName = computerName,
+                    failure = pluginsFailure,
+                    errorMessage = settingsState.customizationsErrorMessage,
+                    isRetrying = retriedPhase != null,
+                    onRetry = retryCard,
+                ) {
                     // 4-Way M3 Connected Segmented Control (Board 139)
                     PocketIonSegmentedControl(
                         options = tabs.indices.toList(),
@@ -425,48 +470,21 @@ fun ProjectRulesAndSkillsScreen(
 
                     when (selectedTabIndex) {
                         0 -> {
-                            val visibleSkills = if (coordinator.isVerificationMode) catalog.skills.take(4) else catalog.skills
-                            if (catalog.hasSkillFailure && !settingsState.isRefreshingCustomizations) {
-                                TabEmptyHint(
-                                    tr(
-                                        "Couldn’t get the latest skills. Refresh to retry.",
-                                        "无法获取最新技能，请刷新重试。",
-                                    ),
-                                )
-                            } else if (visibleSkills.isEmpty() && settingsState.isRefreshingCustomizations) {
-                                PocketIonSkeletonListCard(modifier = Modifier.testTag("skills-loading"))
-                            } else if (visibleSkills.isEmpty()) {
-                                TabEmptyHint(tr("No plugin skills reported for this project.", "当前项目暂无插件技能。"))
-                            }
-                            if (visibleSkills.isNotEmpty()) {
-                                PocketIonSegmentedGroup {
-                                    visibleSkills.forEachIndexed { idx, skill ->
-                                        val isPluginSkill = skill.scope.equals("Plugin", ignoreCase = true)
-                                        val showBadge = skill.scope.equals("Global", ignoreCase = true) || isPluginSkill
-                                        PocketIonListRow(
-                                            title = skill.name,
-                                            titleWeight = FontWeight.Normal,
-                                            subtitle = skill.description,
-                                            segmentPosition = PocketIonSegmentedPosition.forIndex(idx, visibleSkills.size),
-                                            leadingContent = {
-                                                PocketIonLeadingIconBox(
-                                                    icon = if (isPluginSkill) SolidGlyphs.Puzzle else SolidGlyphs.Sparkle,
-                                                    slot = PocketIonAccentSlot.CYAN,
-                                                )
-                                            },
-                                            trailingContent = if (showBadge) {
-                                                { ScopePill(label = localizedScopeLabel(skill.scope)) }
-                                            } else null,
-                                            modifier = Modifier.testTag("skill-row-${skill.name}"),
-                                        )
-                                    }
-                                }
-                            }
+                            ProjectSkills(
+                                skills = if (coordinator.isVerificationMode) catalog.skills.take(4) else catalog.skills,
+                                hasFailed = isRetryingSkills ||
+                                    (catalog.hasSkillFailure && !settingsState.isRefreshingCustomizations),
+                                isLoading = settingsState.isRefreshingCustomizations,
+                                computerName = computerName,
+                                failure = catalog.skillFailure,
+                                isRetrying = isRetryingSkills,
+                                onRetry = retrySkills,
+                            )
                         }
 
                         1 -> {
                             if (catalog.rules.isEmpty()) {
-                                TabEmptyHint(tr("No plugin rules reported for this project.", "当前项目暂无插件规则。"))
+                                NothingInTab(tr("rules", "规则"), computerName, Icons.Rounded.Description)
                             } else {
                                 PocketIonSegmentedGroup {
                                     catalog.rules.forEachIndexed { idx, rule ->
@@ -493,19 +511,13 @@ fun ProjectRulesAndSkillsScreen(
 
                         2 -> {
                             if (catalog.plugins.isEmpty()) {
-                                TabEmptyHint(tr("No plugins reported for this project.", "当前项目暂无已安装的插件。"))
+                                NothingInTab(tr("plugins", "插件"), computerName, SolidGlyphs.Puzzle)
                             }
                         }
 
                         else -> {
                             if (catalog.customAgents.isEmpty()) {
-                                TabEmptyHint(
-                                    ComputerWords.fill(
-                                        tr("No custom agents on {name}", "{name} 还没有自定义 Agent"),
-                                        activeHostLabel,
-                                        LocalAppLanguage.current,
-                                    ),
-                                )
+                                NothingInTab(tr("custom agents", "自定义 Agent"), computerName, Icons.Rounded.Memory)
                             } else {
                                 CustomAgentRows(catalog.customAgents)
                             }
@@ -616,157 +628,208 @@ private fun CustomAgentRows(agents: List<String>) {
     }
 }
 
+/** The skills of the project. When the latest could not be read, the ones that are there stay under the line. */
 @Composable
-internal fun LiveCustomizationsStateCard(
-    loadPhase: CustomizationsLoadPhase,
-    hostName: String?,
-    errorMessage: String?,
-    isGlobalMode: Boolean,
+private fun ProjectSkills(
+    skills: List<SkillSummary>,
+    hasFailed: Boolean,
+    isLoading: Boolean,
+    computerName: String,
+    failure: SheetListFailure?,
+    isRetrying: Boolean,
     onRetry: () -> Unit,
 ) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-    val lang = LocalAppLanguage.current
-
-    when (loadPhase) {
-        CustomizationsLoadPhase.IDLE,
-        CustomizationsLoadPhase.LOADING,
-        -> {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics { contentDescription = UeWords.loading(lang.t("plugins", "插件"), lang) }
-                    .testTag("customizations-loading-card"),
-                shape = RoundedCornerShape(style.radii.card),
-                color = colors.surfaceElevated,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = spacing.s16, vertical = spacing.s28),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(spacing.s12),
-                ) {
-                    PocketIonBrandRingSpinner(
-                        size = style.iconSizes.androidBar,
-                        animated = true,
-                    )
-                }
-            }
-        }
-
-        CustomizationsLoadPhase.DISCONNECTED -> {
-            CustomizationsRetryStateCard(
-                title = PluginWords.disconnectedTitle(hostName, lang),
-                subtitle = errorMessage ?: PluginWords.notPaired(lang),
-                icon = Icons.Rounded.WifiOff,
-                iconSlot = PocketIonAccentSlot.AMBER,
-                onRetry = onRetry,
+    val language = LocalAppLanguage.current
+    val what = tr("load skills", "加载技能")
+    PocketIonLoadingContent(
+        isLoading = skills.isEmpty() && isLoading && !hasFailed,
+        says = ComputerWords.connectingTo(computerName, language),
+        wayOut = PocketIonWayOut(UeWords.retry(language), onRetry),
+        placeholder = {
+            PocketIonSkeletonListCard(
+                label = tr("skills", "技能"),
+                lines = 2,
+                hasLead = true,
+                modifier = Modifier.testTag("skills-loading"),
             )
-        }
-
-        CustomizationsLoadPhase.UNSUPPORTED -> {
-            CustomizationsRetryStateCard(
-                title = PluginWords.unsupportedTitle(hostName, lang),
-                subtitle = errorMessage ?: PluginWords.unsupported(lang),
-                icon = SolidGlyphs.Puzzle,
-                iconSlot = PocketIonAccentSlot.NEUTRAL,
-                onRetry = onRetry,
-            )
-        }
-
-        CustomizationsLoadPhase.ERROR -> {
-            CustomizationsRetryStateCard(
-                title = UeWords.couldnt(tr("load plugins", "加载插件"), lang),
-                subtitle = errorMessage ?: ComputerWords.didntAnswer(hostName, lang),
-                icon = Icons.Rounded.ErrorOutline,
-                iconSlot = PocketIonAccentSlot.CORAL,
-                onRetry = onRetry,
-            )
-        }
-
-        CustomizationsLoadPhase.LOADED -> {
-            PocketIonStateCard(
-                title = if (isGlobalMode) {
-                    tr("No plugins installed", "暂未安装任何插件")
-                } else {
-                    tr("No rules or plugins found", "未发现规则或插件")
-                },
-                subtitle = ComputerWords.fill(
-                    tr("Install plugins in Antigravity on {name}.", "请在 {name} 上的 Antigravity 中安装插件。"),
-                    hostName,
-                    lang,
-                ),
-                icon = SolidGlyphs.Puzzle,
-                iconSlot = PocketIonAccentSlot.NEUTRAL,
-                modifier = Modifier.testTag("customizations-empty-card"),
-            )
-        }
-    }
-}
-
-@Composable
-private fun CustomizationsRetryStateCard(
-    title: String,
-    subtitle: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    iconSlot: PocketIonAccentSlot,
-    onRetry: () -> Unit,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("customizations-status-card"),
-        shape = RoundedCornerShape(style.radii.card),
-        color = colors.surfaceElevated,
+        },
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = spacing.s16, vertical = spacing.s20),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(spacing.s8),
-        ) {
-            PocketIonLeadingIconBox(
-                icon = icon,
-                slot = iconSlot,
-            )
-            Text(
-                text = title,
-                style = style.typography.bodyEmphasis,
-                color = colors.inkReading,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = subtitle,
-                style = style.typography.secondary,
-                color = colors.inkSecondary,
-                textAlign = TextAlign.Center,
-            )
-            PocketIonPrimaryButton(
-                text = UeWords.retry(LocalAppLanguage.current),
-                onClick = onRetry,
-                size = PocketIonButtonSize.SMALL_40,
-                modifier = Modifier
-                    .padding(top = spacing.s4)
-                    .testTag("btn-retry-customizations"),
-            )
+        Column(verticalArrangement = Arrangement.spacedBy(LocalPocketIonStyle.current.spacing.sectionGap)) {
+            when {
+                hasFailed && skills.isEmpty() -> LoadFailedCard(
+                    content = PageContent.FAILED,
+                    computerName = computerName,
+                    what = what,
+                    failure = failure,
+                    onRetry = onRetry,
+                    isTryingAgain = isRetrying,
+                    retryTestTag = "btn-skills-retry",
+                    modifier = Modifier.testTag("skills-not-loaded"),
+                )
+                hasFailed -> LoadFailedLine(
+                    text = UeWords.couldnt(what, language),
+                    failure = failure,
+                    retryTestTag = "btn-skills-retry",
+                    onRetry = onRetry,
+                    isWorking = isRetrying,
+                    modifier = Modifier.testTag("skills-load-failed"),
+                )
+                skills.isEmpty() && !isLoading -> NothingInTab(tr("skills", "技能"), computerName, SolidGlyphs.Sparkle)
+            }
+            if (skills.isNotEmpty()) SkillRows(skills)
         }
     }
 }
 
 @Composable
-private fun TabEmptyHint(message: String) {
-    val style = LocalPocketIonStyle.current
-    Text(
-        text = message,
-        style = style.typography.bodyMedium,
-        color = style.colors.inkSecondary,
-        modifier = Modifier.padding(horizontal = style.spacing.s16, vertical = style.spacing.s16),
+private fun SkillRows(skills: List<SkillSummary>) {
+    PocketIonSegmentedGroup {
+        skills.forEachIndexed { idx, skill ->
+            val isPluginSkill = skill.scope.equals("Plugin", ignoreCase = true)
+            val showBadge = skill.scope.equals("Global", ignoreCase = true) || isPluginSkill
+            PocketIonListRow(
+                title = skill.name,
+                titleWeight = FontWeight.Normal,
+                subtitle = skill.description,
+                segmentPosition = PocketIonSegmentedPosition.forIndex(idx, skills.size),
+                leadingContent = {
+                    PocketIonLeadingIconBox(
+                        icon = if (isPluginSkill) SolidGlyphs.Puzzle else SolidGlyphs.Sparkle,
+                        slot = PocketIonAccentSlot.CYAN,
+                    )
+                },
+                trailingContent = if (showBadge) {
+                    { ScopePill(label = localizedScopeLabel(skill.scope)) }
+                } else null,
+                modifier = Modifier.testTag("skill-row-${skill.name}"),
+            )
+        }
+    }
+}
+
+/**
+ * The plugins, bars while they load, or why there are none.
+ *
+ * @param cardPhase null: there is [content] to show
+ */
+@Composable
+internal fun LiveCustomizations(
+    cardPhase: CustomizationsLoadPhase?,
+    computerName: String,
+    failure: SheetListFailure?,
+    errorMessage: String?,
+    isRetrying: Boolean,
+    onRetry: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val language = LocalAppLanguage.current
+    PocketIonLoadingContent(
+        isLoading = cardPhase == CustomizationsLoadPhase.LOADING,
+        says = ComputerWords.connectingTo(computerName, language),
+        wayOut = PocketIonWayOut(UeWords.retry(language), onRetry),
+        placeholder = {
+            PocketIonSkeletonListCard(
+                label = tr("plugins", "插件"),
+                lines = 2,
+                hasLead = true,
+                modifier = Modifier.testTag("customizations-loading-card"),
+            )
+        },
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        if (cardPhase == null) {
+            Column(verticalArrangement = Arrangement.spacedBy(LocalPocketIonStyle.current.spacing.sectionGap)) {
+                content()
+            }
+        } else {
+            CustomizationsStateCard(
+                phase = cardPhase,
+                computerName = computerName,
+                failure = failure,
+                errorMessage = errorMessage,
+                isRetrying = isRetrying,
+                onRetry = onRetry,
+            )
+        }
+    }
+}
+
+/**
+ * Why there are no plugins, with the one thing to do about it.
+ *
+ * @param computerName its own name, empty when there is none
+ * @param errorMessage what the store says about a computer that can't be asked, in the app's language
+ */
+@Composable
+internal fun CustomizationsStateCard(
+    phase: CustomizationsLoadPhase,
+    computerName: String,
+    failure: SheetListFailure?,
+    errorMessage: String?,
+    isRetrying: Boolean,
+    onRetry: () -> Unit,
+) {
+    val language = LocalAppLanguage.current
+    // It would say the same the next time.
+    val isCloud = ComputerWords.isCloud(computerName)
+    // A sign-in that ran out, or that the computer refused, says more than that it can't be reached.
+    val isUnreachable = phase == CustomizationsLoadPhase.DISCONNECTED && failure?.kind != SheetListFailure.Kind.SIGN_IN
+    when (phase) {
+        CustomizationsLoadPhase.IDLE, CustomizationsLoadPhase.LOADING -> Unit
+
+        CustomizationsLoadPhase.DISCONNECTED, CustomizationsLoadPhase.ERROR -> if (isUnreachable) PocketIonStateCard(
+            title = PluginWords.disconnectedTitle(computerName, language),
+            subtitle = errorMessage ?: PluginWords.notPaired(language),
+            icon = if (isCloud) SolidGlyphs.Puzzle else Icons.Rounded.WifiOff,
+            iconSlot = PocketIonAccentSlot.NEUTRAL,
+            isWorking = isRetrying,
+            actionText = UeWords.retry(language).takeUnless { isCloud },
+            actionTestTag = "btn-retry-customizations",
+            onActionClick = onRetry,
+            modifier = Modifier.testTag("customizations-status-card"),
+        ) else LoadFailedCard(
+            content = if (failure?.isRefusal == true) PageContent.REFUSED else PageContent.FAILED,
+            computerName = computerName,
+            what = tr("load plugins", "加载插件"),
+            failure = failure,
+            onRetry = onRetry,
+            isTryingAgain = isRetrying,
+            retryTestTag = "btn-retry-customizations",
+            modifier = Modifier.testTag("customizations-status-card"),
+        )
+
+        CustomizationsLoadPhase.UNSUPPORTED -> PocketIonStateCard(
+            title = PluginWords.unsupportedTitle(computerName, language),
+            subtitle = errorMessage ?: PluginWords.unsupported(language),
+            icon = SolidGlyphs.Puzzle,
+            iconSlot = PocketIonAccentSlot.NEUTRAL,
+            isWorking = isRetrying,
+            actionText = UeWords.retry(language),
+            actionTestTag = "btn-retry-customizations",
+            onActionClick = onRetry,
+            modifier = Modifier.testTag("customizations-status-card"),
+        )
+
+        CustomizationsLoadPhase.LOADED -> NothingInTab(
+            what = tr("plugins", "插件"),
+            computerName = computerName,
+            icon = SolidGlyphs.Puzzle,
+            modifier = Modifier.testTag("customizations-empty-card"),
+        )
+    }
+}
+
+/** @param what "rules" · "规则": things that are added in Antigravity on the computer, and shown here */
+@Composable
+private fun NothingInTab(what: String, computerName: String, icon: ImageVector, modifier: Modifier = Modifier) {
+    val language = LocalAppLanguage.current
+    PocketIonStateCard(
+        title = UeWords.noneYet(what, language),
+        subtitle = ComputerWords.addInAntigravity(computerName, language),
+        icon = icon,
+        iconSlot = PocketIonAccentSlot.NEUTRAL,
+        modifier = modifier,
     )
 }
 

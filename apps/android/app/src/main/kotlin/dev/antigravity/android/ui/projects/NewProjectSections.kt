@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -32,6 +31,8 @@ import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonOutlinedField
 import dev.antigravity.android.core.ui.components.PocketIonPageSectionHeader
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedControl
+import dev.antigravity.android.core.ui.components.PocketIonStateCard
+import dev.antigravity.android.core.ui.components.PocketIonStateCardPlace
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.SheetListScope
 import dev.antigravity.android.core.ui.icons.LineGlyphs
@@ -54,29 +55,33 @@ internal fun NewProjectForm.hostLabel(language: AppLanguage): String = ComputerW
 
 internal fun SheetListScope.runsOn(form: NewProjectForm, language: AppLanguage) {
     val targets = form.targets
-    if (targets.hasAnyAvailableTarget && targets.onlineHosts.isNotEmpty()) {
-        item(key = "runs-on") { PlaceSwitch(form, language) }
+    if (!targets.hasAnyAvailableTarget || targets.onlineHosts.isNotEmpty()) {
+        item(key = "runs-on") { if (targets.hasAnyAvailableTarget) PlaceSwitch(form, language) else NowhereToRun() }
         return
     }
     section(title = language.t("Runs on", "运行环境")) {
         item(key = "place") {
-            if (targets.hasAnyAvailableTarget) {
-                PocketIonListRow(
-                    title = UeWords.cloud(language),
-                    subtitle = tr("Online · No computer online", "在线 · 没有在线的电脑"),
-                    subtitleDot = LocalPocketIonStyle.current.colors.slotEmerald,
-                    leadingContent = { PocketIonLeadingIconBox(SolidGlyphs.Cloud, PocketIonAccentSlot.ION_BLUE) },
-                    modifier = Modifier.testTag("runtime-cloud"),
-                )
-            } else {
-                PocketIonListRow(
-                    title = tr("No computer or Cloud online", "没有在线的电脑或云端"),
-                    subtitle = tr("Connect a computer or sign in to Cloud first.", "请先连接电脑或登录云端。"),
-                    leadingContent = { PocketIonLeadingIconBox(Icons.Rounded.WifiOff, PocketIonAccentSlot.CORAL) },
-                    modifier = Modifier.testTag("banner-no-online-targets"),
-                )
-            }
+            PocketIonListRow(
+                title = UeWords.cloud(language),
+                subtitle = tr("Online · No computer online", "在线 · 没有在线的电脑"),
+                subtitleDot = LocalPocketIonStyle.current.colors.slotEmerald,
+                leadingContent = { PocketIonLeadingIconBox(SolidGlyphs.Cloud, PocketIonAccentSlot.ION_BLUE) },
+                modifier = Modifier.testTag("runtime-cloud"),
+            )
         }
+    }
+}
+
+@Composable
+private fun NowhereToRun() {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        PocketIonPageSectionHeader(title = tr("Runs on", "运行环境"))
+        PocketIonStateCard(
+            title = tr("No computer is online", "没有在线的电脑"),
+            subtitle = tr("Turn one on, or sign in to Cloud.", "请打开一台电脑，或登录云端。"),
+            place = PocketIonStateCardPlace.SHEET,
+            modifier = Modifier.testTag("banner-no-online-targets"),
+        )
     }
 }
 

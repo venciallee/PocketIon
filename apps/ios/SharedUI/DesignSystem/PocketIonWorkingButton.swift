@@ -21,7 +21,7 @@ struct PocketIonWorkingLabel<Content: View>: View {
             .opacity(showsRing ? 0 : 1)
             .overlay {
                 if showsRing {
-                    PocketIonRingSpinner(size: PocketIonMetrics.Progress.inlineRingSize, tint: tint)
+                    PocketIonRingSpinner(size: PocketIonSpec.Ring.row, tint: tint)
                         .transition(.opacity)
                         .accessibilityHidden(true)
                         .accessibilityIdentifier("button-working-ring")

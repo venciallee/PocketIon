@@ -54,6 +54,7 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.googleSignInFor
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ComputerWords
@@ -90,6 +91,7 @@ internal fun RemoteFolderPickerPage(
         isPhoneOffline = !coordinator.isVerificationMode && !connection.isDeviceNetworkReachable,
     )
     val retry: () -> Unit = { scope.launch { browser.retry() } }
+    val signIn = googleSignInFor(browser.failure)
     PocketIonSheetPage(
         header = SheetHeader.Title(title = language.t("Choose folder", "选择文件夹"), onBack = onBack),
         modifier = Modifier.testTag("remote-folder-picker-dialog"),
@@ -102,10 +104,11 @@ internal fun RemoteFolderPickerPage(
                 emptyTitle = language.t("No folders here", "这里没有文件夹"),
                 emptyMessage = language.t("You can still use this folder.", "你仍可以使用此文件夹。"),
                 onRetry = retry,
+                signIn = signIn,
             )
         },
         skeleton = SheetSkeleton(showsSecondLine = false, what = language.t("folders", "文件夹")),
-        lastRow = browser.note(language) ?: list.toLastRow(retry),
+        lastRow = browser.note(language) ?: list.toLastRow(retry, signIn),
         listKey = browser.path,
         tags = SheetTags(
             action = "btn-manual-path-toggle",

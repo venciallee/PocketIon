@@ -78,6 +78,7 @@ extension AntigravitySessionStore {
         case .pluginsSignIn:
             customizationsLoadPhase = .disconnected
             customizationsErrorMessage = PocketIonPluginWords.signInExpired(language)
+            customizationsFailure = SheetListFailure(kind: .signIn, isHostRefusal: false)
         case .pluginsNoInternet:
             customizationsLoadPhase = .disconnected
             customizationsErrorMessage = PocketIonPluginWords.noInternet(language)
@@ -99,6 +100,7 @@ extension AntigravitySessionStore {
             automations = []
         case .automationsWaiting:
             showNoAutomations()
+            isConnectingToBackend = true
         case .automationsOffline:
             showNoAutomations()
             lastAutomationsSyncAt = Date()

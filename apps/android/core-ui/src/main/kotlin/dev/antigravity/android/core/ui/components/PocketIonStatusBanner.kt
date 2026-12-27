@@ -186,7 +186,7 @@ private fun BannerIcon(tone: PocketIonBannerTone, animated: Boolean) {
     val colors = style.colors
     Box(modifier = Modifier.size(UeSpec.Icon.BADGE.dp), contentAlignment = Alignment.Center) {
         if (tone == PocketIonBannerTone.SYNCING) {
-            PocketIonBrandRingSpinner(size = UeSpec.Icon.INLINE.dp, animated = animated)
+            PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp, animated = animated)
             return@Box
         }
         val (icon: ImageVector, tint) = when (tone) {

@@ -40,7 +40,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -69,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.components.FullScreenImagePreviewDialog
 import dev.antigravity.android.core.ui.components.ImagePreviewItem
+import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonChip
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
@@ -890,11 +890,7 @@ private fun ImportingPhotoChip() {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(UeSpec.Chip.BETWEEN.dp),
     ) {
-        CircularProgressIndicator(
-            modifier = Modifier.size(UeSpec.Chip.GLYPH.dp),
-            strokeWidth = 2.dp,
-            color = style.colors.inkSecondary,
-        )
+        PocketIonBrandRingSpinner(size = UeSpec.Chip.GLYPH.dp, tint = style.colors.inkSecondary)
         Text(
             text = tr("Adding photo…", "正在添加图片…"),
             style = style.typography.labelLarge,

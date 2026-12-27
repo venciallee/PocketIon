@@ -516,7 +516,6 @@ data class PocketIonComponentMetrics(
 
     // Progress Indicators (Board 002 + Board 154)
     val progressRingInlineSize: Dp = 15.dp,
-    val progressRingHeroSize: Dp = 30.dp,
     val progressRingStrokeWidth: Dp = 1.8.dp,
     val progressSegmentHeight: Dp = 4.dp,
     val progressSegmentGap: Dp = 3.dp,

@@ -242,7 +242,7 @@ internal const val KEYBOARD_REST_MS: Long = 120L
 
 /**
  * The `/` suggestions of Home and of a conversation. It stays open while you type on, also when nothing matches [query].
- * While [isLoading] more skills may come, so an empty list says that instead.
+ * While [isLoading] more skills may come, so grey rows stand in for an empty list.
  */
 @Composable
 fun SlashCommandAutocompletePopup(
@@ -282,14 +282,14 @@ fun SlashCommandAutocompletePopup(
         onDismiss = onDismiss,
         modifier = modifier,
         trailing = when {
-            isLoading -> SuggestionTrailing.Working("composer-slash-loading")
+            isLoading -> SuggestionTrailing.Working(tr("skills", "技能"), "composer-slash-loading")
             onRetry != null -> SuggestionTrailing.Retry("composer-slash-retry", onRetry)
             else -> null
         },
         emptyLine = when {
             firstCommand != null -> null
-            isLoading -> SuggestionEmptyLine(tr("Looking for skills…", "正在查找技能…"), "composer-slash-awaiting")
-            else -> SuggestionEmptyLine(UeWords.noMatches(query, language), "composer-slash-empty")
+            isLoading -> SuggestionEmptyLine.Waiting(tr("skills", "技能"), "composer-slash-awaiting")
+            else -> SuggestionEmptyLine.Says(UeWords.noMatches(query, language), "composer-slash-empty")
         },
         topRowKey = query to firstCommand?.id,
     ) {
@@ -426,7 +426,11 @@ fun MentionAutocompletePopup(
         rowCount = orderedCandidates.size + if (driveRowAction != null) 1 else 0,
         onDismiss = onDismiss,
         modifier = modifier,
-        trailing = if (isSearchingHostFiles) SuggestionTrailing.Working("composer-mention-loading") else null,
+        trailing = if (isSearchingHostFiles) {
+            SuggestionTrailing.Working(tr("files", "文件"), "composer-mention-loading")
+        } else {
+            null
+        },
         notice = if (isCloudSession) {
             null
         } else {
@@ -488,7 +492,7 @@ private fun mentionHostNotice(
 @Composable
 private fun mentionEmptyLine(typed: String, isCloudSession: Boolean, isSearching: Boolean): SuggestionEmptyLine {
     if (isSearching) {
-        return SuggestionEmptyLine(
+        return SuggestionEmptyLine.Says(
             text = tr("Searching workspace files…", "正在搜索主机文件…"),
             tag = "composer-mention-searching",
         )
@@ -498,7 +502,7 @@ private fun mentionEmptyLine(typed: String, isCloudSession: Boolean, isSearching
         isCloudSession -> tr("No matching conversations or rules", "未找到匹配的对话或规则")
         else -> tr("No matching files, conversations, rules, or plugins", "未找到匹配的文件、对话、规则或插件")
     }
-    return SuggestionEmptyLine(text = text, tag = "composer-mention-empty")
+    return SuggestionEmptyLine.Says(text = text, tag = "composer-mention-empty")
 }
 
 private fun buildHighlightedMatchText(

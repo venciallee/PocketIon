@@ -131,8 +131,8 @@ extension AntigravityInteractiveUITests {
 
     func testBranchesThatDidNotLoadSayWhyAndNewWorktreeStartsOnMain() throws {
         let (app, root) = try openSheet(branchSheet("ue21-branch-error"))
-        XCTAssertTrue(app.staticTexts["Couldn’t load branches"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.staticTexts["MacBook Pro didn’t answer. You can start on main."].exists)
+        XCTAssertTrue(said("Couldn’t load branches", in: app).waitForExistence(timeout: 4))
+        XCTAssertTrue(said("MacBook Pro didn’t answer. You can start on main.", in: app).exists)
         XCTAssertTrue(app.buttons["branch-picker-retry-button"].firstMatch.isHittable)
         turn(worktreeSwitch(in: app))
         XCTAssertTrue(root.exists, "The switch leaves the sheet open")
@@ -167,9 +167,9 @@ extension AntigravityInteractiveUITests {
 
         field.typeText("zz")
         XCTAssertTrue(
-            app.staticTexts["Couldn’t load branches"].waitForExistence(timeout: 4), "The computer may know one that fits"
+            said("Couldn’t load branches", in: app).waitForExistence(timeout: 4), "The computer may know one that fits"
         )
-        XCTAssertTrue(app.staticTexts["MacBook Pro is offline. You can start on main."].exists)
+        XCTAssertTrue(said("MacBook Pro is offline. You can start on main.", in: app).exists)
         XCTAssertTrue(app.buttons["branch-picker-retry-button"].firstMatch.exists)
         app.buttons["branch-picker-search-clear"].firstMatch.tap()
         XCTAssertTrue(app.buttons["home-branch-option-main"].waitForExistence(timeout: 4), "Without a query the list is back")
@@ -208,8 +208,8 @@ extension AntigravityInteractiveUITests {
     func testSearchThatFindsNothingSaysWhereItLooksAndOffersToClear() throws {
         let nothing = SheetCase(showcase: "ue21-search-empty", root: Self.globalSearch.root, kind: .list, row: "")
         let (app, _) = try openSheet(nothing)
-        XCTAssertTrue(app.staticTexts["No matches for “payroll”"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.staticTexts["Search looks at titles and project names."].exists)
+        XCTAssertTrue(said("No matches for “payroll”", in: app).waitForExistence(timeout: 4))
+        XCTAssertTrue(said("Search looks at titles and project names.", in: app).exists)
         let clear = app.buttons["btn-clear-search"].firstMatch
         XCTAssertEqual(clear.label, "Clear search")
         XCTAssertGreaterThanOrEqual(clear.frame.height.rounded(), 44)
@@ -219,7 +219,7 @@ extension AntigravityInteractiveUITests {
 
         let none = SheetCase(showcase: "ue21-search-nothing", root: Self.globalSearch.root, kind: .list, row: "")
         let (emptyApp, _) = try openSheet(none)
-        XCTAssertTrue(emptyApp.staticTexts["No conversations yet"].waitForExistence(timeout: 4))
+        XCTAssertTrue(said("No conversations yet", in: emptyApp).waitForExistence(timeout: 4))
         XCTAssertFalse(emptyApp.buttons["btn-clear-search"].exists, "Nothing to clear")
         XCTAssertFalse(emptyApp.keyboards.firstMatch.exists, "The keyboard waits for a tap on the field")
     }

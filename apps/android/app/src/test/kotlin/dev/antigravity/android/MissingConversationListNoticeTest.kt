@@ -79,7 +79,7 @@ class MissingConversationListNoticeTest {
         retry
             .assertIsNotEnabled()
             .assertTouchHeightIsEqualTo(48.dp)
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Working"))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Retrying"))
             .performClick()
         assertEquals(buttonBefore, retry.getUnclippedBoundsInRoot())
         assertEquals(noticeBefore, composeRule.onNodeWithTag(NOTICE).assertIsDisplayed().getUnclippedBoundsInRoot())

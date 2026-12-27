@@ -88,7 +88,9 @@ public struct MentionAutocompletePopupView: View {
     }
 
     private var trailing: PocketIonSuggestionTrailing {
-        isSearchingHostFiles ? .working(identifier: "composer-mention-loading") : .nothing
+        isSearchingHostFiles
+            ? .working(on: language.t("files", "文件"), identifier: "composer-mention-loading")
+            : .nothing
     }
 
     private var noticeLine: PocketIonSuggestionNotice? {
@@ -104,8 +106,8 @@ public struct MentionAutocompletePopupView: View {
 
     private var emptyLine: PocketIonSuggestionEmptyLine {
         if isSearchingHostFiles {
-            return .init(
-                text: language.t("Searching workspace files…", "正在搜索主机文件…"),
+            return .says(
+                language.t("Searching workspace files…", "正在搜索主机文件…"),
                 identifier: "composer-mention-searching"
             )
         }
@@ -117,7 +119,7 @@ public struct MentionAutocompletePopupView: View {
         } else {
             language.t("No matching files, conversations, rules, or plugins", "未找到匹配的文件、对话、规则或插件")
         }
-        return .init(text: text, identifier: "composer-mention-empty")
+        return .says(text, identifier: "composer-mention-empty")
     }
 
     public var body: some View {

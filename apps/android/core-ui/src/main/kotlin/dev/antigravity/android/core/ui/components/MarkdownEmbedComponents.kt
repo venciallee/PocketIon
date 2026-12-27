@@ -77,6 +77,8 @@ import dev.antigravity.shared.model.FileTypeIconKind
 import dev.antigravity.shared.model.FileTypeIconResolver
 import dev.antigravity.shared.model.ResolvedEmbedResource
 import dev.antigravity.shared.model.TopBarPolicy
+import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 import java.io.File
 import java.text.NumberFormat
 import java.util.UUID
@@ -1013,7 +1015,8 @@ private fun EmbedFullScreen(load: EmbedLoad, uri: String, explicitTitle: String?
                 )
 
                 load.isWaiting -> PocketIonBrandRingSpinner(
-                    size = 24.dp,
+                    size = UeSpec.Ring.ALONE.dp,
+                    label = UeWords.loading(name, LocalAppLanguage.current),
                     modifier = Modifier.align(Alignment.Center),
                 )
 

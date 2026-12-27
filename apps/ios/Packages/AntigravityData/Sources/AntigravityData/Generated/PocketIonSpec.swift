@@ -98,6 +98,17 @@ public enum PocketIonSpec {
         public static let row: CGFloat = 18
         /// In a bar, in the composer
         public static let bar: CGFloat = 20
+        /// The badge on a page with nothing to show, how high
+        public static let state: CGFloat = 28
+    }
+
+    public enum Ring {
+        /// In a line of text
+        public static let inline: CGFloat = 14
+        /// In a button, in a row, at the end of a list
+        public static let row: CGFloat = 16
+        /// Alone on a page or in a box
+        public static let alone: CGFloat = 22
     }
 
     public enum Tile {
@@ -270,7 +281,7 @@ public enum PocketIonSpec {
         public static let pinned: Int = 5
         /// Text size in per cent from which a name in the sidebar has two lines, its time or its number a line of its own, and the model a line of its own in the composer. On iPhone the accessibility sizes
         public static let largeText: Int = 150
-        /// Grey rows while a list comes
+        /// Grey rows while a list comes, each as high as the one it stands for
         public static let skeletonRows: Int = 5
         /// Lines of a toast
         public static let toastLines: Int = 2
@@ -280,6 +291,26 @@ public enum PocketIonSpec {
         public static let chipName: Int = 12
         /// Lines of chips above the text, and half of the next one, which shows that there are more. The rest scrolls
         public static let chipLines: Int = 3
+    }
+
+    /// Grey bars, where a list will be. Heights in points, widths and opacity as shares of 1
+    public enum Bars {
+        /// The bar for a title, how high
+        public static let title: CGFloat = 12
+        /// The bar for a second line, how high
+        public static let line: CGFloat = 10
+        /// Between the two
+        public static let gap: CGFloat = 8
+        /// Ink at, in light
+        public static let light: Double = 0.08
+        /// Ink at, in dark
+        public static let dark: Double = 0.1
+        /// Rows with one line: how wide, of the room for the text
+        public static let oneWidths: [CGFloat] = [0.24, 0.46, 0.58, 0.4, 0.66]
+        /// Rows with two lines: the title. Then from the first again
+        public static let titleWidths: [CGFloat] = [0.62, 0.48, 0.7]
+        /// and its second line
+        public static let lineWidths: [CGFloat] = [0.38, 0.52, 0.3]
     }
 
     /// 0xRRGGBB
@@ -438,6 +469,11 @@ public enum PocketIonSpec {
             public static let fade: Double = 0.2
             /// A toast and suggestions come up by
             public static let rise: CGFloat = 8
+        }
+
+        public enum Ring {
+            /// The ring of something that works goes round once, at an even pace
+            public static let turn: Double = 1
         }
 
         public enum Word {
@@ -811,6 +847,8 @@ public enum PocketIonWords {
     public static func needsUpdate(_ language: AppLanguage) -> String { language.t("Needs an update", "需要更新") }
     /// Shows how to update Antigravity or this app. In the title it stands before the name of what is behind: Update Antigravity, and under it the computer; Update PocketIon. Not: Update PC, Upgrade · 更新电脑端
     public static func update(_ language: AppLanguage) -> String { language.t("Update", "更新") }
+    /// The one button under that sentence. Not: Retry, Sign in with Google Again
+    public static func signInToGoogle(_ language: AppLanguage) -> String { language.t("Sign in to Google", "重新登录 Google") }
     /// Only read aloud, for a row that can’t be picked. Its second line says why. Not: Disabled
     public static func notAvailable(_ language: AppLanguage) -> String { language.t("Not available", "不可用") }
     /// Puts a message back into the box. Not: Modify, Re-edit
@@ -863,6 +901,12 @@ public enum PocketIonWords {
     public static func pickAnotherProject(_ language: AppLanguage) -> String { language.t("Pick another project", "换一个项目") }
     /// Only read aloud, for what a tap on the computer above the composer does. Not: Target Device, Switch host
     public static func pickAnotherComputer(_ language: AppLanguage) -> String { language.t("Pick another computer", "换一台电脑") }
+    /// Only read aloud, for Retry while it works. Not: Loading Retry
+    public static func retrying(_ language: AppLanguage) -> String { language.t("Retrying", "正在重试") }
+    /// The line under No conversations yet, in Search. Not: The title alone
+    public static func newConversationsShowHere(_ language: AppLanguage) -> String { language.t("New conversations show up here.", "新对话会显示在这里。") }
+    /// The line under This folder is empty. Not: The title alone
+    public static func pickAnotherFolderAbove(_ language: AppLanguage) -> String { language.t("Pick another folder above.", "可以在上方换一个文件夹。") }
     public static func needYou(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) needs you" : "\(count) need you", "\(count) 项等你处理") }
     public static func unread(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) unread", "\(count) 项未读") }
     public static func running(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) running", "\(count) 项运行中") }
@@ -889,7 +933,7 @@ public enum PocketIonWords {
     public static func refusedAccess(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) refused access", "\(what) 拒绝了访问") }
     /// The computer rejected this phone. what: its name. Not: Unauthorized, HTTP 401
     public static func signInAgain(_ what: String, _ language: AppLanguage) -> String { language.t("Sign in again on \(what), then retry.", "请在 \(what) 上重新登录，然后重试。") }
-    /// Only read aloud, while grey bars show. what: artifacts · 产物. Not: Loading…
+    /// Only read aloud, for grey bars and for a ring that stands alone. what: artifacts · 产物. Not: Loading…
     public static func loading(_ what: String, _ language: AppLanguage) -> String { language.t("Loading \(what)", "正在加载\(what)") }
     /// After why the branches didn’t load. what: the default branch. Not: Use {what} for now
     public static func startOn(_ what: String, _ language: AppLanguage) -> String { language.t("You can start on \(what).", "可以先从 \(what) 开始。") }
@@ -899,6 +943,8 @@ public enum PocketIonWords {
     public static func copied(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) copied", "已复制\(what)") }
     /// Under grey bars or a ring, after 2 s. what: the computer’s name. Not: Loading, Please wait
     public static func connectingTo(_ what: String, _ language: AppLanguage) -> String { language.t("Connecting to \(what)", "正在连接 \(what)") }
+    /// The title where a list will be. what: automations · 自动化. Not: Nothing here · 暂无
+    public static func noneYet(_ what: String, _ language: AppLanguage) -> String { language.t("No \(what) yet", "还没有\(what)") }
     /// The computer doesn’t know a skill any more, under the message that asked for it. what: its name. Not: Unknown skill, Skill not found
     public static func couldntFind(_ what: String, _ language: AppLanguage) -> String { language.t("Couldn’t find \(what)", "没有找到 \(what)") }
     /// The ✕ of a chip, only read aloud. what: /automation. Not: Remove workflow, Tap to remove
@@ -917,6 +963,8 @@ public enum PocketIonWords {
     public static func targetProject(_ what: String, _ language: AppLanguage) -> String { language.t("Project, \(what)", "项目，\(what)") }
     /// Only read aloud, for the computer above the composer. what: its name. Not: The name alone
     public static func targetComputer(_ what: String, _ language: AppLanguage) -> String { language.t("Computer, \(what)", "电脑，\(what)") }
+    /// The line under No plugins yet, No skills yet, No rules yet, No custom agents yet. what: the computer’s name. Not: The title alone
+    public static func addInAntigravity(_ what: String, _ language: AppLanguage) -> String { language.t("Add them in Antigravity on \(what).", "请在 \(what) 的 Antigravity 中添加。") }
     /// 7, 99+
     public static func short(_ count: Int) -> String { count > 99 ? "99+" : "\(count)" }
 }

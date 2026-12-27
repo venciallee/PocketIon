@@ -12,12 +12,12 @@ struct MissingConversationListNotice: View {
                 .fill(AntigravityTheme.statusError)
                 .frame(width: 7, height: 7)
                 .accessibilityHidden(true)
-            Text(lang.t("Couldn't load conversations", "会话列表加载失败"))
+            Text(PocketIonWords.couldnt(lang.t("load conversations", "加载对话"), lang))
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(AntigravityTheme.textPrimary)
                 .frame(maxWidth: .infinity, alignment: .leading)
             PocketIonCapsuleButton(
-                lang.t("Retry", "重试"),
+                PocketIonWords.retry(lang),
                 role: .secondary,
                 size: .compact,
                 isLoading: store.isReloadingSelectedConversationList,

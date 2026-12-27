@@ -240,7 +240,7 @@ internal struct MarkdownLoadingSurface: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            PocketIonRingSpinner(size: 14, tint: AntigravityTheme.inkSecondary)
+            PocketIonRingSpinner(size: PocketIonSpec.Ring.inline, tint: AntigravityTheme.inkSecondary)
             Text(verbatim: name)
                 .markdownText(.footnote)
                 .foregroundStyle(AntigravityTheme.inkMuted)

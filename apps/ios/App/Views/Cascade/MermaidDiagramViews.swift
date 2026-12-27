@@ -1282,8 +1282,12 @@ internal struct MermaidFullScreenModalView: View {
                     }
                 )
             } else {
-                PocketIonRingSpinner(size: 20, tint: AntigravityTheme.inkSecondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                PocketIonRingSpinner(
+                    size: PocketIonSpec.Ring.alone,
+                    tint: AntigravityTheme.inkSecondary,
+                    label: PocketIonWords.loading(lang.t("the diagram", "图表"), lang)
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .task(id: "\(source.hashValue)|\(isDarkMode)") {

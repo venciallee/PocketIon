@@ -9,13 +9,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,6 +51,7 @@ import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.googleSignInFor
 import dev.antigravity.android.ui.time.PageSeconds
 import dev.antigravity.android.ui.time.rememberPageSeconds
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
@@ -63,6 +67,7 @@ import dev.antigravity.shared.model.ConversationActivityTab
 import dev.antigravity.shared.model.ConversationActivityTask
 import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.SheetListState
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.protocol.CapabilitySupportState
 import dev.antigravity.shared.protocol.HostCapability
 import kotlinx.coroutines.CancellationException
@@ -213,7 +218,9 @@ fun ConversationActivitySheet(
     val swarm = rememberSwarmLoad(coordinator, activity, asksAtOnce = isAboutSwarm || !snapshot.hasTasks)
     val tasks = rememberRunningTasks(coordinator, activity)
     // Without a single row both can be the reason.
-    val failure = if (isAboutSwarm) swarm.failure else tasks.failure ?: swarm.failure.takeIf { !snapshot.hasAnyActivity }
+    val failure = activity.signInFailure
+        ?: if (isAboutSwarm) swarm.failure else tasks.failure ?: swarm.failure.takeIf { !snapshot.hasAnyActivity }
+    val signIn = googleSignInFor(failure)
     val retry = {
         if (!isAboutSwarm) tasks.retry()
         if (isAboutSwarm || !snapshot.hasAnyActivity) swarm.retry()
@@ -238,10 +245,22 @@ fun ConversationActivitySheet(
         } else {
             null
         },
-        state = listState.toContentState(emptyTitle, emptyMessage, retry, isRetrying = isWorking),
-        skeleton = SheetSkeleton(sectionTitle = true, what = "Swarm"),
-        lastRow = listState.toLastRow(retry),
-        tags = SheetTags(action = "btn-swarm-refresh", empty = "activity-empty-state", failed = "activity-failed"),
+        state = listState.toContentState(
+            emptyTitle,
+            emptyMessage,
+            retry,
+            isRetrying = isWorking,
+            emptyAction = if (isAboutSwarm) SheetAction(tr("Refresh", "刷新"), onClick = swarm.retry) else null,
+            signIn = signIn,
+        ),
+        skeleton = SheetSkeleton(sectionTitle = true, what = if (isAboutSwarm) "Swarm" else tr("background tasks", "后台任务")),
+        lastRow = listState.toLastRow(retry, signIn),
+        tags = SheetTags(
+            action = "btn-swarm-refresh",
+            empty = "activity-empty-state",
+            emptyAction = "btn-swarm-empty-refresh",
+            failed = "activity-failed",
+        ),
         page = route?.let { opened ->
             { ActivityPage(coordinator, activity, opened, onBack = { route = null }, onDismiss, onOpenConversation) }
         },
@@ -328,15 +347,11 @@ private fun SheetListScope.taskSections(
 }
 
 private fun emptyWords(isAboutSwarm: Boolean, language: AppLanguage): Pair<String, String> = if (isAboutSwarm) {
-    language.t("No active Swarm found", "暂未检测到活跃的 Swarm") to language.t(
-        "Start a /swarm session or tap Refresh to load the latest roster and board posts.",
-        "发起 /swarm 协作或点击刷新以拉取最新的成员状态与共享讨论板。",
-    )
+    UeWords.noneYet(language.t("Swarm", " Swarm"), language) to
+        language.t("Type /swarm to start one.", "输入 /swarm 即可开始。")
 } else {
-    language.t("No background tasks yet", "暂无后台任务") to language.t(
-        "Shell commands, subagents, workflows and the agents of a swarm in this conversation show up here.",
-        "当前对话运行的终端命令、子 Agent、工作流与多 Agent 协作状态会显示在这里。",
-    )
+    UeWords.noneYet(language.t("background tasks", "后台任务"), language) to
+        language.t("Commands show up here while they run.", "命令运行时会显示在这里。")
 }
 
 /** What was opened from the list, in the same sheet. */
@@ -431,10 +446,10 @@ private class ConversationActivity(
     private val isPhoneOffline: Boolean,
     private val computer: String,
     /** Over the relay nothing can be asked before the next sign-in. */
-    private val signInFailure: SheetListFailure?,
+    val signInFailure: SheetListFailure?,
     val runningTasks: RunningTasks,
 ) {
-    /** The tasks come from the conversation, which is on the phone already, so they never have grey rows. The swarm does. */
+    /** Tasks that are in the conversation are on the phone already, so there is nothing to wait for. */
     fun listState(
         failure: SheetListFailure?,
         isAboutSwarm: Boolean,
@@ -442,9 +457,9 @@ private class ConversationActivity(
         language: AppLanguage,
     ): SheetListState = SheetListState.of(
         hasRows = snapshot.hasAnyActivity,
-        isLoading = isWorking && (isAboutSwarm || snapshot.hasAnyActivity),
+        isLoading = isWorking,
         isOffline = isOffline,
-        failure = signInFailure ?: failure,
+        failure = failure,
         what = if (isAboutSwarm) {
             language.t("load the Swarm board", "加载 Swarm 协作看板")
         } else {
@@ -532,7 +547,7 @@ private fun rememberCanStop(coordinator: AntigravityCoreCoordinator, cascadeId: 
     return canStop
 }
 
-/** @param isWorking somebody waits for it: the first time for a swarm, or after Retry. */
+/** @param isWorking somebody waits for it: the first time with nothing on the phone, or after Retry. */
 private class ActivityLoad(val failure: SheetListFailure?, val isWorking: Boolean, val retry: () -> Unit)
 
 private val SheetListState.saysThatItLoads: Boolean
@@ -547,10 +562,14 @@ private fun rememberRunningTasks(coordinator: AntigravityCoreCoordinator, activi
     var attempt by remember(cascadeId) { mutableIntStateOf(0) }
     var failure by remember(cascadeId) { mutableStateOf<SheetListFailure?>(null) }
     var isRetrying by remember(cascadeId) { mutableStateOf(false) }
+    // Before the computer has answered, nobody knows that there are none.
+    var hasAsked by remember(cascadeId) { mutableStateOf(false) }
     val latestIsOffline by rememberUpdatedState(activity.isOffline)
+    // Only a computer has a list of what runs on it.
+    val canAsk = !coordinator.isVerificationMode && isCloud == false && cascadeId.isNotBlank()
 
-    LaunchedEffect(cascadeId, computer, isCloud, activity.isOffline, attempt) {
-        if (coordinator.isVerificationMode || isCloud != false || cascadeId.isBlank()) {
+    LaunchedEffect(cascadeId, computer, canAsk, activity.isOffline, attempt) {
+        if (!canAsk) {
             isRetrying = false
             return@LaunchedEffect
         }
@@ -569,11 +588,12 @@ private fun rememberRunningTasks(coordinator: AntigravityCoreCoordinator, activi
             failure = SheetListFailure.from(error, coordinator.connectionState.value.activeHost?.channel)
         }
         // Not when it was cancelled: then it runs again, because the computer came back.
+        hasAsked = true
         isRetrying = false
     }
     return ActivityLoad(
         failure = failure,
-        isWorking = isRetrying,
+        isWorking = isRetrying || canAsk && !hasAsked && !activity.isOffline && !activity.snapshot.hasAnyActivity,
         retry = {
             isRetrying = true
             attempt += 1

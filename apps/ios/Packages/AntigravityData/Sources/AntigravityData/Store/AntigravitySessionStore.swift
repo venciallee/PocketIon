@@ -321,7 +321,12 @@ public final class AntigravitySessionStore {
     public internal(set) var unavailableAutomationHosts: [UnavailableAutomationHost] = []
     public internal(set) var isUnavailableAutomationsNoticeDismissed = false
     /// Stays set after the user dismisses the message, because the list is still not up to date.
-    internal var didLastAutomationsReadFail = false
+    public internal(set) var didLastAutomationsReadFail = false {
+        didSet { if !didLastAutomationsReadFail { automationsLoadFailure = nil } }
+    }
+    /// Why that read failed. Unlike `isAutomationsAuthExpired` it outlives a new connection, which says nothing about
+    /// this list.
+    public internal(set) var automationsLoadFailure: SheetListFailure?
     /// Changes with the set of hosts to read, so that an answer about the previous set is dropped.
     @ObservationIgnored internal var automationsReadGeneration = 0
     /// Hosts that failed to answer, as opposed to `offlineAutomationHostNames`.
@@ -882,6 +887,8 @@ public final class AntigravitySessionStore {
     /// Why the last load of the artifacts failed. Stays until the next one has ended, so that a sheet can say so
     /// while it tries again; `activeArtifacts` keeps what was there.
     public var artifactsLoadFailure: SheetListFailure? = nil
+    /// The computer has answered with the artifacts of this conversation, so that none of them means none.
+    public internal(set) var hasReadArtifacts: Bool = false
     @ObservationIgnored internal var lastLiveTurnDiffFetchedCascadeId: String = ""
     @ObservationIgnored internal var lastLiveTurnDiffFetchedAt: TimeInterval = 0
     @ObservationIgnored internal var cachedSynthesizedDiffsKey: (cascadeId: String, stepCount: Int, mergeRev: Int64) = ("", -1, -1)
@@ -947,6 +954,8 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var startedPluginsPageReads = 0
     @ObservationIgnored internal var runningPluginsPageReads = 0
     public var customizationsErrorMessage: String? = nil
+    /// Why the last read of the plugins failed, until one succeeds.
+    public internal(set) var customizationsFailure: SheetListFailure?
     public var customizationsHostName: String? = nil
     public var customizationsScopeKey: String? = nil
     public var customizationsPresentationScope: CustomizationsPresentationScope = .global
@@ -1371,7 +1380,12 @@ public final class AntigravitySessionStore {
     @ObservationIgnored public var isHistoryCircuitBreakerOpenForTesting: Bool? = nil
     /// Foreground lifecycle state used by the unified paging policy.
     @ObservationIgnored public var isAppInForegroundForPaging: Bool = true
-    public var stepLoadErrorText: String? = nil
+    public var stepLoadErrorText: String? = nil {
+        didSet { if stepLoadFailure != nil { stepLoadFailure = nil } }
+    }
+    /// Why the messages of the open conversation could not be read. Set after `stepLoadErrorText` and gone with it;
+    /// nil when that text is about something else, a failed send for example.
+    public internal(set) var stepLoadFailure: SheetListFailure? = nil
     public internal(set) var stepReadTimeoutSince: Date?
     public internal(set) var stepReadTimeoutCascadeId: String?
     public var lastFailedSendByCascadeId: [String: FailedSendSnapshot] = [:]

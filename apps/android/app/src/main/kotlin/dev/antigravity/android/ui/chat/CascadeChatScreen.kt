@@ -9,33 +9,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.neverEqualPolicy
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
-import dev.antigravity.android.core.ui.components.PocketIonButtonSize
-import dev.antigravity.android.core.ui.components.PocketIonComposerChrome
-import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
-import dev.antigravity.android.core.ui.components.PocketIonSwitch
-import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
-import dev.antigravity.android.core.ui.components.toastGround
-import dev.antigravity.android.core.ui.icons.LineGlyphs
-import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,19 +35,16 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -81,12 +58,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.pullToRefresh
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -94,68 +75,102 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.rememberScrollState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.antigravity.android.BuildConfig
 import dev.antigravity.android.core.platform.AndroidPowerStateProvider
+import dev.antigravity.android.core.ui.components.AndroidInlineWebViewPool
 import dev.antigravity.android.core.ui.components.AntigravityBackButton
 import dev.antigravity.android.core.ui.components.AntigravityFileIcon
 import dev.antigravity.android.core.ui.components.AntigravityFloatingLoadingPill
 import dev.antigravity.android.core.ui.components.AntigravityPullToRefreshIndicator
 import dev.antigravity.android.core.ui.components.AntigravityScrollOcclusionMetrics
 import dev.antigravity.android.core.ui.components.AntigravityScrollToBottomOverlay
-import dev.antigravity.android.core.ui.components.AntigravitySurfaceCard
-import androidx.compose.runtime.CompositionLocalProvider
-import dev.antigravity.android.core.ui.components.AndroidInlineWebViewPool
 import dev.antigravity.android.core.ui.components.EmbedHost
+import dev.antigravity.android.core.ui.components.KeyboardFriendlyBox
 import dev.antigravity.android.core.ui.components.LocalEmbedHost
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceMoreLoader
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
 import dev.antigravity.android.core.ui.components.LocalIsParentListScrolling
 import dev.antigravity.android.core.ui.components.LocalOpenSwarmBoardHandler
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
+import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonComposerChrome
+import dev.antigravity.android.core.ui.components.PocketIonConfirmActions
+import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
+import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
+import dev.antigravity.android.core.ui.components.PocketIonDialogText
 import dev.antigravity.android.core.ui.components.PocketIonModalDialog
+import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
+import dev.antigravity.android.core.ui.components.PocketIonSwitch
+import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
+import dev.antigravity.android.core.ui.components.PocketIonWaitingRoom
+import dev.antigravity.android.core.ui.components.PocketIonWayOut
 import dev.antigravity.android.core.ui.components.RemoteArtifactPreviewDialog
 import dev.antigravity.android.core.ui.components.animateScrollToBottom
 import dev.antigravity.android.core.ui.components.antigravityDismissKeyboardOnTap
+import dev.antigravity.android.core.ui.components.keepsEndInView
 import dev.antigravity.android.core.ui.components.rememberIsLazyListContentOccludedBelow
+import dev.antigravity.android.core.ui.components.rememberPocketIonLoadingState
 import dev.antigravity.android.core.ui.components.spokenAs
+import dev.antigravity.android.core.ui.components.tonalFillOnCard
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.motion.AntigravityMotion
+import dev.antigravity.android.core.ui.motion.antigravityInteractiveScrollDismissIme
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.shared.model.NewPageMiddle
-import dev.antigravity.shared.model.barTitle
-import dev.antigravity.shared.protocol.DesktopVersionCompatibilityEvaluator
-import dev.antigravity.android.BuildConfig
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.ApprovalCheckButton
+import dev.antigravity.android.ui.awaitedComputer
+import dev.antigravity.android.ui.connectionLostText
+import dev.antigravity.android.ui.rememberIsHostLossTooShortToShow
+import dev.antigravity.android.ui.rememberPageRetry
+import dev.antigravity.android.ui.rememberShownHostStatus
+import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.ChatHistoryPagingConstants
+import dev.antigravity.shared.domain.ChatViewportHistory
 import dev.antigravity.shared.domain.FailedSendRequest
 import dev.antigravity.shared.domain.HistoryPaginationPhase
 import dev.antigravity.shared.domain.HostShown
@@ -165,36 +180,22 @@ import dev.antigravity.shared.domain.conversationComputerName
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AlertWords
-import dev.antigravity.android.ui.ApprovalCheckButton
-import dev.antigravity.android.ui.connectionLostText
-import dev.antigravity.android.ui.rememberIsHostLossTooShortToShow
-import dev.antigravity.android.ui.rememberShownHostStatus
-import dev.antigravity.android.ui.time.LocalPageNow
-import dev.antigravity.shared.model.CascadeTimelineRow
-import dev.antigravity.shared.model.localizedTitle
 import dev.antigravity.shared.model.CascadeDisplayItem
-import dev.antigravity.android.core.ui.motion.antigravityInteractiveScrollDismissIme
-import dev.antigravity.shared.domain.ChatHistoryPagingConstants
-import dev.antigravity.shared.domain.ChatViewportHistory
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeSummary
+import dev.antigravity.shared.model.CascadeTimelineRow
 import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.ComposerBoxText
+import dev.antigravity.shared.model.ComputerWords
+import dev.antigravity.shared.model.ConversationMenuModel
+import dev.antigravity.shared.model.ConversationMenuSurface
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.ForkConversationTarget
-import dev.antigravity.android.core.ui.components.PocketIonConfirmActions
-import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
-import dev.antigravity.android.core.ui.components.PocketIonDialogText
-import dev.antigravity.android.core.ui.components.KeyboardFriendlyBox
-import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
-import dev.antigravity.android.core.ui.components.keepsEndInView
-import dev.antigravity.android.core.ui.components.tonalFillOnCard
-import dev.antigravity.shared.model.ConversationMenuModel
-import dev.antigravity.shared.model.ConversationMenuSurface
 import dev.antigravity.shared.model.InteractionDecision
 import dev.antigravity.shared.model.MessageDeliveryStrategy
 import dev.antigravity.shared.model.MissingSkill
+import dev.antigravity.shared.model.NewPageMiddle
 import dev.antigravity.shared.model.PendingDraftConversation
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
@@ -205,15 +206,19 @@ import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.RevertCodeActionType
 import dev.antigravity.shared.model.RevertPreviewResult
 import dev.antigravity.shared.model.SlashCommandExecutionKind
-import dev.antigravity.shared.model.StepInterval
 import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.StepDisplayPathFormatter
+import dev.antigravity.shared.model.StepInterval
 import dev.antigravity.shared.model.TopBarPolicy
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.availableForkTargets
+import dev.antigravity.shared.model.barTitle
 import dev.antigravity.shared.model.canForkAssistantStep
+import dev.antigravity.shared.model.localizedTitle
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
+import dev.antigravity.shared.protocol.DesktopVersionCompatibilityEvaluator
 import dev.antigravity.shared.protocol.MessageDeliveryAnomalyKind
 import dev.antigravity.shared.protocol.MessageDeliveryDiagnostics
 import dev.antigravity.shared.protocol.NetworkQualityBudget
@@ -225,11 +230,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -1651,7 +1656,6 @@ fun CascadeChatScreen(
             activeSummary.stepCount == 0 &&
             activeSummary.needsTitleHydration &&
             chatState.activeSteps.isEmpty())
-    val isUncachedOfflineEmptyTopLevel = !isBrandNewEmptyTopLevel && chatState.activeSteps.isEmpty()
     val longTextLineLimit = LongTextDeviceThreshold.rememberLimit()
     var activeLongTextPresentation by remember(activeCascadeId) {
         mutableStateOf<LongTextViewerPresentation?>(null)
@@ -1918,11 +1922,7 @@ fun CascadeChatScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            CircularProgressIndicator(
-                                strokeWidth = 1.8.dp,
-                                color = colors.accentPeriwinkle,
-                                modifier = Modifier.size(14.dp),
-                            )
+                            PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
                             Text(
                                 text = progressText,
                                 style = MaterialTheme.typography.bodySmall,
@@ -3147,11 +3147,6 @@ fun CascadeChatScreen(
             }
         }
 
-        val isFirstOpenSlowHintActive by remember(coordinator, activeCascadeId) {
-            coordinator.firstOpenSlowHintActiveByCascadeId
-                .map { activeCascadeId in it }
-                .distinctUntilChanged()
-        }.collectAsStateWithLifecycle(initialValue = false)
         // Strict state isolation (Item 1 & 9): initial load (`isLoadingInitialChat`) and latest
         // message sync (`isSyncingLatestSteps`) drive the floating pill independently from earlier
         // history pagination (`topPaginationState`), which renders exclusively in the constant-height
@@ -3170,11 +3165,16 @@ fun CascadeChatScreen(
             isCascadeStreaming = isCascadeStreaming,
             hasPendingWaitingStep = pendingWaitingStep != null,
             hasDisplayItems = displayItems.isNotEmpty(),
-            hasUnansweredLatestUserTurn = CascadeStep.hasUnansweredLatestUserTurn(chatState.activeSteps),
             isAwaitingHistoricalPrefix = isAwaitingHistoricalPrefix,
             isSendingActiveMessage = activeCascadeId in chatState.inFlightSendCascadeIds,
         )
-        val isShowingHistoryLoadPill = floatingPillKind != AndroidChatFloatingPillKind.NONE
+        val chatLoadRetry = rememberChatLoadRetry(coordinator.chatState, activeCascadeId)
+        val chatLoadProblem = chatLoadRetry.retried ?: chatState.stepLoadErrorText
+            ?.takeIf { it.isNotBlank() }
+            ?.let { ChatLoadProblem(failure = chatState.stepLoadFailure, text = it) }
+        // While the card is tried again its button shows that, and nothing else does.
+        val isShowingHistoryLoadPill = floatingPillKind != AndroidChatFloatingPillKind.NONE &&
+            chatLoadRetry.retried == null
         val hasVisibleTimelineContent = displayItems.isNotEmpty()
         // Board 154 hysteresis: syncs shorter than `SHOW_DELAY_MS` remain silent when cached messages are already
         // visible; once shown, the pill dwells for `MIN_VISIBLE_MS` so it never flashes in and out.
@@ -3230,20 +3230,17 @@ fun CascadeChatScreen(
             isVerificationMode = coordinator.isVerificationMode,
         )
         val activeFloatingPillTitle: String? = when (effectiveFloatingPillKind) {
-            AndroidChatFloatingPillKind.NONE -> null
+            // Without messages the page itself waits, with grey bars. One loader is enough.
+            AndroidChatFloatingPillKind.NONE,
+            AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION,
+            -> null
             AndroidChatFloatingPillKind.CONNECTING ->
                 tr("Connecting to $cleanHostLabel...", "正在连接 $cleanHostLabel...")
             AndroidChatFloatingPillKind.SYNCING_LATEST ->
                 tr("Syncing latest messages...", "正在同步最新消息...")
-            AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION ->
-                if (isFirstOpenSlowHintActive) {
-                    tr("Taking longer than usual...", "响应较慢，仍在加载...")
-                } else {
-                    tr("Loading conversation...", "正在加载对话...")
-                }
             AndroidChatFloatingPillKind.AWAITING_HISTORICAL_PREFIX ->
                 tr("Loading older messages...", "正在加载历史消息...")
-        }
+        }.takeIf { hasVisibleTimelineContent }
         val activeFloatingPillTag = when (effectiveFloatingPillKind) {
             AndroidChatFloatingPillKind.SYNCING_LATEST -> "chat-syncing-latest-pill"
             else -> "chat-loading-steps"
@@ -3337,9 +3334,31 @@ fun CascadeChatScreen(
             var hadEmptyCanvasBeforeContent by remember(activeCascadeId) {
                 mutableStateOf(displayItems.isEmpty())
             }
+            val readStepsAgain: () -> Unit = {
+                coordinator.chatStore.clearStepLoadError()
+                onRetryLoadSteps()
+            }
+            val offlineRetry = rememberPageRetry(coordinator, activeCascadeId)
+            val isOfflineCardShown = displayItems.isEmpty() && (isOfflineReconnecting || offlineRetry.isRunning)
+            val firstLoad = key(activeCascadeId) {
+                rememberPocketIonLoadingState(
+                    isLoading = displayItems.isEmpty() &&
+                        unsentPage == null &&
+                        isShowingHistoryLoadPill &&
+                        chatLoadProblem == null &&
+                        !isOfflineCardShown,
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .then(
+                        if (firstLoad.isComingIn) {
+                            Modifier.graphicsLayer { alpha = firstLoad.contentAlpha }
+                        } else {
+                            Modifier
+                        },
+                    )
                     .antigravityDismissKeyboardOnTap(enabled = !isChatAutocompleteOpen),
             ) {
             // Steps that show nothing don't make it a written one.
@@ -3348,7 +3367,7 @@ fun CascadeChatScreen(
                 !isShowingHistoryLoadPill &&
                 !isOfflineReconnecting &&
                 activeFailedSend == null &&
-                chatState.stepLoadErrorText.isNullOrBlank() &&
+                chatLoadProblem == null &&
                 (activeSummary?.stepCount ?: 0) == 0 &&
                 (isBrandNewEmpty || !(connectionState.hasPairedBackend || connectionState.isConnected))
             val newPageMiddle = when {
@@ -3368,6 +3387,20 @@ fun CascadeChatScreen(
             }
             if (newPageMiddle != null) {
                 // NewConversationLayer below, which can outlast this place while it fades.
+            } else if (firstLoad.isWaiting) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = style.spacing.screenHorizontal, vertical = style.spacing.s16),
+                ) {
+                    PocketIonWaitingRoom(
+                        loading = firstLoad,
+                        says = ComputerWords.connectingTo(computerName, lang),
+                        wayOut = PocketIonWayOut(UeWords.retry(lang), readStepsAgain),
+                        placeholder = { ChatMessagesSkeleton() },
+                    )
+                }
             } else if (displayItems.isEmpty() && activeFailedSend != null && !isShowingHistoryLoadPill) {
                 val missingSkill = MissingSkill.nameIn(activeFailedSend.errorMessage)
                 val trimmedReason = missingSkill?.let { UeWords.couldntFind(it, lang) }
@@ -3502,188 +3535,69 @@ fun CascadeChatScreen(
                         }
                     }
                 }
-            } else if (displayItems.isEmpty() && isOfflineReconnecting) {
-                // v3 Simple: offline state is surfaced solely as a quiet process-layer live line
-                // at the bottom of the stream — no top banner, no Retry button, no duplicate error card.
+            } else if (isOfflineCardShown) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = style.spacing.screenHorizontal, vertical = style.spacing.s16),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    ChatOfflineCard(
+                        computerName = computerName,
+                        isNoInternet = isNoInternet,
+                        failure = connectionState.failureWithoutClient,
+                        isTryingAgain = offlineRetry.isRunning,
+                        onRetry = {
+                            val computer = connectionState.awaitedComputer(
+                                name = computerName,
+                                isOnline = isActiveSessionHostOnline && !isNoInternet,
+                                isVerification = coordinator.isVerificationMode,
+                            )
+                            offlineRetry.run(computer) { readStepsAgain() }
+                        },
+                    )
+                }
+            } else if (displayItems.isEmpty() && chatLoadProblem != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = style.spacing.screenHorizontal, vertical = style.spacing.s16)
+                        .testTag("chat-step-load-error-card"),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    ChatLoadFailedCard(
+                        problem = chatLoadProblem,
+                        computerName = computerName,
+                        isTryingAgain = chatLoadRetry.retried != null,
+                        onRetry = {
+                            chatLoadRetry.start(chatLoadProblem)
+                            readStepsAgain()
+                        },
+                    )
+                }
+            } else if (!coordinator.isVerificationMode && displayItems.isEmpty()) {
+                val knownStepCount = activeSummary?.stepCount ?: 0
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = style.spacing.screenHorizontal, vertical = 16.dp),
-                    contentAlignment = Alignment.BottomStart,
-                ) {
-                    OfflineReconnectingLiveLine(
-                        hostLabel = offlineReconnectingHostLabel,
-                        isNoInternet = isNoInternet,
-                        isUncachedEmpty = isUncachedOfflineEmptyTopLevel,
-                        pendingOutboxCount = chatState.pendingOutboxCount,
-                        lastSyncedAtMs = lastSyncedAtMs(chatState.activeSteps, activeSummary),
-                        animated = !coordinator.isVerificationMode,
-                    )
-                }
-            } else if (displayItems.isEmpty() && !chatState.stepLoadErrorText.isNullOrBlank() && !isShowingHistoryLoadPill) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(20.dp)
-                        .testTag("chat-step-load-error-card"),
                     contentAlignment = Alignment.TopCenter,
                 ) {
-                    AntigravitySurfaceCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp),
-                        contentPadding = PaddingValues(18.dp),
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.statusError),
-                                )
-                                Text(
-                                    text = tr("Could not load trajectory steps", "无法加载会话执行记录"),
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.inkReading,
-                                )
-                            }
-                            Text(
-                                text = chatState.stepLoadErrorText.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.inkSecondary,
-                            )
-                            PocketIonSecondaryButton(
-                                text = tr("Retry", "重试"),
-                                onClick = {
-                                    coordinator.chatStore.clearStepLoadError()
-                                    onRetryLoadSteps()
-                                },
-                                size = PocketIonButtonSize.SMALL_40,
-                                modifier = Modifier.testTag("btn-chat-retry-steps"),
-                            )
-                        }
-                    }
-                }
-            } else if (!coordinator.isVerificationMode && displayItems.isEmpty()) {
-                if (isShowingHistoryLoadPill) {
-                    // Single loader policy: AntigravityFloatingLoadingPill already presents
-                    // loading/syncing state above the empty canvas.
-                    Box(modifier = Modifier.fillMaxSize())
-                } else {
-                    val knownStepCount = activeSummary?.stepCount ?: 0
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = style.spacing.screenHorizontal, vertical = 16.dp),
-                        contentAlignment = Alignment.TopCenter,
-                    ) {
-                        if ((connectionState.hasPairedBackend || connectionState.isConnected) && !isBrandNewEmpty) {
-                            val rawStepCount = chatState.activeSteps.size
-                            AntigravitySurfaceCard(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 8.dp)
-                                    .testTag("chat-empty-history-card"),
-                                contentPadding = PaddingValues(18.dp),
-                            ) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Text(
-                                        text = if (rawStepCount > 0) {
-                                            tr("No visible messages in this conversation", "该对话暂无可显示的消息")
-                                        } else {
-                                            tr("No conversation history loaded", "未加载到对话记录")
-                                        },
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = colors.inkReading,
-                                    )
-                                    Text(
-                                        text = if (rawStepCount > 0) {
-                                            tr(
-                                                "$rawStepCount internal steps were synced from $effectiveHeaderHostLabel. Tap Reload to refresh.",
-                                                "已从 $effectiveHeaderHostLabel 同步 $rawStepCount 条内部步骤，可点击重新加载刷新。",
-                                            )
-                                        } else {
-                                            tr(
-                                                "$effectiveHeaderHostLabel returned no trajectory steps for this conversation yet. Tap Reload to try again.",
-                                                "$effectiveHeaderHostLabel 暂未返回此对话的执行轨迹，可点击重新加载重试。",
-                                            )
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.inkSecondary,
-                                    )
-                                    PocketIonSecondaryButton(
-                                        text = tr("Reload", "重新加载"),
-                                        onClick = {
-                                            coordinator.chatStore.clearStepLoadError()
-                                            onRetryLoadSteps()
-                                        },
-                                        size = PocketIonButtonSize.SMALL_40,
-                                        modifier = Modifier.testTag("btn-chat-reload-empty"),
-                                    )
-                                }
-                            }
-                        } else if (knownStepCount > 0) {
-                            AntigravitySurfaceCard(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 12.dp)
-                                    .testTag("chat-unhydrated-history-card"),
-                                contentPadding = PaddingValues(18.dp),
-                            ) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Refresh,
-                                            contentDescription = null,
-                                            tint = colors.accentPeriwinkle,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                        Text(
-                                            text = tr("Conversation history not loaded", "未加载会话记录"),
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = colors.inkReading,
-                                        )
-                                    }
-                                    Text(
-                                        text = tr(
-                                            "This conversation has $knownStepCount steps on $effectiveHeaderHostLabel. Tap below to sync them.",
-                                            "此会话在 $effectiveHeaderHostLabel 上包含 $knownStepCount 个步骤。点击下方重新同步。",
-                                        ),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.inkSecondary,
-                                    )
-                                    PocketIonSecondaryButton(
-                                        text = tr("Load History", "加载历史记录"),
-                                        onClick = {
-                                            coordinator.chatStore.clearStepLoadError()
-                                            onRetryLoadSteps()
-                                        },
-                                        size = PocketIonButtonSize.SMALL_40,
-                                        leadingIcon = Icons.Rounded.Refresh,
-                                        modifier = Modifier.testTag("chat-btn-load-unhydrated-history"),
-                                    )
-                                }
-                            }
-                        }
+                    if ((connectionState.hasPairedBackend || connectionState.isConnected) && !isBrandNewEmpty) {
+                        ChatNothingToShowCard(
+                            hasSteps = chatState.activeSteps.isNotEmpty(),
+                            computerName = computerName,
+                            onRetry = readStepsAgain,
+                        )
+                    } else if (knownStepCount > 0) {
+                        ChatHistoryNotLoadedCard(
+                            stepCount = knownStepCount,
+                            computerName = computerName,
+                            onLoad = readStepsAgain,
+                        )
                     }
                 }
             } else {
@@ -5838,7 +5752,6 @@ fun CascadeChatScreen(
                             OfflineReconnectingLiveLine(
                                 hostLabel = offlineReconnectingHostLabel,
                                 isNoInternet = isNoInternet,
-                                isUncachedEmpty = false,
                                 pendingOutboxCount = chatState.pendingOutboxCount,
                                 lastSyncedAtMs = lastSyncedAtMs(chatState.activeSteps, activeSummary),
                                 animated = !coordinator.isVerificationMode,
@@ -6379,7 +6292,7 @@ fun CascadeChatScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        PocketIonBrandRingSpinner(size = 14.dp)
+                        PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
                         Text(
                             text = tr("Checking affected files…", "正在检查受影响的文件…"),
                             style = style.typography.secondary,
@@ -7015,7 +6928,6 @@ private fun lastSyncedAtMs(steps: List<CascadeStep>, summary: CascadeSummary?): 
 internal fun OfflineReconnectingLiveLine(
     hostLabel: String,
     isNoInternet: Boolean,
-    isUncachedEmpty: Boolean,
     pendingOutboxCount: Int,
     lastSyncedAtMs: Long?,
     animated: Boolean,
@@ -7025,7 +6937,7 @@ internal fun OfflineReconnectingLiveLine(
     val colors = style.colors
     val now = LocalPageNow.current
     val language = LocalAppLanguage.current
-    val saysWhen = !isNoInternet && !isUncachedEmpty && now.isKnown(lastSyncedAtMs)
+    val saysWhen = !isNoInternet && now.isKnown(lastSyncedAtMs)
     fun lastSyncedText(timeStyle: UeTime.Style): String {
         val ago = now.ago(lastSyncedAtMs, language, timeStyle).orEmpty()
         return if (pendingOutboxCount > 0) {
@@ -7036,17 +6948,9 @@ internal fun OfflineReconnectingLiveLine(
     }
     val subtitle = when {
         saysWhen -> lastSyncedText(UeTime.Style.LINE)
-        isNoInternet && isUncachedEmpty -> tr(
-            "No internet connection · history loads when back online",
-            "当前无网络连接 · 恢复联网后自动加载历史",
-        )
         isNoInternet -> tr(
             "No internet connection · messages will queue",
             "当前无网络连接 · 消息将排队等待",
-        )
-        isUncachedEmpty -> tr(
-            "Not cached on this device · history loads on reconnect",
-            "当前设备未缓存 · 重连后自动加载历史",
         )
         pendingOutboxCount > 0 -> tr(
             "$pendingOutboxCount queued for reconnect · showing state as of last sync",
@@ -7069,10 +6973,8 @@ internal fun OfflineReconnectingLiveLine(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             PocketIonBrandRingSpinner(
-                size = 13.dp,
-                strokeWidth = 1.8.dp,
+                size = UeSpec.Ring.INLINE.dp,
                 tint = colors.inkSecondary,
-                trackColor = colors.inkSecondary.copy(alpha = 0.16f),
                 animated = animated && !isNoInternet,
             )
             Text(

@@ -62,6 +62,7 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.android.ui.home.AgentsHomeScreen
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.from
 import dev.antigravity.shared.model.ActionFeedback
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
@@ -79,6 +80,7 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -270,7 +272,7 @@ private fun rememberAddContextPlace(
 /** The project's first folder is on its way before anybody taps Project files. */
 private class FirstFolder(val failure: Exception?, val retry: () -> Unit) {
     fun lastRow(language: AppLanguage): SheetLastRow? = failure?.let {
-        SheetLastRow.Failed(UeWords.couldnt(language.t("load project files", "加载项目文件"), language), retry)
+        SheetLastRow.Failed(UeWords.couldnt(language.t("load project files", "加载项目文件"), language), onRetry = retry)
     }
 }
 

@@ -24,10 +24,15 @@ public struct SingleFileDiffSheetView: View {
 
     @State private var displayMode: DisplayMode = .diff
     @State private var remoteResource: ResolvedEmbedResource? = nil
-    @State private var isLoadingRemote: Bool = false
+    /// The way out starts a second load beside the first: the bars stay until the last one has ended.
+    @State private var runningLoads = 0
+    /// The grey rows have the room: lines that came in the meantime wait with them.
+    @State private var isShowingBars = false
     /// `false` until the first load pass ends, so the first frame shows a skeleton, not an empty state.
     @State private var hasFinishedInitialLoad: Bool = false
     @State private var loadFailure: DiffLoadFailure? = nil
+    /// Retry runs: its card stays, with a ring in the button.
+    @State private var isRetrying: Bool = false
     @State private var didCopy: Bool = false
     @State private var copies = 0
 
@@ -236,8 +241,9 @@ public struct SingleFileDiffSheetView: View {
                 }
             }
         }
-        .task(id: "\(filePath)#\(stepIndex ?? -1)") {
-            await loadIfNeeded(forceTurnDiffReload: false)
+        // Without a computer to ask the read ends at once and says nothing: it runs again when there is one.
+        .task(id: "\(filePath)#\(stepIndex ?? -1)#\(store.canAskConversationComputer)") {
+            await load(isRetry: false)
         }
         .task(id: copies) {
             guard copies > 0 else { return }
@@ -335,40 +341,50 @@ public struct SingleFileDiffSheetView: View {
 
     // MARK: - 2. Load Pipeline
 
-    private func loadIfNeeded(forceTurnDiffReload: Bool) async {
+    private func load(isRetry: Bool) async {
         defer { hasFinishedInitialLoad = true }
         guard !store.isVerificationMode else { return }
-        loadFailure = nil
+        runningLoads += 1
+        defer { runningLoads -= 1 }
+        if isRetry { await store.reachConversationComputer() }
         if let idx = stepIndex,
            (!hasValidFilePath || (resolvedDiffLines.isEmpty && resolvedTextContent == nil)) {
-            isLoadingRemote = true
             _ = await store.repairStepDetailIfNeeded(stepIndex: idx)
-            isLoadingRemote = false
         }
         if isBinaryMediaFile {
             if resolvedRichResource == nil && hasValidFilePath {
-                isLoadingRemote = true
-                if let fetched = await store.resolveEmbedResource(uri: effectiveFilePath) {
-                    remoteResource = fetched
-                }
-                isLoadingRemote = false
+                loadFailure = await readFile()
             }
             return
         }
-        if resolvedDiffLines.isEmpty && (forceTurnDiffReload || store.activeTurnDiffs.isEmpty) {
-            isLoadingRemote = true
-            await store.loadLiveArtifactsAndDiffs(forceRefresh: forceTurnDiffReload)
-            isLoadingRemote = false
+        if resolvedDiffLines.isEmpty && (isRetry || store.activeTurnDiffs.isEmpty) {
+            await store.loadLiveArtifactsAndDiffs(forceRefresh: isRetry)
         }
+        var refusal: DiffLoadFailure?
         if resolvedDiffLines.isEmpty && resolvedTextContent == nil && resolvedRichResource == nil && hasValidFilePath {
-            isLoadingRemote = true
-            if let fetched = await store.resolveEmbedResource(uri: effectiveFilePath) {
-                remoteResource = fetched
-            }
-            isLoadingRemote = false
+            refusal = await readFile()
         }
         if resolvedDiffLines.isEmpty && resolvedTextContent == nil && resolvedRichResource == nil {
-            loadFailure = store.turnDiffLoadFailure
+            loadFailure = refusal ?? store.turnDiffLoadFailure
+        } else {
+            loadFailure = nil
+        }
+    }
+
+    /// Why the file was refused. Without that, nothing came because there is nothing: `noLinesCard`.
+    private func readFile() async -> DiffLoadFailure? {
+        let (file, failure) = await store.readFile(effectiveFilePath)
+        if let file { remoteResource = file }
+        guard let failure, failure.kind == .signIn else { return nil }
+        return DiffLoadFailure(kind: .auth, detail: failure.detail, listFailure: failure)
+    }
+
+    private func retryLoad() {
+        // The way out under the grey bars starts the wait anew. Only a card stays.
+        isRetrying = !isWaitingForFile
+        Task {
+            await load(isRetry: true)
+            isRetrying = false
         }
     }
 
@@ -384,7 +400,9 @@ public struct SingleFileDiffSheetView: View {
         textContent: String?,
         mode: DisplayMode
     ) -> some View {
-        if mode == .diff && !diffLines.isEmpty {
+        if isShowingBars || !hasContent(diffLines: diffLines, textContent: textContent, mode: mode) {
+            waitingOrNothing(hasContent: hasContent(diffLines: diffLines, textContent: textContent, mode: mode))
+        } else if mode == .diff && !diffLines.isEmpty {
             let hiddenLineCounts = FilePatchDiff.hiddenLineCountsByHunkLineId(diffLines)
             PocketIonSheetSection(lang.t("Changes", "变更")) {
                 ForEach(diffLines) { line in
@@ -405,7 +423,7 @@ public struct SingleFileDiffSheetView: View {
             } trailing: {
                 changedLines(diffLines: diffLines)
             }
-        } else if resolvedRichResource != nil && hasValidFilePath {
+        } else {
             MarkdownAgentEmbedCardView(
                 src: effectiveFilePath,
                 explicitTitle: fileName,
@@ -414,27 +432,60 @@ public struct SingleFileDiffSheetView: View {
                 store: store
             )
             .accessibilityIdentifier("single-file-rich-preview")
-        } else if isLoadingRemote || store.isLoadingTurnDiffs || isAwaitingFirstLoad {
+        }
+    }
+
+    private func hasContent(diffLines: [DiffLine], textContent: String?, mode: DisplayMode) -> Bool {
+        (mode == .diff && !diffLines.isEmpty)
+            || (mode == .content && textContent != nil)
+            || (resolvedRichResource != nil && hasValidFilePath)
+    }
+
+    private func waitingOrNothing(hasContent: Bool) -> some View {
+        PocketIonLoadingContent(
+            isLoading: isWaitingForFile && !hasContent,
+            atOnce: true,
+            says: PocketIonComputerWords.connectingTo(computer, lang),
+            wayOut: (PocketIonWords.retry(lang), retryLoad),
+            isShowing: $isShowingBars
+        ) {
             PocketIonSheetSection {
-                DiffSkeletonRows(rowCount: 16, seed: 3)
+                DiffSkeletonRows()
+                    .padding(.vertical, PocketIonSpacing.s8)
                     .background(AntigravityTheme.surfaceCode)
             }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(PocketIonWords.loading(lang.t("file changes", "文件变更"), lang))
+                .accessibilityLabel(PocketIonWords.loading(lang.t("the changes of this file", "此文件的变更"), lang))
+                .accessibilityAddTraits(.updatesFrequently)
                 .accessibilityIdentifier("single-file-loading-skeleton")
-        } else if let loadFailure {
+        } content: {
+            if !hasContent { nothingToShow }
+        }
+        .frame(maxWidth: .infinity, alignment: .top)
+    }
+
+    private var computer: String { store.openConversationComputerName(lang) }
+
+    private var isWaitingForFile: Bool {
+        !isRetrying && (runningLoads > 0 || store.isLoadingTurnDiffs || isAwaitingFirstLoad || store.isConnectingNow)
+    }
+
+    /// Why there are no lines: the computer can't be reached, it failed, or there are none for this file.
+    @ViewBuilder
+    private var nothingToShow: some View {
+        if loadFailure != nil || store.isConversationComputerOffline {
             DiffLoadFailureView(
+                store: store,
                 failure: loadFailure,
-                computerName: store.openConversationComputerName(lang),
+                computer: computer,
                 lang: lang,
-                title: loadFailure.kind == .other
-                    ? PocketIonWords.couldnt(lang.t("load this file’s changes", "加载这个文件的变更"), lang)
-                    : nil
-            ) {
-                Task { await loadIfNeeded(forceTurnDiffReload: true) }
-            }
+                what: lang.t("load this file’s changes", "加载这个文件的变更"),
+                place: .sheet,
+                isWorking: isRetrying,
+                onRetry: retryLoad
+            )
         } else {
-            emptyDetailView
+            noLinesCard
         }
     }
 
@@ -473,22 +524,24 @@ public struct SingleFileDiffSheetView: View {
         .frame(minHeight: 22)
     }
 
-    private var emptyDetailView: some View {
+    /// The computer answered and gave no lines for this file. Its path is copied with the button in the header.
+    private var noLinesCard: some View {
         PocketIonStateCard(
-            style: .plain,
             title: fileName,
             message: PocketIonComputerWords.fill(
                 isBinaryMediaFile
                     ? lang.t("{name} didn’t send a preview of this file.", "{name} 没有返回此文件的预览。")
                     : lang.t("{name} didn’t send the line changes for this step.", "{name} 没有返回此步骤的逐行变更。"),
-                store.openConversationComputerName(lang),
+                computer,
                 lang
             ),
             actionTitle: canRetryPreview ? PocketIonWords.retry(lang) : nil,
-            onAction: canRetryPreview ? { Task { await loadIfNeeded(forceTurnDiffReload: true) } } : nil
+            place: .sheet,
+            isWorking: isRetrying,
+            actionIdentifier: "btn-single-file-no-lines",
+            onAction: canRetryPreview ? retryLoad : nil
         )
-        .frame(maxWidth: .infinity)
-        .padding(.top, PocketIonSpacing.s32)
+        .accessibilityIdentifier("single-file-no-lines")
     }
 
     private var canRetryPreview: Bool {

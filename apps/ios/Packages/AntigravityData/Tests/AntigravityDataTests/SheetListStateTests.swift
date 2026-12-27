@@ -175,4 +175,22 @@ final class SheetListStateTests: XCTestCase {
         XCTAssertEqual(google?.kind, .signIn)
         XCTAssertEqual(google?.message(computer: "MacBook Pro", language: .english), googleSignIn.message(computer: "MacBook Pro", language: .english))
     }
+
+    /// A list every computer should have: one that doesn't know the request has answered with an error.
+    func testAnUnknownRequestCanBeShownAsAnError() {
+        let unknown = AntigravityRPCError.httpError(
+            statusCode: 404, body: #"{"code":"unimplemented","message":"not implemented"}"#
+        )
+        XCTAssertNil(SheetListFailure.from(unknown))
+        XCTAssertEqual(SheetListFailure.toShow(unknown).kind, .other)
+    }
+
+    func testAnExpiredGoogleSignInIsNoRefusalOfTheComputer() {
+        XCTAssertFalse(googleSignIn.isRefusal, "The Google sign-in ran out: the computer refused nothing")
+        XCTAssertTrue(googleSignIn.isGoogleSignIn)
+        XCTAssertTrue(SheetListFailure(kind: .signIn).isRefusal)
+        XCTAssertFalse(SheetListFailure(kind: .signIn).isGoogleSignIn, "Signing in to Google changes nothing there")
+        XCTAssertFalse(SheetListFailure(kind: .other).isRefusal)
+        XCTAssertFalse(SheetListFailure(kind: .other, isHostRefusal: false).isGoogleSignIn)
+    }
 }

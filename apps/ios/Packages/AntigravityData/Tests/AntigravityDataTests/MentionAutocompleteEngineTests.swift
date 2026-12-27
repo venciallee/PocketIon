@@ -685,6 +685,7 @@ final class MentionAutocompleteEngineTests: XCTestCase {
         XCTAssertTrue(failedRes.files.isEmpty)
         XCTAssertFalse(failedRes.isHostUnsupported)
         XCTAssertEqual(failedRes.errorMessage, "Workspace search timed out. Check your connection or tap Retry.")
+        XCTAssertEqual(failedRes.failure?.kind, .noAnswer)
 
         // 4. Home empty workspaceUri falls back to known open workspace root folders when SearchFiles times out
         let liveStore = AntigravitySessionStore.makeLiveStore()

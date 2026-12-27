@@ -15,7 +15,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -35,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
 import dev.antigravity.android.core.ui.components.PocketIonDrawnSizeLayout
@@ -50,8 +50,8 @@ import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationRunStatus
 import dev.antigravity.shared.model.ComputerWords
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
-import dev.antigravity.shared.model.localizedTitle
 
 private val AutoViolet = Color(0xFF8B5CF6)
 private val AutoEmerald = Color(0xFF10B981)
@@ -306,10 +306,9 @@ private fun AutoCardStatePill(state: AutoCardState, lang: AppLanguage) {
                         .clip(CircleShape)
                         .background(AutoEmerald),
                 )
-                AutoCardState.STARTING, AutoCardState.RUNNING -> CircularProgressIndicator(
-                    modifier = Modifier.size(11.dp),
-                    strokeWidth = 1.8.dp,
-                    color = colors.inkReading,
+                AutoCardState.STARTING, AutoCardState.RUNNING -> PocketIonBrandRingSpinner(
+                    size = UeSpec.Ring.INLINE.dp,
+                    tint = colors.inkReading,
                 )
                 else -> Unit
             }

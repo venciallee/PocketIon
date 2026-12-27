@@ -45,9 +45,12 @@ public struct AutomationsViewController: View {
     @State private var isPausedResumed: Bool = false
     @State private var isShowingEditorSheet: Bool = false
     @State private var isShowingGoogleSignIn: Bool = false
+    /// The grey rows have the room: automations that came in the meantime wait with them.
+    @State private var isShowingBars = false
     @State private var sectionFilter: AutomationSectionFilter = .all
     @State private var deletingAutomation: AutomationItem? = nil
-    @State private var isPullRefreshing: Bool = false
+    /// The card whose Retry runs.
+    @State private var retriedContent: PageContent? = nil
 
     @State private var scheduledAutomations: [ScheduledAutomationCardModel] = [
         ScheduledAutomationCardModel(
@@ -209,8 +212,6 @@ public struct AutomationsViewController: View {
             pageBar
         }
         .antigravityRefreshable {
-            isPullRefreshing = true
-            defer { isPullRefreshing = false }
             await store.refreshAutomationsFromPull()
         }
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
@@ -264,7 +265,7 @@ public struct AutomationsViewController: View {
                 onDismiss: { isShowingEditorSheet = false }
             )
         }
-        .automationSignInSheet(isPresented: $isShowingGoogleSignIn, store: store)
+        .googleSignInSheet(isPresented: $isShowingGoogleSignIn, store: store)
         .pocketIonAlert(
             $deletingAutomation,
             language: lang,
@@ -503,9 +504,13 @@ public struct AutomationsViewController: View {
 
     @ViewBuilder
     private var liveAutomationsBody: some View {
-        if let err = store.automationsErrorText, !err.isEmpty {
+        let content = pageContent
+        // The card below says why the list is not here. The same thing twice on a page reads like two problems.
+        let hasFailureCard = content == .refused || content == .offline || content == .failed
+        let isAboutAnAction = store.automationsErrorAutomationId != nil
+        if let err = store.automationsErrorText, !err.isEmpty, isAboutAnAction || !hasFailureCard {
             automationErrorBanner(err)
-        } else if showsUnavailableHostsNotice {
+        } else if showsUnavailableHostsNotice, !hasFailureCard {
             automationErrorBanner(
                 unavailableHostsMessage,
                 needsSignIn: !store.signInRequiredAutomationHostNames.isEmpty
@@ -541,18 +546,17 @@ public struct AutomationsViewController: View {
             }
         }
 
-        if store.automations.isEmpty {
+        if store.automations.isEmpty || isShowingBars {
             if !store.hasPairedBackend && !store.isLiveBackendConnected {
                 PocketIonStateCard(
-                    systemImage: "bolt.slash.fill",
-                    slot: .amber,
-                    title: lang.t("Pair a computer to use automations", "配对电脑以使用自动化"),
+                    systemImage: "desktopcomputer",
+                    slot: .neutral,
+                    title: PocketIonWords.noneYet(lang.t("computer", "电脑"), lang),
                     message: lang.t(
-                        "Connect a computer in Settings to see, create and run automations.",
-                        "在“设置”中连接电脑，即可查看、创建和运行自动化。"
+                        "Connect one to see and start automations.",
+                        "连接电脑后即可查看和启动自动化。"
                     ),
-                    actionTitle: lang.t("Open settings", "打开设置"),
-                    actionRole: .prominent
+                    actionTitle: lang.t("Open settings", "打开设置")
                 ) {
                     onSelectTab?(.settings)
                 }
@@ -562,23 +566,25 @@ public struct AutomationsViewController: View {
                 }
                 createWithPromptCard
 
-                if store.isLoadingAutomations && !isPullRefreshing {
-                    syncingIndicatorRow
-                } else if store.hasCompleteAutomationList {
-                    emptyAutomationsCard
-                } else if !store.hasLoadedAutomations {
-                    if (store.automationsErrorText ?? "").isEmpty { notLoadedRow }
-                } else if !store.offlineAutomationHostNames.isEmpty {
-                    offlineHostsRow
+                PocketIonLoadingContent(
+                    isLoading: content == .bars,
+                    says: PocketIonComputerWords.connectingTo(computers([]), lang),
+                    wayOut: (PocketIonWords.retry(lang), retryLoad),
+                    isShowing: $isShowingBars
+                ) {
+                    PocketIonSkeletonListCard(
+                        label: lang.t("automations", "自动化"),
+                        lines: 2,
+                        hasLead: true,
+                        identifier: "automations-syncing-indicator"
+                    )
+                } content: {
+                    stateCard(content)
                 }
             }
         } else {
             if showsFilters { filterPillsStrip }
             createWithPromptCard
-
-            if store.isLoadingAutomations && !isPullRefreshing {
-                syncingIndicatorRow
-            }
 
             let showScheduled = (activeFilter == .all || activeFilter == .scheduled) && !store.scheduledAutomations.isEmpty
             let showAlwaysOn = (activeFilter == .all || activeFilter == .alwaysOn) && !store.alwaysOnAutomations.isEmpty
@@ -660,88 +666,111 @@ public struct AutomationsViewController: View {
         )
     }
 
-    /// The names of all these computers in one sentence. "Your computer" when none is known.
-    private func sentence(_ sentence: String, about computers: [String]) -> String {
+    /// All these computers in one sentence. Empty when none has a name.
+    private func joined(_ computers: [String]) -> String {
         let known = computers.compactMap(PocketIonComputerWords.name)
         let others = known.isEmpty || known.count == computers.count ? [] : [lang.t("another computer", "另一台电脑")]
-        return PocketIonComputerWords.fill(sentence, (known + others).joined(separator: lang.t(", ", "、")), lang)
+        return (known + others).joined(separator: lang.t(", ", "、"))
     }
 
-    /// `nil` when the list waits for more than one computer.
-    private var awaitedComputerName: String? {
-        if case .localHost(_, let name) = store.selectedHostScope { return name }
-        return store.pairedLocalHosts.count > 1 ? nil : store.activeHost.hostname
+    private func sentence(_ sentence: String, about computers: [String]) -> String {
+        PocketIonComputerWords.fill(sentence, joined(computers), lang)
     }
 
-    /// These two rows name computers, so a long name or large text wraps instead of being cut off.
-    private static let noticeLines = 3
+    private var pageContent: PageContent {
+        // A computer the app has no way to can't say that it is offline.
+        let hasNoWay = !store.hasLoadedAutomations && !store.isLiveBackendConnected && !store.isConnectingNow
+        return PageContent.of(
+            hasContent: !store.automations.isEmpty,
+            answered: store.hasCompleteAutomationList,
+            offline: !store.offlineAutomationHostNames.isEmpty || hasNoWay,
+            failure: loadFailure
+        ).orStays(retriedContent)
+    }
 
-    private var notLoadedRow: some View {
-        PocketIonGroupedCard {
-            PocketIonListRow(
-                title: lang.t("Automations haven’t loaded yet", "自动化尚未加载"),
-                titleLines: Self.noticeLines,
-                subtitle: PocketIonComputerWords.fill(
-                    lang.t("Waiting for a connection to {name}.", "正在等待连接 {name}。"),
-                    awaitedComputerName,
-                    lang
-                ),
-                subtitleLineLimit: Self.noticeLines
-            ) {
-                PocketIonCapsuleButton(PocketIonWords.retry(lang), role: .secondary, size: .compact) {
-                    Task { await store.refreshAutomations() }
-                }
+    private var loadFailure: SheetListFailure? {
+        if !store.signInRequiredAutomationHostNames.isEmpty || store.isAutomationsAuthExpired {
+            return SheetListFailure(kind: .signIn, isHostRefusal: store.activeHost.channel != .cloudRelay)
+        }
+        if let failure = store.automationsLoadFailure { return failure }
+        let hasSilentHost = store.didLastAutomationsReadFail || !store.unavailableAutomationHostNames.isEmpty
+        return hasSilentHost ? SheetListFailure(kind: .noAnswer) : nil
+    }
+
+    private func retryLoad() {
+        let content = pageContent
+        retriedContent = content == .bars ? nil : content
+        Task {
+            store.askAgainNow()
+            await store.refreshAutomationsFromPull()
+            retriedContent = nil
+        }
+    }
+
+    /// Without names it is the one computer the page is about. Empty when that has none, or when there is more than one.
+    private func computers(_ names: [String]) -> String {
+        guard names.isEmpty else { return joined(names) }
+        if case .localHost(let id, let name) = store.selectedHostScope {
+            return store.resolvedHostName(forInstanceUuid: id, fallback: name)
+        }
+        return store.pairedLocalHosts.count > 1 ? "" : store.activeHost.hostname
+    }
+
+    /// No automations to show: why, or what comes here.
+    @ViewBuilder
+    private func stateCard(_ content: PageContent) -> some View {
+        switch content {
+        case .offline where store.offlineAutomationHostNames.count > 1:
+            PocketIonStateCard(
+                systemImage: "wifi.slash",
+                slot: .neutral,
+                title: PocketIonWords.couldnt(whatLoads, lang),
+                message: joined(store.offlineAutomationHostNames).isEmpty
+                    ? lang.t("Your computers are offline.", "你的电脑都已离线。")
+                    : sentence(lang.t("{name} are offline.", "{name} 已离线。"), about: store.offlineAutomationHostNames),
+                actionTitle: PocketIonWords.retry(lang),
+                isWorking: retriedContent != nil,
+                onAction: retryLoad
+            )
+            .accessibilityIdentifier("automations-hosts-offline")
+        case .refused, .offline, .failed:
+            let isSignIn = loadFailure?.kind == .signIn
+            let names = if content == .offline {
+                store.offlineAutomationHostNames
+            } else {
+                isSignIn ? store.signInRequiredAutomationHostNames : store.unavailableAutomationHostNames
             }
-        }
-        .accessibilityIdentifier("automations-not-loaded")
-    }
-
-    private var offlineHostsRow: some View {
-        PocketIonGroupedCard {
-            PocketIonListRow(
-                title: lang.t("No automations to show", "暂无可显示的自动化"),
-                titleLines: Self.noticeLines,
-                subtitle: sentence(
-                    lang.t("Can’t read automations on {name} while offline.", "{name} 离线，无法读取其自动化。"),
-                    about: store.offlineAutomationHostNames
-                ),
-                subtitleLineLimit: Self.noticeLines
+            LoadFailedCard(
+                store: store,
+                content: content,
+                computer: computers(names),
+                what: whatLoads,
+                failure: loadFailure,
+                isWorking: retriedContent != nil,
+                onRetry: retryLoad
             )
-        }
-        .accessibilityIdentifier("automations-hosts-offline")
-    }
-
-    private var emptyAutomationsCard: some View {
-        PocketIonStateCard(
-            systemImage: "clock.fill",
-            slot: .violet,
-            title: lang.t("No automations yet", "暂无自动化"),
-            message: lang.t(
-                "Run a prompt on a schedule, like a morning summary of yesterday's changes. Runs show up here.",
-                "按计划定时执行提示词，例如每天早上汇总昨天的变更。运行记录将显示在此处。"
-            ),
-            actionTitle: PocketIonWords.newAutomation(lang),
-            actionSystemImage: "plus",
-            actionRole: .prominent
-        ) {
-            isShowingEditorSheet = true
-        }
-        .accessibilityIdentifier("btn-empty-new-automation")
-    }
-
-    private var syncingIndicatorRow: some View {
-        HStack(spacing: PocketIonSpacing.s8) {
-            PocketIonRingSpinner(
-                isLoading: true,
-                size: PocketIonMetrics.Progress.inlineRingSize,
-                tint: AntigravityTheme.brandRingStroke
+            .accessibilityIdentifier(
+                content == .offline
+                    ? "automations-hosts-offline"
+                    : isSignIn ? "automations-refused-card" : "automations-not-loaded"
             )
-            Text(lang.t("Syncing automations…", "正在同步自动化…"))
-                .pocketIonFont(.footnote, maxPointSize: 15)
-                .foregroundStyle(AntigravityTheme.inkSecondary)
+        case .empty:
+            PocketIonStateCard(
+                systemImage: "clock.fill",
+                slot: .violet,
+                title: PocketIonWords.noneYet(lang.t("automations", "自动化"), lang),
+                message: lang.t("Say what should run, and when.", "说说要做什么、什么时候做。"),
+                actionTitle: PocketIonWords.newAutomation(lang),
+                actionIdentifier: "btn-empty-new-automation"
+            ) {
+                isShowingEditorSheet = true
+            }
+        case .content, .noMatches, .bars:
+            EmptyView()
         }
-        .accessibilityIdentifier("automations-syncing-indicator")
     }
+
+    private var whatLoads: String { lang.t("load automations", "加载自动化") }
 
     private func compactScheduleSubtitle(for item: AutomationItem) -> TimedText {
         if item.needsReview, item.section != .scheduled, !item.lastRunText.isEmpty {

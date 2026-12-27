@@ -161,13 +161,8 @@ public struct PocketIonStatusBanner: View {
                 .foregroundStyle(tone.accent?.glyphColor ?? AntigravityTheme.inkSecondary)
                 .accessibilityHidden(true)
         } else {
-            AntigravityRunningArcIndicatorView(
-                isAnimated: true,
-                size: PocketIonSpec.Icon.badge,
-                tint: AntigravityTheme.inkSecondary
-            )
-            .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
-            .accessibilityHidden(true)
+            PocketIonRingSpinner(size: PocketIonSpec.Ring.row, tint: AntigravityTheme.inkSecondary)
+                .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
         }
     }
 

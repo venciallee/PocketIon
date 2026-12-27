@@ -1629,6 +1629,8 @@ public struct AntigravityRootContainerView: View {
             TopBarShowcaseView(store: store)
         case .artifactPage:
             RichArtifactViewerSheet(store: store, artifactPath: ShowcaseSceneCase.webPage.artifactPath)
+        case .waitingAndEmpty:
+            WaitingAndEmptyShowcase()
         }
     }
 }

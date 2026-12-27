@@ -134,9 +134,12 @@ internal struct ProgressiveCodePreviewView: View {
         let metrics = MarkdownTextStyle.code.metrics(at: textSize)
         VStack(alignment: .leading, spacing: 0) {
             if isPreparing && blocks.isEmpty {
-                PocketIonRingSpinner(size: 18, tint: AntigravityTheme.inkSecondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityLabel(lang.t("Loading", "正在加载"))
+                PocketIonRingSpinner(
+                    size: PocketIonSpec.Ring.alone,
+                    tint: AntigravityTheme.inkSecondary,
+                    label: PocketIonWords.loading(lang.t("the text", "文本"), lang)
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView([.vertical, .horizontal]) {
                     LazyVStack(alignment: .leading, spacing: metrics.lineSpacing) {
@@ -421,9 +424,12 @@ internal struct EmbedFullScreenModalView: View {
                 onRetry: nil
             ))
         } else if isLoading {
-            PocketIonRingSpinner(size: 18, tint: AntigravityTheme.inkSecondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityLabel(lang.t("Loading \(title)", "正在加载 \(title)"))
+            PocketIonRingSpinner(
+                size: PocketIonSpec.Ring.alone,
+                tint: AntigravityTheme.inkSecondary,
+                label: PocketIonWords.loading(title, lang)
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             notice(MarkdownUnavailableRow(
                 name: title,
@@ -894,9 +900,7 @@ internal struct SandboxedVideoPlayerView: View {
             if let player {
                 VideoPlayer(player: player)
             } else {
-                ProgressView()
-                    .tint(AntigravityTheme.accentPeriwinkle)
-                    .accessibilityLabel(PocketIonWords.loading(fileNameHint, lang))
+                PocketIonRingSpinner(size: PocketIonSpec.Ring.alone, label: PocketIonWords.loading(fileNameHint, lang))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }

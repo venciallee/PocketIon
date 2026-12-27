@@ -1196,7 +1196,7 @@ internal struct StepMediaThumbnailView: View {
                 .resizable()
                 .scaledToFill()
         } else if isLoading {
-            PocketIonRingSpinner(size: 16, tint: AntigravityTheme.inkSecondary, respectsShowDelay: false)
+            PocketIonRingSpinner(size: PocketIonSpec.Ring.row, tint: AntigravityTheme.inkSecondary, respectsShowDelay: false)
         } else {
             fallbackPlaceholder
         }
@@ -1838,9 +1838,8 @@ private struct ZoomableImagePageView: View {
                 .ignoresSafeArea()
 
                 if isShowingThumbnailOnly && loadPhase == .loading {
-                    ProgressView()
-                        .controlSize(.small)
-                        .tint(.white)
+                    PocketIonRingSpinner(tint: .white, label: PocketIonWords.loading(lang.t("the full image", "原图"), lang))
+                        .accessibilityIdentifier("image-preview-loading")
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .background(.ultraThinMaterial, in: Capsule())
@@ -1850,15 +1849,12 @@ private struct ZoomableImagePageView: View {
                         )
                         .environment(\.colorScheme, .dark)
                         .padding(.bottom, 54)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(PocketIonWords.loading(lang.t("full image", "原图"), lang))
-                    .accessibilityIdentifier("image-preview-loading")
                 } else if isShowingThumbnailOnly && loadPhase == .failed && hasFetchableSource {
                     HStack(spacing: 10) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(Color.orange)
-                        Text(refusalText ?? lang.t("Full image unavailable", "原图无法显示"))
+                        Text(refusalText ?? PocketIonWords.couldnt(lang.t("load the full image", "加载原图"), lang))
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(Color.white.opacity(0.9))
                         retryButton
@@ -1878,21 +1874,18 @@ private struct ZoomableImagePageView: View {
                 }
             }
         } else if loadPhase == .loading {
-            ProgressView()
-                .controlSize(.regular)
-                .tint(.white)
-                .padding(.horizontal, 22)
-                .padding(.vertical, 16)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .environment(\.colorScheme, .dark)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(PocketIonWords.loading(lang.t("image", "图片"), lang))
+            PocketIonRingSpinner(
+                size: PocketIonSpec.Ring.alone,
+                tint: .white,
+                respectsShowDelay: true,
+                label: PocketIonWords.loading(lang.t("the image", "图片"), lang)
+            )
             .accessibilityIdentifier("image-preview-loading")
         } else {
-            unavailableState
+            notLoadedCard
         }
         #else
-        unavailableState
+        notLoadedCard
         #endif
     }
 
@@ -1914,39 +1907,20 @@ private struct ZoomableImagePageView: View {
         .environment(\.colorScheme, .dark)
     }
 
-    private var unavailableState: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "photo.badge.exclamationmark")
-                .font(.system(size: 34, weight: .light))
-                .foregroundStyle(Color.white.opacity(0.72))
-            Text(PocketIonWords.couldnt(lang.t("load the image", "加载图片"), lang))
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Color.white.opacity(0.92))
-            if !item.title.isEmpty {
-                Text(item.title)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(Color.white.opacity(0.6))
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 24)
-            }
-            Text(
-                refusalText ?? (hasFetchableSource
-                    ? lang.t("Check your computer or the network, then retry.", "请检查电脑或网络连接，然后重试。")
-                    : lang.t("Image data is unavailable.", "图片数据不可用。"))
-            )
-            .font(.system(size: 12.5))
-            .foregroundStyle(Color.white.opacity(0.58))
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 28)
-
-            if hasFetchableSource {
-                retryButton
-                    .padding(.top, 4)
-            }
+    /// White on the dark ground of a picture, whatever the app looks like.
+    private var notLoadedCard: some View {
+        PocketIonStateCard(
+            title: PocketIonWords.couldnt(lang.t("load the image", "加载图片"), lang),
+            message: refusalText ?? (hasFetchableSource
+                ? lang.t("Check your computer or the network, then retry.", "请检查电脑或网络连接，然后重试。")
+                : lang.t("The image isn’t available.", "图片不可用。")),
+            actionTitle: hasFetchableSource ? PocketIonWords.retry(lang) : nil,
+            place: .sheet,
+            actionIdentifier: "image-preview-retry"
+        ) {
+            triggerLoadIfNeeded(force: true)
         }
-        .padding(.horizontal, 24)
-        .accessibilityElement(children: .contain)
+        .environment(\.colorScheme, .dark)
         .accessibilityIdentifier("image-preview-error")
     }
 }

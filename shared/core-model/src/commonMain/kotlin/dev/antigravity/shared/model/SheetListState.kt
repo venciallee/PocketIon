@@ -19,8 +19,14 @@ public data class SheetListFailure(
         OTHER,
     }
 
+    /** The computer itself turned this phone down. An expired Google sign-in is something else: [message] says so. */
+    public val isRefusal: Boolean get() = kind == Kind.SIGN_IN && isHostRefusal
+
+    /** This phone's own Google sign-in ran out, so the way back is here and not on the computer. */
+    public val isGoogleSignIn: Boolean get() = kind == Kind.SIGN_IN && !isHostRefusal
+
     /** The sentence under the title. */
-    public fun message(computer: String, language: AppLanguage): String = when (kind) {
+    public fun message(computer: String?, language: AppLanguage): String = when (kind) {
         Kind.SIGN_IN -> when {
             !isHostRefusal -> UeWords.googleSignInExpired(language)
             else -> ComputerWords.signInAgain(computer, language)
@@ -30,7 +36,7 @@ public data class SheetListFailure(
     }
 
     /** The reason in a line that has said what went wrong. That the computer is offline says more than that it didn't answer. */
-    public fun why(computer: String, isOffline: Boolean, language: AppLanguage): String =
+    public fun why(computer: String?, isOffline: Boolean, language: AppLanguage): String =
         if (isOffline && kind != Kind.SIGN_IN) {
             ComputerWords.isOffline(computer, language)
         } else {

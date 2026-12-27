@@ -513,7 +513,7 @@ public struct AutomationDetailView: View {
                 if runs.isEmpty {
                     PocketIonListRow(
                         leading: .bareSymbol(systemName: "clock", color: AntigravityTheme.inkMuted),
-                        title: lang.t("No runs yet", "暂无运行记录"),
+                        title: PocketIonWords.noneYet(lang.t("runs", "运行记录"), lang),
                         subtitle: lang.t("Tap Run now or wait for the next trigger.", "点击“立即运行”或等待下次触发")
                     )
                     .accessibilityElement(children: .combine)
@@ -833,7 +833,7 @@ public struct AutomationEditSheetView: View {
                 closeSheet()
             }
         }
-        .automationSignInSheet(isPresented: $isShowingSignIn, store: store) { saveError = nil }
+        .googleSignInSheet(isPresented: $isShowingSignIn, store: store) { saveError = nil }
     }
 
     /// An automation started by events has no time to pick.

@@ -234,13 +234,14 @@ class SlashSkillPopupAndMidMessageUiTest {
     }
 
     @Test
-    fun slashPopupSaysWhatItWaitsForAndStaysOpenWhenNothingMatches() {
+    fun slashPopupShowsGreyRowsOnlyWhileNothingFitsYetAndStaysOpenWhenNothingMatches() {
         var isLoading by mutableStateOf(true)
         var query by mutableStateOf("zzz")
+        var commands by mutableStateOf(emptyList<SlashCommandItem>())
         composeRule.setContent {
             AntigravityTheme(darkTheme = false) {
                 SlashCommandAutocompletePopup(
-                    commands = emptyList(),
+                    commands = commands,
                     query = query,
                     isLoading = isLoading,
                     onSelectCommand = {},
@@ -250,12 +251,33 @@ class SlashSkillPopupAndMidMessageUiTest {
         }
 
         composeRule.onNodeWithTag("composer-slash-popup").assertIsDisplayed()
-        composeRule.onNodeWithTag("composer-slash-awaiting").assertIsDisplayed()
-        composeRule.onNodeWithText("Looking for skills…").assertIsDisplayed()
+        composeRule.onNodeWithTag("composer-slash-awaiting").assertIsDisplayed().assertContentDescriptionEquals("Loading skills")
+        composeRule.onNodeWithTag("composer-slash-loading").assertDoesNotExist()
         composeRule.onNodeWithTag("composer-slash-empty").assertDoesNotExist()
 
-        composeRule.runOnIdle { isLoading = false }
+        // Once something fits, only a small ring says that more is on its way.
+        composeRule.runOnIdle {
+            commands = listOf(
+                SlashCommandItem(
+                    command = "/goal",
+                    title = "Goal",
+                    summary = "Set a goal",
+                    icon = SemanticIcon.COMMAND_CUSTOM_SKILL,
+                    category = SlashCommandCategory.CUSTOM_SKILL,
+                ),
+            )
+        }
+        composeRule.onNodeWithTag("composer-slash-item-goal").assertIsDisplayed()
         composeRule.onNodeWithTag("composer-slash-awaiting").assertDoesNotExist()
+        composeRule.onNodeWithTag("composer-slash-loading").assertContentDescriptionEquals("Loading skills")
+
+        composeRule.runOnIdle {
+            commands = emptyList()
+            isLoading = false
+        }
+        composeRule.onNodeWithTag("composer-slash-popup").assertIsDisplayed()
+        composeRule.onNodeWithTag("composer-slash-awaiting").assertDoesNotExist()
+        composeRule.onNodeWithTag("composer-slash-loading").assertDoesNotExist()
         composeRule.onNodeWithText("No matches for “zzz”").assertIsDisplayed()
 
         composeRule.runOnIdle { query = "zzzy" }

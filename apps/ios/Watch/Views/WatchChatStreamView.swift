@@ -228,14 +228,10 @@ private struct WatchChatStreamContentView: View {
                             approvalSummaryWords(approval)
                         } else if renderedMessages.isEmpty {
                             if store.isLoadingSessionDetail(for: session.cascadeId) {
-                                HStack(spacing: WatchMetrics.pair) {
-                                    ProgressView()
-                                        .tint(WatchTheme.soft)
-                                    Text("Loading messages…")
-                                        .watchFont(.glance)
-                                        .foregroundStyle(WatchTheme.soft)
-                                }
-                                .accessibilityIdentifier("watch.chat.loadingDetail")
+                                Text("Getting messages")
+                                    .watchFont(.glance)
+                                    .foregroundStyle(WatchTheme.soft)
+                                    .accessibilityIdentifier("watch.chat.loadingDetail")
                             } else if !session.hasHydratedDetails {
                                 if !store.isPhoneReachable {
                                     Text("Bring iPhone nearby to load messages")
@@ -444,14 +440,9 @@ private struct WatchChatStreamContentView: View {
                 Text("Earlier ones need iPhone")
                     .accessibilityIdentifier("watch.chat.earlierNeedsPhone")
             } else if load == .loading {
-                HStack(spacing: WatchMetrics.pair) {
-                    ProgressView()
-                        .tint(WatchTheme.soft)
-                        .fixedSize()
-                    Text("Loading earlier…")
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("watch.chat.loadingEarlier")
+                // The Watch speaks English only.
+                Text(PocketIonWords.gettingEarlier(.english))
+                    .accessibilityIdentifier("watch.chat.loadingEarlier")
             } else {
                 Color.clear
             }

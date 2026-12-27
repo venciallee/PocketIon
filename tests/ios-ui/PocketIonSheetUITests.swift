@@ -426,8 +426,8 @@ extension AntigravityInteractiveUITests {
     func testArtifactsSayWhyTheyDidNotLoad() throws {
         let failed = SheetCase(showcase: "ue07c-failed", root: Self.artifacts.root, kind: .list, row: "")
         let (app, root) = try openSheet(failed)
-        XCTAssertTrue(app.staticTexts["Couldn’t load artifacts"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.staticTexts["MacBook Pro didn’t answer."].exists)
+        XCTAssertTrue(said("Couldn’t load artifacts", in: app).waitForExistence(timeout: 4))
+        XCTAssertTrue(said("MacBook Pro didn’t answer.", in: app).exists)
         XCTAssertTrue(app.buttons["btn-sheet-retry"].firstMatch.isHittable)
         XCTAssertFalse(app.descendants(matching: .any)["overview-empty-state"].exists)
         let height = root.frame.height
@@ -474,7 +474,7 @@ extension AntigravityInteractiveUITests {
         let (app, root) = try openSheet(failed)
         let card = app.descendants(matching: .any)["activity-failed"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 4))
-        XCTAssertTrue(app.staticTexts["Couldn’t load background tasks"].exists)
+        XCTAssertTrue(said("Couldn’t load background tasks", in: app).exists)
         let height = root.frame.height
         app.buttons["btn-sheet-retry"].firstMatch.tap()
         let bars = app.descendants(matching: .any)["sheet-skeleton"].firstMatch

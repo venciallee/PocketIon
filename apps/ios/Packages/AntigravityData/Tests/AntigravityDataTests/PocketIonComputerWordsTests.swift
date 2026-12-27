@@ -48,6 +48,10 @@ final class PocketIonComputerWordsTests: XCTestCase {
         XCTAssertEqual(PocketIonComputerWords.signInAgain("桌面端", zh), "请在你的电脑上重新登录，然后重试。")
         XCTAssertEqual(PocketIonComputerWords.refusedAccess("书房的电脑", zh), "书房的电脑拒绝了访问")
         XCTAssertEqual(PocketIonComputerWords.refusedAccess(nil, en), "Your computer refused access")
+        XCTAssertEqual(PocketIonComputerWords.connectingTo("MacBook Pro", en), "Connecting to MacBook Pro")
+        XCTAssertEqual(PocketIonComputerWords.connectingTo("Desktop", zh), "正在连接你的电脑")
+        XCTAssertEqual(PocketIonComputerWords.addInAntigravity(nil, en), "Add them in Antigravity on your computer.")
+        XCTAssertEqual(PocketIonComputerWords.addInAntigravity(nil, zh), "请在你的电脑的 Antigravity 中添加。")
     }
 
     func testFillKeepsTheSpaceOnlyWhereOneBelongs() {

@@ -118,9 +118,7 @@ public struct PocketIonToast: View {
     @ViewBuilder
     private var sign: some View {
         if feedback.tone == .progress {
-            ProgressView()
-                .controlSize(.small)
-                .tint(AntigravityTheme.inkReading)
+            PocketIonRingSpinner(size: PocketIonSpec.Ring.row, tint: AntigravityTheme.inkReading)
                 .frame(width: PocketIonSpec.Icon.badge, height: PocketIonSpec.Icon.badge)
         } else {
             Image(systemName: feedback.sfSymbolName)

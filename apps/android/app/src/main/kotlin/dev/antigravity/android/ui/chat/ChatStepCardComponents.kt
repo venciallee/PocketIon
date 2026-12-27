@@ -121,13 +121,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.antigravity.android.core.ui.icons.LineGlyphs
-import dev.antigravity.android.core.ui.icons.SolidGlyphs
-import dev.antigravity.shared.model.MissingSkill
-import dev.antigravity.shared.model.PromptCapsule
-import dev.antigravity.shared.model.PromptCapsuleKind
-import dev.antigravity.shared.model.UeWords
-import kotlin.math.roundToInt
 import dev.antigravity.android.core.ui.components.AntigravityFileIcon
 import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
 import dev.antigravity.android.core.ui.components.FullScreenImagePreviewDialog
@@ -149,54 +142,62 @@ import dev.antigravity.android.core.ui.components.pocketIonWorking
 import dev.antigravity.android.core.ui.components.rememberWorkingRing
 import dev.antigravity.android.core.ui.components.spokenAs
 import dev.antigravity.android.core.ui.components.statusColorFor
-import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
+import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.android.core.ui.theme.PocketIonStyleConfig
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
+import dev.antigravity.android.core.ui.theme.PocketIonStyleConfig
 import dev.antigravity.android.core.ui.theme.tr
-import dev.antigravity.shared.domain.FailedSendRequest
-import dev.antigravity.shared.domain.OutboxRetryStatus
-import dev.antigravity.shared.markdown.AntigravityMarkdownParser
-import dev.antigravity.shared.model.ApprovalCodeWellMetrics
-import dev.antigravity.shared.model.ApprovalDisplayFormatter
-import dev.antigravity.shared.markdown.MarkdownEmbedKind
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.android.ui.time.TimeText
 import dev.antigravity.android.ui.time.rememberPageSeconds
+import dev.antigravity.shared.domain.FailedSendRequest
+import dev.antigravity.shared.domain.OutboxRetryStatus
+import dev.antigravity.shared.markdown.AntigravityMarkdownParser
+import dev.antigravity.shared.markdown.MarkdownEmbedKind
+import dev.antigravity.shared.model.ApprovalCodeWellMetrics
+import dev.antigravity.shared.model.ApprovalDisplayFormatter
+import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeTimelineRow
-import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.DynamicWorkflowPayload
 import dev.antigravity.shared.model.EvidenceRowPosition
 import dev.antigravity.shared.model.ForkConversationTarget
-import dev.antigravity.shared.model.LongText
-import dev.antigravity.shared.model.UserPromptCapsuleParser
-import dev.antigravity.shared.model.canRevertUserStep
 import dev.antigravity.shared.model.GitHubPullRequestInfo
 import dev.antigravity.shared.model.InteractionDecision
+import dev.antigravity.shared.model.LongText
 import dev.antigravity.shared.model.McpToolCallPayload
 import dev.antigravity.shared.model.MessageDeliveryStrategy
 import dev.antigravity.shared.model.MessageFeedbackKind
+import dev.antigravity.shared.model.MissingSkill
 import dev.antigravity.shared.model.PersistSuggestionType
+import dev.antigravity.shared.model.PromptCapsule
+import dev.antigravity.shared.model.PromptCapsuleKind
 import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.RunCommandPayload
 import dev.antigravity.shared.model.StepDisplayPathFormatter
 import dev.antigravity.shared.model.StepPlanPayload
 import dev.antigravity.shared.model.StepPlanStatus
 import dev.antigravity.shared.model.StepSentence
-import dev.antigravity.shared.model.stepSentence
 import dev.antigravity.shared.model.SubagentPayload
 import dev.antigravity.shared.model.SwarmBoardPayload
 import dev.antigravity.shared.model.TaskBoundaryPayload
 import dev.antigravity.shared.model.TaskChecklistStatus
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeTime
+import dev.antigravity.shared.model.UeWords
+import dev.antigravity.shared.model.UserPromptCapsuleParser
 import dev.antigravity.shared.model.VoiceCallTranscriptSummary
 import dev.antigravity.shared.model.WorkingButton
+import dev.antigravity.shared.model.canRevertUserStep
+import dev.antigravity.shared.model.stepSentence
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -978,7 +979,7 @@ internal fun UserInputStepView(
                                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                                 ) {
                                     if (retryingStatus?.isRetryingNow == true) {
-                                        PocketIonBrandRingSpinner(size = 11.dp)
+                                        PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
                                     } else {
                                         Icon(
                                             imageVector = SolidGlyphs.Clock,
@@ -1195,7 +1196,7 @@ private val StepsRailDoneDotSize = 6.dp
 private val StepsRailStatusDotSize = 7.dp
 private val StepsRailFoldRingSize = 8.dp
 private val StepsRailSkipRingSize = 9.dp
-private val StepsRailSpinnerSize = 14.dp
+private val StepsRailSpinnerSize = UeSpec.Ring.INLINE.dp
 private val StepsRailSpinnerStroke = 1.8.dp
 private val StepsRailRingStroke = 1.5.dp
 private val StepsRailLiveMetaGap = 8.dp
@@ -1209,7 +1210,7 @@ private val StepsRailStandaloneTopSpacing = 10.dp
 private val StepsRailStandaloneBottomSpacing = 2.dp
 
 /** The live line and the background tasks: the ring, then the words. */
-private val StepsRailLineSpinnerSize = 13.dp
+private val StepsRailLineSpinnerSize = UeSpec.Ring.INLINE.dp
 private val StepsRailLineSpinnerGap = 8.dp
 
 /**
@@ -1375,10 +1376,7 @@ private fun StepsRailRowContainer(
                 PocketIonBrandRingSpinner(
                     modifier = if (spinnerTestTag != null) Modifier.testTag(spinnerTestTag) else Modifier,
                     size = StepsRailSpinnerSize,
-                    strokeWidth = StepsRailSpinnerStroke,
                     tint = secColor,
-                    trackColor = secColor.copy(alpha = 0.16f),
-                    animated = true,
                 )
             }
         }
@@ -1794,9 +1792,7 @@ private fun StepsRailLineSpinner(animated: Boolean) {
     val ink = LocalPocketIonStyle.current.colors.inkSecondary
     PocketIonBrandRingSpinner(
         size = StepsRailLineSpinnerSize,
-        strokeWidth = StepsRailSpinnerStroke,
         tint = ink,
-        trackColor = ink.copy(alpha = 0.16f),
         animated = animated,
     )
 }
@@ -2758,13 +2754,15 @@ private fun StepPlanList(
             ) {
                 val isCurrent = isRunning && stepItem.status == StepPlanStatus.IN_PROGRESS
                 if (isCurrent) {
-                    PocketIonBrandRingSpinner(
-                        size = StepPlanMarkSize,
-                        strokeWidth = 1.8.dp,
-                        tint = colors.inkReading,
-                        trackColor = colors.inkMuted.copy(alpha = 0.28f),
-                        animated = isAnimated,
-                    )
+                    // As wide as the other marks, so that the steps stay in one line.
+                    Box(modifier = Modifier.size(StepPlanMarkSize), contentAlignment = Alignment.Center) {
+                        PocketIonBrandRingSpinner(
+                            size = UeSpec.Ring.INLINE.dp,
+                            tint = colors.inkReading,
+                            trackColor = colors.inkMuted.copy(alpha = 0.28f),
+                            animated = isAnimated,
+                        )
+                    }
                 } else {
                     StepPlanMark(status = stepItem.status)
                 }
@@ -3523,7 +3521,7 @@ private fun PlannerResponseStepView(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (isStreamingThought) {
-                        PocketIonBrandRingSpinner(size = 13.dp)
+                        PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
                         Text(
                             text = if (thinkingElapsedSec != null) {
                                 UeTime.clock(thinkingElapsedSec.toLong()).let { tr("Thinking · $it…", "思考中 · $it…") }
@@ -3754,7 +3752,9 @@ private fun PlannerResponseStepView(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     if (isForkingConversation) {
-                                        PocketIonBrandRingSpinner(size = 14.dp)
+                                        PocketIonBrandRingSpinner(
+                                            label = tr("Creating the forked conversation", "正在创建分叉对话"),
+                                        )
                                     } else {
                                         Icon(
                                             imageVector = ChatGlyphs.Branch,
@@ -4933,6 +4933,7 @@ private fun ChatApprovalActionRow(
     val allowContentColor = if (isAllowGrey) colors.inkMuted else colors.monochromeCtaForeground
     val hasScopedAllowMenu = onAllowInConversation != null || onAlwaysAllow != null
     val allowMoreOptionsLabel = tr("More allow options", "更多允许选项")
+    val allowingLabel = tr("Allowing", "正在允许")
     val allowAccessibilityDesc = if (hasScopedAllowMenu) {
         tr("$allowText. Long-press for more", "$allowText，长按查看更多选项")
     } else {
@@ -5013,13 +5014,10 @@ private fun ChatApprovalActionRow(
                                 null
                             },
                         )
-                        .then(
-                            if (allowAccessibilityDesc != null) {
-                                Modifier.semantics { contentDescription = allowAccessibilityDesc }
-                            } else {
-                                Modifier
-                            },
-                        )
+                        .semantics {
+                            allowAccessibilityDesc?.let { contentDescription = it }
+                            if (isAllowLoading) stateDescription = allowingLabel
+                        }
                         .then(if (allowTestTag != null) Modifier.testTag(allowTestTag) else Modifier),
                     contentAlignment = Alignment.Center,
                 ) {

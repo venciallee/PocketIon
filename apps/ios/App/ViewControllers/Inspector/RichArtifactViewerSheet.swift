@@ -117,7 +117,10 @@ public struct RichArtifactViewerSheet: View {
     @State private var dragStart: CGPoint? = nil
     @State private var imageCanvasSize: CGSize = CGSize(width: 340, height: 300)
     @State private var resolvedResource: ResolvedEmbedResource? = nil
-    @State private var isLoadingResource: Bool = false
+    /// Why nothing of the artifact can be shown, if that is so. `nil` until a read of the computer has ended.
+    @State private var readFailure: SheetListFailure? = nil
+    /// The card whose Retry runs.
+    @State private var retriedContent: PageContent? = nil
     @State private var didCopy: Bool = false
     @State private var sharedText: String?
 
@@ -207,17 +210,78 @@ public struct RichArtifactViewerSheet: View {
         }
         .sharesText($sharedText)
         .pageNow()
-        .task(id: artifactPath) {
-            guard let art = artifact else { return }
-            let needsRemote = art.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                || art.kind == .imageAsset
-                || art.kind == .videoAsset
-                || art.kind == .pdfDocument
-            guard needsRemote else { return }
-            isLoadingResource = true
-            defer { isLoadingResource = false }
-            resolvedResource = await store.resolveEmbedResource(uri: art.artifactPath)
+        // Without a computer to ask the read ends at once and says nothing: it runs again when there is one.
+        .task(id: "\(artifactPath)#\(store.canAskConversationComputer)") {
+            await loadResource()
         }
+    }
+
+    private func loadResource() async {
+        guard let art = artifact else { return }
+        let needsRemote = art.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || art.kind == .imageAsset
+            || art.kind == .videoAsset
+            || art.kind == .pdfDocument
+        guard needsRemote else { return }
+        // Without a computer to ask, what the phone has stored can still come. That nothing came then says nothing.
+        let asksComputer = store.canAskConversationComputer
+        readFailure = nil
+        let (file, failure) = await store.readFile(art.artifactPath)
+        guard !Task.isCancelled else { return }
+        if let file { resolvedResource = file }
+        if asksComputer || failure?.isGoogleSignIn == true {
+            readFailure = failure ?? SheetListFailure(kind: file == nil ? .noAnswer : .other)
+        }
+    }
+
+    private func retryLoad() {
+        let card = missingContent
+        retriedContent = card == .bars ? nil : card
+        Task {
+            await store.reachConversationComputer()
+            await loadResource()
+            retriedContent = nil
+        }
+    }
+
+    private var missingContent: PageContent {
+        PageContent.of(
+            hasContent: false,
+            answered: false,
+            offline: store.isConversationComputerOffline,
+            failure: readFailure
+        ).orStays(retriedContent)
+    }
+
+    /// Stands where the artifact will be: a ring while it is fetched, then why it isn't there.
+    private var waitForResource: some View {
+        let computer = store.openConversationComputerName(lang)
+        let content = missingContent
+        return PocketIonLoadingContent(
+            isLoading: content == .bars,
+            atOnce: true,
+            says: PocketIonComputerWords.connectingTo(computer, lang),
+            wayOut: (PocketIonWords.retry(lang), retryLoad)
+        ) {
+            PocketIonRingSpinner(
+                size: PocketIonSpec.Ring.alone,
+                label: PocketIonWords.loading(lang.t("the artifact", "产物"), lang)
+            )
+        } content: {
+            LoadFailedCard(
+                store: store,
+                content: content,
+                computer: computer,
+                what: lang.t("load the artifact", "加载产物"),
+                failure: readFailure,
+                place: .sheet,
+                isWorking: retriedContent != nil,
+                retryIdentifier: "btn-artifact-retry",
+                onRetry: retryLoad
+            )
+            .accessibilityIdentifier("artifact-load-failed")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var viewerContent: some View {
@@ -240,17 +304,11 @@ public struct RichArtifactViewerSheet: View {
                     markdownDocumentView(art)
                 }
             } else {
-                VStack(spacing: 0) {
-                    PocketIonStateCard(
-                        systemImage: "doc.questionmark.fill",
-                        slot: .neutral,
-                        title: lang.t("Artifact not found", "未找到产物"),
-                        message: FilePatchDiff.cleanDisplayFilePath(artifactPath)
-                    )
-                    .padding(.horizontal, PocketIonSpacing.s16)
-                    .padding(.top, TopBarPolicy.contentTop())
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                PocketIonStateCard(
+                    title: lang.t("Artifact not found", "未找到产物"),
+                    message: FilePatchDiff.cleanDisplayFilePath(artifactPath),
+                    place: .sheet
+                )
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -263,23 +321,8 @@ public struct RichArtifactViewerSheet: View {
             ? (resolvedResource?.textContent ?? "")
             : art.content
         return Group {
-            if effectiveContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && isLoadingResource {
-                PocketIonRingSpinner(isLoading: true, size: 22, respectsShowDelay: false)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(PocketIonWords.loading(lang.t("artifact", "产物"), lang))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if effectiveContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                VStack(spacing: 0) {
-                    PocketIonStateCard(
-                        systemImage: "doc.text.fill",
-                        slot: .neutral,
-                        title: lang.t("Content unavailable", "暂无法加载内容"),
-                        message: FilePatchDiff.cleanDisplayFilePath(art.artifactPath)
-                    )
-                    .padding(.horizontal, PocketIonSpacing.s16)
-                    .padding(.top, TopBarPolicy.contentTop())
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            if effectiveContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                waitForResource
             } else {
                 // The frame already keeps the bar and the buttons clear.
                 AntigravityMarkdownDocumentView(
@@ -313,16 +356,8 @@ public struct RichArtifactViewerSheet: View {
                 PDFKitDocumentContainer(base64OrPath: art.content, fallbackTitle: art.title)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
-            } else if isLoadingResource {
-                PocketIonRingSpinner(isLoading: true, size: 22, respectsShowDelay: false)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                PocketIonStateCard(
-                    systemImage: "doc.text.fill",
-                    slot: .neutral,
-                    title: lang.t("PDF preview unavailable", "暂无法预览 PDF"),
-                    message: art.title
-                )
+                waitForResource
             }
             #else
             Text(lang.t("PDF preview: \(art.title)", "PDF 预览：\(art.title)"))
@@ -451,12 +486,10 @@ public struct RichArtifactViewerSheet: View {
                 }
             } else {
                 PocketIonStateCard(
-                    systemImage: "exclamationmark.triangle.fill",
-                    slot: .coral,
                     title: PocketIonWords.couldnt(lang.t("open the notebook", "打开 Notebook"), lang),
-                    message: lang.t("The file isn’t a complete notebook. Open it on your computer.", "这个文件不是完整的 Notebook。请在电脑上打开。")
+                    message: lang.t("The file isn’t a complete notebook. Open it on your computer.", "这个文件不是完整的 Notebook。请在电脑上打开。"),
+                    place: .sheet
                 )
-                .padding(.horizontal, PocketIonSpacing.s16)
             }
         }
     }
@@ -520,8 +553,8 @@ public struct RichArtifactViewerSheet: View {
                                 .scaledToFit()
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
-                        } else if isLoadingResource {
-                            PocketIonRingSpinner(isLoading: true, size: 22, respectsShowDelay: false)
+                        } else if !store.isVerificationMode {
+                            waitForResource
                         } else {
                             VStack(spacing: PocketIonSpacing.s8) {
                                 AntigravityIconBadge(systemName: "photo.fill", slot: .violet)
@@ -664,16 +697,8 @@ public struct RichArtifactViewerSheet: View {
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
-            } else if isLoadingResource {
-                PocketIonRingSpinner(isLoading: true, size: 22, respectsShowDelay: false)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                PocketIonStateCard(
-                    systemImage: "play.rectangle.fill",
-                    slot: .neutral,
-                    title: lang.t("Video preview unavailable", "暂无法预览视频"),
-                    message: art.title
-                )
+                waitForResource
             }
             #else
             Text(lang.t("Video preview is available on iOS.", "视频预览仅在 iOS 上可用。"))
@@ -692,9 +717,8 @@ public struct RichArtifactViewerSheet: View {
             ? art.content
             : (resolvedResource?.textContent ?? "")
         return Group {
-            if effectiveContent.isEmpty && isLoadingResource {
-                PocketIonRingSpinner(isLoading: true, size: 22, respectsShowDelay: false)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if effectiveContent.isEmpty {
+                waitForResource
             } else {
                 #if canImport(WebKit) && canImport(UIKit)
                 SandboxedArtifactWebView(htmlOrUrl: effectiveContent, isDarkMode: colorScheme == .dark)

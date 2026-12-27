@@ -13,7 +13,7 @@ public enum WorkingButton {
     ) -> TimeInterval? {
         guard isWorking != showsRing else { return nil }
         guard !isWorking else { return PocketIonSpec.Wait.show }
-        return min(max(PocketIonSpec.Wait.hold - ringShownFor, 0), PocketIonSpec.Wait.hold)
+        return LoadingPhase.hold(shown: ringShownFor)
     }
 
     /// One tap is enough: it takes no second one while it works, also before the ring shows.

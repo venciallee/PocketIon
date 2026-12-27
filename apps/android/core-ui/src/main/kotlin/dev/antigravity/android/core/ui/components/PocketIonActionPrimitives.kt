@@ -47,9 +47,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.WorkingButton
 
 /**
@@ -68,6 +71,10 @@ enum class PocketIonButtonSize {
     SMALL_40,
 }
 
+/** What TalkBack says after the name of a button that shows a ring in place of its words. */
+fun UeWords.whileItWorks(text: String, language: AppLanguage): String =
+    if (text == retry(language)) retrying(language) else working(language)
+
 /**
  * Primary monochrome capsule CTA (`monochromeCtaBackground` / `monochromeCtaForeground` — Porcelain White
  * on Dark, Obsidian Ink on Light, 18:1 contrast, Board 002 + `v2-ds-standard`).
@@ -80,7 +87,7 @@ fun PocketIonPrimaryButton(
     size: PocketIonButtonSize = PocketIonButtonSize.REGULAR_48,
     enabled: Boolean = true,
     isLoading: Boolean = false,
-    /** Read aloud while it works. Null: "Working". */
+    /** Read aloud while it works. Null: [whileItWorks]. */
     workingLabel: String? = null,
     leadingIcon: ImageVector? = null,
     contentDescription: String? = null,
@@ -121,7 +128,7 @@ fun PocketIonSecondaryButton(
     size: PocketIonButtonSize = PocketIonButtonSize.REGULAR_48,
     enabled: Boolean = true,
     isLoading: Boolean = false,
-    /** Read aloud while it works. Null: "Working". */
+    /** Read aloud while it works. Null: [whileItWorks]. */
     workingLabel: String? = null,
     leadingIcon: ImageVector? = null,
     contentDescription: String? = null,
@@ -165,7 +172,7 @@ fun PocketIonDestructiveButton(
     textOnly: Boolean = false,
     enabled: Boolean = true,
     isLoading: Boolean = false,
-    /** Read aloud while it works. Null: "Working". */
+    /** Read aloud while it works. Null: [whileItWorks]. */
     workingLabel: String? = null,
     leadingIcon: ImageVector? = null,
     contentDescription: String? = null,
@@ -200,7 +207,7 @@ fun PocketIonTextActionButton(
     enabled: Boolean = true,
     tint: Color = LocalPocketIonStyle.current.colors.inkReading,
     isLoading: Boolean = false,
-    /** Read aloud while it works. Null: "Working". */
+    /** Read aloud while it works. Null: [whileItWorks]. */
     workingLabel: String? = null,
     leadingIcon: ImageVector? = null,
     contentDescription: String? = null,
@@ -234,6 +241,8 @@ fun PocketIonInkButton(
     enabled: Boolean = true,
     leadingIcon: ImageVector? = null,
     isLoading: Boolean = false,
+    /** Read aloud while it works. Null: [whileItWorks]. */
+    workingLabel: String? = null,
 ) {
     val style = LocalPocketIonStyle.current
     PocketIonSecondaryButton(
@@ -246,6 +255,7 @@ fun PocketIonInkButton(
         isLoading = isLoading,
         containerColor = style.colors.buttonOnSheet,
         horizontalPadding = if (size == PocketIonButtonSize.SMALL_40) style.spacing.s16 else style.spacing.s24,
+        workingLabel = workingLabel,
     )
 }
 
@@ -308,7 +318,7 @@ private fun PocketIonCapsuleButtonCore(
         enabled = WorkingButton.takesTaps(enabled, isLoading),
         modifier = modifier
             .defaultMinSize(minHeight = visualHeight)
-            .pocketIonWorking(isLoading, workingLabel)
+            .pocketIonWorking(isLoading, workingLabel ?: UeWords.whileItWorks(text, LocalAppLanguage.current))
             .then(
                 if (contentDescription != null) {
                     Modifier.semantics { this.contentDescription = contentDescription }

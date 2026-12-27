@@ -14,18 +14,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.neverEqualPolicy
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -91,12 +79,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -108,7 +98,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -119,6 +111,12 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -132,9 +130,11 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -144,26 +144,32 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityPullToRefreshIndicator
+import dev.antigravity.android.core.ui.components.ComposedOnItsOwn
+import dev.antigravity.android.core.ui.components.KeyboardFriendlyBox
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonBrandTile
 import dev.antigravity.android.core.ui.components.PocketIonComposerChrome
 import dev.antigravity.android.core.ui.components.PocketIonDoneCheckMorph
+import dev.antigravity.android.core.ui.components.PocketIonHostMark
+import dev.antigravity.android.core.ui.components.PocketIonHostPill
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
+import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
-import dev.antigravity.android.core.ui.components.PocketIonModalSheet
+import dev.antigravity.android.core.ui.components.PocketIonSkeletonListCard
+import dev.antigravity.android.core.ui.components.PocketIonStateCard
+import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
+import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
+import dev.antigravity.android.core.ui.components.PocketIonWaitingRoom
+import dev.antigravity.android.core.ui.components.PocketIonWayOut
 import dev.antigravity.android.core.ui.components.SheetHeader
 import dev.antigravity.android.core.ui.components.SheetKind
-import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.components.TimedLine
 import dev.antigravity.android.core.ui.components.antigravityDismissKeyboardOnTap
-import dev.antigravity.android.core.ui.components.ComposedOnItsOwn
-import dev.antigravity.android.core.ui.components.KeyboardFriendlyBox
-import dev.antigravity.android.core.ui.components.PocketIonHostMark
-import dev.antigravity.android.core.ui.components.PocketIonHostPill
+import dev.antigravity.android.core.ui.components.rememberPocketIonLoadingState
 import dev.antigravity.android.core.ui.components.toastGround
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
@@ -171,10 +177,17 @@ import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
+import dev.antigravity.android.core.ui.theme.antigravityColors
+import dev.antigravity.android.core.ui.theme.isAccessibilityTextSize
+import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.chat.AddContextSheetScreen
 import dev.antigravity.android.ui.chat.COMPOSER_MAX_LINES
 import dev.antigravity.android.ui.chat.ChatGlyphs
 import dev.antigravity.android.ui.chat.ComposerActionSlot
 import dev.antigravity.android.ui.chat.ComposerActionState
+import dev.antigravity.android.ui.chat.ComposerAttachmentsStrip
 import dev.antigravity.android.ui.chat.ComposerFieldFrame
 import dev.antigravity.android.ui.chat.ComposerLeadingSlot
 import dev.antigravity.android.ui.chat.ComposerModelLine
@@ -183,42 +196,28 @@ import dev.antigravity.android.ui.chat.ComposerRowMiddle
 import dev.antigravity.android.ui.chat.ComposerTargetPill
 import dev.antigravity.android.ui.chat.ComposerTextArea
 import dev.antigravity.android.ui.chat.LocalKnownCommands
+import dev.antigravity.android.ui.chat.MentionAutocompletePopup
+import dev.antigravity.android.ui.chat.SlashCommandAutocompletePopup
+import dev.antigravity.android.ui.chat.SlashCommandHighlightVisualTransformation
+import dev.antigravity.android.ui.chat.formatComposerModelPillParts
+import dev.antigravity.android.ui.chat.isComposerExpandedState
 import dev.antigravity.android.ui.chat.rememberDictationHandoff
-import dev.antigravity.android.ui.hostStatusSlot
+import dev.antigravity.android.ui.chat.rememberVoiceDictationController
 import dev.antigravity.android.ui.connectionLostText
+import dev.antigravity.android.ui.hostPillMark
+import dev.antigravity.android.ui.hostPillWord
+import dev.antigravity.android.ui.hostStatusSlot
 import dev.antigravity.android.ui.hostStatusText
-import dev.antigravity.android.ui.text
+import dev.antigravity.android.ui.hostStatusWord
 import dev.antigravity.android.ui.launch.LocalLaunchMotion
 import dev.antigravity.android.ui.launch.isFirstTryOpen
 import dev.antigravity.android.ui.launch.launchMark
 import dev.antigravity.android.ui.launch.launchRingColor
-import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
-import dev.antigravity.android.core.ui.theme.antigravityColors
-import dev.antigravity.android.core.ui.theme.isAccessibilityTextSize
-import dev.antigravity.android.core.ui.theme.tr
-import dev.antigravity.android.ui.chat.ComposerAttachmentsStrip
-import dev.antigravity.android.ui.chat.SlashCommandHighlightVisualTransformation
-import dev.antigravity.shared.model.ComposerAttachmentChip
-import dev.antigravity.shared.model.ComposerBoxText
-import dev.antigravity.shared.model.RemoteConnectionChannel
-import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
-import dev.antigravity.android.ui.chat.AddContextSheetScreen
-import dev.antigravity.android.ui.chat.MentionAutocompletePopup
-import dev.antigravity.android.ui.chat.SlashCommandAutocompletePopup
-import dev.antigravity.shared.model.HomeListActionLabel
-import dev.antigravity.shared.model.HomeSectionRowBudget
-import dev.antigravity.shared.model.LaunchMarkKind
-import dev.antigravity.android.ui.chat.formatComposerModelPillParts
-import dev.antigravity.android.ui.chat.isComposerExpandedState
-import dev.antigravity.android.ui.chat.rememberVoiceDictationController
-import dev.antigravity.android.ui.hostPillMark
-import dev.antigravity.android.ui.hostPillWord
-import dev.antigravity.android.ui.hostStatusWord
 import dev.antigravity.android.ui.rememberIsSavingPower
 import dev.antigravity.android.ui.rememberShownHostStatus
 import dev.antigravity.android.ui.selectedHostStatusText
 import dev.antigravity.android.ui.steadyHostPillWords
+import dev.antigravity.android.ui.text
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.android.ui.time.PageSeconds
 import dev.antigravity.android.ui.time.RowTime
@@ -226,44 +225,50 @@ import dev.antigravity.android.ui.time.RunningClock
 import dev.antigravity.android.ui.time.rememberPageSeconds
 import dev.antigravity.android.ui.time.rowTimeTag
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
-import dev.antigravity.shared.domain.DeviceSwitchEntryPoint
-import dev.antigravity.shared.domain.HomeRunningRowState
 import dev.antigravity.shared.domain.ApprovalRiskClassifier
 import dev.antigravity.shared.domain.BatchApprovalItemOutcome
+import dev.antigravity.shared.domain.DeviceSwitchEntryPoint
+import dev.antigravity.shared.domain.HomeRunningRowState
+import dev.antigravity.shared.domain.HostShown
+import dev.antigravity.shared.domain.HostStatusReason
+import dev.antigravity.shared.domain.HostStatusShown
 import dev.antigravity.shared.domain.PulledList
 import dev.antigravity.shared.domain.WorkspaceAndAutomationStore
 import dev.antigravity.shared.domain.defaultProject
 import dev.antigravity.shared.domain.homeRunningRowState
 import dev.antigravity.shared.domain.isListMissing
 import dev.antigravity.shared.domain.isReloadingLists
-import dev.antigravity.shared.domain.HostShown
-import dev.antigravity.shared.domain.HostStatusReason
-import dev.antigravity.shared.domain.HostStatusShown
 import dev.antigravity.shared.domain.notLiveConversationIds
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AntigravityCloudDetector
-import dev.antigravity.shared.model.SidebarPinnedRows
-import dev.antigravity.shared.model.SidebarTaskStatusCounts
-import dev.antigravity.shared.model.SidebarQuickStatusFilter
-import dev.antigravity.shared.model.SidebarTaskStatusHelper
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeSummary
+import dev.antigravity.shared.model.ComposerAttachmentChip
+import dev.antigravity.shared.model.ComposerBoxText
 import dev.antigravity.shared.model.ConversationSortField
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.DeviceGroupingHelper
 import dev.antigravity.shared.model.DisplayGroupBy
+import dev.antigravity.shared.model.HomeListActionLabel
+import dev.antigravity.shared.model.HomeSectionRowBudget
+import dev.antigravity.shared.model.LaunchMarkKind
 import dev.antigravity.shared.model.ProjectRuntimeTarget
-import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.PromptCapsule
+import dev.antigravity.shared.model.RemoteConnectionChannel
+import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.RepoBranchesSnapshot
+import dev.antigravity.shared.model.SidebarPinnedRows
+import dev.antigravity.shared.model.SidebarQuickStatusFilter
+import dev.antigravity.shared.model.SidebarTaskStatusCounts
+import dev.antigravity.shared.model.SidebarTaskStatusHelper
 import dev.antigravity.shared.model.SlashCommandExecutionKind
 import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.UeConversationState
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeTime
-import dev.antigravity.shared.model.UserGreetingFormatter
 import dev.antigravity.shared.model.UeWords
+import dev.antigravity.shared.model.UserGreetingFormatter
 import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
 import dev.antigravity.shared.protocol.HostBusinessSyncState
@@ -487,7 +492,7 @@ fun AgentsHomeScreen(
     val selectedProjectName = when {
         isExplicitNoProjectSelected -> UeWords.noProject(LocalAppLanguage.current)
         selectedProject != null -> selectedProject.name
-        isShowingProjectLoadingPlaceholder -> tr("Loading...", "加载中…")
+        isShowingProjectLoadingPlaceholder -> null
         coordinator.isVerificationMode -> "ledger-svc"
         else -> UeWords.noProject(LocalAppLanguage.current)
     }
@@ -1288,8 +1293,7 @@ fun AgentsHomeScreen(
                         }
                         HomeList.RUNNING -> PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
                             PocketIonBrandRingSpinner(
-                                size = 14.dp,
-                                strokeWidth = 1.8.dp,
+                                size = UeSpec.Ring.ROW.dp,
                                 tint = colors.inkSecondary,
                                 animated = !coordinator.isVerificationMode && more.rows.any { runningRowState(it).isAnimated },
                             )
@@ -2102,6 +2106,7 @@ fun AgentsHomeScreen(
                         ) {
                             ComposerTargetPill(
                                 title = selectedProjectName,
+                                loadingWhat = tr("project", "项目"),
                                 onClick = { isProjectSheetOpen = true },
                                 modifier = Modifier.testTag("home-project-picker"),
                             ) {
@@ -2907,8 +2912,6 @@ private fun waitingIconForSummary(summary: CascadeSummary): androidx.compose.ui.
 /** Android rows of Home's lists and their sheets: a 40 tile with 12 above and below. */
 internal val HomeRowMinHeight = 64.dp
 private val HomeUnreadDotSize = 9.dp
-private val HomeRowRingSize = 16.dp
-private val HomeRowRingStroke = 2.dp
 
 @Composable
 private fun HomeRowChevron(contentDescription: String? = tr("Open conversation", "打开会话")) {
@@ -2938,8 +2941,7 @@ private fun HomeWaitingMark(
             null -> idle()
             HomeApprovalMark.BUSY -> PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
                 PocketIonBrandRingSpinner(
-                    size = HomeRowRingSize,
-                    strokeWidth = HomeRowRingStroke,
+                    size = UeSpec.Ring.ROW.dp,
                     animated = motion != HomeMotion.NONE,
                     modifier = if (spinnerTag != null) Modifier.testTag(spinnerTag) else Modifier,
                 )
@@ -3034,8 +3036,7 @@ private fun HomeNeedsYouSegmentedRow(
         } else {
             PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
                 PocketIonBrandRingSpinner(
-                    size = HomeRowRingSize,
-                    strokeWidth = HomeRowRingStroke,
+                    size = UeSpec.Ring.ROW.dp,
                     animated = isRingAnimated && motion != HomeMotion.NONE,
                 )
             }
@@ -3838,7 +3839,7 @@ fun AgentsSidebarDrawerContent(
 
         // Memoize flat item list + sticky-section index map so drawer recompositions never
         // rebuild the full entry list or invalidate LazyColumn/sticky overlay keys.
-        val (drawerListEntries, stickyIndexMap) = remember(
+        val currentDrawerList = remember(
             sections,
             pinnedItems,
             pinnedProjectGroups,
@@ -4017,6 +4018,26 @@ fun AgentsSidebarDrawerContent(
                 projects = stickyProjectRanges.toList(),
             )
         }
+        val hasAnyVisibleDrawerContent = pinnedItems.isNotEmpty() ||
+            pinnedProjectGroups.isNotEmpty() ||
+            if (groupBy == DisplayGroupBy.NONE) {
+                flatItems.isNotEmpty()
+            } else {
+                unpinnedGroups.isNotEmpty() || recentsItems.isNotEmpty()
+            }
+        val drawerLoading = rememberPocketIonLoadingState(
+            isLoading = isDrawerSyncing && !isPullRefreshing && !hasAnyVisibleDrawerContent,
+        )
+        val isDrawerFiltered = displayOptions.archivedOnly || displayOptions.filterScopeLabel != "All conversations"
+        // Rows that come while the bars have to stay wait with them: until then the list is the one without rows.
+        val lastListWithoutRows = remember { DrawerListHolder(currentDrawerList) }
+        if (!hasAnyVisibleDrawerContent) lastListWithoutRows.list = currentDrawerList
+        val (drawerListEntries, stickyIndexMap) = if (drawerLoading.isWaiting) lastListWithoutRows.list else currentDrawerList
+        val rowsComeIn = if (drawerLoading.isComingIn) {
+            Modifier.graphicsLayer { alpha = drawerLoading.contentAlpha }
+        } else {
+            Modifier
+        }
         val listState = rememberLazyListState()
         val listMotion = rememberDrawerListMotion(
             folds = workspaceState.collapsedProjectIds to isPinnedOpen,
@@ -4054,14 +4075,6 @@ fun AgentsSidebarDrawerContent(
                 }
             }
         }
-
-        val hasAnyVisibleDrawerContent = pinnedItems.isNotEmpty() ||
-            pinnedProjectGroups.isNotEmpty() ||
-            if (groupBy == DisplayGroupBy.NONE) {
-                flatItems.isNotEmpty()
-            } else {
-                unpinnedGroups.isNotEmpty() || recentsItems.isNotEmpty()
-            }
 
         // Outside the list, whose item indexes drive the sticky headers.
         if (!coordinator.isVerificationMode &&
@@ -4115,7 +4128,7 @@ fun AgentsSidebarDrawerContent(
                     key = { it.key },
                     contentType = { it::class },
                 ) { entry ->
-                    val rowMotion = drawerRowMotion(listMotion)
+                    val rowMotion = drawerRowMotion(listMotion).then(rowsComeIn)
                     when (entry) {
                         is DrawerListEntry.PinnedSectionHeader -> {
                             DrawerPinnedSectionHeader(
@@ -4329,61 +4342,43 @@ fun AgentsSidebarDrawerContent(
                         }
                     }
                 }
-                if (isDrawerSyncing && !hasAnyVisibleDrawerContent) {
-                    if (!isPullRefreshing) {
-                        item(key = "sidebar-loading-state") {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 36.dp)
-                                    .testTag("sidebar-loading-state"),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                PocketIonBrandRingSpinner(
-                                    size = style.iconSizes.mark,
-                                    animated = !coordinator.isVerificationMode,
-                                )
-                                Text(
-                                    text = tr("Loading conversations...", "正在加载对话..."),
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    ),
-                                    color = colors.inkSecondary,
-                                )
-                            }
+                if (drawerLoading.isWaiting) {
+                    item(key = "sidebar-loading-state") {
+                        PocketIonWaitingRoom(
+                            loading = drawerLoading,
+                            wayOut = PocketIonWayOut(UeWords.retry(lang), ::triggerDrawerPullRefresh),
+                        ) {
+                            PocketIonSkeletonListCard(
+                                label = tr("conversations", "对话"),
+                                lines = 1,
+                                hasLead = false,
+                                inBox = false,
+                                rowHeight = UeSpec.Row.CONVERSATION.dp,
+                                textStart = DrawerNameStart.Section,
+                                modifier = Modifier.testTag("sidebar-loading-state"),
+                            )
                         }
                     }
-                } else if (!hasAnyVisibleDrawerContent && (displayOptions.archivedOnly || displayOptions.filterScopeLabel != "All conversations")) {
+                } else if (!hasAnyVisibleDrawerContent && !isDrawerSyncing && isDrawerFiltered) {
                     item(key = "sidebar-empty-filter-state") {
-                        Column(
+                        PocketIonStateCard(
+                            title = if (displayOptions.archivedOnly) {
+                                tr("No archived conversations", "暂无已归档对话")
+                            } else {
+                                tr("No matching conversations", "暂无符合条件的对话")
+                            },
+                            icon = if (displayOptions.archivedOnly) LineGlyphs.Archive else LineGlyphs.Filter,
+                            actionText = tr("Show all conversations", "显示全部对话"),
+                            actionTestTag = "btn-sidebar-clear-filter",
+                            onActionClick = {
+                                coordinator.workspaceStore.updateDisplayOptions {
+                                    it.copy(archivedOnly = false, filterScopeLabel = "All conversations")
+                                }
+                            },
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 36.dp, horizontal = 16.dp)
+                                .padding(horizontal = spacing.s12, vertical = spacing.s8)
                                 .testTag("sidebar-empty-filter-state"),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Text(
-                                text = if (displayOptions.archivedOnly) {
-                                    tr("No archived conversations", "暂无已归档对话")
-                                } else {
-                                    tr("No matching conversations", "暂无符合条件的对话")
-                                },
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                color = colors.inkSecondary,
-                            )
-                            PocketIonTextActionButton(
-                                text = tr("Show all conversations", "显示全部对话"),
-                                onClick = {
-                                    coordinator.workspaceStore.updateDisplayOptions {
-                                        it.copy(archivedOnly = false, filterScopeLabel = "All conversations")
-                                    }
-                                },
-                                modifier = Modifier.testTag("btn-sidebar-clear-filter"),
-                            )
-                        }
+                        )
                     }
                 }
             }
@@ -5415,6 +5410,9 @@ private fun DrawerProjectHeaderRow(
     }
 }
 
+/** The rows of the drawer with the places of their sticky headers. */
+private class DrawerListHolder(var list: Pair<List<DrawerListEntry>, DrawerStickyIndexMap>)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DrawerConversationRow(
@@ -5533,7 +5531,7 @@ private fun DrawerConversationMark(
                 contentAlignment = Alignment.Center,
             ) {
                 PocketIonBrandRingSpinner(
-                    size = style.metrics.progressRingInlineSize,
+                    size = UeSpec.Ring.INLINE.dp,
                     tint = colors.slotAmber,
                     animated = animated,
                 )
@@ -5559,7 +5557,7 @@ private fun DrawerConversationMark(
 
         category == SidebarQuickStatusFilter.RUNNING -> {
             PocketIonBrandRingSpinner(
-                size = style.metrics.progressRingInlineSize,
+                size = UeSpec.Ring.INLINE.dp,
                 animated = animated,
                 modifier = Modifier.saysState(UeConversationState.RUNNING, LocalAppLanguage.current),
             )

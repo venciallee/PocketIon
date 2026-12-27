@@ -89,12 +89,12 @@ struct WordStatesShowcase: View {
     private var oldChanges: some View {
         ScrollView {
             VStack(spacing: PocketIonSpacing.s12) {
-                DiffSyncStrip(computerName: computer, lang: lang)
+                DiffSyncStrip(computer: computer, lang: lang)
                 ForEach(Array(failures.enumerated()), id: \.offset) { _, failure in
-                    DiffRefreshFailedBanner(failure: failure, computerName: computer, lang: lang, onRetry: {})
+                    DiffRefreshFailedBanner(failure: failure, store: store, computer: computer, lang: lang, onRetry: {})
                 }
                 DiffLoadingCard(lang: lang)
-                DiffLinesLoadingRows(lang: lang)
+                DiffLinesLoadingRows(isLoading: true, computer: computer, lang: lang, isShowing: .constant(true), onRetry: {})
             }
             .padding(PocketIonSpacing.s12)
         }
@@ -105,18 +105,20 @@ struct WordStatesShowcase: View {
             VStack(spacing: PocketIonSpacing.s8) {
                 ForEach(Array(failures.enumerated()), id: \.offset) { _, failure in
                     DiffLoadFailureView(
+                        store: store,
                         failure: DiffLoadFailure(
                             kind: failure.kind,
                             detail: failure.kind == .auth ? "" : PocketIonComputerWords.didntAnswer(computer, lang),
                             listFailure: failure.listFailure
                         ),
-                        computerName: computer,
+                        computer: computer,
                         lang: lang,
                         onRetry: {}
                     )
                 }
-                DiffEmptyStateCard(lang: lang)
+                PocketIonStateCard.noChangedFiles(lang)
             }
+            .padding(.horizontal, PocketIonSpacing.s12)
         }
     }
 

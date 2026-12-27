@@ -310,14 +310,13 @@ object AntigravityMotion {
         const val SHOW_DELAY_MS: Int = UeSpec.Wait.SHOW.toInt()
         const val SHOW_FADE_IN_MS: Int = 150
         const val MIN_VISIBLE_MS: Int = UeSpec.Wait.HOLD.toInt()
-        const val RING_ROTATE_MS: Int = 1000
+        const val RING_ROTATE_MS: Int = UeSpec.Motion.Ring.TURN
         const val RING_BREATHE_MS: Int = 1400
         const val RING_ARC_MIN_FRACTION: Float = 5f / 60f
         const val RING_ARC_MAX_FRACTION: Float = 24f / 60f
         const val SHIMMER_DURATION_MS: Int = 1200
         const val SHIMMER_BAND_ANGLE_DEGREES: Float = 24f
         const val SHIMMER_HIGHLIGHT_ALPHA: Float = 0.06f
-        const val SHIMMER_REDUCED_STATIC_ALPHA: Float = 0.04f
         const val SEGMENT_FILL_MS: Int = 450
         const val SEGMENT_PULSE_MS: Int = 1600
         const val SEGMENT_PULSE_MIN_ALPHA: Float = 0.60f
@@ -331,11 +330,6 @@ object AntigravityMotion {
         fun ringRotateSpec(): InfiniteRepeatableSpec<Float> = infiniteRepeatable(
             animation = tween(durationMillis = RING_ROTATE_MS, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
-        )
-
-        fun ringArcBreatheSpec(): InfiniteRepeatableSpec<Float> = infiniteRepeatable(
-            animation = tween(durationMillis = RING_BREATHE_MS, easing = RingBreatheEasing),
-            repeatMode = RepeatMode.Reverse,
         )
 
         fun shimmerSpec(): InfiniteRepeatableSpec<Float> = infiniteRepeatable(

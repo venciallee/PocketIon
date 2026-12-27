@@ -43,6 +43,7 @@ import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.googleSignInFor
 import dev.antigravity.android.ui.projects.folderCrumbs
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
@@ -78,12 +79,14 @@ internal fun AddContextPickerPage(
     LaunchedEffect(browser, root, browser.path, browser.query, place, browser.retries) { browser.load(place, root) }
 
     val listing = browser.listing(root, place)
+    val failure = browser.failure(connection)
+    val signIn = googleSignInFor(failure)
     val found = if (browser.isBrowsing) emptyList() else rememberCandidates(coordinator, browser, root.ifBlank { place.workspaceUri })
     val list = SheetListState.of(
         hasRows = found.isNotEmpty() || !listing.isEmpty,
         isLoading = browser.isLoading,
         isOffline = !place.isComputerOnline,
-        failure = browser.failure(connection.needsGoogleSignIn),
+        failure = failure,
         what = if (category == ContextCandidateCategory.FOLDER) {
             tr("load folders", "加载文件夹")
         } else {
@@ -93,12 +96,12 @@ internal fun AddContextPickerPage(
         language = language,
         isPhoneOffline = !coordinator.isVerificationMode && !connection.isDeviceNetworkReachable,
     )
-    val words = browser.emptyWords(place.computer, language)
+    val words = browser.emptyWords(place.computer, hasFoldersAbove = browser.crumbs(root, language).isNotEmpty(), language)
     // The folder itself can still be attached.
     val state = if (list.body == SheetListState.Body.Empty && listing.here != null) {
         SheetContentState.Content
     } else {
-        list.toContentState(words.first, words.second, browser::retry)
+        list.toContentState(words.first, words.second, browser::retry, signIn = signIn)
     }
     PocketIonSheetPage(
         header = SheetHeader.Search(
@@ -109,8 +112,11 @@ internal fun AddContextPickerPage(
         ),
         modifier = Modifier.testTag("add-context-picker-sheet"),
         state = state,
-        skeleton = SheetSkeleton(showsSecondLine = false),
-        lastRow = list.toLastRow(browser::retry),
+        skeleton = SheetSkeleton(
+            showsSecondLine = false,
+            what = if (category == ContextCandidateCategory.FOLDER) tr("folders", "文件夹") else tr("files", "文件"),
+        ),
+        lastRow = list.toLastRow(browser::retry, signIn),
         listKey = browser.path,
         tags = pickerTags(isUnsupported = browser.isUnsupported),
         pinned = {
@@ -344,7 +350,7 @@ internal fun ContextCandidateSubtitle(item: ContextCandidateItem) {
     }
 }
 
-private fun ContextBrowser.emptyWords(computer: String, language: AppLanguage): Pair<String, String?> {
+private fun ContextBrowser.emptyWords(computer: String, hasFoldersAbove: Boolean, language: AppLanguage): Pair<String, String?> {
     val typed = query.trim()
     return when {
         isUnsupported -> Pair(
@@ -362,7 +368,11 @@ private fun ContextBrowser.emptyWords(computer: String, language: AppLanguage): 
         )
         category == ContextCandidateCategory.FILES -> Pair(
             language.t("This folder is empty", "此文件夹为空"),
-            language.t("Files in it show up here.", "其中的文件会出现在这里。"),
+            if (hasFoldersAbove) {
+                UeWords.pickAnotherFolderAbove(language)
+            } else {
+                language.t("Files in it show up here.", "其中的文件会出现在这里。")
+            },
         )
         else -> language.t("Nothing to add here", "这里没有可添加的内容") to null
     }

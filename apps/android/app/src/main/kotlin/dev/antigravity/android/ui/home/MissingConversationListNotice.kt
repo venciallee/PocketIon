@@ -20,10 +20,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.StatusDot
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AgentsHostFilterScope
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
 
 internal suspend fun AntigravityCoreCoordinator.reloadMissingConversationList(scope: AgentsHostFilterScope) {
@@ -46,6 +48,7 @@ internal fun MissingConversationListNotice(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
+    val language = LocalAppLanguage.current
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -63,7 +66,7 @@ internal fun MissingConversationListNotice(
         ) {
             StatusDot(color = colors.statusError, size = 7.dp, glow = false)
             Text(
-                text = tr("Couldn't load conversations", "会话列表加载失败"),
+                text = UeWords.couldnt(tr("load conversations", "加载对话"), language),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.inkReading,
                 modifier = Modifier
@@ -71,7 +74,7 @@ internal fun MissingConversationListNotice(
                     .semantics { liveRegion = LiveRegionMode.Polite },
             )
             PocketIonTextActionButton(
-                text = tr("Retry", "重试"),
+                text = UeWords.retry(language),
                 onClick = onRetry,
                 isLoading = isReloading,
                 modifier = Modifier.testTag("btn-missing-conversation-list-retry"),

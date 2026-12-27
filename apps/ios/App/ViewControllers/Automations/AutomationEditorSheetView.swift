@@ -143,7 +143,7 @@ struct AutomationEditorSheetView: View {
             // The one field that is needed has the cursor; a prompt that came along is left alone to read.
             if promptText.isEmpty { isInstructionsFocused = true }
         }
-        .automationSignInSheet(isPresented: $isShowingSignIn, store: store) { submitError = nil }
+        .googleSignInSheet(isPresented: $isShowingSignIn, store: store) { submitError = nil }
     }
 
     private var modelMenu: some View {

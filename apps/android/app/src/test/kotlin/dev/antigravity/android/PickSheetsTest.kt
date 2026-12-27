@@ -27,6 +27,7 @@ import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -45,6 +46,7 @@ import androidx.test.espresso.Espresso
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.AndroidShowcaseScene
 import dev.antigravity.android.ui.AntigravityAppRoot
+import dev.antigravity.android.ui.LocalGoogleSignIn
 import dev.antigravity.android.ui.PickSheetSamples
 import dev.antigravity.android.ui.PickSheetShowcase
 import dev.antigravity.android.ui.automations.AutomationLiveHost
@@ -485,16 +487,17 @@ class PickSheetsTest {
             """{"name":"main","isCurrentBranch":true},{"name":"feat/webhook-signatures"}]}]}"""
     }
 
-    private fun showLiveBranches(host: AutomationLiveHost) = show {
-        HomeBranchPickerSheet(
-            coordinator = host.coordinator,
-            project = liveProject,
-            initialSelectedBranch = "main",
-            initialCreateNewWorktree = false,
-            onSelect = { _, _ -> },
-            onDismiss = {},
-        )
-    }
+    private fun showLiveBranches(host: AutomationLiveHost) = show { LiveBranches(host) }
+
+    @Composable
+    private fun LiveBranches(host: AutomationLiveHost) = HomeBranchPickerSheet(
+        coordinator = host.coordinator,
+        project = liveProject,
+        initialSelectedBranch = "main",
+        initialCreateNewWorktree = false,
+        onSelect = { _, _ -> },
+        onDismiss = {},
+    )
 
     @Test
     fun `Branch shows grey rows under the real title until the computer has answered`() {
@@ -567,6 +570,27 @@ class PickSheetsTest {
             composeRule.onNodeWithTag("branch-picker-refresh-retry").performClick()
             composeRule.waitUntil("the line stays", 20_000) { count("branch-picker-refresh-failed") == 0 }
             composeRule.onNodeWithTag("home-branch-option-feat/webhook-signatures").assertIsDisplayed()
+        } finally {
+            host.close()
+        }
+    }
+
+    @Test
+    fun `branches behind an expired Google sign-in lead to it and blame no computer`() {
+        val host = AutomationLiveHost(name = "MacBook Pro")
+        var signIns = 0
+        try {
+            host.seed(branches = null)
+            host.failingMethods["GetRepoInfos"] = HttpStatusCode.Unauthorized
+            show { CompositionLocalProvider(LocalGoogleSignIn provides { signIns += 1 }) { LiveBranches(host) } }
+            waitFor("branch-picker-error-row")
+            waitForContent()
+            composeRule.onNodeWithText("Couldn’t load branches").assertIsDisplayed()
+            composeRule.onNodeWithText("Your Google sign-in has expired", substring = true).assertIsDisplayed()
+            assertEquals(0, composeRule.onAllNodesWithText("MacBook Pro", substring = true).fetchSemanticsNodes().size)
+            composeRule.onNodeWithText("Sign in to Google").assertIsDisplayed()
+            composeRule.onNodeWithTag("branch-picker-retry-button").performClick()
+            assertEquals(1, signIns)
         } finally {
             host.close()
         }

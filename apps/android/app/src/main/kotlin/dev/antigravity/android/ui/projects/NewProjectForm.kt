@@ -45,10 +45,12 @@ internal class NewProjectForm(private val isDemo: Boolean, startName: String, ta
         private set
     var driveLink by mutableStateOf("")
 
-    private var wantsFolders by mutableStateOf(false)
+    /** The computer whose folders are open. It stays the one when it goes offline and another takes its place in the form. */
+    var folderHost by mutableStateOf<NewProjectOnlineHost?>(null)
+        private set
 
     /** The folders of the computer stand in the form's place. Not without a computer, which can go away meanwhile. */
-    val isPickingFolder: Boolean get() = wantsFolders && place == ProjectRuntimeTarget.MAC_BOOK_PRO
+    val isPickingFolder: Boolean get() = folderHost != null && place == ProjectRuntimeTarget.MAC_BOOK_PRO
 
     /** Where it will run, `null` when there is nowhere. A place that went offline gives way to the one that is there. */
     val place: ProjectRuntimeTarget?
@@ -96,15 +98,17 @@ internal class NewProjectForm(private val isDemo: Boolean, startName: String, ta
     }
 
     fun browseFolders() {
-        wantsFolders = true
+        folderHost = host
     }
 
     fun leaveFolders() {
-        wantsFolders = false
+        folderHost = null
     }
 
     fun take(folder: String) {
-        wantsFolders = false
+        // The path is one on that computer.
+        folderHost?.let { hostId = it.instanceId }
+        folderHost = null
         this.folder = folder
         val folderName = RemoteFolderPathUtils.basename(folder)
         if (folderName.isNotEmpty() && folderName != "/") offer(folderName)
@@ -169,7 +173,8 @@ internal class NewProjectForm(private val isDemo: Boolean, startName: String, ta
         "repoQuery" to repoQuery,
         "repo" to repo?.let { Json.encodeToString(GitHubRepoItem.serializer(), it) },
         "driveLink" to driveLink,
-        "wantsFolders" to wantsFolders,
+        "folderHostId" to folderHost?.instanceId,
+        "folderHostName" to folderHost?.displayName,
     )
 
     private fun takeSaved(saved: Map<String, Any?>) {
@@ -183,7 +188,7 @@ internal class NewProjectForm(private val isDemo: Boolean, startName: String, ta
         repoQuery = text("repoQuery")
         repo = (saved["repo"] as? String)?.let { Json.decodeFromString(GitHubRepoItem.serializer(), it) }
         driveLink = text("driveLink")
-        wantsFolders = saved["wantsFolders"] == true
+        folderHost = (saved["folderHostId"] as? String)?.let { NewProjectOnlineHost(it, text("folderHostName")) }
     }
 
     companion object {

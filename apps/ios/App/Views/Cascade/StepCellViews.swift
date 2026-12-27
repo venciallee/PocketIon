@@ -405,7 +405,7 @@ public struct UserPromptContextBubbleView: View {
                     HStack(spacing: PocketIonSpacing.s8) {
                         if retryingStatus?.isRetryingNow == true {
                             PocketIonRingSpinner(
-                                size: 11,
+                                size: PocketIonSpec.Ring.inline,
                                 tint: AntigravityTheme.inkSecondary,
                                 respectsShowDelay: false
                             )
@@ -626,10 +626,14 @@ private struct AssistantMessageFooterRow: View {
 
                 if !forkTargets.isEmpty {
                     if isForking {
-                        PocketIonRingSpinner(size: 13, tint: AntigravityTheme.inkSecondary, respectsShowDelay: false)
-                            .frame(width: Self.hitWidth, height: Self.buttonSize)
-                            .accessibilityLabel(lang.t("Creating Fork...", "正在分叉对话…"))
-                            .accessibilityIdentifier("btn-assistant-fork-\(stepIndex)")
+                        PocketIonRingSpinner(
+                            size: PocketIonSpec.Ring.inline,
+                            tint: AntigravityTheme.inkSecondary,
+                            respectsShowDelay: false,
+                            label: lang.t("Creating Fork...", "正在分叉对话…")
+                        )
+                        .frame(width: Self.hitWidth, height: Self.buttonSize)
+                        .accessibilityIdentifier("btn-assistant-fork-\(stepIndex)")
                     } else {
                         Menu {
                             ForEach(forkTargets, id: \.self) { target in
@@ -792,7 +796,7 @@ public struct CollapsibleThoughtRowView: View {
                     Group {
                         if isStreaming {
                             PocketIonRingSpinner(
-                                size: 14,
+                                size: PocketIonSpec.Ring.inline,
                                 tint: AntigravityTheme.inkReading,
                                 respectsShowDelay: false
                             )
@@ -1030,7 +1034,7 @@ public struct SevenSegmentTaskProgressCardView: View {
                     if let status = taskStatus?.trimmingCharacters(in: .whitespacesAndNewlines), !status.isEmpty {
                         HStack(spacing: PocketIonSpacing.s8) {
                             PocketIonRingSpinner(
-                                size: 12,
+                                size: PocketIonSpec.Ring.inline,
                                 tint: AntigravityTheme.inkReading,
                                 respectsShowDelay: false
                             )
@@ -1077,7 +1081,7 @@ public struct SevenSegmentTaskProgressCardView: View {
             PocketIonStatusDot(slot: .amber, diameter: 8)
                 .frame(width: 14)
         case .inProgress:
-            PocketIonRingSpinner(size: 13, tint: AntigravityTheme.inkReading, respectsShowDelay: false)
+            PocketIonRingSpinner(size: PocketIonSpec.Ring.inline, tint: AntigravityTheme.inkReading, respectsShowDelay: false)
                 .frame(width: 14)
         case .pending:
             Circle()
@@ -1724,13 +1728,12 @@ private struct StepsLineRingView: View {
     let isAnimated: Bool
 
     var body: some View {
-        AntigravityRunningArcIndicatorView(
+        // The rail is drawn to this size.
+        PocketIonRingSpinner(
             isAnimated: isAnimated,
             size: StepsRailMetrics.lineRingSize,
             tint: AntigravityTheme.inkSecondary
         )
-        .frame(width: StepsRailMetrics.lineRingSize, height: StepsRailMetrics.lineRingSize)
-        .accessibilityHidden(true)
     }
 }
 
