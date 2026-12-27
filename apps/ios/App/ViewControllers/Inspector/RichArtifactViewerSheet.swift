@@ -400,7 +400,7 @@ public struct RichArtifactViewerSheet: View {
     private func jupyterArtifactView(_ art: ArtifactSnapshot) -> some View {
         VStack(spacing: PocketIonSpacing.s12) {
             HStack(spacing: PocketIonSpacing.s4) {
-                notebookModePill(title: lang.t("Preview", "预览"), isSelected: !showRawNotebook) {
+                notebookModePill(title: PocketIonWords.preview(lang), isSelected: !showRawNotebook) {
                     showRawNotebook = false
                 }
                 notebookModePill(title: lang.t("Raw JSON", "原始 JSON"), isSelected: showRawNotebook) {

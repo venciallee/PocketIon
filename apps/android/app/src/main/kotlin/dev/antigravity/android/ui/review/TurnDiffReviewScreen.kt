@@ -1249,7 +1249,7 @@ fun RichArtifactViewerSheet(
                 ArtifactKind.JUPYTER_NOTEBOOK -> {
                     Row(horizontalArrangement = Arrangement.spacedBy(spacing.s8)) {
                         PocketIonFilterPill(
-                            label = tr("Preview", "预览"),
+                            label = UeWords.preview(LocalAppLanguage.current),
                             selected = !showRawNotebook,
                             onClick = { showRawNotebook = false },
                         )

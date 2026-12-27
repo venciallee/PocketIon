@@ -741,6 +741,124 @@ That is iPhone. Android has the ripple.
 | Your text is kept. Send it when you are back online. | 文字会保留，联网后再发送。 | Under No internet connection | Connect to the internet before sending |
 | Pick another project | 换一个项目 | Only read aloud, for what a tap on the project above the composer does | Select project |
 | Pick another computer | 换一台电脑 | Only read aloud, for what a tap on the computer above the composer does | Target Device, Switch host |
+| Hold to speak | 按住说话 | The Watch’s pill for a new task. Held, it records | New task, Dictate |
+| Hold to reply | 按住回复 | The same in a conversation | Reply by voice |
+| Hold to answer | 按住回答 | The same on a question | Dictate your answer |
+| Speak | 说话 | The same pill on a Watch too small for the sentence | Voice |
+| New task | 新任务 | The name of the page while you speak, and of its row until it has a title | New conversation |
+| Reply | 回复 | The name of the page while you speak to a conversation | Respond |
+| Answer | 回答 | The name of the page while you answer a question | Respond |
+| the question | 这个问题 | Who an answer goes to, after To | question |
+| Release to send | 松开发送 | While the finger is on the pill | Recording, Listening |
+| Slide off to cancel. | 滑出取消。 | The line under it | Drag away to cancel |
+| Release to cancel | 松开取消 | While the finger is off the pill | Cancelled |
+| Slide back to go on. | 滑回继续。 | The line under it | Drag back to continue |
+| Tap to send | 轻点发送 | After a tap on the pill: hands free, until the next tap | Stop |
+| Take your time. | 慢慢说。 | The line under it | Listening |
+| Transcribing… | 正在转写… | iPhone has the recording and writes it down | Processing, Thinking |
+| Starting… | 正在启动… | The computer has the task and hasn’t begun | Sending |
+| Didn’t catch that | 没听清 | iPhone heard no words | No speech detected, Transcription failed |
+| Not sent | 未发送 | A message from the Watch that didn’t arrive. With Send again | Failed to send |
+| Send again | 重新发送 | Next to Not sent | Retry, Try again |
+| Queued | 已排队 | A message from the Watch that waits. With what it waits for | Pending |
+| Sending | 正在发送 | It is on its way | Submitting |
+| for iPhone | 等待 iPhone | What a queued message waits for, after Queued | Waiting for iPhone |
+| No iPhone | 无 iPhone | The Watch doesn’t reach the iPhone. In place of the name | iPhone not connected, Disconnected |
+| Cached | 缓存 | What the Watch shows is from before. With how long ago | Stale, Offline copy |
+| Computers | 电脑 | The Watch’s page to pick one | Devices, Hosts |
+| Always on | 始终在线 | Cloud, while the Watch can’t ask | Online |
+| Can’t reach | 无法连接 | A computer while the iPhone has no network | Unreachable, Offline |
+| Sync now | 立即同步 | The Watch asks the iPhone again | Refresh |
+| Waiting for iPhone | 等待 iPhone | The Watch has nothing yet. Heading | Connecting to iPhone |
+| Open PocketIon on iPhone to sync. | 在 iPhone 上打开 PocketIon 以同步。 | The line under it | Launch the app on your phone |
+| Sign in on iPhone | 在 iPhone 上登录 | No computer and no sign-in yet. Heading | Not signed in |
+| Open PocketIon on iPhone to sign in or pair. | 在 iPhone 上打开 PocketIon 登录或配对。 | The line under it | Pair a host |
+| Not synced | 未同步 | In place of the name, before the first sync | No data |
+| Not paired | 未配对 | In place of the name, without a computer | No host |
+| No active agents | 没有活跃的 Agent | Home on the Watch when nothing runs or waits. Heading | No sessions, Empty |
+| Start one by voice. | 用语音开始一个。 | The line under it | Tap Speak |
+| Bring iPhone nearby. | 把 iPhone 拿近一点。 | The Watch doesn’t reach the iPhone, on Computers | iPhone not connected |
+| Connect iPhone to Wi-Fi or cellular. | 让 iPhone 连上 Wi-Fi 或蜂窝网络。 | The iPhone has no network, on Computers | Check your connection |
+| Needs iPhone to approve | 需要 iPhone 才能允许 | Over a locked Hold to allow | Unavailable |
+| Needs iPhone to answer | 需要 iPhone 才能回答 | Over a locked Hold to answer | Unavailable |
+| iPhone has no network | iPhone 无网络 | Over a locked button | Offline |
+| Hold to allow | 按住允许 | The Watch allows only what is held | Allow, Tap to approve |
+| Run this command? | 运行此命令？ | The question over a command | Approve command |
+| Allow access to this path? | 允许访问此路径？ | The question over a file | Approve file access |
+| Allow access to this folder? | 允许访问此文件夹？ | The question over a folder | Approve folder access |
+| Allow fetching this URL? | 允许读取此网页？ | The question over a page the agent wants to read | Approve request |
+| Allow sending terminal input? | 允许发送终端输入？ | The question over what goes to a running command | Approve input |
+| Allow this MCP tool? | 允许使用此 MCP 工具？ | The question over a tool | Approve tool call |
+| Allow uploading files? | 允许上传文件？ | The question over files that leave the computer | Approve upload |
+| Allow running workflow script? | 允许运行动态工作流脚本？ | The question over a workflow | Approve workflow |
+| Allow this deployment? | 允许执行部署？ | The question over a deployment | Approve deployment |
+| Allow extension action? | 允许执行扩展操作？ | The question over what an extension does | Approve extension |
+| Approve | 需要确认 | A row that waits, where the computer’s name stands behind it | Approve command |
+| Question | 问题 | The agent asks something | Input needed |
+| Plan to review | 待审阅的计划 | The agent waits for a word on its plan | Plan review |
+| Answered | 已回答 | A question after the answer | Resolved |
+| Recommended | 推荐 | The answer the agent would take | Default |
+| Working… | 正在工作… | The agent works and hasn’t said on what | Running, Thinking |
+| Full reply | 完整回复 | The rest of a long answer | Show more, Read more |
+| On iPhone | 在 iPhone 上看 | Opens it there | Open on phone, Continue on iPhone |
+| On iPhone | 去 iPhone | The same pill on a Watch too small for the sentence | Phone |
+| On iPhone or Mac | 在 iPhone 或 Mac 上看 | Where the Watch can’t show it | Not supported |
+| Conversation | 对话 | The name of the page before its title is there | Chat, Session |
+| Can’t show this one | 无法显示这个对话 | The iPhone doesn’t have it. Heading | Session unavailable |
+| Open PocketIon on iPhone, then try again. | 在 iPhone 上打开 PocketIon，然后重试。 | The line under it, with Retry | Something went wrong |
+| Couldn’t load | 无法加载 | What was asked for didn’t come. With Retry | Failed to load |
+| Code block | 代码块 | Code in an answer, before it is opened | Snippet |
+| This one can only be answered on your computer. | 这个只能在电脑上回答。 | A question the iPhone can’t answer either | Unsupported |
+| Too long here. | 在这里放不下。 | A command that doesn’t fit whole, so the Watch doesn’t allow it | Truncated |
+| Say what the agent should do. | 说说要让 Agent 做什么。 | Over the system’s dictation, without an iPhone | Dictate a prompt |
+| Microphone is off | 麦克风已关闭 | PocketIon may not record | Permission denied |
+| Turn it on in the Watch’s Settings. | 在手表的“设置”中打开。 | The line under it | Grant access |
+| Speech is off on iPhone | iPhone 未开启语音识别 | The iPhone may not write it down | Not authorized |
+| Unlock iPhone once to reconnect. | 解锁一次 iPhone 即可重新连接。 | The iPhone was restarted and not unlocked since | Unlock your paired iPhone |
+| Send | 发送 | The button that sends what was said or typed | Submit |
+| Back | 返回 | The button that goes back one page | Return |
+| New task by voice | 用语音新建任务 | What VoiceOver says for the mic on the Watch’s Home | Speak, new voice task |
+| Reply by voice | 用语音回复 | What VoiceOver says for the mic in a conversation on the Watch | Dictate |
+| Voice message | 语音消息 | A recording that waits and has no words yet | Audio |
+| Couldn’t record | 无法录音 | The Watch’s microphone didn’t start | Recording failed |
+| Couldn’t open dictation | 无法打开听写 | The system’s dictation didn’t come up, without an iPhone | Dictation unavailable |
+| Double-tap and hold | 双击并按住 | What VoiceOver adds to Hold to allow | Long press |
+| Allowed | 已允许 | The computer has the Allow | Approved |
+| Denied | 已拒绝 | The computer has the Deny | Rejected |
+| Approve it on iPhone | 在 iPhone 上允许 | A command that isn’t wholly readable on the Watch | Open on iPhone to approve |
+| Unlock your Watch to allow | 解锁手表后才能允许 | The Watch is locked or not on the wrist | Wrist not verified |
+| Nothing to approve | 没有需要确认的操作 | The complication opened an approval that is gone | No pending approvals |
+| Deletes files | 删除文件 | What a command can do that has no way back | Destructive, High risk |
+| Destructive Git action | 破坏性 Git 操作 | The same: git reset --hard, git push --force | Dangerous |
+| Elevated privileges | 高权限操作 | The same: sudo, chmod | Root access |
+| Already answered | 已处理 | An Allow, a Deny or an answer that came after another one | Request is no longer pending |
+| Sent | 已发送 | Said out loud after the name of where it went | Dispatched |
+| Speak status | 朗读状态 | The switch at the end of Computers. On, the Watch says what was sent and which conversation is done | Voice feedback, Mute |
+| Sent, not confirmed yet | 已发送，尚未确认 | It may have arrived, and nobody knows yet | Unconfirmed, Checking |
+| No messages yet | 还没有消息 | A conversation on the Watch before its first message | Empty, Nothing here |
+| Earlier ones need iPhone | 更早的消息需要 iPhone | The Watch has no more and doesn’t reach the iPhone | Load failed |
+| Stopped | 已停止 | A turn that was ended and that nobody timed | Cancelled, Aborted |
+| Text | 文本 | What a long message of your own is, on its card | Message |
+| HTML page | HTML 网页 | The kind of a file, under its name | Webpage, .html |
+| Notebook | 笔记本 | The same | Jupyter, .ipynb |
+| Image | 图片 | The same | Picture, PNG |
+| Video | 视频 | The same | Movie, MP4 |
+| Audio | 音频 | The same | Sound, MP3 |
+| Preview | 预览 | A page that runs, with its site under it | URL, Link |
+| Plan | 计划 | The plan of the agent, as a card | Implementation plan, implementation_plan.md |
+| Walkthrough | 变更说明 | What the agent says it did, as a card | walkthrough.md |
+| Tasks | 任务 | The agent’s list, as a card | task.md, Todo |
+| Table | 表格 | A table in an answer, before it is opened | Data |
+| Diagram | 图表 | A drawing in an answer, before it is opened | Chart, Mermaid |
+| Formula | 公式 | A formula on its own line, before it is opened | Equation, Math |
+| Slides | 幻灯片 | Pictures to swipe through, before they are opened | Carousel |
+| Widget | 组件 | Something to use in an answer, before it is opened | Embed |
+| Interactive | 可交互 | The line under a widget | HTML |
+| Plugin | 插件 | A plugin that offers itself and has no name | Extension |
+| Sign in | 登录 | The agent needs an account for something | Credentials, Authenticate |
+| On your computer | 在电脑上看 | Only the computer can show it | Not supported |
+| New kind of item | 新类型的内容 | The iPhone sent something this Watch doesn’t know | Unknown, Unsupported |
+| Update PocketIon | 更新 PocketIon | The line under it | Please upgrade the app |
 | Retrying | 正在重试 | Only read aloud, for Retry while it works | Loading Retry |
 | New conversations show up here. | 新对话会显示在这里。 | The line under No conversations yet, in Search | The title alone |
 | Pick another folder above. | 可以在上方换一个文件夹。 | The line under This folder is empty | The title alone |
@@ -815,7 +933,6 @@ That is iPhone. Android has the ripple.
 | {what}, folder | {what}，文件夹 | A chip, only read aloud. what: its name | Directory |
 | Project, {what} | 项目，{what} | Only read aloud, for the project above the composer. what: its name, or No project · 无项目 | The name alone |
 | Computer, {what} | 电脑，{what} | Only read aloud, for the computer above the composer. what: its name | The name alone |
-| Add them in Antigravity on {what}. | 请在 {what} 的 Antigravity 中添加。 | The line under No plugins yet, No skills yet, No rules yet, No custom agents yet. what: the computer’s name | The title alone |
 | Thought for {what} | 思考了 {what} | What the agent thought, folded. what: how long, 12s · 12 秒 | Thinking took · 思考过程 |
 | Reconnecting to {what} | 正在重连 {what} | Over the box, while the computer of this conversation can’t be reached and the app tries again. what: its name | Reconnecting to host |
 | Sends when {what} is back | {what} 恢复连接后发送 | Over a message that waits for its computer. what: its name | Sends when host is back · 主机恢复连接后发送 |
@@ -824,6 +941,25 @@ That is iPhone. Android has the ripple.
 | Antigravity ran into a problem on {what} | {what} 上的 Antigravity 出现了问题 | A step that failed without saying why. what: the computer’s name, or Cloud · 云端 | Internal error |
 | No repositories on {what} | {what} 上还没有仓库 | The list of projects to pick from. what: the computer’s name | 暂无仓库 |
 | No board posts mentioning {what} yet | 还没有提到 {what} 的讨论 | The posts of one subagent. what: @ and its name | 暂无涉及 … 的讨论记录 |
+| Worked {what} | 工作了 {what} | What a turn took, on the Watch. what: 2m | Finished in, Duration |
+| Running {what}… | 正在运行{what}… | The step it is at. what: load test · 压测 | Executing |
+| To {what} | 发给 {what} | Who hears it, while you speak. what: the conversation’s title | Recipient, Target |
+| On {what} | 在 {what} 上 | Where a new task runs, while you speak. what: the computer’s name | Host |
+| Last synced {what}. | 上次同步：{what}。 | When the Watch last got something. what: 12m ago | Updated |
+| {what} offline | {what} 离线 | The same as is offline, in the second line of a row. what: its name | Host offline |
+| Online {what} | {what}在线 | A computer while the Watch can’t ask. what: 12m ago | Last seen |
+| You allowed {what} | 你允许了 {what} | What you did, in the conversation. what: the command | Approved |
+| You denied {what} | 你拒绝了 {what} | What you did, in the conversation. what: the command | Rejected |
+| Run on {what}? | 在 {what} 上运行？ | The question over a command on the Watch. what: the computer’s name | Approve command, Allow execution |
+| Allow downloading {what}? | 允许下载 {what}？ | The question over a download. what: the file’s name | Approve download |
+| Allow browser action on {what}? | 允许在 {what} 执行浏览器操作？ | The question over what the agent does in the browser. what: the site | Approve browser action |
+|  of {what} | /{what} | Between two numbers, 1 of 3. what: the second | Step 1 / 3 |
+| {what} done | 已完成 {what} | How far the plan is. what: 1 of 3 | Step 1 of 3, Progress |
+| Stopped after {what} | 工作 {what} 后停止 | A turn that was ended. what: 12s | Cancelled, Aborted |
+| Failed after {what} | 工作 {what} 后失败 | A turn that ended with an error. what: 12s | Error |
+| {what} document | {what} 文档 | The kind of a file, under its name. what: Word | .docx |
+| {what} plugin | {what} 插件 | A plugin the agent offers, as a card. what: its name | Extension |
+| Add them in Antigravity on {what}. | 请在 {what} 的 Antigravity 中添加。 | The line under No plugins yet, No skills yet, No rules yet, No custom agents yet. what: the computer’s name | The title alone |
 
 ## Time and numbers
 

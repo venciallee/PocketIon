@@ -16,48 +16,9 @@ public enum WatchNavigationDestination: Hashable, Sendable {
     case changes(cascadeId: String)
 }
 
-/// Locally tracked Watch message queued while offline (`Queued` -> normal bubble or `Not sent · Send again`).
-public struct WatchLocalQueuedMessage: Codable, Sendable, Equatable, Identifiable, Hashable {
-    public var id: String { commandId }
-    public var commandId: String
-    public var cascadeId: String
-    public var deviceId: String?
-    public var isNewTask: Bool
-    public var title: String
-    public var text: String
-    public var createdAt: Date
-    public var state: WatchQueuedDeliveryState
-    public var rowReason: String
-    public var bubbleReason: String
-
-    public init(
-        commandId: String,
-        cascadeId: String,
-        deviceId: String? = nil,
-        isNewTask: Bool,
-        title: String,
-        text: String,
-        createdAt: Date = Date(),
-        state: WatchQueuedDeliveryState = .queued,
-        rowReason: String,
-        bubbleReason: String
-    ) {
-        self.commandId = commandId
-        self.cascadeId = cascadeId
-        self.deviceId = deviceId
-        self.isNewTask = isNewTask
-        self.title = title
-        self.text = text
-        self.createdAt = createdAt
-        self.state = state
-        self.rowReason = rowReason
-        self.bubbleReason = bubbleReason
-    }
-}
-
 /// Central `@Observable` Watch state coordinator handling `WatchConnectivity` sync with iPhone,
 /// local offline snapshot persistence + Complication mirroring, Handoff (`NSUserActivity`),
-/// Path A voice capture / native TTS playback / interruption Resume, guarded approval voice confirm,
+/// what was spoken on its way to the iPhone, approvals behind the wrist lock,
 /// honest offline/disconnected link states (`WatchLinkState`), and deterministic `--watch-verify` scene launching.
 @MainActor
 @Observable
@@ -98,14 +59,9 @@ public final class WatchAppStore {
             if focusedCascadeId != nil { markOpenConversationRead(isOpening: true) }
         }
     }
-    public var isVoiceSheetPresented: Bool = false
-    /// `nil` means creating a brand-new task (`To: New task`), matching the top-right mic CTA on `W01_SESSIONS`.
-    /// Non-nil targets an existing session (from `W03` chat FAB or `W08` Reply by voice).
-    public var voiceTargetCascadeId: String? = nil
-    public var voiceCommittedText: String = ""
-    public var voicePartialWord: String = ""
-    public var isVoiceListening: Bool = false
     public var activeApprovalSheet: WatchPendingApproval? = nil
+    /// Set by samples: how far Hold to allow has been held.
+    private(set) var sampleHoldProgress: Double?
     public var acceptedChangesCascadeIds: Set<String> = []
     public var proceededArtifactIds: Set<String> = []
     public var isAuthorizingApproval: Bool = false
@@ -115,25 +71,47 @@ public final class WatchAppStore {
     /// Messages of open conversations. See `WatchAppStore+Transcript`.
     var transcripts: [String: WatchTranscript] = [:]
     var earlierLoads: [String: WatchEarlierLoad] = [:]
+    /// Open conversations that aren't in the list, for example from a notification. Loaded by themselves.
+    var guestSessions: [String: WatchSessionSnapshot] = [:]
+    /// The last tap on a question of an open conversation. See `WatchAppStore+Question`.
+    var questionAnswers: [String: WatchQuestionAnswer] = [:]
+    /// How the open board behaves: `--watch-scene chat-history`.
+    @ObservationIgnored var sampleConversation: WatchSampleConversation?
     /// Set by the open chat, so that earlier messages wait until it has come to rest.
     @ObservationIgnored var isChatScrolling = false
     @ObservationIgnored var detailStamps: [String: Int] = [:]
     @ObservationIgnored var readMarks = WatchReadMarks()
     @ObservationIgnored var verificationEarlierFailures = 0
+    /// With the time the iPhone takes to say no, longer than its app needs to start.
+    private static let longestColdWakeInRetries = 5
     private static let detailRetryDelays: [Duration] = [.seconds(2), .seconds(5)]
     private static let longestBackgroundDelivery: Duration = .seconds(10)
 
-    // MARK: - Path A Voice Engine
-    public let voiceEngine = WatchVoiceEngine()
-    public var activeVoiceSessionId: String? = nil
+    // MARK: - Speaking. See `WatchAppStore+Voice`.
+    public let voice = WatchVoiceSession()
+    /// Asked for from the watch face, before the app was in front.
+    @ObservationIgnored var waitingVoiceTarget: WatchVoiceTarget?
+    /// Recordings the iPhone hasn't answered yet, and those of them that went as a message.
+    @ObservationIgnored var soundsOnTheWay: Set<String> = []
+    @ObservationIgnored var messagesOnTheWay: Set<String> = []
+
+    // MARK: - Said out loud. See `WatchAppStore+SpokenStatus`.
+    /// The switch at the end of Computers.
+    public var speaksStatus = WatchSpokenStatus.isOn(in: .standard) {
+        didSet { speaksStatusChanged() }
+    }
+    @ObservationIgnored let speaker = WatchStatusSpeaker()
+    /// One after the other, so that the recorder never starts while the sound is still being taken.
+    @ObservationIgnored var speakerWork: Task<Void, Never>?
 
     // MARK: - Wrist-Unlock Guard, Handoff Activity & Connectivity Proxy
-    private let wristAuthorizer: any WatchWristUnlockAuthorizing
+    let wristAuthorizer: any WatchWristUnlockAuthorizing
     private var initialSyncState = WatchInitialSyncState()
     private var initialSyncHoldTask: Task<Void, Never>?
     private var hostControlSettleTask: Task<Void, Never>?
     private var isWatchSessionActivationInFlight: Bool = false
     private var isColdWakeRetryPending: Bool = false
+    private var coldWakeRetries = 0
     private var currentHandoffActivity: NSUserActivity?
     private var toastClearTask: Task<Void, Never>?
     private var queueExpiryTask: Task<Void, Never>?
@@ -148,7 +126,6 @@ public final class WatchAppStore {
     /// A redraw that waits for its turn.
     private var complicationReloadTask: Task<Void, Never>?
     private var lastWidgetVoiceAvailable: Bool? = nil
-    private var activeVoiceCapturePurpose: WatchVoiceCapturePurpose = .dictatePrompt
     private var detailFetchGenerationByCascadeId: [String: UInt64] = [:]
     private var deviceSwitchGeneration: UInt64 = 0
     #if canImport(WatchConnectivity) && os(watchOS)
@@ -156,10 +133,11 @@ public final class WatchAppStore {
     #endif
 
     public init(wristAuthorizer: (any WatchWristUnlockAuthorizing)? = nil) {
-        let launchScene = Self.detectLaunchVerifyScene()
+        let sample = Self.loadVerificationSample()
+        let launchScene = sample == nil ? Self.detectLaunchVerifyScene() : nil
         if let wristAuthorizer {
             self.wristAuthorizer = wristAuthorizer
-        } else if launchScene != nil {
+        } else if launchScene != nil || sample != nil {
             self.wristAuthorizer = Self.detectVerifyWristLocked()
                 ? LockedOffWristVerifier()
                 : AlwaysAuthorizedWristVerifier()
@@ -167,7 +145,12 @@ public final class WatchAppStore {
             self.wristAuthorizer = WatchWristUnlockGuard()
         }
 
-        if let launchScene {
+        if let sample {
+            self.snapshot = sample.snapshot
+            self.isVerificationMode = true
+            self.isWatchSessionActivated = true
+            self.isPhoneReachable = true
+        } else if let launchScene {
             let linkState = Self.detectVerifyLinkState()
             self.snapshot = WatchVerificationFixtures.makeSnapshot(
                 for: launchScene,
@@ -197,9 +180,11 @@ public final class WatchAppStore {
             self.queuedMessages = Self.loadQueuedMessages()
         }
 
-        wireVoiceEngineCallbacks()
+        wireVoice()
 
-        if let launchScene {
+        if let sample {
+            open(sample)
+        } else if let launchScene {
             configureForVerifyScene(launchScene)
             if let override = self.verifyLinkStateOverride, !override.isOk {
                 self.hostControlState.syncHostState(hostKey: self.homeHostKey, isLinkBroken: true)
@@ -216,18 +201,47 @@ public final class WatchAppStore {
         }
     }
 
-    private func wireVoiceEngineCallbacks() {
-        voiceEngine.onAutoCaptureReady = { [weak self] pcm, purpose in
-            guard let self else { return }
-            self.dispatchCapturedAudioForTranscription(pcm: pcm, purpose: purpose)
-        }
-        voiceEngine.onFallbackDictationRequested = { [weak self] in
-            guard let self, !self.isVerificationMode else { return }
-            self.launchNativeWatchDictationFallback()
-        }
+    // MARK: - Launch Verification Detection (`--watch-verify` / `POCKETION_WATCH_VERIFY`)
+
+    static func launchArgument(_ name: String) -> String? {
+        let arguments = CommandLine.arguments
+        guard let index = arguments.firstIndex(of: name), index + 1 < arguments.count else { return nil }
+        return arguments[index + 1]
     }
 
-    // MARK: - Launch Verification Detection (`--watch-verify` / `POCKETION_WATCH_VERIFY`)
+    /// `--watch-scene`: one board.
+    private func open(_ sample: WatchSampleScene) {
+        hasSyncedFromPhone = sample.hasSynced
+        isInitialSyncRunning = sample.isSyncing
+        verifyLinkStateOverride = sample.link
+        queuedMessages = sample.waiting
+        lastUsedOnlineDeviceId = snapshot.concreteDevices.first(where: \.isOnline)?.id
+        hostControlState = WatchHomeHostControlState(
+            initialShape: sample.isNameOut ? .nameOut : .settled,
+            initialHostKey: homeHostKey,
+            hadHealthyHost: true,
+            isLinkBroken: !homeLinkState.isOk
+        )
+        switch sample.page {
+        case .home: break
+        case .devices: navigationPath = [.devices]
+        case .chat(let id):
+            navigationPath = [.chat(cascadeId: id)]
+            openSampleConversation(id)
+        case .artifact(let id): navigationPath = [.chat(cascadeId: id), .artifact(cascadeId: id)]
+        case .changes(let id): navigationPath = [.chat(cascadeId: id), .changes(cascadeId: id)]
+        case .approval(let approval, let progress):
+            sampleHoldProgress = progress
+            activeApprovalSheet = approval
+            changeSampleAsks()
+        }
+        if let spoken = sample.voice { voice.show(spoken.phase, spoken.target) }
+    }
+
+    /// One board of the design, for tests and pictures. Only with a launch argument, which nobody can give on a Watch.
+    private static func loadVerificationSample() -> WatchSampleScene? {
+        launchArgument("--watch-scene").flatMap { WatchVerificationFixtures.scene(named: $0) }
+    }
 
     public static func detectLaunchVerifyScene() -> WatchVerifySceneCase? {
         if let envVal = ProcessInfo.processInfo.environment["POCKETION_WATCH_VERIFY"]?
@@ -250,16 +264,6 @@ public final class WatchAppStore {
             return true
         }
         return CommandLine.arguments.contains("--watch-wrist-locked")
-    }
-
-    public static func detectVerifyVoiceInterrupted() -> Bool {
-        if let envVal = ProcessInfo.processInfo.environment["POCKETION_WATCH_VOICE_INTERRUPTED"]?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased(),
-           envVal == "1" || envVal == "true" || envVal == "yes" {
-            return true
-        }
-        return CommandLine.arguments.contains("--watch-voice-interrupted")
     }
 
     public static func detectVerifyApprovalRisk() -> WatchApprovalRiskLevel? {
@@ -309,6 +313,7 @@ public final class WatchAppStore {
         case "no-iphone", "no_iphone", "unreachable": return .phoneUnreachable
         case "no-network", "no_network", "offline": return .phoneNoNetwork
         case "host-offline", "host_offline": return .hostOffline(hostName: "MacBook Pro")
+        case "sign-in", "sign_in": return .signInNeeded
         default: return nil
         }
     }
@@ -349,10 +354,11 @@ public final class WatchAppStore {
         hasSyncedFromPhone = true
         activeVerifyScene = scene
         snapshot = WatchVerificationFixtures.makeSnapshot(for: scene)
+        if CommandLine.arguments.contains("--watch-offline-computer") {
+            snapshot.devices.append(WatchVerificationFixtures.makeOfflineDevice())
+        }
         navigationPath = []
-        isVoiceSheetPresented = false
         activeApprovalSheet = nil
-        voiceEngine.cancelAll()
 
         switch scene {
         case .sessions:
@@ -375,29 +381,23 @@ public final class WatchAppStore {
                 .changes(cascadeId: WatchVerificationFixtures.rateLimiterCascadeId)
             ]
         case .voiceInput:
-            voiceTargetCascadeId = WatchVerificationFixtures.rateLimiterCascadeId
-            voiceCommittedText = WatchVerificationFixtures.sampleVoiceCommittedTranscript
-            voicePartialWord = WatchVerificationFixtures.sampleVoicePartialWord
-            isVoiceSheetPresented = true
-            if Self.detectVerifyVoiceInterrupted() {
-                isVoiceListening = false
-                voiceEngine.simulateInterruption(from: .listening)
-            } else {
-                isVoiceListening = true
-                voiceEngine.phase = .listening
-            }
+            navigationPath = [.chat(cascadeId: WatchVerificationFixtures.rateLimiterCascadeId)]
+            voice.show(.handsFree, .reply(cascadeId: WatchVerificationFixtures.rateLimiterCascadeId))
         case .approvalNotification:
             let selectedApproval: WatchPendingApproval
             if let approvalCase = Self.detectVerifyApprovalCase() {
                 switch approvalCase {
                 case "four-line", "4-line", "4line":
                     selectedApproval = WatchVerificationFixtures.makeFourLinePendingApproval()
-                case "five-line", "5-line", "5line":
-                    selectedApproval = WatchVerificationFixtures.makeFiveLinePendingApproval()
+                case "long":
+                    selectedApproval = WatchVerificationFixtures.makeLongPendingApproval()
                 case "non-command", "noncommand", "question":
                     selectedApproval = WatchVerificationFixtures.makeNonCommandPendingApproval()
                 default:
-                    selectedApproval = snapshot.activeApproval ?? WatchVerificationFixtures.makePendingApproval()
+                    // One of the kinds that can be read whole, by its name: `webPage`.
+                    let kind = WatchAskKind.allCases.first { $0.rawValue.lowercased() == approvalCase }
+                    selectedApproval = kind.map(WatchVerificationFixtures.makeWholeAsk)
+                        ?? snapshot.activeApproval ?? WatchVerificationFixtures.makePendingApproval()
                 }
             } else {
                 switch Self.detectVerifyApprovalRisk() {
@@ -428,29 +428,24 @@ public final class WatchAppStore {
         switch route {
         case .home:
             activeApprovalSheet = nil
-            dismissVoiceInput()
+            voice.cancel()
             navigationPath = []
         case .devices:
             activeApprovalSheet = nil
-            dismissVoiceInput()
+            voice.cancel()
             navigationPath = [.devices]
         case .newVoiceTask:
             activeApprovalSheet = nil
-            if canStartVoiceTask {
-                openNewVoiceTask()
-            } else {
-                dismissVoiceInput()
-                navigationPath = []
-            }
+            openNewVoiceTask()
         case .voiceReply(let cascadeId):
             activeApprovalSheet = nil
             openVoiceInput(for: cascadeId)
         case .session(let cascadeId):
             activeApprovalSheet = nil
-            dismissVoiceInput()
+            voice.cancel()
             navigationPath = [.chat(cascadeId: cascadeId)]
         case .approval(let cascadeId):
-            dismissVoiceInput()
+            voice.cancel()
             if let cascadeId,
                let matching = snapshot.sessions.first(where: { $0.cascadeId == cascadeId })?.pendingApproval {
                 activeApprovalSheet = matching
@@ -459,7 +454,7 @@ public final class WatchAppStore {
                 activeApprovalSheet = active
             } else {
                 navigationPath = []
-                showToast("No pending approvals")
+                showToast(PocketIonWords.nothingToApprove(language))
             }
         }
     }
@@ -575,13 +570,14 @@ public final class WatchAppStore {
             ? snapshot.concreteDevices.contains(where: \.isOnline)
             : snapshot.activeDeviceOnline
         let hostName = snapshot.isShowingAllHosts
-            ? "All hosts"
+            ? PocketIonWords.allComputers(language)
             : snapshot.activeDeviceName
         return WatchLinkState.resolve(
             isPhoneReachable: reachable,
             phoneOnline: hasSyncedFromPhone ? snapshot.phoneOnline : true,
             hostOnline: hostOnline,
-            hostName: hostName
+            hostName: hostName,
+            needsSignIn: snapshot.needsSignIn
         )
     }
 
@@ -600,7 +596,8 @@ public final class WatchAppStore {
             isPhoneReachable: reachable,
             phoneOnline: hasSyncedFromPhone ? snapshot.phoneOnline : true,
             hostOnline: hostOnline,
-            hostName: hostName
+            hostName: hostName,
+            needsSignIn: session?.needsSignIn(in: snapshot) ?? snapshot.needsSignIn
         )
     }
 
@@ -609,63 +606,44 @@ public final class WatchAppStore {
         linkState(for: session(for: approval.cascadeId))
     }
 
-    /// Whether the Watch can currently stream live PCM audio to iPhone for Path A transcription.
-    public var canStreamVoiceToPhone: Bool {
-        if let override = verifyLinkStateOverride {
-            return override != .phoneUnreachable
-        }
-        return isVerificationMode ? true : isPhoneReachable
-    }
-
     /// Sessions displayed on `W01_SESSIONS`, filtered by the active host (unless All hosts is active)
     /// and merging locally queued Watch-originated new tasks at the top.
     public var displayedSessions: [WatchSessionSnapshot] {
-        var result = snapshot.sessions.filter { $0.belongsToActiveHost(in: snapshot) }
-        let existingIds = Set(result.map(\.cascadeId))
-        let queuedNewTasks = queuedMessages
-            .filter { queued in
-                guard queued.isNewTask && !existingIds.contains(queued.cascadeId) else { return false }
-                if snapshot.showsAllHosts == true {
-                    return true
-                }
-                guard let queuedDeviceId = queued.deviceId, !queuedDeviceId.isEmpty else {
-                    return true
-                }
-                return queuedDeviceId == snapshot.activeDeviceId
-            }
-            .sorted(by: { $0.createdAt > $1.createdAt })
-
-        for queued in queuedNewTasks.reversed() {
-            let targetDevice = snapshot.devices.first(where: { $0.id == queued.deviceId })
-            let isCloud = (targetDevice?.kind ?? snapshot.activeDeviceKind) == .cloud
-            let hostName = targetDevice?.name ?? snapshot.activeDeviceName
-            let hostOnline = targetDevice?.isOnline ?? snapshot.activeDeviceOnline
-            let bubble = WatchChatBubbleItem(
-                id: "queued-\(queued.commandId)",
-                isUser: true,
-                isVoiceInput: true,
-                text: queued.text,
-                deliveryState: queued.state,
-                queuedReason: queued.bubbleReason,
-                commandId: queued.commandId,
-                queuedAt: queued.createdAt
-            )
-            let placeholder = WatchSessionSnapshot(
-                cascadeId: queued.cascadeId,
-                title: queued.title,
-                status: queued.state == .failed ? .error : .idle,
-                isCloud: isCloud,
-                currentStepIndex: 0,
-                totalSteps: 1,
-                statusSubtitle: queued.state == .failed ? "Not sent" : "Queued · \(queued.rowReason)",
-                hostId: queued.deviceId ?? snapshot.activeDeviceId,
-                hostName: hostName,
-                hostOnline: hostOnline,
-                recentMessages: [bubble]
-            )
-            result.insert(placeholder, at: 0)
+        // While the chosen computer is offline, what goes on elsewhere stays in reach.
+        let isChosenOffline = !snapshot.isShowingAllHosts && !snapshot.activeDeviceOnline
+        var result = snapshot.sessions.filter { session in
+            session.belongsToActiveHost(in: snapshot)
+                || (isChosenOffline && session.isHostOnline(in: snapshot) && [.running, .waitingApproval].contains(session.status))
+        }
+        // What was said and hasn't arrived is on Home too, when its conversation isn't.
+        for message in queuedMessages.sorted(by: { $0.createdAt < $1.createdAt })
+        where !result.contains(where: { $0.cascadeId == message.cascadeId }) {
+            let known = message.isNewTask ? nil : knownSession(message.cascadeId)
+            result.insert(known ?? standIn(for: message), at: 0)
         }
         return result
+    }
+
+    private func standIn(for message: WatchLocalQueuedMessage) -> WatchSessionSnapshot {
+        let device = snapshot.devices.first { $0.id == message.deviceId }
+        let nameless = message.isNewTask ? PocketIonWords.newTask(language) : PocketIonWords.conversation(language)
+        return WatchSessionSnapshot(
+            cascadeId: message.cascadeId,
+            title: message.title.isEmpty ? nameless : message.title,
+            status: message.stage == .notSent ? .error : .idle,
+            isCloud: (device?.kind ?? snapshot.activeDeviceKind) == .cloud,
+            currentStepIndex: 0,
+            totalSteps: 1,
+            statusSubtitle: "",
+            hostId: message.deviceId ?? snapshot.activeDeviceId,
+            hostName: device?.name ?? snapshot.activeDeviceName,
+            hostOnline: device?.isOnline ?? snapshot.activeDeviceOnline,
+            recentMessages: message.isNewTask ? [message.bubble(language)] : []
+        )
+    }
+
+    private func knownSession(_ cascadeId: String) -> WatchSessionSnapshot? {
+        snapshot.sessions.first { $0.cascadeId == cascadeId } ?? guestSessions[cascadeId]
     }
 
     /// Queued or failed Watch message associated with `cascadeId` (for `W01` row subtitle & `W03` bubble).
@@ -680,28 +658,16 @@ public final class WatchAppStore {
         let existingCommandIds = Set(messages.compactMap(\.commandId))
         let locals = localQueuedMessages(for: session.cascadeId)
         for item in locals where !existingCommandIds.contains(item.commandId) {
-            // Avoid duplicating a placeholder bubble when snapshot already has this queued text.
-            if !messages.contains(where: { $0.isUser && $0.text == item.text && $0.deliveryState == item.state }) {
-                messages.append(
-                    WatchChatBubbleItem(
-                        id: "queued-\(item.commandId)",
-                        isUser: true,
-                        isVoiceInput: true,
-                        text: item.text,
-                        deliveryState: item.state,
-                        queuedReason: item.bubbleReason,
-                        commandId: item.commandId,
-                        queuedAt: item.createdAt
-                    )
-                )
-            }
+            // The iPhone may tell of the same one. Only this one can be sent again from here.
+            let bubble = item.bubble(language)
+            messages.removeAll { $0.isWaitingToBeSent && $0.commandId == nil && $0.text == bubble.text }
+            messages.append(bubble)
         }
         return messages
     }
 
     public func session(for cascadeId: String) -> WatchSessionSnapshot? {
-        displayedSessions.first(where: { $0.cascadeId == cascadeId })
-            ?? snapshot.sessions.first(where: { $0.cascadeId == cascadeId })
+        knownSession(cascadeId) ?? displayedSessions.first { $0.cascadeId == cascadeId }
     }
 
     public func isLoadingSessionDetail(for cascadeId: String) -> Bool {
@@ -709,14 +675,16 @@ public final class WatchAppStore {
     }
 
     /// Loads the latest messages, walkthrough and changes from iPhone when a conversation is opened.
-    /// List rows only carry a short preview, which stays on screen until this arrives.
+    /// List rows only carry a short preview, which stays on screen until this arrives. A conversation that isn't
+    /// in the list is asked for as well.
     public func requestSessionDetailIfNeeded(for cascadeId: String, force: Bool = false) {
-        guard !isVerificationMode, !cascadeId.isEmpty else { return }
-        guard let existing = snapshot.sessions.first(where: { $0.cascadeId == cascadeId }) else { return }
-        if !force && existing.hasHydratedDetails && transcripts[cascadeId] != nil {
+        guard !cascadeId.isEmpty else { return }
+        let existing = session(for: cascadeId)
+        guard !isVerificationMode || existing == nil else { return }
+        if !force && existing?.hasHydratedDetails == true && transcripts[cascadeId] != nil {
             return
         }
-        guard isPhoneReachable else { return }
+        guard canReachPhone else { return }
         guard !loadingDetailCascadeIds.contains(cascadeId) else { return }
 
         let nextGen = (detailFetchGenerationByCascadeId[cascadeId] ?? 0) &+ 1
@@ -726,9 +694,11 @@ public final class WatchAppStore {
         Task { @MainActor [weak self] in
             guard let self else { return }
             var (ack, failure) = await self.fetchSessionDetail(cascadeId)
-            for delay in Self.detailRetryDelays where failure?.allowsAutomaticRetry == true {
+            // Nothing can be read meanwhile when the conversation is unknown, so the answer comes sooner.
+            let delays = existing == nil ? Self.detailRetryDelays.prefix(1) : Self.detailRetryDelays[...]
+            for delay in delays where failure?.allowsAutomaticRetry == true {
                 try? await Task.sleep(for: delay)
-                guard self.isPhoneReachable, self.detailFetchGenerationByCascadeId[cascadeId] == nextGen else { break }
+                guard self.canReachPhone, self.detailFetchGenerationByCascadeId[cascadeId] == nextGen else { break }
                 (ack, failure) = await self.fetchSessionDetail(cascadeId)
             }
             guard self.detailFetchGenerationByCascadeId[cascadeId] == nextGen else { return }
@@ -741,38 +711,15 @@ public final class WatchAppStore {
         }
     }
 
-    public var isVoiceNewTask: Bool {
-        voiceTargetCascadeId == nil
-    }
-
-    public var voiceTargetSession: WatchSessionSnapshot? {
-        guard let id = voiceTargetCascadeId else { return nil }
-        return session(for: id)
-    }
-
-    public var voiceTargetDisplayTitle: String {
-        voiceTargetSession?.title ?? "New task"
-    }
-
-    public var combinedVoiceDraftText: String {
-        (voiceCommittedText + voicePartialWord).trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    public var voicePhase: WatchVoiceSessionPhase {
-        voiceEngine.phase
-    }
-
     // MARK: - User Actions (Optimistic Local Update + WatchConnectivity Dispatch)
 
     public func selectDevice(_ device: WatchDeviceSnapshot) {
         if !isVerificationMode && homeLinkState.isPhoneLevelBreak {
-            showToast(homeLinkState.devicesDiagnosticTitle ?? "iPhone not connected")
-            WatchHaptics.failure()
+            showToast(homeLinkState.shortWords(language) ?? PocketIonWords.noIPhone(language))
             return
         }
         guard device.isOnline else {
-            showToast("\(device.name) is offline")
-            WatchHaptics.failure()
+            showToast(PocketIonWords.isOffline(device.name, language))
             return
         }
         snapshot.showsAllHosts = false
@@ -809,8 +756,7 @@ public final class WatchAppStore {
 
     public func selectAllHosts() {
         if !isVerificationMode && homeLinkState.isPhoneLevelBreak {
-            showToast(homeLinkState.devicesDiagnosticTitle ?? "iPhone not connected")
-            WatchHaptics.failure()
+            showToast(homeLinkState.shortWords(language) ?? PocketIonWords.noIPhone(language))
             return
         }
         snapshot.showsAllHosts = true
@@ -840,498 +786,13 @@ public final class WatchAppStore {
         }
     }
 
-    /// Top-right mic CTA on `W01_SESSIONS` (or Complication / Action Button): opens Voice Input targeting **New task** creation.
-    public func openNewVoiceTask() {
-        guard canStartVoiceTask else {
-            dismissVoiceInput()
-            navigationPath = []
-            return
-        }
-        voiceTargetCascadeId = nil
-        if isVerificationMode {
-            voiceCommittedText = WatchVerificationFixtures.sampleNewTaskVoiceTranscript
-            voicePartialWord = ""
-        } else {
-            voiceCommittedText = ""
-            voicePartialWord = ""
-        }
-        isVoiceSheetPresented = true
-        beginVoiceSession(purpose: .dictatePrompt)
-    }
-
-    /// Chat FAB (`W03`) or Approval Reply (`W08`): opens Voice Input targeting a specific session.
-    public func openVoiceInput(for cascadeId: String? = nil) {
-        voiceTargetCascadeId = cascadeId
-        if !isVerificationMode {
-            voiceCommittedText = ""
-            voicePartialWord = ""
-        } else if voiceCommittedText.isEmpty && voicePartialWord.isEmpty {
-            voiceCommittedText = WatchVerificationFixtures.sampleVoiceCommittedTranscript
-            voicePartialWord = WatchVerificationFixtures.sampleVoicePartialWord
-        }
-        isVoiceSheetPresented = true
-        beginVoiceSession(purpose: .dictatePrompt)
-    }
-
-    public func dismissVoiceInput() {
-        isVoiceListening = false
-        isVoiceSheetPresented = false
-        activeVoiceSessionId = nil
-        voiceEngine.cancelAll()
-    }
-
-    public func beginVoiceSession(purpose: WatchVoiceCapturePurpose = .dictatePrompt) {
-        activeVoiceCapturePurpose = purpose
-        activeVoiceSessionId = UUID().uuidString
-        isVoiceListening = true
-        WatchHaptics.start()
-        voiceEngine.startListening(
-            purpose: purpose,
-            isVerificationMode: isVerificationMode,
-            canStreamToPhone: canStreamVoiceToPhone
-        )
-    }
-
-    public func toggleVoiceCaptureOrStop() {
-        if voiceEngine.phase == .interrupted {
-            resumeVoiceSession()
-            return
-        }
-        if voiceEngine.phase == .speaking {
-            // Instant barge-in: stop TTS and resume listening.
-            beginVoiceSession(purpose: .dictatePrompt)
-            return
-        }
-        if isVoiceListening || voiceEngine.phase == .listening {
-            isVoiceListening = false
-            WatchHaptics.stop()
-            if isVerificationMode {
-                voiceEngine.phase = .idle
-            } else {
-                let pcm = voiceEngine.stopCaptureAndCollectPCM()
-                if !pcm.isEmpty {
-                    dispatchCapturedAudioForTranscription(pcm: pcm, purpose: .dictatePrompt)
-                } else {
-                    voiceEngine.phase = .idle
-                }
-            }
-        } else {
-            beginVoiceSession(purpose: .dictatePrompt)
-        }
-    }
-
-    public func resumeVoiceSession() {
-        WatchHaptics.start()
-        isVoiceListening = true
-        voiceEngine.resumeAfterInterruption(
-            isVerificationMode: isVerificationMode,
-            canStreamToPhone: canStreamVoiceToPhone
-        )
-    }
-
-    public func toggleVoiceMute() {
-        voiceEngine.toggleMute()
-    }
-
-    public func toggleVoiceFeedback() {
-        voiceEngine.isVoiceFeedbackEnabled.toggle()
-        showToast(voiceEngine.isVoiceFeedbackEnabled ? "Voice reply on" : "Voice reply muted")
-    }
-
-    public func launchNativeWatchDictationFallback() {
-        voiceEngine.presentSystemDictation(suggestions: []) { [weak self] text in
-            guard let self else { return }
-            if let text, !text.isEmpty {
-                if self.voiceCommittedText.isEmpty {
-                    self.voiceCommittedText = text
-                } else {
-                    self.voiceCommittedText += " " + text
-                }
-                self.voicePartialWord = ""
-                self.isVoiceListening = false
-                self.voiceEngine.phase = .idle
-            }
-        }
-    }
-
-    public func cycleVoiceTargetSession() {
-        guard !snapshot.sessions.isEmpty else {
-            voiceTargetCascadeId = nil
-            return
-        }
-        guard let currentId = voiceTargetCascadeId else {
-            voiceTargetCascadeId = snapshot.sessions.first?.cascadeId
-            return
-        }
-        if let idx = snapshot.sessions.firstIndex(where: { $0.cascadeId == currentId }) {
-            let nextIdx = idx + 1
-            if nextIdx < snapshot.sessions.count {
-                voiceTargetCascadeId = snapshot.sessions[nextIdx].cascadeId
-            } else {
-                voiceTargetCascadeId = nil
-            }
-        } else {
-            voiceTargetCascadeId = nil
-        }
-    }
-
-    public func submitVoiceReply() {
-        // If user taps Send while still recording live audio with no text yet, finalize capture & transcribe first.
-        if !isVerificationMode && combinedVoiceDraftText.isEmpty && voiceEngine.phase == .listening {
-            let pcm = voiceEngine.stopCaptureAndCollectPCM()
-            isVoiceListening = false
-            if !pcm.isEmpty {
-                dispatchCapturedAudioForTranscription(pcm: pcm, purpose: .dictatePrompt)
-                return
-            }
-        }
-
-        let text = combinedVoiceDraftText
-        guard !text.isEmpty else {
-            dismissVoiceInput()
-            return
-        }
-
-        let activeDevice = snapshot.activeDeviceName
-        if let targetId = voiceTargetCascadeId,
-           let targetSession = session(for: targetId) {
-            let link = linkState(for: targetSession)
-            let isQueued = !isVerificationMode && !link.isOk
-            let command = WatchRemoteCommand(kind: .sendVoiceReply, cascadeId: targetId, text: text)
-
-            isVoiceListening = false
-            voiceCommittedText = ""
-            voicePartialWord = ""
-            isVoiceSheetPresented = false
-            voiceEngine.cancelAll()
-
-            if isQueued {
-                let queued = WatchLocalQueuedMessage(
-                    commandId: command.id,
-                    cascadeId: targetId,
-                    isNewTask: false,
-                    title: targetSession.title,
-                    text: text,
-                    createdAt: command.createdAt,
-                    state: .queued,
-                    rowReason: link.queuedRowSuffix,
-                    bubbleReason: link.queuedBubbleSuffix
-                )
-                queuedMessages.append(queued)
-                persistQueuedMessages()
-                scheduleQueueExpiryCheckIfNeeded()
-                sendQueuedMessageCommand(command)
-                showToast(link.queuedToastText, showsClockIcon: true)
-            } else {
-                if let idx = snapshot.sessions.firstIndex(where: { $0.cascadeId == targetId }) {
-                    let bubble = Self.sentBubble(for: command)
-                    snapshot.sessions[idx].recentMessages.append(bubble)
-                    echoSentMessage(bubble, in: targetId)
-                    snapshot.sessions[idx].status = .running
-                    snapshot.sessions[idx].statusSubtitle = "Running"
-                }
-                WatchHaptics.success()
-                persistCachedSnapshot()
-                sendQueuedMessageCommand(command)
-                showToast("Sent")
-                if !isVerificationMode {
-                    let spoken = WatchSpokenSummaryFormatter.taskDispatchedSummary(
-                        targetTitle: targetSession.title,
-                        isNewTask: false,
-                        deviceName: activeDevice
-                    )
-                    voiceEngine.speakSummary(spoken, isVerificationMode: false)
-                }
-            }
-        } else {
-            let targetDevice = snapshot.resolveNewVoiceTaskTargetDevice(lastUsedOnlineDeviceId: lastUsedOnlineDeviceId)
-            let targetDeviceId = targetDevice?.id ?? snapshot.activeDeviceId
-            let targetDeviceName = targetDevice?.name ?? snapshot.activeDeviceName
-            let targetIsCloud = (targetDevice?.kind ?? snapshot.activeDeviceKind) == .cloud
-            let targetOnline = targetDevice?.isOnline ?? snapshot.activeDeviceOnline
-            let link = WatchLinkState.resolve(
-                isPhoneReachable: isVerificationMode ? true : isPhoneReachable,
-                phoneOnline: hasSyncedFromPhone ? snapshot.phoneOnline : true,
-                hostOnline: targetOnline,
-                hostName: targetDeviceName
-            )
-            let effectiveLink = verifyLinkStateOverride ?? link
-            let isQueued = !isVerificationMode && !effectiveLink.isOk
-            let command = WatchRemoteCommand(
-                kind: .createVoiceTask,
-                deviceId: targetDeviceId,
-                text: text
-            )
-            let newId = Self.placeholderTaskId(for: command)
-            let newTitle = WatchRemoteCommand.derivedTaskTitle(from: text)
-
-            isVoiceListening = false
-            voiceCommittedText = ""
-            voicePartialWord = ""
-            isVoiceSheetPresented = false
-            voiceEngine.cancelAll()
-
-            if isQueued {
-                let queued = WatchLocalQueuedMessage(
-                    commandId: command.id,
-                    cascadeId: newId,
-                    deviceId: targetDeviceId,
-                    isNewTask: true,
-                    title: newTitle,
-                    text: text,
-                    createdAt: command.createdAt,
-                    state: .queued,
-                    rowReason: effectiveLink.queuedRowSuffix,
-                    bubbleReason: effectiveLink.queuedBubbleSuffix
-                )
-                queuedMessages.append(queued)
-                persistQueuedMessages()
-                scheduleQueueExpiryCheckIfNeeded()
-                sendQueuedMessageCommand(command)
-                showToast(effectiveLink.queuedToastText, showsClockIcon: true)
-            } else {
-                let newSession = WatchSessionSnapshot(
-                    cascadeId: newId,
-                    title: newTitle,
-                    status: .running,
-                    isCloud: targetIsCloud,
-                    currentStepIndex: 1,
-                    totalSteps: 1,
-                    statusSubtitle: "Starting…",
-                    hostId: targetDeviceId,
-                    hostName: targetDeviceName,
-                    hostOnline: targetOnline,
-                    recentMessages: [Self.sentBubble(for: command)]
-                )
-                snapshot.sessions.insert(newSession, at: 0)
-                WatchHaptics.success()
-                persistCachedSnapshot()
-                sendQueuedMessageCommand(command)
-                showToast("New task sent")
-                if !isVerificationMode {
-                    let spoken = WatchSpokenSummaryFormatter.taskDispatchedSummary(
-                        targetTitle: newTitle,
-                        isNewTask: true,
-                        deviceName: targetDeviceName
-                    )
-                    voiceEngine.speakSummary(spoken, isVerificationMode: false)
-                }
-            }
-        }
-    }
-
-    /// Retries a failed Watch-queued message (`Not sent · Send again`).
-    public func retryQueuedMessage(commandId: String) {
-        guard let idx = queuedMessages.firstIndex(where: { $0.commandId == commandId }) else { return }
-        let existing = queuedMessages[idx]
-        let targetSession = existing.isNewTask ? nil : snapshot.sessions.first(where: { $0.cascadeId == existing.cascadeId })
-        let link = existing.isNewTask ? homeLinkState : linkState(for: targetSession)
-        let freshCommand = WatchRemoteCommand(
-            kind: existing.isNewTask ? .createVoiceTask : .sendVoiceReply,
-            deviceId: existing.deviceId,
-            cascadeId: existing.isNewTask ? nil : existing.cascadeId,
-            text: existing.text
-        )
-
-        if link.isOk {
-            queuedMessages.remove(at: idx)
-            persistQueuedMessages()
-            if !existing.isNewTask,
-               let sIdx = snapshot.sessions.firstIndex(where: { $0.cascadeId == existing.cascadeId }) {
-                let bubble = Self.sentBubble(for: freshCommand)
-                snapshot.sessions[sIdx].recentMessages.append(bubble)
-                echoSentMessage(bubble, in: existing.cascadeId)
-                snapshot.sessions[sIdx].status = .running
-                snapshot.sessions[sIdx].statusSubtitle = "Running"
-                persistCachedSnapshot()
-            }
-            WatchHaptics.success()
-            sendQueuedMessageCommand(freshCommand)
-            showToast(existing.isNewTask ? "New task sent" : "Sent")
-        } else {
-            queuedMessages[idx] = WatchLocalQueuedMessage(
-                commandId: freshCommand.id,
-                cascadeId: existing.cascadeId,
-                deviceId: existing.deviceId,
-                isNewTask: existing.isNewTask,
-                title: existing.title,
-                text: existing.text,
-                createdAt: freshCommand.createdAt,
-                state: .queued,
-                rowReason: link.queuedRowSuffix,
-                bubbleReason: link.queuedBubbleSuffix
-            )
-            persistQueuedMessages()
-            scheduleQueueExpiryCheckIfNeeded()
-            sendQueuedMessageCommand(freshCommand)
-            showToast(link.queuedToastText, showsClockIcon: true)
-        }
-    }
-
-    // MARK: - Approval Actions (Whole-Command Guard + Wrist-Unlock Gate)
-
-    /// Approval action (`W08` Hold to allow): requires `approval.canAllowOnWatch`, a live end-to-end path,
-    /// AND an unlocked Apple Watch worn on wrist. Never queues via `transferUserInfo`.
-    /// After Allow, dismisses `activeApprovalSheet` and returns to wherever the user came from (`navigationPath` preserved).
-    public func approveCommand(_ approval: WatchPendingApproval) {
-        guard approval.canAllowOnWatch else {
-            WatchHaptics.failure()
-            showToast("Open on iPhone to approve")
-            return
-        }
-
-        let link = linkState(for: approval)
-        if !isVerificationMode && link.isBlockedForApproval {
-            WatchHaptics.failure()
-            showToast(link.approvalBlockedReason ?? "Needs iPhone to approve")
-            return
-        }
-
-        guard !isAuthorizingApproval else { return }
-        isAuthorizingApproval = true
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let verified = await self.wristAuthorizer.verifyUnlockedOnWrist(
-                reason: "Approve \(approval.cascadeTitle) command"
-            )
-            guard verified else {
-                self.isAuthorizingApproval = false
-                WatchHaptics.failure()
-                self.showToast("Unlock Watch on wrist to approve")
-                return
-            }
-
-            let command = WatchRemoteCommand(
-                kind: .approveCommand,
-                cascadeId: approval.cascadeId,
-                stepIndex: approval.stepIndex,
-                approvalRequestId: approval.requestId,
-                approvalScope: .once,
-                confirmedByVoice: false,
-                wristVerified: true
-            )
-
-            if self.isVerificationMode {
-                self.isAuthorizingApproval = false
-                self.applyConfirmedApprovalLocally(approval)
-                return
-            }
-
-            let ack = await self.sendLiveCommandWithReply(command)
-            self.isAuthorizingApproval = false
-            if let updated = ack.updatedSnapshot {
-                self.applyReceivedSnapshot(updated)
-            }
-            guard ack.accepted else {
-                WatchHaptics.failure()
-                self.showToast(ack.reason ?? "Not sent · Try again")
-                return
-            }
-            self.applyConfirmedApprovalLocally(approval)
-        }
-    }
-
-    private func applyConfirmedApprovalLocally(_ approval: WatchPendingApproval) {
-        if let idx = snapshot.sessions.firstIndex(where: { $0.cascadeId == approval.cascadeId }) {
-            snapshot.sessions[idx].status = .running
-            snapshot.sessions[idx].currentStepIndex = min(
-                snapshot.sessions[idx].totalSteps,
-                approval.stepIndex + 1
-            )
-            snapshot.sessions[idx].statusSubtitle = "Step \(snapshot.sessions[idx].currentStepIndex) of \(snapshot.sessions[idx].totalSteps)"
-            snapshot.sessions[idx].pendingApproval = nil
-        }
-        let nextPending = snapshot.sessions.first(where: {
-            $0.status == .waitingApproval && $0.pendingApproval != nil
-        })?.pendingApproval
-        if snapshot.activeApproval?.id == approval.id || snapshot.activeApproval == nil {
-            snapshot.activeApproval = nextPending
-        }
-        let remainingWaiting = snapshot.sessions.filter { $0.status == .waitingApproval }.count
-        activeApprovalSheet = nil
-        WatchHaptics.success()
-        persistCachedSnapshot()
-        showToast(remainingWaiting > 0 ? "Allowed · \(remainingWaiting) more waiting" : "Allowed")
-        if !isVerificationMode {
-            let spoken = WatchSpokenSummaryFormatter.approvalResolvedSummary(approved: true, scope: .once)
-            voiceEngine.speakSummary(spoken, isVerificationMode: false)
-        }
-    }
-
-    public func denyCommand(_ approval: WatchPendingApproval) {
-        let link = linkState(for: approval)
-        if !isVerificationMode && link.isBlockedForApproval {
-            WatchHaptics.failure()
-            showToast(link.approvalBlockedReason ?? "Needs iPhone to approve")
-            return
-        }
-
-        let command = WatchRemoteCommand(
-            kind: .denyCommand,
-            cascadeId: approval.cascadeId,
-            stepIndex: approval.stepIndex,
-            approvalRequestId: approval.requestId
-        )
-
-        if isVerificationMode {
-            applyConfirmedDenialLocally(approval)
-            return
-        }
-
-        guard !isAuthorizingApproval else { return }
-        isAuthorizingApproval = true
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let ack = await self.sendLiveCommandWithReply(command)
-            self.isAuthorizingApproval = false
-            if let updated = ack.updatedSnapshot {
-                self.applyReceivedSnapshot(updated)
-            }
-            guard ack.accepted else {
-                WatchHaptics.failure()
-                self.showToast(ack.reason ?? "Not sent · Try again")
-                return
-            }
-            self.applyConfirmedDenialLocally(approval)
-        }
-    }
-
-    private func applyConfirmedDenialLocally(_ approval: WatchPendingApproval) {
-        if let idx = snapshot.sessions.firstIndex(where: { $0.cascadeId == approval.cascadeId }) {
-            snapshot.sessions[idx].status = .idle
-            snapshot.sessions[idx].statusSubtitle = "Denied"
-            snapshot.sessions[idx].pendingApproval = nil
-        }
-        let nextPending = snapshot.sessions.first(where: {
-            $0.status == .waitingApproval && $0.pendingApproval != nil
-        })?.pendingApproval
-        if snapshot.activeApproval?.id == approval.id || snapshot.activeApproval == nil {
-            snapshot.activeApproval = nextPending
-        }
-        let remainingWaiting = snapshot.sessions.filter { $0.status == .waitingApproval }.count
-        if navigationPath.last != .chat(cascadeId: approval.cascadeId) {
-            navigationPath = [.chat(cascadeId: approval.cascadeId)]
-        }
-        activeApprovalSheet = nil
-        persistCachedSnapshot()
-        showToast(remainingWaiting > 0 ? "Denied · \(remainingWaiting) more waiting" : "Denied")
-        if !isVerificationMode {
-            let spoken = WatchSpokenSummaryFormatter.approvalResolvedSummary(approved: false, scope: .once)
-            voiceEngine.speakSummary(spoken, isVerificationMode: false)
-        }
-    }
-
-    public func replyByVoice(for approval: WatchPendingApproval) {
-        activeApprovalSheet = nil
-        openVoiceInput(for: approval.cascadeId)
-    }
+    // MARK: - Plan & Changes Actions (Wrist-Unlock Gate). For one request see `WatchAppStore+Approval`.
 
     /// Approval action (`W04` Proceed on Implementation Plan): requires live path + unlocked Watch on wrist.
     public func proceedPlan(cascadeId: String, artifact: WatchArtifactSummarySnapshot) {
         let link = linkState(for: session(for: cascadeId))
         if !isVerificationMode && link.isBlockedForApproval {
-            WatchHaptics.failure()
-            showToast(link.approvalBlockedReason ?? "Needs iPhone to approve")
+            showToast(link.blockedWords(language) ?? PocketIonWords.needsIPhoneToApprove(language))
             return
         }
         guard !isAuthorizingApproval else { return }
@@ -1344,7 +805,7 @@ public final class WatchAppStore {
             guard verified else {
                 self.isAuthorizingApproval = false
                 WatchHaptics.failure()
-                self.showToast("Unlock Watch on wrist to approve")
+                self.showToast(PocketIonWords.unlockWatch(self.language))
                 return
             }
 
@@ -1375,7 +836,7 @@ public final class WatchAppStore {
             }
             guard ack.accepted else {
                 WatchHaptics.failure()
-                self.showToast(ack.reason ?? "Not sent · Try again")
+                self.showToast(ack.reason ?? PocketIonWords.notSent(self.language))
                 return
             }
             self.proceededArtifactIds.insert(artifact.id)
@@ -1393,14 +854,12 @@ public final class WatchAppStore {
     /// live end-to-end path is up, AND Watch is unlocked on wrist.
     public func acceptAllChanges(for cascadeId: String) {
         if let changes = session(for: cascadeId)?.changes, !changes.canAcceptAllOnWatch {
-            WatchHaptics.failure()
             openOnPhone(cascadeId: cascadeId, target: .changes)
             return
         }
         let link = linkState(for: session(for: cascadeId))
         if !isVerificationMode && link.isBlockedForApproval {
-            WatchHaptics.failure()
-            showToast(link.approvalBlockedReason ?? "Needs iPhone to approve")
+            showToast(link.blockedWords(language) ?? PocketIonWords.needsIPhoneToApprove(language))
             return
         }
         guard !isAuthorizingApproval else { return }
@@ -1413,7 +872,7 @@ public final class WatchAppStore {
             guard verified else {
                 self.isAuthorizingApproval = false
                 WatchHaptics.failure()
-                self.showToast("Unlock Watch on wrist to approve")
+                self.showToast(PocketIonWords.unlockWatch(self.language))
                 return
             }
 
@@ -1443,7 +902,7 @@ public final class WatchAppStore {
             }
             guard ack.accepted else {
                 WatchHaptics.failure()
-                self.showToast(ack.reason ?? "Not sent · Try again")
+                self.showToast(ack.reason ?? PocketIonWords.notSent(self.language))
                 return
             }
             self.acceptedChangesCascadeIds.insert(cascadeId)
@@ -1458,19 +917,18 @@ public final class WatchAppStore {
     }
 
     public func openOnPhone(cascadeId: String, target: WatchPhoneHandoffTarget) {
+        let isSent = continueOnPhone(cascadeId: cascadeId, target: target)
+        showToast(isSent ? PocketIonWords.onIPhoneOrMac(language) : PocketIonWords.bringIPhoneNearby(language))
+    }
+
+    /// Returns whether the iPhone could be reached. Without it nothing is sent: it would open much later, out of the blue.
+    @discardableResult
+    func continueOnPhone(cascadeId: String, target: WatchPhoneHandoffTarget, path: String? = nil) -> Bool {
         advertiseHandoff(cascadeId: cascadeId, target: target)
-        sendCommand(
-            WatchRemoteCommand(
-                kind: .openOnPhone,
-                cascadeId: cascadeId,
-                handoffTarget: target
-            )
+        guard canReachPhone else { return false }
+        return sendCommand(
+            WatchRemoteCommand(kind: .openOnPhone, cascadeId: cascadeId, artifactPath: path, handoffTarget: target)
         )
-        if !isVerificationMode && !isPhoneReachable {
-            showToast("Bring iPhone nearby")
-        } else {
-            showToast("Opened on iPhone")
-        }
     }
 
     /// Currently focused session ID on Watch (active chat/artifact/changes screen or approval sheet),
@@ -1492,20 +950,18 @@ public final class WatchAppStore {
         return nil
     }
 
-    /// The wrist went down or something covers the app. Stops asking iPhone for news, but lets a spoken
-    /// summary finish: people listen to it with the wrist down.
+    /// The wrist went down or something covers the app. Stops asking iPhone for news. What was said so far is kept.
     public func handleWatchSceneDidResignActive() {
         isSceneActive = false
+        voice.interrupt()
+        stopSayingStatus()
         foregroundRefreshTask?.cancel()
         foregroundRefreshTask = nil
     }
 
-    /// The app is about to be suspended, so nothing may be left waiting or hold the audio session.
+    /// The app is about to be suspended, so nothing may be left waiting.
     public func handleWatchSceneDidEnterBackground() {
         handleWatchSceneDidResignActive()
-        if !isVoiceSheetPresented && voiceEngine.phase == .speaking {
-            voiceEngine.stopSpeaking()
-        }
         finishWaitingComplicationReload()
     }
 
@@ -1540,6 +996,7 @@ public final class WatchAppStore {
     public func handleWatchSceneDidBecomeActive() {
         guard !isVerificationMode else { return }
         isSceneActive = true
+        startWaitingVoice()
         markOpenConversationRead()
         startForegroundRefreshLoopIfNeeded()
         #if canImport(WatchConnectivity) && os(watchOS)
@@ -1588,7 +1045,7 @@ public final class WatchAppStore {
                 guard self.isPhoneReachable,
                       !self.isRefreshingFromPhone,
                       !self.isAuthorizingApproval,
-                      !self.isVoiceSheetPresented else {
+                      !self.voice.isSpeaking else {
                     continue
                 }
                 let openChatStatus = self.focusedCascadeId.map { self.session(for: $0)?.status ?? .idle }
@@ -1601,11 +1058,7 @@ public final class WatchAppStore {
                     lastSnapshotAt: self.lastSnapshotAppliedAt,
                     now: Date()
                 ) else { continue }
-                self.requestRefreshFromPhone(
-                    userInitiated: false,
-                    allowColdWakeRetry: false,
-                    focusCascadeId: self.focusedCascadeId
-                )
+                self.requestRefreshFromPhone(userInitiated: false, focusCascadeId: self.focusedCascadeId)
             }
         }
     }
@@ -1636,7 +1089,7 @@ public final class WatchAppStore {
             refreshInitialSyncRunningState()
             session.activate()
             if userInitiated && hasSyncedFromPhone {
-                showToast("Connecting to iPhone…")
+                showToast(PocketIonWords.syncing(language))
             }
             return
         }
@@ -1659,7 +1112,7 @@ public final class WatchAppStore {
             isRefreshingFromPhone = false
             refreshInitialSyncRunningState()
             if userInitiated {
-                showToast(unreachableSyncToastMessage)
+                showToast(PocketIonWords.noIPhone(language))
             }
             return
         }
@@ -1680,7 +1133,7 @@ public final class WatchAppStore {
         lastRefreshRequestedAt = Date()
         refreshInitialSyncRunningState()
         if userInitiated && hasSyncedFromPhone {
-            showToast(!snapshot.phoneOnline ? "iPhone has no network" : "Syncing with iPhone…")
+            showToast(snapshot.phoneOnline ? PocketIonWords.syncing(language) : PocketIonWords.iPhoneNoNetwork(language))
         }
 
         // Always send with a `replyHandler` so watchOS keeps the iPhone companion wake-up alive
@@ -1693,13 +1146,14 @@ public final class WatchAppStore {
                     guard let self else { return }
                     self.isRefreshingFromPhone = false
                     self.isPhoneReachable = true
+                    if ack.accepted { self.coldWakeRetries = 0 }
                     if let updated = ack.updatedSnapshot {
                         self.applyReceivedSnapshot(updated, refetchesOpenChat: ack.sessionDetail == nil)
                         if let detail = ack.sessionDetail {
                             self.applyHydratedSessionDetail(detail, stamp: ack.detailStamp)
                         }
                     } else if !ack.accepted && allowColdWakeRetry {
-                        self.scheduleColdWakeRefreshRetry()
+                        self.scheduleColdWakeRefreshRetry(focusCascadeId: focusCascadeId)
                     }
                     self.refreshInitialSyncRunningState()
                 }
@@ -1723,7 +1177,7 @@ public final class WatchAppStore {
                     if let fallbackContext, (!self.hasSyncedFromPhone || fallbackContext.generatedAt > self.snapshot.generatedAt) {
                         self.applyReceivedSnapshot(fallbackContext)
                     } else if userInitiated {
-                        self.showToast(self.unreachableSyncToastMessage)
+                        self.showToast(PocketIonWords.noIPhone(self.language))
                     }
                     self.refreshInitialSyncRunningState()
                 }
@@ -1732,29 +1186,18 @@ public final class WatchAppStore {
         #else
         refreshInitialSyncRunningState()
         if userInitiated && hasSyncedFromPhone {
-            switch homeLinkState {
-            case .phoneUnreachable:
-                showToast("Open PocketIon on iPhone")
-            case .phoneNoNetwork:
-                showToast("iPhone has no network")
-            case .ok, .hostOffline:
-                showToast("Syncing with iPhone…")
-            }
+            showToast(homeLinkState.shortWords(language) ?? PocketIonWords.syncing(language))
         }
         #endif
     }
 
-    private var unreachableSyncToastMessage: String {
-        if phoneNeedsUnlockAfterReboot {
-            return "Unlock iPhone first"
+    /// The iPhone app was just started and has nothing to say yet. What the Watch shows stays until it has.
+    private func scheduleColdWakeRefreshRetry(focusCascadeId: String?) {
+        guard coldWakeRetries < Self.longestColdWakeInRetries else {
+            coldWakeRetries = 0
+            return
         }
-        if !isCompanionAppInstalled {
-            return "Install PocketIon on iPhone"
-        }
-        return "Open PocketIon on iPhone"
-    }
-
-    private func scheduleColdWakeRefreshRetry() {
+        coldWakeRetries += 1
         refreshRetryTask?.cancel()
         isColdWakeRetryPending = true
         refreshInitialSyncRunningState()
@@ -1763,8 +1206,7 @@ public final class WatchAppStore {
             guard !Task.isCancelled, let self else { return }
             self.isColdWakeRetryPending = false
             self.refreshInitialSyncRunningState()
-            guard !self.hasSyncedFromPhone else { return }
-            self.requestRefreshFromPhone(userInitiated: false, allowColdWakeRetry: false)
+            self.requestRefreshFromPhone(userInitiated: false, focusCascadeId: focusCascadeId)
         }
     }
 
@@ -1817,100 +1259,6 @@ public final class WatchAppStore {
         }
     }
 
-    // MARK: - Path A Watch -> iPhone Speech-to-Text Dispatch
-
-    private func dispatchCapturedAudioForTranscription(pcm: Data, purpose: WatchVoiceCapturePurpose) {
-        guard !isVerificationMode else { return }
-        let sessionId = activeVoiceSessionId ?? UUID().uuidString
-        activeVoiceSessionId = sessionId
-        voiceEngine.phase = .thinking
-
-        #if canImport(WatchConnectivity) && os(watchOS)
-        guard WCSession.isSupported() else {
-            voiceEngine.phase = .idle
-            launchNativeWatchDictationFallback()
-            return
-        }
-        let session = WCSession.default
-        guard session.activationState == .activated, session.isReachable else {
-            voiceEngine.phase = .idle
-            showToast("iPhone unreachable · tap to dictate")
-            launchNativeWatchDictationFallback()
-            return
-        }
-
-        let localeHint = Locale.preferredLanguages.first
-        if pcm.count <= WatchVoiceEngine.inlineMessageByteLimit {
-            let request = WatchVoiceAudioRequest(
-                sessionId: sessionId,
-                sampleRate: WatchVoiceEngine.defaultSampleRate,
-                pcm16MonoData: pcm,
-                localeHint: localeHint,
-                purpose: purpose,
-                isFinal: true
-            )
-            guard let payload = WatchConnectivityCodec.encodeVoiceAudioRequestPayload(request) else {
-                voiceEngine.phase = .idle
-                return
-            }
-            session.sendMessageNonisolated(
-                payload,
-                replyHandler: { [weak self] reply in
-                    let decoded = WatchConnectivityCodec.decodeVoiceTranscriptResponsePayload(reply)
-                    Task { @MainActor [weak self] in
-                        guard let self else { return }
-                        if let decoded {
-                            self.applyVoiceTranscriptResponse(decoded)
-                        } else {
-                            self.voiceEngine.phase = .idle
-                        }
-                    }
-                },
-                errorHandler: { [weak self] _ in
-                    Task { @MainActor [weak self] in
-                        guard let self else { return }
-                        self.voiceEngine.phase = .idle
-                        self.showToast("Transcription retry needed")
-                    }
-                }
-            )
-        } else if let wavURL = WatchVoiceEngine.writeTempWAVFile(pcmData: pcm, sampleRate: WatchVoiceEngine.defaultSampleRate) {
-            var metadata: [String: Any] = [
-                WatchConnectivityCodec.voiceAudioFileKindKey: true,
-                "sessionId": sessionId,
-                "purpose": purpose.rawValue
-            ]
-            if let localeHint {
-                metadata["localeHint"] = localeHint
-            }
-            session.transferFile(wavURL, metadata: metadata)
-        } else {
-            voiceEngine.phase = .idle
-        }
-        #endif
-    }
-
-    fileprivate func applyVoiceTranscriptResponse(_ response: WatchVoiceTranscriptResponse) {
-        guard activeVoiceSessionId == nil || response.sessionId == activeVoiceSessionId else { return }
-        voiceEngine.phase = .idle
-        isVoiceListening = false
-
-        if let errorMsg = response.errorMessage, response.committedText.isEmpty {
-            showToast(errorMsg)
-            return
-        }
-
-        let cleaned = response.committedText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !cleaned.isEmpty {
-            if voiceCommittedText.isEmpty {
-                voiceCommittedText = cleaned
-            } else {
-                voiceCommittedText += " " + cleaned
-            }
-            voicePartialWord = response.partialText
-        }
-    }
-
     // MARK: - WatchConnectivity Session Management
 
     private func activateWatchConnectivity() {
@@ -1945,9 +1293,12 @@ public final class WatchAppStore {
         guard !isVerificationMode else {
             return WatchCommandAck(accepted: true)
         }
-        let unreachableReason = command.kind.requiresLivePathOnly
-            ? "Needs iPhone to approve"
-            : "iPhone not connected"
+        let unreachableReason = switch command.kind {
+        case .answerQuestion: PocketIonWords.needsIPhoneToAnswer(language)
+        case let kind where kind.requiresLivePathOnly: PocketIonWords.needsIPhoneToApprove(language)
+        default: PocketIonWords.noIPhone(language)
+        }
+        let notSent = PocketIonWords.notSent(language)
         #if canImport(WatchConnectivity) && os(watchOS)
         guard WCSession.isSupported() else {
             return WatchCommandAck(accepted: false, reason: unreachableReason)
@@ -1957,7 +1308,7 @@ public final class WatchAppStore {
             return WatchCommandAck(accepted: false, reason: unreachableReason)
         }
         guard let data = WatchConnectivityCodec.encodeCommand(command) else {
-            return WatchCommandAck(accepted: false, reason: "Not sent · Try again")
+            return WatchCommandAck(accepted: false, reason: notSent)
         }
         let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
         return await withCheckedContinuation { continuation in
@@ -1968,7 +1319,7 @@ public final class WatchAppStore {
                     continuation.resume(returning: ack)
                 },
                 errorHandler: { _ in
-                    continuation.resume(returning: WatchCommandAck(accepted: false, reason: "Not sent · Try again"))
+                    continuation.resume(returning: WatchCommandAck(accepted: false, reason: notSent))
                 }
             )
         }
@@ -1978,7 +1329,7 @@ public final class WatchAppStore {
     }
 
     /// Sends a message-class command (`sendVoiceReply`, `createVoiceTask`) that is allowed to queue via `transferUserInfo`.
-    private func sendQueuedMessageCommand(_ command: WatchRemoteCommand) {
+    func sendQueuedMessageCommand(_ command: WatchRemoteCommand) {
         guard !isVerificationMode else { return }
         #if canImport(WatchConnectivity) && os(watchOS)
         guard WCSession.isSupported() else { return }
@@ -2005,58 +1356,61 @@ public final class WatchAppStore {
         #endif
     }
 
-    private static func sentBubble(for command: WatchRemoteCommand) -> WatchChatBubbleItem {
-        WatchChatBubbleItem(id: "sent-\(command.id)", isUser: true, isVoiceInput: true, text: command.text ?? "")
-    }
-
-    private static func placeholderTaskId(for command: WatchRemoteCommand) -> String {
-        "cas-watch-\(command.id.prefix(6).lowercased())"
-    }
-
     /// iPhone's answer to a reply or a new task.
     func handleMessageAck(_ ack: WatchCommandAck, for command: WatchRemoteCommand) {
-        if !ack.accepted {
-            keepUnsentMessage(command, as: .failed)
+        if ack.accepted {
+            WatchHaptics.success()
+        } else {
+            keepUnsentMessage(command, as: .notSent)
             WatchHaptics.failure()
-            showToast(ack.reason ?? "Not sent · Try again")
+            showToast(ack.reason ?? PocketIonWords.notSent(language))
         }
         if let updated = ack.updatedSnapshot { applyReceivedSnapshot(updated) }
     }
 
-    /// Takes back "Sent": the message stays on the Watch as queued or as "Not sent · Send again".
-    func keepUnsentMessage(_ command: WatchRemoteCommand, as state: WatchQueuedDeliveryState) {
-        if let idx = queuedMessages.firstIndex(where: { $0.commandId == command.id }) {
-            queuedMessages[idx].state = state
-        } else {
-            let isNewTask = command.kind == .createVoiceTask
-            let bubbleId = Self.sentBubble(for: command).id
-            let cascadeId = isNewTask ? Self.placeholderTaskId(for: command) : command.cascadeId ?? ""
-            let text = command.text ?? ""
-            let title = isNewTask
-                ? WatchRemoteCommand.derivedTaskTitle(from: text)
-                : session(for: cascadeId)?.title ?? ""
-            queuedMessages.append(WatchLocalQueuedMessage(
-                commandId: command.id,
-                cascadeId: cascadeId,
-                deviceId: command.deviceId,
-                isNewTask: isNewTask,
-                title: title,
-                text: text,
-                createdAt: command.createdAt,
-                state: state,
-                rowReason: WatchLinkState.phoneUnreachable.queuedRowSuffix,
-                bubbleReason: WatchLinkState.phoneUnreachable.queuedBubbleSuffix
-            ))
-            if isNewTask {
-                snapshot.sessions.removeAll { $0.cascadeId == cascadeId }
-            } else if let idx = snapshot.sessions.firstIndex(where: { $0.cascadeId == cascadeId }) {
-                snapshot.sessions[idx].recentMessages.removeAll { $0.id == bubbleId }
-                transcripts[cascadeId] = transcripts[cascadeId]?.removingEcho(id: bubbleId)
-            }
-            persistCachedSnapshot()
+    /// Shows a message in the conversation before the iPhone has it.
+    func echo(_ bubble: WatchChatBubbleItem, in cascadeId: String) {
+        if let idx = snapshot.sessions.firstIndex(where: { $0.cascadeId == cascadeId }) {
+            snapshot.sessions[idx].recentMessages.append(bubble)
+            snapshot.sessions[idx].status = .running
+            snapshot.sessions[idx].statusSubtitle = "Running"
         }
-        persistQueuedMessages()
-        scheduleQueueExpiryCheckIfNeeded()
+        echoSentMessage(bubble, in: cascadeId)
+        persistCachedSnapshot()
+    }
+
+    /// The last step of a conversation the Watch has seen.
+    func lastStepIndex(of cascadeId: String) -> Int? {
+        session(for: cascadeId).flatMap { displayedMessages(for: $0).compactMap(\.stepIndex).max() }
+    }
+
+    /// Takes the echo back: the message stays on the Watch as queued or as "Not sent · Send again".
+    func keepUnsentMessage(_ command: WatchRemoteCommand, as stage: WatchOutgoingStage) {
+        let reason = PocketIonWords.forIPhone(language)
+        if let known = queuedMessages.first(where: { $0.commandId == command.id }) {
+            return keepMessages(queuedMessages.replacing(known.moved(to: stage, waitingFor: reason)))
+        }
+        guard let cascadeId = command.cascadeId else { return }
+        let text = command.text ?? ""
+        keepMessages(queuedMessages + [WatchLocalQueuedMessage(
+            commandId: command.id,
+            cascadeId: cascadeId,
+            deviceId: session(for: cascadeId)?.hostId,
+            isNewTask: false,
+            title: session(for: cascadeId)?.title ?? "",
+            text: text,
+            createdAt: command.createdAt,
+            stage: stage,
+            rowReason: reason,
+            bubbleReason: reason,
+            lastStepIndex: lastStepIndex(of: cascadeId)
+        )])
+        let bubbleId = "sent-\(command.id)"
+        if let idx = snapshot.sessions.firstIndex(where: { $0.cascadeId == cascadeId }) {
+            snapshot.sessions[idx].recentMessages.removeAll { $0.id == bubbleId }
+        }
+        transcripts[cascadeId] = transcripts[cascadeId]?.removingEcho(id: bubbleId)
+        persistCachedSnapshot()
     }
 
     /// Returns whether watchOS has taken the command: it will arrive, or was dropped because it can't wait.
@@ -2089,13 +1443,13 @@ public final class WatchAppStore {
         #endif
     }
 
-    fileprivate func applyReceivedSnapshot(_ nextSnapshot: WatchCompanionSnapshot, refetchesOpenChat: Bool = true) {
+    func applyReceivedSnapshot(_ nextSnapshot: WatchCompanionSnapshot, refetchesOpenChat: Bool = true) {
         guard !isVerificationMode else { return }
         if hasSyncedFromPhone && nextSnapshot.generatedAt < snapshot.generatedAt {
             return
         }
         let previousById = Dictionary(uniqueKeysWithValues: snapshot.sessions.map { ($0.cascadeId, $0) })
-        let hadPriorSync = hasSyncedFromPhone
+        let hadNoNetwork = !hasSyncedFromPhone || !snapshot.phoneOnline
         let viewedChatCascadeIds = refetchesOpenChat ? openCascadeIds : []
 
         var mergedSnapshot = nextSnapshot
@@ -2109,9 +1463,7 @@ public final class WatchAppStore {
             }
             // Preserve Watch-hydrated details across lightweight background pushes so the open
             // chat screen never flashes blank; re-fetch if step/status advanced while viewing.
-            mergedSnapshot.sessions[idx].recentMessages = previous.recentMessages
-            mergedSnapshot.sessions[idx].artifactSummary = previous.artifactSummary
-            mergedSnapshot.sessions[idx].changes = previous.changes
+            mergedSnapshot.sessions[idx] = incoming.keepingDetails(of: previous)
             let unchangedProgress = previous.status == incoming.status
                 && previous.currentStepIndex == incoming.currentStepIndex
                 && previous.totalSteps == incoming.totalSteps
@@ -2128,9 +1480,23 @@ public final class WatchAppStore {
             )
         }
 
+        if hasSyncedFromPhone {
+            let asksNow = mergedSnapshot.sessions.contains {
+                $0.status == .waitingApproval && previousById[$0.cascadeId].map { $0.status != .waitingApproval } == true
+            }
+            // Not into a recording: the microphone would hear it.
+            if asksNow, isSceneActive, !voice.isSpeaking { WatchHaptics.notification() }
+            say(WatchSpokenStatus.news(from: snapshot.sessions, to: mergedSnapshot.sessions, mergedSnapshot.language))
+        }
         self.hasSyncedFromPhone = true
         self.lastSnapshotAppliedAt = Date()
         self.snapshot = mergedSnapshot
+        for cascadeId in openCascadeIds where !mergedSnapshot.sessions.contains(where: { $0.cascadeId == cascadeId }) {
+            // Being read, and no longer among the latest ones. Nothing about it comes by itself anymore.
+            guestSessions[cascadeId] = guestSessions[cascadeId] ?? previousById[cascadeId]
+            let isMoving = [.running, .waitingApproval].contains(guestSessions[cascadeId]?.status ?? .idle)
+            if isMoving, viewedChatCascadeIds.contains(cascadeId) { refreshViewedCascadeIds.append(cascadeId) }
+        }
         if isSceneActive { markOpenConversationRead() }
         if mergedSnapshot.showsAllHosts != true,
            mergedSnapshot.activeDeviceKind != .allHosts,
@@ -2157,126 +1523,28 @@ public final class WatchAppStore {
                 activeApprovalSheet = nil
             }
         }
-        reconcileQueuedMessages(against: mergedSnapshot)
+        keepMessages(queuedMessages.settled(with: mergedSnapshot, language))
         sweepExpiredQueuedMessages()
+        if hadNoNetwork, mergedSnapshot.phoneOnline { sendWaitingSound() }
         persistCachedSnapshot()
 
         for cid in refreshViewedCascadeIds {
             requestSessionDetailIfNeeded(for: cid, force: true)
-        }
-
-        // Concise spoken feedback ONLY when Watch is actively foregrounded so background
-        // `applicationContext` deliveries never wake `AVAudioSession` or speak unexpectedly.
-        if isSceneActive && hadPriorSync && voiceEngine.phase == .idle && !isVoiceSheetPresented {
-            for updated in mergedSnapshot.sessions {
-                let prior = previousById[updated.cascadeId]?.status
-                if prior == .running && (updated.status == .done || updated.status == .waitingApproval),
-                   let summary = WatchSpokenSummaryFormatter.sessionUpdateSummary(for: updated) {
-                    voiceEngine.speakSummary(summary, isVerificationMode: false)
-                    break
-                }
-            }
-        }
-    }
-
-    /// Reconciles Watch-local queued messages against iPhone-reported outbox status and confirmed bubbles.
-    public func reconcileQueuedMessages(against nextSnapshot: WatchCompanionSnapshot) {
-        guard !queuedMessages.isEmpty else { return }
-        let statusByCommandId = Dictionary(
-            uniqueKeysWithValues: nextSnapshot.queuedMessageStatuses.map { ($0.commandId, $0) }
-        )
-        var changed = false
-        var remaining: [WatchLocalQueuedMessage] = []
-
-        for var item in queuedMessages {
-            if let reported = statusByCommandId[item.commandId] {
-                switch reported.state {
-                case .delivered:
-                    changed = true
-                    continue
-                case .failed:
-                    if item.state != .failed {
-                        item.state = .failed
-                        changed = true
-                    }
-                    remaining.append(item)
-                    continue
-                case .queued:
-                    let updatedReason = !nextSnapshot.phoneOnline
-                        ? "No network"
-                        : "\(nextSnapshot.activeDeviceName) offline"
-                    if item.bubbleReason != updatedReason || item.rowReason != updatedReason {
-                        item.bubbleReason = updatedReason
-                        item.rowReason = updatedReason
-                        changed = true
-                    }
-                    remaining.append(item)
-                    continue
-                }
-            }
-
-            // Also resolve when the confirmed snapshot already contains the sent message / created session.
-            let cleanedText = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if item.isNewTask {
-                if nextSnapshot.sessions.contains(where: { session in
-                    session.title.caseInsensitiveCompare(item.title) == .orderedSame
-                        || session.recentMessages.contains(where: {
-                            $0.isUser && $0.deliveryState == nil && $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == cleanedText
-                        })
-                }) {
-                    changed = true
-                    continue
-                }
-            } else if let matchedSession = nextSnapshot.sessions.first(where: { $0.cascadeId == item.cascadeId }) {
-                if matchedSession.recentMessages.contains(where: {
-                    $0.isUser && $0.deliveryState == nil && $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == cleanedText
-                }) {
-                    changed = true
-                    continue
-                }
-                if matchedSession.recentMessages.contains(where: {
-                    $0.isUser && $0.deliveryState == .failed && $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == cleanedText
-                }) {
-                    item.state = .failed
-                    changed = true
-                }
-            }
-
-            remaining.append(item)
-        }
-
-        if changed {
-            queuedMessages = remaining
-            persistQueuedMessages()
-            scheduleQueueExpiryCheckIfNeeded()
         }
     }
 
     /// Expires queued Watch messages older than 15 minutes, cancelling pending `WCSession` transfers
     /// so stale replies are never delivered silently later.
     public func sweepExpiredQueuedMessages(now: Date = Date()) {
-        guard !queuedMessages.isEmpty else { return }
-        var changed = false
-        for idx in queuedMessages.indices {
-            guard queuedMessages[idx].state == .queued else { continue }
-            if now.timeIntervalSince(queuedMessages[idx].createdAt) >= WatchRemoteCommand.messageQueueMaxAgeSeconds {
-                let expiredId = queuedMessages[idx].commandId
-                queuedMessages[idx].state = .failed
-                cancelOutstandingUserInfoTransfer(commandId: expiredId)
-                changed = true
-            }
-        }
-        if changed {
-            persistQueuedMessages()
-        }
+        let result = queuedMessages.expiring(at: now)
+        result.expired.forEach(cancelTransfers)
+        keepMessages(result.messages)
     }
 
-    private func scheduleQueueExpiryCheckIfNeeded() {
+    func scheduleQueueExpiryCheckIfNeeded() {
         queueExpiryTask?.cancel()
-        guard !isVerificationMode else { return }
-        let activeQueued = queuedMessages.filter { $0.state == .queued }
-        guard let earliest = activeQueued.map(\.createdAt).min() else { return }
-        let remaining = max(1.0, WatchRemoteCommand.messageQueueMaxAgeSeconds - Date().timeIntervalSince(earliest))
+        guard !isVerificationMode, let end = queuedMessages.nextEnd else { return }
+        let remaining = max(1, end.timeIntervalSinceNow)
         queueExpiryTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(remaining))
             guard !Task.isCancelled, let self else { return }
@@ -2285,27 +1553,13 @@ public final class WatchAppStore {
         }
     }
 
-    private func cancelOutstandingUserInfoTransfer(commandId: String) {
-        #if canImport(WatchConnectivity) && os(watchOS)
-        guard WCSession.isSupported() else { return }
-        let session = WCSession.default
-        guard session.activationState == .activated else { return }
-        for transfer in session.outstandingUserInfoTransfers {
-            if let cmd = WatchConnectivityCodec.decodeCommandPayload(transfer.userInfo),
-               cmd.id == commandId {
-                transfer.cancel()
-            }
-        }
-        #endif
-    }
-
     // MARK: - Local Snapshot Cache + Queued Messages + Complication Mirror
 
-    private func persistQueuedMessages() {
+    func persistQueuedMessages() {
         guard !isVerificationMode else { return }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        if let data = try? encoder.encode(queuedMessages) {
+        if let data = try? encoder.encode(queuedMessages.worthKeeping) {
             UserDefaults.standard.set(data, forKey: Self.queuedMessagesDefaultsKey)
         }
     }
@@ -2316,7 +1570,7 @@ public final class WatchAppStore {
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return (try? decoder.decode([WatchLocalQueuedMessage].self, from: data)) ?? []
+        return ((try? decoder.decode([WatchLocalQueuedMessage].self, from: data)) ?? []).worthKeeping
     }
 
     private static let statusComplicationKind = "dev.antigravity.watch.status"
@@ -2495,7 +1749,7 @@ private final class WatchSessionDelegateProxy: NSObject, WCSessionDelegate, @unc
                     companionInstalled: companionInstalled,
                     needsUnlockAfterReboot: needsUnlock
                 )
-                weakStore.applyVoiceTranscriptResponse(transcript)
+                weakStore.receive(transcript)
             }
             return
         }
@@ -2513,11 +1767,17 @@ private final class WatchSessionDelegateProxy: NSObject, WCSessionDelegate, @unc
         }
     }
 
+    /// What the iPhone made of a recording, when the Watch was out of reach in between.
+    nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+        guard let transcript = WatchConnectivityCodec.decodeVoiceTranscriptResponsePayload(userInfo) else { return }
+        let weakStore = store
+        Task { @MainActor in weakStore?.receive(transcript) }
+    }
+
     nonisolated func session(_ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: (any Error)?) {
-        let fileURL = fileTransfer.file.fileURL
-        if fileURL.lastPathComponent.hasPrefix("pocketion-watch-tx-") {
-            try? FileManager.default.removeItem(at: fileURL)
-        }
+        guard error != nil, let note = fileTransfer.file.metadata.flatMap(WatchVoiceFileNote.init) else { return }
+        let weakStore = store
+        Task { @MainActor in weakStore?.fileFailed(note.sessionId) }
     }
 }
 

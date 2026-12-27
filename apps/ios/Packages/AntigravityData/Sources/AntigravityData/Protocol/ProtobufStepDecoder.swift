@@ -2305,7 +2305,8 @@ public enum ProtobufStepCodec {
                         question: entryQuestion,
                         options: opts,
                         isMultiSelect: multi,
-                        optionIdByLabel: optIdByLabel
+                        optionIdByLabel: optIdByLabel,
+                        questionCount: extractRepeatedMessageField(nested, targetField: 1).count
                     )
                 } else {
                     let q = extractStringField(nested, targetField: 1) ?? "Clarification needed"

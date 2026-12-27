@@ -66,6 +66,10 @@ public enum WatchTheme {
     // 3. Platter — rows, cards, commands (pressed: 16%)
     public static let platter = Color.white.opacity(0.11)
     public static let platterPressed = Color.white.opacity(0.16)
+    /// A button that can't be pressed now, and says why.
+    static let locked = Color.white.opacity(0.08)
+    /// Behind the glyph of a computer or a file.
+    public static let tile = Color.white.opacity(WatchKitTokenSpec.tileOpacity)
 
     // 4. Glass — the control row and Deny (10% -> 4% gradient + crisp border/specular)
     public static let glass = LinearGradient(
@@ -75,6 +79,11 @@ public enum WatchTheme {
     )
     public static let glassBorder = Color.white.opacity(0.13)
     public static let glassSpecular = Color.white.opacity(0.20)
+
+    /// The backdrop behind the control row: the ring around a dot is cut out of it.
+    static let backdropEdge = hex(0x1B1E26)
+    /// The dot of a state nobody knows yet.
+    static let greyDot = hex(0x808288)
 
     // 5. Backdrop — one gradient, pure black from the middle down (#1E2433 -> #0B0D12 -> #000000)
     public static let backdrop = RadialGradient(
@@ -150,14 +159,19 @@ public enum WatchTypeStyle: String, CaseIterable, Sendable {
 }
 
 public enum WatchTypography {
-    /// True on 40–42 mm Apple Watch displays (< 184 pt wide).
-    public static var isCompactWatch: Bool {
+    public static var screenWidth: CGFloat {
         #if os(watchOS)
-        WKInterfaceDevice.current().screenBounds.width < 184
+        WKInterfaceDevice.current().screenBounds.width
         #else
-        false
+        208
         #endif
     }
+
+    /// True on 40–42 mm Apple Watch displays (< 184 pt wide).
+    public static var isCompactWatch: Bool { screenWidth < 184 }
+
+    /// How far words may shrink before they are cut. On 40 mm those of 14 pt are then still 12.
+    public static let shrink: CGFloat = 0.86
 
     /// System Dynamic Type fonts for inline `Text` concatenation where a view modifier cannot be applied.
     public static let read = Font.body
@@ -178,9 +192,10 @@ public struct WatchFontModifier: ViewModifier {
     public init(
         _ style: WatchTypeStyle,
         weight: Font.Weight? = nil,
+        scale: CGFloat = 1,
         compact: Bool = WatchTypography.isCompactWatch
     ) {
-        let base = style.baseSize(compact: compact)
+        let base = style.baseSize(compact: compact) * scale
         self._scaledSize = ScaledMetric(wrappedValue: base, relativeTo: style.relativeTextStyle)
         self.weight = weight ?? style.defaultWeight
         self.design = style.design
@@ -191,10 +206,33 @@ public struct WatchFontModifier: ViewModifier {
     }
 }
 
+/// Where room is short, on the smallest Watches and with large text, a name shrinks a little before it is cut.
+private struct WatchShrinkingName: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var textSize
+    @ScaledMetric(relativeTo: .footnote) private var percent: CGFloat = 100
+    /// For a name that has no second line: what is whole at the normal text size is whole at every size.
+    let toNormalSize: Bool
+
+    func body(content: Content) -> some View {
+        let isShort = WatchTypography.isCompactWatch || textSize.isAccessibilitySize
+        let least = isShort ? WatchTypography.shrink : 1
+        content.minimumScaleFactor(toNormalSize ? min(least, 100 / max(100, percent)) : least)
+    }
+}
+
+public extension Image {
+    /// A sign in the size the boards draw it. The 12 pt floor is for words.
+    func watchSign(_ size: CGFloat, weight: Font.Weight = .semibold) -> some View {
+        font(.system(size: size, weight: weight))
+    }
+}
+
 public extension View {
+    func watchShrinkingName(toNormalSize: Bool = false) -> some View { modifier(WatchShrinkingName(toNormalSize: toNormalSize)) }
+
     /// Applies a Dynamic Type Watch v4 kit text style (`read`, `act`, `glance`, `mono`).
-    func watchFont(_ style: WatchTypeStyle, weight: Font.Weight? = nil) -> some View {
-        modifier(WatchFontModifier(style, weight: weight))
+    func watchFont(_ style: WatchTypeStyle, weight: Font.Weight? = nil, scale: CGFloat = 1) -> some View {
+        modifier(WatchFontModifier(style, weight: weight, scale: scale))
     }
 }
 
@@ -225,9 +263,13 @@ public enum WatchMetrics {
     public static let commandCorner: CGFloat = 12
 
     // Frame band coordinates
-    public static let clockBandY: CGFloat = 10
-    public static let controlRowY: CGFloat = 34
-    public static let contentStartY: CGFloat = controlRowY + control + group // 82
+    public static let clockBandY = CGFloat(WatchKitTokenSpec.clockBandY)
+    public static let controlRowY = CGFloat(WatchKitTokenSpec.controlRowY)
+    public static let contentStartY = CGFloat(WatchKitTokenSpec.contentStartY)
+    public static let pageNameMaxWidth = CGFloat(WatchKitTokenSpec.pageNameMaxWidth)
+    public static let rowMarkGap = CGFloat(WatchKitTokenSpec.rowMarkGap)
+    /// Between the two lines of a row. The system's lines are a little taller than the boards'.
+    public static let rowLineGap: CGFloat = 1
 }
 
 // MARK: - Watch v4 Motion (`WatchMotion`)
@@ -239,7 +281,7 @@ public enum WatchMotion {
     public static let fade = Animation.easeOut(duration: 0.20)
 
     public static let pressScale: CGFloat = 0.965
-    public static let ringSpinDuration: Double = 1.0
+    public static let ringSpinDuration: Double = PocketIonSpec.Motion.Ring.turn
     public static let waveformFPS: Double = 30.0
     public static let holdToAllowDuration: TimeInterval = 0.85
 
@@ -254,9 +296,9 @@ public enum WatchMotion {
 /// Semantic watchOS haptics:
 /// - `notification`: something needs you
 /// - `start` / `stop`: recording starts / stops
-/// - `click`: progress ticks while holding to allow; finger leaving or re-entering Hold to speak
-/// - `success` / `failure`: allowed, sent / not sent, can't reach
-/// Never play haptics on ordinary taps or navigation.
+/// - `click`: progress ticks while holding to allow; finger leaving or re-entering Hold to speak; a switch
+/// - `success` / `failure`: allowed, sent / not sent
+/// Never on ordinary taps or navigation, and not for a tap that can't work now: that one says why. One per act.
 public enum WatchHaptics {
     public static func notification() {
         #if os(watchOS)
@@ -307,11 +349,8 @@ public struct WatchPrimaryDoubleTapModifier: ViewModifier {
 
     public func body(content: Content) -> some View {
         #if os(watchOS)
-        if enabled {
-            content.handGestureShortcut(.primaryAction)
-        } else {
-            content
-        }
+        // One view for both states: two would take the button away from under a finger that holds it.
+        content.handGestureShortcut(.primaryAction, isEnabled: enabled)
         #else
         content
         #endif

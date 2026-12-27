@@ -85,15 +85,17 @@ final class WatchKitTokenSpecTests: XCTestCase {
             "platter": 18.0,
             "command": 12.0,
         ])
-        XCTAssertEqual(WatchKitTokenSpec.clockBandY, 10.0)
-        XCTAssertEqual(WatchKitTokenSpec.controlRowY, 34.0)
+        XCTAssertEqual(WatchKitTokenSpec.clockBandY, 16.5)
+        XCTAssertEqual(WatchKitTokenSpec.controlRowY, 40.0)
         XCTAssertEqual(
             WatchKitTokenSpec.contentStartY,
             WatchKitTokenSpec.controlRowY
                 + (WatchKitTokenSpec.heights["control"] ?? 0)
                 + (WatchKitTokenSpec.gaps["group"] ?? 0)
         )
-        XCTAssertEqual(WatchKitTokenSpec.contentStartY, 82.0)
+        XCTAssertEqual(WatchKitTokenSpec.contentStartY, 88.0)
+        XCTAssertEqual(WatchKitTokenSpec.pageNameMaxWidth, 112.0)
+        XCTAssertEqual(WatchKitTokenSpec.rowMarkGap, 9.0)
     }
 
     func testMotionCurvesAndLoopConstantsBudget() {

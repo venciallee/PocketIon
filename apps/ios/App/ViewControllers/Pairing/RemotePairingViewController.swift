@@ -550,7 +550,7 @@ public struct RemotePairingViewController: View {
         PocketIonPageBar(title: lang.t("Settings", "设置")) {
             AntigravityBackButton(
                 diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                accessibilityLabel: lang.t("Back", "返回"),
+                accessibilityLabel: PocketIonWords.back(lang),
                 accessibilityIdentifier: "btn-settings-back"
             ) {
                 if let onBack {
@@ -577,7 +577,7 @@ public struct RemotePairingViewController: View {
                 .padding(.trailing, PocketIonSpacing.rowLeadToTextGap)
 
             VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                Text(lang.t("Computers", "电脑"))
+                Text(PocketIonWords.computers(lang))
                     .pocketIonFont(.calloutSemibold, maxPointSize: 20)
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .lineLimit(1)
@@ -735,7 +735,7 @@ public struct RemotePairingViewController: View {
     private func settingsSubpageView(for subpage: SettingsSubpage) -> some View {
         let title: String = {
             switch subpage {
-            case .hosts: return lang.t("Computers", "电脑")
+            case .hosts: return PocketIonWords.computers(lang)
             case .appearance: return lang.t("Appearance", "外观")
             case .language: return lang.t("Language", "语言")
             case .permissions: return lang.t("Permissions", "权限")
@@ -777,7 +777,7 @@ public struct RemotePairingViewController: View {
             PocketIonPageBar(title: title, keepsButtonsBesideSystemBar: true) {
                 AntigravityBackButton(
                     diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    accessibilityLabel: lang.t("Back", "返回"),
+                    accessibilityLabel: PocketIonWords.back(lang),
                     accessibilityIdentifier: "btn-settings-subpage-back"
                 ) {
                     activeSubpage = nil
@@ -853,7 +853,7 @@ public struct RemotePairingViewController: View {
         }
 
         // 1. Hosts Section Eyebrow
-        PocketIonSectionEyebrow(lang.t("Computers", "电脑")) {
+        PocketIonSectionEyebrow(PocketIonWords.computers(lang)) {
             HostsRefreshButton(store: store, lang: lang)
         }
 

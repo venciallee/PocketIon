@@ -31,6 +31,7 @@ struct WatchCachedText: View {
     var separator = " · "
     var showsAge = true
     @Environment(PageNow.self) private var pageNow: PageNow?
+    @Environment(\.watchLanguage) private var language
 
     var body: some View {
         let page = pageNow ?? PageNow()
@@ -41,7 +42,7 @@ struct WatchCachedText: View {
 
     private func text(_ page: PageNow, _ style: PocketIonTime.Style) -> String {
         guard showsAge,
-              let age = snapshot.cachedAgeLabel(now: page.now, timeZone: page.timeZone, style: style) else {
+              let age = snapshot.cachedAgeLabel(now: page.now, timeZone: page.timeZone, style: style, language) else {
             return words
         }
         return words + separator + age

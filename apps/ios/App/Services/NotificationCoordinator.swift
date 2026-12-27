@@ -73,7 +73,7 @@ public final class NotificationCoordinator: NSObject {
             identifier: WatchConnectivityCodec.replyVoiceActionIdentifier,
             title: lang.t("Reply by voice", "语音回复"),
             options: [],
-            textInputButtonTitle: lang.t("Send", "发送"),
+            textInputButtonTitle: PocketIonWords.send(lang),
             textInputPlaceholder: lang.t("Say what to do…", "说说要做什么…")
         )
         let approvalCategory = UNNotificationCategory(
@@ -151,34 +151,26 @@ public final class NotificationCoordinator: NSObject {
             }
             info["totalSteps"] = max(event.totalSteps, summary?.totalSteps ?? 1, waitingStep?.stepIndex ?? 1)
             let permSpec = waitingStep?.effectiveRequestedInteraction?.permission
-            let lowerPermAction = permSpec?.action.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+            let wholeCommand = WatchAskProjector.command(in: waitingStep)
+            let ask = WatchAskProjector.ask(in: waitingStep, lang)
+            // The same question as on the page of the Watch. The agent's own words come only when there is none.
             let dynamicPromptTitle: String = {
-                if let desc = permSpec?.actionDescription?.trimmingCharacters(in: .whitespacesAndNewlines), !desc.isEmpty {
-                    return desc
-                }
-                if lowerPermAction == "execute_url" {
+                if wholeCommand != nil { return PocketIonWords.runThisCommand(lang) }
+                let description = WatchAskProjector.trimmed(permSpec?.actionDescription)
+                let action = WatchAskProjector.trimmed(permSpec?.action)?.lowercased()
+                if action == "execute_url", description == nil {
                     return lang.t("Allow executing actions on this URL?", "允许在此网址执行操作？")
                 }
-                if lowerPermAction == "unsandboxed" {
-                    return lang.t("Allow running outside sandbox?", "允许在沙箱外运行此命令？")
-                }
-                if waitingStep?.runCommand != nil || lowerPermAction == "command" {
-                    return lang.t("Run this command?", "运行此命令？")
-                }
-                return PocketIonConversationState.needsYou.word(lang) ?? ""
+                return ask?.question ?? description ?? PocketIonConversationState.needsYou.word(lang) ?? ""
             }()
             info["promptTitle"] = dynamicPromptTitle
-            let wholeCommand: String? = [
-                waitingStep?.runCommand?.proposedCommandLine,
-                waitingStep?.runCommand?.commandLine
-            ]
-            .compactMap { $0 }
-            .first(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
             if let wholeCommand {
                 info["commandLine"] = wholeCommand
                 info["isWholeCommand"] = true
             } else {
-                info["commandLine"] = waitingStep.flatMap { WaitingInteractionPreviewFormatter.formatPreview(step: $0) }
+                if let ask { info.merge(WatchConnectivityCodec.notificationUserInfo(for: ask.subject)) { $1 } }
+                info["commandLine"] = ask?.text
+                    ?? waitingStep.flatMap { WaitingInteractionPreviewFormatter.formatPreview(step: $0) }
                     ?? event.pendingActionPreview
                     ?? summary?.pendingInteractionTitle
                     ?? event.body

@@ -580,9 +580,9 @@ private fun MentionCandidateRow(
 private fun mentionKind(category: ContextCandidateCategory): String = when (category) {
     ContextCandidateCategory.FILES -> tr("File", "文件")
     ContextCandidateCategory.FOLDER -> tr("Folder", "文件夹")
-    ContextCandidateCategory.MENTIONS -> tr("Conversation", "对话")
+    ContextCandidateCategory.MENTIONS -> UeWords.conversation(LocalAppLanguage.current)
     ContextCandidateCategory.RULES -> tr("Rule", "规则")
-    ContextCandidateCategory.PLUGINS, ContextCandidateCategory.DRIVE -> tr("Plugin", "插件")
+    ContextCandidateCategory.PLUGINS, ContextCandidateCategory.DRIVE -> UeWords.pluginCard(LocalAppLanguage.current)
     ContextCandidateCategory.ACTIONS -> tr("Command", "命令")
     ContextCandidateCategory.SKILLS -> tr("Skill", "技能")
 }
@@ -592,7 +592,7 @@ private fun mentionKind(category: ContextCandidateCategory): String = when (cate
 private fun MentionGoogleDriveRow(isHighlighted: Boolean, onClick: () -> Unit) {
     PocketIonSuggestionRow(
         title = AnnotatedString("Google Drive"),
-        kind = tr("Plugin", "插件"),
+        kind = UeWords.pluginCard(LocalAppLanguage.current),
         line = tr("Search files with @drive: or paste Drive links", "使用 @drive: 搜索文件或粘贴 Drive 链接"),
         isHighlighted = isHighlighted,
         onClick = onClick,

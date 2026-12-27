@@ -959,7 +959,7 @@ private fun MarkdownBlockItem(
                 ) {
                     Icon(
                         imageVector = SolidGlyphs.Puzzle,
-                        contentDescription = tr("Plugin", "插件"),
+                        contentDescription = UeWords.pluginCard(LocalAppLanguage.current),
                         tint = colors.accentPeriwinkle,
                         modifier = Modifier.size(20.dp),
                     )

@@ -459,7 +459,7 @@ public struct TurnDiffReviewViewController: View {
         ) {
             AntigravityBackButton(
                 diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                accessibilityLabel: lang.t("Back", "返回"),
+                accessibilityLabel: PocketIonWords.back(lang),
                 accessibilityIdentifier: "btn-back-from-diff"
             ) {
                 store.currentRoute = .chatAndComposer

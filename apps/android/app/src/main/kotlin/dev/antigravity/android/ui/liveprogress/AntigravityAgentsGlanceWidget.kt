@@ -152,7 +152,7 @@ internal fun buildGlanceWidgetPresentation(
         val state = summary.conversationState(isConnected = online)
         glanceRow(
             cascadeId = summary.cascadeId,
-            title = summary.title.ifBlank { language.t("Conversation", "对话") },
+            title = summary.title.ifBlank { UeWords.conversation(language) },
             state = state,
             isGrey = state.hasGreyMark(isConnected = online),
             stepRatio = if (summary.totalSteps > 0) {

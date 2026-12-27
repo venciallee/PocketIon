@@ -279,11 +279,12 @@ struct WidgetTimeTests {
     @Test("The Watch says how old its data is")
     func watchAge() throws {
         let snapshot = WatchVerificationFixtures.makeSnapshot(for: .sessions, ageMinutes: 8, now: now)
-        #expect(snapshot.cachedAgeLabel(now: now, timeZone: utc) == "8m ago")
-        #expect(snapshot.cachedAgeLabel(now: now.addingTimeInterval(60), timeZone: utc) == "9m ago")
-        #expect(snapshot.cachedAgeLabel(now: now, timeZone: utc, style: .voice) == "8 minutes ago")
+        #expect(snapshot.cachedAgeLabel(now: now, timeZone: utc, .english) == "8m ago")
+        #expect(snapshot.cachedAgeLabel(now: now.addingTimeInterval(60), timeZone: utc, .english) == "9m ago")
+        #expect(snapshot.cachedAgeLabel(now: now, timeZone: utc, style: .voice, .english) == "8 minutes ago")
+        #expect(snapshot.cachedAgeLabel(now: now, timeZone: utc, .zhHans) == "8 分钟前")
         let unknown = try stored(snapshot, without: ["generatedAt"])
-        #expect(unknown.cachedAgeLabel(now: now, timeZone: utc) == nil)
+        #expect(unknown.cachedAgeLabel(now: now, timeZone: utc, .english) == nil)
     }
 
     @Test("A widget says since when a computer is offline only when the app heard from it just before")

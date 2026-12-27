@@ -20,7 +20,10 @@ public struct PocketIonWatchApp: App {
                     switch newPhase {
                     case .active: store.handleWatchSceneDidBecomeActive()
                     case .background: store.handleWatchSceneDidEnterBackground()
-                    default: store.handleWatchSceneDidResignActive()
+                    default:
+                        // The wrist went down, or a call came in: keep what was said.
+                        store.voice.interrupt()
+                        store.handleWatchSceneDidResignActive()
                     }
                 }
                 .onOpenURL { url in
@@ -55,19 +58,15 @@ public struct WatchRootContainerView: View {
                 WatchApprovalNotificationView(
                     approval: approval,
                     linkState: store.linkState(for: approval),
-                    snapshotGeneratedAt: store.snapshot.generatedAt,
+                    previewHoldProgress: store.sampleHoldProgress,
                     onDismiss: { store.activeApprovalSheet = nil },
-                    onAllow: { store.approveCommand(approval) },
-                    onDeny: { store.denyCommand(approval) },
-                    onReplyByVoice: { store.replyByVoice(for: approval) }
+                    onAllow: { await store.approveCommand(approval) },
+                    onDeny: { await store.denyCommand(approval) }
                 )
+                // The next request gets a page of its own. A hold, or an answer on its way, doesn't go over to it.
+                .id(approval.requestKey)
                 .environment(\.watchOpenOnPhone) { @MainActor in
                     store.openOnPhone(cascadeId: approval.cascadeId, target: .chat)
-                }
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
-            } else if store.isVoiceSheetPresented {
-                WatchVoiceInputView(store: store) {
-                    store.dismissVoiceInput()
                 }
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
             } else {
@@ -127,10 +126,8 @@ public struct WatchRootContainerView: View {
             WatchMotion.adaptive(WatchMotion.move, reduceMotion: reduceMotion),
             value: store.activeApprovalSheet?.id
         )
-        .animation(
-            WatchMotion.adaptive(WatchMotion.move, reduceMotion: reduceMotion),
-            value: store.isVoiceSheetPresented
-        )
+        .environment(store.voice)
+        .environment(\.watchLanguage, store.language)
     }
 
     private func popNavigation() {

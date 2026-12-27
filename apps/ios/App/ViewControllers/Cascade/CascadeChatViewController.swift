@@ -4205,7 +4205,7 @@ public struct CascadeChatViewController: View {
     private var conversationTitle: String {
         unsentPage?.barTitle(lang)
             ?? store.activeSummary.map { store.displayTitle(for: $0) }
-            ?? (store.isVerificationMode ? "Add rate limiter to /transfers" : lang.t("Conversation", "对话"))
+            ?? (store.isVerificationMode ? "Add rate limiter to /transfers" : PocketIonWords.conversation(lang))
     }
 
     private var conversationBar: some View {
@@ -4318,7 +4318,7 @@ public struct CascadeChatViewController: View {
             } else {
                 AntigravityBackButton(
                     diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    accessibilityLabel: lang.t("Back", "返回"),
+                    accessibilityLabel: PocketIonWords.back(lang),
                     accessibilityIdentifier: "btn-back-sessions"
                 ) {
                     dismissChatKeyboard()
@@ -4516,7 +4516,7 @@ public struct CascadeChatViewController: View {
 
                 Spacer(minLength: 6)
 
-                Text(lang.t("Answer", "回答"))
+                Text(PocketIonWords.answer(lang))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.inkOnPrimaryCTA)
                     .padding(.horizontal, 14)

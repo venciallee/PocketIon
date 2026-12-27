@@ -6,6 +6,7 @@ import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationRunRecord
 import dev.antigravity.shared.model.AutomationRunStatus
 import dev.antigravity.shared.model.UeTime
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.localizedTitle
 
 /** What the computer says about a run, in the app's language. A reason or another text of it stays as it came: `错误 · timed out`. */
@@ -23,7 +24,7 @@ private fun runWord(word: String, language: AppLanguage): String {
         "Created" -> language.t("Created", "已创建")
         "Resumed" -> language.t("Resumed", "已恢复")
         "Error" -> language.t("Error", "错误")
-        "Starting..." -> language.t("Starting…", "正在启动…")
+        "Starting..." -> UeWords.starting(language)
         "Restarting..." -> language.t("Restarting…", "正在重启…")
         AutomationItem.AWAITING_RUN_REPORT_TEXT -> language.t("Triggered", "已触发")
         else -> word

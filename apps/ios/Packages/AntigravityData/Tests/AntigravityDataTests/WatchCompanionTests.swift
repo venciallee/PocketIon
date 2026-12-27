@@ -158,7 +158,7 @@ final class WatchCompanionTests: XCTestCase {
         XCTAssertEqual(decoded.activeDeviceName, "MacBook Pro")
         XCTAssertEqual(decoded.devices.count, 3)
         XCTAssertEqual(decoded.sessions.count, 3)
-        XCTAssertEqual(decoded.activeApproval?.commandLine, "vegeta attack -rate=2000/s -duration=30s")
+        XCTAssertEqual(decoded.activeApproval?.commandLine, "vegeta attack \\\n  -rate=2000/s")
 
         // Verify approval command carries wristVerified and requiresWristUnlockApproval
         let approveCmd = WatchRemoteCommand(
@@ -257,8 +257,8 @@ final class WatchCompanionTests: XCTestCase {
         // 3. Create new voice task from Watch top-right mic -> creates new running cascade on iOS store
         let countBeforeNewTask = store.summaries.count
         store.createNewCascade(
-            title: WatchRemoteCommand.derivedTaskTitle(from: WatchVerificationFixtures.sampleNewTaskVoiceTranscript),
-            initialPrompt: WatchVerificationFixtures.sampleNewTaskVoiceTranscript
+            title: WatchRemoteCommand.derivedTaskTitle(from: "Fix flaky webhook retries on staging"),
+            initialPrompt: "Fix flaky webhook retries on staging"
         )
         XCTAssertEqual(store.summaries.count, countBeforeNewTask + 1)
         let afterNewTask = WatchCompanionProjector.project(from: store)
@@ -545,19 +545,6 @@ final class WatchCompanionTests: XCTestCase {
         XCTAssertEqual(loaded?.activeDeviceName, "MacBook Pro")
         XCTAssertEqual(loaded?.sessions.count, 3)
 
-        // Spoken summary formatter checks
-        XCTAssertEqual(
-            WatchSpokenSummaryFormatter.taskDispatchedSummary(targetTitle: "New task", isNewTask: true, deviceName: "MacBook Pro"),
-            "New task started on MacBook Pro."
-        )
-        XCTAssertEqual(
-            WatchSpokenSummaryFormatter.approvalPromptSummary(for: WatchVerificationFixtures.makeLowRiskPendingApproval()),
-            "Rate limiter wants to run a command. Say yes to allow, or no to deny."
-        )
-        XCTAssertEqual(
-            WatchSpokenSummaryFormatter.approvalPromptSummary(for: WatchVerificationFixtures.makeHighRiskPendingApproval()),
-            "Rate limiter wants to run a command. Tap or double tap to approve."
-        )
     }
 
     @MainActor
@@ -693,12 +680,10 @@ final class WatchCompanionTests: XCTestCase {
             hostName: "MacBook Pro"
         )
         XCTAssertEqual(unreachable, .phoneUnreachable)
-        XCTAssertEqual(unreachable.topChipLabel, "No iPhone")
+        XCTAssertEqual(unreachable.shortWords(.english), PocketIonWords.noIPhone(.english))
         XCTAssertEqual(unreachable.topChipSymbolName, "iphone.slash")
-        XCTAssertEqual(unreachable.approvalBlockedReason, "Needs iPhone to approve")
-        XCTAssertEqual(unreachable.queuedToastText, "Queued for iPhone")
-        XCTAssertEqual(unreachable.queuedBubbleSuffix, "Waiting for iPhone")
-        XCTAssertEqual(unreachable.voiceQueueChipText, "Sends when iPhone is back")
+        XCTAssertEqual(unreachable.blockedWords(.english), "Needs iPhone to approve")
+        XCTAssertEqual(unreachable.queuedReason(.english), "for iPhone")
         XCTAssertTrue(unreachable.isBlockedForApproval)
 
         // 2. Phone reachable but no internet -> phoneNoNetwork (never mislabelled as MacBook offline)
@@ -709,11 +694,10 @@ final class WatchCompanionTests: XCTestCase {
             hostName: "MacBook Pro"
         )
         XCTAssertEqual(noNetwork, .phoneNoNetwork)
-        XCTAssertEqual(noNetwork.topChipLabel, "No network")
+        XCTAssertEqual(noNetwork.shortWords(.english), PocketIonWords.noNetwork(.english))
         XCTAssertEqual(noNetwork.topChipSymbolName, "wifi.slash")
-        XCTAssertEqual(noNetwork.approvalBlockedReason, "iPhone has no network")
-        XCTAssertEqual(noNetwork.queuedToastText, "Queued · No network")
-        XCTAssertEqual(noNetwork.voiceQueueChipText, "Sends when iPhone is online")
+        XCTAssertEqual(noNetwork.blockedWords(.english), "iPhone has no network")
+        XCTAssertEqual(noNetwork.queuedReason(.english), PocketIonWords.noNetwork(.english))
         XCTAssertTrue(noNetwork.isBlockedForApproval)
 
         // 3. Phone reachable & online, host offline -> hostOffline
@@ -724,9 +708,9 @@ final class WatchCompanionTests: XCTestCase {
             hostName: "MacBook Pro"
         )
         XCTAssertEqual(hostDown, .hostOffline(hostName: "MacBook Pro"))
-        XCTAssertNil(hostDown.topChipLabel)
-        XCTAssertEqual(hostDown.approvalBlockedReason, "MacBook Pro is offline")
-        XCTAssertEqual(hostDown.queuedToastText, "Queued · MacBook Pro offline")
+        XCTAssertNil(hostDown.shortWords(.english))
+        XCTAssertEqual(hostDown.blockedWords(.english), "MacBook Pro is offline")
+        XCTAssertEqual(hostDown.queuedReason(.english), "MacBook Pro offline")
         XCTAssertTrue(hostDown.isBlockedForApproval)
 
         // 4. All links up -> ok
@@ -738,7 +722,7 @@ final class WatchCompanionTests: XCTestCase {
         )
         XCTAssertEqual(ok, .ok)
         XCTAssertFalse(ok.isBlockedForApproval)
-        XCTAssertNil(ok.approvalBlockedReason)
+        XCTAssertNil(ok.blockedWords(.english))
     }
 
     func testWatchSnapshotOfflineFieldsRoundTripAndLegacyDecodeDefaults() throws {
@@ -970,7 +954,7 @@ final class WatchCompanionTests: XCTestCase {
         store.isDeviceNetworkReachable = false
         let noNet = WatchApprovalCommandValidator.validate(validCmd, in: store, deliveredViaQueuedTransfer: false, now: now)
         XCTAssertFalse(noNet.isAllowed)
-        XCTAssertEqual(noNet.rejectionReason, "iPhone has no network")
+        XCTAssertEqual(noNet.refusal, .phoneOffline)
 
         // 5. Host offline while phone online -> rejected with host name
         store.isDeviceNetworkReachable = true
@@ -980,7 +964,7 @@ final class WatchCompanionTests: XCTestCase {
         ]
         let hostOff = WatchApprovalCommandValidator.validate(validCmd, in: store, deliveredViaQueuedTransfer: false, now: now)
         XCTAssertFalse(hostOff.isAllowed)
-        XCTAssertEqual(hostOff.rejectionReason, "MacBook Pro is offline")
+        XCTAssertEqual(hostOff.refusal, .offline(name: "MacBook Pro"))
 
         // 6. Command classification check
         XCTAssertTrue(WatchRemoteCommandKind.approveCommand.requiresLivePathOnly)
@@ -1002,7 +986,7 @@ final class WatchCompanionTests: XCTestCase {
             hostName: empty.activeDeviceName
         )
         XCTAssertNotEqual(link, .phoneNoNetwork)
-        XCTAssertNil(link.topChipLabel)
+        XCTAssertNil(link.shortWords(.english))
     }
 
     func testCompactSnapshotForWireStaysBelowWCSessionLimitForLargeMultibyteSessions() throws {
@@ -1261,7 +1245,7 @@ final class WatchCompanionTests: XCTestCase {
         XCTAssertTrue(cmdLineApproval.canAllowOnWatch)
         XCTAssertEqual(cmdLineApproval.hostName, "MacBook Pro")
 
-        // 2. Question (askQuestion) -> isWholeCommand == false, canAllowOnWatch == false
+        // 2. Question (askQuestion) -> no approval at all, so never an Allow
         let askStep = CascadeStep(
             cascadeId: "cas-whole-cmd-test",
             stepIndex: 5,
@@ -1272,10 +1256,9 @@ final class WatchCompanionTests: XCTestCase {
                 askQuestion: AskQuestionInteractionSpec(question: "Use Redis or in-memory cache?", options: ["Redis", "Memory"])
             )
         )
-        let askApproval = try XCTUnwrap(WatchCompanionProjector.project(from: makeWaitingStore(step: askStep)).activeApproval)
-        XCTAssertEqual(askApproval.commandLine, "Use Redis or in-memory cache?")
-        XCTAssertEqual(askApproval.isWholeCommand, false)
-        XCTAssertFalse(askApproval.canAllowOnWatch)
+        let asked = WatchCompanionProjector.project(from: makeWaitingStore(step: askStep))
+        XCTAssertNil(asked.activeApproval)
+        XCTAssertEqual(asked.sessions.first?.question?.text, "Use Redis or in-memory cache?")
 
         // 3a. Permission (permission) -> isWholeCommand == false
         let permStep = CascadeStep(

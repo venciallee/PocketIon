@@ -102,7 +102,7 @@ public struct WatchGlassCircleButton: View {
     public init(
         systemName: String,
         foreground: Color = WatchTheme.ink,
-        iconSize: CGFloat = 16,
+        iconSize: CGFloat = 11,
         iconWeight: Font.Weight = .semibold,
         accessibilityLabel: String? = nil,
         accessibilityId: String? = nil,
@@ -132,9 +132,9 @@ public struct WatchGlassCircleButton: View {
 }
 
 /// Canonical Watch v4 page frame used by EVERY Watch screen:
-/// - Clock band page name at `x = wordEdge (16)`, `y = 10`, `glance` semibold, `soft` (clears system clock).
-/// - Pinned control row at `y = 34`, `height = 32`, `shapeEdge = 10` horizontal inset, OUTSIDE `ScrollView`.
-/// - Scrollable content starting at `y = 82` (`34 + 32 + 16`), scrolling UNDER the control row with a smooth fade.
+/// - Clock band page name at `x = wordEdge (16)`, `y = 18`, `glance` semibold, `soft`, at most 112 wide (clears system clock).
+/// - Pinned control row at `y = 40`, `height = 32`, `shapeEdge = 10` horizontal inset, OUTSIDE `ScrollView`.
+/// - Scrollable content starting at `y = 88` (`40 + 32 + 16`), scrolling UNDER the control row with a smooth fade.
 /// - Optional pinned bottom dock.
 public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: View, BottomDock: View>: View {
     public let title: String
@@ -148,6 +148,11 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
     @ViewBuilder public var rightControl: () -> RightControl
     @ViewBuilder public var bodyContent: () -> BodyContent
     @ViewBuilder public var bottomDock: () -> BottomDock
+
+    @Environment(WatchVoiceSession.self) private var voice: WatchVoiceSession?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.watchLanguage) private var language
+    @State private var frameID = UUID()
 
     public init(
         title: String,
@@ -182,7 +187,47 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
         return hasBottomDock ? (WatchMetrics.button + WatchMetrics.padding * 2 + WatchMetrics.sibling) : WatchMetrics.group
     }
 
+    /// Set while you speak from this page. The page stays where it is, so the control stays under the finger.
+    private var speaking: WatchVoiceSession.Page? {
+        guard let voice, voice.isSpeaking(on: frameID) else { return nil }
+        return voice.page
+    }
+
     public var body: some View {
+        let isSpeaking = speaking != nil
+        ZStack(alignment: .top) {
+            pageBody
+                .offset(y: isSpeaking && !reduceMotion ? WatchMetrics.sibling : 0)
+                .scaleEffect(isSpeaking && !reduceMotion ? Self.awayScale : 1)
+                .opacity(isSpeaking ? 0 : 1)
+                .allowsHitTesting(!isSpeaking)
+                .accessibilityHidden(isSpeaking)
+            pageName
+            pinnedControls
+                .opacity(isSpeaking ? 0 : 1)
+                .accessibilityHidden(isSpeaking)
+            if let voice, let speaking {
+                WatchSpeakingPage(phase: voice.hold.phase, page: speaking, voice: voice)
+                    .transition(.opacity)
+            }
+        }
+        .animation(
+            WatchMotion.adaptive(isSpeaking ? WatchMotion.move : WatchMotion.leave, reduceMotion: reduceMotion),
+            value: isSpeaking
+        )
+        .environment(\.watchFrameID, frameID)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .watchBackdrop()
+        // The system keeps 2 free at the sides of some sizes. The edges here are measured from the glass.
+        .ignoresSafeArea(.container, edges: .all)
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.hidden, for: .automatic)
+    }
+
+    /// How small the page gets while you speak.
+    private static var awayScale: CGFloat { 0.97 }
+
+    private var pageBody: some View {
         ZStack(alignment: .top) {
             if scrollable {
                 ScrollView {
@@ -232,39 +277,6 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
                 .padding(.bottom, hasBottomDock ? scrollBottomClearance : 0)
             }
 
-            // Clock-band page name (left of system clock)
-            HStack {
-                Text(title)
-                    .watchFont(.glance, weight: .semibold)
-                    .foregroundStyle(WatchTheme.soft)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .accessibilityIdentifier(titleAccessibilityId)
-                Spacer(minLength: 64)
-            }
-            .padding(.leading, WatchMetrics.wordEdge)
-            .padding(.top, WatchMetrics.clockBandY)
-            .allowsHitTesting(false)
-
-            // Pinned control row (OUTSIDE ScrollView)
-            Group {
-                if usesFullWidthControlRow {
-                    leftControl()
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    HStack(spacing: WatchMetrics.sibling) {
-                        leftControl()
-                        Spacer(minLength: WatchMetrics.sibling)
-                        rightControl()
-                    }
-                }
-            }
-            .frame(height: WatchMetrics.control)
-            .padding(.horizontal, WatchMetrics.shapeEdge)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("watch.frame.controlRow")
-            .padding(.top, WatchMetrics.controlRowY)
-
             if hasBottomDock {
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
@@ -274,11 +286,47 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .watchBackdrop()
-        .ignoresSafeArea(.container, edges: [.top, .bottom])
-        .navigationBarBackButtonHidden(true)
-        .toolbar(.hidden, for: .automatic)
+    }
+
+    /// Left of the system's clock.
+    private var pageName: some View {
+        HStack {
+            Text(speaking?.target.pageName(language) ?? title)
+                .watchFont(.glance, weight: .semibold)
+                .foregroundStyle(WatchTheme.soft)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .watchShrinkingName(toNormalSize: true)
+                .frame(maxWidth: WatchMetrics.pageNameMaxWidth, alignment: .leading)
+                .accessibilityIdentifier(titleAccessibilityId)
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, WatchMetrics.wordEdge)
+        .padding(.top, WatchMetrics.clockBandY)
+        .allowsHitTesting(false)
+    }
+
+    /// Outside the scroll view.
+    private var pinnedControls: some View {
+        Group {
+            if usesFullWidthControlRow {
+                leftControl()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                // A pill takes the rest of the row; a circle stands at its end.
+                HStack(spacing: WatchMetrics.sibling) {
+                    leftControl()
+                    rightControl()
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .frame(height: WatchMetrics.control)
+        .padding(.horizontal, WatchMetrics.shapeEdge)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("watch.frame.controlRow")
+        .padding(.top, WatchMetrics.controlRowY)
     }
 }
 
@@ -370,6 +418,8 @@ public extension WatchFrame where RightControl == EmptyView {
 public struct WatchRow<Lead: View, Subtitle: View, Trailing: View>: View {
     public let title: String
     public var titleIsMonospaced: Bool
+    /// More than one only where the whole name matters more than an even list.
+    public var titleLines: Int
     public var minHeight: CGFloat
     public var action: (() -> Void)?
     @ViewBuilder public var lead: () -> Lead
@@ -379,6 +429,7 @@ public struct WatchRow<Lead: View, Subtitle: View, Trailing: View>: View {
     public init(
         title: String,
         titleIsMonospaced: Bool = false,
+        titleLines: Int = 1,
         minHeight: CGFloat = WatchMetrics.rowMinHeight,
         action: (() -> Void)? = nil,
         @ViewBuilder lead: @escaping () -> Lead,
@@ -387,6 +438,7 @@ public struct WatchRow<Lead: View, Subtitle: View, Trailing: View>: View {
     ) {
         self.title = title
         self.titleIsMonospaced = titleIsMonospaced
+        self.titleLines = titleLines
         self.minHeight = minHeight
         self.action = action
         self.lead = lead
@@ -410,15 +462,16 @@ public struct WatchRow<Lead: View, Subtitle: View, Trailing: View>: View {
     }
 
     private var rowContent: some View {
-        HStack(alignment: .center, spacing: WatchMetrics.sibling) {
+        HStack(alignment: .center, spacing: WatchMetrics.rowMarkGap) {
             lead()
 
-            VStack(alignment: .leading, spacing: WatchMetrics.pair / 2) {
+            VStack(alignment: .leading, spacing: WatchMetrics.rowLineGap) {
                 Text(title)
                     .watchFont(titleIsMonospaced ? .mono : .act, weight: .semibold)
                     .foregroundStyle(WatchTheme.ink)
-                    .lineLimit(1)
+                    .lineLimit(titleLines)
                     .truncationMode(titleIsMonospaced ? .middle : .tail)
+                    .watchShrinkingName()
 
                 subtitle()
                     .lineLimit(1)
@@ -431,6 +484,35 @@ public struct WatchRow<Lead: View, Subtitle: View, Trailing: View>: View {
         .padding(.horizontal, WatchMetrics.shapeEdge)
         .padding(.vertical, WatchMetrics.sibling)
         .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
+    }
+}
+
+/// A row with a switch. The whole row turns it, not only the small switch at its end.
+public struct WatchRowToggleStyle: ToggleStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        Button {
+            WatchHaptics.click()
+            configuration.isOn.toggle()
+        } label: {
+            HStack(spacing: WatchMetrics.rowMarkGap) {
+                configuration.label
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Toggle(isOn: configuration.$isOn) { EmptyView() }
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .tint(WatchTheme.emerald)
+                    .allowsHitTesting(false)
+            }
+            .padding(.horizontal, WatchMetrics.shapeEdge)
+            .padding(.vertical, WatchMetrics.sibling)
+            .frame(maxWidth: .infinity, minHeight: WatchMetrics.rowMinHeight, alignment: .leading)
+        }
+        .buttonStyle(WatchPlatterButtonStyle(cornerRadius: WatchMetrics.platterCorner))
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+        }
     }
 }
 
@@ -516,6 +598,10 @@ public struct WatchCard<Content: View>: View {
 
 /// Standard Watch v4 message card: heading (`read` semibold), 1–2 lines (`act` regular, `soft`), optional `WatchButton`.
 public struct WatchMessageCard: View {
+    /// The system's font has more air above its letters than the boards.
+    private static let headingLift: CGFloat = -2
+    private static let lineGap: CGFloat = 4.5
+
     public let heading: String
     public let message: String
     public var iconSystemName: String?
@@ -550,7 +636,7 @@ public struct WatchMessageCard: View {
 
     public var body: some View {
         WatchCard {
-            VStack(alignment: .leading, spacing: WatchMetrics.pair) {
+            VStack(alignment: .leading, spacing: Self.lineGap) {
                 HStack(spacing: WatchMetrics.pair) {
                     if let iconSystemName {
                         Image(systemName: iconSystemName)
@@ -562,6 +648,7 @@ public struct WatchMessageCard: View {
                         .foregroundStyle(WatchTheme.ink)
                         .lineLimit(2)
                 }
+                .padding(.top, Self.headingLift)
 
                 Text(message)
                     .watchFont(.act)
@@ -873,217 +960,6 @@ public struct WatchCodeWell: View {
     }
 }
 
-/// Hold-to-Approve capsule CTA (`button = 40 pt`, white capsule, left-to-right emerald fill in `0.85 s`,
-/// `WatchHaptics.click()` progress ticks while holding, `WatchHaptics.success()` on confirm).
-public struct WatchHoldToConfirmButton: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    public let title: String
-    public var systemName: String?
-    public var holdDuration: TimeInterval
-    public var isEnabled: Bool
-    public var allowsTapCompletion: Bool
-    public var previewProgress: Double?
-    public var accessibilityId: String?
-    public var onConfirm: () -> Void
-
-    @State private var holdProgress: Double = 0
-    @State private var isPressing: Bool = false
-    @State private var lastHapticStep: Int = 0
-    @State private var holdTask: Task<Void, Never>?
-
-    public init(
-        _ title: String = "Hold to allow",
-        systemName: String? = "checkmark",
-        holdDuration: TimeInterval = WatchMotion.holdToAllowDuration,
-        isEnabled: Bool = true,
-        allowsTapCompletion: Bool = false,
-        previewProgress: Double? = nil,
-        accessibilityId: String? = nil,
-        onConfirm: @escaping () -> Void
-    ) {
-        self.title = title
-        self.systemName = systemName
-        self.holdDuration = max(0.25, holdDuration)
-        self.isEnabled = isEnabled
-        self.allowsTapCompletion = allowsTapCompletion
-        self.previewProgress = previewProgress
-        self.accessibilityId = accessibilityId
-        self.onConfirm = onConfirm
-    }
-
-    private var displayedProgress: Double {
-        min(max(previewProgress ?? holdProgress, 0.0), 1.0)
-    }
-
-    public var body: some View {
-        Button {
-            guard isEnabled else { return }
-            if allowsTapCompletion {
-                completeConfirmation()
-            }
-        } label: {
-            ZStack {
-                Capsule()
-                    .fill(WatchTheme.ink)
-
-                Capsule()
-                    .fill(WatchTheme.emerald)
-                    .scaleEffect(x: displayedProgress, y: 1.0, anchor: .leading)
-
-                HStack(spacing: WatchMetrics.sibling) {
-                    if let systemName {
-                        Image(systemName: systemName)
-                            .font(.system(size: 14, weight: .bold))
-                    }
-                    Text(title)
-                        .watchFont(.act, weight: .semibold)
-                        .lineLimit(1)
-                }
-                .foregroundStyle(WatchTheme.v2InkOnPrimaryCTA)
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: WatchMetrics.button)
-            .clipShape(Capsule())
-            .scaleEffect(isPressing && !reduceMotion ? WatchMotion.pressScale : 1.0)
-            .opacity(isEnabled ? 1.0 : 0.45)
-        }
-        .buttonStyle(.plain)
-        .disabled(!isEnabled)
-        .simultaneousGesture(holdGesture)
-        .watchPrimaryDoubleTap(enabled: isEnabled)
-        .accessibilityLabel(title)
-        .accessibilityValue("\(Int((displayedProgress * 100).rounded()))%")
-        .accessibilityIdentifier(accessibilityId ?? "watch.holdToConfirm")
-        .onDisappear {
-            cancelHold(animated: false)
-        }
-    }
-
-    private var holdGesture: some Gesture {
-        DragGesture(minimumDistance: 0)
-            .onChanged { _ in
-                guard isEnabled, !allowsTapCompletion, previewProgress == nil else { return }
-                if !isPressing {
-                    beginHold()
-                }
-            }
-            .onEnded { _ in
-                guard !allowsTapCompletion, previewProgress == nil else { return }
-                if isPressing && holdProgress < 1.0 {
-                    cancelHold(animated: true)
-                }
-            }
-    }
-
-    private func beginHold() {
-        holdTask?.cancel()
-        isPressing = true
-        lastHapticStep = 0
-        WatchHaptics.click()
-
-        let startDate = Date()
-        let duration = holdDuration
-        holdTask = Task { @MainActor in
-            while !Task.isCancelled {
-                let elapsed = Date().timeIntervalSince(startDate)
-                let fraction = min(1.0, elapsed / duration)
-                holdProgress = fraction
-
-                // Tactile progress ticks at 25%, 50%, 75% while holding.
-                let step = Int((fraction * 4.0).rounded(.down))
-                if step > lastHapticStep && step < 4 {
-                    lastHapticStep = step
-                    WatchHaptics.click()
-                }
-                if fraction >= 1.0 {
-                    completeConfirmation()
-                    return
-                }
-                try? await Task.sleep(for: .milliseconds(16))
-            }
-        }
-    }
-
-    private func cancelHold(animated: Bool) {
-        holdTask?.cancel()
-        holdTask = nil
-        isPressing = false
-        lastHapticStep = 0
-        if animated {
-            withAnimation(WatchMotion.adaptive(WatchMotion.leave, reduceMotion: reduceMotion)) {
-                holdProgress = 0
-            }
-        } else {
-            holdProgress = 0
-        }
-    }
-
-    private func completeConfirmation() {
-        holdTask?.cancel()
-        holdTask = nil
-        isPressing = false
-        holdProgress = 1.0
-        WatchHaptics.success()
-        onConfirm()
-    }
-}
-
-/// Locked bottom dock replacing `Hold to allow` when any link in `Watch <-> iPhone <-> internet <-> host` is broken.
-public struct WatchLockedApprovalDock: View {
-    public let linkState: WatchLinkState
-    public var buttonTitle: String
-    public var accessibilityId: String
-
-    public init(
-        linkState: WatchLinkState,
-        buttonTitle: String = "Hold to allow",
-        accessibilityId: String = "watch.approval.allow"
-    ) {
-        self.linkState = linkState
-        self.buttonTitle = buttonTitle
-        self.accessibilityId = accessibilityId
-    }
-
-    private var reasonText: String {
-        linkState.approvalBlockedReason ?? "Needs iPhone to approve"
-    }
-
-    public var body: some View {
-        VStack(spacing: WatchMetrics.sibling) {
-            HStack(spacing: WatchMetrics.pair) {
-                Image(systemName: linkState.approvalBlockedSymbolName)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(WatchTheme.coral)
-                Text(reasonText)
-                    .watchFont(.glance, weight: .semibold)
-                    .foregroundStyle(WatchTheme.soft)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-            }
-            .frame(maxWidth: .infinity)
-            .accessibilityIdentifier("watch.approval.blockedReason")
-
-            HStack(spacing: WatchMetrics.sibling) {
-                Image(systemName: "lock.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                Text(buttonTitle)
-                    .watchFont(.act, weight: .semibold)
-                    .lineLimit(1)
-            }
-            .foregroundStyle(WatchTheme.soft)
-            .frame(maxWidth: .infinity)
-            .frame(height: WatchMetrics.button)
-            .background(
-                Capsule()
-                    .fill(WatchTheme.platter)
-            )
-            .accessibilityLabel("\(buttonTitle), unavailable: \(reasonText)")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier(accessibilityId)
-        }
-    }
-}
-
 /// Bottom bezel dock with pure-OLED fade scrim so scrolled content clears cleanly behind primary CTAs.
 public struct WatchBottomActionDock<Content: View>: View {
     @ViewBuilder public var content: () -> Content
@@ -1123,8 +999,13 @@ public enum WatchMark {
         WatchStatusDot(color: color, size: size)
     }
 
-    public static func tile(_ systemName: String, tone: WatchIconTone = .neutral) -> WatchMarkTile {
-        WatchMarkTile(systemName: systemName, tone: tone)
+    public static func tile(_ systemName: String) -> WatchMarkTile {
+        WatchMarkTile(systemName: systemName)
+    }
+
+    /// Goes when the last page stopped asking for a colour.
+    public static func tile(_ systemName: String, tone: WatchIconTone) -> WatchMarkTile {
+        WatchMarkTile(systemName: systemName)
     }
 
     public static func progress(
@@ -1154,31 +1035,33 @@ public struct WatchStatusDot: View {
     }
 }
 
-/// Rounded tile (`28x28`, corner `9`) for device types, artifacts, and file kinds.
+/// Rounded tile (`28x28`, corner `9`) for a kind of computer or file. It says what a thing is, never its state, so it
+/// has no colour.
 public struct WatchMarkTile: View {
+    /// As large as a sign of 16 on the boards, which has its own edge around it.
+    private static let glyphShare: CGFloat = 12.0 / 28.0
+
     public let systemName: String
-    public var tone: WatchIconTone
     public var size: CGFloat
 
-    public init(systemName: String, tone: WatchIconTone = .neutral, size: CGFloat = 28) {
+    /// 28, and less on the smallest Watches, where the name beside it needs the room.
+    public static var standardSize: CGFloat { WatchTypography.isCompactWatch ? 22 : 28 }
+
+    public init(systemName: String, size: CGFloat = Self.standardSize) {
         self.systemName = systemName
-        self.tone = tone
         self.size = size
     }
 
     public var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(tone.tileFill)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(tone.tileBorder, lineWidth: 0.75)
-                )
-            Image(systemName: systemName)
-                .font(.system(size: max(12, size * 0.54), weight: .semibold))
-                .foregroundStyle(tone.color)
-        }
-        .frame(width: size, height: size)
+        Image(systemName: systemName)
+            .font(.system(size: size * Self.glyphShare, weight: .semibold))
+            .symbolRenderingMode(.monochrome)
+            .foregroundStyle(WatchTheme.ink)
+            .frame(width: size, height: size)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(WatchTheme.tile)
+            )
     }
 }
 
@@ -1371,7 +1254,8 @@ public struct WatchProgressRing: View {
                     .animation(WatchMotion.adaptive(WatchMotion.fade, reduceMotion: reduceMotion), value: clamped)
             }
             .frame(width: size, height: size)
-        } else if isAnimated && !reduceMotion && !isLuminanceReduced && scenePhase == .active {
+        } else if isAnimated && !isLuminanceReduced && scenePhase == .active {
+            // With Reduce Motion too: it says that something works.
             TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: false)) { context in
                 let t = context.date.timeIntervalSinceReferenceDate
                 let angle = (t / WatchMotion.ringSpinDuration * 360.0)
@@ -1394,72 +1278,6 @@ public struct WatchProgressRing: View {
                 .opacity(opacity)
         }
         .frame(width: size, height: size)
-    }
-}
-
-/// 11-bar OLED voice waveform (`WatchMotion.waveformFPS`, pauses in AOD/inactive, single bar under Reduce Motion).
-public struct WatchVoiceWaveformView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
-    #if os(watchOS)
-    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
-    #else
-    private var isLuminanceReduced: Bool { false }
-    #endif
-    public var isListening: Bool
-    public var level: Double
-    public var isVerificationMode: Bool
-
-    private static let baselineHeights: [CGFloat] = [8, 16, 26, 34, 22, 30, 14, 24, 10, 18, 6]
-    private static let baselineOpacities: [Double] = [0.5, 0.7, 1.0, 1.0, 0.9, 1.0, 0.7, 0.9, 0.6, 0.8, 0.5]
-
-    public init(
-        isListening: Bool,
-        level: Double = 0.65,
-        isVerificationMode: Bool = false
-    ) {
-        self.isListening = isListening
-        self.level = level
-        self.isVerificationMode = isVerificationMode
-    }
-
-    public var body: some View {
-        if reduceMotion && !isVerificationMode {
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(WatchTheme.platter)
-                Capsule()
-                    .fill(WatchTheme.ink)
-                    .scaleEffect(x: isListening ? max(0.12, min(1.0, level)) : 0.12, y: 1.0, anchor: .leading)
-                    .animation(WatchMotion.fade, value: level)
-            }
-            .frame(width: 96, height: 6)
-            .frame(height: WatchMetrics.button)
-        } else if isListening && !isVerificationMode && !isLuminanceReduced && scenePhase == .active {
-            TimelineView(.animation(minimumInterval: 1.0 / min(20.0, WatchMotion.waveformFPS), paused: false)) { context in
-                barsRow(phase: context.date.timeIntervalSinceReferenceDate, reactive: true)
-            }
-        } else {
-            barsRow(phase: 0, reactive: false)
-        }
-    }
-
-    private func barsRow(phase: TimeInterval, reactive: Bool) -> some View {
-        let clampedLevel = max(0.25, min(1.25, level))
-        return HStack(spacing: WatchMetrics.pair) {
-            ForEach(0..<Self.baselineHeights.count, id: \.self) { idx in
-                let h: CGFloat = {
-                    if !reactive { return Self.baselineHeights[idx] }
-                    let wave = (sin(phase * 5.2 + Double(idx) * 0.65) + 1.0) * 0.5
-                    let scaled = (6.0 + (Self.baselineHeights[idx] - 6.0) * (0.45 + 0.55 * wave)) * clampedLevel
-                    return min(WatchMetrics.button, max(4.0, scaled))
-                }()
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(WatchTheme.ink.opacity(Self.baselineOpacities[idx]))
-                    .frame(width: 4, height: h)
-            }
-        }
-        .frame(height: WatchMetrics.button)
     }
 }
 
@@ -1525,13 +1343,19 @@ public struct WatchCollapsibleSection<Header: View, BodyContent: View>: View {
     }
 }
 
-// MARK: - Part 8 · WatchToast (Single-Line Bottom Capsule Toast, glance Semibold)
+// MARK: - Part 8 · WatchToast (Bottom Capsule Toast, glance Semibold)
 
-/// Single-line bottom capsule toast (`glance` semibold, `ink`, crisp `glassBorder`).
+/// One line at the bottom (`glance` semibold, `ink`, crisp `glassBorder`). Words that don't fit in it take a second one:
+/// a reason that is cut off says nothing.
 public struct WatchToast: View {
     public let message: String
     public var showsClockIcon: Bool
     public var accessibilityId: String
+
+    /// Two for the usual text size. The largest ones need another.
+    private static let mostLines = 3
+    /// A capsule for one line, and still round corners for two.
+    private static let shape = RoundedRectangle(cornerRadius: WatchMetrics.control / 2, style: .continuous)
 
     public init(
         _ message: String,
@@ -1553,20 +1377,23 @@ public struct WatchToast: View {
             Text(message)
                 .watchFont(.glance, weight: .semibold)
                 .foregroundStyle(WatchTheme.ink)
-                .lineLimit(1)
-                .truncationMode(.tail)
+                .lineLimit(Self.mostLines)
+                .minimumScaleFactor(WatchTypography.shrink)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, WatchMetrics.padding)
-        .frame(height: WatchMetrics.control)
+        .padding(.vertical, WatchMetrics.pair)
+        .frame(minHeight: WatchMetrics.control)
         .background(
-            Capsule()
+            Self.shape
                 .fill(Color.black.opacity(0.92))
                 .overlay(
-                    Capsule()
+                    Self.shape
                         .fill(WatchTheme.platter)
                 )
                 .overlay(
-                    Capsule()
+                    Self.shape
                         .strokeBorder(WatchTheme.glassBorder, lineWidth: 1)
                 )
         )

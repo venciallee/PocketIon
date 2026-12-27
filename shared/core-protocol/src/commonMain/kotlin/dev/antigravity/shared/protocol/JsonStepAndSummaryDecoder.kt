@@ -2328,6 +2328,7 @@ public object JsonStepAndSummaryDecoder {
                     options = opts,
                     isMultiSelect = multi,
                     optionIdByLabel = optIdByLabel,
+                    questionCount = maxOf(1, qa.arr("questions")?.size ?: 1),
                 ),
                 rawMemberKey = key,
             )

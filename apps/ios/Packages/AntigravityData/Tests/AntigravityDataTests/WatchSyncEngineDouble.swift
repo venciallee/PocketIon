@@ -28,6 +28,7 @@ actor WatchSyncEngineDouble: AntigravityKmpEnginePort {
     private(set) var earlierReads: [Range<Int>] = []
     private(set) var approvalReads = 0
     private(set) var approvalWrites = 0
+    private(set) var decisions: [InteractionDecision] = []
     private(set) var sent: [SentMessage] = []
 
     func script(summary: CascadeSummary, steps: [CascadeStep]) {
@@ -142,6 +143,7 @@ actor WatchSyncEngineDouble: AntigravityKmpEnginePort {
         instanceUuidOverride: String?
     ) async throws -> CascadeUserInteractionPayload {
         approvalWrites += 1
+        decisions.append(decision)
         let fails = remainingWriteFailures > 0
         if fails { remainingWriteFailures -= 1 }
         if !fails || landsFailedWrites {
@@ -374,6 +376,22 @@ struct WatchSyncFixture {
             [CascadeStep(
                 cascadeId: cascadeId, stepIndex: index, type: .plannerResponse, status: .waiting,
                 plannerResponse: PlannerResponsePayload(response: "Here is the plan")
+            )]
+        }
+    }
+
+    nonisolated static func waitingQuestion(
+        at index: Int = 3,
+        _ spec: AskQuestionInteractionSpec = AskQuestionInteractionSpec(
+            question: "Which limit for staging?",
+            options: ["200 a second", "1,000 a second (Recommended)", "No limit"]
+        ),
+        kind: RequestedInteraction.MemberKind = .askQuestion
+    ) -> (String) -> [CascadeStep] {
+        { cascadeId in
+            [CascadeStep(
+                cascadeId: cascadeId, stepIndex: index, type: .generic, status: .waiting,
+                requestedInteraction: RequestedInteraction(kind: kind, askQuestion: spec)
             )]
         }
     }

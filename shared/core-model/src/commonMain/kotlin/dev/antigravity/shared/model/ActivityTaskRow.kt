@@ -64,7 +64,7 @@ public fun ConversationActivityTask.rowLine(isOffline: Boolean, language: AppLan
     }
     ActivityTaskMark.RUNNING -> whatItRuns(language)
     ActivityTaskMark.DONE ->
-        if (status == CortexStepStatus.CANCELLED) SheetRowLine(language.t("Stopped", "已停止")) else whatItRuns(language)
+        if (status == CortexStepStatus.CANCELLED) SheetRowLine(UeWords.stopped(language)) else whatItRuns(language)
 }
 
 private fun ConversationActivityTask.whatItRuns(language: AppLanguage): SheetRowLine? = when (kind) {

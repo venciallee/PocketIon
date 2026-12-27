@@ -247,17 +247,21 @@ public struct AskQuestionInteractionSpec: Codable, Sendable, Equatable {
     public var options: [String]
     public var isMultiSelect: Bool
     public var optionIdByLabel: [String: String]
+    /// How many the agent asked in one go. Only the first one is in here.
+    public var questionCount: Int
 
     public init(
         question: String,
         options: [String],
         isMultiSelect: Bool = false,
-        optionIdByLabel: [String: String] = [:]
+        optionIdByLabel: [String: String] = [:],
+        questionCount: Int = 1
     ) {
         self.question = question
         self.options = options
         self.isMultiSelect = isMultiSelect
         self.optionIdByLabel = optionIdByLabel
+        self.questionCount = max(1, questionCount)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -265,6 +269,7 @@ public struct AskQuestionInteractionSpec: Codable, Sendable, Equatable {
         case options
         case isMultiSelect
         case optionIdByLabel
+        case questionCount
     }
 
     public init(from decoder: Decoder) throws {
@@ -273,6 +278,7 @@ public struct AskQuestionInteractionSpec: Codable, Sendable, Equatable {
         self.options = try c.decode([String].self, forKey: .options)
         self.isMultiSelect = try c.decodeIfPresent(Bool.self, forKey: .isMultiSelect) ?? false
         self.optionIdByLabel = try c.decodeIfPresent([String: String].self, forKey: .optionIdByLabel) ?? [:]
+        self.questionCount = max(1, try c.decodeIfPresent(Int.self, forKey: .questionCount) ?? 1)
     }
 }
 
@@ -325,6 +331,10 @@ public enum InteractionDecision: Sendable, Equatable {
     case allowWithModifiedCommand(String)
     case answerQuestion(selectedOptions: [String], customWriteIn: String?)
     case reject
+
+    var isAnswer: Bool {
+        if case .answerQuestion = self { true } else { false }
+    }
 }
 
 // MARK: - Typed Sendable HandleCascadeUserInteraction Payload
@@ -582,7 +592,7 @@ public enum ApprovalDisplayFormatter: Sendable {
         case "read_file":
             return language.t("Allow read access to this path?", "允许读取此路径？")
         case "list_dir":
-            return language.t("Allow access to this folder?", "允许访问此文件夹？")
+            return PocketIonWords.allowFolder(language)
         case "delete_file":
             return language.t("Allow deleting this path?", "允许删除此路径？")
         case "create_directory":
@@ -590,9 +600,9 @@ public enum ApprovalDisplayFormatter: Sendable {
         case "unsandboxed":
             return language.t("Allow running outside sandbox?", "允许在沙箱外运行此命令？")
         case "command":
-            return language.t("Run this command?", "运行此命令？")
+            return PocketIonWords.runThisCommand(language)
         case "mcp", "mcp_tool", "use_mcp_tool", "mcp_tool_call":
-            return language.t("Allow this MCP tool?", "允许使用此 MCP 工具？")
+            return PocketIonWords.allowTool(language)
         default:
             let desc = fallbackDescription?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if !desc.isEmpty {

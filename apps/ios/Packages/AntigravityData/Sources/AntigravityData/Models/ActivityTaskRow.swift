@@ -74,7 +74,7 @@ public extension ConversationActivityTask {
         case .running:
             return whatItRuns(language)
         case .done:
-            return status == .cancelled ? SheetRowLine(language.t("Stopped", "已停止")) : whatItRuns(language)
+            return status == .cancelled ? SheetRowLine(PocketIonWords.stopped(language)) : whatItRuns(language)
         }
     }
 

@@ -278,7 +278,7 @@ public struct CustomizationsSettingsView: View {
         ) {
             AntigravityBackButton(
                 diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                accessibilityLabel: lang.t("Back", "返回"),
+                accessibilityLabel: PocketIonWords.back(lang),
                 accessibilityIdentifier: "btn-back",
                 action: goBack
             )
@@ -851,7 +851,7 @@ public struct CustomizationsSettingsView: View {
         let localizedScope: String
         switch lower {
         case "global": localizedScope = lang.t("Global", "全局")
-        case "plugin": localizedScope = lang.t("Plugin", "插件")
+        case "plugin": localizedScope = PocketIonWords.pluginCard(lang)
         case "built-in", "builtin": localizedScope = lang.t("Built-in", "内置")
         case "workspace", "project": localizedScope = lang.t("Project", "项目")
         default: localizedScope = scope

@@ -298,7 +298,7 @@ public struct AutomationDetailView: View {
     private var backButton: some View {
         AntigravityBackButton(
             diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-            accessibilityLabel: lang.t("Back", "返回"),
+            accessibilityLabel: PocketIonWords.back(lang),
             accessibilityIdentifier: "btn-back-automations",
             action: navigateBack
         )
@@ -370,7 +370,7 @@ public struct AutomationDetailView: View {
                 role: .prominent,
                 size: .regular,
                 isLoading: item.isRunningNow,
-                workingLabel: isStarting ? lang.t("Starting…", "正在启动…") : lang.t("Running…", "运行中…"),
+                workingLabel: isStarting ? PocketIonWords.starting(lang) : lang.t("Running…", "运行中…"),
                 accessibilityIdentifier: "btn-automation-run-now"
             ) {
                 store.triggerAutomationNow(item.id)
