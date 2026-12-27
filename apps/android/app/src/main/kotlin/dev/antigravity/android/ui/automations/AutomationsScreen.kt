@@ -103,6 +103,7 @@ import dev.antigravity.android.ui.rememberPageRetry
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.DeviceSwitchEntryPoint
+import dev.antigravity.shared.domain.WorkspaceAndAutomationStore
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AlertWords
 import dev.antigravity.shared.model.AutomationItem
@@ -117,6 +118,7 @@ import dev.antigravity.shared.model.TriggerCredentialExpiryStatus
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.UeWords
+import dev.antigravity.shared.model.automationOn
 import dev.antigravity.shared.model.scheduleText
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.currentTimeMillis
@@ -136,7 +138,7 @@ import kotlinx.coroutines.launch
 fun AutomationsScreen(
     coordinator: AntigravityCoreCoordinator,
     onOpenSidebar: () -> Unit = {},
-    onOpenAutomationDetail: (String) -> Unit = {},
+    onOpenAutomationDetail: (AutomationItem) -> Unit = {},
     onNewAutomation: () -> Unit = {},
     onCreateWithPrompt: (String) -> Unit = {},
     initialExpandedMenuAutomationId: String? = null,
@@ -285,23 +287,27 @@ fun AutomationsScreen(
         if (activeHost?.instanceId == origin && !activeHostName.isNullOrBlank()) return activeHostName
         return null
     }
-    fun mutate(item: AutomationItem, action: suspend (AntigravityKmpRpcClient?) -> Unit) {
+    fun mutate(
+        item: AutomationItem,
+        action: suspend WorkspaceAndAutomationStore.(client: AntigravityKmpRpcClient?, id: String, computer: String) -> Unit,
+    ) {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            action(if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient())
+            val client = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
+            coordinator.workspaceStore.action(client, item.id, item.originInstanceUuid.orEmpty())
             haptics.failedIfRefused(item.id, coordinator)
         }
     }
     fun actionsFor(item: AutomationItem) = AutomationRowActions(
-        onOpen = { onOpenAutomationDetail(item.id) },
+        onOpen = { onOpenAutomationDetail(item) },
         onRunNow = {
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                coordinator.runAutomationNow(automationId = item.id)
+                coordinator.runAutomationNow(automationId = item.id, originInstanceUuid = item.originInstanceUuid.orEmpty())
                 haptics.failedIfRefused(item.id, coordinator)
             }
         },
-        onPause = { mutate(item) { rpc -> coordinator.workspaceStore.pauseAutomation(client = rpc, automationId = item.id) } },
-        onResume = { mutate(item) { rpc -> coordinator.workspaceStore.resumeAutomation(client = rpc, automationId = item.id) } },
-        onRestart = { mutate(item) { rpc -> coordinator.workspaceStore.restartAutomation(client = rpc, automationId = item.id) } },
+        onPause = { mutate(item) { client, id, computer -> pauseAutomation(client, id, computer) } },
+        onResume = { mutate(item) { client, id, computer -> resumeAutomation(client, id, computer) } },
+        onRestart = { mutate(item) { client, id, computer -> restartAutomation(client, id, computer) } },
         onDelete = { deletingAutomation = item },
     )
 
@@ -594,7 +600,7 @@ fun AutomationsScreen(
                     deletingAutomation = null
                     scope.launch(start = CoroutineStart.UNDISPATCHED) {
                         try {
-                            coordinator.deleteAutomation(automationId = targetId)
+                            coordinator.deleteAutomation(targetId, pendingDelete.originInstanceUuid.orEmpty())
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Throwable) {
@@ -829,6 +835,8 @@ internal fun AutomationActionFeedback(error: String?, isAwaitingRunReport: Boole
 fun AutomationDetailScreen(
     coordinator: AntigravityCoreCoordinator,
     automationId: String = "auto-nightly-audit",
+    /** The computer it runs on, empty for the active one. Null: the first one with this id. */
+    originInstanceUuid: String? = null,
     onBack: () -> Unit,
     onEdit: (String) -> Unit,
     onOpenConversation: (String) -> Unit = {},
@@ -845,8 +853,9 @@ fun AutomationDetailScreen(
     val scope = rememberCoroutineScope()
 
     // Never fall back to a different automation: "Run Now" and "Delete" act on what is shown here.
-    val automation = remember(workspaceState.automations, automationId) {
-        workspaceState.automations.firstOrNull { it.id == automationId }
+    val activeComputerId = connectionState.activeHost?.instanceId
+    val automation = remember(workspaceState.automations, automationId, originInstanceUuid, activeComputerId) {
+        workspaceState.automations.automationOn(originInstanceUuid, automationId, activeComputerId)
     }
     var isLeavingAfterDelete by remember { mutableStateOf(false) }
     if (automation == null) {
@@ -858,6 +867,7 @@ fun AutomationDetailScreen(
         return
     }
 
+    val computer = automation.originInstanceUuid.orEmpty()
     val isPaused = automation.section == AutomationSectionKind.PAUSED
     var detailMenuExpanded by remember { mutableStateOf(false) }
     var showDetailDeleteConfirm by remember { mutableStateOf(false) }
@@ -882,9 +892,9 @@ fun AutomationDetailScreen(
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
             if (isPaused) {
-                coordinator.workspaceStore.resumeAutomation(client = rpc, automationId = automation.id)
+                coordinator.workspaceStore.resumeAutomation(rpc, automation.id, computer)
             } else {
-                coordinator.workspaceStore.pauseAutomation(client = rpc, automationId = automation.id)
+                coordinator.workspaceStore.pauseAutomation(rpc, automation.id, computer)
             }
             haptics.failedIfRefused(automation.id, coordinator)
         }
@@ -939,7 +949,7 @@ fun AutomationDetailScreen(
                                         detailMenuExpanded = false
                                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                             val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
-                                            coordinator.workspaceStore.restartAutomation(client = rpc, automationId = automation.id)
+                                            coordinator.workspaceStore.restartAutomation(rpc, automation.id, computer)
                                         }
                                     },
                                     modifier = Modifier.testTag("menu-detail-restart-automation"),
@@ -1032,7 +1042,7 @@ fun AutomationDetailScreen(
                         size = PocketIonButtonSize.SMALL_40,
                         onClick = {
                             scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                coordinator.runAutomationNow(automationId = automation.id)
+                                coordinator.runAutomationNow(automationId = automation.id, originInstanceUuid = computer)
                                 haptics.failedIfRefused(automation.id, coordinator)
                             }
                         },
@@ -1258,6 +1268,7 @@ fun AutomationDetailScreen(
                                                     coordinator.retryAutomationRun(
                                                         automationId = automation.id,
                                                         runId = run.id,
+                                                        originInstanceUuid = computer,
                                                     )
                                                     haptics.failedIfRefused(automation.id, coordinator)
                                                 }
@@ -1286,7 +1297,7 @@ fun AutomationDetailScreen(
                     isLeavingAfterDelete = true
                     deleteScope.launch(start = CoroutineStart.UNDISPATCHED) {
                         try {
-                            coordinator.deleteAutomation(automationId = automation.id)
+                            coordinator.deleteAutomation(automation.id, computer)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Throwable) {

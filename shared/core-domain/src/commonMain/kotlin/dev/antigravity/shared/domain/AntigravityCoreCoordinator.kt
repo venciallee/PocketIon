@@ -82,6 +82,7 @@ import dev.antigravity.shared.model.ThinkingEffortLevel
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.UnsentQueuedTombstone
 import dev.antigravity.shared.model.WaitingInteractionPreviewFormatter
+import dev.antigravity.shared.model.automationOn
 import dev.antigravity.shared.platform.InMemoryPreferencesStore
 import dev.antigravity.shared.platform.InMemorySecretStore
 import dev.antigravity.shared.platform.KeyValuePreferencesStore
@@ -12482,6 +12483,7 @@ public class AntigravityCoreCoordinator(
     public suspend fun runAutomationNow(
         automationId: String,
         followUpPollDelaysMs: List<Long> = WorkspaceAndAutomationStore.DEFAULT_RUN_NOW_POLL_DELAYS_MS,
+        originInstanceUuid: String? = null,
     ) {
         notifyUserTaskDispatched()
         val rpc = if (isVerificationMode) null else connectionStore.activeClient()
@@ -12489,6 +12491,7 @@ public class AntigravityCoreCoordinator(
             client = rpc,
             automationId = automationId,
             followUpPollDelaysMs = followUpPollDelaysMs,
+            originInstanceUuid = originInstanceUuid,
             onRunDetected = {
                 try {
                     refreshWorkspacesAndSummaries(skipRelayListRefresh = true)
@@ -12506,6 +12509,7 @@ public class AntigravityCoreCoordinator(
         automationId: String,
         runId: String,
         followUpPollDelaysMs: List<Long> = WorkspaceAndAutomationStore.DEFAULT_RUN_NOW_POLL_DELAYS_MS,
+        originInstanceUuid: String? = null,
     ) {
         notifyUserTaskDispatched()
         val rpc = if (isVerificationMode) null else connectionStore.activeClient()
@@ -12514,6 +12518,7 @@ public class AntigravityCoreCoordinator(
             automationId = automationId,
             runId = runId,
             followUpPollDelaysMs = followUpPollDelaysMs,
+            originInstanceUuid = originInstanceUuid,
             onRunDetected = {
                 try {
                     refreshWorkspacesAndSummaries(skipRelayListRefresh = true)
@@ -12559,7 +12564,21 @@ public class AntigravityCoreCoordinator(
         known = { workspaceStore.state.value.automations },
         readAtMs = { workspaceStore.automationsReadAtMs(it) },
         ask = { readAutomationsOf(it, isUserWaiting = false) },
+        lookedAt = workspaceStore.repliesLookedAt,
     )
+
+    /**
+     * The computer whose automations the replies of a conversation speak of: the one the conversation runs on, the active
+     * one when it doesn't say. Null while none is known.
+     */
+    public fun automationsComputerOf(
+        cascadeId: String,
+        summary: CascadeSummary? = routingSummary(cascadeId),
+    ): String? = if (isSummaryCloudRuntime(cascadeId, summary)) {
+        DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID
+    } else {
+        summary?.originInstanceUuid?.trim()?.ifEmpty { null } ?: connectionStore.state.value.activeHost?.instanceId
+    }
 
     /**
      * For a conversation whose turn has ended, or whose computer is back: asks that computer for its automations when a
@@ -12568,15 +12587,11 @@ public class AntigravityCoreCoordinator(
     @Throws(CancellationException::class)
     public suspend fun readAutomationsNamedInReplies(cascadeId: String) {
         val connection = connectionStore.state.value
-        val summary = conversationSyncStore.state.value.summaries.firstOrNull { it.cascadeId == cascadeId }
+        val summary = routingSummary(cascadeId)
         val isReachable = connection.hasPairedBackend && !isVerificationMode && !connection.isNetworkingSuspended &&
             isHostOnlineForSummary(summary)
         if (!isReachable || isCascadeActivelyStreaming(cascadeId)) return
-        val computer = if (isSummaryCloudRuntime(cascadeId, summary)) {
-            DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID
-        } else {
-            summary?.originInstanceUuid?.trim()?.ifEmpty { null } ?: connection.activeHost?.instanceId ?: return
-        }
+        val computer = automationsComputerOf(cascadeId, summary) ?: return
         val steps = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
         // A question to the user is in the middle of a turn, not at its end.
         if (steps.any { it.isWaitingForUser }) return
@@ -14512,13 +14527,14 @@ public class AntigravityCoreCoordinator(
      * evicted from search/home instead of lingering in cache.
      */
     @Throws(Throwable::class)
-    public suspend fun deleteAutomation(automationId: String) {
-        val target = workspaceStore.state.value.automations.firstOrNull { it.id == automationId }
+    public suspend fun deleteAutomation(automationId: String, originInstanceUuid: String? = null) {
+        val target = workspaceStore.state.value.automations.automationOn(originInstanceUuid, automationId)
+        val origin = originInstanceUuid ?: target?.originInstanceUuid.orEmpty()
         val rpc = if (isVerificationMode) null else connectionStore.activeClient()
-        workspaceStore.deleteAutomation(client = rpc, automationId = automationId)
+        workspaceStore.deleteAutomation(client = rpc, automationId = automationId, originInstanceUuid = origin)
         if (isVerificationMode || rpc == null) return
         // If `workspaceStore.deleteAutomation` rolled back on RPC failure, skip post-delete sync.
-        if (workspaceStore.state.value.automations.any { it.id == automationId }) return
+        if (workspaceStore.state.value.automations.automationOn(origin, automationId) != null) return
         val isCloudTrigger = target != null && DirectOnePlatformCodec.isCloudTriggerAutomationId(
             automationId = target.id,
             originInstanceUuid = target.originInstanceUuid,

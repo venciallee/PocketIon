@@ -33,12 +33,14 @@ class NamedAutomationCardUiTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private fun openChat(automation: AutomationItem, vararg replies: String) {
+    private fun openChat(automation: AutomationItem, vararg replies: String) = openChat(listOf(automation), *replies)
+
+    private fun openChat(automations: List<AutomationItem>, vararg replies: String): AntigravityCoreCoordinator {
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
         val shown = coordinator.workspaceStore.state.value
         coordinator.workspaceStore.seedFixture(
             projects = shown.projects,
-            automations = listOf(automation),
+            automations = automations,
             availableRepos = shown.availableRepos,
             contextCandidates = emptyList(),
         )
@@ -57,6 +59,7 @@ class NamedAutomationCardUiTest {
             AntigravityAppRoot(coordinator = coordinator, initialVerifyScene = EsddVerifySceneCase.CHAT_AND_COMPOSER)
         }
         composeRule.waitForIdle()
+        return coordinator
     }
 
     private fun tapOnCard(label: String) {
@@ -90,7 +93,47 @@ class NamedAutomationCardUiTest {
         composeRule.onNodeWithTag(CARD).assertExists()
     }
 
+    /** The config was copied: one id on two computers, and the other one is first in the list. */
+    private val onTwoComputers = listOf(
+        NIGHTLY.copy(originInstanceUuid = OTHER, prompt = "Runs on the other computer"),
+        NIGHTLY.copy(
+            originInstanceUuid = HERE,
+            prompt = "Runs on this computer",
+            isEnabled = false,
+            section = AutomationSectionKind.PAUSED,
+        ),
+    )
+
+    @Test
+    fun theCardShowsAndTurnsOnTheAutomationOfItsOwnComputer() {
+        val coordinator = openChat(onTwoComputers, "I set up Nightly changelog.")
+        assertEquals(1, composeRule.onAllNodesWithTag(CARD).fetchSemanticsNodes().size)
+        composeRule.onNode(hasText("Runs on this computer") and hasAnyAncestor(hasTestTag(CARD))).assertExists()
+
+        tapOnCard("Turn on")
+
+        assertEquals(
+            mapOf<String?, String>(OTHER to "", HERE to "Resumed"),
+            coordinator.workspaceStore.state.value.automations.associate { it.originInstanceUuid to it.lastRunText },
+        )
+    }
+
+    @Test
+    fun editOpensTheAutomationOfTheComputerOfTheCard() {
+        openChat(onTwoComputers, "I set up Nightly changelog.")
+        tapOnCard("Edit")
+        composeRule.onNode(hasText("Runs on this computer") and hasAnyAncestor(hasTestTag("automation-form-sheet"))).assertExists()
+    }
+
+    @Test
+    fun anAutomationOfAnotherComputerHasNoCardHere() {
+        openChat(NIGHTLY.copy(originInstanceUuid = OTHER), "I set up Nightly changelog.")
+        composeRule.onNodeWithTag(CARD).assertDoesNotExist()
+    }
+
     private companion object {
+        const val HERE = "macbook-pro-local"
+        const val OTHER = "office-imac-local"
         const val CONVERSATION = "cas-rate-limiter"
         const val CARD = "card-inchat-automation-auto-new"
         val NIGHTLY = AutomationItem(

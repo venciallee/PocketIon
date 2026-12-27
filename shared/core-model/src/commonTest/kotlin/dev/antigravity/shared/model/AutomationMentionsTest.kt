@@ -29,8 +29,48 @@ class AutomationMentionsTest {
     @Test
     fun aShortNameIsAWordLikeAnyOther() {
         val short = item("a1", "Log")
-        assertEquals(emptyList(), AutomationMentions.named("I wrote a log and called it a1.", listOf(short)))
-        assertEquals(listOf(standup), AutomationMentions.named("Its id is AUTO-STANDUP.", listOf(short, standup)))
+        assertEquals(emptyList(), AutomationMentions.named("I wrote a log and called it a1.", listOf(short), "mac-a", "mac-a"))
+        assertEquals(listOf(standup), AutomationMentions.named("Its id is AUTO-STANDUP.", listOf(short, standup), "mac-a", "mac-a"))
+    }
+
+    @Test
+    fun aReplySpeaksOfTheAutomationOnItsOwnComputer() {
+        // The config was copied, so id and title are the same. The other computer is first in the list.
+        val there = item("auto-new", "Nightly changelog", "mac-b")
+        val here = item("auto-new", "Nightly changelog", "mac-a")
+        val sameName = item("auto-other", "Nightly changelog", "mac-b")
+        val all = listOf(there, sameName, here)
+        val prose = "I set up Nightly changelog."
+
+        assertEquals(listOf(here), AutomationMentions.named(prose, all, "mac-a", activeInstanceUuid = "mac-b"))
+        assertEquals(listOf(there, sameName), AutomationMentions.named(prose, all, "mac-b", activeInstanceUuid = "mac-a"))
+        assertEquals(emptyList(), AutomationMentions.named(prose, listOf(there, sameName), "mac-a", activeInstanceUuid = "mac-b"))
+
+        val step = reply(prose, 1)
+        val cards = AutomationMentions.newlyNamed(prose, step.stepIndex, all, "mac-a", activeInstanceUuid = "mac-b") { listOf(step) }
+        assertEquals(listOf(here), cards)
+    }
+
+    @Test
+    fun oneIdOnTwoComputersIsFoundByItsComputer() {
+        val far = standup.copy(originInstanceUuid = "mac-b")
+        val unnamed = standup.copy(originInstanceUuid = null)
+        val all = listOf(far, unnamed)
+        assertEquals(far, all.automationOn("mac-b", standup.id, activeInstanceUuid = "mac-a"))
+        assertEquals(unnamed, all.automationOn("mac-a", standup.id, activeInstanceUuid = "mac-a"))
+        assertEquals(unnamed, all.automationOn("", standup.id, activeInstanceUuid = "mac-a"))
+        assertEquals(null, all.automationOn("mac-c", standup.id, activeInstanceUuid = "mac-a"))
+        assertEquals(far, all.automationOn(null, standup.id), "nobody said which computer")
+    }
+
+    @Test
+    fun withoutAComputerItIsTheActiveOne() {
+        val unnamed = item("auto-new", "Nightly changelog", null)
+        val far = item("auto-new", "Nightly changelog", "mac-b")
+        val prose = "Nightly changelog is on."
+        assertEquals(listOf(unnamed), AutomationMentions.named(prose, listOf(far, unnamed), "mac-a", activeInstanceUuid = "mac-a"))
+        assertEquals(listOf(unnamed), AutomationMentions.named(prose, listOf(far, unnamed), "", activeInstanceUuid = "mac-a"))
+        assertEquals(emptyList(), AutomationMentions.named(prose, listOf(unnamed), "mac-b", activeInstanceUuid = "mac-a"))
     }
 
     @Test
@@ -64,7 +104,8 @@ class AutomationMentionsTest {
     }
 
     private fun cardsUnder(step: CascadeStep, steps: List<CascadeStep>): List<String> =
-        AutomationMentions.newlyNamed(step.finalReplyText.orEmpty(), step.stepIndex, listOf(standup)) { steps }.map { it.id }
+        AutomationMentions.newlyNamed(step.finalReplyText.orEmpty(), step.stepIndex, listOf(standup), "mac-a", "mac-a") { steps }
+            .map { it.id }
 
     private fun reply(text: String, index: Int) = CascadeStep(
         cascadeId = "cas",

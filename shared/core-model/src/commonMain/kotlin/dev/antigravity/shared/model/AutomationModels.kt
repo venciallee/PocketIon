@@ -134,6 +134,23 @@ public data class AutomationItem(
 }
 
 /**
+ * The automation with this id on this computer: two computers can have one with the same id. An empty computer is the
+ * active one, on both sides. Null asks for no computer and gets the first with this id.
+ */
+public fun List<AutomationItem>.automationOn(
+    originInstanceUuid: String?,
+    automationId: String,
+    activeInstanceUuid: String? = null,
+): AutomationItem? {
+    if (originInstanceUuid == null) return firstOrNull { it.id == automationId }
+    val computer = originInstanceUuid.orActiveComputer(activeInstanceUuid)
+    return firstOrNull { it.id == automationId && it.originInstanceUuid.orActiveComputer(activeInstanceUuid) == computer }
+}
+
+internal fun String?.orActiveComputer(activeInstanceUuid: String?): String =
+    this?.trim()?.ifEmpty { null } ?: activeInstanceUuid?.trim().orEmpty()
+
+/**
  * An automation that exists, but without its project or not turned on, because the computer refused that after creating
  * it. Creating it again would make a second one, so it is kept and the user is told what is missing.
  */

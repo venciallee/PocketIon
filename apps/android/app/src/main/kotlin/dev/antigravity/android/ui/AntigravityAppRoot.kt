@@ -141,9 +141,16 @@ private sealed interface AppRoute {
     data class ContextMenu(val cascadeId: String) : AppRoute
     data object CreateProject : AppRoute
     data class Automations(val expandedMenuId: String? = null) : AppRoute
-    data class AutomationDetail(val automationId: String, val openedInChat: OpenedInChat? = null) : AppRoute
+
+    /** Two computers can have an automation with the same id, so [originInstanceUuid] says which one is shown. */
+    data class AutomationDetail(
+        val automationId: String,
+        val originInstanceUuid: String?,
+        val openedInChat: OpenedInChat? = null,
+    ) : AppRoute
     data class AutomationEdit(
         val automationId: String,
+        val originInstanceUuid: String?,
         val openedInChat: OpenedInChat? = null,
         /** Its page is behind it, not the conversation. */
         val isOverDetail: Boolean = true,
@@ -1075,7 +1082,7 @@ private fun AntigravityAppShell(
     fun leaveAutomationEdit(route: AppRoute.AutomationEdit) {
         val chat = route.chatBehind
         if (chat == null) {
-            navigateTo(AppRoute.AutomationDetail(route.automationId, route.openedInChat))
+            navigateTo(AppRoute.AutomationDetail(route.automationId, route.originInstanceUuid, route.openedInChat))
         } else {
             returnToChat(chat)
         }
@@ -1126,7 +1133,8 @@ private fun AntigravityAppShell(
             is AppRoute.AutomationDetail,
             -> AppRoute.Automations()
 
-            is AppRoute.AutomationEdit -> AppRoute.AutomationDetail(route.automationId, route.openedInChat)
+            is AppRoute.AutomationEdit ->
+                AppRoute.AutomationDetail(route.automationId, route.originInstanceUuid, route.openedInChat)
 
             is AppRoute.RulesAndSkills -> rulesAndSkillsOriginRoute
 
@@ -1500,9 +1508,9 @@ private fun AntigravityAppShell(
                         AutomationsScreen(
                             coordinator = coordinator,
                             onOpenSidebar = { openDrawer() },
-                            onOpenAutomationDetail = { automationId ->
-                                coordinator.workspaceStore.selectAutomation(automationId)
-                                navigateTo(AppRoute.AutomationDetail(automationId))
+                            onOpenAutomationDetail = { automation ->
+                                coordinator.workspaceStore.selectAutomation(automation.id)
+                                navigateTo(AppRoute.AutomationDetail(automation.id, automation.originInstanceUuid.orEmpty()))
                             },
                             onNewAutomation = { navigateTo(AppRoute.AutomationNew) },
                             onCreateWithPrompt = { seed ->
@@ -1517,8 +1525,11 @@ private fun AntigravityAppShell(
                         AutomationDetailScreen(
                             coordinator = coordinator,
                             automationId = route.automationId,
+                            originInstanceUuid = route.originInstanceUuid,
                             onBack = { navigateBack() },
-                            onEdit = { aid -> navigateTo(AppRoute.AutomationEdit(aid, route.openedInChat)) },
+                            onEdit = { aid ->
+                                navigateTo(AppRoute.AutomationEdit(aid, route.originInstanceUuid, route.openedInChat))
+                            },
                             onOpenConversation = { cascadeId -> openConversation(cascadeId) },
                             deleteScope = scope,
                         )
@@ -1528,6 +1539,7 @@ private fun AntigravityAppShell(
                         AutomationEditScreen(
                             coordinator = coordinator,
                             automationId = route.automationId,
+                            originInstanceUuid = route.originInstanceUuid,
                             onDismiss = { leaveAutomationEdit(route) },
                             onDeleted = { route.chatBehind?.let(::returnToChat) ?: navigateTo(AppRoute.Automations()) },
                             onRequestSignIn = openReSignIn,
@@ -1596,15 +1608,17 @@ private fun AntigravityAppShell(
                                     )
                                 },
                                 onOpenConversation = { cascadeId -> openConversation(cascadeId) },
-                                onOpenAutomation = { automationId ->
+                                onOpenAutomation = { automation ->
                                     val chat = OpenedInChat(coordinator.chatState.value.activeCascadeId, chatOriginRoute)
-                                    coordinator.workspaceStore.selectAutomation(automationId)
-                                    navigateTo(AppRoute.AutomationDetail(automationId, chat))
+                                    val computer = automation.originInstanceUuid.orEmpty()
+                                    coordinator.workspaceStore.selectAutomation(automation.id)
+                                    navigateTo(AppRoute.AutomationDetail(automation.id, computer, chat))
                                 },
-                                onEditAutomation = { automationId ->
+                                onEditAutomation = { automation ->
                                     val chat = OpenedInChat(coordinator.chatState.value.activeCascadeId, chatOriginRoute)
-                                    coordinator.workspaceStore.selectAutomation(automationId)
-                                    navigateTo(AppRoute.AutomationEdit(automationId, chat, isOverDetail = false))
+                                    val computer = automation.originInstanceUuid.orEmpty()
+                                    coordinator.workspaceStore.selectAutomation(automation.id)
+                                    navigateTo(AppRoute.AutomationEdit(automation.id, computer, chat, isOverDetail = false))
                                 },
                                 mentionTriggerNonce = chatMentionTriggerNonce,
                                 slashTriggerNonce = chatSlashTriggerNonce,
@@ -2217,8 +2231,8 @@ private fun routeForVerifyScene(scene: EsddVerifySceneCase): AppRoute = when (sc
     EsddVerifySceneCase.CONTEXT_MENU_PIN -> AppRoute.ContextMenu("cas-flaky-settlement")
     EsddVerifySceneCase.CREATE_PROJECT -> AppRoute.CreateProject
     EsddVerifySceneCase.AUTOMATIONS -> AppRoute.Automations()
-    EsddVerifySceneCase.AUTOMATION_DETAIL -> AppRoute.AutomationDetail("auto-nightly-audit")
-    EsddVerifySceneCase.AUTOMATION_EDIT -> AppRoute.AutomationEdit("auto-nightly-audit")
+    EsddVerifySceneCase.AUTOMATION_DETAIL -> AppRoute.AutomationDetail("auto-nightly-audit", originInstanceUuid = null)
+    EsddVerifySceneCase.AUTOMATION_EDIT -> AppRoute.AutomationEdit("auto-nightly-audit", originInstanceUuid = null)
     EsddVerifySceneCase.CHAT_AND_COMPOSER -> AppRoute.CascadeChat("cas-rate-limiter")
     EsddVerifySceneCase.PERMISSIONS_PRESET -> AppRoute.PermissionsPreset(isRemote = false)
     EsddVerifySceneCase.ADD_CONTEXT -> AppRoute.AddContext

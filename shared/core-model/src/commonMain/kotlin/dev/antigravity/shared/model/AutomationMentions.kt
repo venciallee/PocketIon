@@ -19,32 +19,53 @@ public object AutomationMentions {
         RegexOption.IGNORE_CASE,
     )
 
-    /** The ones of [automations] that [prose] names by title or id. */
-    public fun named(prose: String, automations: List<AutomationItem>, maxCount: Int = 2): List<AutomationItem> {
+    /**
+     * The ones of [automations] that [prose] names by title or id. Two computers can have one with the same name and even
+     * the same id, so only those of the computer the reply came from count.
+     *
+     * @param originInstanceUuid the computer of the conversation. [activeInstanceUuid] stands for it when it is empty, and
+     *   for an automation that doesn't say where it runs
+     */
+    public fun named(
+        prose: String,
+        automations: List<AutomationItem>,
+        originInstanceUuid: String?,
+        activeInstanceUuid: String?,
+        maxCount: Int = 2,
+    ): List<AutomationItem> {
         if (prose.isBlank() || automations.isEmpty()) return emptyList()
-        val said = prose.lowercase()
+        val computer = originInstanceUuid.orActiveComputer(activeInstanceUuid)
         return automations.asSequence()
-            .filter { item ->
-                val title = item.title.trim().lowercase()
-                (item.id.length >= LEAST_ID_LENGTH && item.id.lowercase() in said) ||
-                    (title.length >= LEAST_TITLE_LENGTH && title in said)
-            }
+            .filter { it.originInstanceUuid.orActiveComputer(activeInstanceUuid) == computer && isNamed(it, prose) }
             .distinctBy { it.id }
             .take(maxCount)
             .toList()
     }
 
-    /** Without those an earlier reply named already: there is one card for each automation, never one further down. */
+    /** Whether [prose] names this one by title or id, on whatever computer it runs. */
+    public fun isNamed(automation: AutomationItem, prose: String): Boolean {
+        val id = automation.id
+        val title = automation.title.trim()
+        return (id.length >= LEAST_ID_LENGTH && prose.contains(id, ignoreCase = true)) ||
+            (title.length >= LEAST_TITLE_LENGTH && prose.contains(title, ignoreCase = true))
+    }
+
+    /**
+     * What [named] finds, without those an earlier reply named already: there is one card for each automation, never one
+     * further down.
+     */
     public fun newlyNamed(
         prose: String,
         stepIndex: Int,
         automations: List<AutomationItem>,
+        originInstanceUuid: String?,
+        activeInstanceUuid: String?,
         steps: () -> List<CascadeStep>,
     ): List<AutomationItem> {
-        val found = named(prose, automations)
+        val found = named(prose, automations, originInstanceUuid, activeInstanceUuid)
         if (found.isEmpty()) return emptyList()
         val earlier = steps().filter { it.stepIndex < stepIndex }.mapNotNull { it.finalReplyText }
-        return found.filter { item -> earlier.none { named(it, listOf(item)).isNotEmpty() } }
+        return found.filter { item -> earlier.none { isNamed(item, it) } }
     }
 
     /**

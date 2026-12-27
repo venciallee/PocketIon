@@ -182,6 +182,7 @@ import dev.antigravity.shared.domain.conversationComputerName
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AlertWords
+import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationMentions
 import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.shared.model.CascadeStep
@@ -572,8 +573,8 @@ fun CascadeChatScreen(
     onOpenVoiceMode: () -> Unit = {},
     onOpenCustomizations: () -> Unit = {},
     onOpenConversation: (String) -> Unit = {},
-    onOpenAutomation: (automationId: String) -> Unit = {},
-    onEditAutomation: (automationId: String) -> Unit = {},
+    onOpenAutomation: (AutomationItem) -> Unit = {},
+    onEditAutomation: (AutomationItem) -> Unit = {},
     mentionTriggerNonce: Int = 0,
     slashTriggerNonce: Int = 0,
     forceSlashPopupNonce: Int = 0,
@@ -1627,12 +1628,16 @@ fun CascadeChatScreen(
         isHeaderHostOffline &&
         (isNoInternetTopLevel || isOfflinePairedTopLevel)
 
-    // An automation the agent has just made is known only to its computer. It is asked when the turn has ended, and when the
-    // computer is back.
+    // An automation the agent has just made is known only to its computer. It is asked when the turn has ended, when the
+    // computer is back, and when the list has lost its automations.
     val lastStepOfEndedTurn = chatState.activeSteps.lastOrNull()?.stepIndex
         .takeIf { !isCascadeStreaming && pendingWaitingStep == null && !isHeaderHostOffline }
-    LaunchedEffect(activeCascadeId, lastStepOfEndedTurn) {
+    LaunchedEffect(activeCascadeId, lastStepOfEndedTurn, workspaceState.automationLosses) {
         if (lastStepOfEndedTurn != null) coordinator.readAutomationsNamedInReplies(activeCascadeId)
+    }
+    val activeComputerId = connectionState.activeHost?.instanceId
+    val automationsComputer = remember(activeCascadeId, activeSummary, resolvedIsCloud, activeComputerId) {
+        coordinator.automationsComputerOf(activeCascadeId, activeSummary)
     }
 
     // Finished turns fold into one line of work plus the answer (`v2-ds-chat-type`). Everything below reads the folded
@@ -5241,10 +5246,16 @@ fun CascadeChatScreen(
                                     }
                                 val reply = step.finalReplyText
                                 val firstKnownStep = chatState.activeSteps.firstOrNull()?.stepIndex
-                                val namedAutomations = remember(reply, workspaceState.automations, firstKnownStep) {
-                                    AutomationMentions.newlyNamed(reply.orEmpty(), step.stepIndex, workspaceState.automations) {
-                                        chatState.activeSteps
-                                    }
+                                val namedAutomations = remember(
+                                    reply, workspaceState.automations, automationsComputer, activeComputerId, firstKnownStep,
+                                ) {
+                                    AutomationMentions.newlyNamed(
+                                        prose = reply.orEmpty(),
+                                        stepIndex = step.stepIndex,
+                                        automations = workspaceState.automations,
+                                        originInstanceUuid = automationsComputer,
+                                        activeInstanceUuid = activeComputerId,
+                                    ) { chatState.activeSteps }
                                 }
                                 Box(
                                     modifier = Modifier.padding(
@@ -5316,29 +5327,34 @@ fun CascadeChatScreen(
                                     onTurnOnAutomation = { autoItem ->
                                         scope.launch {
                                             val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
-                                            coordinator.workspaceStore.resumeAutomation(client = rpc, automationId = autoItem.id)
+                                            val computer = autoItem.originInstanceUuid.orEmpty()
+                                            coordinator.workspaceStore.resumeAutomation(rpc, autoItem.id, computer)
                                             coordinator.presentAutomationActionError(autoItem.id)
                                         }
                                     },
                                     onPauseAutomation = { autoItem ->
                                         scope.launch {
                                             val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
-                                            coordinator.workspaceStore.pauseAutomation(client = rpc, automationId = autoItem.id)
+                                            val computer = autoItem.originInstanceUuid.orEmpty()
+                                            coordinator.workspaceStore.pauseAutomation(rpc, autoItem.id, computer)
                                             coordinator.presentAutomationActionError(autoItem.id)
                                         }
                                     },
                                     onRunAutomationNow = { autoItem ->
                                         scope.launch {
-                                            coordinator.runAutomationNow(automationId = autoItem.id)
+                                            coordinator.runAutomationNow(
+                                                automationId = autoItem.id,
+                                                originInstanceUuid = autoItem.originInstanceUuid.orEmpty(),
+                                            )
                                             coordinator.presentAutomationActionError(autoItem.id)
                                         }
                                     },
-                                    onEditAutomation = { autoItem -> onEditAutomation(autoItem.id) },
+                                    onEditAutomation = onEditAutomation,
                                     onOpenAutomationRun = { autoItem ->
                                         val runCascadeId = autoItem.lastRunCascadeId
                                         // Without a conversation of its run there is still the page that lists the runs.
                                         if (runCascadeId.isNullOrBlank()) {
-                                            onOpenAutomation(autoItem.id)
+                                            onOpenAutomation(autoItem)
                                         } else {
                                             onOpenConversation(runCascadeId)
                                         }
@@ -5348,7 +5364,8 @@ fun CascadeChatScreen(
                                         scope.launch {
                                             if (runCascadeId.isNullOrBlank()) {
                                                 val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
-                                                coordinator.workspaceStore.pauseAutomation(client = rpc, automationId = autoItem.id)
+                                                val computer = autoItem.originInstanceUuid.orEmpty()
+                                                coordinator.workspaceStore.pauseAutomation(rpc, autoItem.id, computer)
                                                 coordinator.presentAutomationActionError(autoItem.id)
                                             } else {
                                                 coordinator.stopConversation(runCascadeId, autoItem.originInstanceUuid)

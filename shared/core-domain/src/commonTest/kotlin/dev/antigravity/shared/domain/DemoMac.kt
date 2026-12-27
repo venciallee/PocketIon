@@ -35,6 +35,9 @@ internal class DemoMac {
     private val requests = MutableStateFlow(emptyList<String>())
     val listsSent: Int get() = requests.value.count { "/GetSidecars" in it }
 
+    /** What was sent to do something with an automation: on, off, run now, delete. */
+    val automationActions: List<String> get() = requests.value.filter { "/ManageSidecar" in it }
+
     val engine = MockEngine { request ->
         val body = when (val content = request.body) {
             is ByteArrayContent -> content.bytes().decodeToString()

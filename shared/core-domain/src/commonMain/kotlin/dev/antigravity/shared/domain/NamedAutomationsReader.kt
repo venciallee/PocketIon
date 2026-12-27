@@ -21,9 +21,12 @@ internal class NamedAutomationsReader(
     private val readAtMs: (computer: String) -> Long?,
     /** `false` when nobody could be asked. */
     private val ask: suspend (computer: String) -> Boolean,
+    /**
+     * The replies that were looked at, by computer. Whoever keeps the list forgets them when it loses the automations of
+     * that computer, so that it is asked again.
+     */
+    private val lookedAt: MutableStateFlow<Map<String, Set<String>>>,
 ) {
-    private val lookedAt = MutableStateFlow(emptySet<String>())
-
     /**
      * Asks when a finished reply in [steps] names an automation that isn't known, or known only from a list that is older
      * than the reply. After an error the same reply doesn't ask again.
@@ -32,18 +35,19 @@ internal class NamedAutomationsReader(
         val replies = steps
             .filter { it.status == CortexStepStatus.DONE && it.finalReplyText != null }
             .associateBy(::keyOf)
-        val before = lookedAt.getAndUpdate { it + replies.keys }
+        val before = lookedAt.getAndUpdate { it + (computer to it[computer].orEmpty() + replies.keys) }[computer].orEmpty()
         val unseen = replies - before
         if (unseen.isEmpty()) return
         val readAt = readAtMs(computer)
         val automations = known()
         val namesOne = unseen.values.any { reply ->
             val text = reply.finalReplyText.orEmpty()
+            // One that is known on another computer counts, too: this computer may have its own.
             !isListNewer(readAt, reply) &&
-                (AutomationMentions.speaksOfOne(text) || AutomationMentions.named(text, automations).isNotEmpty())
+                (AutomationMentions.speaksOfOne(text) || automations.any { AutomationMentions.isNamed(it, text) })
         }
         // Nobody was asked, so these replies may ask again once the computer is back.
-        if (namesOne && !ask(computer)) lookedAt.update { it - unseen.keys }
+        if (namesOne && !ask(computer)) lookedAt.update { it + (computer to it[computer].orEmpty() - unseen.keys) }
     }
 
     private fun isListNewer(readAt: Long?, reply: CascadeStep): Boolean {
