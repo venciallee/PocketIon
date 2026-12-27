@@ -11419,6 +11419,26 @@ final class StepBrowserAlignmentTests: XCTestCase {
         XCTAssertTrue(InteractionBuilder.supportsWireScope(for: RequestedInteraction(kind: .permission, permission: mcpSpec)))
         XCTAssertFalse(InteractionBuilder.supportsWireScope(for: RequestedInteraction(kind: .runCommand)))
         XCTAssertFalse(InteractionBuilder.supportsWireScope(for: RequestedInteraction(kind: .mcp)))
+        // Named neither a target nor a pattern: an answer for longer would allow every path, and nothing would say so.
+        for target in ["*", ""] {
+            let unnamed = RequestedInteraction(
+                kind: .permission, permission: PermissionInteractionSpec(action: "write_file", target: target)
+            )
+            XCTAssertFalse(InteractionBuilder.supportsWireScope(for: unnamed))
+            let step = CascadeStep(
+                cascadeId: "c", stepIndex: 1, type: .runCommand, status: .waiting, requestedInteraction: unnamed
+            )
+            XCTAssertEqual(InteractionBuilder.buildPayload(step: step, decision: .alwaysAllow)?.permission?.grantPatterns, [])
+        }
+        XCTAssertTrue(RequestedInteraction(kind: .executeUrl).opensPage)
+        XCTAssertTrue(
+            RequestedInteraction(kind: .permission, permission: PermissionInteractionSpec(action: "read_url", target: "x")).opensPage
+        )
+        XCTAssertFalse(
+            RequestedInteraction(
+                kind: .permission, permission: PermissionInteractionSpec(action: "write_file", target: "home-page.html")
+            ).opensPage
+        )
         XCTAssertEqual(
             ApprovalDisplayFormatter.permissionQuestionTitle(action: "mcp", language: .zhHans),
             "允许使用此 MCP 工具？"

@@ -40,12 +40,12 @@ class HomeRowLineTest {
 
     @Test
     fun `mark and words of a waiting row come from the same request`() {
-        // The title names a question, the request is a command: the row is one of a command.
-        val waiting = summary().copy(pendingInteractionTitle = "Ask before running")
-        assertEquals(HomeAsk.COMMAND, HomeAsk.of(waiting, request(isCommand = true)))
-        assertEquals(HomeAsk.QUESTION, HomeAsk.of(waiting, request(isQuestion = true)))
-        assertEquals(HomeAsk.PAGE, HomeAsk.of(waiting, request(preview = "https://example.com")))
-        assertEquals(HomeAsk.OTHER, HomeAsk.of(waiting, null))
+        assertEquals(HomeAsk.COMMAND, HomeAsk.of(request(isCommand = true)))
+        assertEquals(HomeAsk.QUESTION, HomeAsk.of(request(isQuestion = true)))
+        assertEquals(HomeAsk.PAGE, HomeAsk.of(request().copy(opensPage = true)))
+        // A file can have such a name, too.
+        assertEquals(HomeAsk.OTHER, HomeAsk.of(request(preview = "Write home-page.html")))
+        assertEquals(HomeAsk.OTHER, HomeAsk.of(null))
         assertEquals("Run a command", HomeAsk.COMMAND.words(en))
     }
 

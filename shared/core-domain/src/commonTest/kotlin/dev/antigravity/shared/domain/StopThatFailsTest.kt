@@ -44,6 +44,27 @@ class StopThatFailsTest {
         }
     }
 
+    @Test
+    fun aMessageWrittenOnTheComputerAfterStopBeginsAnotherTurn() = runTest {
+        withContext(Dispatchers.Default) {
+            val coordinator = coordinatorFor(DemoMac())
+            coordinator.showARunningTurn()
+            fun show(vararg types: CortexStepType) = coordinator.chatStore.seedFixtureSteps(
+                stepsByCascade = mapOf(
+                    CONVERSATION to types.mapIndexed { i, type -> CascadeStep(CONVERSATION, i, type, CortexStepStatus.WAITING) },
+                ),
+                questions = emptyList(),
+            )
+            show(CortexStepType.USER_INPUT, CortexStepType.RUN_COMMAND)
+            coordinator.stopConversation(CONVERSATION, DEMO_MAC)
+            show(CortexStepType.USER_INPUT, CortexStepType.RUN_COMMAND, CortexStepType.RUN_COMMAND)
+            assertTrue(coordinator.isTurnManuallyCancelled(CONVERSATION), "the stopped turn still asks")
+
+            show(CortexStepType.USER_INPUT, CortexStepType.RUN_COMMAND, CortexStepType.USER_INPUT, CortexStepType.RUN_COMMAND)
+            assertFalse(coordinator.isTurnManuallyCancelled(CONVERSATION))
+        }
+    }
+
     private fun AntigravityCoreCoordinator.showARunningTurn() {
         conversationSyncStore.upsertSummary(
             CascadeSummary(

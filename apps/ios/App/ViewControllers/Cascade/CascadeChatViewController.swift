@@ -4872,6 +4872,13 @@ private struct CascadeComposerDockSection<Header: View>: View {
     @ViewBuilder let header: () -> Header
     @State private var draftSyncTask: Task<Void, Never>? = nil
 
+    /// With the files beside the words, and with both back in the field when the answer isn't taken.
+    private func answerRequest(_ text: String) {
+        store.composerDraftText = text
+        store.denyPendingApprovalAndSendMessage()
+        draftState.draftText = store.composerDraftText
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if !draftState.isAutocompletePopupVisible {
@@ -4908,20 +4915,8 @@ private struct CascadeComposerDockSection<Header: View>: View {
                     store.cancelEditingQueuedMessage()
                     draftState.draftText = store.composerDraftText
                 },
-                onSubmitApprovalFeedback: { text in
-                    _ = store.denyPendingApprovalAndSendMessage(text)
-                    draftState.draftText = ""
-                },
-                onSubmitQuestionAnswer: { text in
-                    _ = V3DockedQuestionPanelView.submitComposerFreeText(
-                        text,
-                        store: store,
-                        onAnswered: {
-                            draftState.draftText = ""
-                            store.composerDraftText = ""
-                        }
-                    )
-                },
+                onSubmitApprovalFeedback: answerRequest,
+                onSubmitQuestionAnswer: answerRequest,
                 onSelectHighlightedAutocomplete: {
                     draftState.selectHighlightedAutocomplete?() ?? false
                 }

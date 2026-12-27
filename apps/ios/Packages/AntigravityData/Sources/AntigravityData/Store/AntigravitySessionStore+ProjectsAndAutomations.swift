@@ -3037,7 +3037,7 @@ extension AntigravitySessionStore {
                     isPaused: true,
                     instanceUuidOverride: originUuid
                 )
-                await self?.refreshAutomations(silent: true, isScreenVisible: true)
+                await self?.readAutomationsAfterChange(of: originUuid)
             } catch {
                 guard let self else { return }
                 if let currentIdx = self.automationIndex(automationId, originInstanceUuid: originUuid ?? "") {
@@ -3090,7 +3090,7 @@ extension AntigravitySessionStore {
                 if self?.automationSetupIssue?.automationId == automationId {
                     self?.automationSetupIssue = self?.automationSetupIssue?.withoutEnabling
                 }
-                await self?.refreshAutomations(silent: true, isScreenVisible: true)
+                await self?.readAutomationsAfterChange(of: originUuid)
             } catch {
                 guard let self else { return }
                 if let currentIdx = self.automationIndex(automationId, originInstanceUuid: originUuid ?? "") {

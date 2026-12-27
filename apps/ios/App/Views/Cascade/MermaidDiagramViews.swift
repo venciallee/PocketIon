@@ -1293,6 +1293,10 @@ internal struct MermaidFullScreenModalView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        // The one that is shown was drawn for the other appearance.
+        .onChange(of: isDarkMode) { _, isDark in
+            activeCached = RenderedMermaidSVGCache.entry(for: source, isDarkMode: isDark)
+        }
         .task(id: "\(source.hashValue)|\(isDarkMode)") {
             if activeCached == nil,
                let hit = RenderedMermaidSVGCache.entry(for: source, isDarkMode: isDarkMode) {

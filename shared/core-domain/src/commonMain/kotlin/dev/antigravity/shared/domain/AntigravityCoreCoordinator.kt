@@ -376,7 +376,8 @@ public class AntigravityCoreCoordinator(
         _userTaskDispatchEvents.tryEmit(Unit)
     }
     private val isAppInForegroundState = MutableStateFlow(true)
-    private val manuallyCancelledCascadeIds = MutableStateFlow<Set<String>>(emptySet())
+    /** Conversations the person stopped, with the number of the last message then, if it was known. */
+    private val manualStops = MutableStateFlow<Map<String, Int?>>(emptyMap())
     private val lastNotifiedSignatureByCascadeId = MutableStateFlow<Map<String, String>>(emptyMap())
     private val notificationEventSeq = MutableStateFlow(0L)
     private var liveChatStreamJob: Job? = null
@@ -9244,7 +9245,7 @@ public class AntigravityCoreCoordinator(
         val conn = connectionStore.state.value
         val isLiveRuntime = !isVerificationMode && (conn.hasPairedBackend || conn.isConnected || conn.isCloudOnline)
         if (!isLiveRuntime && !enableStreamingHysteresisInVerificationMode) return false
-        if (cascadeId in manuallyCancelledCascadeIds.value) return false
+        if (isTurnManuallyCancelled(cascadeId)) return false
         val summary = conversationSyncStore.state.value.summaries.firstOrNull { it.cascadeId == cascadeId }
         if (summary != null) {
             if (summary.status == CortexStepStatus.ERROR ||
@@ -11644,6 +11645,7 @@ public class AntigravityCoreCoordinator(
                     riskReason = riskReason,
                     isPreselected = !isQuestionOnly && classification.level != ApprovalRiskLevel.HIGH,
                     updatedAtEpochMs = summary.updatedAtEpochMs,
+                    opensPage = step?.effectiveRequestedInteraction?.opensPage == true,
                 )
             }
     }
@@ -11862,11 +11864,25 @@ public class AntigravityCoreCoordinator(
         }
     }
 
-    /** The person stopped this turn. What it had asked for may still stand there until its computer answers. */
-    public fun isTurnManuallyCancelled(cascadeId: String): Boolean =
-        manuallyCancelledCascadeIds.value.any {
-            it == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it, cascadeId)
-        }
+    /**
+     * The person stopped this turn. What it had asked for may still stand there until its computer answers. A message
+     * since then begins another turn, also when it was written on the computer.
+     */
+    public fun isTurnManuallyCancelled(cascadeId: String): Boolean {
+        val stop = manualStops.value.entries.firstOrNull {
+            it.key == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.key, cascadeId)
+        } ?: return false
+        val before = stop.value ?: return true
+        val now = lastMessageIndex(cascadeId) ?: return true
+        return now <= before
+    }
+
+    private fun lastMessageIndex(cascadeId: String): Int? =
+        chatStore.state.value.stepsByCascadeId[cascadeId]?.lastOrNull { it.type == CortexStepType.USER_INPUT }?.stepIndex
+
+    private fun forgetManualStop(cascadeId: String) = manualStops.update { prev ->
+        prev.filterKeys { it != cascadeId && !AntigravityCloudDetector.matchesCascadeIdentifier(it, cascadeId) }
+    }
 
     /** Stop, for whoever looks at the screen. When the computer doesn't take it, a notice says so and the turn goes on. */
     @Throws(CancellationException::class)
@@ -11876,7 +11892,7 @@ public class AntigravityCoreCoordinator(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            manuallyCancelledCascadeIds.update { it - cascadeId }
+            forgetManualStop(cascadeId)
             reportFailedWrite(cascadeId, "stop the conversation", "停止对话", e)
         }
     }
@@ -11888,7 +11904,9 @@ public class AntigravityCoreCoordinator(
     ) {
         if (cascadeId.isNotBlank()) {
             clearStreamingIdleGrace(cascadeId)
-            manuallyCancelledCascadeIds.update { it + cascadeId }
+            // One the computer hasn't confirmed can still get another number: it would look like a newer message.
+            val last = lastMessageIndex(cascadeId)?.takeUnless { chatStore.state.value.isPendingOptimisticStep(cascadeId, it) }
+            manualStops.update { it + (cascadeId to last) }
             lastNotifiedSignatureByCascadeId.update { prev ->
                 prev.filterKeys { k -> k != cascadeId && !AntigravityCloudDetector.matchesCascadeIdentifier(k, cascadeId) }
             }
@@ -11924,9 +11942,7 @@ public class AntigravityCoreCoordinator(
 
     public fun clearNotificationStateForCascade(cascadeId: String) {
         if (cascadeId.isBlank()) return
-        manuallyCancelledCascadeIds.update { prev ->
-            prev.filterNot { it == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it, cascadeId) }.toSet()
-        }
+        forgetManualStop(cascadeId)
         lastNotifiedSignatureByCascadeId.update { prev ->
             prev.filterKeys { k -> k != cascadeId && !AntigravityCloudDetector.matchesCascadeIdentifier(k, cascadeId) }
         }
@@ -12000,18 +12016,14 @@ public class AntigravityCoreCoordinator(
                 continue
             }
 
-            val wasManual = manuallyCancelledCascadeIds.value.any {
-                it == cid || AntigravityCloudDetector.matchesCascadeIdentifier(it, cid)
-            }
+            val wasManual = isTurnManuallyCancelled(cid)
             if (wasManual && (
                 updated.status == CortexStepStatus.CANCELLED ||
                     updated.status == CortexStepStatus.DONE ||
                     updated.status == CortexStepStatus.UNSPECIFIED
                 )
             ) {
-                manuallyCancelledCascadeIds.update { prev ->
-                    prev.filterNot { it == cid || AntigravityCloudDetector.matchesCascadeIdentifier(it, cid) }.toSet()
-                }
+                forgetManualStop(cid)
             }
 
             val prevWaitingKeys = previous?.pendingWaitingSteps?.map { it.waitingInteractionKey }.orEmpty()

@@ -1033,7 +1033,7 @@ fun AgentsHomeScreen(
     val renderWaiting: @Composable (CascadeSummary, PocketIonSegmentedPosition?, Int, Boolean) -> Unit = { summary, pos, idx, inSheet ->
         val now = LocalPageNow.current
         val request = coordinator.buildBatchApprovalItems(listOf(summary)).firstOrNull()
-        val ask = HomeAsk.of(summary, request)
+        val ask = HomeAsk.of(request)
         val action = ask.words(lang)
         val isRisky = ask != HomeAsk.QUESTION && request?.riskLevel == dev.antigravity.shared.domain.ApprovalRiskLevel.HIGH
         val waitingReason = if (isRisky) action + tr(" · risky", " · 高风险") else action

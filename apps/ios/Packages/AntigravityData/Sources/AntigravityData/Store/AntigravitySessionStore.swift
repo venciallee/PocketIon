@@ -1001,6 +1001,7 @@ public final class AntigravitySessionStore {
     public var remoteSearchResults: [CascadeSummary] = []
     public var isSearchingAllConversations: Bool = false
     public var manuallyCancelledCascadeIds: Set<String> = []
+    @ObservationIgnored internal var lastMessageAtManualStop: [String: Int] = [:]
     internal var swarmWorkerRoutes: [String: CascadeSummary] = [:]
     public var locallyCreatedEmptyCascadeIds: Set<String> = []
     public var lastNotificationEvent: (id: String, title: String, body: String, cascadeId: String)? = nil

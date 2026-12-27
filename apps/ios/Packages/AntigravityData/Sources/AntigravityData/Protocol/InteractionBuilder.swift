@@ -170,8 +170,7 @@ public enum InteractionBuilder: Sendable {
             if let spec = requested.permission {
                 let shouldGrant = (decision == .alwaysAllowInTurn || decision == .allowInConversation || decision == .alwaysAllow)
                 if shouldGrant && spec.persistSuggestionType != .blocked {
-                    let rawPattern = spec.suggestedPersistPattern?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    var patternTarget = (rawPattern?.isEmpty == false) ? rawPattern! : spec.target.trimmingCharacters(in: .whitespacesAndNewlines)
+                    var patternTarget = patternToRemember(spec) ?? ""
                     if ApprovalDisplayFormatter.isMCPAction(spec.action) {
                         patternTarget = ApprovalDisplayFormatter.stripMCPPrefix(patternTarget)
                     }
@@ -291,6 +290,15 @@ public enum InteractionBuilder: Sendable {
         }
     }
 
+    /// What a lasting answer covers. `nil` when the computer names nothing: the phone writes `*` for that, and nobody
+    /// would see that such an answer allows everything.
+    private static func patternToRemember(_ spec: PermissionInteractionSpec) -> String? {
+        let pattern = spec.suggestedPersistPattern?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !pattern.isEmpty { return pattern }
+        let target = spec.target.trimmingCharacters(in: .whitespacesAndNewlines)
+        return target.isEmpty || target == "*" ? nil : target
+    }
+
     /// Returns `true` ONLY when `HandleCascadeUserInteraction` carries a `PermissionScope`
     /// on the wire for this interaction kind (matching Antigravity's `cortex.proto`).
     /// Never advertise "Allow in this chat" / "Always allow" for legacy kinds whose wire message
@@ -298,7 +306,8 @@ public enum InteractionBuilder: Sendable {
     public static func supportsWireScope(for requested: RequestedInteraction) -> Bool {
         switch requested.kind {
         case .permission:
-            return requested.permission?.persistSuggestionType != .blocked
+            guard let spec = requested.permission else { return true }
+            return spec.persistSuggestionType != .blocked && patternToRemember(spec) != nil
         case .filePermission, .executeUrl, .downloadUrl:
             return true
         default:

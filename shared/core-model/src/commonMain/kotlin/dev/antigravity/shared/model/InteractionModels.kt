@@ -28,6 +28,16 @@ public data class RequestedInteraction(
     public val isUnrecognizedWireMember: Boolean
         get() = rawWireFieldNumber != null && rawMemberKey.isNullOrEmpty()
 
+    /** Opens a web page. Its words may name one as well when it is something else. */
+    public val opensPage: Boolean
+        get() = when (kind) {
+            MemberKind.OPEN_BROWSER_URL, MemberKind.READ_URL_CONTENT, MemberKind.BROWSER_ACTION,
+            MemberKind.EXECUTE_URL, MemberKind.DOWNLOAD_URL,
+            -> true
+            MemberKind.PERMISSION -> permission?.action?.trim()?.lowercase() in setOf("read_url", "execute_url", "read_url_content")
+            else -> false
+        }
+
     @Serializable(with = MemberKindSerializer::class)
     public enum class MemberKind(public val wireKey: String) {
         DEPLOY("deploy"),

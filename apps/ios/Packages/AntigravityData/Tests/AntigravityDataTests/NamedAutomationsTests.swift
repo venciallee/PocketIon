@@ -331,6 +331,21 @@ struct NamedAutomationsRequestTests {
         #expect(store.automations.map(\.isEnabled) == [true])
     }
 
+    @Test("After Pause the automation's own computer is asked, and the card stays while Home shows another one")
+    func pauseReadsItsOwnComputer() async {
+        var paused = Self.item("auto-new", "Nightly changelog", host: Self.other)
+        paused.isEnabled = false
+        let shown = Self.item("auto-here", "Daily digest", host: Self.host)
+        let engine = AutomationEngineDouble(listOutcomes: [.success(AutomationListResult(items: [paused]))])
+        let store = makeStore(engine, automations: [Self.item("auto-new", "Nightly changelog", host: Self.other), shown])
+
+        await store.readAutomationsAfterChange(of: Self.other)
+
+        #expect(engine.loadTargets == [Self.other])
+        #expect(Set(store.automations.map(\.id)) == ["auto-new", "auto-here"])
+        #expect(store.automations.first { $0.id == "auto-new" }?.isEnabled == false)
+    }
+
     // MARK: - Helpers
 
     private func until(_ holds: @MainActor () -> Bool) async throws {

@@ -27,6 +27,36 @@ struct StoppedConversationTests {
         #expect(store.canStopTurnFromComposer)
     }
 
+    @Test("A message written on the computer after Stop begins a turn that can be stopped")
+    func messageFromTheComputer() {
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        store.activeCascadeId = Self.cid
+        store.stepsByCascadeId[Self.cid] = [asked("Run the load test", 0), request(1)]
+        store.stopCascadeStreaming(Self.cid)
+        // What the stopped turn asks for until its computer has heard of the Stop.
+        store.stepsByCascadeId[Self.cid] = [asked("Run the load test", 0), request(1), request(2)]
+        #expect(!store.canStopTurnFromComposer)
+
+        store.stepsByCascadeId[Self.cid] = [
+            asked("Run the load test", 0), request(1, .cancelled), asked("Now the other one", 2), request(3),
+        ]
+        store.summaries = [summary(.waiting)]
+        #expect(!store.isTurnManuallyCancelled(Self.cid))
+        #expect(store.canStopTurnFromComposer)
+    }
+
+    @Test("The message that was just stopped stays stopped when the computer gives it another number")
+    func confirmedAfterStop() {
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        store.activeCascadeId = Self.cid
+        var sent = asked("Run the load test", 0)
+        sent.isOptimisticLocal = true
+        store.stepsByCascadeId[Self.cid] = [sent, request(1)]
+        store.stopCascadeStreaming(Self.cid)
+        store.stepsByCascadeId[Self.cid] = [asked("Run the load test", 2), request(3)]
+        #expect(store.isTurnManuallyCancelled(Self.cid))
+    }
+
     @Test("A Stop that fails puts back what it changed, and the turn can be stopped again", arguments: [true, false])
     func failedStop(fromLiveActivity: Bool) async throws {
         let engine = AutomationEngineDouble(listOutcomes: [.success(AutomationListResult(items: []))])

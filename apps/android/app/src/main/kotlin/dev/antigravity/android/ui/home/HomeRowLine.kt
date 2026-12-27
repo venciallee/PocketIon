@@ -57,16 +57,12 @@ internal enum class HomeAsk(val glyph: ImageVector) {
     }
 
     companion object {
-        private val pageHints = listOf("browser", "url", "http", "page")
-
-        fun of(summary: CascadeSummary, request: BatchApprovalItem?): HomeAsk = when {
+        fun of(request: BatchApprovalItem?): HomeAsk = when {
             request == null -> OTHER
             request.isQuestionOnly -> QUESTION
             request.isCommandPreview -> COMMAND
-            else -> {
-                val hint = "${summary.pendingInteractionTitle.orEmpty()} ${request.commandPreview}".lowercase()
-                if (pageHints.any { it in hint }) PAGE else OTHER
-            }
+            request.opensPage -> PAGE
+            else -> OTHER
         }
     }
 }

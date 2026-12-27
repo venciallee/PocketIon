@@ -150,6 +150,7 @@ public data class BatchApprovalItem(
     public val riskReason: String?,
     public val isPreselected: Boolean,
     public val updatedAtEpochMs: Long,
+    public val opensPage: Boolean = false,
 ) {
     public fun toTarget(): BatchApprovalTarget = BatchApprovalTarget(
         cascadeId = cascadeId,

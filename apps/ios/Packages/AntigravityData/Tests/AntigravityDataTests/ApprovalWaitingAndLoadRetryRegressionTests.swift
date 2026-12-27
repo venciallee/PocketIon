@@ -727,6 +727,73 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
         XCTAssertEqual(store.pendingWaitingSteps(for: cid).map(\.stepIndex), [4])
     }
 
+    // MARK: What was typed as the answer
+
+    private func storeWithARequest(
+        engine: ApprovalRetryTestKmpEngineDouble?, in dir: URL, isQuestion: Bool = false
+    ) -> AntigravitySessionStore {
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: LocalProjectionStore(storageDirectory: dir),
+            secretStore: InMemorySecretStore(),
+            preferencesStore: InMemoryPreferencesStore(),
+            kmpEngine: engine
+        )
+        let cid = "cas-typed-answer"
+        var step = makeWaitingCommandStep(cascadeId: cid, stepIndex: 3)
+        if isQuestion {
+            step = CascadeStep(
+                cascadeId: cid, stepIndex: 3, type: .plannerResponse, status: .waiting,
+                requestedInteraction: RequestedInteraction(
+                    kind: .askQuestion,
+                    askQuestion: AskQuestionInteractionSpec(question: "Which one?", options: ["Postgres", "SQLite"])
+                )
+            )
+        }
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.activeCascadeId = cid
+        store.stepsByCascadeId[cid] = [step]
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: cid, title: "Typed answer", workspaceUri: "file:///workspace/app", status: .waiting,
+                stepCount: 4, currentStepIndex: 3, totalSteps: 4, pendingWaitingSteps: [step]
+            )
+        ]
+        return store
+    }
+
+    func testATypedAnswerThatTheComputerRefusesIsBackInTheComposerWithItsFiles() async throws {
+        for isQuestion in [false, true] {
+            let dir = makeTempDir()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let engine = ApprovalRetryTestKmpEngineDouble()
+            await engine.setActionErrors(resolveError: AntigravityRPCError.httpError(statusCode: 400, body: "made-up"))
+            let store = storeWithARequest(engine: engine, in: dir, isQuestion: isQuestion)
+            defer { store.suspendNetworkingForBackground() }
+            let file = ComposerAttachmentChip(kind: .fileMention, label: "@notes.md", targetUri: "file:///workspace/notes.md")
+            store.composerDraftText = "only for acme"
+            store.composerAttachments = [file]
+
+            XCTAssertTrue(store.denyPendingApprovalAndSendMessage())
+            XCTAssertEqual(store.composerDraftText, "", "it is on its way")
+            store.composerDraftText = "written since"
+            for _ in 0..<400 where store.composerDraftText == "written since" { try await Task.sleep(for: .milliseconds(5)) }
+            XCTAssertEqual(store.composerDraftText, "written since\nonly for acme")
+            XCTAssertEqual(store.composerAttachments.map(\.id), [file.id])
+        }
+    }
+
+    func testATypedAnswerStaysWhenTheComputerCannotBeAsked() throws {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = storeWithARequest(engine: nil, in: dir)
+        defer { store.suspendNetworkingForBackground() }
+        store.composerDraftText = "only for acme"
+        store.denyPendingApprovalAndSendMessage()
+        XCTAssertEqual(store.composerDraftText, "only for acme")
+        XCTAssertFalse(store.pendingWaitingSteps(for: "cas-typed-answer").isEmpty)
+    }
+
     func testDynamicIslandApprovalFailsClosedWhenLiveTransportUnavailable() async throws {
         let dir = makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }

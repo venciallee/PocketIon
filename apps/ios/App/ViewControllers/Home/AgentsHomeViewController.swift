@@ -218,12 +218,11 @@ public struct AgentsHomeViewController: View {
         }
     }
 
-    private func ask(of summary: CascadeSummary, item: BatchApprovalItem?) -> HomeAsk {
+    private func ask(of item: BatchApprovalItem?) -> HomeAsk {
         guard let item else { return .other }
         if item.isQuestionOnly { return .question }
         if item.isCommandPreview { return .command }
-        let hint = "\(summary.pendingInteractionTitle ?? "") \(item.commandPreview)".lowercased()
-        return ["browser", "url", "http", "page"].contains(where: hint.contains) ? .page : .other
+        return item.opensPage ? .page : .other
     }
 
     private var isCurrentHostOnline: Bool {
@@ -246,7 +245,7 @@ public struct AgentsHomeViewController: View {
     }
 
     private func approvalActionPreviewText(for summary: CascadeSummary, item: BatchApprovalItem?) -> String {
-        let action = ask(of: summary, item: item).words(lang)
+        let action = ask(of: item).words(lang)
         return item?.isQuestionOnly == false && item?.riskLevel == .high ? action + lang.t(" · risky", " · 高风险") : action
     }
 
@@ -282,7 +281,7 @@ public struct AgentsHomeViewController: View {
         let item = store.buildBatchApprovalItems(for: [summary]).first
         return HomeApprovalPicture(
             summary: summary,
-            symbolName: ask(of: summary, item: item).symbolName,
+            symbolName: ask(of: item).symbolName,
             subtitle: approvalSubtitle(for: summary, item: item, failureReason: failureReason),
             isRisky: item?.riskLevel == .high
                 && item?.isQuestionOnly == false

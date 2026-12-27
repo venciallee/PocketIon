@@ -1512,7 +1512,7 @@ extension AntigravitySessionStore {
         let isLiveRuntime = !isVerificationMode && (hasPairedBackend || isLiveBackendConnected || isCloudOnline)
         guard !cid.isEmpty,
               (isLiveRuntime || enableStreamingHysteresisInVerificationMode),
-              !manuallyCancelledCascadeIds.contains(cid),
+              !isTurnManuallyCancelled(cid),
               !digest.isEmpty,
               !digest.hasQueuedOutbox,
               digest.terminalTurnStatus == nil,
@@ -1718,7 +1718,7 @@ extension AntigravitySessionStore {
     public var canStopTurnFromComposer: Bool {
         if isCascadeStreamingForDisplay { return true }
         return pendingWaitingStep != nil
-            && !manuallyCancelledCascadeIds.contains(activeCascadeId)
+            && !isTurnManuallyCancelled(activeCascadeId)
             && isDeviceNetworkReachable
             && isOpenConversationHostOnline
     }

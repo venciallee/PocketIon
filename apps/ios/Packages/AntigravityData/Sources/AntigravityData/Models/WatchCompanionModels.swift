@@ -837,6 +837,7 @@ public struct BatchApprovalItem: Identifiable, Sendable, Equatable {
     public let riskReason: String?
     public let isPreselected: Bool
     public let updatedAt: Date
+    public let opensPage: Bool
 
     public var id: String { cascadeId }
 
@@ -850,7 +851,8 @@ public struct BatchApprovalItem: Identifiable, Sendable, Equatable {
         riskLevel: WatchApprovalRiskLevel,
         riskReason: String?,
         isPreselected: Bool,
-        updatedAt: Date
+        updatedAt: Date,
+        opensPage: Bool = false
     ) {
         self.cascadeId = cascadeId
         self.title = title
@@ -862,6 +864,7 @@ public struct BatchApprovalItem: Identifiable, Sendable, Equatable {
         self.riskReason = riskReason
         self.isPreselected = isPreselected
         self.updatedAt = updatedAt
+        self.opensPage = opensPage
     }
 
     public func toTarget() -> BatchApprovalTarget {

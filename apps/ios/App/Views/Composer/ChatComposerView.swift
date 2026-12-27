@@ -1919,14 +1919,17 @@ public struct ChatComposerView: View {
             return nil
         }()
         let didDispatch: Bool
+        var isEmptiedAlready = false
         if isSendNowAction, let onSendNow {
             onSendNow(takeMessageWithCommand(trimmed))
             didDispatch = true
-        } else if resolvedIsWaitingForQuestion, let onSubmitQuestionAnswer {
-            onSubmitQuestionAnswer(takeMessageWithCommand(trimmed))
-            didDispatch = true
-        } else if resolvedIsWaitingForApproval, let onSubmitApprovalFeedback {
-            onSubmitApprovalFeedback(takeMessageWithCommand(trimmed))
+        } else if let onAnswer = resolvedIsWaitingForQuestion ? onSubmitQuestionAnswer
+            : resolvedIsWaitingForApproval ? onSubmitApprovalFeedback : nil {
+            // Emptied before, not after: an answer that isn't taken is back in the field at once.
+            isEmptiedAlready = true
+            let answer = takeMessageWithCommand(trimmed)
+            setCurrentDraftText("")
+            onAnswer(answer)
             didDispatch = true
         } else if let onSubmitDraft {
             onSubmitDraft(trimmed)
@@ -1941,7 +1944,7 @@ public struct ChatComposerView: View {
             )
         }
         if didDispatch {
-            setCurrentDraftText("")
+            if !isEmptiedAlready { setCurrentDraftText("") }
             if !attachedChipLabels.isEmpty {
                 attachedChipLabels.removeAll()
             }

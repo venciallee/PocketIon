@@ -2176,7 +2176,7 @@ private fun AntigravityAppShell(
                                             navigateTo(AppRoute.CloudRelaySignIn(relayTarget.canonicalRelayUrlString))
                                         } else if (coordinator.connectionState.value.hasPairedBackend) {
                                             // The toast is felt by itself.
-                                            result.exceptionOrNull()?.let { coordinator.sayPairingLinkFailed(it, connect) }
+                                            result.exceptionOrNull()?.let { coordinator.sayPairingLinkFailed(it, again = connect) }
                                         } else {
                                             haptics.connectingFailed(result.exceptionOrNull(), coordinator.connectionState.value)
                                             navigateTo(AppRoute.Pairing)

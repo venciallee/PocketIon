@@ -2588,8 +2588,7 @@ extension AntigravitySessionStore {
         pendingActionPreview: String? = nil
     ) {
         guard !isVerificationMode else { return }
-        let wasManualStop = manuallyCancelledCascadeIds.contains(cascadeId)
-            || manuallyCancelledCascadeIds.contains(where: { AntigravityCloudDetector.matchesCascadeIdentifier($0, cascadeId) })
+        let wasManualStop = isTurnManuallyCancelled(cascadeId)
         if wasManualStop && (newStatus == .cancelled || newStatus == .done || newStatus == .unspecified) {
             forgetManualStop(of: cascadeId)
         }

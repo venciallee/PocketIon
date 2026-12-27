@@ -99,6 +99,11 @@ extension AntigravitySessionStore {
         "\(cascadeId)#\(reply.stepIndex)#\(reply.finalReplyText?.hashValue ?? 0)"
     }
 
+    /// After Pause or Resume. Home can show another computer, whose list would take this automation away.
+    func readAutomationsAfterChange(of originInstanceUuid: String?) async {
+        await readAutomations(of: automationComputerId(originInstanceUuid))
+    }
+
     /// `false` when nobody could be asked. An answer that fails says so once, with Retry.
     @discardableResult
     private func readAutomations(of computer: String, isUserWaiting: Bool = false) async -> Bool {
