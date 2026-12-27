@@ -150,7 +150,7 @@ public struct CascadeChatViewController: View {
     @State private var retriedLoad: (cascadeId: String, failure: SheetListFailure?, text: String?)? = nil
     /// The conversation whose “is offline” card is tried again.
     @State private var reconnectingCascadeId: String? = nil
-    /// The conversation whose grey bars have the room: messages that came in the meantime wait with them.
+    /// The conversation whose grey bars have the room: messages that came in the meantime are laid out under them, unseen.
     @State private var messageBarsCascadeId: String? = nil
     @State private var isTimelineContentScrollable: Bool = true
     @State private var hasSettledInitialScroll: Bool = false
@@ -2665,6 +2665,7 @@ public struct CascadeChatViewController: View {
                 ? floatingPill.map { CascadeFloatingSyncPillModel(title: $0.title, accessibilityId: $0.accessibilityId) }
                 : nil
         let effectiveTopInset = max(PocketIonSpec.Bar.height, topFloatingChromeHeight)
+        let isMiddleInFront = !isStaticESDDFixtureView && (allDisplayItems.isEmpty || areMessageBarsShowing)
 
         return ZStack(alignment: .top) {
             // Avoid wrapping the chat scroll view + docked composer in a `GeometryReader`
@@ -2674,7 +2675,7 @@ public struct CascadeChatViewController: View {
                 AntigravityDuoFoldedOverlayContainer {
                     ScrollViewReader { scrollProxy in
                 ZStack(alignment: .top) {
-                    if !isStaticESDDFixtureView && (allDisplayItems.isEmpty || areMessageBarsShowing) {
+                    if isMiddleInFront {
                         // Around the scroll view alone: the composer below keeps following the keyboard by itself.
                         GeometryReader { room in
                             ScrollView {
@@ -2702,7 +2703,10 @@ public struct CascadeChatViewController: View {
                             .scrollDismissesKeyboard(.interactively)
                         }
                         .transition(newPageLeaves)
-                    } else {
+                        .zIndex(1)
+                    }
+                    // Under the bars too, so that the messages are in their place when the bars go.
+                    if isStaticESDDFixtureView || !allDisplayItems.isEmpty {
                         Group {
                             #if canImport(UIKit)
                             if !isStaticESDDFixtureView {
@@ -2965,6 +2969,9 @@ public struct CascadeChatViewController: View {
                                 hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix
                             )
                         }
+                        .opacity(isMiddleInFront ? 0 : 1)
+                        .allowsHitTesting(!isMiddleInFront)
+                        .accessibilityHidden(isMiddleInFront)
                     }
 
                 }
@@ -2975,7 +2982,7 @@ public struct CascadeChatViewController: View {
                     CascadeScrollToBottomOverlayHost(
                         overlayState: scrollOverlayState,
                         isBaseEligible: isStaticESDDFixtureView || hasSettledInitialScroll,
-                        hasItems: isStaticESDDFixtureView || !allDisplayItems.isEmpty,
+                        hasItems: isStaticESDDFixtureView || !isMiddleInFront,
                         isChinese: lang == .zhHans,
                         accessibilityLabel: lang.t("Scroll to bottom", "滚动到底部"),
                         isAnimated: shouldAnimateLive
