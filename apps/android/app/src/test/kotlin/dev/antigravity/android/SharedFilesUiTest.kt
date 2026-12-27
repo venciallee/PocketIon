@@ -16,12 +16,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.android.core.platform.AndroidSharePayloadParser
@@ -230,6 +232,32 @@ class SharedFilesUiTest {
             composeRule.onAllNodesWithTag("share-files-failed").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithTag("share-btn-send").assertIsNotEnabled()
+    }
+
+    @Test
+    fun theComposerIsTheOneOfHomeWithEverythingInItsBox() {
+        composeRule.setContent { SharePage(emptyList(), text = "What is wrong here?") }
+        waitForSendButton()
+
+        val box = composeRule.onNodeWithTag("share-composer-card").getUnclippedBoundsInRoot()
+        assertEquals("starts at the page's edge", 16f, box.left.value, 0.6f)
+        assertEquals("ends at the page's edge", 412f - 16f, box.right.value, 0.6f)
+        val parts = listOf("share-btn-add-context", "share-btn-model", "share-btn-send")
+            .map { composeRule.onNodeWithTag(it, useUnmergedTree = true).getUnclippedBoundsInRoot() }
+        assertTrue("in the box", parts.all { it.left >= box.left && it.right <= box.right && it.bottom <= box.bottom })
+        assertTrue("+, the model, send", parts[0].right <= parts[1].left && parts[1].right <= parts[2].left)
+
+        composeRule.onNodeWithTag("share-btn-model").performClick()
+        composeRule.waitUntil(WAIT_MS) {
+            composeRule.onAllNodesWithTag("model-picker-sheet", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test
+    fun withoutAProjectTheChipSaysSo() {
+        composeRule.setContent { SharePage(emptyList(), text = "What is wrong here?") }
+        composeRule.onNodeWithText("No project", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Recents", useUnmergedTree = true).assertDoesNotExist()
     }
 
     // endregion
