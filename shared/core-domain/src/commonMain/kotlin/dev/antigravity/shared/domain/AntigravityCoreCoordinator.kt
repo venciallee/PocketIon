@@ -1076,6 +1076,7 @@ public class AntigravityCoreCoordinator(
                 workspaceUri = project?.workspaceUri.orEmpty(),
                 branchName = project?.activeBranch.orEmpty(),
                 status = CortexStepStatus.DONE,
+                stepCount = 0,
                 updatedAtEpochMs = now,
                 isCloud = isCloud,
                 originInstanceUuid = project?.originInstanceUuid

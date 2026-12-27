@@ -4,6 +4,7 @@ import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeUserInteractionPayload
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.InteractionDecision
+import dev.antigravity.shared.model.PermissionInteractionSpec
 import dev.antigravity.shared.model.PersistSuggestionType
 import dev.antigravity.shared.model.RequestedInteraction
 
