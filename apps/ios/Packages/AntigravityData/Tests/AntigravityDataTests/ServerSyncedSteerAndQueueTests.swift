@@ -7,8 +7,8 @@ final class ServerSyncedSteerAndQueueTests: XCTestCase {
 
     private actor RecordingQueueEngine: AntigravityKmpEnginePort {
         nonisolated var engineName: String { "RecordingQueueEngine" }
-        private(set) var sentQueued: [(cascadeId: String, text: String, clientMessageId: String?)] = []
-        private(set) var deletedMessages: [(cascadeId: String, messageId: String)] = []
+        private(set) var sentQueued: [(cascadeId: String, text: String, clientMessageId: String?, isCloud: Bool)] = []
+        private(set) var deletedMessages: [(cascadeId: String, messageId: String, isCloud: Bool)] = []
         private var onSendQueued: (@Sendable () -> Void)?
         private var onDeleteMessage: (@Sendable () -> Void)?
 
@@ -114,7 +114,7 @@ final class ServerSyncedSteerAndQueueTests: XCTestCase {
             permissionPreset: AgentPermissionPreset?,
             instanceUuidOverride: String?
         ) async throws -> Bool {
-            sentQueued.append((cascadeId, text, clientMessageId))
+            sentQueued.append((cascadeId, text, clientMessageId, isCloud))
             onSendQueued?()
             return true
         }
@@ -125,7 +125,7 @@ final class ServerSyncedSteerAndQueueTests: XCTestCase {
             isCloud: Bool,
             instanceUuidOverride: String?
         ) async throws -> Bool {
-            deletedMessages.append((cascadeId, messageId))
+            deletedMessages.append((cascadeId, messageId, isCloud))
             onDeleteMessage?()
             return true
         }
@@ -266,5 +266,69 @@ final class ServerSyncedSteerAndQueueTests: XCTestCase {
         let deleted = await engine.deletedMessages
         XCTAssertEqual(deleted.last?.cascadeId, cid)
         XCTAssertEqual(deleted.last?.messageId, "srv-q-2")
+    }
+
+    func testCloudWithdrawOnEditAndRestoreOnCancelAndUnsend() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PocketIonCloudQueueEditTest-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let projectionStore = LocalProjectionStore(storageDirectory: tempDir)
+        let engine = RecordingQueueEngine()
+        let withdrawExp = expectation(description: "Withdraw both Cloud queued items on edit")
+        withdrawExp.expectedFulfillmentCount = 2
+        let cancelRestoreExp = expectation(description: "Re-enqueue both Cloud queued items on cancel")
+        cancelRestoreExp.expectedFulfillmentCount = 2
+        await engine.setCallbacks(
+            onSendQueued: { cancelRestoreExp.fulfill() },
+            onDeleteMessage: { withdrawExp.fulfill() }
+        )
+
+        let cid = "v1/default/jetski_remote_agent/cloud-edit-1"
+        let host = RemoteHostInstance(
+            instanceId: "cloud-relay",
+            hostname: "Antigravity Cloud",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com")!
+        )
+        let store = AntigravitySessionStore(activeHost: host, projectionStore: projectionStore, kmpEngine: engine)
+        store.isVerificationMode = false
+        store.hasPairedBackend = false
+        store.isDeviceNetworkReachable = true
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: cid,
+                title: "Cloud Run",
+                workspaceUri: "file:///workspace/app",
+                status: .inProgress,
+                stepCount: 2,
+                isCloud: true,
+                cloudProjectId: "proj-1"
+            )
+        ]
+        store.activeCascadeId = cid
+
+        store.reconcileServerPendingQueuedMessages(
+            for: cid,
+            serverQueued: [
+                PendingAgentMessage(id: "cloud-q-1", cascadeId: cid, text: "Step one", deliveryStrategy: .whenIdle),
+                PendingAgentMessage(id: "cloud-q-2", cascadeId: cid, text: "Step two", deliveryStrategy: .whenIdle),
+            ]
+        )
+        XCTAssertEqual(store.queuedMessages.count, 2)
+
+        // Tapping edit withdraws both Cloud items immediately via DeleteAgentMessage(isCloud: true)
+        store.beginEditingQueuedMessage(id: store.queuedMessages[0].id)
+        await fulfillment(of: [withdrawExp], timeout: 3.0)
+        let withdrawn = await engine.deletedMessages
+        XCTAssertEqual(withdrawn.map(\.messageId), ["cloud-q-1", "cloud-q-2"])
+        XCTAssertTrue(withdrawn.allSatisfy(\.isCloud))
+
+        // Canceling edit restores both Cloud items in exact original order via WHEN_IDLE(isCloud: true)
+        store.cancelEditingQueuedMessage()
+        await fulfillment(of: [cancelRestoreExp], timeout: 3.0)
+        let restored = await engine.sentQueued
+        XCTAssertEqual(restored.map(\.text), ["Step one", "Step two"])
+        XCTAssertTrue(restored.allSatisfy(\.isCloud))
     }
 }

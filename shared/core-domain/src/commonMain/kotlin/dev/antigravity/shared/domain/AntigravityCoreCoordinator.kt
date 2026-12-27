@@ -315,6 +315,7 @@ public class AntigravityCoreCoordinator(
     private val inFlightServerQueueIds = MutableStateFlow<Set<String>>(emptySet())
     private val pendingDeletedServerQueueIds = MutableStateFlow<Set<String>>(emptySet())
     private val pendingDeletedClientQueueIds = MutableStateFlow<Set<String>>(emptySet())
+    private val heldForEditServerQueueIdsByCascadeId = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
     private val queueServerMutationMutex = Mutex()
     private val persistQueuedMessagesMutex = Mutex()
     public var unsentTombstoneAutoDismissDelayMs: Long = DEFAULT_UNSENT_TOMBSTONE_TTL_MS
@@ -9525,15 +9526,38 @@ public class AntigravityCoreCoordinator(
     public fun removeQueuedMessage(id: String) {
         val existing = orchestrationStore.state.value.queuedMessages.firstOrNull { it.id == id }
         val targetCid = existing?.cascadeId?.ifBlank { chatStore.state.value.activeCascadeId }.orEmpty()
+        val wasEditing = orchestrationStore.state.value.editingQueuedMessageId == id
+        val heldForCascade = if (targetCid.isNotBlank()) heldForEditServerQueueIdsByCascadeId.value[targetCid].orEmpty() else emptySet()
+        val wasHeld = id in heldForCascade
         orchestrationStore.removeQueuedMessage(id = id)
         persistQueuedMessagesAsync()
-        if (existing != null && targetCid.isNotBlank() && shouldSyncQueuedMessageMutationToServer(existing, targetCid)) {
+        if (existing != null && targetCid.isNotBlank() && !wasHeld && shouldSyncQueuedMessageMutationToServer(existing, targetCid)) {
             suppressAndDeleteServerQueuedItem(existing, targetCid)
+        }
+        if (targetCid.isNotBlank() && (wasEditing || wasHeld)) {
+            val remainingHeld = heldForCascade - id
+            clearHeldForEditQueueIds(targetCid)
+            if (remainingHeld.isNotEmpty() && shouldSyncQueuedMessageToServer(targetCid)) {
+                reEnqueueHeldQueueItemsAsync(cascadeId = targetCid, heldIds = remainingHeld)
+            }
         }
     }
 
-    public fun beginEditingQueuedMessage(id: String): QueuedMessageItem? =
-        orchestrationStore.beginEditingQueuedMessage(id = id)
+    public fun beginEditingQueuedMessage(id: String): QueuedMessageItem? {
+        val prevEditingId = orchestrationStore.state.value.editingQueuedMessageId
+        if (prevEditingId == id) {
+            return orchestrationStore.state.value.queuedMessages.firstOrNull { it.id == id }
+        }
+        if (prevEditingId != null) {
+            cancelEditingQueuedMessage()
+        }
+        val item = orchestrationStore.beginEditingQueuedMessage(id = id) ?: return null
+        val targetCid = item.cascadeId.ifBlank { chatStore.state.value.activeCascadeId }
+        if (targetCid.isNotBlank() && shouldSyncQueuedMessageToServer(targetCid)) {
+            withdrawServerQueueSuffixForEdit(cascadeId = targetCid, startingAtLocalId = item.id)
+        }
+        return item
+    }
 
     public fun commitEditingQueuedMessage(
         newText: String,
@@ -9543,45 +9567,163 @@ public class AntigravityCoreCoordinator(
         val targetId = id ?: orchestrationStore.state.value.editingQueuedMessageId
         val existing = targetId?.let { tid -> orchestrationStore.state.value.queuedMessages.firstOrNull { it.id == tid } }
         val targetCid = existing?.cascadeId?.ifBlank { chatStore.state.value.activeCascadeId }.orEmpty()
+        val heldForCascade = if (targetCid.isNotBlank()) heldForEditServerQueueIdsByCascadeId.value[targetCid].orEmpty() else emptySet()
         val outcome = orchestrationStore.commitEditingQueuedMessage(
             newText = newText,
             attachments = attachments,
             id = id,
         )
+        if (targetCid.isNotBlank() && heldForCascade.isNotEmpty()) {
+            clearHeldForEditQueueIds(targetCid)
+        }
         persistQueuedMessagesAsync()
         when (outcome) {
             is QueuedMessageEditOutcome.Unsent -> {
                 scheduleUnsentTombstoneAutoDismiss(outcome.tombstone.id)
-                if (existing != null && targetCid.isNotBlank() && shouldSyncQueuedMessageMutationToServer(existing, targetCid)) {
+                val wasHeld = existing != null && existing.id in heldForCascade
+                if (existing != null && targetCid.isNotBlank() && !wasHeld && shouldSyncQueuedMessageMutationToServer(existing, targetCid)) {
                     suppressAndDeleteServerQueuedItem(existing, targetCid)
+                }
+                val remainingHeld = if (existing != null) heldForCascade - existing.id else heldForCascade
+                if (targetCid.isNotBlank() && remainingHeld.isNotEmpty() && shouldSyncQueuedMessageToServer(targetCid)) {
+                    reEnqueueHeldQueueItemsAsync(cascadeId = targetCid, heldIds = remainingHeld)
                 }
             }
             is QueuedMessageEditOutcome.Updated -> {
-                if (existing != null && targetCid.isNotBlank() && shouldSyncQueuedMessageMutationToServer(existing, targetCid)) {
-                    syncServerQueueSuffixAsync(cascadeId = targetCid, startingAtLocalId = outcome.item.id)
+                val shouldSync = existing != null && targetCid.isNotBlank() && (
+                    existing.id in heldForCascade ||
+                        heldForCascade.isNotEmpty() ||
+                        shouldSyncQueuedMessageMutationToServer(existing, targetCid)
+                    ) && shouldSyncQueuedMessageToServer(targetCid)
+                if (shouldSync) {
+                    syncServerQueueSuffixAsync(
+                        cascadeId = targetCid,
+                        startingAtLocalId = outcome.item.id,
+                        includeLocalIds = heldForCascade + outcome.item.id,
+                    )
                 }
             }
-            QueuedMessageEditOutcome.None -> Unit
+            QueuedMessageEditOutcome.None -> {
+                if (targetCid.isNotBlank() && heldForCascade.isNotEmpty() && shouldSyncQueuedMessageToServer(targetCid)) {
+                    reEnqueueHeldQueueItemsAsync(cascadeId = targetCid, heldIds = heldForCascade)
+                }
+            }
         }
         return outcome
     }
 
     public fun cancelEditingQueuedMessage() {
+        val editingId = orchestrationStore.state.value.editingQueuedMessageId
+        val editingItem = editingId?.let { eid -> orchestrationStore.state.value.queuedMessages.firstOrNull { it.id == eid } }
+        val targetCid = editingItem?.cascadeId?.ifBlank { chatStore.state.value.activeCascadeId }.orEmpty()
         orchestrationStore.cancelEditingQueuedMessage()
+        if (targetCid.isNotBlank()) {
+            val held = heldForEditServerQueueIdsByCascadeId.value[targetCid].orEmpty()
+            if (held.isNotEmpty()) {
+                clearHeldForEditQueueIds(targetCid)
+                if (shouldSyncQueuedMessageToServer(targetCid)) {
+                    reEnqueueHeldQueueItemsAsync(cascadeId = targetCid, heldIds = held)
+                }
+            }
+        }
     }
 
     public fun unsendQueuedMessage(id: String): UnsentQueuedTombstone? {
         val existing = orchestrationStore.state.value.queuedMessages.firstOrNull { it.id == id }
         val targetCid = existing?.cascadeId?.ifBlank { chatStore.state.value.activeCascadeId }.orEmpty()
+        val wasEditing = orchestrationStore.state.value.editingQueuedMessageId == id
+        val heldForCascade = if (targetCid.isNotBlank()) heldForEditServerQueueIdsByCascadeId.value[targetCid].orEmpty() else emptySet()
+        val wasHeld = id in heldForCascade
         val tombstone = orchestrationStore.unsendQueuedMessage(id = id)
         if (tombstone != null) {
             persistQueuedMessagesAsync()
             scheduleUnsentTombstoneAutoDismiss(tombstone.id)
-            if (existing != null && targetCid.isNotBlank() && shouldSyncQueuedMessageMutationToServer(existing, targetCid)) {
+            if (existing != null && targetCid.isNotBlank() && !wasHeld && shouldSyncQueuedMessageMutationToServer(existing, targetCid)) {
                 suppressAndDeleteServerQueuedItem(existing, targetCid)
+            }
+            if (targetCid.isNotBlank() && (wasEditing || wasHeld)) {
+                val remainingHeld = heldForCascade - id
+                clearHeldForEditQueueIds(targetCid)
+                if (remainingHeld.isNotEmpty() && shouldSyncQueuedMessageToServer(targetCid)) {
+                    reEnqueueHeldQueueItemsAsync(cascadeId = targetCid, heldIds = remainingHeld)
+                }
             }
         }
         return tombstone
+    }
+
+    private fun clearHeldForEditQueueIds(cascadeId: String) {
+        heldForEditServerQueueIdsByCascadeId.update { prev ->
+            if (cascadeId !in prev) prev else prev - cascadeId
+        }
+    }
+
+    /**
+     * Immediately withdraws [startingAtLocalId] and any trailing server-backed queued items from
+     * PC / Cloud via `DeleteAgentMessage` while the user edits in place so the server cannot
+     * prematurely consume a stale version or let later queued items jump ahead.
+     */
+    private fun withdrawServerQueueSuffixForEdit(
+        cascadeId: String,
+        startingAtLocalId: String,
+    ) {
+        val itemsForCascade = orchestrationStore.queuedMessagesFor(cascadeId)
+        val startIdx = itemsForCascade.indexOfFirst { it.id == startingAtLocalId }
+        if (startIdx < 0) return
+        val serverBackedSuffix = itemsForCascade.subList(startIdx, itemsForCascade.size)
+            .filter { it.isServerBacked || it.id in inFlightServerQueueIds.value }
+        if (serverBackedSuffix.isEmpty()) return
+
+        val heldIds = serverBackedSuffix.map { it.id }.toSet()
+        heldForEditServerQueueIdsByCascadeId.update { prev ->
+            prev + (cascadeId to (prev[cascadeId].orEmpty() + heldIds))
+        }
+        val serverIdsToDelete = mutableListOf<String>()
+        for (entry in serverBackedSuffix) {
+            val srvId = entry.serverMessageId?.trim()?.takeIf { it.isNotEmpty() }
+            val cliId = entry.clientMessageId?.trim()?.takeIf { it.isNotEmpty() }
+            if (srvId != null) {
+                pendingDeletedServerQueueIds.update { it + srvId }
+                serverIdsToDelete.add(srvId)
+            }
+            if (cliId != null) {
+                pendingDeletedClientQueueIds.update { it + cliId }
+            }
+            orchestrationStore.markQueuedMessageLocalFallback(localId = entry.id)
+        }
+        persistQueuedMessagesAsync()
+        if (serverIdsToDelete.isEmpty()) return
+        scope.launch(workDispatcher) {
+            queueServerMutationMutex.withLock {
+                val summary = routingSummary(cascadeId)
+                val resolvedCloud = isSummaryCloudRuntime(cascadeId, summary)
+                for (srvId in serverIdsToDelete) {
+                    runCatching {
+                        deleteServerAgentMessage(
+                            cascadeId = cascadeId,
+                            messageId = srvId,
+                            isCloud = resolvedCloud,
+                            instanceUuidOverride = summary?.originInstanceUuid,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun reEnqueueHeldQueueItemsAsync(
+        cascadeId: String,
+        heldIds: Set<String>,
+    ) {
+        if (heldIds.isEmpty()) return
+        val itemsForCascade = orchestrationStore.queuedMessagesFor(cascadeId)
+        val firstHeldIdx = itemsForCascade.indexOfFirst { it.id in heldIds }
+        if (firstHeldIdx < 0) return
+        syncServerQueueSuffixAsync(
+            cascadeId = cascadeId,
+            startingAtIndex = firstHeldIdx,
+            includeLocalIds = heldIds,
+        )
     }
 
     private fun persistQueuedMessagesAsync() {
@@ -9702,6 +9844,7 @@ public class AntigravityCoreCoordinator(
         cascadeId: String,
         startingAtLocalId: String? = null,
         startingAtIndex: Int? = null,
+        includeLocalIds: Set<String> = emptySet(),
     ) {
         scope.launch(workDispatcher) {
             queueServerMutationMutex.withLock {
@@ -9714,15 +9857,30 @@ public class AntigravityCoreCoordinator(
                     }
                     if (startIdx < 0 || startIdx >= currentItems.size) return@withLock
                     val suffix = currentItems.subList(startIdx, currentItems.size)
-                        .filter { it.isServerBacked || it.id in inFlightServerQueueIds.value }
+                        .filter { it.isServerBacked || it.id in inFlightServerQueueIds.value || it.id in includeLocalIds }
                     if (suffix.isEmpty()) return@withLock
                     val summary = routingSummary(cascadeId)
                     val resolvedCloud = isSummaryCloudRuntime(cascadeId, summary)
                     val oldServerIdsToDelete = mutableListOf<String>()
                     for (entry in suffix) {
                         val oldServerId = entry.serverMessageId?.trim()?.takeIf { it.isNotEmpty() }
+                        val oldClientId = entry.clientMessageId?.trim()?.takeIf { it.isNotEmpty() }
                         val newClientId = "msg-queued-${entry.id}-r${currentTimeMillis()}"
                         inFlightServerQueueIds.update { it + entry.id }
+                        if (oldServerId != null) {
+                            pendingDeletedServerQueueIds.update { it + oldServerId }
+                        }
+                        if (oldClientId != null) {
+                            pendingDeletedClientQueueIds.update { it + oldClientId }
+                        }
+                        // Update local clientMessageId BEFORE sending so any live StreamAgentStateUpdates
+                        // echo arriving before the unary HTTP response reconciles in place without duplicates.
+                        orchestrationStore.replaceQueuedMessageIdentity(
+                            localId = entry.id,
+                            newClientMessageId = newClientId,
+                            newServerMessageId = null,
+                            dispatchedToServer = true,
+                        )
                         try {
                             val ok = sendQueuedFollowUpToServer(
                                 cascadeId = cascadeId,
@@ -9735,19 +9893,24 @@ public class AntigravityCoreCoordinator(
                             )
                             if (ok) {
                                 if (oldServerId != null) {
-                                    pendingDeletedServerQueueIds.update { it + oldServerId }
                                     oldServerIdsToDelete.add(oldServerId)
                                 }
-                                entry.clientMessageId?.takeIf { it.isNotBlank() }?.let { oldClient ->
-                                    pendingDeletedClientQueueIds.update { it + oldClient }
-                                }
+                            } else {
                                 orchestrationStore.replaceQueuedMessageIdentity(
                                     localId = entry.id,
-                                    newClientMessageId = newClientId,
-                                    newServerMessageId = null,
-                                    dispatchedToServer = true,
+                                    newClientMessageId = oldClientId ?: newClientId,
+                                    newServerMessageId = oldServerId,
+                                    dispatchedToServer = oldServerId != null,
                                 )
                             }
+                        } catch (t: Throwable) {
+                            orchestrationStore.replaceQueuedMessageIdentity(
+                                localId = entry.id,
+                                newClientMessageId = oldClientId ?: newClientId,
+                                newServerMessageId = oldServerId,
+                                dispatchedToServer = oldServerId != null,
+                            )
+                            throw t
                         } finally {
                             inFlightServerQueueIds.update { it - entry.id }
                         }
@@ -9806,10 +9969,11 @@ public class AntigravityCoreCoordinator(
         pendingDeletedServerQueueIds.update { prev -> prev.filterTo(HashSet()) { it in currentServerIds } }
         pendingDeletedClientQueueIds.update { prev -> prev.filterTo(HashSet()) { it in currentClientIds } }
 
+        val heldIds = heldForEditServerQueueIdsByCascadeId.value[cascadeId].orEmpty()
         val changed = orchestrationStore.reconcileServerPendingQueuedMessages(
             cascadeId = cascadeId,
             serverMessages = serverQueued,
-            inFlightLocalIds = inFlightServerQueueIds.value,
+            inFlightLocalIds = inFlightServerQueueIds.value + heldIds,
             suppressedServerIds = pendingDeletedServerQueueIds.value,
             suppressedClientIds = pendingDeletedClientQueueIds.value,
         )
@@ -10582,7 +10746,7 @@ public class AntigravityCoreCoordinator(
         clearUnsentQueuedTombstones(targetCid)
         val next = orchestrationStore.dequeueNextLocalFollowUp(
             cascadeId = targetCid,
-            excludedIds = inFlightServerQueueIds.value,
+            excludedIds = inFlightServerQueueIds.value + heldForEditServerQueueIdsByCascadeId.value[targetCid].orEmpty(),
         ) ?: return null
         persistQueuedMessagesAsync()
         return sendMessage(
@@ -16445,6 +16609,10 @@ public class AntigravityCoreCoordinator(
         conversationSyncStore.clear()
         chatStore.clear(clearPersistedDrafts = true)
         cancelAllUnsentTombstoneAutoDismissJobs()
+        heldForEditServerQueueIdsByCascadeId.value = emptyMap()
+        pendingDeletedServerQueueIds.value = emptySet()
+        pendingDeletedClientQueueIds.value = emptySet()
+        inFlightServerQueueIds.value = emptySet()
         orchestrationStore.clearAllUnsentTombstones()
         orchestrationStore.clearSwarmCache()
         workspaceStore.clearPersistedSelectedProjects()

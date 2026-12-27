@@ -1911,6 +1911,7 @@ extension AntigravitySessionStore {
         inFlightServerQueueIds.removeAll()
         pendingDeletedServerQueueIds.removeAll()
         pendingDeletedClientQueueIds.removeAll()
+        heldForEditServerQueueIdsByCascadeId.removeAll()
         for task in queueServerMutationTaskByCascadeId.values {
             task.cancel()
         }

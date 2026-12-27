@@ -5676,10 +5676,11 @@ fun CascadeChatScreen(
                                 unsentSlots = activeUnsentSlots,
                                 onEditItem = { queued -> beginEditingQueued(queued) },
                                 onUnsendItem = { queued, _ ->
-                                    if (activeEditingQueuedId == queued.id) {
-                                        cancelEditingQueued()
-                                    }
+                                    val wasEditingThis = activeEditingQueuedId == queued.id
                                     coordinator.unsendQueuedMessage(queued.id)
+                                    if (wasEditingThis) {
+                                        restoreBoxFromBeforeEditing()
+                                    }
                                 },
                                 onSendAllNow = { sendAllQueuedNow() },
                                 onReEditUnsent = { slot ->

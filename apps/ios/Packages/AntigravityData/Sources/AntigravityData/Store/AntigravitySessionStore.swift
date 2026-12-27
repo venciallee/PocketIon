@@ -973,6 +973,7 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var inFlightServerQueueIds: Set<String> = []
     @ObservationIgnored internal var pendingDeletedServerQueueIds: Set<String> = []
     @ObservationIgnored internal var pendingDeletedClientQueueIds: Set<String> = []
+    @ObservationIgnored internal var heldForEditServerQueueIdsByCascadeId: [String: Set<String>] = [:]
     @ObservationIgnored internal var queueServerMutationTaskByCascadeId: [String: Task<Void, Never>] = [:]
     public var customizations: CustomizationsCatalog = CustomizationsCatalog.empty
     public var customizationsLoadPhase: CustomizationsLoadPhase = .idle

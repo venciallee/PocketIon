@@ -301,8 +301,10 @@ class ServerSyncedSteerAndQueueTest {
         val rpcMutex = Mutex()
         val recorded = mutableListOf<RecordedRpc>()
         val editDeletesDone = CompletableDeferred<Unit>()
+        val editResendsDone = CompletableDeferred<Unit>()
         val steerDeleteDone = CompletableDeferred<Unit>()
         var deleteCount = 0
+        var whenIdleSendCount = 0
 
         val (coord, coordScope) = makeConnectedCoordinator(storage) { method, body ->
             rpcMutex.withLock {
@@ -311,6 +313,10 @@ class ServerSyncedSteerAndQueueTest {
                     deleteCount += 1
                     if (deleteCount >= 2) editDeletesDone.complete(Unit)
                     if (body.contains("srv-q-steer-target")) steerDeleteDone.complete(Unit)
+                }
+                if (method == "SendUserCascadeMessage" && body.contains("MESSAGE_DELIVERY_STRATEGY_WHEN_IDLE")) {
+                    whenIdleSendCount += 1
+                    if (whenIdleSendCount >= 2) editResendsDone.complete(Unit)
                 }
             }
         }
@@ -371,10 +377,16 @@ class ServerSyncedSteerAndQueueTest {
             val beforeEdit = coord.orchestrationStore.queuedMessagesFor(cid)
             assertEquals(2, beforeEdit.size)
 
-            // Edit item 0 -> sends edited item 0 + trailing item 1 as WHEN_IDLE and deletes old srv-q-1 & srv-q-2
+            // Begin editing item 0 -> immediately withdraws srv-q-1 & srv-q-2 from server so PC/Cloud cannot preempt!
             coord.beginEditingQueuedMessage(beforeEdit[0].id)
-            assertTrue(coord.commitEditingQueuedMessage("First edited") is QueuedMessageEditOutcome.Updated)
             withContext(Dispatchers.Default) { withTimeout(5_000L) { editDeletesDone.await() } }
+            val deletesWhileEditing = rpcMutex.withLock { recorded.filter { it.method == "DeleteAgentMessage" } }
+            assertTrue(deletesWhileEditing.any { it.body.contains("srv-q-1") })
+            assertTrue(deletesWhileEditing.any { it.body.contains("srv-q-2") })
+
+            // Commit edit -> re-enqueues edited item 0 + trailing item 1 as WHEN_IDLE in exact order
+            assertTrue(coord.commitEditingQueuedMessage("First edited") is QueuedMessageEditOutcome.Updated)
+            withContext(Dispatchers.Default) { withTimeout(5_000L) { editResendsDone.await() } }
 
             val afterEditRpcs = rpcMutex.withLock { recorded.toList() }
             val whenIdleSends = afterEditRpcs.filter {
@@ -383,9 +395,6 @@ class ServerSyncedSteerAndQueueTest {
             assertEquals(2, whenIdleSends.size)
             assertTrue(whenIdleSends[0].body.contains("First edited"))
             assertTrue(whenIdleSends[1].body.contains("Second queued"))
-            val editDeletes = afterEditRpcs.filter { it.method == "DeleteAgentMessage" }
-            assertTrue(editDeletes.any { it.body.contains("srv-q-1") })
-            assertTrue(editDeletes.any { it.body.contains("srv-q-2") })
 
             // Re-seed one server-backed item and promote it via Send Now (Steer -> NEXT_INVOCATION + DeleteAgentMessage)
             coord.orchestrationStore.reconcileServerPendingQueuedMessages(
@@ -464,6 +473,100 @@ class ServerSyncedSteerAndQueueTest {
                     it.method == "SendUserCascadeMessage" && it.body.contains("Offline fallback item")
                 }
             )
+        } finally {
+            coordScope.cancel()
+        }
+    }
+
+    @Test
+    fun cancelAndUnsendDuringEditWithdrawsAndRestoresServerQueueOrder() = runTest {
+        val storage = InMemoryProjectionStorage()
+        val cid = "srv-conv-edit-cancel-1"
+        val rpcMutex = Mutex()
+        val recorded = mutableListOf<RecordedRpc>()
+        val firstWithdrawDone = CompletableDeferred<Unit>()
+        val cancelRestoreDone = CompletableDeferred<Unit>()
+        val secondWithdrawDone = CompletableDeferred<Unit>()
+        val unsendTrailingRestoreDone = CompletableDeferred<Unit>()
+        var deleteCount = 0
+        var whenIdleCount = 0
+
+        val (coord, coordScope) = makeConnectedCoordinator(storage) { method, body ->
+            rpcMutex.withLock {
+                recorded.add(RecordedRpc(method, body))
+                if (method == "DeleteAgentMessage") {
+                    deleteCount += 1
+                    if (deleteCount >= 2) firstWithdrawDone.complete(Unit)
+                    if (deleteCount >= 4) secondWithdrawDone.complete(Unit)
+                }
+                if (method == "SendUserCascadeMessage" && body.contains("MESSAGE_DELIVERY_STRATEGY_WHEN_IDLE")) {
+                    whenIdleCount += 1
+                    if (whenIdleCount >= 2) cancelRestoreDone.complete(Unit)
+                    if (whenIdleCount >= 3) unsendTrailingRestoreDone.complete(Unit)
+                }
+            }
+        }
+        try {
+            coord.connectDirectLan(
+                endpointUrlString = "http://127.0.0.1:42101",
+                csrfToken = "csrf-123",
+                hostName = "DevBox",
+            )
+            coord.conversationSyncStore.upsertSummary(
+                CascadeSummary(
+                    cascadeId = cid,
+                    title = "Busy Run",
+                    workspaceUri = "file:///Users/dev/demo",
+                    status = CortexStepStatus.IN_PROGRESS,
+                    stepCount = 2,
+                )
+            )
+            coord.chatStore.setActiveCascade(cid)
+
+            coord.orchestrationStore.reconcileServerPendingQueuedMessages(
+                cascadeId = cid,
+                serverMessages = listOf(
+                    PendingAgentMessage(id = "srv-c-1", cascadeId = cid, text = "Alpha", deliveryStrategy = MessageDeliveryStrategy.WHEN_IDLE),
+                    PendingAgentMessage(id = "srv-c-2", cascadeId = cid, text = "Beta", deliveryStrategy = MessageDeliveryStrategy.WHEN_IDLE),
+                ),
+            )
+            val initial = coord.orchestrationStore.queuedMessagesFor(cid)
+            assertEquals(2, initial.size)
+
+            // 1. Begin editing Alpha -> withdraws both srv-c-1 and srv-c-2 from server immediately
+            coord.beginEditingQueuedMessage(initial[0].id)
+            withContext(Dispatchers.Default) { withTimeout(5_000L) { firstWithdrawDone.await() } }
+
+            // 2. Cancel editing -> re-enqueues Alpha then Beta in exact original order
+            coord.cancelEditingQueuedMessage()
+            withContext(Dispatchers.Default) { withTimeout(5_000L) { cancelRestoreDone.await() } }
+            val restoredSends = rpcMutex.withLock {
+                recorded.filter { it.method == "SendUserCascadeMessage" && it.body.contains("MESSAGE_DELIVERY_STRATEGY_WHEN_IDLE") }
+            }
+            assertEquals(2, restoredSends.size)
+            assertTrue(restoredSends[0].body.contains("Alpha"))
+            assertTrue(restoredSends[1].body.contains("Beta"))
+
+            // 3. Re-seed server IDs, begin editing Alpha again, then unsend Alpha -> only Beta is re-enqueued!
+            coord.orchestrationStore.reconcileServerPendingQueuedMessages(
+                cascadeId = cid,
+                serverMessages = listOf(
+                    PendingAgentMessage(id = "srv-c-3", cascadeId = cid, text = "Alpha", deliveryStrategy = MessageDeliveryStrategy.WHEN_IDLE, clientMessageId = coord.orchestrationStore.queuedMessagesFor(cid)[0].clientMessageId),
+                    PendingAgentMessage(id = "srv-c-4", cascadeId = cid, text = "Beta", deliveryStrategy = MessageDeliveryStrategy.WHEN_IDLE, clientMessageId = coord.orchestrationStore.queuedMessagesFor(cid)[1].clientMessageId),
+                ),
+            )
+            val beforeUnsend = coord.orchestrationStore.queuedMessagesFor(cid)
+            coord.beginEditingQueuedMessage(beforeUnsend[0].id)
+            withContext(Dispatchers.Default) { withTimeout(5_000L) { secondWithdrawDone.await() } }
+            assertNotNull(coord.unsendQueuedMessage(beforeUnsend[0].id))
+            withContext(Dispatchers.Default) { withTimeout(5_000L) { unsendTrailingRestoreDone.await() } }
+
+            val allWhenIdle = rpcMutex.withLock {
+                recorded.filter { it.method == "SendUserCascadeMessage" && it.body.contains("MESSAGE_DELIVERY_STRATEGY_WHEN_IDLE") }
+            }
+            assertEquals(3, allWhenIdle.size)
+            assertTrue(allWhenIdle[2].body.contains("Beta"))
+            assertEquals(listOf("Beta"), coord.orchestrationStore.queuedMessagesFor(cid).map { it.text })
         } finally {
             coordScope.cancel()
         }
