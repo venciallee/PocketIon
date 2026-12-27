@@ -47,6 +47,7 @@ import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.DisplayGroupBy
 import dev.antigravity.shared.model.ProjectRuntimeTarget
+import dev.antigravity.shared.model.UeWords
 
 /** What can be done with a conversation, on a long press in the drawer (`v2-and-context-menu`). */
 @Composable
@@ -103,22 +104,22 @@ fun ConversationContextSheetScreen(
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
 
     val pinLabel = when {
-        showProjectPinSplit && isPinned -> tr("Unpin This Conversation", "取消置顶此对话")
-        showProjectPinSplit -> tr("Pin This Conversation", "置顶此对话")
+        showProjectPinSplit && isPinned -> tr("Unpin this conversation", "取消置顶此对话")
+        showProjectPinSplit -> tr("Pin this conversation", "置顶此对话")
         isPinned -> tr("Unpin", "取消置顶")
         else -> tr("Pin", "置顶")
     }
     val pinProjectLabel = if (isProjectPinned) {
-        tr("Unpin Project", "取消置顶项目")
+        tr("Unpin project", "取消置顶项目")
     } else {
-        tr("Pin Project", "置顶项目")
+        tr("Pin project", "置顶项目")
     }
     val renameLabel = tr("Rename", "重命名")
     val unreadLabel = if (isUnread) tr("Mark as read", "标为已读") else tr("Mark as unread", "标为未读")
     val copyLabel = tr("Copy", "复制")
-    val copyNameLabel = tr("Conversation Name", "对话名称")
+    val copyNameLabel = UeWords.conversationName(LocalAppLanguage.current)
     val copyIdLabel = tr("Conversation ID", "对话 ID")
-    val copyProjectLabel = tr("Project Name", "项目名称")
+    val copyProjectLabel = tr("Project name", "项目名称")
     val stopLabel = tr("Stop", "停止")
     val archiveLabel = if (isArchived) tr("Unarchive", "取消归档") else tr("Archive", "归档")
     val deleteLabel = tr("Delete", "删除")

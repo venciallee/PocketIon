@@ -59,6 +59,7 @@ import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.InteractionDecision
 import dev.antigravity.shared.model.StructuredQuestionStepItem
 import dev.antigravity.shared.model.TopBarPolicy
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -150,7 +151,7 @@ fun StructuredQuestionScreen(
                 throw e
             } catch (e: Throwable) {
                 answerError = e.message?.takeIf { it.isNotBlank() }
-                    ?: lang.t("Couldn't send your answer. Try again.", "回答发送失败，请重试。")
+                    ?: UeWords.couldnt(lang.t("send your answer", "发送回答"), lang)
             } finally {
                 isSubmitting = false
                 isSubmittingChoices = false

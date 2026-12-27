@@ -245,6 +245,7 @@ import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.ComposerBoxText
+import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.ConversationSortField
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.DeviceGroupingHelper
@@ -565,15 +566,15 @@ fun AgentsHomeScreen(
     val shownHostStatus = rememberShownHostStatus(coordinator)
     val shownStatus = shownHostStatus(hostScope)
     val hostName = when (hostScope) {
-        AgentsHostFilterScope.AntigravityCloud -> lang.t("Cloud", "云端")
-        is AgentsHostFilterScope.LocalHost -> hostScope.name.ifBlank { lang.t("Desktop", "桌面设备") }
+        AgentsHostFilterScope.AntigravityCloud -> UeWords.cloud(lang)
+        is AgentsHostFilterScope.LocalHost -> ComputerWords.label(hostScope.name, lang)
         AgentsHostFilterScope.AllHosts -> {
             val isPaired = connectionState.hasPairedBackend && !coordinator.isVerificationMode
             val activeName = connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() && (isPaired || coordinator.isVerificationMode) }
             when {
-                isPaired && showsCloudOnly && shownStatus.state != HostShown.TRYING -> lang.t("Cloud Only", "仅云端")
-                isPaired && pairedLocalHosts.size > 1 -> lang.t("All Hosts", "全部主机")
-                else -> activeName ?: lang.t("Desktop", "桌面设备")
+                isPaired && showsCloudOnly && shownStatus.state != HostShown.TRYING -> lang.t("Cloud only", "仅云端")
+                isPaired && pairedLocalHosts.size > 1 -> UeWords.allComputers(lang)
+                else -> ComputerWords.label(activeName, lang)
             }
         }
     }
@@ -586,7 +587,7 @@ fun AgentsHomeScreen(
             onOpenConversation(id)
         }
     }
-    val workingLabel = tr("Working…", "正在处理…")
+    val workingLabel = UeWords.nowWorking(lang)
     fun runningSubtitle(runtime: String, summary: CascadeSummary, focus: String?): String {
         if (summary.isBackgroundWorking) {
             val bgCount = summary.effectiveRunningBackgroundTaskCount
@@ -1001,9 +1002,9 @@ fun AgentsHomeScreen(
 
         val isBatch = !isSingleRetry
         val targetIds = targets.map { it.cascadeId }.toSet()
+        val computers = targetSummaries.associate { it.cascadeId to if (it.isCloud) UeWords.cloud(lang) else it.originHostName }
         approvals.begin(ids = targetIds, live = waitingApprovalSummaries, isBatch = isBatch)
         targetIds.forEach { failedApprovalReasons.remove(it) }
-        val isZh = lang == AppLanguage.ZH_HANS
 
         effectiveSendScope.launch {
             val approvedIds = HashSet<String>()
@@ -1024,12 +1025,13 @@ fun AgentsHomeScreen(
                             failedCount += 1
                             failedApprovalReasons[cid] = ApprovalRiskClassifier.conciseFailureReason(
                                 rawReason = outcome.message,
-                                isChinese = isZh,
+                                computer = computers[cid],
+                                language = lang,
                             )
                         }
                         BatchApprovalItemOutcome.Changed -> {
                             failedCount += 1
-                            failedApprovalReasons[cid] = if (isZh) "内容已变化" else "action changed"
+                            failedApprovalReasons[cid] = lang.t("The request has changed", "请求已变化")
                         }
                         BatchApprovalItemOutcome.Checking -> { failedApprovalReasons.remove(cid) }
                         BatchApprovalItemOutcome.SkippedQuestion -> Unit
@@ -1080,14 +1082,17 @@ fun AgentsHomeScreen(
             derivedStateOf { approvals.markOf(summary.cascadeId) }
         }
         val failureReason = failedApprovalReasons[summary.cascadeId]
+        val computer = if (summary.isCloud) UeWords.cloud(lang) else summary.originHostName
         val connectionLostText = connectionState.displaySyncState(summary, hostSyncHealthMap, coordinator.isVerificationMode)
-            .connectionLostText(lang, connectionState, hostSyncHealthMap[summary.originInstanceUuid])
+            .connectionLostText(lang, connectionState, hostSyncHealthMap[summary.originInstanceUuid], computer)
         val isCheckPending = summary.cascadeId in pendingChecks
         val checkProgress = approvalCheckProgress[summary.cascadeId]
-        val failedText = failureReason?.let { tr("Failed · $it", "失败 · $it") }
+        val failedText = failureReason?.let {
+            listOfNotNull(UeConversationState.FAILED.word(lang), it.ifEmpty { null }).joinToString(" · ")
+        }
         val subtitle = when {
             connectionLostText != null -> connectionLostText
-            isCheckPending -> checkProgress.text(lang)
+            isCheckPending -> checkProgress.text(lang, computer)
             else -> failedText
         }
         HomeNeedsYouSegmentedRow(
@@ -1152,9 +1157,9 @@ fun AgentsHomeScreen(
             }.distinctUntilChanged()
         }.collectAsStateWithLifecycle(initialValue = Pair<String?, Long?>(null, null))
         val runtimePrefix = if (summary.isCloud) {
-            tr("Cloud", "云端")
+            UeWords.cloud(lang)
         } else {
-            summary.originHostName?.takeIf { it.isNotBlank() } ?: tr("Desktop", "桌面设备")
+            ComputerWords.label(summary.originHostName, lang)
         }
         val rowState = runningRowState(summary)
         // Only a row whose computer is late says when it last heard from it.
@@ -1187,14 +1192,14 @@ fun AgentsHomeScreen(
         val inSheet = launchOrder == null
         val isError = summary.status == CortexStepStatus.ERROR
         val runtimePrefix = if (summary.isCloud) {
-            tr("Cloud", "云端")
+            UeWords.cloud(lang)
         } else {
-            summary.originHostName?.takeIf { it.isNotBlank() } ?: tr("Desktop", "桌面设备")
+            ComputerWords.label(summary.originHostName, lang)
         }
         val rawPreview = summary.lastMessagePreview?.trim().orEmpty()
         val bodyText = when {
             rawPreview.isNotEmpty() -> rawPreview
-            isError -> tr("Failed", "执行失败")
+            isError -> UeConversationState.FAILED.word(lang).orEmpty()
             summary.statusSubtitle.isNotBlank() -> summary.statusSubtitle.trim()
             else -> tr("Completed", "已完成")
         }
@@ -1253,7 +1258,7 @@ fun AgentsHomeScreen(
             val n = more.rows.size
             PocketIonListRow(
                 title = when (section.list) {
-                    HomeList.WAITING -> tr("$n more waiting", "还有 $n 项待处理")
+                    HomeList.WAITING -> tr("$n more waiting", "还有 $n 项等你处理")
                     HomeList.UNREAD -> tr("$n more unread", "还有 $n 项未读")
                     HomeList.RUNNING -> tr("$n more running", "还有 $n 项运行中")
                 },
@@ -1500,7 +1505,7 @@ fun AgentsHomeScreen(
                                     kind = if (isRingAtLaunch) LaunchMarkKind.ICON else LaunchMarkKind.DOT,
                                 ),
                                 steadyWords = steadyHostPillWords(lang),
-                                switchLabel = if (showHostChevron) tr("Switch host", "切换主机") else null,
+                                switchLabel = if (showHostChevron) UeWords.switchComputer(lang) else null,
                                 allowsHalo = !rememberIsSavingPower().value,
                                 animated = !coordinator.isVerificationMode,
                             )
@@ -1563,9 +1568,9 @@ fun AgentsHomeScreen(
                                     text = {
                                         Text(
                                             text = if (connectionState.requiresCloudSignIn) {
-                                                tr("Sign in with Google", "重新登录 Google")
+                                                UeWords.signInToGoogle(lang)
                                             } else {
-                                                tr("Reconnect Now", "立即重连")
+                                                UeWords.reconnect(lang)
                                             },
                                             color = colors.accentPeriwinkle,
                                             fontWeight = FontWeight.Medium,
@@ -1624,7 +1629,7 @@ fun AgentsHomeScreen(
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        tr("All Hosts (Cloud & Local)", "所有主机（云端与本地）"),
+                                        UeWords.allComputers(lang),
                                         color = colors.inkReading,
                                     )
                                 },
@@ -1652,7 +1657,7 @@ fun AgentsHomeScreen(
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        tr("Antigravity (Cloud)", "Antigravity（云端）"),
+                                        UeWords.cloud(lang),
                                         color = colors.inkReading,
                                     )
                                 },
@@ -1763,7 +1768,7 @@ fun AgentsHomeScreen(
                         ) {
                             Icon(
                                 imageVector = LineGlyphs.Search,
-                                contentDescription = tr("Search conversations", "搜索会话"),
+                                contentDescription = UeWords.searchConversations(lang),
                                 tint = colors.inkReading,
                                 modifier = Modifier.size(style.iconSizes.androidBar),
                             )
@@ -1920,8 +1925,8 @@ fun AgentsHomeScreen(
                                                     StatusDot(color = colors.accentPeriwinkle, size = 8.dp, glow = false)
                                                     Text(
                                                         text = tr(
-                                                            "Offline Demo · Sample data",
-                                                            "离线演示模式 · 本地示例数据",
+                                                            "Offline demo · Sample data",
+                                                            "离线演示 · 示例数据",
                                                         ),
                                                         style = MaterialTheme.typography.bodySmall.copy(
                                                             fontSize = 13.sp,
@@ -1931,7 +1936,7 @@ fun AgentsHomeScreen(
                                                         modifier = Modifier.weight(1f),
                                                     )
                                                     Text(
-                                                        text = tr("Pair Host", "配对主机"),
+                                                        text = UeWords.pairComputer(lang),
                                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                                         color = colors.accentPeriwinkle,
                                                         modifier = Modifier.testTag("btn-exit-demo-mode"),
@@ -1973,8 +1978,8 @@ fun AgentsHomeScreen(
                                                     StatusDot(color = colors.statusWaiting, size = 8.dp, glow = false)
                                                     Text(
                                                         text = tr(
-                                                            "Google sign-in session required. Tap to sign in.",
-                                                            "需要登录 Google 会话，点击立即登录。",
+                                                            "Google sign-in expired · Tap to sign in again",
+                                                            "Google 登录已过期 · 点击重新登录",
                                                         ),
                                                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp, fontWeight = FontWeight.Medium),
                                                         color = colors.inkReading,
@@ -2009,10 +2014,7 @@ fun AgentsHomeScreen(
                                                 ) {
                                                     StatusDot(color = colors.statusError, size = 7.dp, glow = false)
                                                     Text(
-                                                        text = tr(
-                                                            syncState.errorText.orEmpty(),
-                                                            "Antigravity 云端状态同步重试 3 次后失败，请点击重试或下拉刷新。",
-                                                        ),
+                                                        text = UeWords.couldnt(tr("refresh Cloud", "刷新云端"), lang),
                                                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
                                                         color = colors.inkReading,
                                                         maxLines = 3,
@@ -2914,7 +2916,7 @@ internal val HomeRowMinHeight = 64.dp
 private val HomeUnreadDotSize = 9.dp
 
 @Composable
-private fun HomeRowChevron(contentDescription: String? = tr("Open conversation", "打开会话")) {
+private fun HomeRowChevron(contentDescription: String? = tr("Open conversation", "打开对话")) {
     val style = LocalPocketIonStyle.current
     Icon(
         imageVector = HomeRowGlyphs.Chevron,
@@ -3215,11 +3217,9 @@ private data class HomeListSection(
 
 /** "2 need you · 6 unread · 9 running" */
 private fun homeCountsLine(waiting: Int, unread: Int, running: Int, lang: AppLanguage): String = buildList {
-    if (waiting > 0) {
-        add(lang.t(if (waiting == 1) "1 needs you" else "$waiting need you", "$waiting 项待处理"))
-    }
-    if (unread > 0) add(lang.t("$unread unread", "$unread 项未读"))
-    if (running > 0) add(lang.t("$running running", "$running 项运行中"))
+    if (waiting > 0) add(UeWords.needYou(waiting, lang))
+    if (unread > 0) add(UeWords.unread(unread, lang))
+    if (running > 0) add(UeWords.running(running, lang))
 }.joinToString(" · ")
 
 /** The sheet that lists more shows a row again that is also on the page behind it. */
@@ -3554,7 +3554,7 @@ fun AgentsSidebarDrawerContent(
             if (onOpenSearch != null) {
                 PocketIonTopBarIconButton(
                     icon = LineGlyphs.Search,
-                    contentDescription = tr("Search conversations", "搜索会话"),
+                    contentDescription = UeWords.searchConversations(lang),
                     onClick = onOpenSearch,
                     tint = colors.inkReading,
                     iconSize = style.iconSizes.androidBar,
@@ -3566,7 +3566,7 @@ fun AgentsSidebarDrawerContent(
         DrawerNavItem(
             icon = Icons.Rounded.Edit,
             iconTint = colors.slotNeutral,
-            label = tr("New conversation", "新建会话"),
+            label = UeWords.newConversation(lang),
             onClick = { onNewConversation("") },
             modifier = Modifier.testTag("btn-new-conversation"),
         )
@@ -4420,9 +4420,9 @@ fun AgentsSidebarDrawerContent(
         val drawerCloud = hostScope == AgentsHostFilterScope.AntigravityCloud ||
             (hostScope == AgentsHostFilterScope.AllHosts && connectionState.isCloudOnlyOnline && drawerStatus.state != HostShown.TRYING)
         val drawerHostTitle = when (hostScope) {
-            AgentsHostFilterScope.AntigravityCloud -> tr("Cloud", "云端")
-            is AgentsHostFilterScope.LocalHost -> hostScope.name.ifBlank { tr("Desktop", "桌面设备") }
-            AgentsHostFilterScope.AllHosts -> if (drawerCloud) tr("Cloud Only", "仅云端") else tr("All Hosts", "全部主机")
+            AgentsHostFilterScope.AntigravityCloud -> UeWords.cloud(lang)
+            is AgentsHostFilterScope.LocalHost -> ComputerWords.label(hostScope.name, lang)
+            AgentsHostFilterScope.AllHosts -> if (drawerCloud) tr("Cloud only", "仅云端") else UeWords.allComputers(lang)
         }
         // Online is the normal case and needs no word; anything else is said next to the name.
         val drawerHostProblem = drawerStatus.hostStatusWord(lang)?.let { drawerStatus.selectedHostStatusText(lang) }
@@ -4935,7 +4935,7 @@ private fun DrawerRecentsSectionHeader(
             )
             DrawerTrailingButton(
                 icon = LineGlyphs.Plus,
-                contentDescription = tr("New conversation", "新建会话"),
+                contentDescription = UeWords.newConversation(LocalAppLanguage.current),
                 glyphSize = style.iconSizes.toolbar,
                 onClick = { onNewConversation(recentsTargetProjectId) },
                 modifier = Modifier.testTag(if (isSticky) "sticky-project-add-$recentsGroupId" else "project-add-$recentsGroupId"),
@@ -4951,7 +4951,7 @@ private fun DrawerRecentsSectionHeader(
                 modifier = Modifier.testTag(if (isSticky) "sticky-project-context-menu-$recentsGroupId" else "project-context-menu-$recentsGroupId"),
             ) {
                 DropdownMenuItem(
-                    text = { Text(tr("New conversation", "新建会话"), color = colors.inkReading) },
+                    text = { Text(UeWords.newConversation(LocalAppLanguage.current), color = colors.inkReading) },
                     leadingIcon = {
                         Icon(
                             imageVector = LineGlyphs.Plus,
@@ -5298,7 +5298,7 @@ private fun DrawerProjectHeaderRow(
             }
             DrawerTrailingButton(
                 icon = LineGlyphs.Plus,
-                contentDescription = tr("New conversation in ${project.name}", "在 ${project.name} 中新建会话"),
+                contentDescription = tr("New conversation in ${project.name}", "在 ${project.name} 中新建对话"),
                 glyphSize = style.iconSizes.toolbar,
                 onClick = { onNewConversation(project.id) },
                 modifier = Modifier.testTag(if (isSticky) "sticky-project-add-${project.id}" else "project-add-${project.id}"),
@@ -5356,7 +5356,7 @@ private fun DrawerProjectHeaderRow(
                 )
                 HorizontalDivider(color = colors.subtleDivider)
                 DropdownMenuItem(
-                    text = { Text(tr("New conversation in project", "在项目中新建会话"), color = colors.inkReading) },
+                    text = { Text(tr("New conversation in project", "在项目中新建对话"), color = colors.inkReading) },
                     leadingIcon = {
                         Icon(
                             imageVector = LineGlyphs.Plus,
@@ -5523,7 +5523,7 @@ private fun DrawerConversationMark(
         }
 
         isRetryingSend -> {
-            val retryingDesc = tr("Retrying send", "正在重试发送")
+            val retryingDesc = UeWords.sendingAgain(LocalAppLanguage.current)
             Box(
                 modifier = Modifier
                     .semantics { contentDescription = retryingDesc }
@@ -5600,7 +5600,7 @@ private fun DrawerFailedSendDot(
     outerSize: Dp = 18.dp,
 ) {
     val colors = MaterialTheme.antigravityColors
-    val failedDesc = tr("Send failed", "发送失败")
+    val failedDesc = UeWords.couldntSend(LocalAppLanguage.current)
     Box(
         modifier = Modifier
             .size(outerSize)

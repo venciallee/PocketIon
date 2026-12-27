@@ -185,6 +185,7 @@ import dev.antigravity.shared.model.StepDisplayPathFormatter
 import dev.antigravity.shared.model.StepPlanPayload
 import dev.antigravity.shared.model.StepPlanStatus
 import dev.antigravity.shared.model.StepSentence
+import dev.antigravity.shared.model.StoredErrorWords
 import dev.antigravity.shared.model.SubagentPayload
 import dev.antigravity.shared.model.SwarmBoardPayload
 import dev.antigravity.shared.model.TaskBoundaryPayload
@@ -360,7 +361,7 @@ internal fun CascadeStepItemView(
                 ProcessLayerStepRow(
                     text = tr(
                         "This ask can only be answered on your computer",
-                        "此确认仅可在电脑端处理",
+                        "此请求只能在电脑上处理",
                     ),
                     textColor = colors.inkMuted,
                     modifier = Modifier.testTag("card-generic-gate-${step.stepIndex}"),
@@ -604,7 +605,7 @@ internal fun CascadeStepItemView(
                     matchedAutomations.forEach { autoItem ->
                         InChatAutomationCard(
                             item = autoItem,
-                            hostName = hostLabel ?: "PC",
+                            hostName = hostLabel.orEmpty(),
                             lang = currentLang,
                             onTurnOn = { onTurnOnAutomation(autoItem) },
                             onPause = { onPauseAutomation(autoItem) },
@@ -635,6 +636,7 @@ internal fun CascadeStepItemView(
         step.type == CortexStepType.USER_INPUT -> {
             UserInputStepView(
                 step = step,
+                hostLabel = hostLabel,
                 isBackendOnline = isBackendOnline,
                 onFlushQueuedOutbox = onFlushQueuedOutbox,
                 canRevert = failedSend == null && !isPendingOptimistic && canRevertUserStep(step = step, isCloudConversation = isCloudConversation),
@@ -658,6 +660,7 @@ internal fun CascadeStepItemView(
 @Composable
 internal fun UserInputStepView(
     step: CascadeStep,
+    hostLabel: String? = null,
     isBackendOnline: Boolean = false,
     onFlushQueuedOutbox: () -> Unit = {},
     canRevert: Boolean = true,
@@ -784,7 +787,7 @@ internal fun UserInputStepView(
                 val retryDesc = if (missingSkill != null) {
                     UeWords.edit(LocalAppLanguage.current)
                 } else {
-                    tr("Retry sending message", "重试发送消息")
+                    UeWords.retry(LocalAppLanguage.current)
                 }
                 Box(
                     modifier = Modifier
@@ -1123,7 +1126,7 @@ internal fun UserInputStepView(
         }
 
         if (failedSend != null) {
-            val trimmedReason = failedSend.errorMessage.trim()
+            val reason = StoredErrorWords.why(failedSend.errorMessage, hostLabel, LocalAppLanguage.current)
             val retrySuffix = if (failedSend.attemptCount > 0) {
                 tr(" (retried ${failedSend.attemptCount}×)", "（已重试 ${failedSend.attemptCount} 次）")
             } else {
@@ -1131,10 +1134,8 @@ internal fun UserInputStepView(
             }
             val summaryText = if (missingSkill != null) {
                 UeWords.couldntFind(missingSkill, LocalAppLanguage.current)
-            } else if (trimmedReason.isEmpty()) {
-                tr("Couldn’t send$retrySuffix", "发送失败$retrySuffix")
             } else {
-                tr("Couldn’t send · $trimmedReason$retrySuffix", "发送失败 · $trimmedReason$retrySuffix")
+                listOfNotNull(UeWords.couldntSend(LocalAppLanguage.current), reason).joinToString(" · ") + retrySuffix
             }
             Column(
                 modifier = Modifier
@@ -1631,7 +1632,7 @@ internal fun StepsRailLiveStatusRow(
     staticElapsedFallback: String? = null,
     animated: Boolean = true,
 ) {
-    val text = label?.trim()?.takeIf { it.isNotEmpty() } ?: tr("Working…", "执行中…")
+    val text = label?.trim()?.takeIf { it.isNotEmpty() } ?: UeWords.nowWorking(LocalAppLanguage.current)
     StepsRailRowContainer(
         mark = StepsRailMarkKind.LIVE,
         position = position,
@@ -1818,7 +1819,7 @@ internal fun BackgroundTasksLine(
             .fillMaxWidth()
             .clickable(
                 role = Role.Button,
-                onClickLabel = tr("Open Tasks", "打开任务"),
+                onClickLabel = tr("Open tasks", "打开任务"),
                 onClick = onClick,
             )
             // 44 or 32 high as drawn; Compose widens the touch area of anything clickable to 48.
@@ -2243,7 +2244,7 @@ internal fun EvidenceGroupHeaderRow(
                     )
                     LiveTurnRunningLine(
                         title = if (isOpen && trimmedFocus == null) {
-                            tr("Working…", "执行中…")
+                            UeWords.nowWorking(LocalAppLanguage.current)
                         } else liveDisplay.title,
                         turnStartedAtEpochMs = effectiveTurnStartedAtEpochMs,
                         staticElapsedFallback = staticElapsedFallback,
@@ -2398,7 +2399,7 @@ private fun runningStepTitle(
         return RunningStepTitle(title = cleanFocus)
     }
     if (step == null) {
-        return RunningStepTitle(title = tr("Thinking…", "思考中…"))
+        return RunningStepTitle(title = UeWords.nowThinking(LocalAppLanguage.current))
     }
     val sentence = step.stepSentence(workspacePath = workspacePath, isChinese = isChinese)
     return RunningStepTitle(
@@ -2841,7 +2842,7 @@ private fun ApprovalSubagentSourceRow(step: CascadeStep) {
     if (!step.isSubagentWaitingStep) return
     val colors = LocalPocketIonStyle.current.colors
     val subagentSourceLabel = step.subagentRole?.trim()?.takeIf { it.isNotEmpty() }
-        ?: tr("Subagent", "子代理")
+        ?: tr("Subagent", "子 Agent")
     Row(
         modifier = Modifier.testTag("label-approval-subagent-source"),
         verticalAlignment = Alignment.CenterVertically,
@@ -2981,8 +2982,8 @@ private fun CommandApprovalCard(
 
     val titleText = when {
         isWaiting -> tr("Run this command?", "运行此命令？")
-        isApproved -> tr("Command approved", "命令已批准")
-        isDenied -> tr("Command denied", "命令已拒绝")
+        isApproved -> tr("Command approved", "已批准执行")
+        isDenied -> tr("Command denied", "已拒绝执行")
         else -> tr("Command", "命令")
     }
 
@@ -3156,7 +3157,7 @@ internal fun GenericFallbackInteractionCard(
                 ?: step.codeAction?.targetFileUri
                 ?: ""
             ApprovalDisplayFormatter.abbreviateHomePath(rawPath).ifBlank {
-                tr("Confirm access to workspace or external file", "确认访问工作区或外部文件")
+                tr("A file in the project or outside it", "项目内或项目外的文件")
             }
         }
         RequestedInteraction.MemberKind.MCP -> {
@@ -3180,7 +3181,7 @@ internal fun GenericFallbackInteractionCard(
                 ?: step.requestedInteraction?.rawSummary?.takeIf { it.isNotBlank() }
                 ?: step.displayToolSummary?.takeIf { it.isNotBlank() }
                 ?: requested.rawSummary?.takeIf { it.isNotBlank() }
-                ?: tr("Step ${step.stepIndex + 1} is waiting for your approval.", "第 ${step.stepIndex + 1} 步正等待你的审批。")
+                ?: tr("Step ${step.stepIndex + 1} needs your approval", "第 ${step.stepIndex + 1} 步需要你确认")
         }
     }
 
@@ -3524,9 +3525,9 @@ private fun PlannerResponseStepView(
                         PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
                         Text(
                             text = if (thinkingElapsedSec != null) {
-                                UeTime.clock(thinkingElapsedSec.toLong()).let { tr("Thinking · $it…", "思考中 · $it…") }
+                                UeTime.clock(thinkingElapsedSec.toLong()).let { tr("Thinking · $it…", "正在思考 · $it…") }
                             } else {
-                                tr("Thinking…", "思考中…")
+                                UeWords.nowThinking(LocalAppLanguage.current)
                             },
                             style = style.typography.secondary.copy(fontWeight = FontWeight.Medium),
                             color = PocketIonAccentSlot.ION_BLUE.textColor(colors),
@@ -3541,9 +3542,9 @@ private fun PlannerResponseStepView(
                         Text(
                             text = if (thinkingElapsedSec != null) {
                                 UeTime.took(thinkingElapsedSec.toLong(), LocalAppLanguage.current)
-                                    .let { tr("Thought for $it", "已思考 $it") }
+                                    .let { UeWords.thoughtFor(it, LocalAppLanguage.current) }
                             } else {
-                                tr("Thought", "思考过程")
+                                tr("Thought", "思考")
                             },
                             style = style.typography.secondary,
                             color = colors.inkSecondary,
@@ -3758,7 +3759,7 @@ private fun PlannerResponseStepView(
                                     } else {
                                         Icon(
                                             imageVector = ChatGlyphs.Branch,
-                                            contentDescription = tr("Fork Conversation", "分叉对话"),
+                                            contentDescription = tr("Fork conversation", "分叉对话"),
                                             tint = colors.inkSecondary,
                                             modifier = Modifier.size(17.dp),
                                         )
@@ -3774,9 +3775,9 @@ private fun PlannerResponseStepView(
                                     forkTargets.forEach { target ->
                                         val isWorktree = target == ForkConversationTarget.NEW_WORKTREE
                                         val itemTitle = if (isWorktree) {
-                                            tr("Fork in New Git Worktree", "在新的 Git Worktree 中分叉")
+                                            tr("Fork in new worktree", "在新的 Worktree 中分叉")
                                         } else {
-                                            tr("Fork in Current Folder", "在当前文件夹中分叉")
+                                            tr("Fork in current folder", "在当前文件夹中分叉")
                                         }
                                         val itemSubtitle = if (isWorktree) {
                                             tr(
@@ -3913,7 +3914,7 @@ private fun PlannerResponseStepView(
                             shadowElevation = 0.dp,
                         ) {
                             Text(
-                                text = tr("Thanks for your feedback!", "感谢您的反馈！"),
+                                text = tr("Thanks for your feedback!", "感谢你的反馈！"),
                                 style = style.typography.bodySmall,
                                 color = colors.inkReading,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -3953,7 +3954,7 @@ private fun PlannerResponseStepView(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            text = tr("Implementation Plan", "实施计划"),
+                            text = tr("Implementation plan", "实施计划"),
                             style = style.typography.titleSmall,
                             color = colors.inkReading,
                         )
@@ -3965,7 +3966,7 @@ private fun PlannerResponseStepView(
                     }
                     Icon(
                         imageVector = LineGlyphs.ChevronRight,
-                        contentDescription = tr("Open Plan Review", "打开计划审查"),
+                        contentDescription = tr("Open plan", "打开计划"),
                         tint = colors.inkMuted,
                         modifier = Modifier.size(18.dp),
                     )
@@ -4000,8 +4001,8 @@ private fun ErrorMessageStepCard(
     }
     val primaryMessage = presentation.headline
     val fallbackErrorText = tr(
-        "Antigravity Desktop encountered an error while processing this turn.",
-        "Antigravity 桌面端在处理本轮请求时遇到错误。",
+        "Antigravity on your computer ran into a problem",
+        "电脑上的 Antigravity 出现了问题",
     )
     val displayHeadline = primaryMessage ?: fallbackErrorText
     val shortReason = presentation.shortReason
@@ -4654,7 +4655,7 @@ private fun SubagentStepCard(
     val doneCount = if (subagent.status == CortexStepStatus.DONE) 1 else 0
     val label = tr(
         "1 agent split the work · $doneCount done",
-        "1 位代理协作 · 已完成 $doneCount 项",
+        "1 个 Agent 协作 · 已完成 $doneCount 项",
     )
     ProcessLayerStepRow(
         text = label,
@@ -4709,7 +4710,7 @@ private fun SwarmStepCard(
     val doneAgents = board.members.count { it.status == CortexStepStatus.DONE }
     val label = tr(
         "$totalAgents ${if (totalAgents == 1) "agent" else "agents"} split the work · $doneAgents done",
-        "$totalAgents 位代理协作 · 已完成 $doneAgents 项",
+        "$totalAgents 个 Agent 协作 · 已完成 $doneAgents 项",
     )
     ProcessLayerStepRow(
         text = label,
@@ -4725,7 +4726,7 @@ private fun BrowserActivityStepCard(step: CascadeStep) {
     val colors = style.colors
     val isUrlFetch = step.type == CortexStepType.READ_URL_CONTENT
     val fallbackLabel = if (step.type == CortexStepType.BROWSER_SUBAGENT) {
-        tr("Browser subagent activity", "浏览器子代理活动")
+        tr("Browser subagent activity", "浏览器子 Agent 活动")
     } else {
         tr("Read web page", "读取网页")
     }
@@ -4879,7 +4880,7 @@ private fun VoiceSummaryCard(summary: VoiceCallTranscriptSummary) {
                     slot = PocketIonAccentSlot.VIOLET,
                 )
                 Text(
-                    text = tr("Voice Call Summary (${summary.durationLabel})", "语音通话摘要（${summary.durationLabel}）"),
+                    text = tr("Voice call summary (${summary.durationLabel})", "语音通话摘要（${summary.durationLabel}）"),
                     style = style.typography.titleSmall,
                     color = colors.inkReading,
                     modifier = Modifier.weight(1f),
@@ -4958,7 +4959,7 @@ private fun ChatApprovalActionRow(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pocketIonWorking(isDenyLoading, tr("Denying…", "拒绝中…"))
+                    .pocketIonWorking(isDenyLoading, tr("Denying…", "正在拒绝…"))
                     .clickable(
                         enabled = WorkingButton.takesTaps(enabled, isDenyLoading),
                         role = Role.Button,
@@ -4998,7 +4999,7 @@ private fun ChatApprovalActionRow(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pocketIonWorking(isAllowLoading, tr("Allowing…", "允许中…"))
+                        .pocketIonWorking(isAllowLoading, tr("Allowing…", "正在允许…"))
                         .combinedClickable(
                             enabled = WorkingButton.takesTaps(enabled, isAllowLoading),
                             role = Role.Button,
@@ -5050,7 +5051,7 @@ private fun ChatApprovalActionRow(
                         DropdownMenuItem(
                             text = {
                                 Text(
-                                    text = tr("Allow for this chat", "本会话内允许"),
+                                    text = UeWords.allowHere(LocalAppLanguage.current),
                                     style = style.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                     color = colors.inkReading,
                                 )

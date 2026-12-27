@@ -28,7 +28,6 @@ import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
-import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.time.LocalPageClock
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.android.ui.time.PageSeconds
@@ -38,6 +37,7 @@ import dev.antigravity.android.ui.time.TimeText
 import dev.antigravity.shared.model.ActivityTaskKind
 import dev.antigravity.shared.model.ActivityTaskMark
 import dev.antigravity.shared.model.ConversationActivityTask
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.mark
 import dev.antigravity.shared.model.rowLine
 import dev.antigravity.shared.model.timeText
@@ -74,7 +74,7 @@ internal fun ActivityTaskRow(
 ) {
     val language = LocalAppLanguage.current
     val badge = activityTaskLeadBadge(task.kind, task.mark(isOffline))
-    val review = tr("Review", "审批")
+    val review = UeWords.review(language)
     val line = task.rowLine(isOffline, language)
     val lineTag = "activity-task-line-${task.id}"
     // Beside large text the button leaves it no room, so it goes under it.

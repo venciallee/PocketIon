@@ -610,6 +610,7 @@ class PartsButtonsTest {
                 connectionLostText = null,
                 progress = progress,
                 lang = AppLanguage.ENGLISH,
+                computer = "MacBook Pro",
                 onCheck = { checks += 1 },
             )
         }
@@ -723,7 +724,7 @@ class PartsButtonsTest {
                 )
             }
             assertUsualButtons("btn-empty-failed-retry", "btn-empty-failed-dismiss")
-            composeRule.onNodeWithTag("btn-empty-failed-retry").assertIsEnabled().assertTextEquals("Retry Send")
+            composeRule.onNodeWithTag("btn-empty-failed-retry").assertIsEnabled().assertTextEquals("Retry")
             composeRule.onNodeWithTag("btn-empty-failed-dismiss").assertIsEnabled().assertTextEquals("Delete")
         } finally {
             runBlocking { coordinator.close() }

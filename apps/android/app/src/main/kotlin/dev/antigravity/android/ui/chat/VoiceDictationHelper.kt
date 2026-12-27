@@ -256,8 +256,8 @@ class VoiceDictationController(
                 draftSession.cancelSession()
                 pendingOnDraftUpdated = null
                 errorMessage = appLanguage.t(
-                    "Unable to request Microphone permission on this device.",
-                    "当前设备无法请求麦克风权限。",
+                    "Couldn’t ask for the microphone. Allow it for PocketIon in Settings.",
+                    "无法请求麦克风权限，请在系统设置中为 PocketIon 开启。",
                 )
             }
         }
@@ -749,8 +749,8 @@ class VoiceDictationController(
                 draftSession.cancelSession()
                 pendingOnDraftUpdated = null
                 errorMessage = appLanguage.t(
-                    "Unable to initialize Speech Recognizer on this device.",
-                    "无法初始化当前设备的语音识别器。",
+                    "Couldn’t start speech recognition on this phone.",
+                    "无法在这台手机上启动语音识别。",
                 )
                 return@runOnMainThread
             }
@@ -911,7 +911,7 @@ class VoiceDictationController(
                 true
             }.getOrElse { err ->
                 errorMessage = appLanguage.t(
-                    "Unable to start voice dictation: ${err.localizedMessage ?: "audio error"}",
+                    "Couldn’t start voice input: ${err.localizedMessage ?: "audio error"}",
                     "无法启动语音输入：${err.localizedMessage ?: "音频异常"}",
                 )
                 tearDownRecognizerLocked()
@@ -980,12 +980,12 @@ class VoiceDictationController(
                     "语音识别需要网络连接或已下载的离线语音包。",
                 )
                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> language.t(
-                    "Speech recognizer is busy. Please try again.",
+                    "Speech recognition is busy. Retry in a moment.",
                     "语音识别服务正忙，请稍后重试。",
                 )
                 else -> language.t(
-                    "Voice dictation stopped. Please try again.",
-                    "语音输入已停止，请重试。",
+                    "Voice input stopped. Tap the microphone to retry.",
+                    "语音输入已停止，点击麦克风重试。",
                 )
             }
     }

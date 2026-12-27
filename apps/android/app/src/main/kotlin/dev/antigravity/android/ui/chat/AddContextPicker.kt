@@ -145,7 +145,7 @@ internal fun AddContextPickerPage(
 private fun placeholder(category: ContextCandidateCategory, language: AppLanguage): String = when (category) {
     ContextCandidateCategory.FILES -> language.t("Search files", "搜索文件")
     ContextCandidateCategory.FOLDER -> language.t("Search folders", "搜索文件夹")
-    ContextCandidateCategory.MENTIONS -> language.t("Search conversations and rules", "搜索对话与规则")
+    ContextCandidateCategory.MENTIONS -> language.t("Search conversations and rules", "搜索对话和规则")
     else -> language.t("Search", "搜索")
 }
 

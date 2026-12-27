@@ -69,10 +69,10 @@ internal object CommandRiskAnalyzer {
         ),
         RiskRule(
             regex = Regex("""--network(?:=|\s+)host|--privileged\b"""),
-            titleEn = "Host network or privileged container",
-            titleZh = "宿主机网络或特权容器",
-            detailEn = "Bypasses container network or device isolation on the paired host.",
-            detailZh = "绕过容器网络或设备隔离，直接访问宿主机。",
+            titleEn = "The computer’s own network, or a privileged container",
+            titleZh = "电脑自身网络或特权容器",
+            detailEn = "Bypasses the container’s network or device isolation on your computer.",
+            detailZh = "绕过容器的网络或设备隔离，直接访问你的电脑。",
             isHighRisk = true,
         ),
         RiskRule(
@@ -127,8 +127,8 @@ internal object CommandRiskAnalyzer {
             regex = Regex("""\b(?:docker\s+run|docker\s+exec|podman\s+run)\b"""),
             titleEn = "Runs container command",
             titleZh = "运行容器命令",
-            detailEn = "Starts or executes a command inside a container on the host.",
-            detailZh = "在宿主机容器中启动或执行命令。",
+            detailEn = "Starts or runs a command in a container on your computer.",
+            detailZh = "在电脑上的容器中启动或运行命令。",
             isHighRisk = false,
         ),
         RiskRule(

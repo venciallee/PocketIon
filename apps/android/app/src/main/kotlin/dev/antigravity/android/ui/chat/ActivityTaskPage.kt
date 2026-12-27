@@ -78,7 +78,7 @@ internal fun ActivityTaskPage(
         if (task.canStop) {
             item(key = "stop") {
                 PocketIonDestructiveButton(
-                    text = tr("Stop Task", "停止任务"),
+                    text = tr("Stop task", "停止任务"),
                     onClick = onStop,
                     leadingIcon = Icons.Rounded.Stop,
                     size = PocketIonButtonSize.REGULAR_48,

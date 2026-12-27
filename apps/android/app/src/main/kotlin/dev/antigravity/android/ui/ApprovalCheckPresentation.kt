@@ -25,6 +25,7 @@ import dev.antigravity.shared.domain.ApprovalCheckFailure
 import dev.antigravity.shared.domain.ApprovalCheckProgress
 import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
@@ -40,26 +41,30 @@ internal fun HostBusinessSyncState.connectionLostText(
     lang: AppLanguage,
     connection: ConnectionState,
     health: HostSyncHealth?,
+    computer: String?,
 ): String? = when {
     !isConnectionLost -> null
     !connection.isDeviceNetworkReachable -> UeWords.noNetwork(lang)
     connection.isSignInNeeded(health) -> UeWords.signInNeeded(lang)
     this == HostBusinessSyncState.RECONNECTING -> UeWords.reconnecting(lang)
-    else -> lang.t("Host offline", "主机离线")
+    else -> ComputerWords.isOffline(computer, lang)
 }
 
-internal fun ApprovalCheckFailure.text(lang: AppLanguage): String = when (this) {
-    ApprovalCheckFailure.HOST_UNREACHABLE -> lang.t("Couldn't check: host unreachable", "核对失败：主机连不上")
-    ApprovalCheckFailure.SIGN_IN_REQUIRED -> lang.t("Couldn't check: sign in again", "核对失败：请重新登录")
-    ApprovalCheckFailure.TIMED_OUT -> lang.t("Couldn't check: timed out", "核对失败：连接超时")
-    ApprovalCheckFailure.NO_RESULT -> lang.t("Couldn't check: no answer yet", "核对失败：主机还没返回结果")
-    ApprovalCheckFailure.OTHER -> lang.t("Couldn't check: try again", "核对失败，请重试")
+internal fun ApprovalCheckFailure.text(lang: AppLanguage, computer: String?): String {
+    val why = when (this) {
+        ApprovalCheckFailure.HOST_UNREACHABLE -> ComputerWords.fill(lang.t("{name} can’t be reached", "连不上 {name}"), computer, lang)
+        ApprovalCheckFailure.SIGN_IN_REQUIRED -> UeWords.signInNeeded(lang)
+        ApprovalCheckFailure.TIMED_OUT -> lang.t("It took too long", "等待时间过长")
+        ApprovalCheckFailure.NO_RESULT -> ComputerWords.fill(lang.t("No answer from {name} yet", "{name} 还没有返回结果"), computer, lang)
+        ApprovalCheckFailure.OTHER -> null
+    }
+    return listOfNotNull(UeWords.couldnt(lang.t("check", "核对"), lang), why).joinToString(" · ")
 }
 
 /** One line about an approval whose outcome is not known yet. */
-internal fun ApprovalCheckProgress?.text(lang: AppLanguage): String = when {
+internal fun ApprovalCheckProgress?.text(lang: AppLanguage, computer: String?): String = when {
     this?.isChecking == true -> lang.t("Checking approval…", "正在核对审批结果…")
-    else -> this?.failure?.text(lang) ?: lang.t("Approval unconfirmed", "审批结果待核对")
+    else -> this?.failure?.text(lang, computer) ?: lang.t("Approval unconfirmed", "审批结果待核对")
 }
 
 /** Takes the place of Allow and Deny in the chat until the outcome of the last decision is known. */
@@ -68,6 +73,7 @@ internal fun ApprovalCheckButton(
     connectionLostText: String?,
     progress: ApprovalCheckProgress?,
     lang: AppLanguage,
+    computer: String?,
     onCheck: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -92,8 +98,8 @@ internal fun ApprovalCheckButton(
             text = when {
                 connectionLostText != null ->
                     lang.t("$connectionLostText · Checks again once connected", "$connectionLostText · 恢复后自动核对")
-                isChecking -> progress.text(lang)
-                else -> progress.text(lang) + lang.t(" · Check status", " · 核对状态")
+                isChecking -> progress.text(lang, computer)
+                else -> progress.text(lang, computer) + lang.t(" · Check status", " · 核对状态")
             },
             style = style.typography.labelLarge,
             // Without an action this is still the line that says what is going on, so it stays readable.
