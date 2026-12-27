@@ -133,7 +133,7 @@ private struct HomeListCapsule<Icon: View>: View {
             icon
             Text(text)
                 .monospacedDigit()
-                .pocketIonFont(isWide ? .calloutSemibold : .chrome, maxPointSize: isWide ? 20 : 17)
+                .pocketIonFont(isWide ? .calloutSemibold : .subheadSemibold, maxPointSize: isWide ? 20 : 17)
                 .lineLimit(1)
                 .fixedSize()
                 .contentTransition(.opacity)
@@ -142,7 +142,7 @@ private struct HomeListCapsule<Icon: View>: View {
         .padding(.leading, 11)
         .padding(.trailing, 13)
         .frame(maxWidth: isWide ? .infinity : nil)
-        .frame(height: isWide ? PocketIonMetrics.minTouchTargetPt : 32)
+        .frame(height: isWide ? PocketIonSpec.Button.full : PocketIonSpec.Button.chip)
         .background(isSolid ? AntigravityTheme.inkReading : AntigravityTheme.surfaceTonalCapsule, in: Capsule())
         // 32 high to the eye, 44 to the finger.
         .padding(.vertical, isWide ? 0 : PocketIonSpacing.s6)
@@ -358,9 +358,13 @@ struct HomeChevron: View {
 
 /// Mark in its slot, title over subtitle. Both edges of the card keep 16.
 struct HomeListRowText<Mark: View, Subtitle: View>: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     let title: String
     @ViewBuilder let mark: Mark
     @ViewBuilder let subtitle: Subtitle
+
+    private static var titleStyle: PocketIonTypography.Style { .subheadSemibold }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -369,12 +373,13 @@ struct HomeListRowText<Mark: View, Subtitle: View>: View {
                 .padding(.trailing, HomeListMetrics.markGap)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
-                    .pocketIonFont(.subheadSemibold, maxPointSize: 20)
+                    .pocketIonFont(Self.titleStyle, maxPointSize: Self.titleStyle.basePointSize * PocketIonRowText.largest)
                     .foregroundStyle(AntigravityTheme.inkReading)
                 subtitle
-                    .pocketIonFont(.footnote, maxPointSize: 17)
+                    .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
             }
-            .lineLimit(1)
+            .lineLimit(PocketIonRowText.lines(1, at: dynamicTypeSize))
+            .multilineTextAlignment(.leading)
             .truncationMode(.tail)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -475,6 +480,8 @@ struct HomeNeedsYouRow: View {
                         language: language
                     )
                 }
+                // Large text keeps its distance from the edges, as in the other rows.
+                .padding(.vertical, PocketIonSpacing.s8)
                 .frame(minHeight: HomeListMetrics.rowHeight)
                 .contentShape(Rectangle())
             }
