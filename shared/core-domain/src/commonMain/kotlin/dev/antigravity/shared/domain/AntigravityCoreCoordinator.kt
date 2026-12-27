@@ -13809,10 +13809,71 @@ public class AntigravityCoreCoordinator(
         )
     }
 
+    private fun clearDeliveredNotificationsForRead(cascadeIds: Collection<String>) {
+        val hook = onMarkReadNotificationClear ?: return
+        val seen = LinkedHashSet<String>()
+        for (rawId in cascadeIds) {
+            val cid = rawId.trim()
+            if (cid.isNotEmpty() && seen.add(cid)) {
+                runCatching { hook(cid) }
+            }
+        }
+    }
+
+    /**
+     * Marks an opened conversation as viewed locally and synchronizes read state back to the host
+     * across both Cloud Relay and Direct LAN (plus Direct OnePlatform Cloud), clearing any delivered
+     * notification for that conversation.
+     */
+    public fun markConversationViewed(cascadeId: String) {
+        val trimmed = cascadeId.trim()
+        if (trimmed.isEmpty() || chatStore.isUnsentLocalNewConversation(trimmed)) return
+        val existing = conversationSyncStore.state.value.summaries.firstOrNull {
+            it.cascadeId == trimmed || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, trimmed)
+        }
+        val canonicalId = existing?.cascadeId ?: trimmed
+        clearDeliveredNotificationsForRead(listOf(canonicalId))
+        if (existing == null || !existing.isUnread) return
+
+        conversationSyncStore.setUnread(cascadeId = canonicalId, isUnread = false, recordOverride = true)
+        val updatedSummary = conversationSyncStore.state.value.summaries.firstOrNull {
+            it.cascadeId == canonicalId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, canonicalId)
+        }
+        val activeHost = connectionStore.state.value.activeHost
+        if (updatedSummary != null && !isVerificationMode) {
+            scope.launch(workDispatcher) {
+                runCatching { conversationSyncStore.persistSummaryShard(activeHost, updatedSummary) }
+            }
+        }
+        if (isVerificationMode || canonicalId.startsWith("cas-")) return
+        val conn = connectionStore.state.value
+        val canReach = conn.isDeviceNetworkReachable &&
+            !conn.isNetworkingSuspended &&
+            isHostOnlineForSummary(existing) &&
+            (conn.isConnected || (existing.isCloud && conn.isCloudOnline))
+        if (!canReach) return
+        scope.launch {
+            try {
+                val client = awaitActiveClientIfConnecting() ?: return@launch
+                client.setCascadeUnread(
+                    cascadeId = canonicalId,
+                    isUnread = false,
+                    updatedAtEpochMs = existing.updatedAtEpochMs.takeIf { it > 0L },
+                    instanceUuidOverride = existing.originInstanceUuid,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort viewed sync; keep local read state even if an older host lacks UpdateConversationAnnotations.
+            }
+        }
+    }
+
     public fun markAllConversationsRead() {
         val unreadTargets = conversationSyncStore.state.value.summaries.filter { it.isUnread }
         conversationSyncStore.markAllRead()
         if (unreadTargets.isNotEmpty()) {
+            clearDeliveredNotificationsForRead(unreadTargets.map { it.cascadeId })
             dispatchUnreadBatchRemoteWrite(targets = unreadTargets, isUnread = false)
         }
     }
@@ -13831,6 +13892,7 @@ public class AntigravityCoreCoordinator(
         val gen = ++unreadBatchWriteGeneration
 
         conversationSyncStore.setUnreadBatch(cascadeIds = ids, isUnread = false, recordOverride = true)
+        clearDeliveredNotificationsForRead(ids)
         dispatchUnreadBatchRemoteWrite(targets = uniqueTargets, isUnread = false, expectedGeneration = gen)
 
         val feedbackId = "mark-all-read-${++nextActionFeedbackRevision}"
@@ -13862,6 +13924,9 @@ public class AntigravityCoreCoordinator(
             }
         }
         conversationSyncStore.setUnreadBatch(cascadeIds = cleanIds, isUnread = isUnread, recordOverride = true)
+        if (!isUnread) {
+            clearDeliveredNotificationsForRead(cleanIds)
+        }
         if (isVerificationMode) return
         val client = awaitActiveClientIfConnecting() ?: return
         client.setCascadesUnreadBatch(
@@ -14330,6 +14395,9 @@ public class AntigravityCoreCoordinator(
         val previousUnread = existing?.isUnread ?: !isUnread
         val resolvedUuid = instanceUuidOverride ?: existing?.originInstanceUuid
         conversationSyncStore.setUnread(cascadeId = cascadeId, isUnread = isUnread, recordOverride = true)
+        if (!isUnread) {
+            clearDeliveredNotificationsForRead(listOf(existing?.cascadeId ?: cascadeId))
+        }
         if (isVerificationMode) return
         val client = awaitActiveClientIfConnecting() ?: return
         try {
@@ -14367,6 +14435,7 @@ public class AntigravityCoreCoordinator(
         val existing = listedConversation(cascadeId) ?: known
         conversationSyncStore.setUnread(cascadeId = cascadeId, isUnread = nextUnread, recordOverride = true)
         if (!nextUnread) {
+            clearDeliveredNotificationsForRead(listOf(existing?.cascadeId ?: cascadeId))
             postActionFeedback(
                 ActionFeedback.markedRead(id = nextActionFeedbackId("mark-read")),
                 onAction = { setConversationUnreadWithFeedback(cascadeId, nextUnread = true, known = existing) },

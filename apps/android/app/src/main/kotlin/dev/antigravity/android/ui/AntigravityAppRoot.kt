@@ -570,6 +570,9 @@ private fun AntigravityAppShell(
         val chatRoute = currentRoute as? AppRoute.CascadeChat
         if (chatRoute != null && chatRoute.cascadeId.isNotBlank()) {
             AndroidNotificationDispatcher.clearAlertNotification(appContext, chatRoute.cascadeId)
+            if (!coordinator.isVerificationMode) {
+                coordinator.markConversationViewed(chatRoute.cascadeId)
+            }
         }
     }
 
@@ -1160,6 +1163,7 @@ private fun AntigravityAppShell(
         previewFileDiffTarget = null
         previewArtifactSnapshot = null
         coordinator.chatStore.setActiveCascade(cascadeId, markLoadingIfEmpty = shouldPreMarkLoading)
+        coordinator.markConversationViewed(cascadeId)
         if (coordinator.isVerificationMode && cascadeId == "cas-audit-log-admin") {
             navigateTo(AppRoute.StructuredQuestion)
         } else {
