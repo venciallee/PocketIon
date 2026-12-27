@@ -31,21 +31,32 @@ public final class WatchVoiceSession {
     @ObservationIgnored public var usesDictation: () -> Bool = { false }
     @ObservationIgnored public var nameOf: (WatchVoiceTarget) -> String = { _ in "" }
     @ObservationIgnored public var onDictate: (WatchVoiceTarget) -> Void = { _ in }
+    /// Words from the system's own page.
+    @ObservationIgnored public var onWords: (WatchVoiceTarget, String) -> Void = { _, _ in }
     /// With the recording, or without one in samples.
     @ObservationIgnored public var onSend: (WatchVoiceTarget, URL?) -> Void = { _, _ in }
     @ObservationIgnored public var onProblem: (WatchVoiceTarget, WatchVoiceEngine.Problem) -> Void = { _, _ in }
     /// Samples record nothing and play no haptics.
     @ObservationIgnored public var isSample = false
 
-    private let engine = WatchVoiceEngine()
+    /// Normally the microphone is on in a fraction of a second. After this it won't come on.
+    private static let longestStart: Duration = .seconds(4)
+
+    /// The bars. Flat until the microphone hears something, so moving bars mean that it does.
+    public nonisolated let meter: WatchSoundMeter
+    @ObservationIgnored private var engine: WatchVoiceEngine
     /// One after the other, so that a quick finger can't stop what hasn't started.
     @ObservationIgnored private var work: Task<Void, Never>?
+    @ObservationIgnored private var startLimit: Task<Void, Never>?
     @ObservationIgnored private var limit: Task<Void, Never>?
     /// Said once, not again when the finger lifts.
     @ObservationIgnored private var hasFailed = false
     @ObservationIgnored private var interruptions: Task<Void, Never>?
 
     public init() {
+        let meter = WatchSoundMeter()
+        self.meter = meter
+        engine = WatchVoiceEngine(meter: meter)
         interruptions = Task { [weak self] in
             for await note in NotificationCenter.default.notifications(named: AVAudioSession.interruptionNotification) {
                 let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt)
@@ -65,9 +76,6 @@ public final class WatchVoiceSession {
     public func isSpeaking(on frame: UUID) -> Bool {
         isSpeaking && (frameID == nil || frameID == frame)
     }
-
-    /// The bars. Flat until the microphone hears something, so moving bars mean that it does.
-    public nonisolated var meter: WatchSoundMeter { engine.meter }
 
     // MARK: - The finger
 
@@ -179,21 +187,37 @@ public final class WatchVoiceSession {
     private func startRecording() {
         guard !isSample, let target = page?.target else { return }
         hasFailed = false
-        then { [weak self, engine] in
+        let engine = engine
+        then { [weak self] in
             do {
                 try await engine.start()
+                guard let self, self.engine === engine else { return await engine.discard() }
+                self.startLimit?.cancel()
             } catch {
-                guard let self else { return }
-                self.hasFailed = true
-                self.hold.couldNotRecord()
-                self.limit?.cancel()
-                self.onProblem(target, error as? WatchVoiceEngine.Problem ?? .unavailable)
+                guard let self, self.engine === engine else { return }
+                self.fail(target, error as? WatchVoiceEngine.Problem ?? .unavailable)
             }
+        }
+        startLimit?.cancel()
+        startLimit = Task { [weak self] in
+            guard (try? await Task.sleep(for: Self.longestStart)) != nil, let self, self.engine === engine else { return }
+            // The system holds the microphone back. The next try must not wait behind this one.
+            self.engine = WatchVoiceEngine(meter: self.meter)
+            self.work = nil
+            self.fail(target, .unavailable)
         }
         limit = Task { [weak self] in
             guard (try? await Task.sleep(for: .seconds(WatchHoldToSpeak.longestMessage))) != nil, let self else { return }
             self.step { $0.reachedLimit() }
         }
+    }
+
+    private func fail(_ target: WatchVoiceTarget, _ problem: WatchVoiceEngine.Problem) {
+        startLimit?.cancel()
+        limit?.cancel()
+        hasFailed = true
+        hold.couldNotRecord()
+        onProblem(target, problem)
     }
 
     private func pauseRecording() {
@@ -210,9 +234,9 @@ public final class WatchVoiceSession {
             return
         }
         then { [weak self, engine] in
-            guard sends else { return await engine.discard() }
+            guard sends, let self, self.engine === engine else { return await engine.discard() }
             let sound = await engine.finish()
-            guard let self, !self.hasFailed else { return }
+            guard !self.hasFailed else { return }
             if let sound { self.onSend(target, sound) } else { self.onProblem(target, .unavailable) }
         }
     }

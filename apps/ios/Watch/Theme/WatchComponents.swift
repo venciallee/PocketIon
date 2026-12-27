@@ -296,6 +296,7 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
                 .foregroundStyle(WatchTheme.soft)
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .watchShrinkingName(toNormalSize: true)
                 .frame(maxWidth: WatchMetrics.pageNameMaxWidth, alignment: .leading)
                 .accessibilityIdentifier(titleAccessibilityId)
             Spacer(minLength: 0)
@@ -930,223 +931,6 @@ public struct WatchCodeWell: View {
     }
 }
 
-/// Hold-to-Approve capsule CTA (`button = 40 pt`, white capsule, left-to-right emerald fill in `0.85 s`,
-/// `WatchHaptics.click()` progress ticks while holding, `WatchHaptics.success()` on confirm).
-public struct WatchHoldToConfirmButton: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    public let title: String
-    public var systemName: String?
-    public var holdDuration: TimeInterval
-    public var isEnabled: Bool
-    public var allowsTapCompletion: Bool
-    public var previewProgress: Double?
-    public var accessibilityId: String?
-    public var onConfirm: () -> Void
-
-    @State private var holdProgress: Double = 0
-    @State private var isPressing: Bool = false
-    @State private var lastHapticStep: Int = 0
-    @State private var holdTask: Task<Void, Never>?
-
-    public init(
-        _ title: String = "Hold to allow",
-        systemName: String? = "checkmark",
-        holdDuration: TimeInterval = WatchMotion.holdToAllowDuration,
-        isEnabled: Bool = true,
-        allowsTapCompletion: Bool = false,
-        previewProgress: Double? = nil,
-        accessibilityId: String? = nil,
-        onConfirm: @escaping () -> Void
-    ) {
-        self.title = title
-        self.systemName = systemName
-        self.holdDuration = max(0.25, holdDuration)
-        self.isEnabled = isEnabled
-        self.allowsTapCompletion = allowsTapCompletion
-        self.previewProgress = previewProgress
-        self.accessibilityId = accessibilityId
-        self.onConfirm = onConfirm
-    }
-
-    private var displayedProgress: Double {
-        min(max(previewProgress ?? holdProgress, 0.0), 1.0)
-    }
-
-    public var body: some View {
-        Button {
-            guard isEnabled else { return }
-            if allowsTapCompletion {
-                completeConfirmation()
-            }
-        } label: {
-            ZStack {
-                Capsule()
-                    .fill(WatchTheme.ink)
-
-                // A straight edge: only the button's shape is round.
-                Rectangle()
-                    .fill(WatchTheme.emerald)
-                    .scaleEffect(x: displayedProgress, y: 1.0, anchor: .leading)
-
-                HStack(spacing: WatchMetrics.sibling) {
-                    if let systemName {
-                        Image(systemName: systemName)
-                            .font(.system(size: 14, weight: .bold))
-                    }
-                    Text(title)
-                        .watchFont(.act, weight: .semibold)
-                        .lineLimit(1)
-                }
-                .foregroundStyle(WatchTheme.v2InkOnPrimaryCTA)
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: WatchMetrics.button)
-            .clipShape(Capsule())
-            .scaleEffect(isPressing && !reduceMotion ? WatchMotion.pressScale : 1.0)
-            .opacity(isEnabled ? 1.0 : 0.45)
-        }
-        .buttonStyle(.plain)
-        .disabled(!isEnabled)
-        .simultaneousGesture(holdGesture)
-        .watchPrimaryDoubleTap(enabled: isEnabled)
-        .accessibilityLabel(title)
-        .accessibilityValue("\(Int((displayedProgress * 100).rounded()))%")
-        .accessibilityIdentifier(accessibilityId ?? "watch.holdToConfirm")
-        .onDisappear {
-            cancelHold(animated: false)
-        }
-    }
-
-    private var holdGesture: some Gesture {
-        DragGesture(minimumDistance: 0)
-            .onChanged { _ in
-                guard isEnabled, !allowsTapCompletion, previewProgress == nil else { return }
-                if !isPressing {
-                    beginHold()
-                }
-            }
-            .onEnded { _ in
-                guard !allowsTapCompletion, previewProgress == nil else { return }
-                if isPressing && holdProgress < 1.0 {
-                    cancelHold(animated: true)
-                }
-            }
-    }
-
-    private func beginHold() {
-        holdTask?.cancel()
-        isPressing = true
-        lastHapticStep = 0
-        WatchHaptics.click()
-
-        let startDate = Date()
-        let duration = holdDuration
-        holdTask = Task { @MainActor in
-            while !Task.isCancelled {
-                let elapsed = Date().timeIntervalSince(startDate)
-                let fraction = min(1.0, elapsed / duration)
-                holdProgress = fraction
-
-                // Tactile progress ticks at 25%, 50%, 75% while holding.
-                let step = Int((fraction * 4.0).rounded(.down))
-                if step > lastHapticStep && step < 4 {
-                    lastHapticStep = step
-                    WatchHaptics.click()
-                }
-                if fraction >= 1.0 {
-                    completeConfirmation()
-                    return
-                }
-                try? await Task.sleep(for: .milliseconds(16))
-            }
-        }
-    }
-
-    private func cancelHold(animated: Bool) {
-        holdTask?.cancel()
-        holdTask = nil
-        isPressing = false
-        lastHapticStep = 0
-        if animated {
-            withAnimation(WatchMotion.adaptive(WatchMotion.leave, reduceMotion: reduceMotion)) {
-                holdProgress = 0
-            }
-        } else {
-            holdProgress = 0
-        }
-    }
-
-    private func completeConfirmation() {
-        holdTask?.cancel()
-        holdTask = nil
-        isPressing = false
-        holdProgress = 1.0
-        WatchHaptics.success()
-        onConfirm()
-    }
-}
-
-/// Locked bottom dock replacing `Hold to allow` when any link in `Watch <-> iPhone <-> internet <-> host` is broken.
-public struct WatchLockedApprovalDock: View {
-    @Environment(\.watchLanguage) private var language
-    private let linkState: WatchLinkState
-    private let title: String?
-    private let accessibilityId: String
-
-    public init(linkState: WatchLinkState, buttonTitle: String? = nil, accessibilityId: String = "watch.approval.allow") {
-        self.linkState = linkState
-        self.title = buttonTitle
-        self.accessibilityId = accessibilityId
-    }
-
-    private var reason: String {
-        linkState.blockedWords(language) ?? PocketIonWords.needsIPhoneToApprove(language)
-    }
-
-    private var buttonTitle: String { title ?? PocketIonWords.holdToAllow(language) }
-
-    public var body: some View {
-        VStack(spacing: WatchMetrics.sibling) {
-            HStack(spacing: 6) {
-                Image(systemName: linkState.approvalBlockedSymbolName)
-                    .watchSign(11)
-                    .foregroundStyle(WatchTheme.coral)
-                Text(reason)
-                    .watchFont(.glance, weight: .semibold)
-                    .foregroundStyle(WatchTheme.soft)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(reason)
-            .accessibilityAddTraits(.isStaticText)
-            .accessibilityIdentifier("watch.approval.blockedReason")
-
-            HStack(spacing: 7) {
-                Image(systemName: "lock.fill")
-                    .watchSign(11)
-                Text(buttonTitle)
-                    .watchFont(.act, weight: .semibold)
-                    .lineLimit(1)
-            }
-            .foregroundStyle(WatchTheme.soft)
-            .frame(maxWidth: .infinity)
-            .frame(height: WatchMetrics.button)
-            .background(
-                Capsule()
-                    .fill(WatchTheme.locked)
-            )
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(buttonTitle), \(reason)")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier(accessibilityId)
-            .disabled(true)
-        }
-    }
-}
-
 /// Bottom bezel dock with pure-OLED fade scrim so scrolled content clears cleanly behind primary CTAs.
 public struct WatchBottomActionDock<Content: View>: View {
     @ViewBuilder public var content: () -> Content
@@ -1529,13 +1313,19 @@ public struct WatchCollapsibleSection<Header: View, BodyContent: View>: View {
     }
 }
 
-// MARK: - Part 8 · WatchToast (Single-Line Bottom Capsule Toast, glance Semibold)
+// MARK: - Part 8 · WatchToast (Bottom Capsule Toast, glance Semibold)
 
-/// Single-line bottom capsule toast (`glance` semibold, `ink`, crisp `glassBorder`).
+/// One line at the bottom (`glance` semibold, `ink`, crisp `glassBorder`). Words that don't fit in it take a second one:
+/// a reason that is cut off says nothing.
 public struct WatchToast: View {
     public let message: String
     public var showsClockIcon: Bool
     public var accessibilityId: String
+
+    /// Two for the usual text size. The largest ones need another.
+    private static let mostLines = 3
+    /// A capsule for one line, and still round corners for two.
+    private static let shape = RoundedRectangle(cornerRadius: WatchMetrics.control / 2, style: .continuous)
 
     public init(
         _ message: String,
@@ -1557,20 +1347,23 @@ public struct WatchToast: View {
             Text(message)
                 .watchFont(.glance, weight: .semibold)
                 .foregroundStyle(WatchTheme.ink)
-                .lineLimit(1)
-                .truncationMode(.tail)
+                .lineLimit(Self.mostLines)
+                .minimumScaleFactor(WatchTypography.shrink)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, WatchMetrics.padding)
-        .frame(height: WatchMetrics.control)
+        .padding(.vertical, WatchMetrics.pair)
+        .frame(minHeight: WatchMetrics.control)
         .background(
-            Capsule()
+            Self.shape
                 .fill(Color.black.opacity(0.92))
                 .overlay(
-                    Capsule()
+                    Self.shape
                         .fill(WatchTheme.platter)
                 )
                 .overlay(
-                    Capsule()
+                    Self.shape
                         .strokeBorder(WatchTheme.glassBorder, lineWidth: 1)
                 )
         )

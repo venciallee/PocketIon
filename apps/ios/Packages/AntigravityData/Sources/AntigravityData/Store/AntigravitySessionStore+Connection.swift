@@ -1087,6 +1087,7 @@ extension AntigravitySessionStore {
             let errMsg = "Authentication rejected (401/403): check x-codeium-csrf-token. \(reason)"
             let statusMsg = "Auth Failed · Invalid CSRF Token"
             if isRestoringSavedSession || (hasPairedBackend && !wasOptimisticInitial) {
+                signInRefusedHostId = hostInstance.instanceId
                 await applyOfflinePairedSession(
                     host: hostInstance,
                     client: candidateClient,
@@ -1105,6 +1106,7 @@ extension AntigravitySessionStore {
             return false
         } catch {
             let errMsg = "Connection failed: \(error.localizedDescription)"
+            if signInRefusedHostId == hostInstance.instanceId { signInRefusedHostId = nil }
             if isRestoringSavedSession || (hasPairedBackend && !wasOptimisticInitial) {
                 await applyOfflinePairedSession(
                     host: hostInstance,
@@ -3473,6 +3475,7 @@ extension AntigravitySessionStore {
             isCloudReauthRequired = true
             shouldClearCookiesOnNextCloudReauth = false
         }
+        signInRefusedHostId = isAuthError && activeHost.channel != .cloudRelay ? activeHost.instanceId : nil
         let nextCloudOnline = preserveCloudOnline
             && isDeviceNetworkReachable
             && !isAuthError
@@ -3554,6 +3557,7 @@ extension AntigravitySessionStore {
         isLiveBackendConnected = true
         isCloudOnline = true
         isCloudReauthRequired = false
+        signInRefusedHostId = nil
         isAutomationsAuthExpired = false
         shouldClearCookiesOnNextCloudReauth = false
         connectionErrorText = nil
@@ -4538,6 +4542,7 @@ extension AntigravitySessionStore {
         var updatedHost = host
         updatedHost.latencyMs = measuredTargetLatencyMs ?? 0
         updatedHost.isOnline = hostOnline
+        signInRefusedHostId = nil
         if !handshake.serverVersion.isEmpty {
             updatedHost.version = handshake.serverVersion
         } else if let reported = handshake.hostCapabilities.reportedVersion, !reported.isEmpty {

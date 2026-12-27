@@ -192,9 +192,10 @@ public struct WatchFontModifier: ViewModifier {
     public init(
         _ style: WatchTypeStyle,
         weight: Font.Weight? = nil,
+        scale: CGFloat = 1,
         compact: Bool = WatchTypography.isCompactWatch
     ) {
-        let base = style.baseSize(compact: compact)
+        let base = style.baseSize(compact: compact) * scale
         self._scaledSize = ScaledMetric(wrappedValue: base, relativeTo: style.relativeTextStyle)
         self.weight = weight ?? style.defaultWeight
         self.design = style.design
@@ -208,10 +209,14 @@ public struct WatchFontModifier: ViewModifier {
 /// Where room is short, on the smallest Watches and with large text, a name shrinks a little before it is cut.
 private struct WatchShrinkingName: ViewModifier {
     @Environment(\.dynamicTypeSize) private var textSize
+    @ScaledMetric(relativeTo: .footnote) private var percent: CGFloat = 100
+    /// For a name that has no second line: what is whole at the normal text size is whole at every size.
+    let toNormalSize: Bool
 
     func body(content: Content) -> some View {
         let isShort = WatchTypography.isCompactWatch || textSize.isAccessibilitySize
-        content.minimumScaleFactor(isShort ? WatchTypography.shrink : 1)
+        let least = isShort ? WatchTypography.shrink : 1
+        content.minimumScaleFactor(toNormalSize ? min(least, 100 / max(100, percent)) : least)
     }
 }
 
@@ -223,11 +228,11 @@ public extension Image {
 }
 
 public extension View {
-    func watchShrinkingName() -> some View { modifier(WatchShrinkingName()) }
+    func watchShrinkingName(toNormalSize: Bool = false) -> some View { modifier(WatchShrinkingName(toNormalSize: toNormalSize)) }
 
     /// Applies a Dynamic Type Watch v4 kit text style (`read`, `act`, `glance`, `mono`).
-    func watchFont(_ style: WatchTypeStyle, weight: Font.Weight? = nil) -> some View {
-        modifier(WatchFontModifier(style, weight: weight))
+    func watchFont(_ style: WatchTypeStyle, weight: Font.Weight? = nil, scale: CGFloat = 1) -> some View {
+        modifier(WatchFontModifier(style, weight: weight, scale: scale))
     }
 }
 

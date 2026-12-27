@@ -88,8 +88,12 @@ public extension WatchHomeLine {
         if case .hostOffline(let name) = link {
             return WatchHomeLine(PocketIonWords.whatOffline(name, language), isLocked: needsYou)
         }
+        // Nothing gets there before somebody signs in, so that comes before what it asks.
+        if link == .signInNeeded {
+            return WatchHomeLine(PocketIonWords.signInNeeded(language), tone: .coral, isLocked: needsYou)
+        }
         if needsYou {
-            return WatchHomeLine((session.need ?? WatchNeed(kind: .approval)).words(language), isLocked: true)
+            return WatchHomeLine(session.waitsFor.words(language), isLocked: true)
         }
         return WatchHomeLine(PocketIonWords.cached(language), since: snapshot.generatedAt, timeStyle: .line)
     }
@@ -97,7 +101,7 @@ public extension WatchHomeLine {
     private static func live(_ session: WatchSessionSnapshot, on host: String?, _ language: AppLanguage) -> WatchHomeLine {
         switch session.status {
         case .waitingApproval:
-            let need = session.need ?? WatchNeed(kind: .approval)
+            let need = session.waitsFor
             guard let host else { return WatchHomeLine(need.words(language), tone: .amber, since: need.since) }
             // The name of the computer needs the room.
             let words = need.kind == .approval ? PocketIonWords.approve(language) : need.words(language)
@@ -123,6 +127,11 @@ public extension WatchHomeLine {
         guard let host else { return WatchHomeLine(words, tone: tone, since: session.updatedAt) }
         return tone == .soft ? WatchHomeLine(host, rest: words) : WatchHomeLine(words, tone: tone, rest: host)
     }
+}
+
+private extension WatchSessionSnapshot {
+    /// An older iPhone doesn't say what for.
+    var waitsFor: WatchNeed { need ?? WatchNeed(kind: pendingApproval == nil ? .unnamed : .approval) }
 }
 
 public extension WatchPlanProgress {

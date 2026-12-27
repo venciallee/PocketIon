@@ -151,19 +151,22 @@ public enum WatchRemoteCommandKind: String, ResilientStringEnum, CaseIterable {
 public enum WatchLinkState: Equatable, Hashable, Sendable {
     case ok
     case hostOffline(hostName: String)
+    /// The computer, or the relay in front of it, refuses the sign-in. It isn't offline, and waiting doesn't help.
+    case signInNeeded
     case phoneNoNetwork
     case phoneUnreachable
 
     /// Single source of truth priority order:
     /// 1. `WCSession` not reachable -> `.phoneUnreachable` (even if a cached snapshot says otherwise)
     /// 2. Snapshot's `phoneOnline == false` -> `.phoneNoNetwork`
-    /// 3. Target session/active host offline -> `.hostOffline`
+    /// 3. Target session/active host out of reach -> `.signInNeeded` when it refuses the sign-in, else `.hostOffline`
     /// 4. Otherwise `.ok`
     public static func resolve(
         isPhoneReachable: Bool,
         phoneOnline: Bool,
         hostOnline: Bool,
-        hostName: String
+        hostName: String,
+        needsSignIn: Bool = false
     ) -> WatchLinkState {
         if !isPhoneReachable {
             return .phoneUnreachable
@@ -172,6 +175,7 @@ public enum WatchLinkState: Equatable, Hashable, Sendable {
             return .phoneNoNetwork
         }
         if !hostOnline {
+            if needsSignIn { return .signInNeeded }
             let trimmed = hostName.trimmingCharacters(in: .whitespacesAndNewlines)
             return .hostOffline(hostName: trimmed.isEmpty ? "Host" : trimmed)
         }
@@ -187,7 +191,7 @@ public enum WatchLinkState: Equatable, Hashable, Sendable {
         switch self {
         case .phoneUnreachable, .phoneNoNetwork:
             return true
-        case .ok, .hostOffline:
+        case .ok, .hostOffline, .signInNeeded:
             return false
         }
     }
@@ -200,7 +204,7 @@ public enum WatchLinkState: Equatable, Hashable, Sendable {
         switch self {
         case .phoneUnreachable: return "iphone.slash"
         case .phoneNoNetwork: return "wifi.slash"
-        case .ok, .hostOffline: return nil
+        case .ok, .hostOffline, .signInNeeded: return nil
         }
     }
 
@@ -209,6 +213,7 @@ public enum WatchLinkState: Equatable, Hashable, Sendable {
         case .phoneUnreachable: return "iphone.slash"
         case .phoneNoNetwork: return "wifi.slash"
         case .hostOffline: return "laptopcomputer.slash"
+        case .signInNeeded: return "person.crop.circle.badge.exclamationmark"
         case .ok: return "lock.fill"
         }
     }
@@ -446,6 +451,8 @@ public struct WatchDeviceSnapshot: Codable, Sendable, Equatable, Identifiable, H
     public var runningCount: Int
     public var lastSeenLabel: String?
     public var isSelected: Bool
+    /// It is there, and refuses the sign-in. An older iPhone doesn't say so.
+    public var needsSignIn: Bool?
 
     public init(
         id: String,
@@ -454,7 +461,8 @@ public struct WatchDeviceSnapshot: Codable, Sendable, Equatable, Identifiable, H
         isOnline: Bool,
         runningCount: Int = 0,
         lastSeenLabel: String? = nil,
-        isSelected: Bool = false
+        isSelected: Bool = false,
+        needsSignIn: Bool? = nil
     ) {
         self.id = id
         self.name = name
@@ -463,6 +471,7 @@ public struct WatchDeviceSnapshot: Codable, Sendable, Equatable, Identifiable, H
         self.runningCount = runningCount
         self.lastSeenLabel = lastSeenLabel
         self.isSelected = isSelected
+        self.needsSignIn = needsSignIn
     }
 
     public var subtitleText: String {
@@ -971,10 +980,13 @@ public struct WatchPendingApproval: Codable, Sendable, Equatable, Identifiable, 
     public var requestId: String?
     /// `nil` from an older iPhone, and then no time is shown.
     public var askedAt: Date?
+    /// What it is about when it is not a command. `nil` for a command and from an older iPhone.
+    public var subject: WatchAskSubject?
 
     private enum CodingKeys: String, CodingKey {
         case id, cascadeId, cascadeTitle, stepIndex, totalSteps, promptTitle, commandLine, relativeTimeLabel
         case workingDirectory, detailSummary, riskLevel, riskReason, isWholeCommand, hostName, requestId, askedAt
+        case subject
     }
 
     public init(
@@ -993,7 +1005,8 @@ public struct WatchPendingApproval: Codable, Sendable, Equatable, Identifiable, 
         isWholeCommand: Bool? = nil,
         hostName: String? = nil,
         requestId: String? = nil,
-        askedAt: Date? = nil
+        askedAt: Date? = nil,
+        subject: WatchAskSubject? = nil
     ) {
         let classified = WatchApprovalRiskClassifier.classify(commandLine: commandLine)
         self.id = id ?? "\(cascadeId)-step-\(stepIndex)"
@@ -1013,6 +1026,7 @@ public struct WatchPendingApproval: Codable, Sendable, Equatable, Identifiable, 
         self.hostName = (trimmedHost?.isEmpty == false ? trimmedHost : nil)
         self.requestId = requestId
         self.askedAt = askedAt
+        self.subject = subject
     }
 
     public init(from decoder: Decoder) throws {
@@ -1036,11 +1050,13 @@ public struct WatchPendingApproval: Codable, Sendable, Equatable, Identifiable, 
         self.hostName = (decodedHost?.isEmpty == false ? decodedHost : nil)
         self.requestId = try container.decodeIfPresent(String.self, forKey: .requestId)
         self.askedAt = try container.decodeIfPresent(Date.self, forKey: .askedAt)
+        self.subject = try container.decodeIfPresent(WatchAskSubject.self, forKey: .subject)
     }
 
-    /// Missing (`nil`) or `false` means NEVER offer Allow on the Watch.
+    /// The iPhone says that `commandLine` is everything that would be allowed. Without that word (`nil`, or `false`)
+    /// the Watch NEVER offers Allow.
     public var canAllowOnWatch: Bool {
-        isWholeCommand == true
+        isWholeCommand == true || subject?.isWhole == true
     }
 
     public var contextSubtitle: String {
@@ -1217,22 +1233,23 @@ public struct WatchSessionSnapshot: Codable, Sendable, Equatable, Identifiable, 
         if let hostOnline {
             return hostOnline
         }
+        return device(in: snapshot)?.isOnline ?? snapshot.activeDeviceOnline
+    }
+
+    /// The computer it runs on.
+    private func device(in snapshot: WatchCompanionSnapshot) -> WatchDeviceSnapshot? {
         if let hostId = hostId?.trimmingCharacters(in: .whitespacesAndNewlines), !hostId.isEmpty,
            let matchedById = snapshot.devices.first(where: { $0.id == hostId }) {
-            return matchedById.isOnline
+            return matchedById
         }
-        if isCloud {
-            if let cloudDevice = snapshot.devices.first(where: { $0.kind == .cloud }) {
-                return cloudDevice.isOnline
-            }
-            return snapshot.activeDeviceOnline
-        }
-        if let matched = snapshot.devices.first(where: {
-            $0.name.caseInsensitiveCompare(hostName) == .orderedSame
-        }) {
-            return matched.isOnline
-        }
-        return snapshot.activeDeviceOnline
+        if isCloud { return snapshot.devices.first { $0.kind == .cloud } }
+        return snapshot.devices.first { $0.name.caseInsensitiveCompare(hostName) == .orderedSame }
+    }
+
+    /// Its computer refuses the sign-in.
+    public func needsSignIn(in snapshot: WatchCompanionSnapshot) -> Bool {
+        guard !isHostOnline(in: snapshot) else { return false }
+        return device(in: snapshot).map { $0.needsSignIn == true } ?? snapshot.needsSignIn
     }
 
     /// The state the lists on iPhone give this conversation, with the same dot.
@@ -1500,6 +1517,7 @@ public struct WatchCompanionSnapshot: Codable, Sendable, Equatable {
         if activeApproval != previous.activeApproval
             || activeDeviceId != previous.activeDeviceId
             || activeDeviceOnline != previous.activeDeviceOnline
+            || needsSignIn != previous.needsSignIn
             || showsAllHosts != previous.showsAllHosts
             || phoneOnline != previous.phoneOnline
             || queuedMessageStatuses != previous.queuedMessageStatuses {
@@ -1713,6 +1731,12 @@ public struct WatchRemoteCommand: Codable, Sendable, Equatable, Identifiable {
     public func isApprovalExpired(now: Date = Date()) -> Bool {
         guard kind.requiresLivePathOnly else { return false }
         return now.timeIntervalSince(createdAt) > Self.approvalMaxAgeSeconds
+    }
+
+    /// Words that waited too long are not delivered late. The Watch gives up on them too, but only while its app runs.
+    public func isMessageExpired(now: Date = Date()) -> Bool {
+        guard kind == .sendVoiceReply || kind == .createVoiceTask else { return false }
+        return now.timeIntervalSince(createdAt) >= Self.messageQueueMaxAgeSeconds
     }
 
     /// Derives a concise task title from a spoken voice prompt when creating a new task from Apple Watch.
@@ -2169,6 +2193,13 @@ public enum WatchConnectivityCodec {
         let cwd = (userInfo["workingDirectory"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let detail = (userInfo["detailSummary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let isWholeCommand = userInfo["isWholeCommand"] as? Bool
+        let subject = (userInfo[askKindKey] as? String).map {
+            WatchAskSubject(
+                kind: WatchAskKind(rawValue: $0) ?? .unknownFallback,
+                name: userInfo[askNameKey] as? String,
+                isWhole: userInfo[isWholeAskKey] as? Bool ?? false
+            )
+        }
         let hostName = (userInfo["hostName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let stepIndex = (userInfo["stepIndex"] as? Int) ?? 1
         let totalSteps = (userInfo["totalSteps"] as? Int) ?? max(stepIndex, 1)
@@ -2183,8 +2214,20 @@ public enum WatchConnectivityCodec {
             detailSummary: (detail?.isEmpty == false ? detail : nil),
             isWholeCommand: isWholeCommand,
             hostName: (hostName?.isEmpty == false ? hostName : nil),
-            requestId: userInfo[approvalRequestIdKey] as? String
+            requestId: userInfo[approvalRequestIdKey] as? String,
+            subject: subject
         )
+    }
+
+    private static let askKindKey = "askKind"
+    private static let askNameKey = "askName"
+    private static let isWholeAskKey = "isWholeAsk"
+
+    /// The same request for the notification, read back by `pendingApproval(fromNotificationUserInfo:)`.
+    public static func notificationUserInfo(for subject: WatchAskSubject) -> [String: Any] {
+        var info: [String: Any] = [askKindKey: subject.kind.rawValue, isWholeAskKey: subject.isWhole]
+        if let name = subject.name { info[askNameKey] = name }
+        return info
     }
 }
 
@@ -2608,7 +2651,8 @@ public enum WatchApprovalCommandValidator {
                         : store.isLiveBackendConnected
                 )
                 if !cloudOk {
-                    return .reject(.offline(name: "Cloud"))
+                    let isRefused = store.isSignInRefused(by: .antigravityCloud)
+                    return .reject(isRefused ? .signIn : .offline(name: "Cloud"))
                 }
             } else {
                 let hostName = summary?.originHostName ?? store.activeHost.hostname
@@ -2617,6 +2661,10 @@ public enum WatchApprovalCommandValidator {
                     hostname: hostName
                 )
                 if !hostOk {
+                    let scope = AgentsHostFilterScope.localHost(
+                        id: summary?.originInstanceUuid ?? store.activeHost.instanceId, name: hostName
+                    )
+                    if store.isSignInRefused(by: scope) { return .reject(.signIn) }
                     let cleanName = hostName.trimmingCharacters(in: .whitespacesAndNewlines)
                     return .reject(.offline(name: cleanName.isEmpty ? "Mac" : cleanName))
                 }
@@ -2702,7 +2750,8 @@ public enum WatchCompanionProjector {
                     kind: kind,
                     isOnline: online,
                     runningCount: online ? store.runningCount(for: scope) : 0,
-                    isSelected: isSelected
+                    isSelected: isSelected,
+                    needsSignIn: !online && store.isSignInRefused(by: scope) ? true : nil
                 )
             )
         }
@@ -2725,13 +2774,15 @@ public enum WatchCompanionProjector {
                     kind: .cloud,
                     isOnline: cloudOnline,
                     runningCount: cloudOnline ? cloudRunning : 0,
-                    isSelected: cloudSelected
+                    isSelected: cloudSelected,
+                    needsSignIn: !cloudOnline && store.isSignInRefused(by: .antigravityCloud) ? true : nil
                 )
             )
         }
 
         if concreteDevices.isEmpty {
             if store.activeHost.instanceId != "unpaired" && hasActiveRelayOrVerification {
+                let scope = AgentsHostFilterScope.localHost(id: store.activeHost.instanceId, name: store.activeHost.hostname)
                 concreteDevices.append(
                     WatchDeviceSnapshot(
                         id: store.activeHost.instanceId,
@@ -2739,7 +2790,8 @@ public enum WatchCompanionProjector {
                         kind: .laptop,
                         isOnline: store.activeHost.isOnline,
                         runningCount: store.runningCount,
-                        isSelected: true
+                        isSelected: true,
+                        needsSignIn: !store.activeHost.isOnline && store.isSignInRefused(by: scope) ? true : nil
                     )
                 )
             } else {
@@ -2936,7 +2988,9 @@ public enum WatchCompanionProjector {
             : activeDevice.name
         let sessionHostName = summary.isCloud ? "Cloud" : (summary.originHostName ?? fallbackHostName)
         let waitingStep = waitingStep(of: summary, steps: steps, extraWaitingSteps: extraWaitingSteps)
-        let approval = extractPendingApproval(summary: summary, waitingStep: waitingStep, hostName: sessionHostName)
+        let approval = extractPendingApproval(
+            summary: summary, waitingStep: waitingStep, hostName: sessionHostName, store.appearancePreferences.language
+        )
         let waiting = isWaiting(summary, on: waitingStep)
             ? WatchNeedProjector.waiting(on: waitingStep, summary: summary, subagentSteps: extraWaitingSteps)
             : nil
@@ -3096,18 +3150,14 @@ public enum WatchCompanionProjector {
     private static func extractPendingApproval(
         summary: CascadeSummary,
         waitingStep: CascadeStep?,
-        hostName: String? = nil
+        hostName: String? = nil,
+        _ language: AppLanguage
     ) -> WatchPendingApproval? {
         // A question is answered with words. Shown as an approval it would offer an Allow that answers nothing.
         guard isWaiting(summary, on: waitingStep), !WatchNeedProjector.isQuestion(waitingStep) else { return nil }
         let req = waitingStep?.effectiveRequestedInteraction
-        let wholeCommand: String? = [
-            waitingStep?.runCommand?.proposedCommandLine,
-            waitingStep?.runCommand?.commandLine,
-            req?.runCommand?.proposedCommandLine
-        ]
-        .compactMap { $0 }
-        .first(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+        let ask = WatchAskProjector.ask(in: waitingStep, language)
+        let wholeCommand = WatchAskProjector.command(in: waitingStep)
         // The summary's title can describe another request, such as a subagent's.
         let summaryTitle = waitingStep == nil ? summary.pendingInteractionTitle : nil
 
@@ -3119,9 +3169,7 @@ public enum WatchCompanionProjector {
         } else {
             isWholeCommand = false
             let fallbackCandidates: [String?] = [
-                req?.permission.map { "\($0.action)(\($0.target))" },
-                req?.filePermission?.absolutePathUri,
-                req?.mcpToolName,
+                ask?.text,
                 req?.rawSummary,
                 waitingStep.flatMap { WaitingInteractionPreviewFormatter.formatPreview(step: $0) },
                 summaryTitle
@@ -3136,10 +3184,7 @@ public enum WatchCompanionProjector {
             if isWholeCommand {
                 return "Run this command?"
             }
-            if let desc = req?.permission?.actionDescription?.trimmingCharacters(in: .whitespacesAndNewlines), !desc.isEmpty {
-                return desc
-            }
-            return "Approval required"
+            return ask?.question ?? "Approval required"
         }()
 
         let cwd = waitingStep?.runCommand?.cwd.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3160,7 +3205,8 @@ public enum WatchCompanionProjector {
             isWholeCommand: isWholeCommand,
             hostName: (trimmedHost?.isEmpty == false ? trimmedHost : nil),
             requestId: waitingStep.map { ApprovalRequestReference(step: $0).encoded },
-            askedAt: waitingStep.flatMap { PocketIonTime.isKnown($0.createdAt) ? $0.createdAt : nil }
+            askedAt: waitingStep.flatMap { PocketIonTime.isKnown($0.createdAt) ? $0.createdAt : nil },
+            subject: isWholeCommand ? nil : ask?.subject
         )
     }
 

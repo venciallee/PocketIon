@@ -141,6 +141,9 @@ public final class NotificationCoordinator: NSObject {
             }
             info["totalSteps"] = max(event.totalSteps, summary?.totalSteps ?? 1, waitingStep?.stepIndex ?? 1)
             let permSpec = waitingStep?.effectiveRequestedInteraction?.permission
+            let language = activeStore?.appearancePreferences.language ?? (isZh ? .zhHans : .english)
+            let wholeCommand = WatchAskProjector.command(in: waitingStep)
+            let ask = WatchAskProjector.ask(in: waitingStep, language)
             let lowerPermAction = permSpec?.action.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
             let dynamicPromptTitle: String = {
                 if let desc = permSpec?.actionDescription?.trimmingCharacters(in: .whitespacesAndNewlines), !desc.isEmpty {
@@ -149,23 +152,19 @@ public final class NotificationCoordinator: NSObject {
                 if lowerPermAction == "execute_url" {
                     return isZh ? "允许在此网址执行操作？" : "Allow executing actions on this URL?"
                 }
-                if waitingStep?.runCommand != nil || lowerPermAction == "command" || lowerPermAction == "unsandboxed" {
+                if wholeCommand != nil || lowerPermAction == "command" || lowerPermAction == "unsandboxed" {
                     return isZh ? "确认执行命令？" : "Run this command?"
                 }
-                return isZh ? "需要你的审批" : "Approval required"
+                return ask?.question ?? (isZh ? "需要你的审批" : "Approval required")
             }()
             info["promptTitle"] = dynamicPromptTitle
-            let wholeCommand: String? = [
-                waitingStep?.runCommand?.proposedCommandLine,
-                waitingStep?.runCommand?.commandLine
-            ]
-            .compactMap { $0 }
-            .first(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
             if let wholeCommand {
                 info["commandLine"] = wholeCommand
                 info["isWholeCommand"] = true
             } else {
-                info["commandLine"] = waitingStep.flatMap { WaitingInteractionPreviewFormatter.formatPreview(step: $0) }
+                if let ask { info.merge(WatchConnectivityCodec.notificationUserInfo(for: ask.subject)) { $1 } }
+                info["commandLine"] = ask?.text
+                    ?? waitingStep.flatMap { WaitingInteractionPreviewFormatter.formatPreview(step: $0) }
                     ?? event.pendingActionPreview
                     ?? summary?.pendingInteractionTitle
                     ?? event.body

@@ -230,11 +230,12 @@ struct WatchOwnMessageView: View {
     private var queuedLine: some View {
         HStack(spacing: WatchMetrics.pair) {
             clock
-            (Text(PocketIonWords.queued(language)).fontWeight(.semibold).foregroundStyle(WatchTheme.amber)
-                + Text(message.queuedReason.map { " · \($0)" } ?? "").foregroundStyle(WatchTheme.soft))
-                .watchFont(.glance)
-                .watchBoardLines(.glance)
-                .lineLimit(1)
+            // The reason has the name of a computer in it. It gets a little smaller, and then a second line.
+            ViewThatFits(in: .horizontal) {
+                queuedWords.watchFont(.glance).watchBoardLines(.glance).lineLimit(1)
+                queuedWords.watchFont(.glance, scale: WatchTypography.shrink).watchBoardLines(.glance).lineLimit(1)
+                queuedWords.watchFont(.glance).watchBoardLines(.glance).lineLimit(2)
+            }
         }
         // The clock is taller than the words. Without this the page is a point too long and opens scrolled.
         .padding(.bottom, -1)
@@ -242,11 +243,16 @@ struct WatchOwnMessageView: View {
         .accessibilityIdentifier("watch.chat.queuedTail")
     }
 
+    private var queuedWords: Text {
+        Text(PocketIonWords.queued(language)).fontWeight(.semibold).foregroundStyle(WatchTheme.amber)
+            + Text(message.queuedReason.map { " · \($0)" } ?? "").foregroundStyle(WatchTheme.soft)
+    }
+
     private var notSentLine: some View {
         HStack(spacing: WatchMetrics.pair) {
             clock
             (Text(PocketIonWords.notSent(language)).fontWeight(.semibold).foregroundStyle(WatchTheme.coral)
-                + Text(" ·").foregroundStyle(WatchTheme.soft))
+                + Text(message.commandId == nil ? "" : " ·").foregroundStyle(WatchTheme.soft))
                 .watchFont(.glance)
                 .watchBoardLines(.glance)
                 .accessibilityLabel(PocketIonWords.notSent(language))

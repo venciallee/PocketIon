@@ -58,11 +58,10 @@ public struct WatchRootContainerView: View {
                 WatchApprovalNotificationView(
                     approval: approval,
                     linkState: store.linkState(for: approval),
-                    snapshotGeneratedAt: store.snapshot.generatedAt,
                     previewHoldProgress: store.sampleHoldProgress,
                     onDismiss: { store.activeApprovalSheet = nil },
-                    onAllow: { store.approveCommand(approval) },
-                    onDeny: { store.denyCommand(approval) }
+                    onAllow: { await store.approveCommand(approval) },
+                    onDeny: { await store.denyCommand(approval) }
                 )
                 .environment(\.watchOpenOnPhone) { @MainActor in
                     store.openOnPhone(cascadeId: approval.cascadeId, target: .chat)

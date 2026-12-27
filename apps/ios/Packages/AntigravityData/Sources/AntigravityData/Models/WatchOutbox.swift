@@ -34,6 +34,8 @@ public struct WatchLocalQueuedMessage: Codable, Sendable, Equatable, Identifiabl
     public var soundName: String?
     /// The question this answers.
     public var questionId: String?
+    /// The last step the Watch knew when this was said. The same words before it are an older message.
+    public var lastStepIndex: Int?
 
     public init(
         commandId: String,
@@ -47,7 +49,8 @@ public struct WatchLocalQueuedMessage: Codable, Sendable, Equatable, Identifiabl
         rowReason: String = "",
         bubbleReason: String = "",
         soundName: String? = nil,
-        questionId: String? = nil
+        questionId: String? = nil,
+        lastStepIndex: Int? = nil
     ) {
         self.commandId = commandId
         self.cascadeId = cascadeId
@@ -61,6 +64,7 @@ public struct WatchLocalQueuedMessage: Codable, Sendable, Equatable, Identifiabl
         self.bubbleReason = bubbleReason
         self.soundName = soundName
         self.questionId = questionId
+        self.lastStepIndex = lastStepIndex
     }
 
     public var state: WatchQueuedDeliveryState { stage == .notSent ? .failed : .queued }
@@ -76,7 +80,7 @@ public struct WatchLocalQueuedMessage: Codable, Sendable, Equatable, Identifiabl
 
     private enum CodingKeys: String, CodingKey {
         case commandId, cascadeId, deviceId, isNewTask, title, text, createdAt, state, stage, rowReason, bubbleReason
-        case soundName, questionId
+        case soundName, questionId, lastStepIndex
     }
 
     public init(from decoder: Decoder) throws {
@@ -96,7 +100,8 @@ public struct WatchLocalQueuedMessage: Codable, Sendable, Equatable, Identifiabl
             rowReason: try container.decodeIfPresent(String.self, forKey: .rowReason) ?? "",
             bubbleReason: try container.decodeIfPresent(String.self, forKey: .bubbleReason) ?? "",
             soundName: try container.decodeIfPresent(String.self, forKey: .soundName),
-            questionId: try container.decodeIfPresent(String.self, forKey: .questionId)
+            questionId: try container.decodeIfPresent(String.self, forKey: .questionId),
+            lastStepIndex: try container.decodeIfPresent(Int.self, forKey: .lastStepIndex)
         )
     }
 
@@ -115,6 +120,7 @@ public struct WatchLocalQueuedMessage: Codable, Sendable, Equatable, Identifiabl
         try container.encode(bubbleReason, forKey: .bubbleReason)
         try container.encodeIfPresent(soundName, forKey: .soundName)
         try container.encodeIfPresent(questionId, forKey: .questionId)
+        try container.encodeIfPresent(lastStepIndex, forKey: .lastStepIndex)
     }
 
     /// The words are known now.
@@ -151,6 +157,9 @@ public extension [WatchLocalQueuedMessage] {
     static var longestTranscription: TimeInterval { 120 }
     /// The iPhone has taken the task. When its row still isn't here, the list says nothing about it anymore.
     static var longestStart: TimeInterval { 60 }
+
+    /// Worth keeping when the app ends. "Didn't catch that" is only said for a moment.
+    var worthKeeping: [WatchLocalQueuedMessage] { filter { $0.stage != .notUnderstood } }
 
     func replacing(_ message: WatchLocalQueuedMessage) -> [WatchLocalQueuedMessage] {
         contains { $0.id == message.id } ? map { $0.id == message.id ? message : $0 } : self + [message]
@@ -194,11 +203,16 @@ private extension WatchLocalQueuedMessage {
 
     var said: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    /// A new task has become a conversation. One that was there before, and has the same words, is another one.
     func isThere(in snapshot: WatchCompanionSnapshot) -> Bool {
         !said.isEmpty && snapshot.sessions.contains { session in
-            session.title.caseInsensitiveCompare(title) == .orderedSame || session.shows(said, as: nil)
+            guard session.updatedAt.map({ $0 >= createdAt.addingTimeInterval(-Self.clockTolerance) }) ?? true else { return false }
+            return session.title.caseInsensitiveCompare(title) == .orderedSame || session.shows(said, as: nil)
         }
     }
+
+    /// The clocks of the Watch and of a computer may differ.
+    static var clockTolerance: TimeInterval { 60 }
 
     func settled(
         with snapshot: WatchCompanionSnapshot,
@@ -211,24 +225,27 @@ private extension WatchLocalQueuedMessage {
             case .delivered: return isNewTask && !isThere(in: snapshot) ? moved(to: .starting) : nil
             case .failed: return moved(to: .notSent)
             case .queued:
-                let link: WatchLinkState = snapshot.phoneOnline
-                    ? .hostOffline(hostName: snapshot.activeDeviceName)
-                    : .phoneNoNetwork
+                let link = WatchLinkState.resolve(
+                    isPhoneReachable: true, phoneOnline: snapshot.phoneOnline, hostOnline: false,
+                    hostName: snapshot.activeDeviceName, needsSignIn: snapshot.needsSignIn
+                )
                 return moved(to: .queued, waitingFor: link.queuedReason(language))
             }
         }
         guard !said.isEmpty else { return self }
         if isNewTask { return isThere(in: snapshot) ? nil : self }
         guard let session = snapshot.sessions.first(where: { $0.cascadeId == cascadeId }) else { return self }
-        if session.shows(said, as: nil) { return nil }
+        if session.shows(said, as: nil, after: lastStepIndex) { return nil }
         return session.shows(said, as: .failed) ? moved(to: .notSent) : self
     }
 }
 
 private extension WatchSessionSnapshot {
-    func shows(_ said: String, as state: WatchQueuedDeliveryState?) -> Bool {
-        recentMessages.contains {
-            $0.isUser && $0.deliveryState == state && $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == said
+    func shows(_ said: String, as state: WatchQueuedDeliveryState?, after lastStepIndex: Int? = nil) -> Bool {
+        recentMessages.contains { message in
+            guard message.isUser, message.deliveryState == state else { return false }
+            if let lastStepIndex, let stepIndex = message.stepIndex, stepIndex <= lastStepIndex { return false }
+            return message.text.trimmingCharacters(in: .whitespacesAndNewlines) == said
         }
     }
 }

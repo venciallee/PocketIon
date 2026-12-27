@@ -31,6 +31,15 @@ extension WatchAppStore {
     private func send(answer command: WatchRemoteCommand) async -> WatchCommandAck {
         guard isVerificationMode else { return await sendLiveCommandWithReply(command) }
         try? await Task.sleep(for: Self.sampleAnswerDelay)
+        if let delay = Self.launchArgument(Self.sampleAnswerDelayArgument).flatMap(Double.init) {
+            // The iPhone's lists often come before its answer, and there nothing is asked anymore.
+            if let index = snapshot.sessions.firstIndex(where: { $0.cascadeId == command.cascadeId }) {
+                snapshot.sessions[index].status = .running
+                snapshot.sessions[index].question = nil
+                snapshot.sessions[index].need = nil
+            }
+            try? await Task.sleep(for: .seconds(delay))
+        }
         return WatchCommandAck(accepted: true, answeredRequestId: command.approvalRequestId)
     }
 

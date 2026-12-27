@@ -2602,6 +2602,8 @@ extension AntigravitySessionStore {
                     if isRelay {
                         isCloudReauthRequired = true
                         shouldClearCookiesOnNextCloudReauth = false
+                    } else {
+                        signInRefusedHostId = activeHost.instanceId
                     }
                     isCloudOnline = false
                     reconnectAttemptCount = ConnectionPowerPolicy.offlineBackoffScheduleSeconds.count

@@ -74,7 +74,7 @@ public extension WatchNeed {
             let count = count ?? 1
             return count > 1 ? PocketIonWords.questions(count, language) : PocketIonWords.question(language)
         case .subagents: return PocketIonWords.subagentsBlocked(max(1, count ?? 1), language)
-        case .onComputer: return PocketIonWords.needsYou(language)
+        case .onComputer, .unnamed: return PocketIonWords.needsYou(language)
         }
     }
 }

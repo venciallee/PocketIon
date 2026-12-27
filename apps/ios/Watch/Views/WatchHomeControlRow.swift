@@ -72,9 +72,9 @@ struct WatchHomeControlRow: View {
     private var isOnline: Bool { link.isOk && (store.snapshot.isShowingAllHosts || store.snapshot.activeDeviceOnline) }
 
     private var spokenName: String {
-        guard !link.isPhoneLevelBreak else { return PocketIonWords.targetComputer(name, language) }
+        guard !link.isPhoneLevelBreak else { return name }
         let state = isOnline ? PocketIonWords.online(language) : PocketIonWords.offline(language)
-        return PocketIonWords.targetComputer("\(name), \(state)", language)
+        return "\(name), \(state.lowercased())"
     }
 
     private var computerControl: some View {
@@ -128,7 +128,7 @@ struct WatchHomeControlRow: View {
                 .watchFont(.act, weight: .semibold)
                 .foregroundStyle(WatchTheme.ink)
                 .lineLimit(1)
-                .watchShrinkingName()
+                .watchShrinkingName(toNormalSize: true)
                 .contentTransition(.identity)
             if showsChevron {
                 Image(systemName: "chevron.down")

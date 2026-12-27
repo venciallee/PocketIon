@@ -127,7 +127,12 @@ public struct WatchTranscript: Sendable, Equatable {
         // Showing newer messages right below would hide that some in between are missing.
         guard !hasNewerPage else { return messages }
         let newer = preview.filter { ($0.stepIndex ?? -1) >= window.endStepIndexExclusive }
-        let shown = messages + newer
+        // What waits to be sent has no place yet, so it stays last until the conversation says it.
+        let known = messages.filter { !$0.isWaitingToBeSent }
+        var waiting = messages.filter(\.isWaitingToBeSent)
+        waiting += preview.filter { mine in mine.isWaitingToBeSent && !waiting.contains { $0.id == mine.id } }
+        waiting.removeAll { mine in newer.contains { $0.isUser && $0.text == mine.text } }
+        let shown = known + newer + waiting
         let pending = echoes.filter { echo in
             now.timeIntervalSince(echo.sentAt) < Self.echoLifetime && !shown.contains { Self.confirms($0, echo) }
         }
@@ -135,7 +140,9 @@ public struct WatchTranscript: Sendable, Equatable {
     }
 
     private static func confirms(_ message: WatchChatBubbleItem, _ echo: Echo) -> Bool {
-        guard message.isUser, (message.stepIndex ?? -1) >= echo.afterStepIndex else { return false }
+        // The iPhone has taken it, also when the computer has to wait for it.
+        let isNew = message.isWaitingToBeSent || (message.stepIndex ?? -1) >= echo.afterStepIndex
+        guard message.isUser, isNew else { return false }
         let sent = echo.bubble.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard message.isTruncated else { return message.text == sent }
         return sent.hasPrefix(message.text.dropLast())

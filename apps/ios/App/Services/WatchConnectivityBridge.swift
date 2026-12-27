@@ -33,6 +33,9 @@ public final class WatchConnectivityBridge: NSObject {
     }
 
     private static let interactiveRefreshBudgetSeconds: TimeInterval = 2.5
+    private static let startCheckInterval: Duration = .milliseconds(100)
+    /// About twelve seconds. A computer that doesn't answer by then is out of reach, and the Watch may be told.
+    private static let longestStartInChecks = 120
 
     private weak var attachedStore: AntigravitySessionStore?
     private var lastPushedLiveSnapshot: WatchCompanionSnapshot?
@@ -45,6 +48,10 @@ public final class WatchConnectivityBridge: NSObject {
     private var pendingForcePush: Bool = false
     private var isAttached: Bool = false
     private var isActivated: Bool = false
+    /// An app that has just been started has no lists and no computer yet. Told to the Watch, that reads as "nothing
+    /// there, all offline", and what the Watch asks for would be refused. So it is quiet until it knows.
+    private var isStoreReady: Bool = false
+    private var storeWait: Task<Void, Never>?
     private var trackedWatchMessages: [String: TrackedWatchMessage] = [:]
 
     /// Recordings from the Watch, each acted on once.
@@ -76,6 +83,32 @@ public final class WatchConnectivityBridge: NSObject {
         self.isAttached = true
         bindStoreChangeHook(store)
         activateIfNeeded()
+        waitForStore()
+    }
+
+    /// The Watch hears of everything at once, as soon as there is something to hear.
+    @discardableResult
+    private func waitForStore() -> Task<Void, Never> {
+        if let storeWait { return storeWait }
+        let task = Task { @MainActor [weak self] in
+            for _ in 0..<Self.longestStartInChecks {
+                guard let store = self?.attachedStore, !store.isReadyForWatch else { break }
+                try? await Task.sleep(for: Self.startCheckInterval)
+            }
+            guard let self else { return }
+            self.isStoreReady = true
+            if let store = self.attachedStore { self.sync(with: store, immediate: true, force: true) }
+        }
+        storeWait = task
+        return task
+    }
+
+    private func becomesReady(within seconds: TimeInterval) async -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !isStoreReady, Date() < deadline {
+            try? await Task.sleep(for: Self.startCheckInterval)
+        }
+        return isStoreReady
     }
 
     public func attach(store: AntigravitySessionStore) {
@@ -93,9 +126,10 @@ public final class WatchConnectivityBridge: NSObject {
         if session.delegate !== self {
             session.delegate = self
         }
-        if !isActivated || session.activationState == .notActivated {
-            session.activate()
+        // Once. The system says when it is done, and until then the state stays "not activated".
+        if !isActivated {
             isActivated = true
+            session.activate()
         }
         #else
         isActivated = true
@@ -111,6 +145,10 @@ public final class WatchConnectivityBridge: NSObject {
         self.attachedStore = store
         guard !store.isVerificationMode, isAttached else { return }
         activateIfNeeded()
+        guard isStoreReady else {
+            waitForStore()
+            return
+        }
 
         if immediate {
             debounceTask?.cancel()
@@ -193,12 +231,16 @@ public final class WatchConnectivityBridge: NSObject {
                 statuses.append(WatchQueuedMessageStatus(commandId: entry.commandId, cascadeId: cid, state: .failed, updatedAt: now))
                 continue
             }
-            let steps = cid.flatMap { store.stepsByCascadeId[$0] } ?? []
-            let matchingStep = steps.last(where: {
+            let isRetrying = cid.map { store.retryingOutboxByCascadeId[$0] != nil } ?? false
+            func isWaiting(_ step: CascadeStep) -> Bool { step.isQueuedInOutbox || (isRetrying && step.status == .pending) }
+            let sameWords = (cid.flatMap { store.stepsByCascadeId[$0] } ?? []).filter {
                 $0.type == .userInput && ($0.userInput?.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedText)
-            })
+            }
+            // The same words may have been said before, and those did arrive.
+            let matchingStep = sameWords.last { $0.clientMessageId == AntigravitySessionStore.watchMessageId(entry.commandId) }
+                ?? sameWords.last(where: isWaiting) ?? sameWords.last
             if let matchingStep {
-                if matchingStep.isQueuedInOutbox || (cid != nil && store.retryingOutboxByCascadeId[cid!] != nil && matchingStep.status == .pending) {
+                if isWaiting(matchingStep) {
                     statuses.append(WatchQueuedMessageStatus(commandId: entry.commandId, cascadeId: cid, state: .queued, updatedAt: now))
                 } else {
                     statuses.append(WatchQueuedMessageStatus(commandId: entry.commandId, cascadeId: cid, state: .delivered, updatedAt: now))
@@ -230,6 +272,7 @@ public final class WatchConnectivityBridge: NSObject {
         prebuiltSnapshot: WatchCompanionSnapshot? = nil,
         suppressLiveMessage: Bool = false
     ) {
+        guard isStoreReady else { return }
         let now = Date()
         lastCheckedAt = now
         #if canImport(WatchConnectivity) && os(iOS)
@@ -343,8 +386,8 @@ public final class WatchConnectivityBridge: NSObject {
     }
 
     /// Async fast-lane command handler used by `WCSessionDelegate` callbacks. Wraps background
-    /// wakeups in `UIApplication.beginBackgroundTask`, waits briefly on cold-wake for transport
-    /// readiness, prepares suspended connection pools via `ensureBackgroundActionTransportReady`,
+    /// wakeups in `UIApplication.beginBackgroundTask`, waits after a cold start until the lists and the
+    /// computer are there, prepares suspended connection pools via `ensureBackgroundActionTransportReady`,
     /// awaits approval/denial RPCs before returning `WatchCommandAck`, and races `.requestRefresh`
     /// against an interactive budget so `replyHandler` directly returns fresh live data.
     @discardableResult
@@ -373,17 +416,21 @@ public final class WatchConnectivityBridge: NSObject {
             return .refused(.notReady, language)
         }
 
-        // Wait briefly on cold-wake for live transport bootstrap before failing or executing.
-        if !store.isVerificationMode,
-           !store.hasLiveActionTransport,
-           (!store.isInitialSessionCheckComplete || store.isConnectingToBackend) {
-            for _ in 0..<60 {
-                try? await Task.sleep(for: .milliseconds(50))
-                if store.hasLiveActionTransport || store.isInitialSessionCheckComplete {
-                    break
+        // An app that has just been started knows neither the request nor the computer yet.
+        let arrival = Date()
+        if !isStoreReady {
+            let start = waitForStore()
+            if command.kind == .requestRefresh {
+                // The Watch keeps what it shows, and asks again.
+                guard await becomesReady(within: Self.interactiveRefreshBudgetSeconds) else {
+                    return .refused(.notReady, language)
                 }
+            } else {
+                await start.value
             }
         }
+        // The wait counts: an approval that got too old meanwhile is too old.
+        let now = now.addingTimeInterval(Date().timeIntervalSince(arrival))
 
         // Defense-in-depth: approval-class commands MUST be verified on an unlocked Watch worn on wrist.
         if command.kind.requiresWristUnlockApproval && !command.wristVerified {
@@ -700,7 +747,8 @@ public final class WatchConnectivityBridge: NSObject {
             let targetCid = (command.cascadeId?.isEmpty == false) ? command.cascadeId! : store.activeCascadeId
             // The Watch may deliver one message twice, live and queued. Send it once.
             if trackedWatchMessages[command.id] == nil {
-                let isAccepted = store.sendReplyFromWatch(trimmed, to: targetCid, messageId: command.id)
+                let isAccepted = !command.isMessageExpired(now: now)
+                    && store.sendReplyFromWatch(trimmed, to: targetCid, messageId: command.id)
                 trackedWatchMessages[command.id] = TrackedWatchMessage(
                     commandId: command.id,
                     cascadeId: targetCid,
@@ -717,18 +765,7 @@ public final class WatchConnectivityBridge: NSObject {
             }
             // Delivered twice, live and queued, must not start two tasks.
             if trackedWatchMessages[command.id] == nil {
-                let previousScope = store.selectedHostScope
-                if let deviceId = command.deviceId, !deviceId.isEmpty {
-                    applyDeviceSelection(deviceId, in: store)
-                }
-                let taskId = store.createTaskFromWatch(
-                    trimmed,
-                    title: WatchRemoteCommand.derivedTaskTitle(from: trimmed)
-                )
-                // Starting a task never changes the choice.
-                if store.selectedHostScope != previousScope {
-                    store.selectHostScope(previousScope)
-                }
+                let taskId = command.isMessageExpired(now: now) ? nil : createTask(trimmed, on: command.deviceId, in: store)
                 trackedWatchMessages[command.id] = TrackedWatchMessage(
                     commandId: command.id,
                     cascadeId: taskId,
@@ -814,6 +851,16 @@ public final class WatchConnectivityBridge: NSObject {
         )
     }
 
+    private func createTask(_ words: String, on deviceId: String?, in store: AntigravitySessionStore) -> String? {
+        let previousScope = store.selectedHostScope
+        applyDeviceSelection(deviceId, in: store)
+        defer {
+            // Starting a task never changes the choice.
+            if store.selectedHostScope != previousScope { store.selectHostScope(previousScope) }
+        }
+        return store.createTaskFromWatch(words, title: WatchRemoteCommand.derivedTaskTitle(from: words))
+    }
+
     private func applyDeviceSelection(_ deviceId: String?, in store: AntigravitySessionStore) {
         guard let deviceId, !deviceId.isEmpty else { return }
         if deviceId.lowercased() == "cloud" {
@@ -863,7 +910,14 @@ extension WatchConnectivityBridge: WCSessionDelegate {
         activationDidCompleteWith activationState: WCSessionActivationState,
         error: (any Error)?
     ) {
-        guard activationState == .activated else { return }
+        guard activationState == .activated else {
+            #if canImport(os)
+            Self.logger.error("The Watch connection did not start: \(error?.localizedDescription ?? "no reason", privacy: .public)")
+            #endif
+            // The next change tries again.
+            Task { @MainActor in WatchConnectivityBridge.shared.isActivated = false }
+            return
+        }
         Task { @MainActor in
             if let store = WatchConnectivityBridge.shared.attachedStore {
                 WatchConnectivityBridge.shared.lastPushedLiveSnapshot = nil

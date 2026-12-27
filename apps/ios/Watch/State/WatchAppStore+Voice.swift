@@ -28,9 +28,16 @@ extension WatchAppStore {
         voice.nameOf = { [weak self] target in self?.name(of: target) ?? "" }
         voice.onDictate = { [weak self] target in
             Task { @MainActor in
-                guard let words = await WatchSystemDictation.present() else { return }
-                self?.send(words, to: target)
+                switch await WatchSystemDictation.present() {
+                case .said(let words): self?.send(words, to: target)
+                case .closed: break
+                case .couldntOpen: self?.showDictationProblem()
+                }
             }
+        }
+        voice.onWords = { [weak self] target, words in
+            let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !words.isEmpty { self?.send(words, to: target) }
         }
         voice.onSend = { [weak self] target, sound in self?.sendSpoken(sound, to: target) }
         voice.onProblem = { [weak self] _, problem in self?.showVoiceProblem(problem) }
@@ -61,7 +68,8 @@ extension WatchAppStore {
             isPhoneReachable: isVerificationMode || isPhoneReachable,
             phoneOnline: hasSyncedFromPhone ? snapshot.phoneOnline : true,
             hostOnline: device(of: target)?.isOnline ?? snapshot.activeDeviceOnline,
-            hostName: name(of: target)
+            hostName: name(of: target),
+            needsSignIn: device(of: target).map { $0.needsSignIn == true } ?? snapshot.needsSignIn
         )
     }
 
@@ -96,6 +104,11 @@ extension WatchAppStore {
         guard let target = waitingVoiceTarget else { return }
         waitingVoiceTarget = nil
         voice.activate(target)
+    }
+
+    private func showDictationProblem() {
+        WatchHaptics.failure()
+        showToast(PocketIonWords.couldntDictate(language))
     }
 
     private func showVoiceProblem(_ problem: WatchVoiceEngine.Problem) {
@@ -158,8 +171,12 @@ extension WatchAppStore {
         )
         switch target {
         case .newTask(let deviceId): message.deviceId = deviceId
-        case .answer(_, let requestId): message.questionId = requestId
-        case .reply: break
+        case .answer(let cascadeId, let requestId):
+            message.questionId = requestId
+            message.deviceId = session(for: cascadeId)?.hostId
+        case .reply(let cascadeId):
+            message.deviceId = session(for: cascadeId)?.hostId
+            message.lastStepIndex = lastStepIndex(of: cascadeId)
         }
         return message
     }

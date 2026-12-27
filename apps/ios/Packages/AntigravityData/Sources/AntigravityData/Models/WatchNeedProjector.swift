@@ -9,7 +9,7 @@ enum WatchNeedProjector {
 
     /// `step` is the one that waits, `nil` when the iPhone only knows that something does.
     static func waiting(on step: CascadeStep?, summary: CascadeSummary, subagentSteps: [CascadeStep]) -> Waiting {
-        guard let step else { return Waiting(need: WatchNeed(kind: .approval), question: nil) }
+        guard let step else { return Waiting(need: WatchNeed(kind: .unnamed), question: nil) }
         let since = PocketIonTime.isKnown(step.createdAt) ? step.createdAt : nil
         if let question = question(in: step, since: since) {
             let count = question.questionCount > 1 ? question.questionCount : nil

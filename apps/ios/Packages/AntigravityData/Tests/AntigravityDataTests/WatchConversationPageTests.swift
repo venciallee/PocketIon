@@ -106,6 +106,27 @@ struct WatchConversationPageTests {
         #expect(page.items.map(\.id) == ["u", "b"])
     }
 
+    @Test("The question stays until its answer is confirmed, also when the iPhone's lists are faster")
+    func unconfirmed() {
+        let answer = WatchQuestionAnswer(question: question(), option: question().options[1])
+        let page = WatchConversationPage(session: session(.running), messages: [own], link: .ok, answer: answer)
+        #expect(page.items.last?.content == .question(question(), sending: answer.option))
+        #expect(page.control == .answer(requestId: "r1"))
+        #expect(page.live == nil)
+
+        var asks = asking(.approval)
+        asks.pendingApproval = WatchVerificationFixtures.makePendingApproval()
+        let next = WatchConversationPage(session: asks, messages: [own], link: .ok, answer: answer)
+        #expect(next.control == .review(WatchVerificationFixtures.makePendingApproval()))
+    }
+
+    @Test("Until the iPhone knows what waits, the page says only that something does")
+    func unnamed() {
+        let page = WatchConversationPage(session: asking(.unnamed), messages: [own, reply], link: .ok)
+        #expect(page.items.last?.content == .reply(reply, head: .need(WatchNeed(kind: .unnamed))))
+        #expect(WatchNeed(kind: .unnamed).words(.english) == "Needs you")
+    }
+
     @Test("An answer to one question never shows on another")
     func answerOfAnotherQuestion() {
         var asks = asking(.question)

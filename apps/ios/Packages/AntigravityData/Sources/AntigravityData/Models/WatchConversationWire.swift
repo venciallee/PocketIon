@@ -327,6 +327,8 @@ public enum WatchNeedKind: String, ResilientStringEnum, CaseIterable {
     case subagents
     /// Something only the computer can answer. Also what a newer iPhone names and this Watch doesn't know.
     case onComputer
+    /// Something waits, and the iPhone hasn't loaded yet what it is.
+    case unnamed
 
     public static var unknownFallback: WatchNeedKind { .onComputer }
 }

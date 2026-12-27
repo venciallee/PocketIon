@@ -71,9 +71,10 @@ public enum CommandDanger: CaseIterable, Sendable {
 }
 
 public extension WatchPendingApproval {
-    /// The question over a command names the computer it runs on.
+    /// The question over a command names the computer it runs on. Anything else has its own.
     func question(_ language: AppLanguage) -> String {
-        if canAllowOnWatch {
+        if let question = subject?.question(language) { return question }
+        if isWholeCommand == true {
             return hostName.map { PocketIonWords.runOn($0, language) } ?? PocketIonWords.runThisCommand(language)
         }
         // Older iPhones and requests without words of their own send a placeholder in English.

@@ -62,18 +62,14 @@ public extension WatchVerificationFixtures {
             scene.waiting = [newTask(title: "", stage: .transcribing, on: "mac-mini", now: now)]
             return scene
         case "home-host-offline":
-            var snapshot = sample(["add", "dark", "fix"], on: "macbook-pro", now: now)
-            snapshot.activeDeviceName = "MacBook"
-            snapshot.activeDeviceOnline = false
-            for index in snapshot.devices.indices where snapshot.devices[index].id == "macbook-pro" {
-                snapshot.devices[index].name = "MacBook"
-                snapshot.devices[index].isOnline = false
-            }
-            for index in snapshot.sessions.indices where snapshot.sessions[index].hostId == "macbook-pro" {
-                snapshot.sessions[index].hostName = "MacBook"
-                snapshot.sessions[index].hostOnline = false
-            }
-            return WatchSampleScene(snapshot: snapshot)
+            return WatchSampleScene(snapshot: outOfReach(sample(["add", "dark", "fix"], on: "macbook-pro", now: now)))
+        // The computer answers, and refuses the sign-in. There is no board for these two.
+        case "home-refused":
+            return WatchSampleScene(
+                snapshot: outOfReach(sample(["add", "dark", "fix"], on: "macbook-pro", now: now), needsSignIn: true)
+            )
+        case "home-refused-empty":
+            return WatchSampleScene(snapshot: outOfReach(sample([], on: "macbook-pro", now: now), needsSignIn: true))
         case "home-no-iphone":
             return cachedScene(link: .phoneUnreachable, reason: PocketIonWords.forIPhone, minutes: 8, now: now)
         case "home-no-network":
@@ -81,6 +77,22 @@ public extension WatchVerificationFixtures {
         default:
             return nil
         }
+    }
+
+    private static func outOfReach(_ snapshot: WatchCompanionSnapshot, needsSignIn: Bool? = nil) -> WatchCompanionSnapshot {
+        var snapshot = snapshot
+        snapshot.activeDeviceName = "MacBook"
+        snapshot.activeDeviceOnline = false
+        for index in snapshot.devices.indices where snapshot.devices[index].id == "macbook-pro" {
+            snapshot.devices[index].name = "MacBook"
+            snapshot.devices[index].isOnline = false
+            snapshot.devices[index].needsSignIn = needsSignIn
+        }
+        for index in snapshot.sessions.indices where snapshot.sessions[index].hostId == "macbook-pro" {
+            snapshot.sessions[index].hostName = "MacBook"
+            snapshot.sessions[index].hostOnline = false
+        }
+        return snapshot
     }
 
     private static func cachedScene(

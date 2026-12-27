@@ -1475,6 +1475,9 @@ public final class AntigravitySessionStore {
     public var lastRecordedErrorCode: String? = nil
     public var lastRecordedErrorTimestamp: Date? = nil
     public var isCloudReauthRequired: Bool = false
+    /// The computer on the local network that answered with 401 or 403. It says so until it lets this iPhone in, or until
+    /// it isn't there at all.
+    public internal(set) var signInRefusedHostId: String?
     public var isPresentingCloudReauthSheet: Bool = false
     public var shouldClearCookiesOnNextCloudReauth: Bool = false
     public private(set) var interactiveCloudSignInSheetCount: Int = 0

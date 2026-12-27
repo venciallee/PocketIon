@@ -44,14 +44,62 @@ struct WatchTranscriptProjector {
     /// The page that ends at `before`, or at the end, from steps without a gap.
     /// Returns `nil` when the step right before the cursor is not here.
     func page(in steps: [CascadeStep], before: Int?, limit: Int = pageSize) -> WatchTranscriptPage? {
-        let ordered = CascadeStep.canonicalizeSteps(steps)
+        let (sent, waiting) = separatingWaiting(steps)
+        let ordered = CascadeStep.canonicalizeSteps(sent)
         guard let end = before ?? ordered.last.map({ $0.stepIndex + 1 }) else { return nil }
         let run = Self.run(in: ordered, before: end)
         guard let start = run.first?.stepIndex else { return nil }
-        return page(
+        var page = page(
             of: run, covering: start..<end, isLatest: before == nil,
             isFollowedByReply: Self.isReplyNext(in: ordered, from: end), limit: limit
         )
+        if before == nil { page.messages += waitingMessages(waiting, limit: TextLimit.chat.user) }
+        return page
+    }
+
+    // MARK: - What has not reached the computer
+
+    /// Takes out what still waits to be sent. The iPhone numbers such a message after what it has of the conversation, and
+    /// that can be nothing at all, so the number says nothing about its place: it is the last thing said.
+    private func separatingWaiting(_ steps: [CascadeStep]) -> (sent: [CascadeStep], waiting: [CascadeStep]) {
+        let failed = failedStep(in: steps)
+        var sent: [CascadeStep] = []
+        var waiting: [CascadeStep] = []
+        for step in steps {
+            let isWaiting = step.type == .userInput && (step.isQueuedInOutbox
+                || (delivery.isRetryingOutbox && step.status == .pending) || step == failed)
+            if isWaiting { waiting.append(step) } else { sent.append(step) }
+        }
+        guard !waiting.isEmpty else { return (steps, []) }
+        // The copy the computer sent back is here before the iPhone takes its own away.
+        waiting.removeAll { mine in
+            guard mine != failed, let words = Self.trimmed(mine.userInput) else { return false }
+            return sent.contains {
+                $0.type == .userInput && $0.createdAt >= mine.createdAt && Self.trimmed($0.userInput) == words
+            }
+        }
+        return (sent, waiting.sorted { $0.createdAt < $1.createdAt })
+    }
+
+    /// Only its words are known. The same words may have been said before, and those did arrive.
+    private func failedStep(in steps: [CascadeStep]) -> CascadeStep? {
+        guard let words = Self.trimmed(delivery.failedSendText) else { return nil }
+        return steps.reversed().filter { $0.type == .userInput && Self.trimmed($0.userInput) == words }
+            .max { $0.createdAt < $1.createdAt }
+    }
+
+    /// Without a place in the conversation: a page that comes later replaces them.
+    private func waitingMessages(_ steps: [CascadeStep], limit: Int) -> [WatchChatBubbleItem] {
+        steps.compactMap { step in
+            guard var message = ownMessage(step, limit: limit) else { return nil }
+            message.id = "waiting-\(step.stepIndex)"
+            message.stepIndex = nil
+            let isFailed = Self.trimmed(delivery.failedSendText) == Self.trimmed(step.userInput)
+            message.deliveryState = isFailed ? .failed : .queued
+            message.queuedReason = isFailed ? nil : delivery.queuedReason
+            message.queuedAt = step.createdAt
+            return message
+        }
     }
 
     /// Steps before `end` without a gap, oldest first.
@@ -104,8 +152,10 @@ struct WatchTranscriptProjector {
 
     /// Short last messages for a list row, shown until the open chat has its own page.
     func preview(of steps: [CascadeStep], count: Int) -> [WatchChatBubbleItem] {
-        let recent = Self.lastTurns(count, of: CascadeStep.canonicalizeSteps(steps))
-        let shown = messages(in: recent, isLatest: true, text: .preview).messages.suffix(count)
+        let (sent, waiting) = separatingWaiting(steps)
+        let recent = Self.lastTurns(count, of: CascadeStep.canonicalizeSteps(sent))
+        let shown = (messages(in: recent, isLatest: true, text: .preview).messages
+            + waitingMessages(waiting, limit: TextLimit.preview.user)).suffix(count)
         return shown.enumerated().map { index, message in
             var short = message
             short.rows = nil
@@ -212,15 +262,11 @@ struct WatchTranscriptProjector {
         let names = prompt.segments.compactMap(Self.name(in:))
         let text = names.isEmpty ? raw ?? "" : prompt.segments.map { Self.name(in: $0) ?? Self.words(in: $0) }.joined()
         let isCut = text.count > limit
-        let state = deliveryState(of: step, text: raw)
         let isLong = text.count > Self.shortReply || text.contains("\n")
         return WatchChatBubbleItem(
             id: "u-\(step.stepIndex)",
             isUser: true,
             text: isCut ? String(text.prefix(limit)) + "…" : text,
-            deliveryState: state,
-            queuedReason: state == .queued ? delivery.queuedReason : nil,
-            queuedAt: state != nil ? step.createdAt : nil,
             stepIndex: step.stepIndex,
             isTruncated: isCut,
             rows: sent.isEmpty ? nil : sent,
@@ -228,11 +274,6 @@ struct WatchTranscriptProjector {
             wordCount: isLong ? Self.wordCount(of: text) : nil,
             lineCount: isLong ? text.split(separator: "\n", omittingEmptySubsequences: false).count : nil
         )
-    }
-
-    private func deliveryState(of step: CascadeStep, text: String?) -> WatchQueuedDeliveryState? {
-        if let text, Self.trimmed(delivery.failedSendText) == text { return .failed }
-        return step.isQueuedInOutbox || (delivery.isRetryingOutbox && step.status == .pending) ? .queued : nil
     }
 
     // MARK: - Words

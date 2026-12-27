@@ -82,6 +82,8 @@ public final class WatchAppStore {
     @ObservationIgnored var detailStamps: [String: Int] = [:]
     @ObservationIgnored var readMarks = WatchReadMarks()
     @ObservationIgnored var verificationEarlierFailures = 0
+    /// With the time the iPhone takes to say no, longer than its app needs to start.
+    private static let longestColdWakeInRetries = 5
     private static let detailRetryDelays: [Duration] = [.seconds(2), .seconds(5)]
     private static let longestBackgroundDelivery: Duration = .seconds(10)
 
@@ -94,12 +96,13 @@ public final class WatchAppStore {
     @ObservationIgnored var messagesOnTheWay: Set<String> = []
 
     // MARK: - Wrist-Unlock Guard, Handoff Activity & Connectivity Proxy
-    private let wristAuthorizer: any WatchWristUnlockAuthorizing
+    let wristAuthorizer: any WatchWristUnlockAuthorizing
     private var initialSyncState = WatchInitialSyncState()
     private var initialSyncHoldTask: Task<Void, Never>?
     private var hostControlSettleTask: Task<Void, Never>?
     private var isWatchSessionActivationInFlight: Bool = false
     private var isColdWakeRetryPending: Bool = false
+    private var coldWakeRetries = 0
     private var currentHandoffActivity: NSUserActivity?
     private var toastClearTask: Task<Void, Never>?
     private var queueExpiryTask: Task<Void, Never>?
@@ -295,6 +298,7 @@ public final class WatchAppStore {
         case "no-iphone", "no_iphone", "unreachable": return .phoneUnreachable
         case "no-network", "no_network", "offline": return .phoneNoNetwork
         case "host-offline", "host_offline": return .hostOffline(hostName: "MacBook Pro")
+        case "sign-in", "sign_in": return .signInNeeded
         default: return nil
         }
     }
@@ -375,7 +379,10 @@ public final class WatchAppStore {
                 case "non-command", "noncommand", "question":
                     selectedApproval = WatchVerificationFixtures.makeNonCommandPendingApproval()
                 default:
-                    selectedApproval = snapshot.activeApproval ?? WatchVerificationFixtures.makePendingApproval()
+                    // One of the kinds that can be read whole, by its name: `webPage`.
+                    let kind = WatchAskKind.allCases.first { $0.rawValue.lowercased() == approvalCase }
+                    selectedApproval = kind.map(WatchVerificationFixtures.makeWholeAsk)
+                        ?? snapshot.activeApproval ?? WatchVerificationFixtures.makePendingApproval()
                 }
             } else {
                 switch Self.detectVerifyApprovalRisk() {
@@ -554,7 +561,8 @@ public final class WatchAppStore {
             isPhoneReachable: reachable,
             phoneOnline: hasSyncedFromPhone ? snapshot.phoneOnline : true,
             hostOnline: hostOnline,
-            hostName: hostName
+            hostName: hostName,
+            needsSignIn: snapshot.needsSignIn
         )
     }
 
@@ -573,7 +581,8 @@ public final class WatchAppStore {
             isPhoneReachable: reachable,
             phoneOnline: hasSyncedFromPhone ? snapshot.phoneOnline : true,
             hostOnline: hostOnline,
-            hostName: hostName
+            hostName: hostName,
+            needsSignIn: session?.needsSignIn(in: snapshot) ?? snapshot.needsSignIn
         )
     }
 
@@ -591,28 +600,35 @@ public final class WatchAppStore {
             session.belongsToActiveHost(in: snapshot)
                 || (isChosenOffline && session.isHostOnline(in: snapshot) && [.running, .waitingApproval].contains(session.status))
         }
-        let existingIds = Set(result.map(\.cascadeId))
-        let newTasks = queuedMessages
-            .filter { $0.isNewTask && !existingIds.contains($0.cascadeId) }
-            .sorted { $0.createdAt < $1.createdAt }
-        for message in newTasks {
-            let device = snapshot.devices.first { $0.id == message.deviceId }
-            let standIn = WatchSessionSnapshot(
-                cascadeId: message.cascadeId,
-                title: message.title.isEmpty ? PocketIonWords.newTask(language) : message.title,
-                status: message.stage == .notSent ? .error : .idle,
-                isCloud: (device?.kind ?? snapshot.activeDeviceKind) == .cloud,
-                currentStepIndex: 0,
-                totalSteps: 1,
-                statusSubtitle: "",
-                hostId: message.deviceId ?? snapshot.activeDeviceId,
-                hostName: device?.name ?? snapshot.activeDeviceName,
-                hostOnline: device?.isOnline ?? snapshot.activeDeviceOnline,
-                recentMessages: [message.bubble(language)]
-            )
-            result.insert(standIn, at: 0)
+        // What was said and hasn't arrived is on Home too, when its conversation isn't.
+        for message in queuedMessages.sorted(by: { $0.createdAt < $1.createdAt })
+        where !result.contains(where: { $0.cascadeId == message.cascadeId }) {
+            let known = message.isNewTask ? nil : knownSession(message.cascadeId)
+            result.insert(known ?? standIn(for: message), at: 0)
         }
         return result
+    }
+
+    private func standIn(for message: WatchLocalQueuedMessage) -> WatchSessionSnapshot {
+        let device = snapshot.devices.first { $0.id == message.deviceId }
+        let nameless = message.isNewTask ? PocketIonWords.newTask(language) : PocketIonWords.conversation(language)
+        return WatchSessionSnapshot(
+            cascadeId: message.cascadeId,
+            title: message.title.isEmpty ? nameless : message.title,
+            status: message.stage == .notSent ? .error : .idle,
+            isCloud: (device?.kind ?? snapshot.activeDeviceKind) == .cloud,
+            currentStepIndex: 0,
+            totalSteps: 1,
+            statusSubtitle: "",
+            hostId: message.deviceId ?? snapshot.activeDeviceId,
+            hostName: device?.name ?? snapshot.activeDeviceName,
+            hostOnline: device?.isOnline ?? snapshot.activeDeviceOnline,
+            recentMessages: message.isNewTask ? [message.bubble(language)] : []
+        )
+    }
+
+    private func knownSession(_ cascadeId: String) -> WatchSessionSnapshot? {
+        snapshot.sessions.first { $0.cascadeId == cascadeId } ?? guestSessions[cascadeId]
     }
 
     /// Queued or failed Watch message associated with `cascadeId` (for `W01` row subtitle & `W03` bubble).
@@ -627,19 +643,16 @@ public final class WatchAppStore {
         let existingCommandIds = Set(messages.compactMap(\.commandId))
         let locals = localQueuedMessages(for: session.cascadeId)
         for item in locals where !existingCommandIds.contains(item.commandId) {
-            // The iPhone may show the same one already.
+            // The iPhone may tell of the same one. Only this one can be sent again from here.
             let bubble = item.bubble(language)
-            if !messages.contains(where: { $0.isUser && $0.text == bubble.text && $0.deliveryState == bubble.deliveryState }) {
-                messages.append(bubble)
-            }
+            messages.removeAll { $0.isWaitingToBeSent && $0.commandId == nil && $0.text == bubble.text }
+            messages.append(bubble)
         }
         return messages
     }
 
     public func session(for cascadeId: String) -> WatchSessionSnapshot? {
-        displayedSessions.first(where: { $0.cascadeId == cascadeId })
-            ?? snapshot.sessions.first(where: { $0.cascadeId == cascadeId })
-            ?? guestSessions[cascadeId]
+        knownSession(cascadeId) ?? displayedSessions.first { $0.cascadeId == cascadeId }
     }
 
     public func isLoadingSessionDetail(for cascadeId: String) -> Bool {
@@ -761,155 +774,7 @@ public final class WatchAppStore {
         }
     }
 
-    // MARK: - Approval Actions (Whole-Command Guard + Wrist-Unlock Gate)
-
-    /// Approval action (`W08` Hold to allow): requires `approval.canAllowOnWatch`, a live end-to-end path,
-    /// AND an unlocked Apple Watch worn on wrist. Never queues via `transferUserInfo`.
-    /// After Allow, dismisses `activeApprovalSheet` and returns to wherever the user came from (`navigationPath` preserved).
-    public func approveCommand(_ approval: WatchPendingApproval) {
-        guard approval.canAllowOnWatch else {
-            WatchHaptics.failure()
-            showToast(PocketIonWords.approveOnIPhone(language))
-            return
-        }
-
-        let link = linkState(for: approval)
-        if !isVerificationMode && link.isBlockedForApproval {
-            WatchHaptics.failure()
-            showToast(link.blockedWords(language) ?? PocketIonWords.needsIPhoneToApprove(language))
-            return
-        }
-
-        guard !isAuthorizingApproval else { return }
-        isAuthorizingApproval = true
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let verified = await self.wristAuthorizer.verifyUnlockedOnWrist(
-                reason: approval.question(self.language)
-            )
-            guard verified else {
-                self.isAuthorizingApproval = false
-                WatchHaptics.failure()
-                self.showToast(PocketIonWords.unlockWatch(self.language))
-                return
-            }
-
-            let command = WatchRemoteCommand(
-                kind: .approveCommand,
-                cascadeId: approval.cascadeId,
-                stepIndex: approval.stepIndex,
-                approvalRequestId: approval.requestId,
-                approvalScope: .once,
-                confirmedByVoice: false,
-                wristVerified: true
-            )
-
-            if self.isVerificationMode {
-                self.isAuthorizingApproval = false
-                self.applyConfirmedApprovalLocally(approval)
-                return
-            }
-
-            let ack = await self.sendLiveCommandWithReply(command)
-            self.isAuthorizingApproval = false
-            if let updated = ack.updatedSnapshot {
-                self.applyReceivedSnapshot(updated)
-            }
-            guard ack.accepted else {
-                WatchHaptics.failure()
-                self.showToast(ack.reason ?? PocketIonWords.notSent(self.language))
-                return
-            }
-            self.applyConfirmedApprovalLocally(approval)
-        }
-    }
-
-    private func applyConfirmedApprovalLocally(_ approval: WatchPendingApproval) {
-        if let idx = snapshot.sessions.firstIndex(where: { $0.cascadeId == approval.cascadeId }) {
-            snapshot.sessions[idx].status = .running
-            snapshot.sessions[idx].currentStepIndex = min(
-                snapshot.sessions[idx].totalSteps,
-                approval.stepIndex + 1
-            )
-            snapshot.sessions[idx].statusSubtitle = "Step \(snapshot.sessions[idx].currentStepIndex) of \(snapshot.sessions[idx].totalSteps)"
-            snapshot.sessions[idx].pendingApproval = nil
-        }
-        let nextPending = snapshot.sessions.first(where: {
-            $0.status == .waitingApproval && $0.pendingApproval != nil
-        })?.pendingApproval
-        if snapshot.activeApproval?.id == approval.id || snapshot.activeApproval == nil {
-            snapshot.activeApproval = nextPending
-        }
-        let remainingWaiting = snapshot.sessions.filter { $0.status == .waitingApproval }.count
-        activeApprovalSheet = nil
-        WatchHaptics.success()
-        persistCachedSnapshot()
-        showToast(decided(PocketIonWords.allowed(language), waiting: remainingWaiting))
-    }
-
-    public func denyCommand(_ approval: WatchPendingApproval) {
-        let link = linkState(for: approval)
-        if !isVerificationMode && link.isBlockedForApproval {
-            WatchHaptics.failure()
-            showToast(link.blockedWords(language) ?? PocketIonWords.needsIPhoneToApprove(language))
-            return
-        }
-
-        let command = WatchRemoteCommand(
-            kind: .denyCommand,
-            cascadeId: approval.cascadeId,
-            stepIndex: approval.stepIndex,
-            approvalRequestId: approval.requestId
-        )
-
-        if isVerificationMode {
-            applyConfirmedDenialLocally(approval)
-            return
-        }
-
-        guard !isAuthorizingApproval else { return }
-        isAuthorizingApproval = true
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let ack = await self.sendLiveCommandWithReply(command)
-            self.isAuthorizingApproval = false
-            if let updated = ack.updatedSnapshot {
-                self.applyReceivedSnapshot(updated)
-            }
-            guard ack.accepted else {
-                WatchHaptics.failure()
-                self.showToast(ack.reason ?? PocketIonWords.notSent(self.language))
-                return
-            }
-            self.applyConfirmedDenialLocally(approval)
-        }
-    }
-
-    /// Allowed · 2 more waiting
-    private func decided(_ word: String, waiting: Int) -> String {
-        waiting > 0 ? "\(word) · \(PocketIonWords.moreWaiting(waiting, language))" : word
-    }
-
-    private func applyConfirmedDenialLocally(_ approval: WatchPendingApproval) {
-        if let idx = snapshot.sessions.firstIndex(where: { $0.cascadeId == approval.cascadeId }) {
-            snapshot.sessions[idx].status = .idle
-            snapshot.sessions[idx].statusSubtitle = "Denied"
-            snapshot.sessions[idx].pendingApproval = nil
-        }
-        let nextPending = snapshot.sessions.first(where: {
-            $0.status == .waitingApproval && $0.pendingApproval != nil
-        })?.pendingApproval
-        if snapshot.activeApproval?.id == approval.id || snapshot.activeApproval == nil {
-            snapshot.activeApproval = nextPending
-        }
-        let remainingWaiting = snapshot.sessions.filter { $0.status == .waitingApproval }.count
-        if navigationPath.last != .chat(cascadeId: approval.cascadeId) {
-            navigationPath = [.chat(cascadeId: approval.cascadeId)]
-        }
-        activeApprovalSheet = nil
-        persistCachedSnapshot()
-        showToast(decided(PocketIonWords.denied(language), waiting: remainingWaiting))
-    }
+    // MARK: - Plan & Changes Actions (Wrist-Unlock Gate). For one request see `WatchAppStore+Approval`.
 
     /// Approval action (`W04` Proceed on Implementation Plan): requires live path + unlocked Watch on wrist.
     public func proceedPlan(cascadeId: String, artifact: WatchArtifactSummarySnapshot) {
@@ -1183,11 +1048,7 @@ public final class WatchAppStore {
                     lastSnapshotAt: self.lastSnapshotAppliedAt,
                     now: Date()
                 ) else { continue }
-                self.requestRefreshFromPhone(
-                    userInitiated: false,
-                    allowColdWakeRetry: false,
-                    focusCascadeId: self.focusedCascadeId
-                )
+                self.requestRefreshFromPhone(userInitiated: false, focusCascadeId: self.focusedCascadeId)
             }
         }
     }
@@ -1275,13 +1136,14 @@ public final class WatchAppStore {
                     guard let self else { return }
                     self.isRefreshingFromPhone = false
                     self.isPhoneReachable = true
+                    if ack.accepted { self.coldWakeRetries = 0 }
                     if let updated = ack.updatedSnapshot {
                         self.applyReceivedSnapshot(updated, refetchesOpenChat: ack.sessionDetail == nil)
                         if let detail = ack.sessionDetail {
                             self.applyHydratedSessionDetail(detail, stamp: ack.detailStamp)
                         }
                     } else if !ack.accepted && allowColdWakeRetry {
-                        self.scheduleColdWakeRefreshRetry()
+                        self.scheduleColdWakeRefreshRetry(focusCascadeId: focusCascadeId)
                     }
                     self.refreshInitialSyncRunningState()
                 }
@@ -1319,7 +1181,13 @@ public final class WatchAppStore {
         #endif
     }
 
-    private func scheduleColdWakeRefreshRetry() {
+    /// The iPhone app was just started and has nothing to say yet. What the Watch shows stays until it has.
+    private func scheduleColdWakeRefreshRetry(focusCascadeId: String?) {
+        guard coldWakeRetries < Self.longestColdWakeInRetries else {
+            coldWakeRetries = 0
+            return
+        }
+        coldWakeRetries += 1
         refreshRetryTask?.cancel()
         isColdWakeRetryPending = true
         refreshInitialSyncRunningState()
@@ -1328,8 +1196,7 @@ public final class WatchAppStore {
             guard !Task.isCancelled, let self else { return }
             self.isColdWakeRetryPending = false
             self.refreshInitialSyncRunningState()
-            guard !self.hasSyncedFromPhone else { return }
-            self.requestRefreshFromPhone(userInitiated: false, allowColdWakeRetry: false)
+            self.requestRefreshFromPhone(userInitiated: false, focusCascadeId: focusCascadeId)
         }
     }
 
@@ -1502,6 +1369,11 @@ public final class WatchAppStore {
         persistCachedSnapshot()
     }
 
+    /// The last step of a conversation the Watch has seen.
+    func lastStepIndex(of cascadeId: String) -> Int? {
+        session(for: cascadeId).flatMap { displayedMessages(for: $0).compactMap(\.stepIndex).max() }
+    }
+
     /// Takes the echo back: the message stays on the Watch as queued or as "Not sent · Send again".
     func keepUnsentMessage(_ command: WatchRemoteCommand, as stage: WatchOutgoingStage) {
         let reason = PocketIonWords.forIPhone(language)
@@ -1513,13 +1385,15 @@ public final class WatchAppStore {
         keepMessages(queuedMessages + [WatchLocalQueuedMessage(
             commandId: command.id,
             cascadeId: cascadeId,
+            deviceId: session(for: cascadeId)?.hostId,
             isNewTask: false,
             title: session(for: cascadeId)?.title ?? "",
             text: text,
             createdAt: command.createdAt,
             stage: stage,
             rowReason: reason,
-            bubbleReason: reason
+            bubbleReason: reason,
+            lastStepIndex: lastStepIndex(of: cascadeId)
         )])
         let bubbleId = "sent-\(command.id)"
         if let idx = snapshot.sessions.firstIndex(where: { $0.cascadeId == cascadeId }) {
@@ -1667,7 +1541,7 @@ public final class WatchAppStore {
         guard !isVerificationMode else { return }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        if let data = try? encoder.encode(queuedMessages) {
+        if let data = try? encoder.encode(queuedMessages.worthKeeping) {
             UserDefaults.standard.set(data, forKey: Self.queuedMessagesDefaultsKey)
         }
     }
@@ -1678,7 +1552,7 @@ public final class WatchAppStore {
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return (try? decoder.decode([WatchLocalQueuedMessage].self, from: data)) ?? []
+        return ((try? decoder.decode([WatchLocalQueuedMessage].self, from: data)) ?? []).worthKeeping
     }
 
     private static let statusComplicationKind = "dev.antigravity.watch.status"

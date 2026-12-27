@@ -41,6 +41,7 @@ extension EnvironmentValues {
 public struct WatchHoldToSpeakButton<Label: View>: View {
     @Environment(WatchVoiceSession.self) private var voice: WatchVoiceSession?
     @Environment(\.watchFrameID) private var frameID
+    @Environment(\.watchLanguage) private var language
     @State private var width: CGFloat = 0
     @State private var isTouched = false
     @State private var isIgnored = false
@@ -70,15 +71,24 @@ public struct WatchHoldToSpeakButton<Label: View>: View {
     }
 
     public var body: some View {
-        Button {
-            // The finger has done it already. What is left is VoiceOver, Double Tap, and the page for dictation.
-            if voice?.usesDictation() == true {
-                if !isIgnored { voice?.activate(target) }
-            } else if !isTouched, Date().timeIntervalSince(lastTouch) > Self.tapEcho {
-                voice?.activate(target, frame: frameID, width: width)
+        Group {
+            // Never while you speak: the button would go from under the finger.
+            if let voice, voice.usesDictation(), !voice.isSpeaking {
+                // The iPhone can't hear. The system's page writes the words down, and says over them what they are for.
+                TextFieldLink(prompt: Text(PocketIonWords.sayWhat(language))) {
+                    touchableLabel
+                } onSubmit: { words in
+                    voice.onWords(target, words)
+                }
+            } else {
+                Button {
+                    // The finger has done it already. What is left is VoiceOver and Double Tap.
+                    guard !isTouched, Date().timeIntervalSince(lastTouch) > Self.tapEcho else { return }
+                    voice?.activate(target, frame: frameID, width: width)
+                } label: {
+                    touchableLabel
+                }
             }
-        } label: {
-            label.contentShape(Rectangle().inset(by: WatchPillMetrics.touchOutset))
         }
         .buttonStyle(WatchTactileButtonStyle())
         .watchTouch(
@@ -103,6 +113,10 @@ public struct WatchHoldToSpeakButton<Label: View>: View {
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
         .accessibilityLabel(accessibilityName)
         .accessibilityIdentifier(accessibilityId)
+    }
+
+    private var touchableLabel: some View {
+        label.contentShape(Rectangle().inset(by: WatchPillMetrics.touchOutset))
     }
 
     private func finishTouch() {
@@ -133,8 +147,17 @@ public struct WatchVoicePill: View {
     }
 
     public var body: some View {
-        WatchHoldToSpeakButton(target, accessibilityName: words, accessibilityId: accessibilityId) {
+        WatchHoldToSpeakButton(target, accessibilityName: spokenName, accessibilityId: accessibilityId) {
             WatchPillLabel(words, shortTitle: PocketIonWords.speak(language), systemName: "mic", isPrimary: isPrimary)
+        }
+    }
+
+    /// Nobody holds anything with VoiceOver.
+    private var spokenName: String {
+        switch target {
+        case .newTask: return PocketIonWords.newTaskByVoice(language)
+        case .reply: return PocketIonWords.replyByVoice(language)
+        case .answer: return words
         }
     }
 
@@ -245,7 +268,7 @@ struct WatchSoundBars: View {
     @State private var isGrown = false
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 20, paused: isSample || isFlat || scenePhase != .active)) { _ in
+        TimelineView(.animation(minimumInterval: 1 / WatchMotion.waveformFPS, paused: isSample || isFlat || scenePhase != .active)) { _ in
             let levels = meter.latest()
             HStack(spacing: WatchVoiceMetrics.barGap) {
                 ForEach((WatchSoundMeter.barCount - WatchVoiceMetrics.barsShown)..<WatchSoundMeter.barCount, id: \.self) { index in

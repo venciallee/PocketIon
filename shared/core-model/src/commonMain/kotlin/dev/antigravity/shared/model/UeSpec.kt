@@ -910,6 +910,24 @@ public object UeWords {
     public fun holdToAllow(language: AppLanguage): String = language.t("Hold to allow", "按住允许")
     /** The question over a command. Not: Approve command */
     public fun runThisCommand(language: AppLanguage): String = language.t("Run this command?", "运行此命令？")
+    /** The question over a file. Not: Approve file access */
+    public fun allowPath(language: AppLanguage): String = language.t("Allow access to this path?", "允许访问此路径？")
+    /** The question over a folder. Not: Approve folder access */
+    public fun allowFolder(language: AppLanguage): String = language.t("Allow access to this folder?", "允许访问此文件夹？")
+    /** The question over a page the agent wants to read. Not: Approve request */
+    public fun allowWebPage(language: AppLanguage): String = language.t("Allow fetching this URL?", "允许读取此网页？")
+    /** The question over what goes to a running command. Not: Approve input */
+    public fun allowInput(language: AppLanguage): String = language.t("Allow sending terminal input?", "允许发送终端输入？")
+    /** The question over a tool. Not: Approve tool call */
+    public fun allowTool(language: AppLanguage): String = language.t("Allow this MCP tool?", "允许使用此 MCP 工具？")
+    /** The question over files that leave the computer. Not: Approve upload */
+    public fun allowUpload(language: AppLanguage): String = language.t("Allow uploading files?", "允许上传文件？")
+    /** The question over a workflow. Not: Approve workflow */
+    public fun allowWorkflow(language: AppLanguage): String = language.t("Allow running workflow script?", "允许运行动态工作流脚本？")
+    /** The question over a deployment. Not: Approve deployment */
+    public fun allowDeployment(language: AppLanguage): String = language.t("Allow this deployment?", "允许执行部署？")
+    /** The question over what an extension does. Not: Approve extension */
+    public fun allowExtension(language: AppLanguage): String = language.t("Allow extension action?", "允许执行扩展操作？")
     /** A row that waits, where the computer’s name stands behind it. Not: Approve command */
     public fun approve(language: AppLanguage): String = language.t("Approve", "需要确认")
     /** The agent asks something. Not: Input needed */
@@ -928,6 +946,8 @@ public object UeWords {
     public fun fullReply(language: AppLanguage): String = language.t("Full reply", "完整回复")
     /** Opens it there. Not: Open on phone, Continue on iPhone */
     public fun onIPhone(language: AppLanguage): String = language.t("On iPhone", "在 iPhone 上看")
+    /** The same pill on a Watch too small for the sentence. Not: Phone */
+    public fun onIPhoneShort(language: AppLanguage): String = language.t("On iPhone", "去 iPhone")
     /** Where the Watch can’t show it. Not: Not supported */
     public fun onIPhoneOrMac(language: AppLanguage): String = language.t("On iPhone or Mac", "在 iPhone 或 Mac 上看")
     /** The name of the page before its title is there. Not: Chat, Session */
@@ -954,8 +974,6 @@ public object UeWords {
     public fun speechOffOnIPhone(language: AppLanguage): String = language.t("Speech is off on iPhone", "iPhone 未开启语音识别")
     /** The iPhone was restarted and not unlocked since. Not: Unlock your paired iPhone */
     public fun unlockIPhoneOnce(language: AppLanguage): String = language.t("Unlock iPhone once to reconnect.", "解锁一次 iPhone 即可重新连接。")
-    /** The Watch app is there, the iPhone app isn’t. Not: Companion app missing */
-    public fun installOnIPhone(language: AppLanguage): String = language.t("Install PocketIon on iPhone to sync.", "在 iPhone 上安装 PocketIon 以同步。")
     /** The button that sends what was said or typed. Not: Submit */
     public fun send(language: AppLanguage): String = language.t("Send", "发送")
     /** The button that goes back one page. Not: Return */
@@ -968,6 +986,10 @@ public object UeWords {
     public fun voiceMessage(language: AppLanguage): String = language.t("Voice message", "语音消息")
     /** The Watch’s microphone didn’t start. Not: Recording failed */
     public fun couldntRecord(language: AppLanguage): String = language.t("Couldn’t record", "无法录音")
+    /** The system’s dictation didn’t come up, without an iPhone. Not: Dictation unavailable */
+    public fun couldntDictate(language: AppLanguage): String = language.t("Couldn’t open dictation", "无法打开听写")
+    /** What VoiceOver adds to Hold to allow. Not: Long press */
+    public fun doubleTapAndHold(language: AppLanguage): String = language.t("Double-tap and hold", "双击并按住")
     /** The computer has the Allow. Not: Approved */
     public fun allowed(language: AppLanguage): String = language.t("Allowed", "已允许")
     /** The computer has the Deny. Not: Rejected */
@@ -1111,7 +1133,7 @@ public object UeWords {
     public fun targetProject(what: String, language: AppLanguage): String = language.t("Project, ${what}", "项目，${what}")
     /** Only read aloud, for the computer above the composer. what: its name. Not: The name alone */
     public fun targetComputer(what: String, language: AppLanguage): String = language.t("Computer, ${what}", "电脑，${what}")
-    /** What a turn took, on the Watch. what: 2m 4s. Not: Finished in, Duration */
+    /** What a turn took, on the Watch. what: 2m. Not: Finished in, Duration */
     public fun worked(what: String, language: AppLanguage): String = language.t("Worked ${what}", "工作了 ${what}")
     /** The step it is at. what: load test · 压测. Not: Executing */
     public fun runningWhat(what: String, language: AppLanguage): String = language.t("Running ${what}…", "正在运行${what}…")
@@ -1131,6 +1153,10 @@ public object UeWords {
     public fun youDenied(what: String, language: AppLanguage): String = language.t("You denied ${what}", "你拒绝了 ${what}")
     /** The question over a command on the Watch. what: the computer’s name. Not: Approve command, Allow execution */
     public fun runOn(what: String, language: AppLanguage): String = language.t("Run on ${what}?", "在 ${what} 上运行？")
+    /** The question over a download. what: the file’s name. Not: Approve download */
+    public fun allowDownload(what: String, language: AppLanguage): String = language.t("Allow downloading ${what}?", "允许下载 ${what}？")
+    /** The question over what the agent does in the browser. what: the site. Not: Approve browser action */
+    public fun allowBrowser(what: String, language: AppLanguage): String = language.t("Allow browser action on ${what}?", "允许在 ${what} 执行浏览器操作？")
     /** Between two numbers, 1 of 3. what: the second. Not: Step 1 / 3 */
     public fun outOf(what: String, language: AppLanguage): String = language.t(" of ${what}", "/${what}")
     /** How far the plan is. what: 1 of 3. Not: Step 1 of 3, Progress */

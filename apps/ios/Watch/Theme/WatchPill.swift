@@ -17,6 +17,8 @@ public enum WatchPillMetrics {
 
 /// The sentence, or its short form where the sentence has no room.
 struct WatchPillWords: View {
+    /// How large the text is, of the normal size.
+    @ScaledMetric(relativeTo: .caption2) private var percent: CGFloat = 100
     private let title: String
     private let shortTitle: String?
 
@@ -45,7 +47,8 @@ struct WatchPillWords: View {
         Text(text)
             .watchFont(.act, weight: .semibold)
             .lineLimit(1)
-            .minimumScaleFactor(WatchTypography.shrink)
+            // What is whole at the normal text size is whole at every size.
+            .minimumScaleFactor(min(WatchTypography.shrink, 100 / max(100, percent)))
     }
 }
 
@@ -93,6 +96,7 @@ public struct WatchPillLabel: View {
 /// The tapped pill of the control row: Review, On iPhone. Double Tap does the same when it is the thing to do.
 public struct WatchPill: View {
     private let title: String
+    private let shortTitle: String?
     private let systemName: String
     private let isPrimary: Bool
     private let accessibilityId: String
@@ -100,12 +104,14 @@ public struct WatchPill: View {
 
     public init(
         _ title: String,
+        shortTitle: String? = nil,
         systemName: String,
         isPrimary: Bool = false,
         accessibilityId: String,
         action: @escaping () -> Void
     ) {
         self.title = title
+        self.shortTitle = shortTitle
         self.systemName = systemName
         self.isPrimary = isPrimary
         self.accessibilityId = accessibilityId
@@ -114,10 +120,10 @@ public struct WatchPill: View {
 
     public var body: some View {
         Button(action: action) {
-            WatchPillLabel(title, systemName: systemName, isPrimary: isPrimary)
+            WatchPillLabel(title, shortTitle: shortTitle, systemName: systemName, isPrimary: isPrimary)
         }
         .buttonStyle(WatchTactileButtonStyle())
-        .watchPrimaryDoubleTap()
+        .watchPrimaryDoubleTap(enabled: isPrimary)
         .accessibilityLabel(title)
         .accessibilityIdentifier(accessibilityId)
     }

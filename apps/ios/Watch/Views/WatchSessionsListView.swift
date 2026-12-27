@@ -38,7 +38,7 @@ public struct WatchSessionsListView: View {
     private var rows: some View {
         let sessions = store.displayedSessions
         if sessions.isEmpty {
-            WatchMessageCard(heading: PocketIonWords.noActiveAgents(language), message: PocketIonWords.startOneByVoice(language))
+            nothingHere
                 .transition(.opacity)
         }
         LazyVStack(spacing: WatchMetrics.sibling) {
@@ -51,6 +51,16 @@ public struct WatchSessionsListView: View {
             }
         }
         .animation(WatchMotion.adaptive(WatchMotion.move, reduceMotion: reduceMotion), value: sessions.map(\.id))
+    }
+
+    /// A computer that refuses the sign-in says nothing about its agents, so that must not look like a quiet day.
+    @ViewBuilder
+    private var nothingHere: some View {
+        if store.homeLinkState == .signInNeeded {
+            WatchBeforeSyncCard(store: store, accessibilityId: "watch.home.syncNow")
+        } else {
+            WatchMessageCard(heading: PocketIonWords.noActiveAgents(language), message: PocketIonWords.startOneByVoice(language))
+        }
     }
 
     private func row(_ session: WatchSessionSnapshot) -> some View {
@@ -165,7 +175,6 @@ struct WatchBeforeSyncCard: View {
     private func message(isSignInNeeded: Bool) -> String {
         if isSignInNeeded { return PocketIonWords.openIPhoneToSignIn(language) }
         if store.phoneNeedsUnlockAfterReboot { return PocketIonWords.unlockIPhoneOnce(language) }
-        if store.isWatchSessionActivated, !store.isCompanionAppInstalled { return PocketIonWords.installOnIPhone(language) }
         return PocketIonWords.openIPhoneToSync(language)
     }
 }

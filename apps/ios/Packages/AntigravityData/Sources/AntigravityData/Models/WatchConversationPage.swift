@@ -81,6 +81,8 @@ public struct WatchConversationPage: Sendable, Equatable {
     public var control: Control = .reply
     /// Where to start reading. `nil` opens at the end.
     public var openingId: String?
+    /// The first message that hasn't been sent. The files belong to the reply before it.
+    public var firstWaitingId: String?
 }
 
 public extension WatchConversationPage {
@@ -91,14 +93,18 @@ public extension WatchConversationPage {
         answer: WatchQuestionAnswer? = nil
     ) {
         let answered = answer.flatMap { Self.isStillNews($0, among: messages) ? $0 : nil }
-        let isWaiting = session.status == .waitingApproval && answered == nil
-        let isRunning = session.status == .running || answered != nil
-        let question = isWaiting ? session.question : nil
+        // The iPhone may say that the question is gone before it says that the answer arrived. Until then nobody knows.
+        let asksSomething = session.question != nil || session.pendingApproval != nil
+        let unconfirmed = answer.flatMap { $0.isAnswered || asksSomething ? nil : $0.question }
+        let isWaiting = (session.status == .waitingApproval || unconfirmed != nil) && answered == nil
+        let isRunning = (session.status == .running && unconfirmed == nil) || answered != nil
+        let question = isWaiting ? session.question ?? unconfirmed : nil
         let need = isWaiting ? session.need ?? session.pendingApproval.map { _ in WatchNeed(kind: .approval) } : nil
 
         items = messages.map(Self.item)
         // What is still on its way from the Watch stays below everything the conversation says.
         let end = messages.lastIndex { !$0.isOnItsWay }.map { $0 + 1 } ?? 0
+        firstWaitingId = end < messages.count ? messages[end].id : nil
         let isReplyLast = end > 0 && !messages[end - 1].isUser
 
         var ending: [Item] = []
@@ -144,6 +150,8 @@ public extension WatchConversationPage {
         let asks = ending.first { ![ItemID.work, ItemID.problem].contains($0.id) }
         if let asks { return asks.id }
         if let last, !last.isUser { return last.id }
+        // What wasn't sent is at the very end, and is what the row on Home spoke of.
+        if last?.isWaitingToBeSent == true { return nil }
         return ending.first?.id
     }
 
@@ -174,7 +182,7 @@ public extension WatchConversationPage {
     private static func status(link: WatchLinkState, need: WatchNeed?) -> Head? {
         guard link.isOk else { return .cut(link) }
         switch need?.kind {
-        case .approval, .plan, .subagents: return need.map(Head.need)
+        case .approval, .plan, .subagents, .unnamed: return need.map(Head.need)
         case .question, .onComputer, nil: return nil
         }
     }
@@ -213,8 +221,11 @@ private extension WatchQuestionAnswer {
 }
 
 public extension WatchChatBubbleItem {
-    /// Said on the Watch, and not yet in the conversation.
-    var isOnItsWay: Bool { isUser && commandId != nil }
+    /// Said on the Watch or on the iPhone, and not yet in the conversation.
+    var isOnItsWay: Bool { isUser && (commandId != nil || isWaitingToBeSent) }
+
+    /// The iPhone has it, and the computer doesn't.
+    var isWaitingToBeSent: Bool { isUser && (deliveryState == .queued || deliveryState == .failed) }
 }
 
 public extension WatchSessionSnapshot {

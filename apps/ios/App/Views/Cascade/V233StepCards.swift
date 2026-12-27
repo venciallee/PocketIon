@@ -884,8 +884,8 @@ public struct StepInlineApprovalCardView: View {
             let isDir = requested.filePermission?.isDirectory ?? (step.type == .listDirectory)
             return CardDescriptor(
                 title: isDir
-                    ? lang.t("Allow access to this folder?", "允许访问此文件夹？")
-                    : lang.t("Allow access to this path?", "允许访问此路径？"),
+                    ? PocketIonWords.allowFolder(lang)
+                    : PocketIonWords.allowPath(lang),
                 detail: cleanedPath.isEmpty
                     ? lang.t("Confirm access to workspace or external file", "确认访问工作区或外部文件")
                     : cleanedPath,
@@ -901,7 +901,7 @@ public struct StepInlineApprovalCardView: View {
                 ?? requested.rawSummary
                 ?? lang.t("Allow agent to continue browser action", "允许 Agent 继续执行浏览器操作")
             return CardDescriptor(
-                title: lang.t("Allow browser action on \(domain)?", "允许在 \(domain) 执行浏览器操作？"),
+                title: PocketIonWords.allowBrowser(domain, lang),
                 detail: detail.isEmpty ? lang.t("Allow agent to continue browser action", "允许 Agent 继续执行浏览器操作") : detail,
                 riskNote: nil,
                 isMonospaced: requested.executeUrl?.url != nil,
@@ -912,7 +912,7 @@ public struct StepInlineApprovalCardView: View {
             let file = requested.downloadUrl?.fileName ?? "file"
             let origin = requested.downloadUrl?.origin ?? ""
             return CardDescriptor(
-                title: lang.t("Allow downloading \(file)?", "允许下载 \(file)？"),
+                title: PocketIonWords.allowDownload(file, lang),
                 detail: lang.t("From \(origin) → \(requested.downloadUrl?.destinationFolder ?? "~/Downloads")", "从 \(origin) → \(requested.downloadUrl?.destinationFolder ?? "~/Downloads")"),
                 riskNote: nil,
                 isMonospaced: true,
@@ -922,7 +922,7 @@ public struct StepInlineApprovalCardView: View {
         case .browserUpload:
             let files = requested.browserUpload?.fileNames.joined(separator: ", ") ?? "files"
             return CardDescriptor(
-                title: lang.t("Allow uploading files?", "允许上传文件？"),
+                title: PocketIonWords.allowUpload(lang),
                 detail: lang.t("Upload \(files) to \(requested.browserUpload?.origin ?? "site")", "上传 \(files) 至 \(requested.browserUpload?.origin ?? "站点")"),
                 riskNote: nil,
                 isMonospaced: false,
@@ -931,7 +931,7 @@ public struct StepInlineApprovalCardView: View {
             )
         case .workflowScript:
             return CardDescriptor(
-                title: lang.t("Allow running workflow script?", "允许运行动态工作流脚本？"),
+                title: PocketIonWords.allowWorkflow(lang),
                 detail: requested.workflowScript?.title ?? lang.t("Python orchestrator script", "Python 编排脚本"),
                 riskNote: nil,
                 isMonospaced: false,
@@ -946,7 +946,7 @@ public struct StepInlineApprovalCardView: View {
             let rawSubject = !rawTool.isEmpty ? rawTool : (requested.rawSummary ?? server)
             let mcpSubject = ApprovalDisplayFormatter.parseMCPToolSubject(target: rawSubject, serverHint: server)
             return CardDescriptor(
-                title: lang.t("Allow this MCP tool?", "允许使用此 MCP 工具？"),
+                title: PocketIonWords.allowTool(lang),
                 detail: mcpSubject.tool,
                 riskNote: nil,
                 isMonospaced: true,
@@ -957,7 +957,7 @@ public struct StepInlineApprovalCardView: View {
         case .sendCommandInput:
             let stdinText = requested.rawSummary ?? step.runCommand?.commandLine ?? lang.t("Send input to running terminal process", "向运行中的终端进程发送输入")
             return CardDescriptor(
-                title: lang.t("Allow sending terminal input?", "允许发送终端输入？"),
+                title: PocketIonWords.allowInput(lang),
                 detail: stdinText,
                 riskNote: nil,
                 isMonospaced: true,
@@ -967,7 +967,7 @@ public struct StepInlineApprovalCardView: View {
         case .readUrlContent:
             let rawUrl = requested.rawSummary?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return CardDescriptor(
-                title: lang.t("Allow fetching this URL?", "允许读取此网页？"),
+                title: PocketIonWords.allowWebPage(lang),
                 detail: rawUrl.isEmpty ? lang.t("Allow agent to fetch external web content", "允许 Agent 读取外部网页内容") : rawUrl,
                 riskNote: nil,
                 isMonospaced: !rawUrl.isEmpty,
@@ -976,7 +976,7 @@ public struct StepInlineApprovalCardView: View {
             )
         case .deploy:
             return CardDescriptor(
-                title: lang.t("Allow this deployment?", "允许执行部署？"),
+                title: PocketIonWords.allowDeployment(lang),
                 detail: requested.rawSummary ?? lang.t("Allow agent to proceed with deployment", "允许 Agent 执行部署"),
                 riskNote: nil,
                 isMonospaced: false,
@@ -985,7 +985,7 @@ public struct StepInlineApprovalCardView: View {
             )
         case .runExtensionCode:
             return CardDescriptor(
-                title: lang.t("Allow extension action?", "允许执行扩展操作？"),
+                title: PocketIonWords.allowExtension(lang),
                 detail: requested.rawSummary ?? lang.t("Allow agent to execute IDE extension action", "允许 Agent 执行 IDE 扩展操作"),
                 riskNote: nil,
                 isMonospaced: false,
@@ -1008,7 +1008,7 @@ public struct StepInlineApprovalCardView: View {
             if fallbackDetail.lowercased().hasPrefix("mcp:") {
                 let mcpSubject = ApprovalDisplayFormatter.parseMCPToolSubject(target: fallbackDetail)
                 return CardDescriptor(
-                    title: lang.t("Allow this MCP tool?", "允许使用此 MCP 工具？"),
+                    title: PocketIonWords.allowTool(lang),
                     detail: mcpSubject.tool,
                     riskNote: nil,
                     isMonospaced: true,

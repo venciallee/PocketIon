@@ -91,6 +91,30 @@ struct WatchOutboxTests {
         #expect([reply()].settled(with: snapshot(sessions: [session()]), .english).count == 1)
     }
 
+    @Test("The same words from before are another message, and another conversation with the title is not the new task")
+    func olderOnesDontCount() {
+        var again = reply(text: "Continue")
+        again.lastStepIndex = 7
+        func said(_ index: Int?) -> WatchChatBubbleItem {
+            WatchChatBubbleItem(id: "m", isUser: true, text: "Continue", stepIndex: index)
+        }
+        #expect([again].settled(with: snapshot(sessions: [session(messages: [said(3)])]), .english) == [again])
+        #expect([again].settled(with: snapshot(sessions: [session(messages: [said(8)])]), .english).isEmpty)
+        #expect([again].settled(with: snapshot(sessions: [session(messages: [said(nil)])]), .english).isEmpty)
+
+        var old = session("x", title: "Health check")
+        old.updatedAt = now.addingTimeInterval(-3_600)
+        #expect([task()].settled(with: snapshot(sessions: [old]), .english).count == 1)
+        old.updatedAt = now.addingTimeInterval(2)
+        #expect([task()].settled(with: snapshot(sessions: [old]), .english).isEmpty)
+    }
+
+    @Test("Didn't catch that is not kept when the app ends")
+    func notUnderstoodIsNotKept() {
+        let messages = [task("a", stage: .notUnderstood), task("b"), task("c", stage: .notSent)]
+        #expect(messages.worthKeeping.map(\.id) == ["b", "c"])
+    }
+
     @Test("Sound without words never matches a conversation")
     func soundStays() {
         let sound = task(text: "", stage: .transcribing)
@@ -115,6 +139,8 @@ struct WatchOutboxTests {
         #expect(answer.again().target == .answer(cascadeId: "cas-1", requestId: "req-1"))
         let kept = try JSONDecoder().decode(WatchLocalQueuedMessage.self, from: JSONEncoder().encode(answer))
         #expect(kept.target == answer.target)
+        answer.lastStepIndex = 4
+        #expect(try JSONDecoder().decode(WatchLocalQueuedMessage.self, from: JSONEncoder().encode(answer)).lastStepIndex == 4)
         #expect(reply().target == .reply(cascadeId: "cas-1") && task().target == .newTask(deviceId: nil))
     }
 
@@ -152,7 +178,7 @@ struct WatchLinkWordsTests {
 
     @Test("Every broken link that locks an approval says why")
     func everyLockHasAReason() {
-        for link in [WatchLinkState.phoneUnreachable, .phoneNoNetwork, .hostOffline(hostName: "Mac mini")] {
+        for link in [WatchLinkState.phoneUnreachable, .phoneNoNetwork, .hostOffline(hostName: "Mac mini"), .signInNeeded] {
             #expect(link.isBlockedForApproval)
             #expect(link.blockedWords(.english)?.isEmpty == false && link.blockedWords(.zhHans)?.isEmpty == false)
         }

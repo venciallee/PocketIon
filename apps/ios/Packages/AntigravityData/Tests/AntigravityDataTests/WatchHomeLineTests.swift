@@ -68,6 +68,20 @@ struct WatchHomeLineTests {
         #expect(line("fix", link: .phoneUnreachable).words == "Done")
     }
 
+    @Test("A refused sign-in is said, and never looks offline, cached or empty")
+    func signIn() {
+        let running = line("dark", link: .signInNeeded)
+        #expect(running.words == "Sign in needed" && running.tone == .coral && !running.isLocked)
+        #expect(line("add", link: .signInNeeded).isLocked)
+        #expect(line("fix", link: .signInNeeded).words == "Done")
+    }
+
+    @Test("What nobody has named yet is not called an approval")
+    func unnamed() {
+        let line = line("add") { $0.need = nil; $0.pendingApproval = nil }
+        #expect(line.words == "Needs you" && line.since == nil && line.tone == .amber)
+    }
+
     @Test("While the chosen computer is offline, a row from another one names it")
     func elsewhereWhileOffline() {
         let line = line("dark")
@@ -110,6 +124,7 @@ struct WatchSampleSceneTests {
     @Test("Every board of Home, voice, Computers and approvals has one", arguments: [
         "home", "home-connected", "home-switched", "home-all-hosts", "home-empty", "home-sent", "home-host-offline",
         "home-no-iphone", "home-no-network", "home-first-sync", "home-first-sync-busy", "home-sign-in",
+        "home-refused", "home-refused-empty",
         "voice", "voice-listening", "voice-cancel", "voice-tap",
         "devices", "devices-no-iphone", "devices-no-network",
         "approve", "approve-hold", "approve-risk", "approve-long", "approve-blocked", "approve-blocked-network",

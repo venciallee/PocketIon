@@ -326,6 +326,7 @@ struct WatchCutLine: View {
     private var words: String {
         switch link {
         case .hostOffline(let name): return PocketIonWords.whatOffline(name, language)
+        case .signInNeeded: return PocketIonWords.signInNeeded(language)
         case .phoneNoNetwork: return PocketIonWords.noNetwork(language)
         case .phoneUnreachable, .ok: return PocketIonWords.cached(language)
         }
@@ -333,7 +334,7 @@ struct WatchCutLine: View {
 
     @ViewBuilder private var sign: some View {
         switch link {
-        case .hostOffline: WatchStatusDot(color: WatchTheme.coral, size: WatchChatMetrics.dot)
+        case .hostOffline, .signInNeeded: WatchStatusDot(color: WatchTheme.coral, size: WatchChatMetrics.dot)
         case .phoneNoNetwork: WatchCutSign(link: link)
         case .phoneUnreachable, .ok: WatchTurningRing(tint: WatchTheme.greyDot, turns: false)
         }

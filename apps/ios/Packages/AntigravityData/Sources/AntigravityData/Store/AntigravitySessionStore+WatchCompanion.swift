@@ -79,7 +79,14 @@ extension AntigravitySessionStore {
     func prepareWatchRead(of summary: CascadeSummary) async -> WatchDetailFailure? {
         guard isDeviceNetworkReachable else { return .phoneOffline }
         guard hasPairedBackend else { return .temporary }
-        guard isSummaryHostOnline(summary) else { return .hostOffline }
+        guard isSummaryHostOnline(summary) else {
+            let scope: AgentsHostFilterScope = summary.isCloud
+                ? .antigravityCloud
+                : .localHost(
+                    id: summary.originInstanceUuid ?? activeHost.instanceId, name: summary.originHostName ?? activeHost.hostname
+                )
+            return isSignInRefused(by: scope) ? .signInRequired : .hostOffline
+        }
         if isNetworkingSuspended {
             await ensureBackgroundActionTransportReady(reason: "watch-detail")
         }
@@ -335,6 +342,15 @@ extension AntigravitySessionStore {
         }
     }
 
+    /// Everything stored is loaded and the computer was asked once, whatever it said. Before that the lists are empty and
+    /// every computer looks offline, which is no news for the Watch.
+    public var isReadyForWatch: Bool {
+        isVerificationMode || (isLaunchDataReady && isInitialSessionCheckComplete && !isConnectingToBackend)
+    }
+
+    /// How a message from the Watch is named here and on the computer.
+    public static func watchMessageId(_ commandId: String) -> String { "watch-\(commandId)" }
+
     /// Sends a Watch reply without touching the conversation, draft or attachments open on iPhone.
     /// Returns `false` when nothing was sent or queued.
     public func sendReplyFromWatch(_ text: String, to cascadeId: String, messageId: String) -> Bool {
@@ -344,7 +360,7 @@ extension AntigravitySessionStore {
               SlashCommandItem.matchImmediateClientAction(for: trimmed) == nil else {
             return false
         }
-        let clientMessageId = "watch-\(messageId)"
+        let clientMessageId = Self.watchMessageId(messageId)
         // Delivered twice, live and queued: the first one is already on its way.
         if inFlightClientMessageIds.contains(clientMessageId) { return true }
         let isOpenOnPhone = activeCascadeId == cascadeId

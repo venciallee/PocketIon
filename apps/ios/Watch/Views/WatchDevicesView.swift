@@ -139,8 +139,11 @@ public struct WatchDevicesView: View {
             return (ago(.line).map { PocketIonWords.onlineAgo($0, language) } ?? PocketIonWords.online(language), WatchTheme.soft)
         case .phoneUnreachable:
             return (PocketIonWords.offline(language), WatchTheme.soft)
-        case .ok, .hostOffline:
-            guard device.isOnline else { return (PocketIonWords.offline(language), WatchTheme.coral) }
+        case .ok, .hostOffline, .signInNeeded:
+            guard device.isOnline else {
+                let isRefused = device.needsSignIn == true
+                return (isRefused ? PocketIonWords.signInNeeded(language) : PocketIonWords.offline(language), WatchTheme.coral)
+            }
             let words = device.runningCount > 0
                 ? PocketIonWords.running(device.runningCount, language)
                 : (isCloud ? PocketIonWords.cloudAlwaysOn(language) : PocketIonWords.online(language))

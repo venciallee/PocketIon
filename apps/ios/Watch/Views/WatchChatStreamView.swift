@@ -29,7 +29,7 @@ public struct WatchChatStreamView: View {
         .onAppear {
             let isMoving = session.map { [.running, .waitingApproval].contains($0.status) } ?? true
             guard isMoving || Date().timeIntervalSince(store.lastSnapshotAppliedAt) >= Self.freshFor else { return }
-            store.requestRefreshFromPhone(userInitiated: false, allowColdWakeRetry: false, focusCascadeId: cascadeId)
+            store.requestRefreshFromPhone(userInitiated: false, focusCascadeId: cascadeId)
         }
     }
 }
@@ -155,13 +155,14 @@ private struct WatchConversationView: View {
                     WatchEarlierRow(store: store, cascadeId: cascadeId)
                 }
                 ForEach(Array(page.items.enumerated()), id: \.element.id) { index, item in
+                    if item.id == page.firstWaitingId, let files = page.files { fileCards(files) }
                     WatchChatItemView(content: item.content, store: store, cascadeId: cascadeId, told: told, onTap: tapCard)
                         .background { if isOpening, item.id == page.openingId { openingReader } }
                         .padding(.top, page.beginsTurn(at: index) ? WatchChatMetrics.turnGap : 0)
                         .modifier(WatchFadeIn(isNew: !isOpening && transcript?.lastChange == .earlier))
                         .transition(settling)
                 }
-                if let files = page.files { fileCards(files) }
+                if page.firstWaitingId == nil, let files = page.files { fileCards(files) }
                 if let live = page.live { WatchLiveLine(live: live, progress: page.progress) }
                 if !session.hasHydratedDetails, !isLoading, let failure = store.detailFailureByCascadeId[cascadeId] {
                     retryLine(failure)
@@ -360,7 +361,8 @@ private struct WatchConversationControl: View {
             }
         case .onIPhone:
             WatchPill(
-                PocketIonWords.onIPhone(language), systemName: "iphone", isPrimary: true, accessibilityId: "watch.chat.onIPhone"
+                PocketIonWords.onIPhone(language), shortTitle: PocketIonWords.onIPhoneShort(language),
+                systemName: "iphone", isPrimary: true, accessibilityId: "watch.chat.onIPhone"
             ) {
                 store.openOnPhone(cascadeId: cascadeId, target: .chat)
             }

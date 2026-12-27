@@ -776,6 +776,10 @@ private struct WatchHostConnectivitySyncModifier: ViewModifier {
                 LiveActivityCoordinator.shared.sync(with: store)
                 WatchConnectivityBridge.shared.sync(with: store)
             }
+            .onChange(of: store.signInRefusedHostId) { _, _ in
+                guard !isVerifyMode else { return }
+                WatchConnectivityBridge.shared.sync(with: store)
+            }
             .onChange(of: store.isDeviceNetworkReachable) { _, _ in
                 guard !isVerifyMode else { return }
                 LiveActivityCoordinator.shared.sync(with: store)

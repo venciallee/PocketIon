@@ -39,13 +39,15 @@ public actor WatchVoiceEngine {
     private static let bitRate = 16_000
     private static let meterInterval = Duration.milliseconds(60)
 
-    public nonisolated let meter = WatchSoundMeter()
+    private let meter: WatchSoundMeter
     private var recorder: AVAudioRecorder?
     private var metering: Task<Void, Never>?
     /// Finished, and waiting for the finger to send it or throw it away.
     private var finished: URL?
 
-    public init() {}
+    public init(meter: WatchSoundMeter) {
+        self.meter = meter
+    }
 
     public nonisolated static var permission: AVAudioApplication.recordPermission {
         AVAudioApplication.shared.recordPermission
@@ -139,18 +141,24 @@ public actor WatchVoiceEngine {
 /// The system's own page for speaking and typing, for when the iPhone can't hear.
 @MainActor
 public enum WatchSystemDictation {
-    /// `nil` when it was closed without words.
-    public static func present() async -> String? {
+    public enum Outcome: Equatable, Sendable {
+        case said(String)
+        /// Closed without words.
+        case closed
+        case couldntOpen
+    }
+
+    public static func present() async -> Outcome {
         #if os(watchOS)
-        guard let controller = WKApplication.shared().visibleInterfaceController else { return nil }
+        guard let controller = WKApplication.shared().visibleInterfaceController else { return .couldntOpen }
         return await withCheckedContinuation { continuation in
             controller.presentTextInputController(withSuggestions: nil, allowedInputMode: .plain) { results in
                 let text = (results as? [String])?.first?.trimmingCharacters(in: .whitespacesAndNewlines)
-                continuation.resume(returning: text?.isEmpty == false ? text : nil)
+                continuation.resume(returning: text.flatMap { $0.isEmpty ? nil : .said($0) } ?? .closed)
             }
         }
         #else
-        return nil
+        return .couldntOpen
         #endif
     }
 }

@@ -742,6 +742,15 @@ That is iPhone. Android has the ripple.
 | iPhone has no network | iPhone 无网络 | Over a locked button | Offline |
 | Hold to allow | 按住允许 | The Watch allows only what is held | Allow, Tap to approve |
 | Run this command? | 运行此命令？ | The question over a command | Approve command |
+| Allow access to this path? | 允许访问此路径？ | The question over a file | Approve file access |
+| Allow access to this folder? | 允许访问此文件夹？ | The question over a folder | Approve folder access |
+| Allow fetching this URL? | 允许读取此网页？ | The question over a page the agent wants to read | Approve request |
+| Allow sending terminal input? | 允许发送终端输入？ | The question over what goes to a running command | Approve input |
+| Allow this MCP tool? | 允许使用此 MCP 工具？ | The question over a tool | Approve tool call |
+| Allow uploading files? | 允许上传文件？ | The question over files that leave the computer | Approve upload |
+| Allow running workflow script? | 允许运行动态工作流脚本？ | The question over a workflow | Approve workflow |
+| Allow this deployment? | 允许执行部署？ | The question over a deployment | Approve deployment |
+| Allow extension action? | 允许执行扩展操作？ | The question over what an extension does | Approve extension |
 | Approve | 需要确认 | A row that waits, where the computer’s name stands behind it | Approve command |
 | Question | 问题 | The agent asks something | Input needed |
 | Plan to review | 待审阅的计划 | The agent waits for a word on its plan | Plan review |
@@ -751,6 +760,7 @@ That is iPhone. Android has the ripple.
 | Working… | 正在工作… | The agent works and hasn’t said on what | Running, Thinking |
 | Full reply | 完整回复 | The rest of a long answer | Show more, Read more |
 | On iPhone | 在 iPhone 上看 | Opens it there | Open on phone, Continue on iPhone |
+| On iPhone | 去 iPhone | The same pill on a Watch too small for the sentence | Phone |
 | On iPhone or Mac | 在 iPhone 或 Mac 上看 | Where the Watch can’t show it | Not supported |
 | Conversation | 对话 | The name of the page before its title is there | Chat, Session |
 | Can’t show this one | 无法显示这个对话 | The iPhone doesn’t have it. Heading | Session unavailable |
@@ -764,13 +774,14 @@ That is iPhone. Android has the ripple.
 | Turn it on in the Watch’s Settings. | 在手表的“设置”中打开。 | The line under it | Grant access |
 | Speech is off on iPhone | iPhone 未开启语音识别 | The iPhone may not write it down | Not authorized |
 | Unlock iPhone once to reconnect. | 解锁一次 iPhone 即可重新连接。 | The iPhone was restarted and not unlocked since | Unlock your paired iPhone |
-| Install PocketIon on iPhone to sync. | 在 iPhone 上安装 PocketIon 以同步。 | The Watch app is there, the iPhone app isn’t | Companion app missing |
 | Send | 发送 | The button that sends what was said or typed | Submit |
 | Back | 返回 | The button that goes back one page | Return |
 | New task by voice | 用语音新建任务 | What VoiceOver says for the mic on the Watch’s Home | Speak, new voice task |
 | Reply by voice | 用语音回复 | What VoiceOver says for the mic in a conversation on the Watch | Dictate |
 | Voice message | 语音消息 | A recording that waits and has no words yet | Audio |
 | Couldn’t record | 无法录音 | The Watch’s microphone didn’t start | Recording failed |
+| Couldn’t open dictation | 无法打开听写 | The system’s dictation didn’t come up, without an iPhone | Dictation unavailable |
+| Double-tap and hold | 双击并按住 | What VoiceOver adds to Hold to allow | Long press |
 | Allowed | 已允许 | The computer has the Allow | Approved |
 | Denied | 已拒绝 | The computer has the Deny | Rejected |
 | Approve it on iPhone | 在 iPhone 上允许 | A command that isn’t wholly readable on the Watch | Open on iPhone to approve |
@@ -826,7 +837,7 @@ That is iPhone. Android has the ripple.
 | {what}, folder | {what}，文件夹 | A chip, only read aloud. what: its name | Directory |
 | Project, {what} | 项目，{what} | Only read aloud, for the project above the composer. what: its name, or No project · 无项目 | The name alone |
 | Computer, {what} | 电脑，{what} | Only read aloud, for the computer above the composer. what: its name | The name alone |
-| Worked {what} | 工作了 {what} | What a turn took, on the Watch. what: 2m 4s | Finished in, Duration |
+| Worked {what} | 工作了 {what} | What a turn took, on the Watch. what: 2m | Finished in, Duration |
 | Running {what}… | 正在运行{what}… | The step it is at. what: load test · 压测 | Executing |
 | To {what} | 发给 {what} | Who hears it, while you speak. what: the conversation’s title | Recipient, Target |
 | On {what} | 在 {what} 上 | Where a new task runs, while you speak. what: the computer’s name | Host |
@@ -836,6 +847,8 @@ That is iPhone. Android has the ripple.
 | You allowed {what} | 你允许了 {what} | What you did, in the conversation. what: the command | Approved |
 | You denied {what} | 你拒绝了 {what} | What you did, in the conversation. what: the command | Rejected |
 | Run on {what}? | 在 {what} 上运行？ | The question over a command on the Watch. what: the computer’s name | Approve command, Allow execution |
+| Allow downloading {what}? | 允许下载 {what}？ | The question over a download. what: the file’s name | Approve download |
+| Allow browser action on {what}? | 允许在 {what} 执行浏览器操作？ | The question over what the agent does in the browser. what: the site | Approve browser action |
 |  of {what} | /{what} | Between two numbers, 1 of 3. what: the second | Step 1 / 3 |
 | {what} done | 已完成 {what} | How far the plan is. what: 1 of 3 | Step 1 of 3, Progress |
 | Stopped after {what} | 工作 {what} 后停止 | A turn that was ended. what: 12s | Cancelled, Aborted |

@@ -592,7 +592,7 @@ public enum ApprovalDisplayFormatter: Sendable {
         case "read_file":
             return language.t("Allow read access to this path?", "允许读取此路径？")
         case "list_dir":
-            return language.t("Allow access to this folder?", "允许访问此文件夹？")
+            return PocketIonWords.allowFolder(language)
         case "delete_file":
             return language.t("Allow deleting this path?", "允许删除此路径？")
         case "create_directory":
@@ -600,9 +600,9 @@ public enum ApprovalDisplayFormatter: Sendable {
         case "unsandboxed":
             return language.t("Allow running outside sandbox?", "允许在沙箱外运行此命令？")
         case "command":
-            return language.t("Run this command?", "运行此命令？")
+            return PocketIonWords.runThisCommand(language)
         case "mcp", "mcp_tool", "use_mcp_tool", "mcp_tool_call":
-            return language.t("Allow this MCP tool?", "允许使用此 MCP 工具？")
+            return PocketIonWords.allowTool(language)
         default:
             let desc = fallbackDescription?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if !desc.isEmpty {

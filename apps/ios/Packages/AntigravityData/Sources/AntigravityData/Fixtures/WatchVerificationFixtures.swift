@@ -262,7 +262,7 @@ public enum WatchVerificationFixtures {
         )
     }
 
-    /// Non-command approval fixture (e.g. file permission or question) -> never offers Allow on Watch.
+    /// A tool, whose arguments the Watch doesn't show -> never offers Allow on Watch.
     public static func makeNonCommandPendingApproval() -> WatchPendingApproval {
         WatchPendingApproval(
             id: "approval-non-command-step5",
@@ -270,10 +270,33 @@ public enum WatchVerificationFixtures {
             cascadeTitle: "Add rate limiter",
             stepIndex: 5,
             totalSteps: 7,
-            promptTitle: "Allow access to file?",
-            commandLine: "Read /Users/dev/ledger-svc/config/staging.yaml",
+            promptTitle: "Approval required",
+            commandLine: "create_issue",
             isWholeCommand: false,
-            hostName: "MacBook Pro"
+            hostName: "MacBook Pro",
+            subject: WatchAskSubject(kind: .tool)
+        )
+    }
+
+    /// What can be allowed on the Watch besides a command, because all of it is on the screen.
+    public static func makeWholeAsk(_ kind: WatchAskKind) -> WatchPendingApproval {
+        let (text, name): (String, String?) = switch kind {
+        case .folder: ("~/code/shared-lib", nil)
+        case .webPage: ("docs.github.com/rest", nil)
+        case .download: ("staging.test\n→ ~/Downloads", "trace.zip")
+        default: ("~/.config/app.yaml", nil)
+        }
+        return WatchPendingApproval(
+            id: "approval-\(kind.rawValue)-step5",
+            cascadeId: rateLimiterCascadeId,
+            cascadeTitle: "Add rate limiter",
+            stepIndex: 5,
+            totalSteps: 7,
+            promptTitle: "Approval required",
+            commandLine: text,
+            isWholeCommand: false,
+            hostName: "MacBook Pro",
+            subject: WatchAskSubject(kind: kind, name: name, isWhole: true)
         )
     }
 
