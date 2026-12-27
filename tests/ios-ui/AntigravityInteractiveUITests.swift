@@ -4795,7 +4795,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
     /// Taps `+` and waits for the Add Context menu. A tap that lands while Home is still settling
     /// after a host or project switch is sometimes dropped (Batch #40), so it retries a few times.
     @discardableResult
-    private func openAddContextMenu(_ button: XCUIElement, in app: XCUIApplication) -> Bool {
+    func openAddContextMenu(_ button: XCUIElement, in app: XCUIApplication) -> Bool {
         let menu = app.descendants(matching: .any)[PocketIonAccessibilityID.AddContext.liveMenu].firstMatch
         for _ in 0..<3 {
             button.tap()
