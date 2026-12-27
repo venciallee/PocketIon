@@ -32,12 +32,14 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.SheetListScope
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.ConversationPlace
+import dev.antigravity.shared.model.RunCommandPayload
 import dev.antigravity.shared.model.UeSpec
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -119,6 +121,15 @@ internal fun SheetFolderRow(title: String, path: String) {
     )
 }
 
+/**
+ * What a list shows of a text, one block after the other. A selection can't go from one block to the next, and thousands of
+ * lines in one would make the sheet stutter.
+ */
+internal fun blocksOfLines(text: String): List<String> =
+    RunCommandPayload.splitOutputLines(text).chunked(LINES_PER_BLOCK).map { it.joinToString("\n") }
+
+private const val LINES_PER_BLOCK = 200
+
 /** A command or its output in a box, with Copy at the right of its title. */
 internal fun SheetListScope.codeBlock(
     title: String,
@@ -130,9 +141,11 @@ internal fun SheetListScope.codeBlock(
     /** There is nothing yet, and nothing to copy. */
     isPlaceholder: Boolean = false,
 ) {
+    val blocks = blocksOfLines(text).ifEmpty { listOf(text) }
     section(
         title = title,
         key = copyTag,
+        isOneText = true,
         isCode = true,
         trailing = if (isPlaceholder) {
             null
@@ -140,7 +153,9 @@ internal fun SheetListScope.codeBlock(
             { SheetCopyButton(what = title, isCopied = copied.key == copyTag, tag = copyTag) { copied.copy(copyTag, text) } }
         },
     ) {
-        item(key = "text") { SheetCode(text, isCommand, isPlaceholder) }
+        items(blocks.withIndex().toList(), key = { it.index }) { (index, block) ->
+            SheetCode(block, isCommand, isPlaceholder, isFirst = index == 0, isLast = index == blocks.lastIndex)
+        }
     }
 }
 
@@ -173,8 +188,9 @@ internal fun SheetCopyButton(what: String, isCopied: Boolean, tag: String, onCop
 }
 
 @Composable
-private fun SheetCode(text: String, isCommand: Boolean, isPlaceholder: Boolean) {
+private fun SheetCode(text: String, isCommand: Boolean, isPlaceholder: Boolean, isFirst: Boolean, isLast: Boolean) {
     val style = LocalPocketIonStyle.current
+    val spacing = style.spacing
     val colors = style.colors
     val shown = if (isCommand) {
         remember(text, colors) {
@@ -194,7 +210,10 @@ private fun SheetCode(text: String, isCommand: Boolean, isPlaceholder: Boolean) 
             text = shown,
             style = style.typography.mono,
             color = if (isPlaceholder) colors.inkSecondary else colors.inkReading,
-            modifier = Modifier.fillMaxWidth().padding(style.spacing.s16),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = spacing.s16)
+                .padding(top = if (isFirst) spacing.s16 else 0.dp, bottom = if (isLast) spacing.s16 else 0.dp),
         )
     }
 }

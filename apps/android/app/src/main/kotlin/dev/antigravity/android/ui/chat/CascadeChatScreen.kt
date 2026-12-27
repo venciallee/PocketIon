@@ -6447,9 +6447,10 @@ fun CascadeChatScreen(
         )
     }
 
-    toolDetailsStep?.let { step ->
+    toolDetailsStep?.let { opened ->
         ToolDetailsBottomSheet(
-            step = step,
+            // It may still run: what comes back while the sheet is open is shown in it.
+            step = remember(chatState.activeSteps, opened) { chatState.activeSteps.lastOrNull { it.id == opened.id } ?: opened },
             workspacePath = activeSummary?.workspaceUri,
             onDismiss = { toolDetailsStep = null },
         )
