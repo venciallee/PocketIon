@@ -1,11 +1,15 @@
 package dev.antigravity.android.ui.automations
 
+import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.AutomationClock
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationListPresentation
+import dev.antigravity.shared.model.AutomationScheduleWords
 import dev.antigravity.shared.model.AutomationSectionKind
+import dev.antigravity.shared.model.ZoneClock
+import dev.antigravity.shared.model.zoneId
 import dev.antigravity.shared.protocol.DirectOnePlatformCodec
 import java.util.TimeZone
-import kotlin.math.abs
 
 /** How often an automation runs. [wire] is the word the shared store keeps for it. */
 internal enum class AutomationCadence(val wire: String) {
@@ -28,9 +32,13 @@ internal data class AutomationSchedule(
     /** `CRON_TZ` of the automation; the phone's own zone for a new one. */
     val zoneId: String = TimeZone.getDefault().id,
 ) : java.io.Serializable {
-    /** `9:15 AM`, or only `:15` for a run every hour. */
+    /** `9:15 AM`, or only `:15` for a run every hour. This is what the store keeps. */
     val timeLabel: String
-        get() = if (cadence == AutomationCadence.HOURLY) minuteLabel(minute) else formatTime(hour, minute)
+        get() = timeLabel(AppLanguage.ENGLISH)
+
+    /** The same for the form, in the language of the app. */
+    fun timeLabel(language: AppLanguage): String =
+        if (cadence == AutomationCadence.HOURLY) minuteLabel(minute) else AutomationClock.PAGE.time(hour, minute, language)
 
     fun toCron(): String? {
         val fields = when (cadence) {
@@ -52,15 +60,17 @@ internal data class AutomationSchedule(
 
         fun of(automation: AutomationItem): AutomationSchedule =
             if (automation.cronExpression.isNotBlank()) {
-                fromCron(automation.cronExpression)
+                fromCron(automation.cronExpression, automation.zoneId)
             } else {
                 fromLabels(automation.repeatsLabel, automation.timeLabel)
             }
 
-        fun fromCron(cron: String): AutomationSchedule {
+        /** [knownZone] is the zone of a schedule that doesn't name one itself. */
+        fun fromCron(cron: String, knownZone: String? = null): AutomationSchedule {
             val tokens = cron.trim().split(Regex("\\s+"))
             val prefix = ZONE_PREFIXES.firstOrNull { tokens.first().startsWith(it) }
-            val zone = prefix?.let { tokens.first().removePrefix(it) }?.takeIf { it.isNotEmpty() } ?: TimeZone.getDefault().id
+            val zone = prefix?.let { tokens.first().removePrefix(it) }?.takeIf { it.isNotEmpty() }
+                ?: knownZone ?: TimeZone.getDefault().id
             val fields = if (prefix != null) tokens.drop(1) else tokens
             val custom = AutomationSchedule(cadence = null, zoneId = zone)
             if (fields.size != CRON_FIELD_COUNT || fields[2] != "*" || fields[3] != "*") return custom
@@ -106,12 +116,6 @@ internal data class AutomationSchedule(
         }
 
         fun minuteLabel(minute: Int): String = ":${minute.toString().padStart(2, '0')}"
-
-        fun formatTime(hour: Int, minute: Int): String {
-            val half = if (hour < 12) "AM" else "PM"
-            val shown = if (hour % 12 == 0) 12 else hour % 12
-            return "$shown:${minute.toString().padStart(2, '0')} $half"
-        }
     }
 }
 
@@ -126,12 +130,14 @@ internal fun automationMinuteChoices(schedule: AutomationSchedule): List<Int> =
     (listOf(0, 15, 30, 45) + schedule.minute).distinct().sorted()
 
 /** `GMT+8`, `GMT+5:30`, `GMT-3`. */
-internal fun shortZoneLabel(zoneId: String, atEpochMs: Long): String {
-    val minutes = TimeZone.getTimeZone(zoneId).getOffset(atEpochMs) / 60_000
-    val sign = if (minutes < 0) "-" else "+"
-    val rest = abs(minutes) % 60
-    val tail = if (rest == 0) "" else ":${rest.toString().padStart(2, '0')}"
-    return "GMT$sign${abs(minutes) / 60}$tail"
+internal fun shortZoneLabel(zoneId: String, atEpochMs: Long): String =
+    AutomationScheduleWords.zone(zoneClock(zoneId)(atEpochMs / 1_000))
+
+/** The clocks of [zoneId], or the phone's own for none and for one the phone doesn't know. Java would take GMT for that one. */
+internal fun zoneClock(zoneId: String?): ZoneClock {
+    val known = zoneId?.let { TimeZone.getTimeZone(it) }?.takeIf { it.id != "GMT" || zoneId == "GMT" }
+    val zone = known ?: TimeZone.getDefault()
+    return { epochSeconds -> zone.getOffset(epochSeconds * 1_000) / 1_000 }
 }
 
 private const val AUTOMATION_NAME_MAX_LENGTH = 48

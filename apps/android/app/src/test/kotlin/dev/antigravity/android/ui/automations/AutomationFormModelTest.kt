@@ -1,10 +1,12 @@
 package dev.antigravity.android.ui.automations
 
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationProjectChange
 import dev.antigravity.shared.model.AutomationSectionKind
 import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.protocol.DirectOnePlatformCodec
+import java.util.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -89,14 +91,45 @@ class AutomationFormModelTest {
 
     @Test
     fun `times read and write as twelve hours`() {
-        assertEquals("12:00 AM", AutomationSchedule.formatTime(0, 0))
-        assertEquals("12:05 PM", AutomationSchedule.formatTime(12, 5))
-        assertEquals("9:00 AM", AutomationSchedule.formatTime(9, 0))
+        fun label(hour: Int, minute: Int) = AutomationSchedule(AutomationCadence.DAILY, hour, minute, zoneId = zone).timeLabel
+        assertEquals("12:00 AM", label(0, 0))
+        assertEquals("12:05 PM", label(12, 5))
+        assertEquals("9:00 AM", label(9, 0))
         assertEquals(0 to 0, AutomationSchedule.parseTime("12:00 AM"))
         assertEquals(12 to 5, AutomationSchedule.parseTime("12:05 pm"))
         assertEquals(21 to 40, AutomationSchedule.parseTime("21:40"))
         assertNull(AutomationSchedule.parseTime("25:00"))
         assertNull(AutomationSchedule.parseTime("soon"))
+    }
+
+    @Test
+    fun `the form shows the time in the language of the app and stores it in one`() {
+        val afternoon = AutomationSchedule(AutomationCadence.DAILY, 14, 0, zoneId = zone)
+        assertEquals("2:00 PM", afternoon.timeLabel(AppLanguage.ENGLISH))
+        assertEquals("14:00", afternoon.timeLabel(AppLanguage.ZH_HANS))
+        assertEquals("2:00 PM", afternoon.timeLabel)
+    }
+
+    @Test
+    fun `an automation of the cloud keeps the zone that came beside its schedule`() {
+        val cloud = automation(cron = "0 9 * * *").copy(timezoneLabel = "America/Los_Angeles")
+        assertEquals("America/Los_Angeles", AutomationSchedule.of(cloud).zoneId)
+        assertEquals("UTC", AutomationSchedule.of(cloud.copy(timezoneLabel = "UTC")).zoneId)
+        assertEquals(TimeZone.getDefault().id, AutomationSchedule.of(cloud.copy(timezoneLabel = "GMT+8:00")).zoneId)
+        assertEquals(zone, AutomationSchedule.of(cloud.copy(cronExpression = "CRON_TZ=$zone 0 9 * * *")).zoneId)
+    }
+
+    @Test
+    fun `a zone the phone does not know is the phone's own, not Greenwich`() {
+        val before = TimeZone.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone(zone))
+            assertEquals(8 * 3_600, zoneClock("Mars/Olympus")(1_766_000_000L))
+            assertEquals(8 * 3_600, zoneClock(null)(1_766_000_000L))
+            assertEquals(0, zoneClock("UTC")(1_766_000_000L))
+        } finally {
+            TimeZone.setDefault(before)
+        }
     }
 
     @Test

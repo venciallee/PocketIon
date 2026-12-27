@@ -70,6 +70,7 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.shared.model.AutomationClock
 import dev.antigravity.shared.model.AutomationRunStatus
 import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.UeWords
@@ -221,9 +222,10 @@ internal fun AutomationScheduleSection(
 
 @Composable
 private fun ScheduleTimePicker(schedule: AutomationSchedule, onScheduleChange: (AutomationSchedule) -> Unit) {
+    val language = LocalAppLanguage.current
     if (schedule.cadence == AutomationCadence.HOURLY) {
         SchedulePicker(
-            label = schedule.timeLabel,
+            label = schedule.timeLabel(language),
             testTag = "picker-automation-time",
             options = automationMinuteChoices(schedule),
             optionLabel = { AutomationSchedule.minuteLabel(it) },
@@ -232,10 +234,10 @@ private fun ScheduleTimePicker(schedule: AutomationSchedule, onScheduleChange: (
         )
     } else {
         SchedulePicker(
-            label = schedule.timeLabel,
+            label = schedule.timeLabel(language),
             testTag = "picker-automation-time",
             options = automationTimeChoices(schedule),
-            optionLabel = { (hour, minute) -> AutomationSchedule.formatTime(hour, minute) },
+            optionLabel = { (hour, minute) -> AutomationClock.PAGE.time(hour, minute, language) },
             isSelected = { it == schedule.hour to schedule.minute },
             onSelect = { (hour, minute) -> onScheduleChange(schedule.copy(hour = hour, minute = minute)) },
         )

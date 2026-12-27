@@ -37,13 +37,16 @@ import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.antigravity.android.core.ui.components.TimedLine
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
+import dev.antigravity.android.ui.automations.AutomationDetailScreen
 import dev.antigravity.android.ui.chat.ActivityTaskRow
 import dev.antigravity.android.ui.chat.CascadeStepItemView
+import dev.antigravity.android.ui.chat.InChatAutomationCard
 import dev.antigravity.android.ui.chat.TurnElapsedClockText
 import dev.antigravity.android.ui.home.AgentsHomeScreen
 import dev.antigravity.android.ui.home.AgentsSidebarDrawerContent
 import dev.antigravity.android.ui.home.SearchConversationRow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.EsddVerificationFixtures
 import dev.antigravity.shared.model.ActivityTaskKind
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeStep
@@ -57,6 +60,7 @@ import java.time.Instant
 import java.util.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -281,6 +285,36 @@ class PageTimeUiTest {
         val line = composeRule.onNodeWithText("… · 8m ago", substring = true)
         assertTrue("cut off", isWhole(line))
         line.assertContentDescriptionEquals("$words · 8 minutes ago")
+    }
+
+    @Test
+    fun aRunThatFailedOrNeedsReviewSaysSoInTheColourOfItsState() {
+        startMs = EsddVerificationFixtures.BASE_NOW_EPOCH_MS
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        show {
+            AutomationDetailScreen(coordinator = coordinator, automationId = "auto-nightly-audit", onBack = {}, onEdit = {})
+        }
+        fun colours(state: String): List<Pair<String, Color>> {
+            val text = layoutOf(composeRule.onNodeWithText("$state · ", substring = true, useUnmergedTree = true)).layoutInput.text
+            return text.spanStyles.map { text.substring(it.start, it.end) to it.item.color }
+        }
+        composeRule.onNodeWithText("Next run tonight, 2:00 AM (GMT+8)").assertExists()
+        val failed = colours("Failed").single()
+        val review = colours("Needs review").single()
+        assertEquals("Failed" to "Needs review", failed.first to review.first)
+        assertNotEquals(failed.second, review.second)
+        assertEquals(emptyList<Pair<String, Color>>(), colours("Succeeded"))
+    }
+
+    @Test
+    fun theCardOfAnAutomationSaysWhenItRunsInTheLanguageOfTheApp() {
+        val item = EsddVerificationFixtures.automations.first { it.id == "auto-nightly-audit" }
+        startMs = EsddVerificationFixtures.BASE_NOW_EPOCH_MS
+        show(language = AppLanguage.ZH_HANS) {
+            InChatAutomationCard(item, "Studio Mac", AppLanguage.ZH_HANS, {}, {}, {}, {}, {}, {})
+        }
+        composeRule.onNodeWithText("每天 02:00 · ledger-svc · Flash").assertExists()
+        composeRule.onNodeWithText("下次运行 今晚 02:00（GMT+8）").assertExists()
     }
 
     @Test

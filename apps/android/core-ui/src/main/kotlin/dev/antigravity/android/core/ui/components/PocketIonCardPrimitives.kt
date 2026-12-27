@@ -318,6 +318,8 @@ fun PocketIonListRow(
     /** For a title or a subtitle with a time in it, what TalkBack says: `5 minutes ago` for `5m ago`. See [TimedLine]. */
     titleSpoken: String? = null,
     subtitleSpoken: String? = null,
+    /** The colour of a state in the title, `Failed · 3h ago`. The time after it stays as it is. */
+    titleWordsColor: Color? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -453,8 +455,15 @@ fun PocketIonListRow(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = if (isRoomy) Arrangement.Top else Arrangement.spacedBy(spacing.s2),
             ) {
-                if (titleSpoken != null) {
-                    TimedLine(text = title, spoken = titleSpoken, style = titleStyle, color = titleColor, maxLines = if (isLarge) Int.MAX_VALUE else titleLines)
+                if (titleSpoken != null || titleWordsColor != null) {
+                    TimedLine(
+                        text = title,
+                        spoken = titleSpoken,
+                        style = titleStyle,
+                        color = titleColor,
+                        maxLines = if (isLarge) Int.MAX_VALUE else titleLines,
+                        wordsColor = titleWordsColor,
+                    )
                 } else {
                     ListRowTitle(
                         title = title,

@@ -399,6 +399,7 @@ public object EsddVerificationFixtures {
             modelLabel = "Flash",
             repeatsLabel = "Every day · 2:00 AM",
             timeLabel = "2:00 AM",
+            cronExpression = "CRON_TZ=Asia/Shanghai 0 2 * * *",
             timezoneLabel = "GMT+8:00",
             recentRuns = listOf(
                 dev.antigravity.shared.model.AutomationRunRecord(
@@ -443,6 +444,7 @@ public object EsddVerificationFixtures {
             repeatsLabel = "Every week · 9:00 AM",
             timeLabel = "9:00 AM",
             timezoneLabel = "GMT+8:00",
+            cronExpression = "CRON_TZ=Asia/Shanghai 0 9 * * 1",
         ),
         AutomationItem(
             id = "auto-pr-triage",
@@ -477,6 +479,7 @@ public object EsddVerificationFixtures {
             repeatsLabel = "Every day · 8:00 AM",
             timeLabel = "8:00 AM",
             timezoneLabel = "GMT+8:00",
+            cronExpression = "CRON_TZ=Asia/Shanghai 0 8 * * *",
         ),
     )
 

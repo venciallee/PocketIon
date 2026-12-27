@@ -108,7 +108,6 @@ import dev.antigravity.shared.model.AlertWords
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationListPresentation
 import dev.antigravity.shared.model.AutomationRunStatus
-import dev.antigravity.shared.model.AutomationScheduleWords
 import dev.antigravity.shared.model.AutomationSectionKind
 import dev.antigravity.shared.model.CloudTriggerAuthState
 import dev.antigravity.shared.model.ComputerWords
@@ -878,26 +877,6 @@ fun AutomationDetailScreen(
     }
     val lang = LocalAppLanguage.current
 
-    val nextRunDisplay = when {
-        isPaused || automation.nextRunText == "Paused" -> tr("Paused", "已暂停")
-        automation.nextRunText == "Tonight, 02:00" -> tr(
-            "Tonight, ${automation.timeLabel} (${automation.timezoneLabel})",
-            "今晚 ${automation.timeLabel}（${automation.timezoneLabel}）",
-        )
-        automation.nextRunText.isNotBlank() -> {
-            val tz = automation.timezoneLabel.trim()
-            // A computer writes the time in English; what is no time is said by the schedule.
-            val next = AutomationScheduleWords.nextRun(automation.nextRunText, lang) ?: automation.scheduleText(lang)
-            val needsZone = tz.isNotEmpty() && next.any(Char::isDigit) && listOf("(", "GMT", "UTC").none { it in next }
-            if (needsZone) tr("$next ($tz)", "$next（$tz）") else next
-        }
-        automation.timeLabel.isNotBlank() -> {
-            val tz = automation.timezoneLabel.trim()
-            if (tz.isNotEmpty()) "${automation.timeLabel} ($tz)" else automation.timeLabel
-        }
-        else -> tr("Scheduled", "定时")
-    }
-
     val haptics = rememberAntigravityHaptics()
     val togglePaused: () -> Unit = {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -1101,28 +1080,13 @@ fun AutomationDetailScreen(
                     )
                 }
 
-                // 5. Next Run Caption (keeps exact standalone nextRunDisplay node for atc20b)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(spacing.s4),
-                ) {
-                    Text(
-                        text = tr("Next run", "下次运行"),
-                        style = style.typography.bodyMedium.wholeLines(),
-                        color = colors.inkSecondary,
-                    )
-                    Text(
-                        text = "·",
-                        style = style.typography.bodyMedium.wholeLines(),
-                        color = colors.inkSecondary,
-                    )
-                    Text(
-                        text = nextRunDisplay,
-                        style = style.typography.bodyMedium.wholeLines(),
-                        color = colors.inkSecondary,
-                    )
-                }
+                // 5. Next Run Caption
+                Text(
+                    text = automationNextRunLine(automation, runsOnHostName, LocalPageNow.current.nowMs, lang),
+                    style = style.typography.bodyMedium.wholeLines(),
+                    color = colors.inkSecondary,
+                    modifier = Modifier.testTag("automation-next-run"),
+                )
 
                 // 6. Instructions Section (Board 131)
                 Row(
@@ -1233,6 +1197,11 @@ fun AutomationDetailScreen(
 
                             PocketIonListRow(
                                 title = automationRunTitle(run, LocalPageNow.current, LocalAppLanguage.current),
+                                // What asks for you or went wrong says so in the colour of its mark.
+                                titleWordsColor = when (run.status) {
+                                    AutomationRunStatus.NEEDS_REVIEW, AutomationRunStatus.FAILED -> statusSlot.textColor(colors)
+                                    else -> null
+                                },
                                 titleSpoken = if (LocalPageNow.current.isKnown(run.atEpochMs)) {
                                     automationRunTitle(run, LocalPageNow.current, LocalAppLanguage.current, UeTime.Style.VOICE)
                                 } else {

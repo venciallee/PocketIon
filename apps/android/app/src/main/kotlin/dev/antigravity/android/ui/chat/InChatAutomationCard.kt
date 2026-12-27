@@ -41,12 +41,15 @@ import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
+import dev.antigravity.android.core.ui.components.isLargeText
 import dev.antigravity.android.core.ui.components.tonalFillOnCard
 import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
+import dev.antigravity.android.ui.automations.automationNextRun
+import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationRunStatus
@@ -54,6 +57,7 @@ import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.localizedTitle
+import dev.antigravity.shared.model.rowText
 
 object InChatAutomationMatcher {
     fun matchedAutomations(
@@ -115,14 +119,7 @@ fun InChatAutomationCard(
         else -> AutoCardState.OFF
     }
 
-    val scheduleLine = buildString {
-        append(item.scheduleSummary.trim())
-        val slug = item.projectSlug.trim()
-        if (slug.isNotEmpty() && !contains(slug, ignoreCase = true)) {
-            if (isNotEmpty()) append(" · ")
-            append(slug)
-        }
-    }
+    val scheduleLine = item.rowText(lang)
     val promptPreview = item.prompt.trim().ifEmpty { item.descriptionText.trim() }
 
     Surface(
@@ -146,7 +143,7 @@ fun InChatAutomationCard(
                         color = colors.inkReading,
                         fontSize = 15.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
+                        maxLines = if (isLargeText()) Int.MAX_VALUE else 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (scheduleLine.isNotEmpty()) {
@@ -154,7 +151,7 @@ fun InChatAutomationCard(
                             text = scheduleLine,
                             color = colors.inkSecondary,
                             fontSize = 13.sp,
-                            maxLines = 1,
+                            maxLines = if (isLargeText()) Int.MAX_VALUE else 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -180,8 +177,7 @@ fun InChatAutomationCard(
                     fontSize = 13.sp,
                 )
                 AutoCardState.ON -> Text(
-                    text = if (item.nextRunText.isBlank()) tr("Scheduled", "已启用定时运行")
-                    else tr("Next run ${item.nextRunText}", "下次运行 ${item.nextRunText}"),
+                    text = automationNextRun(item, LocalPageNow.current.nowMs, lang) ?: tr("Scheduled", "已启用定时运行"),
                     color = colors.inkSecondary,
                     fontSize = 13.sp,
                 )

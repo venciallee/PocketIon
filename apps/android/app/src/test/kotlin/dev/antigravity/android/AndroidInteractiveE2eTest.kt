@@ -59,7 +59,9 @@ import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.AntigravityAppRoot
 import dev.antigravity.android.ui.chat.ComposerModelAssistChip
 import dev.antigravity.android.ui.chat.ComposerModelPillParts
+import dev.antigravity.android.ui.time.ProvidePageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.EsddVerificationFixtures
 import dev.antigravity.shared.domain.HostShown
 import dev.antigravity.shared.model.AgentDisplayOptions
 import dev.antigravity.shared.model.AgentPermissionPreset
@@ -937,18 +939,20 @@ class AndroidInteractiveE2eTest {
 
         composeRule.setContent {
             dev.antigravity.android.core.ui.theme.AntigravityTheme {
-                dev.antigravity.android.ui.automations.AutomationDetailScreen(
-                    coordinator = coordinator,
-                    automationId = "auto-weekly-flaky",
-                    onBack = {},
-                    onEdit = {},
-                )
+                ProvidePageNow(clock = { EsddVerificationFixtures.BASE_NOW_EPOCH_MS }) {
+                    dev.antigravity.android.ui.automations.AutomationDetailScreen(
+                        coordinator = coordinator,
+                        automationId = "auto-weekly-flaky",
+                        onBack = {},
+                        onEdit = {},
+                    )
+                }
             }
         }
 
         composeRule.onNodeWithTag("automation-recent-runs-empty").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("No runs yet").assertIsDisplayed()
-        composeRule.onNodeWithText("Mon, 09:00 (GMT+8:00)").assertIsDisplayed()
+        composeRule.onNodeWithText("Next run Mon, 9:00 AM (GMT+8)").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithText("Google sign-in", substring = true).fetchSemanticsNodes().size)
     }
 

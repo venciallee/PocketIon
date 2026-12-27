@@ -72,4 +72,31 @@ class AutomationWordsTest {
         assertEquals("Sidecar is disabled", automationWord("Sidecar is disabled", AppLanguage.ZH_HANS))
         assertEquals("正在重启…", automationWord("Restarting...", AppLanguage.ZH_HANS))
     }
+
+    /** The same words as `displayNextRunCaption` on iPhone. */
+    @Test
+    fun aPageSaysWhenItsAutomationRunsNextOrWhyNoTimeIsKnown() {
+        // 1_790_000_000 is Monday, 21 September 2026, 22:13 in Shanghai.
+        val daily = AutomationItem(
+            id = "auto-1", title = "Nightly audit", projectSlug = "ledger-svc", scheduleSummary = "",
+            section = AutomationSectionKind.SCHEDULED, nextRunText = "Scheduled", lastRunText = "",
+            cronExpression = "CRON_TZ=Asia/Shanghai 0 2 * * *",
+        )
+        fun says(item: AutomationItem, english: String, chinese: String) {
+            assertEquals(english, automationNextRunLine(item, "Studio Mac", now.nowMs, AppLanguage.ENGLISH))
+            assertEquals(chinese, automationNextRunLine(item, "Studio Mac", now.nowMs, AppLanguage.ZH_HANS))
+        }
+        says(daily, "Next run tonight, 2:00 AM (GMT+8)", "下次运行 今晚 02:00（GMT+8）")
+        says(daily.copy(cronExpression = ""), "Scheduled on Studio Mac", "已在 Studio Mac 上排期")
+        says(
+            daily.copy(section = AutomationSectionKind.PAUSED),
+            "Paused · toggle Active to resume scheduled runs",
+            "已暂停 · 开启开关以恢复定时运行",
+        )
+        says(
+            daily.copy(section = AutomationSectionKind.ALWAYS_ON, cronExpression = ""),
+            "Listening continuously for matching events",
+            "持续监听匹配事件并自动触发",
+        )
+    }
 }
