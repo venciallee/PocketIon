@@ -62,7 +62,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -3186,9 +3185,10 @@ fun CascadeChatScreen(
                 chatLoadRetry.retried == null &&
                 it != AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION
         } ?: AndroidChatFloatingPillKind.NONE
-        val pillWait = key(activeCascadeId) {
-            rememberPocketIonLoadingState(isLoading = shownPillKind != AndroidChatFloatingPillKind.NONE)
-        }
+        val pillWait = rememberPocketIonLoadingState(
+            isLoading = shownPillKind != AndroidChatFloatingPillKind.NONE,
+            of = activeCascadeId,
+        )
         // It stays a moment after the wait, and fades out with what it said.
         var pillKind by remember(activeCascadeId) { mutableStateOf(shownPillKind) }
         var pillPhase by remember(activeCascadeId) { mutableStateOf(LoadingPhase.NOTHING) }
@@ -3283,15 +3283,14 @@ fun CascadeChatScreen(
             }
             val offlineRetry = rememberPageRetry(coordinator, activeCascadeId)
             val isOfflineCardShown = displayItems.isEmpty() && (isOfflineReconnecting || offlineRetry.isRunning)
-            val firstLoad = key(activeCascadeId) {
-                rememberPocketIonLoadingState(
-                    isLoading = displayItems.isEmpty() &&
-                        unsentPage == null &&
-                        isShowingHistoryLoadPill &&
-                        chatLoadProblem == null &&
-                        !isOfflineCardShown,
-                )
-            }
+            val firstLoad = rememberPocketIonLoadingState(
+                isLoading = displayItems.isEmpty() &&
+                    unsentPage == null &&
+                    isShowingHistoryLoadPill &&
+                    chatLoadProblem == null &&
+                    !isOfflineCardShown,
+                of = activeCascadeId,
+            )
             Box(
                 modifier = Modifier
                     .fillMaxSize()

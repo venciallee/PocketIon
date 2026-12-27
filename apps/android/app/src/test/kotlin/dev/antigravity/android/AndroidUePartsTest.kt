@@ -137,27 +137,29 @@ class AndroidUePartsTest {
         }
     }
 
+    /** A sheet is a window of its own and would take the size of its text from the device, so it is set in here. */
     @Composable
-    private fun GreyAndRealRows(place: String) = Column {
-        PocketIonSkeletonRow(showsIcon = false, showsSecondLine = false, animated = false, modifier = Modifier.testTag("$place-grey-one"))
-        PocketIonListRow(title = "main", modifier = Modifier.testTag("$place-real-one"))
-        PocketIonSkeletonRow(animated = false, modifier = Modifier.testTag("$place-grey-two"))
-        PocketIonListRow(title = "GitHub", subtitle = "Repo tools", modifier = Modifier.testTag("$place-real-two"))
-    }
+    private fun GreyAndRealRows(place: String, fontScale: Float) =
+        CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+            Column {
+                PocketIonSkeletonRow(showsIcon = false, showsSecondLine = false, animated = false, modifier = Modifier.testTag("$place-grey-one"))
+                PocketIonListRow(title = "main", modifier = Modifier.testTag("$place-real-one"))
+                PocketIonSkeletonRow(animated = false, modifier = Modifier.testTag("$place-grey-two"))
+                PocketIonListRow(title = "GitHub", subtitle = "Repo tools", modifier = Modifier.testTag("$place-real-two"))
+            }
+        }
 
     /** Nothing jumps when the rows come, on a page and in a sheet, whose lines are higher. */
     private fun assertGreyRowsAreAsHighAsRealOnes(fontScale: Float) {
         composeRule.setContent {
             AntigravityTheme(darkTheme = false) {
-                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-                    GreyAndRealRows("page")
-                    PocketIonModalSheet(
-                        kind = SheetKind.Form,
-                        header = SheetHeader.Title("Rows"),
-                        onDismiss = {},
-                        page = { GreyAndRealRows("sheet") },
-                    ) {}
-                }
+                GreyAndRealRows("page", fontScale)
+                PocketIonModalSheet(
+                    kind = SheetKind.Form,
+                    header = SheetHeader.Title("Rows"),
+                    onDismiss = {},
+                    page = { GreyAndRealRows("sheet", fontScale) },
+                ) {}
             }
         }
         composeRule.waitForIdle()
@@ -166,6 +168,8 @@ class AndroidUePartsTest {
             val (place, lines) = row
             assertEquals("$lines on a $place at $fontScale", heightOf("$place-real-$lines"), heightOf("$place-grey-$lines"), 0.6f)
         }
+        if (fontScale < 2f) return
+        for (place in listOf("page", "sheet")) assertTrue("the text on a $place is large", heightOf("$place-real-two") > UeSpec.Row.TWO)
     }
 
     @Test
