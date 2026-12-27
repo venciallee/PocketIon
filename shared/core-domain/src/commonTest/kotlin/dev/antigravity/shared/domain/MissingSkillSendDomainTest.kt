@@ -15,6 +15,7 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -23,6 +24,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.measureTime
 
 /** A skill was picked for a message and is gone from the computer when the message goes out. */
 class MissingSkillSendDomainTest {
@@ -32,8 +35,16 @@ class MissingSkillSendDomainTest {
     /** A computer whose skills can go away. */
     private class Computer(var skills: List<String>?) {
         var sent = 0
+        var skillReads = 0
+
+        /** Holds the list of skills back, as a slow computer does. */
+        var skillsAnswer: CompletableDeferred<Unit>? = null
         val engine = MockEngine { request ->
             val method = request.url.encodedPath.substringAfterLast('/')
+            if (method == "GetAllSkills") {
+                skillReads += 1
+                skillsAnswer?.await()
+            }
             val names = skills
             val body = when (method) {
                 "GetAllCascadeTrajectories" -> """{"trajectorySummaries":{}}"""
@@ -178,6 +189,32 @@ class MissingSkillSendDomainTest {
                 assertEquals(1, computer.sent, "skills now: $skillsNow")
                 assertNull(phone.chatStore.state.value.lastFailedSendByCascadeId[conversation])
             }
+        }
+    }
+
+    @Test
+    fun aMessageDoesNotWaitForAListThatTheComputerHasGivenBefore() = runTest {
+        withContext(Dispatchers.Default) {
+            val computer = Computer(listOf("release-notes", "go-testing"))
+            val phone = phone(computer, InMemoryProjectionStorage())
+            phone.refreshSlashCommands(listOf("file:///Users/dev/other"), force = true, userInitiated = true)
+            val readsBefore = computer.skillReads
+            val slowAnswer = CompletableDeferred<Unit>()
+            computer.skillsAnswer = slowAnswer
+            computer.skills = listOf("go-testing")
+
+            val took = measureTime { phone.sendMessage(conversation, "/release-notes for two", workspace) }
+
+            assertEquals(1, computer.sent)
+            assertTrue(took < 1_900.milliseconds, "It waited for the list: $took")
+
+            slowAnswer.complete(Unit)
+            phone.refreshSlashCommands(listOf(workspace), force = true, userInitiated = true)
+            assertTrue(computer.skillReads > readsBefore, "The list was not read again")
+            phone.sendMessage(conversation, "/release-notes for three", workspace)
+            assertEquals(1, computer.sent, "By now the phone knows that the skill is gone")
+            val failed = phone.chatStore.state.value.lastFailedSendByCascadeId[conversation]
+            assertEquals("/release-notes", MissingSkill.nameIn(failed?.errorMessage))
         }
     }
 

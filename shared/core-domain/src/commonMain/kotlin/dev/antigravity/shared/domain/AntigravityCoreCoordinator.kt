@@ -2277,6 +2277,20 @@ public class AntigravityCoreCoordinator(
                 ?.let(SlashCommandCatalog::reusableInOtherWorkspace)
             ?: savedSlashCommands(scopeKey, workspaceUris)
 
+    /**
+     * The whole list, however old, when the computer itself gave it since the app was started. A list that the phone kept
+     * from an earlier run says too little about today: a message with a skill waits for the computer's answer then.
+     */
+    private fun slashCommandsGivenInThisRun(scopeKey: String): List<SlashCommandItem>? {
+        val catalog = slashCatalogByScopeKey.value[scopeKey]
+        return if (catalog != null) {
+            catalog.commands.takeUnless { catalog.isIncomplete }
+        } else {
+            cachedSlashCommandsByHostId.value[scopeKey.substringBefore('|')]
+                ?.let(SlashCommandCatalog::reusableInOtherWorkspace)
+        }
+    }
+
     /** What `/` can show before the computer answers: the static commands and the skills saved on the phone. */
     private suspend fun savedSlashCommands(scopeKey: String, workspaceUris: List<String>): List<SlashCommandItem>? =
         skillInventoryCache.bestKnownSlashCommands(scopeKey.substringBefore('|'), workspaceUris)
@@ -2490,6 +2504,7 @@ public class AntigravityCoreCoordinator(
         // Skills can be several MB: a computer that couldn't say a moment ago isn't asked again for every message.
         if (recent != null && (recent.isIncomplete || firstMissing(recent.commands) == null)) return null
 
+        val given = slashCommandsGivenInThisRun(scopeKey)
         val flight = joinOrStartSlashRefresh(
             client = client,
             scopeKey = scopeKey,
@@ -2501,6 +2516,8 @@ public class AntigravityCoreCoordinator(
             userInitiated = true,
             lastKnown = lastKnown,
         )
+        // The list is read again beside the message, which doesn't wait for it.
+        if (given != null && firstMissing(given) == null) return null
         withTimeoutOrNull(SKILL_CHECK_TIMEOUT_MS) {
             try {
                 flight.result.await()
