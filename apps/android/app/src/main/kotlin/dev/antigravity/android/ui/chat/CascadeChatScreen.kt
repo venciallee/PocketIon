@@ -745,12 +745,13 @@ fun CascadeChatScreen(
         (!connectionState.isDeviceNetworkReachable || !isActiveSessionHostOnline)
     // For sentences: they say "your computer" when it has no name.
     val hostNameInSentences = if (resolvedIsCloud) UeWords.cloud(LocalAppLanguage.current) else cleanHostLabel
-    val unsentPageHostName = ComputerWords.label(hostNameInSentences, LocalAppLanguage.current)
+    val isCloudRelay = connectionState.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
+    val computerLabel = ComputerWords.label(hostNameInSentences, LocalAppLanguage.current)
     val shownHostStatus = rememberShownHostStatus(coordinator)
     val isHostLossTooShortToShow = rememberIsHostLossTooShortToShow(coordinator)
     val unsentPageHostStatus = {
         val id = unsentPage?.originInstanceUuid ?: connectionState.activeHost?.instanceId.orEmpty()
-        val computer = if (resolvedIsCloud) AgentsHostFilterScope.AntigravityCloud else AgentsHostFilterScope.LocalHost(id, unsentPageHostName)
+        val computer = if (resolvedIsCloud) AgentsHostFilterScope.AntigravityCloud else AgentsHostFilterScope.LocalHost(id, computerLabel)
         shownHostStatus(computer).forUnsentPage(
             isSendBlocked = isUnsentPageSendBlocked,
             isTooShortToShow = isHostLossTooShortToShow(computer),
@@ -815,14 +816,7 @@ fun CascadeChatScreen(
         connectionState.isConnecting -> UeWords.connecting(LocalAppLanguage.current)
         else -> UeWords.offline(LocalAppLanguage.current)
     }
-    val effectiveHeaderHostLabel = listOfNotNull(
-        headerHostState,
-        when {
-            !resolvedIsCloud -> ComputerWords.label(cleanHostLabel, LocalAppLanguage.current)
-            connectionState.hasPairedBackend || connectionState.isConnected -> "Antigravity"
-            else -> UeWords.cloud(LocalAppLanguage.current)
-        },
-    ).joinToString(" · ")
+    val effectiveHeaderHostLabel = listOfNotNull(headerHostState, computerLabel).joinToString(" · ")
     val fallbackProjectSlug = workspaceState.projects.firstOrNull { it.id == workspaceState.selectedProjectId }?.id
         ?: syncProjects.firstOrNull { it.id == workspaceState.selectedProjectId }?.id
         ?: if (coordinator.isVerificationMode) "ledger-svc" else dev.antigravity.shared.model.AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME
@@ -1989,10 +1983,8 @@ fun CascadeChatScreen(
                                 )
                             },
                         ) {
-                            PocketIonTextActionButton(
-                                text = tr("Dismiss", "关闭"),
+                            ChatBannerCloseButton(
                                 onClick = { coordinator.dismissForkWarning() },
-                                horizontalPadding = style.spacing.s8,
                                 modifier = Modifier.testTag("chat-fork-warning-dismiss"),
                             )
                         }
@@ -2028,7 +2020,7 @@ fun CascadeChatScreen(
                     ) {
                         ChatBannerContent(
                             text = missingSkill?.let { UeWords.couldntFind(it, lang) }
-                                ?: StoredErrorWords.line(chatState.stepLoadErrorText, hostNameInSentences, lang),
+                                ?: StoredErrorWords.line(chatState.stepLoadErrorText, hostNameInSentences, lang, isCloudRelay),
                             textColor = colors.statusError,
                             mark = {
                                 Box(
@@ -2040,7 +2032,7 @@ fun CascadeChatScreen(
                             },
                         ) {
                             PocketIonTextActionButton(
-                                text = if (missingSkill != null) UeWords.edit(lang) else tr("Retry", "重试"),
+                                text = if (missingSkill != null) UeWords.edit(lang) else UeWords.retry(lang),
                                 onClick = {
                                     if (missingSkill != null) {
                                         editFailedSend()
@@ -2069,8 +2061,7 @@ fun CascadeChatScreen(
                                     if (missingSkill != null) "chat-inline-error-edit" else "chat-inline-error-retry",
                                 ),
                             )
-                            PocketIonTextActionButton(
-                                text = tr("Dismiss", "关闭"),
+                            ChatBannerCloseButton(
                                 onClick = {
                                     if (hasFailedSend) {
                                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -2089,7 +2080,6 @@ fun CascadeChatScreen(
                                         coordinator.chatStore.clearStepLoadError()
                                     }
                                 },
-                                horizontalPadding = style.spacing.s8,
                                 modifier = Modifier.testTag("chat-inline-error-dismiss"),
                             )
                         }
@@ -2136,7 +2126,7 @@ fun CascadeChatScreen(
                         queueCountLabel = pendingAskQueueCountLabel,
                         isSubmitting = chatState.isSubmittingApproval(activeCascadeId, waitingForDock),
                         failureMessage = chatState.approvalFailureMessage(activeCascadeId, waitingForDock)
-                            ?.let { StoredErrorWords.unanswered(it, hostNameInSentences, lang) },
+                            ?.let { StoredErrorWords.unanswered(it, hostNameInSentences, lang, isCloudRelay) },
                         modifier = Modifier.padding(start = style.spacing.screenHorizontal, end = style.spacing.screenHorizontal, top = 8.dp, bottom = 4.dp),
                     )
                 }
@@ -2147,7 +2137,7 @@ fun CascadeChatScreen(
                         draft = unsentPage,
                         selectableProjects = draftSelectableProjects,
                         pairedLocalHosts = pairedLocalHosts,
-                        hostName = unsentPageHostName,
+                        hostName = computerLabel,
                         pickedHostStatus = unsentPageHostStatus(),
                         hostStatus = { host -> shownHostStatus(AgentsHostFilterScope.LocalHost(host.instanceId, host.hostname)) },
                         onSelectProject = { slug -> coordinator.updatePendingDraftProject(slug) },
@@ -2185,7 +2175,7 @@ fun CascadeChatScreen(
                             isSubmitting = chatState.isSubmittingApproval(activeCascadeId, takeoverStep),
                             isDenying = chatState.isSubmittingDenial(activeCascadeId, takeoverStep),
                             failureMessage = chatState.approvalFailureMessage(activeCascadeId, takeoverStep)
-                                ?.let { StoredErrorWords.unanswered(it, hostNameInSentences, lang) },
+                                ?.let { StoredErrorWords.unanswered(it, hostNameInSentences, lang, isCloudRelay) },
                             onResolve = { decision ->
                                 keyboardController?.hide()
                                 focusManager.clearFocus()
@@ -2209,7 +2199,7 @@ fun CascadeChatScreen(
                                 focusManager.clearFocus()
                                 approvalCommandDetailPreview = preview
                             },
-                            hostLabel = unsentPageHostName,
+                            hostLabel = computerLabel,
                             repoLabel = displayHeaderProject,
                             worktreeLabel = branchForPopover.ifBlank { null },
                             isDocked = true,
@@ -3405,7 +3395,7 @@ fun CascadeChatScreen(
             } else if (displayItems.isEmpty() && activeFailedSend != null && !isShowingHistoryLoadPill) {
                 val missingSkill = MissingSkill.nameIn(activeFailedSend.errorMessage)
                 val trimmedReason = missingSkill?.let { UeWords.couldntFind(it, lang) }
-                    ?: StoredErrorWords.why(activeFailedSend.errorMessage, hostNameInSentences, lang).orEmpty()
+                    ?: StoredErrorWords.why(activeFailedSend.errorMessage, hostNameInSentences, lang, isCloudRelay).orEmpty()
                 val retrySuffix = if (activeFailedSend.attemptCount > 0) {
                     tr(
                         " (retried ${activeFailedSend.attemptCount}×)",
@@ -3513,7 +3503,7 @@ fun CascadeChatScreen(
                                     ),
                                 )
                                 PocketIonDestructiveButton(
-                                    text = tr("Delete", "删除"),
+                                    text = UeWords.delete(LocalAppLanguage.current),
                                     onClick = {
                                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                             try {
@@ -5540,6 +5530,7 @@ fun CascadeChatScreen(
                                         fullScreenCommandOutputPreview = preview
                                     },
                                     hostLabel = hostNameInSentences,
+                                    isCloudRelay = isCloudRelay,
                                     workspacePath = activeSummary?.workspaceUri,
                                     onOpenActivity = onOpenActivityCenter,
                                     isLatestAssistantReply = step.id == latestAssistantReplyStepId,
@@ -6189,7 +6180,7 @@ fun CascadeChatScreen(
                 throw e
             } catch (t: Throwable) {
                 revertPreview = RevertPreviewResult(
-                    errorMessage = t.message,
+                    errorMessage = t.message?.takeIf { it.isNotBlank() } ?: "Unknown error",
                     supportsConversationOnly = true,
                     isDerivedLocally = true,
                 )
@@ -6295,18 +6286,17 @@ fun CascadeChatScreen(
                     }
                 } else {
                     val preview = revertPreview
-                    val errMsg = preview?.errorMessage?.let { StoredErrorWords.why(it, hostNameInSentences, lang) }.orEmpty()
-                    val hasPreviewError = errMsg.isNotEmpty()
-                    if (hasPreviewError) {
+                    val problem = revertPreviewProblem(preview?.errorMessage, hostNameInSentences, lang, isCloudRelay)
+                    if (problem != null) {
                         Text(
-                            text = errMsg,
+                            text = problem,
                             style = style.typography.secondary,
                             color = colors.slotAmberText,
                         )
                     }
                     val files = preview?.files.orEmpty()
                     if (files.isEmpty()) {
-                        if (!hasPreviewError) {
+                        if (problem == null) {
                             Text(
                                 text = tr(
                                     "No file changes to revert",

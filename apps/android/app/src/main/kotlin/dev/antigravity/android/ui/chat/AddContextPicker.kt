@@ -125,7 +125,7 @@ internal fun AddContextPickerPage(
                 text = if (count == 0) {
                     tr("Add to message", "添加到消息")
                 } else {
-                    tr("Add to message ($count)", "添加到消息（$count）")
+                    UeWords.addToMessage(count, LocalAppLanguage.current)
                 },
                 enabled = count > 0,
                 onClick = {

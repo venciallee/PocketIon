@@ -181,7 +181,7 @@ private fun SheetListScope.writing(report: FeedbackReport) {
         PocketIonOutlinedField(
             value = report.draft.details,
             onValueChange = { report.draft = report.draft.copy(details = it) },
-            label = tr("What happened (optional)", "详细说明（可选）"),
+            label = UeWords.whatHappened(LocalAppLanguage.current),
             singleLine = false,
             minLines = 3,
             modifier = Modifier.testTag("input-feedback-details"),

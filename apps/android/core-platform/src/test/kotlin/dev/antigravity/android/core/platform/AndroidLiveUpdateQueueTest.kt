@@ -268,7 +268,7 @@ class AndroidLiveUpdateQueueTest {
         assertEquals("New reply", flippedEn.publicSubtitle)
         assertFalse(flippedEn.subtitle.contains("Secret reply"))
         assertFalse(flippedEn.publicSubtitle.contains("Secret reply"))
-        assertEquals("Approve", flippedEn.chipText)
+        assertEquals("Needs you", flippedEn.chipText)
         assertTrue(flippedEn.requestPromotedOngoing)
         assertTrue(flippedEn.isOngoing)
         assertEquals(finishedAt, flippedEn.showWhenEpochMs)
@@ -329,6 +329,54 @@ class AndroidLiveUpdateQueueTest {
             isChinese = true,
         )
         assertEquals("已读", readZh.subtitle)
+    }
+
+    @Test
+    fun aComputerWithoutANameIsNeverCalledDesktopAndDoneIsOneWord() {
+        val done = LiveProgressSnapshot(
+            cascadeId = "c-done",
+            cascadeTitle = "Add rate limiter",
+            hostName = "Studio-Mac",
+            workspaceName = "ledger-svc",
+            branchName = "main",
+            phase = LiveProgressPhase.COMPLETED,
+            currentStepIndex = 7,
+            totalSteps = 7,
+            activeToolAction = "",
+        )
+        val named = AndroidLiveUpdateBuilder.buildRenderSpec(done, isChinese = false)
+        assertEquals("Studio-Mac · Done", named.subtitle)
+        assertEquals("Studio-Mac · Done", named.publicSubtitle)
+        val changed = done.copy(additions = 12, deletions = 3)
+        assertEquals("Studio-Mac · Done · +12 -3", AndroidLiveUpdateBuilder.buildRenderSpec(changed, isChinese = false).subtitle)
+        val several = done.copy(completedTaskCount = 3)
+        assertEquals("Studio-Mac · 3 项已完成", AndroidLiveUpdateBuilder.buildRenderSpec(several, isChinese = true).subtitle)
+
+        listOf("", "Desktop").forEach { hostName ->
+            val english = AndroidLiveUpdateBuilder.buildRenderSpec(done.copy(hostName = hostName), isChinese = false)
+            assertEquals("ledger-svc · This computer", english.subText)
+            assertEquals("This computer · Done", english.subtitle)
+            val chinese = AndroidLiveUpdateBuilder.buildRenderSpec(done.copy(hostName = hostName), isChinese = true)
+            assertEquals("ledger-svc · 这台电脑", chinese.subText)
+            assertEquals("这台电脑 · 已完成", chinese.publicSubtitle)
+        }
+    }
+
+    @Test
+    fun aWaitingConversationIsCalledTheSameOnTheLockScreenAsOnThePage() {
+        val waiting = LiveProgressSnapshot(
+            cascadeId = "c-wait",
+            cascadeTitle = "Add rate limiter",
+            hostName = "Studio-Mac",
+            workspaceName = "ledger-svc",
+            branchName = "main",
+            phase = LiveProgressPhase.WAITING_APPROVAL,
+            currentStepIndex = 4,
+            totalSteps = 7,
+            activeToolAction = "Run command",
+        )
+        assertEquals("Add rate limiter · Needs approval", AndroidLiveUpdateBuilder.buildRenderSpec(waiting, isChinese = false).publicTitle)
+        assertEquals("Add rate limiter · 需要确认", AndroidLiveUpdateBuilder.buildRenderSpec(waiting, isChinese = true).publicTitle)
     }
 
     @Test

@@ -55,8 +55,11 @@ import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.review.couldntBecause
+import dev.antigravity.android.ui.review.rememberConversationComputerName
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.InteractionDecision
+import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.StructuredQuestionStepItem
 import dev.antigravity.shared.model.TopBarPolicy
 import dev.antigravity.shared.model.UeWords
@@ -82,6 +85,7 @@ fun StructuredQuestionScreen(
     val lang = LocalAppLanguage.current
     val chatState by coordinator.chatState.collectAsStateWithLifecycle()
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
+    val computerName = rememberConversationComputerName(coordinator, chatState.activeCascadeId)
     val screenScope = rememberCoroutineScope()
     val scope = sendScope ?: screenScope
     val activeSummary = syncState.summaries.firstOrNull { it.cascadeId == chatState.activeCascadeId }
@@ -130,10 +134,7 @@ fun StructuredQuestionScreen(
         }
         val waiting = chatState.activePendingWaitingStep
         if (waiting == null) {
-            answerError = lang.t(
-                "This question is no longer waiting for an answer.",
-                "这个问题已不再等待回答。",
-            )
+            answerError = "${UeWords.couldnt(lang.t("send your answer", "发送回答"), lang)} · ${UeWords.requestIsOver(lang)}"
             return false
         }
         isSubmitting = true
@@ -150,8 +151,13 @@ fun StructuredQuestionScreen(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                answerError = e.message?.takeIf { it.isNotBlank() }
-                    ?: UeWords.couldnt(lang.t("send your answer", "发送回答"), lang)
+                answerError = couldntBecause(
+                    what = lang.t("send your answer", "发送回答"),
+                    error = e,
+                    computerName = computerName,
+                    isCloudRelay = coordinator.connectionState.value.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY,
+                    lang = lang,
+                )
             } finally {
                 isSubmitting = false
                 isSubmittingChoices = false

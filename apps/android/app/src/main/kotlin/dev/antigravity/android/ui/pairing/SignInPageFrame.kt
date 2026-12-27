@@ -219,7 +219,7 @@ private fun SignInBar(address: String, actions: SignInPageActions) {
         navigationIcon = {
             PocketIonTopBarIconButton(
                 icon = Icons.Rounded.Close,
-                contentDescription = tr("Close", "关闭"),
+                contentDescription = UeWords.close(LocalAppLanguage.current),
                 onClick = actions.close,
                 iconSize = style.iconSizes.androidBar,
                 modifier = Modifier.testTag("btn-relay-signin-cancel"),

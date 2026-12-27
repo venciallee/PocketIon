@@ -2687,7 +2687,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("step-error-102").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("row-step-error-collapsed-102", useUnmergedTree = true).fetchSemanticsNodes().size)
         composeRule.onNodeWithText(
-            "Antigravity on your computer ran into a problem",
+            "Antigravity ran into a problem on ",
             substring = true,
             useUnmergedTree = true,
         ).assertIsDisplayed()
@@ -5458,9 +5458,10 @@ class AndroidInteractiveE2eTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Home host pill in AllHosts shows "Cloud only" (NOT "Mac Mini · Offline").
+        // 1. Home host pill in AllHosts shows "Cloud" (NOT "Mac Mini · Offline").
         composeRule.onNodeWithTag("host-switcher-pill").assertIsDisplayed()
-        composeRule.onNodeWithText("Cloud only", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNode(hasText("Cloud") and hasAnyAncestor(hasTestTag("host-switcher-pill")), useUnmergedTree = true)
+            .assertIsDisplayed()
 
         // 2. Switching to local Mac scope truthfully shows "Mac Mini" with the word "Offline".
         composeRule.runOnIdle {

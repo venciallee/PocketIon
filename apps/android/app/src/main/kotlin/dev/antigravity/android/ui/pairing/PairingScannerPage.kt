@@ -152,7 +152,7 @@ internal fun PairingScannerPage(
                 navigationIcon = {
                     PocketIonTopBarIconButton(
                         icon = Icons.Rounded.Close,
-                        contentDescription = tr("Close", "关闭"),
+                        contentDescription = UeWords.close(LocalAppLanguage.current),
                         onClick = actions.onClose,
                         modifier = Modifier.testTag("btn-qr-close"),
                     )

@@ -102,6 +102,7 @@ import dev.antigravity.shared.domain.DiffLoadFailure
 import dev.antigravity.shared.model.ActionFeedbackKind
 import dev.antigravity.shared.model.AlertWords
 import dev.antigravity.shared.model.AntigravityCloudDetector
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ArtifactKind
 import dev.antigravity.shared.model.ArtifactSnapshot
 import dev.antigravity.shared.model.ComputerWords
@@ -318,7 +319,11 @@ fun TurnDiffReviewScreen(
         val clean = FilePatchDiff.cleanDisplayFilePath(path)
         val mgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         mgr?.setPrimaryClip(ClipData.newPlainText(clean, clean))
-        toast.showDone(textEn = "Copied $clean", textZh = "已复制 $clean", kind = ActionFeedbackKind.COPY_ID)
+        toast.showDone(
+            textEn = UeWords.copied("Path", AppLanguage.ENGLISH),
+            textZh = UeWords.copied("路径", AppLanguage.ZH_HANS),
+            kind = ActionFeedbackKind.COPY_ID,
+        )
     }
 
     Box(modifier = modifier.fillMaxSize()) {

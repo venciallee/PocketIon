@@ -208,13 +208,13 @@ private fun glanceRow(
         isGrey -> offlineLine(if (isCloud) cloud else hostName, offlineSinceMs, now, language) to now.ago(offlineSinceMs, language).orEmpty()
         state == UeConversationState.NEEDS_YOU -> state.word(language).orEmpty() to UeWords.review(language)
         state == UeConversationState.RUNNING -> {
-            val progress = stepRatio ?: language.t("Running", "运行中")
+            val progress = stepRatio ?: UeConversationState.RUNNING.voice(language).orEmpty()
             val place = if (isCloud) cloud else host.takeIf { stepRatio != null }
             listOfNotNull(progress, place).joinToString(" · ") to progress
         }
         // Opening a failed conversation puts the dot out. It still didn't get done.
         isFailure -> UeConversationState.FAILED.word(language).orEmpty().let { it to it }
-        else -> (state.word(language) ?: language.t("Done", "已完成")).let { it to it }
+        else -> (state.word(language) ?: UeWords.finished(language)).let { it to it }
     }
     return GlanceWidgetRowModel(
         cascadeId = cascadeId,
@@ -484,7 +484,7 @@ internal fun AntigravityGlanceWide4x2(presentation: GlanceWidgetPresentation) {
             ) {
                 Image(
                     provider = ImageProvider(plusIcon),
-                    contentDescription = presentation.language.t("New conversation", "新建对话"),
+                    contentDescription = UeWords.newConversation(presentation.language),
                     modifier = GlanceModifier.size(18.dp),
                 )
             }

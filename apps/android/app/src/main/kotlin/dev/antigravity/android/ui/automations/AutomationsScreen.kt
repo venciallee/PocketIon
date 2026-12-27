@@ -912,7 +912,7 @@ fun AutomationDetailScreen(
                 actions = {
                     PocketIonTopBarIconButton(
                         icon = LineGlyphs.Edit,
-                        contentDescription = tr("Edit automation", "编辑自动化"),
+                        contentDescription = UeWords.editAutomation(LocalAppLanguage.current),
                         onClick = { onEdit(automation.id) },
                         tint = colors.inkReading,
                         modifier = Modifier.testTag("btn-edit-automation"),

@@ -293,7 +293,7 @@ internal fun QuotaTiles(quota: ModelUsageQuota, onOpen: () -> Unit) {
         QuotaMetricTile(
             icon = SolidGlyphs.Clock,
             value = "${quota.geminiWeeklyPercent.coerceIn(0, 100)}%",
-            label = tr("Weekly quota", "每周额度"),
+            label = tr("Weekly limit", "每周额度"),
             onClick = onOpen,
             modifier = modifier.testTag("btn-view-usage"),
         )

@@ -157,12 +157,14 @@ import dev.antigravity.shared.domain.FailedSendRequest
 import dev.antigravity.shared.domain.OutboxRetryStatus
 import dev.antigravity.shared.markdown.AntigravityMarkdownParser
 import dev.antigravity.shared.markdown.MarkdownEmbedKind
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ApprovalCodeWellMetrics
 import dev.antigravity.shared.model.ApprovalDisplayFormatter
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeTimelineRow
+import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.DynamicWorkflowPayload
@@ -189,6 +191,7 @@ import dev.antigravity.shared.model.SubagentPayload
 import dev.antigravity.shared.model.SwarmBoardPayload
 import dev.antigravity.shared.model.TaskBoundaryPayload
 import dev.antigravity.shared.model.TaskChecklistStatus
+import dev.antigravity.shared.model.UeConversationState
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.UeWords
@@ -257,6 +260,7 @@ internal fun CascadeStepItemView(
     onToggleTerminalExpanded: (() -> Unit)? = null,
     onOpenFullScreenCommand: ((CommandOutputFullScreenPreview) -> Unit)? = null,
     hostLabel: String? = null,
+    isCloudRelay: Boolean = false,
     workspacePath: String? = null,
     onOpenActivity: (() -> Unit)? = null,
     isLatestAssistantReply: Boolean = true,
@@ -390,6 +394,7 @@ internal fun CascadeStepItemView(
         step.isErrorMessageStep -> {
             ErrorMessageStepCard(
                 step = step,
+                hostLabel = hostLabel,
                 isTerminalError = isTerminalError,
                 canRetry = canRetryError,
                 onRetry = onRetryErrorTurn,
@@ -636,6 +641,7 @@ internal fun CascadeStepItemView(
             UserInputStepView(
                 step = step,
                 hostLabel = hostLabel,
+                isCloudRelay = isCloudRelay,
                 isBackendOnline = isBackendOnline,
                 onFlushQueuedOutbox = onFlushQueuedOutbox,
                 canRevert = failedSend == null && !isPendingOptimistic && canRevertUserStep(step = step, isCloudConversation = isCloudConversation),
@@ -660,6 +666,7 @@ internal fun CascadeStepItemView(
 internal fun UserInputStepView(
     step: CascadeStep,
     hostLabel: String? = null,
+    isCloudRelay: Boolean = false,
     isBackendOnline: Boolean = false,
     onFlushQueuedOutbox: () -> Unit = {},
     canRevert: Boolean = true,
@@ -1073,7 +1080,7 @@ internal fun UserInputStepView(
                                 DropdownMenuItem(
                                     text = {
                                         Text(
-                                            text = tr("Edit", "编辑"),
+                                            text = UeWords.edit(LocalAppLanguage.current),
                                             style = style.typography.bodyMedium,
                                             color = colors.inkReading,
                                         )
@@ -1125,7 +1132,7 @@ internal fun UserInputStepView(
         }
 
         if (failedSend != null) {
-            val reason = StoredErrorWords.why(failedSend.errorMessage, hostLabel, LocalAppLanguage.current)
+            val reason = StoredErrorWords.why(failedSend.errorMessage, hostLabel, LocalAppLanguage.current, isCloudRelay)
             val retrySuffix = if (failedSend.attemptCount > 0) {
                 tr(" (retried ${failedSend.attemptCount}×)", "（已重试 ${failedSend.attemptCount} 次）")
             } else {
@@ -1157,14 +1164,14 @@ internal fun UserInputStepView(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     PocketIonDestructiveButton(
-                        text = tr("Delete", "删除"),
+                        text = UeWords.delete(LocalAppLanguage.current),
                         onClick = onDismissFailedSend,
                         size = PocketIonButtonSize.SMALL_40,
                         textOnly = true,
                         modifier = Modifier.testTag("btn-user-failed-dismiss"),
                     )
                     PocketIonSecondaryButton(
-                        text = if (missingSkill != null) UeWords.edit(LocalAppLanguage.current) else tr("Retry", "重试"),
+                        text = if (missingSkill != null) UeWords.edit(LocalAppLanguage.current) else UeWords.retry(LocalAppLanguage.current),
                         onClick = if (missingSkill != null) onEditFailedSend else onRetryFailedSend,
                         size = PocketIonButtonSize.SMALL_40,
                         leadingIcon = if (missingSkill != null) LineGlyphs.Edit else Icons.Rounded.Refresh,
@@ -1818,7 +1825,7 @@ internal fun BackgroundTasksLine(
             .fillMaxWidth()
             .clickable(
                 role = Role.Button,
-                onClickLabel = tr("Open tasks", "打开任务"),
+                onClickLabel = UeWords.openTasks(LocalAppLanguage.current),
                 onClick = onClick,
             )
             // 44 or 32 high as drawn; Compose widens the touch area of anything clickable to 48.
@@ -2805,14 +2812,14 @@ private fun StepPlanMark(status: StepPlanStatus) {
         ) {
             Icon(
                 imageVector = ChatGlyphs.PlanCheck,
-                contentDescription = tr("Done", "已完成"),
+                contentDescription = UeWords.finished(LocalAppLanguage.current),
                 tint = colors.inkSecondary,
                 modifier = Modifier.size(9.dp),
             )
         }
         StepPlanStatus.FAILED -> Icon(
             imageVector = Icons.Rounded.ErrorOutline,
-            contentDescription = tr("Failed", "失败"),
+            contentDescription = UeConversationState.FAILED.voice(LocalAppLanguage.current).orEmpty(),
             tint = colors.slotCoralText,
             modifier = Modifier.size(StepPlanMarkSize),
         )
@@ -3026,8 +3033,8 @@ private fun CommandApprovalCard(
 
             if (isWaiting) {
                 ChatApprovalActionRow(
-                    denyText = tr("Deny", "拒绝"),
-                    allowText = tr("Allow", "允许"),
+                    denyText = UeWords.deny(LocalAppLanguage.current),
+                    allowText = UeWords.allow(LocalAppLanguage.current),
                     onDeny = onDeny,
                     onAllow = onApprove,
                     onAllowInConversation = onAllowInConversation,
@@ -3219,11 +3226,7 @@ internal fun GenericFallbackInteractionCard(
                     reasons
                 }
             }
-            isUnsandboxedPerm -> if (isZh) {
-                "将在沙箱外运行并拥有完整的网络与磁盘访问权限。"
-            } else {
-                "Runs outside the sandbox with full network and disk access."
-            }
+            isUnsandboxedPerm -> UeWords.outsideSandbox(if (isZh) AppLanguage.ZH_HANS else AppLanguage.ENGLISH)
             requested.kind == RequestedInteraction.MemberKind.FILE_PERMISSION -> {
                 requested.filePermission?.blockReason?.takeIf { it.isNotBlank() }
             }
@@ -3290,8 +3293,8 @@ internal fun GenericFallbackInteractionCard(
             }
 
             ChatApprovalActionRow(
-                denyText = tr("Deny", "拒绝"),
-                allowText = tr("Allow", "允许"),
+                denyText = UeWords.deny(LocalAppLanguage.current),
+                allowText = UeWords.allow(LocalAppLanguage.current),
                 onDeny = { onResolve(InteractionDecision.Reject) },
                 onAllow = { onResolve(InteractionDecision.AllowOnce) },
                 onAllowInConversation = if (supportsScopedAllow) {
@@ -3965,7 +3968,7 @@ private fun PlannerResponseStepView(
                     }
                     Icon(
                         imageVector = LineGlyphs.ChevronRight,
-                        contentDescription = tr("Open plan", "打开计划"),
+                        contentDescription = UeWords.openPlan(LocalAppLanguage.current),
                         tint = colors.inkMuted,
                         modifier = Modifier.size(18.dp),
                     )
@@ -3982,6 +3985,7 @@ private fun PlannerResponseStepView(
 @Composable
 private fun ErrorMessageStepCard(
     step: CascadeStep,
+    hostLabel: String?,
     isTerminalError: Boolean = true,
     canRetry: Boolean = false,
     onRetry: () -> Unit = {},
@@ -3999,10 +4003,8 @@ private fun ErrorMessageStepCard(
         step.resolveErrorPresentation()
     }
     val primaryMessage = presentation.headline
-    val fallbackErrorText = tr(
-        "Antigravity on your computer ran into a problem",
-        "电脑上的 Antigravity 出现了问题",
-    )
+    val language = LocalAppLanguage.current
+    val fallbackErrorText = ComputerWords.fill(UeWords.ranIntoProblem(ComputerWords.PLACE, language), hostLabel, language)
     val displayHeadline = primaryMessage ?: fallbackErrorText
     val shortReason = presentation.shortReason
     val detailText = presentation.detail
@@ -4193,7 +4195,7 @@ private fun ErrorMessageStepCard(
             )
             if (canRetry) {
                 Text(
-                    text = tr("Retry", "重试"),
+                    text = UeWords.retry(LocalAppLanguage.current),
                     style = MaterialTheme.typography.titleSmall.copy(
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -4725,7 +4727,7 @@ private fun BrowserActivityStepCard(step: CascadeStep) {
     val colors = style.colors
     val isUrlFetch = step.type == CortexStepType.READ_URL_CONTENT
     val fallbackLabel = if (step.type == CortexStepType.BROWSER_SUBAGENT) {
-        tr("Browser subagent activity", "浏览器子 Agent 活动")
+        UeWords.browserSubagent(LocalAppLanguage.current)
     } else {
         tr("Read web page", "读取网页")
     }

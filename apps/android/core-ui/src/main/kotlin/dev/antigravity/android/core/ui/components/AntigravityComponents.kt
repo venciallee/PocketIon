@@ -778,9 +778,9 @@ private fun MarkdownBlockItem(
                                 else -> Icons.Rounded.CheckBoxOutlineBlank
                             },
                             contentDescription = when {
-                                marker.checked -> "Completed"
-                                marker.inProgress -> "In progress"
-                                else -> "Incomplete"
+                                marker.checked -> UeWords.finished(LocalAppLanguage.current)
+                                marker.inProgress -> tr("In progress", "进行中")
+                                else -> tr("Not done", "未完成")
                             },
                             tint = when {
                                 marker.checked -> colors.statusDone

@@ -57,6 +57,7 @@ import dev.antigravity.shared.model.SheetRowLine
 import dev.antigravity.shared.model.SwarmBoardPayload
 import dev.antigravity.shared.model.SwarmBoardPost
 import dev.antigravity.shared.model.SwarmMemberItem
+import dev.antigravity.shared.model.UeConversationState
 import dev.antigravity.shared.model.UeWords
 
 /** What the swarm belongs to, beside the board itself. */
@@ -141,11 +142,11 @@ private fun SwarmContext(text: String) {
 
 /** How an agent stands. */
 private fun swarmStatusWord(status: CortexStepStatus, language: AppLanguage): String = when (status) {
-    CortexStepStatus.DONE -> language.t("Done", "已完成")
+    CortexStepStatus.DONE -> UeWords.finished(language)
     CortexStepStatus.WAITING, CortexStepStatus.BLOCKED -> UeWords.needsYou(language)
-    CortexStepStatus.ERROR -> language.t("Failed", "失败")
+    CortexStepStatus.ERROR -> UeConversationState.FAILED.voice(language).orEmpty()
     CortexStepStatus.CANCELLED -> language.t("Stopped", "已停止")
-    else -> language.t("Running", "运行中")
+    else -> UeConversationState.RUNNING.voice(language).orEmpty()
 }
 
 private fun swarmStatusLine(status: CortexStepStatus, language: AppLanguage): SheetRowLine = SheetRowLine(
@@ -388,7 +389,7 @@ internal fun SwarmWorkerPage(
             if (posts.isEmpty()) {
                 item(key = "none") {
                     SheetWords(
-                        tr("No board posts mentioning @$name yet.", "暂无涉及 @$name 的讨论记录。"),
+                        UeWords.noPostsAbout("@$name", language),
                         LocalPocketIonStyle.current.colors.inkSecondary,
                     )
                 }
@@ -478,7 +479,7 @@ internal fun SwarmBoardPage(
                         if (memberFilter != null) {
                             tr("No posts by or for @$memberFilter.", "没有与 @$memberFilter 相关的讨论记录。")
                         } else {
-                            tr("No board posts yet.", "暂无讨论记录。")
+                            LocalAppLanguage.current.let { UeWords.noneYet(it.t("board posts", "讨论记录"), it) }
                         },
                         LocalPocketIonStyle.current.colors.inkSecondary,
                     )

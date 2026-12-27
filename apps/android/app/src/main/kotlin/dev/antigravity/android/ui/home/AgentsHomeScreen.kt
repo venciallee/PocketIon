@@ -270,6 +270,7 @@ import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.UserGreetingFormatter
+import dev.antigravity.shared.protocol.ConnectionErrorWords
 import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
 import dev.antigravity.shared.protocol.HostBusinessSyncState
@@ -572,7 +573,7 @@ fun AgentsHomeScreen(
             val isPaired = connectionState.hasPairedBackend && !coordinator.isVerificationMode
             val activeName = connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() && (isPaired || coordinator.isVerificationMode) }
             when {
-                isPaired && showsCloudOnly && shownStatus.state != HostShown.TRYING -> lang.t("Cloud only", "仅云端")
+                isPaired && showsCloudOnly && shownStatus.state != HostShown.TRYING -> UeWords.cloud(lang)
                 isPaired && pairedLocalHosts.size > 1 -> UeWords.allComputers(lang)
                 else -> ComputerWords.label(activeName, lang)
             }
@@ -1027,6 +1028,7 @@ fun AgentsHomeScreen(
                                 rawReason = outcome.message,
                                 computer = computers[cid],
                                 language = lang,
+                                isCloudRelay = coordinator.connectionState.value.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY,
                             )
                         }
                         BatchApprovalItemOutcome.Changed -> {
@@ -1201,7 +1203,7 @@ fun AgentsHomeScreen(
             rawPreview.isNotEmpty() -> rawPreview
             isError -> UeConversationState.FAILED.word(lang).orEmpty()
             summary.statusSubtitle.isNotBlank() -> summary.statusSubtitle.trim()
-            else -> tr("Completed", "已完成")
+            else -> UeWords.finished(lang)
         }
         val unreadSubtitle = if (hostScope == AgentsHostFilterScope.AllHosts) {
             "$runtimePrefix · $bodyText"
@@ -1338,7 +1340,7 @@ fun AgentsHomeScreen(
                     },
                 )
                 HomeList.UNREAD -> HomeListHead(
-                    title = tr("Unread", "未读"),
+                    title = UeConversationState.UNREAD.voice(LocalAppLanguage.current).orEmpty(),
                     count = section.count,
                     countColor = colors.slotEmeraldText,
                     titleModifier = Modifier.testTag("home-unread-count"),
@@ -1357,7 +1359,7 @@ fun AgentsHomeScreen(
                     },
                 )
                 HomeList.RUNNING -> HomeListHead(
-                    title = tr("Running", "运行中"),
+                    title = UeConversationState.RUNNING.voice(LocalAppLanguage.current).orEmpty(),
                     count = section.count,
                     countColor = colors.inkMuted,
                     titleModifier = Modifier.testTag("home-running-count"),
@@ -1537,11 +1539,11 @@ fun AgentsHomeScreen(
                                     }
                                 }
                                 val isZh = (lang == AppLanguage.ZH_HANS)
-                                val offlineReason = ConnectionPowerPolicy.formatConciseOfflineReason(
+                                val offlineReason = ConnectionErrorWords.reason(
+                                    note = connectionState.errorText,
                                     isDeviceNetworkReachable = connectionState.isDeviceNetworkReachable,
                                     requiresCloudSignIn = connectionState.requiresCloudSignIn,
-                                    errorText = connectionState.errorText,
-                                    isChinese = isZh,
+                                    language = lang,
                                 )
                                 val retrySuffix = if (connectionState.isDeviceNetworkReachable && !connectionState.requiresCloudSignIn) {
                                     val remSec = menuRemainingSec
@@ -2022,7 +2024,7 @@ fun AgentsHomeScreen(
                                                         modifier = Modifier.weight(1f),
                                                     )
                                                     PocketIonTextActionButton(
-                                                        text = tr("Retry", "重试"),
+                                                        text = UeWords.retry(LocalAppLanguage.current),
                                                         onClick = {
                                                             scope.launch {
                                                                 try {
@@ -3093,7 +3095,7 @@ private fun HomeNeedsYouSegmentedRow(
             }
             failureReason != null && onRetryClick != null && !isOffline -> {
                 PocketIonTextActionButton(
-                    text = tr("Retry", "重试"),
+                    text = UeWords.retry(LocalAppLanguage.current),
                     onClick = onRetryClick,
                     modifier = cascadeIdForTags?.let { Modifier.testTag("btn-retry-approval-$it") } ?: Modifier,
                 )
@@ -3249,8 +3251,8 @@ private fun HomeSectionSheet(
     }
     val (title, tag) = when (section) {
         HomeList.WAITING -> UeWords.needsYou(language) to "home-pending-approvals-sheet"
-        HomeList.UNREAD -> language.t("Unread", "未读") to "home-unread-sheet"
-        HomeList.RUNNING -> language.t("Running", "运行中") to "home-running-sheet"
+        HomeList.UNREAD -> UeConversationState.UNREAD.voice(language).orEmpty() to "home-unread-sheet"
+        HomeList.RUNNING -> UeConversationState.RUNNING.voice(language).orEmpty() to "home-running-sheet"
     }
     PocketIonModalSheet(
         kind = SheetKind.List,
@@ -4363,9 +4365,9 @@ fun AgentsSidebarDrawerContent(
                     item(key = "sidebar-empty-filter-state") {
                         PocketIonStateCard(
                             title = if (displayOptions.archivedOnly) {
-                                tr("No archived conversations", "暂无已归档对话")
+                                UeWords.noArchived(lang)
                             } else {
-                                tr("No matching conversations", "暂无符合条件的对话")
+                                UeWords.noMatching(lang)
                             },
                             icon = if (displayOptions.archivedOnly) LineGlyphs.Archive else LineGlyphs.Filter,
                             actionText = tr("Show all conversations", "显示全部对话"),
@@ -4422,7 +4424,7 @@ fun AgentsSidebarDrawerContent(
         val drawerHostTitle = when (hostScope) {
             AgentsHostFilterScope.AntigravityCloud -> UeWords.cloud(lang)
             is AgentsHostFilterScope.LocalHost -> ComputerWords.label(hostScope.name, lang)
-            AgentsHostFilterScope.AllHosts -> if (drawerCloud) tr("Cloud only", "仅云端") else UeWords.allComputers(lang)
+            AgentsHostFilterScope.AllHosts -> if (drawerCloud) UeWords.cloud(lang) else UeWords.allComputers(lang)
         }
         // Online is the normal case and needs no word; anything else is said next to the name.
         val drawerHostProblem = drawerStatus.hostStatusWord(lang)?.let { drawerStatus.selectedHostStatusText(lang) }
@@ -4853,7 +4855,7 @@ private fun DrawerProjectsSectionHeader(
         )
         DrawerTrailingButton(
             icon = Icons.Outlined.CreateNewFolder,
-            contentDescription = tr("New project", "新建项目"),
+            contentDescription = UeWords.newProject(LocalAppLanguage.current),
             glyphSize = style.iconSizes.mark,
             onClick = onOpenNewProject,
             modifier = Modifier.testTag(if (isSticky) "sticky-btn-create-project" else "btn-create-project"),

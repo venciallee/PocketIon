@@ -94,6 +94,7 @@ class StructuredQuestionAnswerUiTest {
         sendReply("Use Postgres")
 
         composeRule.onNodeWithTag("question-answer-error").assertIsDisplayed()
+            .assertTextContains("Couldn’t send your answer", substring = true)
         composeRule.onNodeWithTag("question-submitted-banner").assertDoesNotExist()
         composeRule.onNodeWithTag("question-freeform-input").assertTextContains("Use Postgres")
     }
@@ -105,6 +106,7 @@ class StructuredQuestionAnswerUiTest {
         sendReply("Use Postgres")
 
         composeRule.onNodeWithTag("question-answer-error").assertIsDisplayed()
+            .assertTextContains("Couldn’t send your answer · It no longer waits for an answer")
         composeRule.onNodeWithTag("question-submitted-banner").assertDoesNotExist()
         composeRule.onNodeWithTag("question-freeform-input").assertTextContains("Use Postgres")
         assertEquals(0, backCount)

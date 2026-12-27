@@ -414,8 +414,8 @@ fun AboutPocketIonScreen(
                                         .clickable {
                                             clipboardManager.setText(AnnotatedString(versionName))
                                             toast.showDone(
-                                                textEn = "Copied $versionName",
-                                                textZh = "已复制 $versionName",
+                                                textEn = UeWords.copied("Version", AppLanguage.ENGLISH),
+                                                textZh = UeWords.copied("版本号", AppLanguage.ZH_HANS),
                                                 kind = ActionFeedbackKind.COPY_ID,
                                             )
                                         }

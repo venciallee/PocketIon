@@ -417,7 +417,7 @@ object AndroidLiveUpdateBuilder {
         val title = event.title.trim().ifEmpty { if (isChinese) "Agent 任务" else "Agent task" }
         val body = when {
             isApproval && preview != null ->
-                if (isChinese) "需要确认：$preview" else "Needs approval: $preview"
+                "${UeConversationState.NEEDS_YOU.word(language(isChinese))}${if (isChinese) "：" else ": "}$preview"
             isApproval ->
                 if (isChinese) "$title 需要你确认或回答" else "$title needs your approval or an answer"
             event.newStatus == CortexStepStatus.ERROR ->
@@ -435,7 +435,7 @@ object AndroidLiveUpdateBuilder {
             event.newStatus == CortexStepStatus.ERROR ->
                 UeConversationState.FAILED.word(language(isChinese)).orEmpty()
             else ->
-                if (isChinese) "已完成" else "Done"
+                UeWords.finished(language(isChinese))
         }
         val highPriority = isApproval || event.newStatus == CortexStepStatus.ERROR
         return StatusAlertNotificationSpec(
@@ -468,7 +468,7 @@ object AndroidLiveUpdateBuilder {
             else -> COLOR_DONE
         }
         val publicTitle = if (spec.isApproval) {
-            if (isChinese) "${spec.title} · 需要你" else "${spec.title} · needs you"
+            "${spec.title} · ${UeConversationState.NEEDS_YOU.word(language(isChinese))}"
         } else {
             spec.title
         }
@@ -510,7 +510,7 @@ object AndroidLiveUpdateBuilder {
         if (spec.hasDenyAction && denyIntent != null) {
             val denyAction = NotificationCompat.Action.Builder(
                 android.R.drawable.ic_menu_close_clear_cancel,
-                if (isChinese) "拒绝" else "Deny",
+                UeWords.deny(language(isChinese)),
                 denyIntent,
             ).build()
             builder.addAction(denyAction)
@@ -519,7 +519,7 @@ object AndroidLiveUpdateBuilder {
         if (spec.requiresBiometricApprovalAction && approveIntent != null) {
             val allowAction = NotificationCompat.Action.Builder(
                 android.R.drawable.ic_lock_lock,
-                if (isChinese) "允许" else "Allow",
+                UeWords.allow(language(isChinese)),
                 approveIntent,
             )
                 .setAuthenticationRequired(true)
@@ -637,7 +637,8 @@ object AndroidLiveUpdateBuilder {
             snapshot.workspaceName.ifBlank { "Antigravity Agent" }
         }
 
-        val subText = listOf(snapshot.workspaceName.trim(), snapshot.hostName.trim())
+        val computer = ComputerWords.label(snapshot.hostName, language(isChinese))
+        val subText = listOf(snapshot.workspaceName.trim(), computer)
             .filter { it.isNotEmpty() }
             .joinToString(" · ")
 
@@ -665,7 +666,7 @@ object AndroidLiveUpdateBuilder {
             tapStatus != null -> tapStatus
             !snapshot.actionFeedback.isNullOrBlank() -> snapshot.actionFeedback!!
             snapshot.phase == LiveProgressPhase.RUNNING -> {
-                val action = localizedAction.ifBlank { subText.ifBlank { snapshot.hostName } }
+                val action = localizedAction.ifBlank { subText }
                 if (portfolioSummary != null) "$portfolioSummary · $action" else action
             }
             snapshot.phase == LiveProgressPhase.WAITING_APPROVAL -> {
@@ -679,18 +680,16 @@ object AndroidLiveUpdateBuilder {
                     prompt
                 }
             }
-            else ->
+            else -> listOfNotNull(
+                computer,
                 if (completedCount > 1) {
-                    if (isChinese) "已完成 $completedCount 项任务 · ${snapshot.hostName}" else "$completedCount tasks done on ${snapshot.hostName}"
-                } else if (snapshot.additions == 0 && snapshot.deletions == 0) {
-                    if (isChinese) "已完成 · ${snapshot.hostName}" else "Completed on ${snapshot.hostName}"
+                    UeWords.finishedCount(completedCount, language(isChinese))
                 } else {
-                    if (isChinese) {
-                        "已完成 · ${snapshot.hostName} · +${snapshot.additions} -${snapshot.deletions}"
-                    } else {
-                        "Completed on ${snapshot.hostName} · +${snapshot.additions} -${snapshot.deletions}"
-                    }
-                }
+                    UeWords.finished(language(isChinese))
+                },
+                "+${snapshot.additions} -${snapshot.deletions}"
+                    .takeIf { completedCount <= 1 && (snapshot.additions != 0 || snapshot.deletions != 0) },
+            ).joinToString(" · ")
         }
 
         // Chip ALWAYS reflects the front of the queue whenever active work exists.
@@ -723,17 +722,17 @@ object AndroidLiveUpdateBuilder {
                     if (isChinese) "发送中" else "Sending"
                 chipPhase == LiveProgressPhase.WAITING_APPROVAL || chipWaiting > 0 ->
                     if (chipWaiting > 1) {
-                        if (isChinese) "需要确认 $chipWaiting" else "$chipWaiting Approve"
+                        UeWords.needYou(chipWaiting, language(isChinese))
                     } else {
-                        if (isChinese) "需要确认" else "Approve"
+                        UeWords.needsYou(language(isChinese))
                     }
                 !useFront && completedCount > 0 -> {
                     val batchTotal = completedCount + chipRunning
                     if (isChinese) "已完成 $completedCount/$batchTotal" else "$completedCount/$batchTotal done"
                 }
                 chipDeterminate -> "$chipCurrentStep/$chipTotalSteps"
-                chipRunning > 1 -> if (isChinese) "$chipRunning 运行中" else "$chipRunning running"
-                else -> if (isChinese) "运行中" else "Running"
+                chipRunning > 1 -> UeWords.running(chipRunning, language(isChinese))
+                else -> UeConversationState.RUNNING.voice(language(isChinese))
             }
         } else {
             null
@@ -742,15 +741,15 @@ object AndroidLiveUpdateBuilder {
         val shortCriticalText = when {
             chipText != null -> chipText
             isStale -> if (isChinese) {
-                "$staleTaskCount 任务"
+                "$staleTaskCount 项任务"
             } else if (staleTaskCount == 1) {
                 "1 task"
             } else {
                 "$staleTaskCount tasks"
             }
             !isJustRead && snapshot.phase == LiveProgressPhase.COMPLETED -> when {
-                completedCount > 1 -> if (isChinese) "$completedCount 已完成" else "$completedCount done"
-                snapshot.additions == 0 && snapshot.deletions == 0 -> if (isChinese) "已完成" else "Done"
+                completedCount > 1 -> UeWords.finishedCount(completedCount, language(isChinese))
+                snapshot.additions == 0 && snapshot.deletions == 0 -> UeWords.finished(language(isChinese))
                 else -> "+${snapshot.additions} -${snapshot.deletions}"
             }
             else -> ""
@@ -774,12 +773,12 @@ object AndroidLiveUpdateBuilder {
         )
         val denyAction = LiveUpdateActionSpec(
             slot = LiveUpdateActionSlot.DENY,
-            label = if (isChinese) "拒绝" else "Deny",
+            label = UeWords.deny(language(isChinese)),
             requiresAuthentication = false,
         )
         val allowAction = LiveUpdateActionSpec(
             slot = LiveUpdateActionSlot.ALLOW,
-            label = if (isChinese) "允许" else "Allow",
+            label = UeWords.allow(language(isChinese)),
             requiresAuthentication = true,
         )
         val openAction = LiveUpdateActionSpec(
@@ -789,7 +788,7 @@ object AndroidLiveUpdateBuilder {
         )
         val stopAction = LiveUpdateActionSpec(
             slot = LiveUpdateActionSlot.STOP,
-            label = if (isChinese) "停止" else "Stop",
+            label = UeWords.stop(language(isChinese)),
             requiresAuthentication = false,
         )
         val markReadAction = LiveUpdateActionSpec(
@@ -828,7 +827,7 @@ object AndroidLiveUpdateBuilder {
         val publicTitle = when {
             !isStale && !isJustRead && snapshot.phase == LiveProgressPhase.WAITING_APPROVAL &&
                 snapshot.processingAction == null ->
-                if (isChinese) "$title · 需要你" else "$title · needs you"
+                "$title · ${UeConversationState.NEEDS_YOU.word(language(isChinese))}"
             else -> title
         }
         val publicSubtitle = when {
@@ -848,19 +847,16 @@ object AndroidLiveUpdateBuilder {
                     UeConversationState.NEEDS_YOU.word(language(isChinese)).orEmpty()
                 }
             }
-            snapshot.phase == LiveProgressPhase.RUNNING -> {
-                val hostLabel = ComputerWords.label(snapshot.hostName, language(isChinese))
-                when {
-                    hasDeterminateTotal -> if (isChinese) {
-                        "$hostLabel · 已完成 ${snapshot.currentStepIndex}/${snapshot.totalSteps}"
-                    } else {
-                        "$hostLabel · ${snapshot.currentStepIndex} of ${snapshot.totalSteps} done"
-                    }
-                    portfolioSummary != null -> "$hostLabel · $portfolioSummary"
-                    else -> if (isChinese) "$hostLabel · 运行中" else "$hostLabel · Running"
+            snapshot.phase == LiveProgressPhase.RUNNING -> when {
+                hasDeterminateTotal -> if (isChinese) {
+                    "$computer · 已完成 ${snapshot.currentStepIndex}/${snapshot.totalSteps}"
+                } else {
+                    "$computer · ${snapshot.currentStepIndex} of ${snapshot.totalSteps} done"
                 }
+                portfolioSummary != null -> "$computer · $portfolioSummary"
+                else -> "$computer · ${UeConversationState.RUNNING.voice(language(isChinese))}"
             }
-            else -> if (isChinese) "已完成 · ${snapshot.hostName}" else "Done · ${snapshot.hostName}"
+            else -> "$computer · ${UeWords.finished(language(isChinese))}"
         }
 
         val showWhenEpochMs = snapshot.finishedAtEpochMs.takeIf {
@@ -931,7 +927,7 @@ object AndroidLiveUpdateBuilder {
         if (trimmed.isEmpty() || lower == "running" || lower == "working..." || lower == "in progress") {
             return when (phase) {
                 LiveProgressPhase.WAITING_APPROVAL -> UeConversationState.NEEDS_YOU.word(AppLanguage.ZH_HANS).orEmpty()
-                LiveProgressPhase.COMPLETED -> "任务已完成"
+                LiveProgressPhase.COMPLETED -> UeWords.finished(AppLanguage.ZH_HANS)
                 LiveProgressPhase.RUNNING -> UeWords.nowWorking(AppLanguage.ZH_HANS)
                 LiveProgressPhase.UNREAD -> UeConversationState.UNREAD.word(AppLanguage.ZH_HANS).orEmpty()
                 LiveProgressPhase.FAILED -> UeConversationState.FAILED.word(AppLanguage.ZH_HANS).orEmpty()
@@ -940,7 +936,7 @@ object AndroidLiveUpdateBuilder {
         return when (lower) {
             "needs your confirmation", "waiting for approval", "waiting for your confirmation" ->
                 UeConversationState.NEEDS_YOU.word(AppLanguage.ZH_HANS).orEmpty()
-            "completed", "done" -> "任务已完成"
+            "completed", "done" -> UeWords.finished(AppLanguage.ZH_HANS)
             "new reply" -> UeConversationState.UNREAD.word(AppLanguage.ZH_HANS).orEmpty()
             "failed" -> UeConversationState.FAILED.word(AppLanguage.ZH_HANS).orEmpty()
             "idle" -> "空闲"
@@ -957,7 +953,7 @@ object AndroidLiveUpdateBuilder {
         val parts = mutableListOf<String>()
         if (waitingCount > 0) parts += UeWords.needYou(waitingCount, language(isChinese))
         if (runningCount > 0) parts += UeWords.running(runningCount, language(isChinese))
-        if (completedCount > 0) parts += if (isChinese) "$completedCount 项已完成" else "$completedCount done"
+        if (completedCount > 0) parts += UeWords.finishedCount(completedCount, language(isChinese))
         val total = waitingCount + runningCount + completedCount
         if (total <= 1 && completedCount == 0) return null
         return parts.joinToString(" · ").ifEmpty { null }
@@ -998,7 +994,7 @@ object AndroidLiveUpdateBuilder {
             else -> COLOR_RUNNING
         }
 
-        val publicSubText = snapshot.hostName.ifBlank { snapshot.workspaceName }
+        val publicSubText = ComputerWords.label(snapshot.hostName, language(isChinese))
         val onlyAlertOnce = onlyAlertOnceOverride
             ?: (
                 spec.isStale || snapshot.isJustRead || snapshot.phase != LiveProgressPhase.WAITING_APPROVAL ||
@@ -1061,9 +1057,7 @@ object AndroidLiveUpdateBuilder {
             // (`shortCriticalText`) and progress segments already convey live execution state clearly.
             .setUsesChronometer(false)
 
-        if (publicSubText.isNotBlank()) {
-            publicBuilder.setSubText(publicSubText)
-        }
+        publicBuilder.setSubText(publicSubText)
         if (spec.subText.isNotBlank()) {
             builder.setSubText(spec.subText)
         }

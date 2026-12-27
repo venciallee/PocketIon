@@ -305,7 +305,7 @@ fun ProjectRulesAndSkillsScreen(
         ) {
             if (!isGlobalCustomizations) {
                 val access = if (catalog.supportsPluginToggle) {
-                    tr("view and switch only", "仅支持查看与开关")
+                    UeWords.viewAndSwitch(LocalAppLanguage.current)
                 } else {
                     tr("view only", "仅支持查看")
                 }

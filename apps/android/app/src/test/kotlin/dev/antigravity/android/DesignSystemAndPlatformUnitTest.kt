@@ -305,7 +305,7 @@ class DesignSystemAndPlatformUnitTest {
             pendingApprovalRequestId = "request-1",
         )
         val waitingSpec = AndroidLiveUpdateBuilder.buildRenderSpec(waiting)
-        assertEquals("Approve", waitingSpec.shortCriticalText)
+        assertEquals("Needs you", waitingSpec.shortCriticalText)
         assertTrue(waitingSpec.requiresBiometricApprovalAction)
         assertTrue(waitingSpec.hasDenyAction)
         assertFalse(AndroidLiveUpdateBuilder.buildRenderSpec(waiting.copy(pendingApprovalRequestId = null)).hasDenyAction)
@@ -343,19 +343,19 @@ class DesignSystemAndPlatformUnitTest {
         val multiRunning = openEnded.copy(runningTaskCount = 13, activeToolAction = "Running")
         assertEquals("13 running", AndroidLiveUpdateBuilder.buildRenderSpec(multiRunning).shortCriticalText)
         val multiRunningZh = AndroidLiveUpdateBuilder.buildRenderSpec(multiRunning, isChinese = true)
-        assertEquals("13 运行中", multiRunningZh.shortCriticalText)
+        assertEquals("13 项运行中", multiRunningZh.shortCriticalText)
         assertTrue(multiRunningZh.subtitle.contains("13 项运行中"))
         assertTrue(multiRunningZh.subtitle.contains("正在处理…"))
 
         // Multiple waiting confirmations & multiple completed tasks (EN + ZH)
         val multiWaiting = waiting.copy(waitingTaskCount = 2, runningTaskCount = 1)
-        assertEquals("2 Approve", AndroidLiveUpdateBuilder.buildRenderSpec(multiWaiting).shortCriticalText)
-        assertEquals("需要确认 2", AndroidLiveUpdateBuilder.buildRenderSpec(multiWaiting, isChinese = true).shortCriticalText)
+        assertEquals("2 need you", AndroidLiveUpdateBuilder.buildRenderSpec(multiWaiting).shortCriticalText)
+        assertEquals("2 项等你处理", AndroidLiveUpdateBuilder.buildRenderSpec(multiWaiting, isChinese = true).shortCriticalText)
         assertEquals("需要确认", AndroidLiveUpdateBuilder.buildRenderSpec(waiting, isChinese = true).shortCriticalText)
 
         val multiDone = doneZeroDiff.copy(completedTaskCount = 3)
         assertEquals("3 done", AndroidLiveUpdateBuilder.buildRenderSpec(multiDone).shortCriticalText)
-        assertEquals("3 已完成", AndroidLiveUpdateBuilder.buildRenderSpec(multiDone, isChinese = true).shortCriticalText)
+        assertEquals("3 项已完成", AndroidLiveUpdateBuilder.buildRenderSpec(multiDone, isChinese = true).shortCriticalText)
         assertEquals("已完成", AndroidLiveUpdateBuilder.buildRenderSpec(doneZeroDiff, isChinese = true).shortCriticalText)
 
         // Build real Android notification without crashing on Robolectric API 35
@@ -401,7 +401,7 @@ class DesignSystemAndPlatformUnitTest {
             isChinese = true,
         )
         assertTrue(staleSpecZh.isStale)
-        assertEquals("2 任务", staleSpecZh.shortCriticalText)
+        assertEquals("2 项任务", staleSpecZh.shortCriticalText)
         assertEquals("后台未实时同步 · 点击查看", staleSpecZh.subtitle)
         val staleNotificationZh = AndroidLiveUpdateBuilder.buildNotification(
             context,

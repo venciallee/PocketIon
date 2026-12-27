@@ -69,7 +69,7 @@ import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.RemoteControlPairingGuide
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
-import dev.antigravity.shared.protocol.ConnectionPowerPolicy
+import dev.antigravity.shared.protocol.ConnectionErrorWords
 
 /**
  * PocketIon v2 Android Welcome & Onboarding Screen (UE Boards 012, 013, 014, 015):
@@ -90,7 +90,6 @@ fun WelcomeAndPairingScreen(
     onOpenSettings: () -> Unit = {},
     onContinueDemo: () -> Unit = {},
     isConnecting: Boolean = false,
-    statusText: String? = null,
     errorText: String? = null,
     isDeviceNetworkReachable: Boolean = true,
     isSessionExpired: Boolean = false,
@@ -109,30 +108,17 @@ fun WelcomeAndPairingScreen(
     val lang = LocalAppLanguage.current
 
     var showConnectSheet by rememberSaveable(initialShowConnectSheet) { mutableStateOf(initialShowConnectSheet) }
-    val resolvedExpired = isSessionExpired ||
-        (statusText?.contains("Expired", ignoreCase = true) == true) ||
-        (errorText?.contains("unauthorized", ignoreCase = true) == true) ||
-        (errorText?.contains("expired", ignoreCase = true) == true)
-
+    // Without a sign-in nothing has run out, and "again" would be wrong.
+    val isSignInMissing = ConnectionErrorWords.isSignInMissing(errorText)
     val cleanedHostName = ComputerWords.name(hostName)
-    val expiredHeadline = if (cleanedHostName != null) {
-        tr(
+    val errorBannerTitle = when {
+        !isSessionExpired || isSignInMissing ->
+            ConnectionErrorWords.pairing(errorText, hostName, isDeviceNetworkReachable, lang)
+        cleanedHostName != null -> tr(
             "Google sign-in for $cleanedHostName expired",
             "$cleanedHostName 的 Google 登录已过期",
         )
-    } else {
-        tr("Google sign-in expired", "Google 登录已过期")
-    }
-    val errorBannerTitle = if (resolvedExpired) {
-        expiredHeadline
-    } else {
-        // The text itself is English and carries codes.
-        ConnectionPowerPolicy.formatConciseOfflineReason(
-            isDeviceNetworkReachable = isDeviceNetworkReachable,
-            requiresCloudSignIn = false,
-            errorText = errorText,
-            isChinese = lang.isChinese,
-        )
+        else -> tr("Google sign-in expired", "Google 登录已过期")
     }
 
     LaunchedEffect(isConnecting) {
@@ -154,7 +140,7 @@ fun WelcomeAndPairingScreen(
             .testTag("welcome-pairing-screen"),
     ) {
         // Board 012 / 013 / 015: Subtle ambient Ion Blue radial glow behind hero
-        if (!resolvedExpired || !showConnectSheet) {
+        if (!isSessionExpired || !showConnectSheet) {
             val glowColor = colors.slotIonBlue.copy(alpha = if (colors.isDark) 0.10f else 0.08f)
             Canvas(
                 modifier = Modifier
@@ -266,7 +252,7 @@ fun WelcomeAndPairingScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(spacing.s14),
                 ) {
-                    if (resolvedExpired) {
+                    if (isSessionExpired) {
                         PocketIonStatusPill(
                             text = UeWords.signInNeeded(lang),
                             slot = PocketIonAccentSlot.CORAL,
@@ -285,7 +271,7 @@ fun WelcomeAndPairingScreen(
                     }
 
                     // Board 014: Hide Get Started behind expired connect sheet; keep accessible when idle or sheet closed
-                    if (!resolvedExpired || !showConnectSheet) {
+                    if (!isSessionExpired || !showConnectSheet) {
                         PocketIonPrimaryButton(
                             text = tr("Get started", "开始使用"),
                             onClick = { showConnectSheet = true },
@@ -338,13 +324,16 @@ fun WelcomeAndPairingScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(spacing.s14),
                     ) {
-                        val whatToDo = if (resolvedExpired) {
-                            tr(
+                        val whatToDo = when {
+                            !isSessionExpired -> RemoteControlPairingGuide.welcome(lang)
+                            isSignInMissing -> tr(
+                                "Sign in with Google, or scan a new QR code.",
+                                "请登录 Google，或扫描新的配对二维码。",
+                            )
+                            else -> tr(
                                 "Sign in with Google again, or scan a new QR code.",
                                 "请重新登录 Google，或扫描新的配对二维码。",
                             )
-                        } else {
-                            RemoteControlPairingGuide.welcome(LocalAppLanguage.current)
                         }
                         Text(
                             text = whatToDo,
@@ -357,7 +346,7 @@ fun WelcomeAndPairingScreen(
                         )
 
                         // Board 014: Coral error card inside the sheet for expired or error states
-                        if (resolvedExpired || !errorText.isNullOrBlank()) {
+                        if (isSessionExpired || !errorText.isNullOrBlank()) {
                             WelcomeErrorCard(
                                 title = errorBannerTitle,
                                 onRetryConnection = onRetryConnection,
@@ -365,7 +354,7 @@ fun WelcomeAndPairingScreen(
                             )
                         }
 
-                        if (resolvedExpired) {
+                        if (isSessionExpired) {
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(spacing.s10),

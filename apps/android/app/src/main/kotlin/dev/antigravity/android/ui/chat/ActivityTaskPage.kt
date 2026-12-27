@@ -28,6 +28,7 @@ import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.SheetRowLine
 import dev.antigravity.shared.model.UeConversationState
 import dev.antigravity.shared.model.UeTime
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.mark
 import dev.antigravity.shared.model.rowLine
 import dev.antigravity.shared.model.timeText
@@ -69,7 +70,7 @@ internal fun ActivityTaskPage(
             text = task.outputText ?: if (task.isRunning) {
                 language.t("Running… output will update as the command progresses.", "运行中… 输出将在执行过程中同步更新。")
             } else {
-                language.t("No output captured.", "暂无捕获输出。")
+                UeWords.noOutput(language)
             },
             copied = copied,
             copyTag = "btn-copy-out-${task.id}",
@@ -151,9 +152,9 @@ private fun ConversationActivityTask.standing(isOffline: Boolean, language: AppL
         ActivityTaskMark.NEEDS_YOU ->
             SheetRowLine.Part(UeConversationState.NEEDS_YOU.word(language).orEmpty(), SheetRowLine.Tone.NEEDS_YOU)
         ActivityTaskMark.NOT_LIVE -> SheetRowLine.Part(UeConversationState.NOT_CONNECTED.word(language).orEmpty())
-        ActivityTaskMark.RUNNING -> SheetRowLine.Part(language.t("Running", "运行中"))
+        ActivityTaskMark.RUNNING -> SheetRowLine.Part(UeConversationState.RUNNING.voice(language).orEmpty())
         ActivityTaskMark.FAILED -> SheetRowLine.Part(
-            rowLine(isOffline, language)?.text ?: language.t("Failed", "失败"),
+            rowLine(isOffline, language)?.text ?: UeConversationState.FAILED.voice(language).orEmpty(),
             SheetRowLine.Tone.FAILED,
         )
         ActivityTaskMark.DONE -> SheetRowLine.Part(

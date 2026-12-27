@@ -664,6 +664,7 @@ fun AndroidShareIntakeScreen(
             }
 
             // Detached 48x48dp M3 Expressive Squircle Send FAB (`r=16dp`, monochrome `#F4F5F6`/`#08090A`)
+            val sendLabel = tr("Send", "发送")
             Surface(
                 onClick = ::submitSharedConversation,
                 enabled = canSend,
@@ -672,7 +673,7 @@ fun AndroidShareIntakeScreen(
                     .defaultMinSize(minWidth = style.metrics.minTouchTarget, minHeight = style.metrics.minTouchTarget)
                     .semantics {
                         role = Role.Button
-                        contentDescription = "Send"
+                        contentDescription = sendLabel
                     }
                     .testTag("share-btn-send"),
                 shape = RoundedCornerShape(radii.fab),

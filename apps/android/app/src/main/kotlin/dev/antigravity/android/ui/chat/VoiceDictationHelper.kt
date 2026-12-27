@@ -40,6 +40,7 @@ import androidx.core.content.ContextCompat
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.VoiceDictationDraftSession
 import dev.antigravity.shared.model.VoiceDictationLanguage
 import dev.antigravity.shared.model.VoiceLocaleResolver
@@ -732,10 +733,7 @@ class VoiceDictationController(
                 isRecording = false
                 draftSession.cancelSession()
                 pendingOnDraftUpdated = null
-                errorMessage = appLanguage.t(
-                    "Speech recognition service is unavailable on this device.",
-                    "当前设备的语音识别服务暂不可用。",
-                )
+                errorMessage = UeWords.speechUnavailable(appLanguage)
                 return@runOnMainThread
             }
 
@@ -971,10 +969,7 @@ class VoiceDictationController(
                     "Enable Microphone access in Settings to dictate prompts.",
                     "请在系统设置中开启麦克风权限以使用语音输入。",
                 )
-                SpeechRecognizer.ERROR_AUDIO -> language.t(
-                    "Microphone audio input is temporarily unavailable.",
-                    "麦克风音频输入暂不可用。",
-                )
+                SpeechRecognizer.ERROR_AUDIO -> UeWords.microphoneUnavailable(language)
                 SpeechRecognizer.ERROR_NETWORK,
                 SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
                 -> language.t(

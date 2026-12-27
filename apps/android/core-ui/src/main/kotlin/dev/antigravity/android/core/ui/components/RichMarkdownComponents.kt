@@ -749,9 +749,9 @@ private fun BulletMark(isHollow: Boolean, color: Color) {
 private fun TaskMark(marker: MarkdownListMarker.Task) {
     val colors = LocalPocketIonStyle.current.colors
     val label = when {
-        marker.checked -> tr("Completed", "已完成")
+        marker.checked -> UeWords.finished(LocalAppLanguage.current)
         marker.inProgress -> tr("In progress", "进行中")
-        else -> tr("Incomplete", "未完成")
+        else -> tr("Not done", "未完成")
     }
     Box(
         modifier = Modifier

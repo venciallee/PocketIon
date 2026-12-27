@@ -218,7 +218,7 @@ fun QueuedInlineMessageBubble(
     val haptics = LocalHapticFeedback.current
     var menuExpanded by remember(item.id) { mutableStateOf(false) }
 
-    val editLabel = tr("Edit", "编辑")
+    val editLabel = UeWords.edit(LocalAppLanguage.current)
     val unsendLabel = tr("Unsend", "撤回")
     val actionsLabel = tr("Queued message actions", "排队消息操作")
     val queuedStateDesc = if (isEditing) {

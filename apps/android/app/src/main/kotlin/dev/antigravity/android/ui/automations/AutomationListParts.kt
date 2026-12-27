@@ -489,7 +489,7 @@ private fun AutomationRowMenu(
     ) {
         when (item.section) {
             AutomationSectionKind.SCHEDULED -> {
-                entry(tr("Run now", "立即运行"), LineGlyphs.Play, "menu-run-automation", !item.isRunningNow, action = actions.onRunNow)
+                entry(UeWords.runNow(LocalAppLanguage.current), LineGlyphs.Play, "menu-run-automation", !item.isRunningNow, action = actions.onRunNow)
                 entry(tr("Pause", "暂停"), Icons.Rounded.Pause, "menu-pause-automation", action = actions.onPause)
             }
             AutomationSectionKind.ALWAYS_ON -> {

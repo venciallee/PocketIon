@@ -11,6 +11,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
@@ -179,15 +180,16 @@ class ConversationWordsUiTest {
         assertNowhere("主机", "Desktop")
     }
 
-    private fun showWelcome(language: AppLanguage, errorText: String) = show(language, fontScale = 1f) {
-        WelcomeAndPairingScreen(errorText = errorText, onRetryConnection = {})
-    }
+    private fun showWelcome(language: AppLanguage, errorText: String, isSessionExpired: Boolean = false) =
+        show(language, fontScale = 1f) {
+            WelcomeAndPairingScreen(errorText = errorText, isSessionExpired = isSessionExpired, onRetryConnection = {})
+        }
 
     @Test
     fun `welcome says in words why there is no connection`() {
         showWelcome(AppLanguage.ENGLISH, "HTTP 503: upstream connect error")
         composeRule.onNodeWithTag("welcome-error-banner").assertIsDisplayed()
-        assertNotCut("Relay temporarily unavailable")
+        assertNotCut("Couldn’t connect to your computer · The relay isn’t available right now")
         assertNotCut("Retry")
         assertNowhere("HTTP", "503")
     }
@@ -195,8 +197,39 @@ class ConversationWordsUiTest {
     @Test
     fun `welcome says it in Chinese too`() {
         showWelcome(AppLanguage.ZH_HANS, "instance not registered")
-        assertNotCut("电脑已离线，或未开启 Remote Control")
+        assertNotCut("无法连接你的电脑 · 它已离线，或未开启 Remote Control")
         assertNotCut("重试")
         assertNowhere("registered", "会话", "主机")
+    }
+
+    @Test
+    fun `a refused first pairing is not a Google sign-in that ran out`() {
+        showWelcome(AppLanguage.ZH_HANS, "HTTP 401: unauthorized")
+        assertNotCut("无法连接你的电脑 · 它拒绝了这部手机。请扫描新的配对二维码。")
+        assertNowhere("Google", "HTTP", "自动重试")
+    }
+
+    @Test
+    fun `a first pairing that got no answer does not say that it is tried again`() {
+        showWelcome(AppLanguage.ZH_HANS, "Connection timed out")
+        assertNotCut("无法连接你的电脑 · 它没有回应。请确认已开启 Remote Control，然后重试。")
+        assertNowhere("自动", "timed out")
+    }
+
+    @Test
+    fun `a code from somewhere else says so and never shows the link`() {
+        showWelcome(AppLanguage.ENGLISH, "Invalid endpoint URL: https://shop.example/x?page=1")
+        assertNotCut("This isn’t an Antigravity code")
+        assertNowhere("shop.example", "interrupted")
+    }
+
+    @Test
+    fun `a first sign-in to Google is not asked for again`() {
+        showWelcome(AppLanguage.ENGLISH, "Missing Google session", isSessionExpired = true)
+        composeRule.onNodeWithTag("badge-welcome-session-expired").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Sign in to Google to connect", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Sign in with Google, or scan a new QR code.").assertIsDisplayed()
+        assertNowhere("expired", "again")
     }
 }

@@ -26,6 +26,7 @@ import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.RunCommandPayload
 import dev.antigravity.shared.model.UeTime
+import dev.antigravity.shared.model.UeWords
 
 internal data class CommandRiskFinding(
     val token: String,
@@ -125,10 +126,10 @@ internal object CommandRiskAnalyzer {
         ),
         RiskRule(
             regex = Regex("""\b(?:docker\s+run|docker\s+exec|podman\s+run)\b"""),
-            titleEn = "Runs container command",
-            titleZh = "运行容器命令",
-            detailEn = "Starts or runs a command in a container on your computer.",
-            detailZh = "在电脑上的容器中启动或运行命令。",
+            titleEn = UeWords.runsContainer(AppLanguage.ENGLISH),
+            titleZh = UeWords.runsContainer(AppLanguage.ZH_HANS),
+            detailEn = UeWords.runsContainerLine(AppLanguage.ENGLISH),
+            detailZh = UeWords.runsContainerLine(AppLanguage.ZH_HANS),
             isHighRisk = false,
         ),
         RiskRule(

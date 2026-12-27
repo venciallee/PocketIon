@@ -120,9 +120,9 @@ fun ConversationContextSheetScreen(
     val copyNameLabel = UeWords.conversationName(LocalAppLanguage.current)
     val copyIdLabel = tr("Conversation ID", "对话 ID")
     val copyProjectLabel = tr("Project name", "项目名称")
-    val stopLabel = tr("Stop", "停止")
+    val stopLabel = UeWords.stop(LocalAppLanguage.current)
     val archiveLabel = if (isArchived) tr("Unarchive", "取消归档") else tr("Archive", "归档")
-    val deleteLabel = tr("Delete", "删除")
+    val deleteLabel = UeWords.delete(LocalAppLanguage.current)
 
     val rows = buildList {
         add(
@@ -350,7 +350,7 @@ private fun RenameConversationDialog(name: String, onSave: (String) -> Unit, onD
     var renameDraft by remember(name) { mutableStateOf(name) }
     val trimmedDraft = renameDraft.trim()
     PocketIonModalDialog(
-        title = tr("Rename conversation", "重命名对话"),
+        title = UeWords.renameConversation(LocalAppLanguage.current),
         onDismiss = onDismiss,
         dialogTestTag = "rename-conversation-dialog",
         actions = {
@@ -370,7 +370,7 @@ private fun RenameConversationDialog(name: String, onSave: (String) -> Unit, onD
                 singleLine = true,
                 placeholder = {
                     Text(
-                        text = tr("Conversation name", "对话名称"),
+                        text = UeWords.conversationName(LocalAppLanguage.current),
                         style = style.typography.bodyLarge,
                         color = colors.inkMuted,
                     )
