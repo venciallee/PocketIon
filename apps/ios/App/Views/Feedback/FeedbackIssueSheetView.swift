@@ -537,13 +537,14 @@ public struct FeedbackIssueSheetView: View {
     private func submitIssueNow() {
         isSubmitting = true
         authTask?.cancel()
+        let start = ContinuousClock.now
         authTask = Task {
             do {
                 let posted = try await githubService.postIssue(draft: draft, environment: environment)
                 isSubmitting = false
                 activeError = nil
                 cancelAuthTasks()
-                AntigravityHaptics.worked()
+                AntigravityHaptics.ended(worked: true, since: start)
                 onCompleted(.posted(posted))
                 onClose()
             } catch let err as FeedbackGitHubError {

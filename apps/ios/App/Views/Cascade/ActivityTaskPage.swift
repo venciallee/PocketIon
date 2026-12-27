@@ -141,8 +141,10 @@ struct ActivityTaskPage: View {
             role: .destructive,
             size: .large,
             isFullWidth: true,
-            accessibilityIdentifier: "btn-activity-stop-task",
-            action: stop
-        )
+            accessibilityIdentifier: "btn-activity-stop-task"
+        ) {
+            AntigravityHaptics.sent()
+            stop()
+        }
     }
 }

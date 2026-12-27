@@ -612,9 +612,10 @@ struct RemoteFolderPickerPage: View {
         createFolderError = nil
         defer { isCreatingFolder = false }
 
+        let start = ContinuousClock.now
         do {
             let created = try await store.createRemoteDirectory(path: targetPath, targetHostId: targetHostId)
-            AntigravityHaptics.worked()
+            AntigravityHaptics.ended(worked: true, since: start)
             await loadDirectory(path: created)
         } catch {
             createFolderError = failureSentence(error)
@@ -628,9 +629,10 @@ struct RemoteFolderPickerPage: View {
         createFolderError = nil
         defer { isCreatingFolder = false }
 
+        let start = ContinuousClock.now
         do {
             let created = try await store.createRemoteDirectory(path: targetPath, targetHostId: targetHostId)
-            AntigravityHaptics.worked()
+            AntigravityHaptics.ended(worked: true, since: start)
             onSelectFolder(created)
         } catch {
             createFolderError = failureSentence(error)

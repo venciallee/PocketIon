@@ -722,6 +722,7 @@ public struct AntigravityWelcomeView: View {
             deepLinkedConversationId: parsed?.conversationId
         )
         onConnectedCallback?()
+        let start = ContinuousClock.now
         Task {
             let ok = await activeStore.connectCloudRelay(
                 relayURLString: effectiveURL,
@@ -731,7 +732,7 @@ public struct AntigravityWelcomeView: View {
                 ignoreCachedRelayApiKey: (payload.relayApiKey?.isEmpty == false)
             )
             if ok {
-                AntigravityHaptics.worked()
+                AntigravityHaptics.ended(worked: true, since: start)
                 onConnectedCallback?()
             } else if activeStore.connectionErrorText != nil {
                 AntigravityHaptics.failed()

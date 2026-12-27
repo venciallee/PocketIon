@@ -298,7 +298,6 @@ public struct AntigravityShareSheetView: View {
                 .buttonStyle(.plain)
 
                 Button {
-                    AntigravityHaptics.sent()
                     onSend()
                 } label: {
                     Text(t("Open in PocketIon", "在 PocketIon 中打开"))

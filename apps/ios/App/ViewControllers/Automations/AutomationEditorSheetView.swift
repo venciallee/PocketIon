@@ -220,6 +220,7 @@ struct AutomationEditorSheetView: View {
 
         let cron = schedule.cron ?? promptCron
         let target = resolvedProjectParams
+        let start = ContinuousClock.now
         let success = await store.createAutomation(
             displayName: effectiveTitle,
             prompt: trimmedPrompt,
@@ -232,11 +233,10 @@ struct AutomationEditorSheetView: View {
             enableImmediately: true,
             instanceUuidOverride: runsInCloud ? DirectOnePlatformCodec.cloudTriggerOriginUuid : nil
         )
+        AntigravityHaptics.ended(worked: success, since: start)
         if success {
-            AntigravityHaptics.worked()
             onDismiss()
         } else {
-            AntigravityHaptics.failed()
             submitError = store.automationsErrorText ?? PocketIonWords.couldnt(lang.t("save the automation", "保存自动化"), lang)
         }
     }

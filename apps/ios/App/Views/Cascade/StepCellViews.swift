@@ -3541,6 +3541,7 @@ public struct CascadeStepCellView: View {
             case .subagentInvocation:
                 if let sub = step.subagent {
                     SubagentStepCardView(subagent: sub, onStop: {
+                        AntigravityHaptics.sent()
                         store.stopSubagent(sub.subagentId)
                     })
                 }

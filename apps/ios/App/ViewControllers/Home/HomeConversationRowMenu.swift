@@ -53,7 +53,10 @@ struct HomeConversationRowMenu: ViewModifier {
                 isRunningOverride: isActive
             ),
             isChinese: lang == .zhHans,
-            onStop: { store.stopCascadeStreaming(cascadeId) },
+            onStop: {
+                AntigravityHaptics.sent()
+                store.stopCascadeStreaming(cascadeId)
+            },
             onPinToggle: { store.togglePinCascade(cascadeId) },
             onUnreadToggle: { store.toggleUnreadCascade(cascadeId) },
             onRename: { dialog = .rename(cascadeId: cascadeId, title: title) },

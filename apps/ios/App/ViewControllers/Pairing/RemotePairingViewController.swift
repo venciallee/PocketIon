@@ -2022,6 +2022,7 @@ public struct RemotePairingViewController: View {
         )
         let activeStore = store
         let onConnectedCallback = onConnected
+        let start = ContinuousClock.now
         Task {
             let ok = await activeStore.connectCloudRelay(
                 relayURLString: effectiveURL,
@@ -2031,7 +2032,7 @@ public struct RemotePairingViewController: View {
                 ignoreCachedRelayApiKey: (payload.relayApiKey?.isEmpty == false)
             )
             if ok {
-                AntigravityHaptics.worked()
+                AntigravityHaptics.ended(worked: true, since: start)
                 onConnectedCallback?()
             } else if activeStore.connectionErrorText != nil {
                 AntigravityHaptics.failed()

@@ -384,6 +384,7 @@ public struct AboutPocketIonView: View {
         }
         guard !store.isCheckingAppUpdate else { return }
         didPerformManualCheck = true
+        let start = ContinuousClock.now
         Task {
             let result = await store.checkForAppUpdate(
                 currentVersion: appShortVersion,
@@ -391,7 +392,8 @@ public struct AboutPocketIonView: View {
                 iosAppStoreId: PocketIonAppMetadata.configuredAppStoreId(),
                 forceRefresh: true
             )
-            if result.status == .failed { AntigravityHaptics.failed() } else { AntigravityHaptics.worked() }
+            // A check that failed is felt with its toast.
+            if isOpen, result.status != .failed { AntigravityHaptics.ended(worked: true, since: start) }
             switch result.status {
             case .updateAvailable:
                 activeModalSheet = .updateAvailable(result)

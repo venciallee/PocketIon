@@ -253,6 +253,8 @@ public struct CustomizationsSettingsView: View {
             presenting: pendingEnablePlugin
         ) { plugin in
             Button(lang.t("Enable plugin", "启用插件")) {
+                // Its switch turns on only now.
+                AntigravityHaptics.changed()
                 store.togglePlugin(plugin.id, isEnabled: true)
             }
             .accessibilityIdentifier("btn-dialog-confirm")

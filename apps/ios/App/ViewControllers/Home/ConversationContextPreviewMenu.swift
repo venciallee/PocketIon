@@ -153,6 +153,7 @@ public struct ConversationContextPreviewMenu: View {
     private func handleContextMenuAction(_ id: ConversationMenuItemID) {
         switch id {
         case .stop:
+            AntigravityHaptics.sent()
             store.stopCascadeStreaming(targetCascadeId)
             onDismiss?()
         case .pinToggle:

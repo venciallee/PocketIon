@@ -575,6 +575,12 @@ public enum AntigravityHaptics {
     /// It failed: once, when the line with Retry appears. Not for a tap that can't work now, which only says why.
     public static func failed() { play(.failed) }
 
+    /// The end of an act that began at `start`. Quicker than a wait shows, success is only seen (`PocketIonFeel.end`).
+    public static func ended(worked: Bool, since start: ContinuousClock.Instant) {
+        let waited = start.duration(to: .now) / .seconds(1)
+        if let what = PocketIonFeel.end(worked: worked, waited: waited) { play(what) }
+    }
+
     /// Something needs you while the app is open.
     public static func needsYou() { play(.needsYou) }
 

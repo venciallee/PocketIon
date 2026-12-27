@@ -932,6 +932,7 @@ public struct AutomationEditSheetView: View {
         saveError = nil
         defer { isSaving = false }
 
+        let start = ContinuousClock.now
         let id = targetAutomationId
         let slug = selectedProjectSlug
         let matchedLocalId = isCloudAutomation ? nil : store.automationProjects(in: runsIn).first(where: {
@@ -953,7 +954,7 @@ public struct AutomationEditSheetView: View {
             AntigravityHaptics.failed()
             return
         }
-        AntigravityHaptics.worked()
+        AntigravityHaptics.ended(worked: true, since: start)
         if let idx = store.automations.firstIndex(where: { $0.id == id }) {
             if let cadence = schedule.cadence {
                 store.automations[idx].repeatsLabel = "\(cadence.rawValue) · \(schedule.timeLabel)"

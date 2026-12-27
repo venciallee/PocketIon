@@ -1053,6 +1053,7 @@ public struct AgentsHomeViewController: View {
             total: targets.count,
             order: presentation.displayedWaiting(summaries).map(\.cascadeId)
         )
+        let start = ContinuousClock.now
         presentation.runBatch {
             var approvedCount = 0
             var failedCount = 0
@@ -1066,10 +1067,8 @@ public struct AgentsHomeViewController: View {
             }
             guard !Task.isCancelled else { return }
             presentation.endRequests(allApproved: approvedCount == targets.count)
-            if failedCount > 0 {
-                AntigravityHaptics.failed()
-            } else if approvedCount > 0 {
-                AntigravityHaptics.worked()
+            if failedCount + approvedCount > 0 {
+                AntigravityHaptics.ended(worked: failedCount == 0, since: start)
             }
             await presentation.leave(batch: batch, isButtonBatch: true)
         }
@@ -1085,12 +1084,13 @@ public struct AgentsHomeViewController: View {
             approvalPicture(for: summary),
             order: presentation.displayedWaiting(waitingApprovalConversations).map(\.cascadeId)
         )
+        let start = ContinuousClock.now
         Task { @MainActor in
             let outcome = await store.resolveBatchApprovalItem(target)
             settleApproval(cid, outcome: outcome, batch: batch, countsInBatch: false)
             switch outcome {
             case .approved:
-                AntigravityHaptics.worked()
+                AntigravityHaptics.ended(worked: true, since: start)
                 await presentation.leave(batch: batch, isButtonBatch: false)
             case .failed, .changed:
                 AntigravityHaptics.failed()
@@ -4648,6 +4648,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                 groups: menuGroups,
                 isChinese: lang == .zhHans,
                 onStop: {
+                    AntigravityHaptics.sent()
                     store.stopCascadeStreaming(row.id)
                 },
                 onPinToggle: {
