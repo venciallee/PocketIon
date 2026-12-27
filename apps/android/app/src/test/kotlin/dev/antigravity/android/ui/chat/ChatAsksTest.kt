@@ -215,9 +215,10 @@ class ChatAsksTest {
 
     @Test
     fun `nine lines can be read to the end with the keyboard up`() {
-        openChat(command(lines = 9), keyboard = 360.dp)
+        // What is left over it on a small phone.
+        openChat(command(lines = 9), keyboard = 420.dp)
         assertTrue("it scrolls", composeRule.assertWholeCommandCanBeRead(4) > 0f)
-        assertPageIsWhole(keyboard = 360.dp)
+        assertPageIsWhole(keyboard = 420.dp)
     }
 
     @Test
