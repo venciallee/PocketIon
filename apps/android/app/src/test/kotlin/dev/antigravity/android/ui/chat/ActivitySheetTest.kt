@@ -356,6 +356,7 @@ class ActivitySheetTest {
         host.gate = answer
         seed(items = emptyList())
         open(tab = ConversationActivityTab.SWARM)
+        waitFor("sheet-skeleton")
         composeRule.onNodeWithTag("sheet-skeleton").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithText("Loading Swarm", substring = true).fetchSemanticsNodes().size)
         assertEquals("one sign is enough", false, exists("sheet-last-row"))
@@ -369,6 +370,7 @@ class ActivitySheetTest {
         host.gate = answer
         seed(items = emptyList())
         open()
+        waitFor("sheet-skeleton")
         composeRule.onNodeWithTag("sheet-skeleton").assertIsDisplayed()
         composeRule.waitUntil("nobody asks for them", WAIT_MS) { "ListBackgroundTasks" in host.calls }
         assertEquals(true, exists("sheet-skeleton"))

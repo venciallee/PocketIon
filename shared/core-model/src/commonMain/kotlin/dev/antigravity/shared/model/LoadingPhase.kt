@@ -29,11 +29,10 @@ public enum class LoadingPhase {
         }
 
     public companion object {
-        /** [atOnce]: in a sheet. Its own way up takes the time in which nothing shows. */
-        public fun at(waitedMs: Long, atOnce: Boolean = false): LoadingPhase = when {
+        public fun at(waitedMs: Long): LoadingPhase = when {
             waitedMs >= UeSpec.Wait.WAY_OUT -> WAY_OUT
             waitedMs >= UeSpec.Wait.SAY -> SAYS
-            waitedMs >= UeSpec.Wait.SHOW || atOnce -> SHOWS
+            waitedMs >= UeSpec.Wait.SHOW -> SHOWS
             else -> NOTHING
         }
 

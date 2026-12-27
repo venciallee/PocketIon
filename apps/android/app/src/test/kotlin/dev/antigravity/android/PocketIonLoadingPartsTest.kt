@@ -69,10 +69,9 @@ class PocketIonLoadingPartsTest {
         }
     }
 
-    private fun showList(atOnce: Boolean = false) = show {
+    private fun showList() = show {
         PocketIonLoadingContent(
             isLoading = isWaiting,
-            atOnce = atOnce,
             says = SAYS,
             wayOut = PocketIonWayOut("Retry") { tries += 1 },
             placeholder = { PocketIonSkeletonListCard(label = "branches", lines = 1, hasLead = false) },
@@ -175,18 +174,6 @@ class PocketIonLoadingPartsTest {
         frame()
         forward(400)
         assertShows(BARS)
-    }
-
-    @Test
-    fun `in a sheet they are there at once`() {
-        showList(atOnce = true)
-        assertShows(BARS)
-        at(ms = 100)
-        answers()
-        at(ms = 470)
-        assertShows(BARS)
-        at(ms = 560)
-        assertShows(CONTENT)
     }
 
     /** A conversation, and then another one on the same page. */

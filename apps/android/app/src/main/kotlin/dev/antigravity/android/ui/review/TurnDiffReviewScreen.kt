@@ -1098,7 +1098,7 @@ fun RichArtifactViewerSheet(
         computer = computer,
     )
     val loadAgain: () -> Unit = { retry.run(computer, loadResource) }
-    val loading = rememberPocketIonLoadingState(isLoading = pageContent == PageContent.BARS, atOnce = true)
+    val loading = rememberPocketIonLoadingState(isLoading = pageContent == PageContent.BARS)
 
     val cleanPath = remember(artifact.artifactPath) {
         FilePatchDiff.cleanDisplayFilePath(artifact.artifactPath)

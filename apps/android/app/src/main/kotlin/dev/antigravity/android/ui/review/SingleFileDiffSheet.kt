@@ -459,7 +459,7 @@ private fun rememberOpenedFile(coordinator: AntigravityCoreCoordinator, filePath
         ),
         computer = computer,
     )
-    val loading = rememberPocketIonLoadingState(isLoading = pageContent == PageContent.BARS, atOnce = true)
+    val loading = rememberPocketIonLoadingState(isLoading = pageContent == PageContent.BARS)
 
     val copyablePayload = remember(effectiveMode, resolvedDiffLines, resolvedTextContent, displayPath) {
         when {
@@ -526,7 +526,8 @@ private fun SheetListScope.openedFile(
         )
     }
     when {
-        file.loading.isWaiting -> section(isOneText = true) {
+        // An empty box would show where the bars are going to be.
+        file.loading.isWaiting -> if (file.loading.isShowing) section(isOneText = true) {
             item(key = "loading") {
                 PocketIonWaitingRoom(
                     loading = file.loading,

@@ -60,6 +60,7 @@ import dev.antigravity.android.core.ui.components.SheetKind
 import dev.antigravity.android.core.ui.components.SheetLastRow
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
+import dev.antigravity.shared.model.UeSpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -108,6 +109,19 @@ class PocketIonSheetBehaviorTest {
     private fun waitForContent() {
         composeRule.mainClock.advanceTimeBy(1_000)
         composeRule.waitForIdle()
+    }
+
+    /** An answer that is there sooner never meets them. */
+    private fun waitForGreyRows() {
+        composeRule.mainClock.advanceTimeBy(UeSpec.Wait.SHOW)
+        composeRule.waitForIdle()
+        assertEquals(1, count("sheet-skeleton"))
+    }
+
+    /** From its first frame on, frame by frame. */
+    private fun openWithClockHeld(sheet: @Composable () -> Unit) {
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent { AntigravityTheme(darkTheme = true) { sheet() } }
     }
 
     private fun swipeDownFrom(tag: String) {
@@ -210,6 +224,7 @@ class PocketIonSheetBehaviorTest {
     fun `a message stands where the grey rows stood`() {
         var state by mutableStateOf<SheetContentState>(SheetContentState.Loading)
         open { SampleBranchesSheet(onDismiss = close, state = state) }
+        waitForGreyRows()
         val loading = bounds("sheet-handle").top
 
         state = SheetContentState.Failed("Couldn’t load branches", "MacBook Pro didn’t answer.", onRetry = {})
@@ -246,9 +261,70 @@ class PocketIonSheetBehaviorTest {
     }
 
     @Test
+    fun `an answer after 50 ms is there at once, and no grey rows come`() {
+        var state by mutableStateOf<SheetContentState>(SheetContentState.Loading)
+        openWithClockHeld { SampleBranchesSheet(onDismiss = close, state = state) }
+        composeRule.mainClock.advanceTimeBy(50)
+        assertEquals(0, count("sheet-section-box"))
+
+        change { state = SheetContentState.Content }
+        repeat(2) { composeRule.mainClock.advanceTimeByFrame() }
+        assertTrue("the rows aren't there yet", count("sheet-section-box") > 0)
+        repeat(60) { frame ->
+            composeRule.mainClock.advanceTimeByFrame()
+            assertEquals("grey rows in frame $frame", 0, count("sheet-skeleton"))
+        }
+        val quick = bounds("sheet-handle").top
+
+        change { state = SheetContentState.Loading }
+        composeRule.mainClock.advanceTimeBy(1_000)
+        assertEquals(1, count("sheet-skeleton"))
+        assertDp(quick, bounds("sheet-handle").top, "top of the sheet with grey rows")
+    }
+
+    @Test
+    fun `rows that are loaded again stay until it takes long`() {
+        var state by mutableStateOf<SheetContentState>(SheetContentState.Content)
+        open { SampleBranchesSheet(onDismiss = close, state = state) }
+        composeRule.mainClock.autoAdvance = false
+        change { state = SheetContentState.Loading }
+        repeat(15) { frame ->
+            composeRule.mainClock.advanceTimeByFrame()
+            assertEquals("grey rows in frame $frame", 0, count("sheet-skeleton"))
+            assertTrue("no rows in frame $frame", count("sheet-section-box") > 0)
+        }
+        change { state = SheetContentState.Content }
+        repeat(60) { frame ->
+            composeRule.mainClock.advanceTimeByFrame()
+            assertEquals("grey rows after the answer, in frame $frame", 0, count("sheet-skeleton"))
+        }
+    }
+
+    @Test
+    fun `a sheet that is as high as its rows has the room for grey rows before they come`() {
+        openWithClockHeld {
+            PocketIonModalSheet(
+                kind = SheetKind.Short,
+                header = SheetHeader.Title("Branches"),
+                onDismiss = close,
+                modifier = Modifier.testTag("short"),
+                state = SheetContentState.Loading,
+            ) { section { item { PocketIonListRow(title = "main", onClick = {}) } } }
+        }
+        composeRule.mainClock.advanceTimeBy(100)
+        assertEquals(0, count("sheet-skeleton"))
+        val before = bounds("short").height
+
+        composeRule.mainClock.advanceTimeBy(900)
+        assertEquals(1, count("sheet-skeleton"))
+        assertDp(before, bounds("short").height, "height with grey rows")
+    }
+
+    @Test
     fun `grey rows that were seen stay for half a second`() {
         var state by mutableStateOf<SheetContentState>(SheetContentState.Loading)
         open { SampleBranchesSheet(onDismiss = close, state = state) }
+        waitForGreyRows()
         composeRule.mainClock.autoAdvance = false
         node("sheet-skeleton").assertContentDescriptionEquals("Loading branches")
         // `open` has used up some of it: start again.
@@ -257,7 +333,8 @@ class PocketIonSheetBehaviorTest {
         assertEquals(0, count("sheet-skeleton"))
 
         change { state = SheetContentState.Loading }
-        composeRule.mainClock.advanceTimeBy(100)
+        composeRule.mainClock.advanceTimeBy(400)
+        assertEquals("not there after 300 ms", 1, count("sheet-skeleton"))
         change { state = SheetContentState.Content }
         composeRule.mainClock.advanceTimeBy(200)
         assertEquals("gone too early", 1, count("sheet-skeleton"))
@@ -453,7 +530,7 @@ class PocketIonSheetBehaviorTest {
         composeRule.onNodeWithText("main").performClick()
         composeRule.waitForIdle()
         composeRule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Commits")).assertExists()
-        assertEquals(1, count("sheet-skeleton"))
+        waitForGreyRows()
 
         pageState = SheetContentState.Content
         waitForContent()
@@ -537,7 +614,7 @@ class PocketIonSheetBehaviorTest {
     fun `it works the same without animations`() {
         var state by mutableStateOf<SheetContentState>(SheetContentState.Loading)
         open(reducedMotion = true) { SampleBranchesSheet(onDismiss = close, state = state) }
-        assertEquals(1, count("sheet-skeleton"))
+        waitForGreyRows()
         state = SheetContentState.Content
         waitForContent()
         composeRule.onNodeWithText("main").assertIsDisplayed()
