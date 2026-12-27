@@ -549,7 +549,8 @@ fun AgentsHomeScreen(
     val isPaired = connectionState.hasPairedBackend && !coordinator.isVerificationMode
     val capsuleSaysCloud = hostScope is AgentsHostFilterScope.AntigravityCloud ||
         (hostScope == AgentsHostFilterScope.AllHosts && isPaired && showsCloudOnly && shownStatus.state != HostShown.TRYING)
-    val capsuleSaysAll = hostScope == AgentsHostFilterScope.AllHosts && isPaired && !capsuleSaysCloud && pairedLocalHosts.size > 1
+    val capsuleSaysAll = hostScope == AgentsHostFilterScope.AllHosts && (isPaired || coordinator.isInteractiveDemoMode) &&
+        !capsuleSaysCloud && pairedLocalHosts.size > 1
     val hostName = when {
         capsuleSaysCloud -> UeWords.cloud(lang)
         capsuleSaysAll -> UeWords.allComputers(lang)

@@ -646,13 +646,11 @@ class AndroidInteractiveE2eTest {
 
         composeRule.onNodeWithTag("diff-summary-pill").assertIsDisplayed()
         composeRule.onNodeWithTag("diff-file-header-0").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-open-file-0").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-file-menu-0").assertIsDisplayed()
         composeRule.onNodeWithTag("diff-line-29").assertIsDisplayed()
         // The Go-to-file list stays closed until the summary pill is tapped.
         composeRule.onNodeWithTag("diff-file-switcher").assertDoesNotExist()
         composeRule.onNodeWithTag("diff-file-chip-0").assertDoesNotExist()
-        // Verification mode has no live host, so there is no revert menu.
-        composeRule.onNodeWithTag("btn-file-menu-0").assertDoesNotExist()
 
         // Non-protocol clutter & inline diff send-to-agent controls must NOT exist
         composeRule.onNodeWithTag("btn-accept-all-diffs").assertDoesNotExist()
@@ -686,7 +684,11 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("diff-file-switcher").assertDoesNotExist()
         composeRule.onNodeWithTag("diff-file-header-1").assertIsDisplayed()
 
-        // The header's open button shows that file alone, without offering the full review again.
+        // The header's menu shows that file alone, without offering the full review again.
+        composeRule.onNodeWithTag("btn-file-menu-1").performClick()
+        composeRule.onNodeWithText("Copy path").assertIsDisplayed()
+        // Verification mode has no live host, so nothing can be reverted.
+        composeRule.onNodeWithText("Revert file").assertDoesNotExist()
         composeRule.onNodeWithTag("btn-open-file-1").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sheet-single-file-diff").assertIsDisplayed()

@@ -913,53 +913,53 @@ private fun DiffCollapsibleFileHeader(
                 }
             }
 
-            if (canRevert) {
-                Box {
-                    IconButton(
-                        onClick = { showMenu = true },
-                        modifier = Modifier
-                            .size(spacing.s40)
-                            .testTag("btn-file-menu-$index"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreHoriz,
-                            contentDescription = tr("More actions for $fileName", "$fileName 的更多操作"),
-                            tint = colors.inkSecondary,
-                            modifier = Modifier.size(style.iconSizes.row),
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = showMenu,
-                        onDismissRequest = { showMenu = false },
-                        containerColor = colors.surfaceMenu,
-                    ) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = tr("Open file", "打开文件"),
-                                    style = style.typography.bodyMedium,
-                                    color = colors.inkReading,
-                                )
-                            },
-                            onClick = {
-                                showMenu = false
-                                onOpenFile()
-                            },
-                            modifier = Modifier.testTag("btn-open-file-$index"),
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = tr("Copy path", "复制路径"),
-                                    style = style.typography.bodyMedium,
-                                    color = colors.inkReading,
-                                )
-                            },
-                            onClick = {
-                                showMenu = false
-                                onCopyPath()
-                            },
-                        )
+            Box {
+                IconButton(
+                    onClick = { showMenu = true },
+                    modifier = Modifier
+                        .size(spacing.s40)
+                        .testTag("btn-file-menu-$index"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreHoriz,
+                        contentDescription = tr("More actions for $fileName", "$fileName 的更多操作"),
+                        tint = colors.inkSecondary,
+                        modifier = Modifier.size(style.iconSizes.row),
+                    )
+                }
+                DropdownMenu(
+                    expanded = showMenu,
+                    onDismissRequest = { showMenu = false },
+                    containerColor = colors.surfaceMenu,
+                ) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = tr("Open file", "打开文件"),
+                                style = style.typography.bodyMedium,
+                                color = colors.inkReading,
+                            )
+                        },
+                        onClick = {
+                            showMenu = false
+                            onOpenFile()
+                        },
+                        modifier = Modifier.testTag("btn-open-file-$index"),
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = tr("Copy path", "复制路径"),
+                                style = style.typography.bodyMedium,
+                                color = colors.inkReading,
+                            )
+                        },
+                        onClick = {
+                            showMenu = false
+                            onCopyPath()
+                        },
+                    )
+                    if (canRevert) {
                         DropdownMenuItem(
                             text = {
                                 Text(
@@ -974,20 +974,6 @@ private fun DiffCollapsibleFileHeader(
                             },
                         )
                     }
-                }
-            } else {
-                IconButton(
-                    onClick = onOpenFile,
-                    modifier = Modifier
-                        .size(spacing.s40)
-                        .testTag("btn-open-file-$index"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreHoriz,
-                        contentDescription = tr("Open $fileName", "打开 $fileName"),
-                        tint = colors.inkSecondary,
-                        modifier = Modifier.size(style.iconSizes.row),
-                    )
                 }
             }
 

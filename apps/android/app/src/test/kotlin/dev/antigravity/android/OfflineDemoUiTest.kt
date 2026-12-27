@@ -127,6 +127,16 @@ class OfflineDemoUiTest {
         assertEquals(listOf("@tokens.ts"), coordinator.workspaceStore.state.value.attachedComposerChips.map { it.label })
     }
 
+    @Test
+    fun allComputersIsWhatTheButtonSaysAfterwards() {
+        show()
+        tap("host-switcher-pill")
+        tap("host-option-all")
+        composeRule.waitUntil(WAIT_MS) {
+            composeRule.onAllNodes(hasText("All computers")).fetchSemanticsNodes().isNotEmpty() && !isThere("host-option-all")
+        }
+    }
+
     private companion object {
         const val WAIT_MS = 10_000L
         const val ASKING = "cas-rate-limiter"

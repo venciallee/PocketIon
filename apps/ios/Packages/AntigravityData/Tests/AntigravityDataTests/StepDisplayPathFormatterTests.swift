@@ -485,19 +485,22 @@ final class StepDisplayPathFormatterTests: XCTestCase {
 
     /// The line above and the panel under it name the same thing.
     func testTheWaitingLineNamesWhatThePermissionIsFor() {
-        func title(_ action: String, isChinese: Bool = false) -> String {
+        func title(of request: RequestedInteraction, isChinese: Bool = false) -> String {
             let step = CascadeStep(
                 cascadeId: "c",
                 stepIndex: 1,
                 type: .runCommand,
                 status: .waiting,
-                requestedInteraction: RequestedInteraction(
-                    kind: .permission,
-                    permission: PermissionInteractionSpec(action: action, target: "make deploy")
-                )
+                requestedInteraction: request
             )
             return StepDisplayPathFormatter.waitingAskTitle(for: step, isChinese: isChinese)
         }
+        func title(_ action: String, isChinese: Bool = false) -> String {
+            let permission = PermissionInteractionSpec(action: action, target: "make deploy")
+            return title(of: RequestedInteraction(kind: .permission, permission: permission), isChinese: isChinese)
+        }
+        XCTAssertEqual(title(of: RequestedInteraction(kind: .readUrlContent)), "Open a URL")
+        XCTAssertEqual(title(of: RequestedInteraction(kind: .openBrowserUrl)), "Open a URL")
         XCTAssertEqual(title("command"), "Run a command")
         XCTAssertEqual(title("unsandboxed"), "Run a command")
         XCTAssertEqual(title("write_file"), "Write a file")

@@ -404,12 +404,11 @@ public enum MentionAutocompleteEngine: Sendable {
             }
             return (rank, idx, candidate)
         }
-        .sorted { lhs, rhs in
+        return limitPerCategory(withoutGuesses(ranked, rank: \.0).sorted { lhs, rhs in
             if lhs.0 != rhs.0 { return lhs.0 < rhs.0 }
             if lhs.2.isRecent != rhs.2.isRecent { return lhs.2.isRecent && !rhs.2.isRecent }
             return lhs.1 < rhs.1
-        }
-        return limitPerCategory(ranked.map(\.2), maxPerSection: maxPerSection)
+        }.map(\.2), maxPerSection: maxPerSection)
     }
 
     /// Row order of the bare `@` list: files first, then conversations, rules, plugins. Files that the
@@ -493,8 +492,16 @@ public enum MentionAutocompleteEngine: Sendable {
         if titleLower.contains(queryLower) { return 2 }
         if hay.contains(queryLower) { return 3 }
         // Only the name: the letters of nearly every word are somewhere in a long path, in that order.
-        if isSubsequence(needle: queryLower, haystack: titleLower) { return 4 }
+        if isSubsequence(needle: queryLower, haystack: titleLower) { return spreadLetters }
         return nil
+    }
+
+    private static let spreadLetters = 4
+
+    /// Letters spread over a name are a guess: they count only where nothing has the word itself.
+    static func withoutGuesses<T>(_ found: [T], rank: (T) -> Int) -> [T] {
+        let sure = found.filter { rank($0) < spreadLetters }
+        return sure.isEmpty ? found : sure
     }
 
     private static func isSubsequence(needle: String, haystack: String) -> Bool {

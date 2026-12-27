@@ -206,7 +206,9 @@ public object StepDisplayPathFormatter {
             RequestedInteraction.MemberKind.ELICITATION ->
                 if (isChinese) "回答问题" else "Answer a question"
             RequestedInteraction.MemberKind.EXECUTE_URL,
-            RequestedInteraction.MemberKind.DOWNLOAD_URL ->
+            RequestedInteraction.MemberKind.DOWNLOAD_URL,
+            RequestedInteraction.MemberKind.OPEN_BROWSER_URL,
+            RequestedInteraction.MemberKind.READ_URL_CONTENT ->
                 if (isChinese) "打开网页" else "Open a URL"
             RequestedInteraction.MemberKind.BROWSER_UPLOAD ->
                 if (isChinese) "上传文件" else "Upload a file"

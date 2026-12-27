@@ -101,6 +101,10 @@ class WorkLinesTest {
         assertEquals("Read a file", title("read_file"))
         assertEquals("Open a URL", title("execute_url"))
         assertEquals("打开网页", title("execute_url", isChinese = true))
+        listOf(RequestedInteraction.MemberKind.READ_URL_CONTENT, RequestedInteraction.MemberKind.OPEN_BROWSER_URL).forEach { kind ->
+            val asking = permission("").copy(requestedInteraction = RequestedInteraction(kind = kind))
+            assertEquals("Open a URL", StepDisplayPathFormatter.waitingAskTitle(asking), kind.name)
+        }
         assertEquals("Run an MCP tool", title("mcp_tool_call"))
         assertEquals("Grant permission", title("something_new"))
     }
