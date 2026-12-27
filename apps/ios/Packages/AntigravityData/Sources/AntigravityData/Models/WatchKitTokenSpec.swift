@@ -41,6 +41,7 @@ public enum WatchKitTokenSpec {
 
     public static let platterOpacity: Double = 0.11
     public static let platterPressedOpacity: Double = 0.16
+    public static let tileOpacity: Double = 0.10
     public static let glassTopOpacity: Double = 0.10
     public static let glassBottomOpacity: Double = 0.04
 
@@ -102,9 +103,13 @@ public enum WatchKitTokenSpec {
         "command": 12.0,
     ]
 
-    public static let clockBandY: Double = 10.0
-    public static let controlRowY: Double = 34.0
-    public static let contentStartY: Double = 82.0
+    public static let clockBandY: Double = 16.5
+    public static let controlRowY: Double = 40.0
+    public static let contentStartY: Double = 88.0
+    /// The page name ends here, so that it never runs under the clock.
+    public static let pageNameMaxWidth: Double = 112.0
+    /// A row: between the mark and the words.
+    public static let rowMarkGap: Double = 9.0
 
     // MARK: - Motion (3 curves + 4 loop/press constants)
 

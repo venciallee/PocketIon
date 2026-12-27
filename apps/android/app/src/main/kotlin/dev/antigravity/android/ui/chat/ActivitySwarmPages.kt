@@ -146,7 +146,7 @@ private fun swarmStatusWord(status: CortexStepStatus, language: AppLanguage): St
     CortexStepStatus.DONE -> UeWords.finished(language)
     CortexStepStatus.WAITING, CortexStepStatus.BLOCKED -> UeWords.needsYou(language)
     CortexStepStatus.ERROR -> UeConversationState.FAILED.voice(language).orEmpty()
-    CortexStepStatus.CANCELLED -> language.t("Stopped", "已停止")
+    CortexStepStatus.CANCELLED -> UeWords.stopped(language)
     else -> UeConversationState.RUNNING.voice(language).orEmpty()
 }
 

@@ -926,7 +926,7 @@ internal struct MarkdownMermaidCardView: View {
                     }
                     .overlay {
                         if isWaitingForRender {
-                            MarkdownLoadingSurface(name: lang.t("Diagram", "图表"), height: shownHeight)
+                            MarkdownLoadingSurface(name: PocketIonWords.diagram(lang), height: shownHeight)
                         }
                     }
                     .overlay(alignment: .bottomTrailing) {
@@ -1127,7 +1127,7 @@ internal struct MermaidFullScreenModalView: View {
 
     var body: some View {
         PocketIonFullScreenFrame(
-            title: lang.t("Diagram", "图表"),
+            title: PocketIonWords.diagram(lang),
             subtitle: metadata.compactBadge(isChinese: lang == .zhHans),
             // One finger moves the diagram.
             swipeToClose: drawnDiagram == nil ? .everywhere : .bar,

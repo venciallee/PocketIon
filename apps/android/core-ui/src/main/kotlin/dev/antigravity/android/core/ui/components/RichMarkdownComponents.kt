@@ -1183,7 +1183,7 @@ internal fun PocketIonMarkdownCredentialCard(
     val kind = when {
         !card.envVar.isNullOrBlank() -> tr("Environment", "环境变量")
         !card.headerName.isNullOrBlank() -> listOfNotNull(card.headerPrefix?.takeIf { it.isNotBlank() }, card.headerName).joinToString(" ")
-        !card.pluginId.isNullOrBlank() -> tr("Plugin", "插件")
+        !card.pluginId.isNullOrBlank() -> UeWords.pluginCard(LocalAppLanguage.current)
         else -> card.kind.replaceFirstChar { it.uppercase() }
     }
     // What doesn't fit the row: why, for which sites, where it lives.

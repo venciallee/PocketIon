@@ -54,7 +54,7 @@ struct ActivityTaskPage: View {
         case .notLive: .init(PocketIonConversationState.notConnected.word(lang) ?? "")
         case .running: .init(PocketIonConversationState.running.voice(lang) ?? "")
         case .failed: .init(task.rowLine(isOffline: isOffline, lang)?.text ?? PocketIonConversationState.failed.word(lang) ?? "", tone: .failed)
-        case .done: .init(task.status == .cancelled ? lang.t("Stopped", "已停止") : PocketIonWords.finished(lang))
+        case .done: .init(task.status == .cancelled ? PocketIonWords.stopped(lang) : PocketIonWords.finished(lang))
         }
         let time = task.timeText(isOffline: isOffline, now: now, lang).map { SheetRowLine.Part($0) }
         return SheetRowLine([state, time].compactMap { $0 })

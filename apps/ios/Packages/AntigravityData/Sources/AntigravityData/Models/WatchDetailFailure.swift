@@ -32,14 +32,4 @@ public enum WatchApprovalOutcome: Sendable, Equatable {
     /// Like `unconfirmed`, but iPhone has to sign in again before the result can be read.
     case signInRequired
     case notSent
-
-    public var rejectionReason: String? {
-        switch self {
-        case .resolved: return nil
-        case .alreadySettled: return "Already answered"
-        case .unconfirmed: return "Unconfirmed · Checking"
-        case .signInRequired: return "Sign in on iPhone"
-        case .notSent: return "Not sent · Try again"
-        }
-    }
 }

@@ -295,7 +295,7 @@ public struct ConversationActivitySheetView: View {
         let lang = lang
         return [
             .init(.tasks, identifier: "tab-activity-tasks") { showsCount in
-                let name = lang.t("Tasks", "任务")
+                let name = PocketIonWords.tasksFile(lang)
                 return showsCount ? "\(name) \(snapshot.tasks.count)" : name
             },
             .init(.swarm, identifier: "tab-activity-swarm") { showsCount in
@@ -548,7 +548,7 @@ public struct ConversationActivitySheetView: View {
         case .done: return PocketIonWords.finished(lang)
         case .waiting, .blocked: return PocketIonWords.needsYou(lang)
         case .error: return PocketIonConversationState.failed.word(lang) ?? ""
-        case .cancelled: return lang.t("Stopped", "已停止")
+        case .cancelled: return PocketIonWords.stopped(lang)
         default: return PocketIonConversationState.running.voice(lang) ?? ""
         }
     }

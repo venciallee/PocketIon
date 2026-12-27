@@ -1129,7 +1129,7 @@ public struct InlineCommandApprovalCardView: View {
         case .approvedFaceID:
             return lang.t("Command approved", "已批准执行")
         case nil:
-            return lang.t("Run this command?", "运行此命令？")
+            return PocketIonWords.runThisCommand(lang)
         }
     }
 

@@ -729,7 +729,7 @@ fun CascadeChatScreen(
     val unsentPage = activePendingDraft ?: coordinator.openUnsentConversation(activeCascadeId)
     val rawTitle = unsentPage?.barTitle(LocalAppLanguage.current)
         ?: activeSummary?.let { coordinator.displayTitleForSummary(it) }
-        ?: if (coordinator.isVerificationMode) "Add rate limiter" else tr("Conversation", "对话")
+        ?: if (coordinator.isVerificationMode) "Add rate limiter" else UeWords.conversation(LocalAppLanguage.current)
     val headerTitle = if (rawTitle == "Add rate limiter to /transfers") "Add rate limiter" else rawTitle
     val rawHostLabel = activePendingDraft?.originHostName
         ?: activeSummary?.originHostName

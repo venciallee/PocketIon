@@ -1800,6 +1800,8 @@ extension AntigravitySessionStore {
             isCloudReauthRequired = true
             shouldClearCookiesOnNextCloudReauth = false
             markBackendOffline(error: error)
+        } else {
+            signInRefusedHostId = activeHost.instanceId
         }
         connectionStatusText = isRelay ? "Google Sign-In Expired" : "Offline · \(activeHost.hostname) (Auth Expired)"
         return true

@@ -924,7 +924,7 @@ private fun buildPluginComponentSummary(plugin: PluginCatalogItem): String {
 @Composable
 private fun localizedScopeLabel(scope: String): String = when (scope.lowercase()) {
     "global" -> tr("Global", "全局")
-    "plugin" -> tr("Plugin", "插件")
+    "plugin" -> UeWords.pluginCard(LocalAppLanguage.current)
     "built-in", "builtin" -> tr("Built-in", "内置")
     "workspace", "project" -> tr("Project", "项目")
     else -> scope

@@ -2420,6 +2420,7 @@ public object ProtobufStepCodec {
                             options = opts,
                             isMultiSelect = (extractVarintField(entryBytes, 3) ?: 0UL) != 0UL,
                             optionIdByLabel = optIdByLabel,
+                            questionCount = maxOf(1, extractRepeatedMessageField(nested, 1).size),
                         )
                     } else {
                         AskQuestionInteractionSpec(

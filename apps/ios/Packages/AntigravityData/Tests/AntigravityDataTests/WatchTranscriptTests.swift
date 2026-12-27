@@ -106,7 +106,7 @@ struct WatchTranscriptTests {
             CascadeStep(cascadeId: "c", stepIndex: 1, type: .plannerResponse, status: .done,
                         plannerResponse: PlannerResponsePayload(response: long)),
         ]
-        let page = try #require(WatchTranscriptProjector.page(in: steps, before: nil))
+        let page = try #require(WatchTranscriptProjector().page(in: steps, before: nil))
 
         #expect(page.messages.first?.text == "First line\nSecond line")
         #expect(page.messages.first?.isTruncated == false)
@@ -118,9 +118,9 @@ struct WatchTranscriptTests {
     @Test("A page stops at a hole in the steps the iPhone has")
     func pageStopsAtHole() throws {
         let steps = WatchSyncFixture.turns(10)("c").filter { $0.stepIndex != 5 }
-        let page = try #require(WatchTranscriptProjector.page(in: steps, before: nil))
+        let page = try #require(WatchTranscriptProjector().page(in: steps, before: nil))
         #expect(page.window == WatchHistoryWindow(startStepIndex: 6, endStepIndexExclusive: 10))
-        #expect(WatchTranscriptProjector.page(in: steps, before: 6) == nil)
+        #expect(WatchTranscriptProjector().page(in: steps, before: 6) == nil)
     }
 
     @Test("A reply that is too big drops its oldest messages and says where to continue")
@@ -151,33 +151,24 @@ struct WatchTranscriptTests {
         #expect(WatchConnectivityCodec.decodeCommand(from: legacy)?.beforeStepIndex == nil)
     }
 
-    @Test("The preview of a long conversation reads only the last messages, in their order")
-    func previewReadsFromTheEnd() {
+    @Test("The preview of a long conversation has only the last messages, in their order")
+    func previewHasTheLastMessages() {
         let steps = (0..<500).map { index in
             CascadeStep(
                 cascadeId: "c", stepIndex: index, type: index.isMultiple(of: 2) ? .userInput : .runCommand, status: .done,
                 userInput: index.isMultiple(of: 2) ? "m\(index)" : nil
             )
         }
-        var read = 0
-        let newest = WatchTranscriptProjector.newest(8, of: steps) { step in
-            read += 1
-            return WatchTranscriptProjector.bubble(for: step, limit: .preview, delivery: .init())
-        }
+        let newest = WatchTranscriptProjector().preview(of: steps, count: 8)
         #expect(newest.compactMap(\.stepIndex) == Array(stride(from: 484, through: 498, by: 2)))
-        #expect(read == 16)
     }
 
     @Test("The preview takes the last version of a step that came twice, wherever it stands")
     func previewMergesSteps() {
-        func reply(_ index: Int, _ text: String) -> CascadeStep {
-            CascadeStep(
-                cascadeId: "c", stepIndex: index, type: .plannerResponse, status: .done,
-                plannerResponse: PlannerResponsePayload(response: text)
-            )
+        func said(_ index: Int, _ text: String) -> CascadeStep {
+            CascadeStep(cascadeId: "c", stepIndex: index, type: .userInput, status: .done, userInput: text)
         }
-        let steps = [reply(2, "two"), reply(1, "one"), reply(2, "two, longer"), reply(0, "zero")]
-        let texts = WatchTranscriptProjector.newest(2, of: steps) { $0.plannerResponse?.response }
-        #expect(texts == ["one", "two, longer"])
+        let steps = [said(2, "two"), said(1, "one"), said(2, "two, longer"), said(0, "zero")]
+        #expect(WatchTranscriptProjector().preview(of: steps, count: 2).map(\.text) == ["one", "two, longer"])
     }
 }

@@ -2991,7 +2991,7 @@ private fun CommandApprovalCard(
     var isExpanded by remember(step.id) { mutableStateOf(false) }
 
     val titleText = when {
-        isWaiting -> tr("Run this command?", "运行此命令？")
+        isWaiting -> UeWords.runThisCommand(LocalAppLanguage.current)
         isApproved -> tr("Command approved", "已批准执行")
         isDenied -> tr("Command denied", "已拒绝执行")
         else -> tr("Command", "命令")
@@ -3101,7 +3101,7 @@ internal fun GenericFallbackInteractionCard(
 
     val title = when (requested.kind) {
         RequestedInteraction.MemberKind.RUN_COMMAND ->
-            tr("Run this command?", "运行此命令？")
+            UeWords.runThisCommand(LocalAppLanguage.current)
         RequestedInteraction.MemberKind.PERMISSION ->
             ApprovalDisplayFormatter.permissionQuestionTitle(
                 action = permAction,
@@ -3111,9 +3111,9 @@ internal fun GenericFallbackInteractionCard(
             )
         RequestedInteraction.MemberKind.FILE_PERMISSION -> {
             if (requested.filePermission?.isDirectory == true) {
-                tr("Allow access to this folder?", "允许访问此文件夹？")
+                UeWords.allowFolder(LocalAppLanguage.current)
             } else {
-                tr("Allow access to this path?", "允许访问此路径？")
+                UeWords.allowPath(LocalAppLanguage.current)
             }
         }
         RequestedInteraction.MemberKind.MCP -> {
@@ -3131,16 +3131,16 @@ internal fun GenericFallbackInteractionCard(
             val domain = requested.executeUrl?.domain?.takeIf { it.isNotBlank() } ?: tr("Browser", "浏览器")
             tr("Allow browser action on $domain?", "允许在 $domain 执行浏览器操作？")
         }
-        RequestedInteraction.MemberKind.READ_URL_CONTENT -> tr("Allow fetching this URL?", "允许读取此网页？")
+        RequestedInteraction.MemberKind.READ_URL_CONTENT -> UeWords.allowWebPage(LocalAppLanguage.current)
         RequestedInteraction.MemberKind.DOWNLOAD_URL -> {
             val file = requested.downloadUrl?.fileName?.takeIf { it.isNotBlank() } ?: "file"
             tr("Allow downloading $file?", "允许下载 $file？")
         }
-        RequestedInteraction.MemberKind.BROWSER_UPLOAD -> tr("Allow uploading files?", "允许上传文件？")
-        RequestedInteraction.MemberKind.WORKFLOW_SCRIPT -> tr("Allow running workflow script?", "允许运行动态工作流脚本？")
-        RequestedInteraction.MemberKind.SEND_COMMAND_INPUT -> tr("Allow sending terminal input?", "允许发送终端输入？")
-        RequestedInteraction.MemberKind.DEPLOY -> tr("Allow this deployment?", "允许执行部署？")
-        RequestedInteraction.MemberKind.RUN_EXTENSION_CODE -> tr("Allow extension action?", "允许执行扩展操作？")
+        RequestedInteraction.MemberKind.BROWSER_UPLOAD -> UeWords.allowUpload(LocalAppLanguage.current)
+        RequestedInteraction.MemberKind.WORKFLOW_SCRIPT -> UeWords.allowWorkflow(LocalAppLanguage.current)
+        RequestedInteraction.MemberKind.SEND_COMMAND_INPUT -> UeWords.allowInput(LocalAppLanguage.current)
+        RequestedInteraction.MemberKind.DEPLOY -> UeWords.allowDeployment(LocalAppLanguage.current)
+        RequestedInteraction.MemberKind.RUN_EXTENSION_CODE -> UeWords.allowExtension(LocalAppLanguage.current)
         else -> {
             val readableRawName = step.rawTypeName?.takeUnless { it.startsWith("STEP_TYPE_", ignoreCase = true) }
             formatForwardStepTitle(step.requestedInteraction?.rawMemberKey ?: readableRawName ?: requested.rawMemberKey)

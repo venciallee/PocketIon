@@ -324,7 +324,7 @@ fun ImplementationPlanReviewScreen(
                                         showOverflowMenu = false
                                         copyPlanText(
                                             effectiveMarkdown,
-                                            UeWords.copied(lang.t("Plan", "计划"), lang),
+                                            UeWords.copied(UeWords.planFile(lang), lang),
                                         )
                                     },
                                 )

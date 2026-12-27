@@ -42,7 +42,7 @@ struct DesktopCompatBannerView: View {
     private var actionTitle: String? {
         switch assessment.action {
         case .recommendDesktopUpgrade, .requireDesktopUpgrade: return lang.t("How to update", "查看更新步骤")
-        case .recommendMobileUpgrade: return lang.t("Update PocketIon", "更新 PocketIon")
+        case .recommendMobileUpgrade: return PocketIonWords.updatePocketIon(lang)
         case .verifyBothSides: return PocketIonWords.retry(lang)
         case .compatible: return nil
         }

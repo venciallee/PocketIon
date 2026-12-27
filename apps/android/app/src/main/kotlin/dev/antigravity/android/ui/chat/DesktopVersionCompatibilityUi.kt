@@ -108,7 +108,7 @@ fun DesktopCompatBanner(
             is DesktopCompatibilityAction.RecommendDesktopUpgrade,
             is DesktopCompatibilityAction.RequireDesktopUpgrade,
             -> tr("How to update", "查看更新步骤")
-            is DesktopCompatibilityAction.RecommendMobileUpgrade -> tr("Update PocketIon", "更新 PocketIon")
+            is DesktopCompatibilityAction.RecommendMobileUpgrade -> UeWords.updatePocketIon(lang)
             is DesktopCompatibilityAction.VerifyBothSides -> UeWords.retry(lang)
             is DesktopCompatibilityAction.Compatible -> null
         },

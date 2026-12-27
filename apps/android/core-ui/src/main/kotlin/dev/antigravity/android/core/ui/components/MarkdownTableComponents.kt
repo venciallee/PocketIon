@@ -86,6 +86,7 @@ import dev.antigravity.shared.markdown.MarkdownTableAlignment
 import dev.antigravity.shared.markdown.MarkdownTableLayoutPolicy
 import dev.antigravity.shared.model.TopBarPolicy
 import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -329,7 +330,7 @@ fun PocketIonMarkdownTableCard(
     if (showsWholeTable) {
         ReplyTableFullScreen(
             model = model,
-            title = title?.takeIf { it.isNotBlank() } ?: tr("Table", "表格"),
+            title = title?.takeIf { it.isNotBlank() } ?: UeWords.table(LocalAppLanguage.current),
             onLinkClick = onLinkClick,
             onDismiss = { showsWholeTable = false },
         )

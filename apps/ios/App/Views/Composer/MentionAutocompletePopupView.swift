@@ -212,9 +212,9 @@ public struct MentionAutocompletePopupView: View {
         switch item.category {
         case .files: return language.t("File", "文件")
         case .folder: return language.t("Folder", "文件夹")
-        case .mentions: return language.t("Conversation", "对话")
+        case .mentions: return PocketIonWords.conversation(language)
         case .rules: return language.t("Rule", "规则")
-        case .plugins, .drive: return language.t("Plugin", "插件")
+        case .plugins, .drive: return PocketIonWords.pluginCard(language)
         case .actions: return language.t("Command", "命令")
         case .skills: return language.t("Skill", "技能")
         }
@@ -228,7 +228,7 @@ public struct MentionAutocompletePopupView: View {
                 nil,
                 language
             ),
-            kind: language.t("Plugin", "插件"),
+            kind: PocketIonWords.pluginCard(language),
             isHighlighted: isHighlighted,
             identifier: "mention-row-google-drive",
             action: action

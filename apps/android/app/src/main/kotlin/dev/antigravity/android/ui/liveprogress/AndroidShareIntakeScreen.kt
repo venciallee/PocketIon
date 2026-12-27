@@ -671,7 +671,7 @@ fun AndroidShareIntakeScreen(
             }
 
             // Detached 48x48dp M3 Expressive Squircle Send FAB (`r=16dp`, monochrome `#F4F5F6`/`#08090A`)
-            val sendLabel = tr("Send", "发送")
+            val sendLabel = UeWords.send(LocalAppLanguage.current)
             Surface(
                 onClick = ::submitSharedConversation,
                 enabled = canSend,

@@ -163,6 +163,6 @@ private fun ConversationActivityTask.standing(isOffline: Boolean, language: AppL
             SheetRowLine.Tone.FAILED,
         )
         ActivityTaskMark.DONE -> SheetRowLine.Part(
-            if (status == CortexStepStatus.CANCELLED) language.t("Stopped", "已停止") else UeWords.finished(language),
+            if (status == CortexStepStatus.CANCELLED) UeWords.stopped(language) else UeWords.finished(language),
         )
     }

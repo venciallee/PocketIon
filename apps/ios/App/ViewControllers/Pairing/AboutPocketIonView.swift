@@ -171,7 +171,7 @@ public struct AboutPocketIonView: View {
         PocketIonPageBar(title: lang.t("About", "关于"), keepsButtonsBesideSystemBar: true) {
             AntigravityBackButton(
                 diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                accessibilityLabel: lang.t("Back", "返回"),
+                accessibilityLabel: PocketIonWords.back(lang),
                 accessibilityIdentifier: "btn-about-back"
             ) {
                 if let onBack {
@@ -573,7 +573,7 @@ public struct AboutFeaturesView: View {
             PocketIonPageBar(title: lang.t("Features & what’s new", "功能介绍"), keepsButtonsBesideSystemBar: true) {
                 AntigravityBackButton(
                     diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    accessibilityLabel: lang.t("Back", "返回"),
+                    accessibilityLabel: PocketIonWords.back(lang),
                     accessibilityIdentifier: "btn-features-back"
                 ) {
                     if let onBack {
@@ -678,7 +678,7 @@ public struct OpenSourceLicensesView: View {
             PocketIonPageBar(title: lang.t("Acknowledgements", "开源许可与致谢"), keepsButtonsBesideSystemBar: true) {
                 AntigravityBackButton(
                     diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    accessibilityLabel: lang.t("Back", "返回"),
+                    accessibilityLabel: PocketIonWords.back(lang),
                     accessibilityIdentifier: "btn-licenses-back"
                 ) {
                     if let onBack {

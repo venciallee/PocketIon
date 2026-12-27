@@ -176,7 +176,5 @@
   "apps/ios/SharedUI/DesignSystem/AntigravityLiquidGlassChrome.swift": 1,
   "apps/ios/SharedUI/DesignSystem/AntigravityScrollToBottomButton.swift": 1
  },
- "ios-typed-word": {
-  "apps/ios/WatchWidgets/WatchComplicationWidgets.swift": 5
- }
+ "ios-typed-word": {}
 }

@@ -669,7 +669,7 @@ fun SettingsAndCustomizationsScreen(
                             ?: tr("Antigravity version unknown", "Antigravity 版本未知")
                         PocketIonPageSection(title = tr("System", "系统")) { PocketIonSegmentedGroup {
                             SettingsHostsSummaryRow(
-                                title = tr("Computers", "电脑"),
+                                title = UeWords.computers(LocalAppLanguage.current),
                                 subtitle = hostSubtitleText,
                                 spokenSubtitle = spokenHostSubtitle,
                                 statusDotColor = heroTint,
@@ -837,7 +837,7 @@ fun SettingsAndCustomizationsScreen(
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     topBar = {
                         PocketIonTopAppBar(
-                            title = tr("Computers", "电脑"),
+                            title = UeWords.computers(LocalAppLanguage.current),
                             navigationIcon = {
                                 AntigravityBackButton(
                                     onClick = { activeSubpage = AndroidSettingsSubpage.NONE },

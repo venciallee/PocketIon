@@ -6,11 +6,6 @@ import UIKit
 
 // MARK: - Deterministic Client-Side Command Risk Analyzer (Boards 038, 039, 040, 157)
 
-internal struct CommandRiskToken: Hashable, Sendable {
-    let token: String
-    let isCritical: Bool
-}
-
 internal struct CommandRiskReason: Identifiable, Hashable, Sendable {
     let id: String
     let slot: PocketIonAccentSlot
@@ -20,48 +15,8 @@ internal struct CommandRiskReason: Identifiable, Hashable, Sendable {
 }
 
 internal enum CommandRiskAnalyzer {
-    private struct Rule {
-        let needle: String
-        let displayToken: String
-        let isCritical: Bool
-        let category: String
-    }
-
-    private static let rules: [Rule] = [
-        Rule(needle: "rm -rf", displayToken: "rm -rf", isCritical: true, category: "delete"),
-        Rule(needle: "rm -r ", displayToken: "rm -r", isCritical: true, category: "delete"),
-        Rule(needle: "rm -fr", displayToken: "rm -fr", isCritical: true, category: "delete"),
-        Rule(needle: "git reset --hard", displayToken: "git reset --hard", isCritical: true, category: "git-destructive"),
-        Rule(needle: "git push --force", displayToken: "git push --force", isCritical: true, category: "git-destructive"),
-        Rule(needle: "git push -f", displayToken: "git push -f", isCritical: true, category: "git-destructive"),
-        Rule(needle: "chmod 777", displayToken: "chmod 777", isCritical: true, category: "privilege"),
-        Rule(needle: "mkfs", displayToken: "mkfs", isCritical: true, category: "delete"),
-        Rule(needle: "dd if=", displayToken: "dd if=", isCritical: true, category: "delete"),
-        Rule(needle: "--network host", displayToken: "--network host", isCritical: false, category: "network"),
-        Rule(needle: "--network=host", displayToken: "--network=host", isCritical: false, category: "network"),
-        Rule(needle: "--privileged", displayToken: "--privileged", isCritical: true, category: "privilege"),
-        Rule(needle: "sudo ", displayToken: "sudo", isCritical: true, category: "privilege"),
-        Rule(needle: "curl ", displayToken: "curl", isCritical: false, category: "network"),
-        Rule(needle: "wget ", displayToken: "wget", isCritical: false, category: "network"),
-        Rule(needle: "ssh ", displayToken: "ssh", isCritical: false, category: "network"),
-        Rule(needle: "scp ", displayToken: "scp", isCritical: false, category: "network"),
-        Rule(needle: "docker run", displayToken: "docker run", isCritical: false, category: "container"),
-        Rule(needle: "chmod ", displayToken: "chmod", isCritical: false, category: "privilege"),
-        Rule(needle: "chown ", displayToken: "chown", isCritical: false, category: "privilege"),
-    ]
-
     static func detectTokens(in command: String) -> [CommandRiskToken] {
-        guard !command.isEmpty else { return [] }
-        let lower = command.lowercased()
-        var found: [CommandRiskToken] = []
-        var seen: Set<String> = []
-        for rule in rules {
-            if lower.contains(rule.needle), !seen.contains(rule.displayToken) {
-                seen.insert(rule.displayToken)
-                found.append(CommandRiskToken(token: rule.displayToken, isCritical: rule.isCritical))
-            }
-        }
-        return found
+        CommandRiskToken.found(in: command)
     }
 
     static func riskReasons(in command: String, secondaryNote: String?, lang: AppLanguage) -> [CommandRiskReason] {
@@ -93,7 +48,7 @@ internal enum CommandRiskAnalyzer {
             )
         }
 
-        if tokens.contains(where: { $0.token.hasPrefix("rm ") || $0.token == "mkfs" || $0.token == "dd if=" }) {
+        if CommandDanger.deletes.isIn(tokens) {
             addedCategories.insert("delete")
             let targetHint = extractRmTarget(in: command)
             let detail = targetHint.map {
@@ -104,13 +59,13 @@ internal enum CommandRiskAnalyzer {
                     id: "risk-delete",
                     slot: .coral,
                     iconName: "xmark",
-                    title: lang.t("Deletes files", "删除文件"),
+                    title: PocketIonWords.deletesFiles(lang),
                     detail: detail
                 )
             )
         }
 
-        if tokens.contains(where: { $0.token.hasPrefix("git ") }) {
+        if CommandDanger.git.isIn(tokens) {
             addedCategories.insert("git-destructive")
             let matched = tokens.first(where: { $0.token.hasPrefix("git ") })?.token ?? "git"
             reasons.append(
@@ -118,13 +73,13 @@ internal enum CommandRiskAnalyzer {
                     id: "risk-git",
                     slot: .coral,
                     iconName: "arrow.triangle.branch",
-                    title: lang.t("Destructive Git action", "破坏性 Git 操作"),
+                    title: PocketIonWords.destructiveGit(lang),
                     detail: lang.t("Runs \(matched) on the repository", "在仓库中执行 \(matched)")
                 )
             )
         }
 
-        if tokens.contains(where: { ["sudo", "--privileged", "chmod 777", "chmod", "chown"].contains($0.token) }) {
+        if CommandDanger.privileges.isIn(tokens) {
             addedCategories.insert("privilege")
             let matched = tokens.first(where: { ["sudo", "--privileged", "chmod 777", "chmod", "chown"].contains($0.token) })?.token ?? "sudo"
             reasons.append(
@@ -132,7 +87,7 @@ internal enum CommandRiskAnalyzer {
                     id: "risk-privilege",
                     slot: .amber,
                     iconName: "exclamationmark.triangle.fill",
-                    title: lang.t("Elevated privileges", "高权限操作"),
+                    title: PocketIonWords.elevatedPrivileges(lang),
                     detail: lang.t("Contains \(matched)", "包含 \(matched)")
                 )
             )
@@ -867,7 +822,7 @@ public struct StepInlineApprovalCardView: View {
                 ?? step.runCommand?.commandLine
                 ?? ""
             return CardDescriptor(
-                title: lang.t("Run this command?", "运行此命令？"),
+                title: PocketIonWords.runThisCommand(lang),
                 detail: resolvedCmd.isEmpty
                     ? lang.t("Confirm pending terminal command", "确认待执行的终端命令")
                     : resolvedCmd,
@@ -921,8 +876,8 @@ public struct StepInlineApprovalCardView: View {
             let isDir = requested.filePermission?.isDirectory ?? (step.type == .listDirectory)
             return CardDescriptor(
                 title: isDir
-                    ? lang.t("Allow access to this folder?", "允许访问此文件夹？")
-                    : lang.t("Allow access to this path?", "允许访问此路径？"),
+                    ? PocketIonWords.allowFolder(lang)
+                    : PocketIonWords.allowPath(lang),
                 detail: cleanedPath.isEmpty
                     ? lang.t("A file in the project or outside it", "项目内或项目外的文件")
                     : cleanedPath,
@@ -938,7 +893,7 @@ public struct StepInlineApprovalCardView: View {
                 ?? requested.rawSummary
                 ?? lang.t("Allow agent to continue browser action", "允许 Agent 继续执行浏览器操作")
             return CardDescriptor(
-                title: lang.t("Allow browser action on \(domain)?", "允许在 \(domain) 执行浏览器操作？"),
+                title: PocketIonWords.allowBrowser(domain, lang),
                 detail: detail.isEmpty ? lang.t("Allow agent to continue browser action", "允许 Agent 继续执行浏览器操作") : detail,
                 riskNote: nil,
                 isMonospaced: requested.executeUrl?.url != nil,
@@ -949,7 +904,7 @@ public struct StepInlineApprovalCardView: View {
             let file = requested.downloadUrl?.fileName ?? "file"
             let origin = requested.downloadUrl?.origin ?? ""
             return CardDescriptor(
-                title: lang.t("Allow downloading \(file)?", "允许下载 \(file)？"),
+                title: PocketIonWords.allowDownload(file, lang),
                 detail: lang.t("From \(origin) → \(requested.downloadUrl?.destinationFolder ?? "~/Downloads")", "从 \(origin) → \(requested.downloadUrl?.destinationFolder ?? "~/Downloads")"),
                 riskNote: nil,
                 isMonospaced: true,
@@ -959,7 +914,7 @@ public struct StepInlineApprovalCardView: View {
         case .browserUpload:
             let files = requested.browserUpload?.fileNames.joined(separator: ", ") ?? "files"
             return CardDescriptor(
-                title: lang.t("Allow uploading files?", "允许上传文件？"),
+                title: PocketIonWords.allowUpload(lang),
                 detail: lang.t("Upload \(files) to \(requested.browserUpload?.origin ?? "site")", "上传 \(files) 至 \(requested.browserUpload?.origin ?? "站点")"),
                 riskNote: nil,
                 isMonospaced: false,
@@ -968,7 +923,7 @@ public struct StepInlineApprovalCardView: View {
             )
         case .workflowScript:
             return CardDescriptor(
-                title: lang.t("Allow running workflow script?", "允许运行动态工作流脚本？"),
+                title: PocketIonWords.allowWorkflow(lang),
                 detail: requested.workflowScript?.title ?? lang.t("Python orchestrator script", "Python 编排脚本"),
                 riskNote: nil,
                 isMonospaced: false,
@@ -983,7 +938,7 @@ public struct StepInlineApprovalCardView: View {
             let rawSubject = !rawTool.isEmpty ? rawTool : (requested.rawSummary ?? server)
             let mcpSubject = ApprovalDisplayFormatter.parseMCPToolSubject(target: rawSubject, serverHint: server)
             return CardDescriptor(
-                title: lang.t("Allow this MCP tool?", "允许使用此 MCP 工具？"),
+                title: PocketIonWords.allowTool(lang),
                 detail: mcpSubject.tool,
                 riskNote: nil,
                 isMonospaced: true,
@@ -994,7 +949,7 @@ public struct StepInlineApprovalCardView: View {
         case .sendCommandInput:
             let stdinText = requested.rawSummary ?? step.runCommand?.commandLine ?? lang.t("Send input to running terminal process", "向运行中的终端进程发送输入")
             return CardDescriptor(
-                title: lang.t("Allow sending terminal input?", "允许发送终端输入？"),
+                title: PocketIonWords.allowInput(lang),
                 detail: stdinText,
                 riskNote: nil,
                 isMonospaced: true,
@@ -1004,7 +959,7 @@ public struct StepInlineApprovalCardView: View {
         case .readUrlContent:
             let rawUrl = requested.rawSummary?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return CardDescriptor(
-                title: lang.t("Allow fetching this URL?", "允许读取此网页？"),
+                title: PocketIonWords.allowWebPage(lang),
                 detail: rawUrl.isEmpty ? lang.t("Allow agent to fetch external web content", "允许 Agent 读取外部网页内容") : rawUrl,
                 riskNote: nil,
                 isMonospaced: !rawUrl.isEmpty,
@@ -1013,7 +968,7 @@ public struct StepInlineApprovalCardView: View {
             )
         case .deploy:
             return CardDescriptor(
-                title: lang.t("Allow this deployment?", "允许执行部署？"),
+                title: PocketIonWords.allowDeployment(lang),
                 detail: requested.rawSummary ?? lang.t("Allow agent to proceed with deployment", "允许 Agent 执行部署"),
                 riskNote: nil,
                 isMonospaced: false,
@@ -1022,7 +977,7 @@ public struct StepInlineApprovalCardView: View {
             )
         case .runExtensionCode:
             return CardDescriptor(
-                title: lang.t("Allow extension action?", "允许执行扩展操作？"),
+                title: PocketIonWords.allowExtension(lang),
                 detail: requested.rawSummary ?? lang.t("Allow agent to execute IDE extension action", "允许 Agent 执行 IDE 扩展操作"),
                 riskNote: nil,
                 isMonospaced: false,
@@ -1045,7 +1000,7 @@ public struct StepInlineApprovalCardView: View {
             if fallbackDetail.lowercased().hasPrefix("mcp:") {
                 let mcpSubject = ApprovalDisplayFormatter.parseMCPToolSubject(target: fallbackDetail)
                 return CardDescriptor(
-                    title: lang.t("Allow this MCP tool?", "允许使用此 MCP 工具？"),
+                    title: PocketIonWords.allowTool(lang),
                     detail: mcpSubject.tool,
                     riskNote: nil,
                     isMonospaced: true,
@@ -1111,7 +1066,7 @@ public struct StepInlineApprovalCardView: View {
                     minHeight: PocketIonSpacing.listRowHeightSubtitle,
                     trailingInset: PocketIonSpacing.rowTrailingInset
                 ) {
-                    Text(lang.t("Answer", "回答"))
+                    Text(PocketIonWords.answer(lang))
                         .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
                         .foregroundStyle(AntigravityTheme.monochromeCTAForeground)
                         .padding(.horizontal, PocketIonSpacing.s12)

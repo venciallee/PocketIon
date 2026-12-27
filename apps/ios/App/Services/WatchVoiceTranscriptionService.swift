@@ -5,10 +5,11 @@ import os
 #endif
 #if canImport(Speech) && os(iOS)
 import Speech
+import UIKit
 #endif
 
-/// Native iOS Path-A Speech-to-Text engine invoked by `WatchConnectivityBridge` when Apple Watch
-/// streams raw 16kHz PCM audio (or recorded audio files) for transcription.
+/// Writes down what was said to the Apple Watch, for `WatchConnectivityBridge`: packed sound in a message, raw 16 kHz sound
+/// from an older Watch, or a file.
 ///
 /// watchOS does not expose `Speech.framework` (`SFSpeechRecognizer` / `SpeechAnalyzer`), so
 /// delegating transcription to the paired iPhone gives Apple Watch full custom launch-to-listen
@@ -19,36 +20,37 @@ public actor WatchVoiceTranscriptionService {
     private static let preferredLanguageDefaultsKey = "antigravity.voice.dictationLanguage"
     private static let lastDetectedLocaleDefaultsKey = "antigravity.voice.lastDetectedLocale"
 
+    /// A recording has at most 30 s. The Watch waits longer than this.
+    private static let longestRecognition: TimeInterval = 40
+
+    #if canImport(os)
+    private nonisolated static let logger = Logger(subsystem: "com.thousandtimes.pocketion", category: "WatchVoice")
+    #endif
+
     private init() {}
 
-    /// Transcribes a Watch Path A `WatchVoiceAudioRequest` containing 16-bit signed mono PCM audio.
-    public func transcribe(_ request: WatchVoiceAudioRequest) async -> WatchVoiceTranscriptResponse {
-        guard !request.pcm16MonoData.isEmpty else {
-            return WatchVoiceTranscriptResponse(
-                sessionId: request.sessionId,
-                committedText: "",
-                isFinal: true,
-                detectedApprovalIntent: .none,
-                errorMessage: "No speech audio captured."
-            )
-        }
-
-        let wavData = Self.wrapPCM16MonoAsWAV(
-            pcmData: request.pcm16MonoData,
-            sampleRate: max(8_000, request.sampleRate)
+    private nonisolated static func nothing(_ sessionId: String, _ failure: WatchVoiceFailure) -> WatchVoiceTranscriptResponse {
+        // Older Watch apps show the message, newer ones have their own words.
+        WatchVoiceTranscriptResponse(
+            sessionId: sessionId, committedText: "", errorMessage: failure.words(.english), failure: failure
         )
+    }
+
+    /// Writes down what came along with a message.
+    public func transcribe(_ request: WatchVoiceAudioRequest) async -> WatchVoiceTranscriptResponse {
+        guard !request.pcm16MonoData.isEmpty else { return Self.nothing(request.sessionId, .notUnderstood) }
+
+        let isPacked = request.format == .aac
+        let sound = isPacked
+            ? request.pcm16MonoData
+            : Self.wrapPCM16MonoAsWAV(pcmData: request.pcm16MonoData, sampleRate: max(8_000, request.sampleRate))
         let tempURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("pocketion-watch-\(UUID().uuidString).wav")
+            .appendingPathComponent("pocketion-watch-\(UUID().uuidString).\(isPacked ? "m4a" : "wav")")
         do {
-            try wavData.write(to: tempURL, options: .atomic)
+            try sound.write(to: tempURL, options: .atomic)
         } catch {
-            return WatchVoiceTranscriptResponse(
-                sessionId: request.sessionId,
-                committedText: "",
-                isFinal: true,
-                detectedApprovalIntent: .none,
-                errorMessage: "Failed to stage Watch audio buffer."
-            )
+            Self.logger.error("A recording could not be written: \(error.localizedDescription, privacy: .public)")
+            return Self.nothing(request.sessionId, .other)
         }
         defer {
             try? FileManager.default.removeItem(at: tempURL)
@@ -70,26 +72,16 @@ public actor WatchVoiceTranscriptionService {
         purpose: WatchVoiceCapturePurpose
     ) async -> WatchVoiceTranscriptResponse {
         #if canImport(Speech) && os(iOS)
-        let status = SFSpeechRecognizer.authorizationStatus()
-        guard status == .authorized else {
-            let msg = status == .notDetermined
-                ? "Open PocketIon on iPhone to enable Speech Recognition."
-                : "Enable Speech Recognition for PocketIon in iPhone Settings."
-            return WatchVoiceTranscriptResponse(
-                sessionId: sessionId,
-                committedText: "",
-                isFinal: true,
-                detectedApprovalIntent: .none,
-                errorMessage: msg
-            )
-        }
+        guard await isAllowedToListen() else { return Self.nothing(sessionId, .speechOff) }
 
         let locales = Self.resolveCandidateLocales(localeHint: localeHint, purpose: purpose)
-        var lastError: String? = nil
+        var failure: WatchVoiceFailure?
 
         for localeId in locales {
-            guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeId)),
-                  recognizer.isAvailable else {
+            guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeId)) else { continue }
+            guard recognizer.isAvailable else {
+                // Without a network only languages that are on the iPhone work.
+                failure = failure ?? .noNetwork
                 continue
             }
             let outcome = await Self.recognizeFile(at: fileURL, using: recognizer)
@@ -100,7 +92,7 @@ public actor WatchVoiceTranscriptionService {
                     : .none
                 if purpose == .approvalConfirmation && intent == .none && locales.count > 1 {
                     // Try alternate bilingual recognizer (e.g. zh-CN <-> en-US) before giving up on intent.
-                    lastError = outcome.errorMessage
+                    failure = .notUnderstood
                     continue
                 }
                 return WatchVoiceTranscriptResponse(
@@ -112,25 +104,13 @@ public actor WatchVoiceTranscriptionService {
                     errorMessage: nil
                 )
             }
-            lastError = outcome.errorMessage
+            // The first language is the one that was most likely spoken.
+            failure = failure ?? outcome.failure
         }
 
-        return WatchVoiceTranscriptResponse(
-            sessionId: sessionId,
-            committedText: "",
-            partialText: "",
-            isFinal: true,
-            detectedApprovalIntent: .none,
-            errorMessage: lastError ?? "Didn't catch that. Try speaking closer to your Watch."
-        )
+        return Self.nothing(sessionId, failure ?? .other)
         #else
-        return WatchVoiceTranscriptResponse(
-            sessionId: sessionId,
-            committedText: "",
-            isFinal: true,
-            detectedApprovalIntent: .none,
-            errorMessage: "Speech recognition requires a paired iPhone."
-        )
+        return Self.nothing(sessionId, .other)
         #endif
     }
 
@@ -162,6 +142,33 @@ public actor WatchVoiceTranscriptionService {
     }
 
     #if canImport(Speech) && os(iOS)
+    private var asksWhenOpened: Task<Void, Never>?
+
+    /// iOS asks only in the app itself. So when nobody was asked yet, it asks as soon as the app is open.
+    private func isAllowedToListen() async -> Bool {
+        switch SFSpeechRecognizer.authorizationStatus() {
+        case .authorized: return true
+        case .notDetermined: break
+        default: return false
+        }
+        if await UIApplication.shared.applicationState == .active { return await Self.askToListen() }
+        if asksWhenOpened == nil {
+            asksWhenOpened = Task {
+                for await _ in NotificationCenter.default.notifications(named: UIApplication.didBecomeActiveNotification).map({ _ in }) {
+                    _ = await Self.askToListen()
+                    return
+                }
+            }
+        }
+        return false
+    }
+
+    private nonisolated static func askToListen() async -> Bool {
+        await withCheckedContinuation { continuation in
+            SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0 == .authorized) }
+        }
+    }
+
     private nonisolated static func resolveCandidateLocales(
         localeHint: String?,
         purpose: WatchVoiceCapturePurpose
@@ -205,7 +212,7 @@ public actor WatchVoiceTranscriptionService {
 
     private struct RecognitionOutcome: Sendable {
         let transcript: String
-        let errorMessage: String?
+        var failure: WatchVoiceFailure = .notUnderstood
     }
 
     private nonisolated static func recognizeFile(
@@ -253,17 +260,19 @@ public actor WatchVoiceTranscriptionService {
                 if let result {
                     let text = result.bestTranscription.formattedString
                     if result.isFinal {
-                        guardBox.finish(RecognitionOutcome(transcript: text, errorMessage: nil))
+                        guardBox.finish(RecognitionOutcome(transcript: text))
                     }
                 } else if let error {
-                    guardBox.finish(RecognitionOutcome(transcript: "", errorMessage: error.localizedDescription))
+                    let problem = error as NSError
+                    logger.info("Recognition ended: \(problem.domain, privacy: .public) \(problem.code, privacy: .public)")
+                    let failure = WatchVoiceFailure(speechErrorDomain: problem.domain, code: problem.code)
+                    guardBox.finish(RecognitionOutcome(transcript: "", failure: failure))
                 }
             }
             guardBox.attach(recognitionTask)
 
-            // Safety timeout so Watch UI never hangs indefinitely in Thinking state.
-            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 8.0) {
-                guardBox.finish(RecognitionOutcome(transcript: "", errorMessage: "Speech transcription timed out."))
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + longestRecognition) {
+                guardBox.finish(RecognitionOutcome(transcript: "", failure: .other))
             }
         }
     }

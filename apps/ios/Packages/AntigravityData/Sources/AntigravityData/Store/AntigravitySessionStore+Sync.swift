@@ -2204,6 +2204,7 @@ extension AntigravitySessionStore {
                 }
             }
         }
+        if let focused = focusCascadeId.map(currentCascadeId(for:)) { await refreshWatchFilesIfNeeded(for: focused) }
     }
 
     internal enum HeartbeatTickIntent {
@@ -2601,6 +2602,8 @@ extension AntigravitySessionStore {
                     if isRelay {
                         isCloudReauthRequired = true
                         shouldClearCookiesOnNextCloudReauth = false
+                    } else {
+                        signInRefusedHostId = activeHost.instanceId
                     }
                     isCloudOnline = false
                     reconnectAttemptCount = ConnectionPowerPolicy.offlineBackoffScheduleSeconds.count

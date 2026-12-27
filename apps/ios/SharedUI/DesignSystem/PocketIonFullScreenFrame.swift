@@ -183,7 +183,7 @@ public struct PocketIonFullScreenFrame<Extra: View, MoreMenu: View, BottomBar: V
                     diameter: PocketIonSpec.Button.bar,
                     iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
                     iconTint: ink,
-                    accessibilityLabel: isPushed ? lang.t("Back", "返回") : PocketIonWords.close(lang),
+                    accessibilityLabel: isPushed ? PocketIonWords.back(lang) : PocketIonWords.close(lang),
                     accessibilityIdentifier: closeIdentifier,
                     action: close
                 )

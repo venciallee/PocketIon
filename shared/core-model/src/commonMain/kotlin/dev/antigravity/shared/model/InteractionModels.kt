@@ -147,6 +147,8 @@ public data class AskQuestionInteractionSpec(
     public val options: List<String>,
     public val isMultiSelect: Boolean = false,
     public val optionIdByLabel: Map<String, String> = emptyMap(),
+    /** How many the agent asked in one go. Only the first one is in here. */
+    public val questionCount: Int = 1,
 )
 
 @Serializable

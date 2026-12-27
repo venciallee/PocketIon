@@ -302,7 +302,7 @@ private fun activityTitle(snapshot: ConversationActivitySnapshot, tab: Conversat
 private fun activityTabs(snapshot: ConversationActivitySnapshot, language: AppLanguage): List<SheetTab<ConversationActivityTab>> {
     fun name(word: String, count: Int): (Boolean) -> String = { showsCount -> if (showsCount) "$word $count" else word }
     return listOf(
-        SheetTab(ConversationActivityTab.TASKS, "tab-activity-tasks", name(language.t("Tasks", "任务"), snapshot.tasks.size)),
+        SheetTab(ConversationActivityTab.TASKS, "tab-activity-tasks", name(UeWords.tasksFile(language), snapshot.tasks.size)),
         SheetTab(ConversationActivityTab.SWARM, "tab-activity-swarm", name("Swarm", snapshot.swarmMemberCount)),
     )
 }

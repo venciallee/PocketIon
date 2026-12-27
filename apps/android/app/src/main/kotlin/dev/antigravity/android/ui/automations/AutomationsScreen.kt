@@ -1053,7 +1053,7 @@ fun AutomationDetailScreen(
                         text = UeWords.runNow(lang),
                         leadingIcon = LineGlyphs.Play,
                         isLoading = automation.isRunningNow,
-                        workingLabel = if (isStarting) tr("Starting…", "正在启动…") else tr("Running…", "运行中…"),
+                        workingLabel = if (isStarting) UeWords.starting(LocalAppLanguage.current) else tr("Running…", "运行中…"),
                         size = PocketIonButtonSize.SMALL_40,
                         onClick = {
                             scope.launch(start = CoroutineStart.UNDISPATCHED) {

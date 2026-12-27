@@ -314,7 +314,7 @@ struct WatchApprovalSettlementTests {
         await fixture.engine.failNextApprovalWrite(landing: false)
         await fixture.engine.failReads(with: .unauthorized("expired"))
 
-        #expect(await press(fixture).rejectionReason == "Sign in on iPhone")
+        #expect(await press(fixture).refusal == .signIn)
     }
 
     @Test("The Watch's own refresh settles it while the iPhone is in the background")

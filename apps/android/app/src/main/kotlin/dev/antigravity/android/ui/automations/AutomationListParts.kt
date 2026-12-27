@@ -405,7 +405,7 @@ private val AutomationItem.saysLastRun: Boolean
 private fun automationRowSubtitle(item: AutomationItem, hostSuffix: String?, timeStyle: UeTime.Style): String {
     if (item.isRunningNow) {
         val isStarting = item.recentRuns.firstOrNull()?.status == AutomationRunStatus.STARTING
-        return if (isStarting) tr("Starting…", "正在启动…") else tr("Running now…", "正在运行…")
+        return if (isStarting) UeWords.starting(LocalAppLanguage.current) else tr("Running now…", "正在运行…")
     }
     if (item.saysLastRun) {
         return automationLastRun(item, LocalPageNow.current, LocalAppLanguage.current, timeStyle)

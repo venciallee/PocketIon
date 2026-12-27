@@ -9,54 +9,70 @@ import WatchConnectivity
 #endif
 #endif
 
-private struct WatchApprovalCommandFitsKey: PreferenceKey {
-    static let defaultValue: Bool = true
-    static func reduce(value: inout Bool, nextValue: () -> Bool) {
-        value = nextValue()
-    }
-}
-
-/// Screen `W08_APPROVAL_NOTIFICATION`: Watch v4 Approval enforcing the core safety invariant:
+/// Screen `W08_APPROVAL_NOTIFICATION`: one question, and the way to answer it.
 /// `Hold to allow` (`watch.approval.allow`) exists ONLY when BOTH:
-/// (a) `approval.isWholeCommand == true` (`approval.canAllowOnWatch`), AND
-/// (b) the entire command fits above the bottom buttons without scrolling, measured dynamically via `ViewThatFits(in: .vertical)`.
+/// (a) the iPhone says that the text is everything that would be allowed (`approval.canAllowOnWatch`), AND
+/// (b) the question, all of the text and what it can break fit above the buttons without scrolling, measured with
+///     `ViewThatFits(in: .vertical)`.
 public struct WatchApprovalNotificationView: View {
+    private enum Decision { case allow, deny }
+
+    /// Where the parts stand. `tight` is for the smallest Watches, and for a command that only then fits whole.
+    private struct Spacing {
+        let top: CGFloat
+        let gap: CGFloat
+        let well: CGFloat
+        let bottom: CGFloat
+        var isTight = false
+
+        /// Any lower, and the round glass cuts the corners of a button.
+        private static let lowest: CGFloat = 11
+
+        /// Pages of words begin a little higher than rows.
+        static let roomy = Spacing(
+            top: WatchVoiceMetrics.wordsY - highest, gap: WatchMetrics.sibling, well: 6, bottom: WatchMetrics.padding
+        )
+        static let tight = Spacing(
+            top: 0, gap: WatchMetrics.pair, well: WatchMetrics.pair, bottom: lowest, isTight: true
+        )
+        /// Right below the control row.
+        static let highest = WatchMetrics.controlRowY + WatchMetrics.control + WatchMetrics.pair
+    }
+
     public let approval: WatchPendingApproval
     public var linkState: WatchLinkState
-    public var snapshotGeneratedAt: Date?
     public var allowsTapToApprove: Bool
     public var previewHoldProgress: Double?
     public var onDismiss: (@MainActor () -> Void)?
-    public var onAllow: @MainActor () -> Void
-    public var onDeny: @MainActor () -> Void
+    /// Both say whether the answer has arrived. Until then the page shows that it is on its way.
+    public var onAllow: @MainActor () async -> Bool
+    public var onDeny: @MainActor () async -> Bool
     public var onOpenOnPhone: (@MainActor () -> Void)?
-    public var onReplyByVoice: @MainActor () -> Void
 
     @Environment(\.watchOpenOnPhone) private var environmentOpenOnPhone
-    @State private var commandFitsViewport: Bool = true
+    @Environment(\.watchLanguage) private var language
+    /// Only for the look of On iPhone. Whether there is an Allow is up to what fits.
+    @State private var isTooLong = false
+    @State private var sending: Decision?
 
     public init(
         approval: WatchPendingApproval,
         linkState: WatchLinkState = .ok,
-        snapshotGeneratedAt: Date? = nil,
         allowsTapToApprove: Bool? = nil,
         previewHoldProgress: Double? = nil,
         onDismiss: (@MainActor () -> Void)? = nil,
-        onAllow: @MainActor @escaping () -> Void,
-        onDeny: @MainActor @escaping () -> Void,
-        onOpenOnPhone: (@MainActor () -> Void)? = nil,
-        onReplyByVoice: @MainActor @escaping () -> Void
+        onAllow: @MainActor @escaping () async -> Bool,
+        onDeny: @MainActor @escaping () async -> Bool,
+        onOpenOnPhone: (@MainActor () -> Void)? = nil
     ) {
         self.approval = approval
         self.linkState = linkState
-        self.snapshotGeneratedAt = snapshotGeneratedAt
         self.allowsTapToApprove = allowsTapToApprove ?? Self.detectVerificationTapFallback()
         self.previewHoldProgress = previewHoldProgress ?? Self.detectPreviewHoldProgress()
         self.onDismiss = onDismiss
         self.onAllow = onAllow
         self.onDeny = onDeny
         self.onOpenOnPhone = onOpenOnPhone
-        self.onReplyByVoice = onReplyByVoice
     }
 
     private static func detectVerificationTapFallback() -> Bool {
@@ -83,33 +99,27 @@ public struct WatchApprovalNotificationView: View {
         return nil
     }
 
-    private var questionTitle: String {
-        if approval.canAllowOnWatch {
-            if let host = approval.hostName?.trimmingCharacters(in: .whitespacesAndNewlines), !host.isEmpty {
-                return "Run on \(host)?"
-            }
-            return "Run this command?"
-        }
-        return approval.promptTitle
+    /// White when the only way on is the iPhone: too long, or not a command.
+    private var isPhoneTheWayOn: Bool {
+        !linkState.isBlockedForApproval && (!approval.canAllowOnWatch || isTooLong)
     }
 
-    /// White primary `On iPhone` pill when unlocked and `Hold to allow` is NOT offered (too long or not a command).
-    private var isPhonePillPrimaryWhite: Bool {
-        !linkState.isBlockedForApproval && (!approval.canAllowOnWatch || !commandFitsViewport)
+    /// How a command is shown that can't be allowed here. The reason is worth more than another line of it.
+    private enum Cut {
+        case twoLines, oneLine
+
+        var lines: Int { self == .twoLines ? 2 : 1 }
     }
 
-    private var tooLongCaption: String {
-        let explicitLines = approval.commandLine
+    private func tooLongCaption(_ cut: Cut) -> String {
+        let lines = approval.commandLine
             .components(separatedBy: .newlines)
             .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
             .count
-        let hiddenLines = explicitLines - 2
-        if hiddenLines > 1 {
-            return "\(hiddenLines) more lines. Too long here."
-        } else if hiddenLines == 1 {
-            return "1 more line. Too long here."
-        }
-        return "Too long here."
+        let hidden = lines - cut.lines
+        let tooLong = PocketIonWords.tooLongHere(language)
+        guard hidden > 0, cut == .twoLines else { return tooLong }
+        return PocketIonWords.moreLines(hidden, language) + (language == .english ? " " : "") + tooLong
     }
 
     public var body: some View {
@@ -119,246 +129,214 @@ public struct WatchApprovalNotificationView: View {
             leftControl: {
                 WatchGlassCircleButton(
                     systemName: "chevron.left",
-                    accessibilityLabel: "Back",
+                    accessibilityLabel: PocketIonWords.back(language),
                     accessibilityId: "watch.nav.back",
-                    action: {
-                        onDismiss?()
-                    }
+                    action: { onDismiss?() }
                 )
             },
             rightControl: {
-                onIPhonePill
+                WatchPill(
+                    PocketIonWords.onIPhone(language),
+                    shortTitle: PocketIonWords.onIPhoneShort(language),
+                    systemName: "iphone",
+                    isPrimary: isPhoneTheWayOn,
+                    accessibilityId: "watch.approval.openOnPhone",
+                    action: { (onOpenOnPhone ?? environmentOpenOnPhone)?() }
+                )
             },
             bodyContent: {
-                GeometryReader { geo in
-                    ScrollView {
-                        VStack(spacing: 0) {
-                            approvalViewportBody
-                                .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
-
-                            if !linkState.isBlockedForApproval {
-                                replyByVoiceFooter
-                            }
-                        }
-                    }
-                    .contentMargins(.vertical, 0, for: .scrollContent)
-                }
-                .clipped()
+                content
+                    // The 0 keeps the page from growing past the glass for a version that isn't shown.
+                    .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+                    .clipped()
+                    .padding(.top, Spacing.highest - WatchMetrics.contentStartY)
             }
         )
-        .onPreferenceChange(WatchApprovalCommandFitsKey.self) { fits in
-            commandFitsViewport = fits
-        }
-    }
-
-    private var onIPhonePill: some View {
-        Button {
-            if let onOpenOnPhone {
-                onOpenOnPhone()
-            } else {
-                environmentOpenOnPhone?()
-            }
-        } label: {
-            HStack(spacing: WatchMetrics.pair) {
-                Text("On iPhone")
-                    .watchFont(.act, weight: .semibold)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                Image(systemName: "iphone")
-                    .font(.system(size: 14, weight: .semibold))
-            }
-            .foregroundStyle(isPhonePillPrimaryWhite ? WatchTheme.v2InkOnPrimaryCTA : WatchTheme.ink)
-            .padding(.leading, 14)
-            .padding(.trailing, WatchMetrics.sibling)
-            .frame(maxWidth: .infinity)
-            .frame(height: WatchMetrics.control)
-            .background {
-                if isPhonePillPrimaryWhite {
-                    Capsule().fill(WatchTheme.ink)
-                } else {
-                    WatchGlassCapsuleBackground()
-                }
-            }
-        }
-        .buttonStyle(WatchTactileButtonStyle())
-        .accessibilityIdentifier("watch.approval.openOnPhone")
     }
 
     @ViewBuilder
-    private var approvalViewportBody: some View {
+    private var content: some View {
         if linkState.isBlockedForApproval {
-            lockedApprovalBody
-                .preference(key: WatchApprovalCommandFitsKey.self, value: true)
+            pages { WatchLockedApprovalDock(linkState: linkState, isTight: $0.isTight) }
         } else if !approval.canAllowOnWatch {
-            nonCommandApprovalBody
-                .preference(key: WatchApprovalCommandFitsKey.self, value: false)
+            pages { _ in denyButton(isFullWidth: true) }
         } else {
+            // Everything that would be allowed and what it can break, or no Allow. A page that scrolls never has one.
             ViewThatFits(in: .vertical) {
-                wholeCommandFitsBody
-                    .preference(key: WatchApprovalCommandFitsKey.self, value: true)
-
-                tooLongCommandBody
-                    .preference(key: WatchApprovalCommandFitsKey.self, value: false)
+                page(.roomy) { _ in denyAndAllow }
+                    .onAppear { isTooLong = false }
+                page(.tight) { _ in denyAndAllow }
+                    .onAppear { isTooLong = false }
+                page(.roomy, .twoLines) { _ in denyButton(isFullWidth: true) }
+                    .onAppear { isTooLong = true }
+                page(.tight, .twoLines) { _ in denyButton(isFullWidth: true) }
+                    .onAppear { isTooLong = true }
+                page(.tight, .oneLine) { _ in denyButton(isFullWidth: true) }
+                    .onAppear { isTooLong = true }
+                scrollingPage(.twoLines) { _ in denyButton(isFullWidth: true) }
+                    .onAppear { isTooLong = true }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 
-    private var wholeCommandFitsBody: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            questionText
-                .padding(.horizontal, WatchMetrics.wordEdge)
+    /// All of it is there to read, by scrolling if it must be.
+    private func pages<Dock: View>(@ViewBuilder dock: @escaping (Spacing) -> Dock) -> some View {
+        ViewThatFits(in: .vertical) {
+            page(.roomy, dock: dock)
+            page(.tight, dock: dock)
+            scrollingPage(dock: dock)
+        }
+    }
 
-            WatchCodeWell(
-                approval.commandLine,
-                lineLimit: nil,
-                verticalPadding: 6,
-                lineSpacing: 0,
-                accessibilityId: "watch.approval.command"
-            )
-            .padding(.horizontal, WatchMetrics.shapeEdge)
-            .padding(.top, WatchMetrics.sibling)
-
-            Spacer(minLength: 4)
-
-            HStack(spacing: WatchMetrics.sibling) {
-                denyButton(fullWidth: false)
-
-                WatchHoldToConfirmButton(
-                    "Hold to allow",
-                    systemName: nil,
-                    holdDuration: WatchMotion.holdToAllowDuration,
-                    isEnabled: true,
-                    allowsTapCompletion: allowsTapToApprove,
-                    previewProgress: previewHoldProgress,
-                    accessibilityId: "watch.approval.allow",
-                    onConfirm: onAllow
-                )
+    private func page<Dock: View>(
+        _ spacing: Spacing,
+        _ cut: Cut? = nil,
+        @ViewBuilder dock: (Spacing) -> Dock
+    ) -> some View {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: spacing.gap) {
+                words(spacing, cut)
+                danger
+                if let cut { tooLongLine(cut) }
             }
-            .padding(.horizontal, WatchMetrics.shapeEdge)
-            .padding(.bottom, WatchMetrics.shapeEdge)
+            .padding(.top, spacing.top)
+            // Counts when it is measured whether all of it fits above the buttons.
+            Spacer(minLength: WatchMetrics.pair)
+            pinned(spacing) { dock(spacing) }
         }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
-    private var tooLongCommandBody: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            questionText
-                .padding(.horizontal, WatchMetrics.wordEdge)
-
-            WatchCodeWell(
-                approval.commandLine,
-                lineLimit: 2,
-                verticalPadding: 6,
-                lineSpacing: 0,
-                accessibilityId: "watch.approval.command"
-            )
-            .padding(.horizontal, WatchMetrics.shapeEdge)
-            .padding(.top, WatchMetrics.sibling)
-
-            Text(tooLongCaption)
-                .watchFont(.glance)
-                .foregroundStyle(WatchTheme.soft)
-                .lineLimit(1)
-                .padding(.horizontal, WatchMetrics.wordEdge)
-                .padding(.top, WatchMetrics.sibling)
-                .accessibilityIdentifier("watch.approval.tooLongCaption")
-
-            Spacer(minLength: WatchMetrics.sibling)
-
-            denyButton(fullWidth: true)
-                .padding(.horizontal, WatchMetrics.shapeEdge)
-                .padding(.bottom, WatchMetrics.shapeEdge)
+    /// For large text: the words move. What it can break stays in sight, above the buttons.
+    private func scrollingPage<Dock: View>(
+        _ cut: Cut? = nil,
+        @ViewBuilder dock: (Spacing) -> Dock
+    ) -> some View {
+        VStack(spacing: WatchMetrics.pair) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: Spacing.tight.gap) {
+                    words(.tight, cut)
+                    if let cut { tooLongLine(cut) }
+                }
+            }
+            .contentMargins(.vertical, 0, for: .scrollContent)
+            VStack(spacing: WatchMetrics.pair) {
+                danger
+                pinned(.tight) { dock(.tight) }
+            }
+            // Larger, and nothing would be left of what it is about.
+            .dynamicTypeSize(...Self.largestPinnedText)
         }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
-    private var replyByVoiceFooter: some View {
-        WatchQuietLink(
-            "Reply by voice",
-            systemName: "mic",
-            accessibilityId: "watch.approval.replyByVoice",
-            action: onReplyByVoice
+    private static let largestPinnedText = DynamicTypeSize.accessibility1
+
+    private func pinned<Dock: View>(_ spacing: Spacing, _ dock: () -> Dock) -> some View {
+        dock()
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, WatchMetrics.shapeEdge)
+            .padding(.bottom, spacing.bottom)
+    }
+
+    @ViewBuilder
+    private func words(_ spacing: Spacing, _ cut: Cut?) -> some View {
+        WatchAskQuestion(question: approval.question(language), isTight: spacing.isTight)
+            .padding(.horizontal, WatchMetrics.wordEdge)
+
+        WatchCodeWell(
+            approval.commandLine,
+            lineLimit: cut?.lines,
+            verticalPadding: spacing.well,
+            lineSpacing: 0,
+            accessibilityId: "watch.approval.command"
         )
+        .padding(.horizontal, WatchMetrics.shapeEdge)
+    }
+
+    @ViewBuilder
+    private var danger: some View {
+        if let danger = approval.dangerWords(language) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Image(systemName: "exclamationmark.triangle")
+                    .watchSign(11)
+                    .accessibilityHidden(true)
+                Text(danger)
+                    .watchFont(.glance, weight: .semibold)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("watch.approval.danger")
+            }
+            .foregroundStyle(WatchTheme.coral)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, WatchMetrics.wordEdge)
+        }
+    }
+
+    private func tooLongLine(_ cut: Cut) -> some View {
+        Text(tooLongCaption(cut))
+            .watchFont(.glance)
+            .foregroundStyle(WatchTheme.soft)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, WatchMetrics.wordEdge)
+            .accessibilityIdentifier("watch.approval.tooLongCaption")
+    }
+
+    private var denyAndAllow: some View {
+        HStack(spacing: WatchMetrics.sibling) {
+            denyButton(isFullWidth: false)
+            WatchHoldToConfirmButton(
+                PocketIonWords.holdToAllow(language),
+                holdDuration: WatchMotion.holdToAllowDuration,
+                isEnabled: sending != .deny,
+                allowsTapCompletion: allowsTapToApprove,
+                previewProgress: previewHoldProgress,
+                accessibilityId: "watch.approval.allow",
+                onConfirm: { await decide(.allow, onAllow) }
+            )
+        }
+    }
+
+    private func denyButton(isFullWidth: Bool) -> some View {
+        WatchDenyButton(isFullWidth: isFullWidth, isSending: sending == .deny, isEnabled: sending != .allow) {
+            Task { await decide(.deny, onDeny) }
+        }
+    }
+
+    /// One answer at a time. After a yes the page goes, so the button doesn't come back first.
+    @discardableResult
+    private func decide(_ decision: Decision, _ act: @MainActor () async -> Bool) async -> Bool {
+        guard sending == nil else { return false }
+        sending = decision
+        let hasArrived = await act()
+        if !hasArrived { sending = nil }
+        return hasArrived
+    }
+}
+
+/// The question over a command, whole. A name that is a little too long makes it smaller, a longer one takes a second
+/// line, and that line counts when it is measured whether everything fits.
+private struct WatchAskQuestion: View {
+    /// 12 pt is the smallest on the smallest Watch.
+    private static let scales: [CGFloat] = [1, WatchTypography.shrink, 0.75]
+
+    let question: String
+    /// The first size gives way to what has to be read under it.
+    var isTight = false
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            if !isTight { line(scale: Self.scales[0]).lineLimit(1) }
+            line(scale: Self.scales[1]).lineLimit(1)
+            line(scale: Self.scales[2]).lineLimit(1)
+            line(scale: Self.scales[isTight ? 2 : 0]).fixedSize(horizontal: false, vertical: true)
+        }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, WatchMetrics.wordEdge - WatchMetrics.pair)
-        .padding(.top, WatchMetrics.pair)
-        .padding(.bottom, WatchMetrics.shapeEdge)
     }
 
-    private var nonCommandApprovalBody: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            questionText
-                .padding(.horizontal, WatchMetrics.wordEdge)
-
-            WatchCodeWell(
-                approval.commandLine,
-                lineLimit: 4,
-                verticalPadding: 6,
-                lineSpacing: 0,
-                accessibilityId: "watch.approval.command"
-            )
-            .padding(.horizontal, WatchMetrics.shapeEdge)
-            .padding(.top, WatchMetrics.sibling)
-
-            Spacer(minLength: WatchMetrics.sibling)
-
-            denyButton(fullWidth: true)
-                .padding(.horizontal, WatchMetrics.shapeEdge)
-                .padding(.bottom, WatchMetrics.shapeEdge)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    private var lockedApprovalBody: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            questionText
-                .padding(.horizontal, WatchMetrics.wordEdge)
-
-            WatchCodeWell(
-                approval.commandLine,
-                lineLimit: 3,
-                verticalPadding: 6,
-                lineSpacing: 0,
-                accessibilityId: "watch.approval.command"
-            )
-            .padding(.horizontal, WatchMetrics.shapeEdge)
-            .padding(.top, WatchMetrics.sibling)
-
-            Spacer(minLength: WatchMetrics.sibling)
-
-            WatchLockedApprovalDock(
-                linkState: linkState,
-                buttonTitle: "Hold to allow",
-                accessibilityId: "watch.approval.allow"
-            )
-            .padding(.horizontal, WatchMetrics.shapeEdge)
-            .padding(.bottom, WatchMetrics.shapeEdge)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    private var questionText: some View {
-        Text(questionTitle)
-            .watchFont(.read, weight: .semibold)
+    private func line(scale: CGFloat) -> some View {
+        Text(question)
+            .watchFont(.read, weight: .semibold, scale: scale)
             .foregroundStyle(WatchTheme.ink)
-            .lineLimit(1)
-            .minimumScaleFactor(0.85)
             .accessibilityIdentifier("watch.approval.title")
-    }
-
-    private func denyButton(fullWidth: Bool) -> some View {
-        Button(action: onDeny) {
-            Text("Deny")
-                .watchFont(.act, weight: .semibold)
-                .foregroundStyle(WatchTheme.ink)
-                .lineLimit(1)
-                .frame(maxWidth: fullWidth ? .infinity : nil)
-                .frame(width: fullWidth ? nil : 60, height: WatchMetrics.button)
-                .background(WatchGlassCapsuleBackground())
-        }
-        .buttonStyle(WatchTactileButtonStyle())
-        .accessibilityIdentifier("watch.approval.deny")
     }
 }
 
@@ -366,7 +344,6 @@ public struct WatchApprovalNotificationView: View {
 public enum WatchApprovalResolutionOutcome: String, Sendable, Equatable {
     case allowed
     case denied
-    case replied
     case handedOffToPhone
 }
 
@@ -375,8 +352,7 @@ public enum WatchApprovalResolutionOutcome: String, Sendable, Equatable {
 public final class WatchApprovalNotificationState {
     public var approval: WatchPendingApproval?
     public var linkState: WatchLinkState = .ok
-    public var isReplyingByVoice: Bool = false
-    public var replyText: String = ""
+    public var language: AppLanguage = WatchCompanionSnapshot.emptyAwaitingSync.language
     public var statusMessage: String? = nil
     public var isAuthorizing: Bool = false
     public var resolvedOutcome: WatchApprovalResolutionOutcome? = nil
@@ -384,27 +360,48 @@ public final class WatchApprovalNotificationState {
     public init(approval: WatchPendingApproval? = nil) {
         self.approval = approval
     }
+
+    /// Whether the way to the computer that asks is open right now.
+    func updateLink() {
+        #if canImport(WatchConnectivity)
+        guard WCSession.isSupported() else { return }
+        let session = WCSession.default
+        let latest = WatchConnectivityCodec.decodeSnapshotPayload(session.receivedApplicationContext)
+        if let latest, latest.language != language { language = latest.language }
+        // The computer that asks need not be the chosen one.
+        let host = latest?.devices.first { $0.name == approval?.hostName }
+        let link = WatchLinkState.resolve(
+            isPhoneReachable: session.isReachable,
+            phoneOnline: latest?.phoneOnline ?? true,
+            hostOnline: host?.isOnline ?? latest?.activeDeviceOnline ?? true,
+            hostName: host?.name ?? latest?.activeDeviceName ?? "",
+            needsSignIn: host.map { $0.needsSignIn == true } ?? latest?.needsSignIn ?? false
+        )
+        if link != linkState { linkState = link }
+        #endif
+    }
 }
 
 public struct WatchApprovalNotificationSceneView: View {
     @Bindable public var state: WatchApprovalNotificationState
-    public var onAllow: @MainActor () -> Void
-    public var onDeny: @MainActor () -> Void
+    /// With the request that was on the page: another notification can take its place at any time.
+    public var onAllow: @MainActor (WatchPendingApproval) async -> Bool
+    public var onDeny: @MainActor (WatchPendingApproval) async -> Bool
     public var onOpenOnPhone: @MainActor () -> Void
-    public var onSendVoiceReply: @MainActor (String) -> Void
+    public var onDismiss: @MainActor () -> Void
 
     public init(
         state: WatchApprovalNotificationState,
-        onAllow: @MainActor @escaping () -> Void,
-        onDeny: @MainActor @escaping () -> Void,
+        onAllow: @MainActor @escaping (WatchPendingApproval) async -> Bool,
+        onDeny: @MainActor @escaping (WatchPendingApproval) async -> Bool,
         onOpenOnPhone: @MainActor @escaping () -> Void = {},
-        onSendVoiceReply: @MainActor @escaping (String) -> Void
+        onDismiss: @MainActor @escaping () -> Void = {}
     ) {
         self.state = state
         self.onAllow = onAllow
         self.onDeny = onDeny
         self.onOpenOnPhone = onOpenOnPhone
-        self.onSendVoiceReply = onSendVoiceReply
+        self.onDismiss = onDismiss
     }
 
     public var body: some View {
@@ -412,21 +409,15 @@ public struct WatchApprovalNotificationSceneView: View {
             if let outcome = state.resolvedOutcome {
                 resolvedFeedbackView(outcome)
             } else if let approval = state.approval {
-                if state.isReplyingByVoice {
-                    notificationVoiceReplyView(approval: approval)
-                } else {
-                    WatchApprovalNotificationView(
-                        approval: approval,
-                        linkState: state.linkState,
-                        onAllow: onAllow,
-                        onDeny: onDeny,
-                        onOpenOnPhone: onOpenOnPhone,
-                        onReplyByVoice: {
-                            state.statusMessage = nil
-                            state.isReplyingByVoice = true
-                        }
-                    )
-                }
+                WatchApprovalNotificationView(
+                    approval: approval,
+                    linkState: state.linkState,
+                    onDismiss: onDismiss,
+                    onAllow: { await onAllow(approval) },
+                    onDeny: { await onDeny(approval) },
+                    onOpenOnPhone: onOpenOnPhone
+                )
+                .id(approval.requestKey)
             } else {
                 awaitingPayloadView
             }
@@ -436,38 +427,41 @@ public struct WatchApprovalNotificationSceneView: View {
             }
         }
         .watchBackdrop()
+        .environment(\.watchLanguage, state.language)
+        .task(id: state.statusMessage) {
+            // It lies over the buttons, which are needed again after a no.
+            guard state.statusMessage != nil else { return }
+            try? await Task.sleep(for: .milliseconds(PocketIonSpec.Toast.plain))
+            if !Task.isCancelled { state.statusMessage = nil }
+        }
+        .task {
+            // The iPhone often comes into reach only after the notification is there.
+            while !Task.isCancelled, state.resolvedOutcome == nil {
+                state.updateLink()
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
     }
 
     private func resolvedFeedbackView(_ outcome: WatchApprovalResolutionOutcome) -> some View {
-        let isZh = Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true
-        let tone: WatchIconTone
+        let color: Color
         let symbol: String
         let headline: String
         switch outcome {
         case .allowed:
-            tone = .emerald
-            symbol = "checkmark.circle.fill"
-            headline = isZh ? "已确认 · 继续执行" : "Allowed · Continuing"
+            (color, symbol, headline) = (WatchTheme.emerald, "checkmark", PocketIonWords.allowed(state.language))
         case .denied:
-            tone = .coral
-            symbol = "xmark.circle.fill"
-            headline = isZh ? "已拒绝此命令" : "Command denied"
-        case .replied:
-            tone = .blue
-            symbol = "paperplane.circle.fill"
-            headline = isZh ? "语音回复已发送" : "Reply sent"
+            (color, symbol, headline) = (WatchTheme.ink, "xmark", PocketIonWords.denied(state.language))
         case .handedOffToPhone:
-            tone = .neutral
-            symbol = "iphone"
-            headline = isZh ? "已在 iPhone 打开" : "Opened on iPhone"
+            (color, symbol, headline) = (WatchTheme.ink, "iphone", PocketIonWords.onIPhone(state.language))
         }
 
         return WatchWords(spacing: WatchMetrics.sibling) {
             Spacer(minLength: WatchMetrics.pair)
-            WatchMark.tile(symbol, tone: tone)
+            WatchMark.tile(symbol)
             Text(headline)
                 .watchFont(.read, weight: .semibold)
-                .foregroundStyle(tone.color)
+                .foregroundStyle(color)
                 .lineLimit(2)
             if let approval = state.approval {
                 Text(approval.cascadeTitle)
@@ -486,11 +480,11 @@ public struct WatchApprovalNotificationSceneView: View {
     private var awaitingPayloadView: some View {
         WatchWords(spacing: WatchMetrics.sibling) {
             Spacer(minLength: WatchMetrics.pair)
-            WatchMark.tile("bell.badge", tone: .neutral)
-            Text("Approval request")
+            WatchMark.tile("bell.badge")
+            Text(PocketIonConversationState.needsYou.word(state.language) ?? "")
                 .watchFont(.read, weight: .semibold)
                 .foregroundStyle(WatchTheme.ink)
-            Text("Open on iPhone to review details.")
+            Text(PocketIonWords.approveOnIPhone(state.language))
                 .watchFont(.glance)
                 .foregroundStyle(WatchTheme.soft)
                 .fixedSize(horizontal: false, vertical: true)
@@ -499,48 +493,6 @@ public struct WatchApprovalNotificationSceneView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .watchBackdrop()
         .accessibilityIdentifier("watch.approval.awaitingPayload")
-    }
-
-    private func notificationVoiceReplyView(approval: WatchPendingApproval) -> some View {
-        let trimmedReply = state.replyText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return WatchFrame(
-            title: "Reply",
-            hasBottomDock: true,
-            leftControl: {
-                WatchGlassCircleButton(
-                    systemName: "chevron.left",
-                    accessibilityLabel: "Back",
-                    accessibilityId: "watch.approval.voiceBack",
-                    action: {
-                        state.isReplyingByVoice = false
-                    }
-                )
-            },
-            bodyContent: {
-                WatchWords(spacing: WatchMetrics.sibling) {
-                    Text("Reply to \(approval.cascadeTitle)")
-                        .watchFont(.glance)
-                        .foregroundStyle(WatchTheme.soft)
-                        .lineLimit(1)
-
-                    TextField("Tap to dictate…", text: $state.replyText)
-                        .watchFont(.read)
-                        .foregroundStyle(WatchTheme.ink)
-                        .accessibilityIdentifier("watch.approval.voiceField")
-                }
-            },
-            bottomDock: {
-                WatchButton(
-                    "Send",
-                    systemName: "arrow.up",
-                    isEnabled: !trimmedReply.isEmpty,
-                    enableDoubleTap: !trimmedReply.isEmpty,
-                    accessibilityId: "watch.approval.voiceSend"
-                ) {
-                    onSendVoiceReply(trimmedReply)
-                }
-            }
-        )
     }
 }
 
@@ -597,34 +549,10 @@ public final class WatchApprovalNotificationController: WKUserNotificationHostin
     public override var body: WatchApprovalNotificationSceneView {
         WatchApprovalNotificationSceneView(
             state: state,
-            onAllow: { [state] in
-                Self.performWristVerifiedApproval(state: state)
-            },
-            onDeny: { [state] in
-                guard !state.isAuthorizing, state.resolvedOutcome == nil, let approval = state.approval else { return }
-                state.isAuthorizing = true
-                Task { @MainActor in
-                    defer { state.isAuthorizing = false }
-                    let ack = await Self.dispatchLiveApprovalCommand(
-                        WatchRemoteCommand(
-                            kind: .denyCommand,
-                            cascadeId: approval.cascadeId,
-                            stepIndex: approval.stepIndex,
-                            approvalRequestId: approval.requestId
-                        )
-                    )
-                    guard ack.accepted else {
-                        WatchHaptics.failure()
-                        state.statusMessage = ack.reason ?? "Not sent · Try again"
-                        return
-                    }
-                    state.statusMessage = "Denied"
-                    state.resolvedOutcome = .denied
-                }
-            },
+            onAllow: { [state] in await Self.allow($0, state) },
+            onDeny: { [state] in await Self.deny($0, state) },
             onOpenOnPhone: { [state] in
                 guard state.resolvedOutcome == nil, let approval = state.approval else { return }
-                state.statusMessage = "Opened on iPhone"
                 state.resolvedOutcome = .handedOffToPhone
                 Self.dispatchNotificationCommand(
                     WatchRemoteCommand(
@@ -634,94 +562,103 @@ public final class WatchApprovalNotificationController: WKUserNotificationHostin
                     )
                 )
             },
-            onSendVoiceReply: { [state] text in
-                guard state.resolvedOutcome == nil, let approval = state.approval else { return }
-                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty else { return }
-                WatchHaptics.success()
-                state.replyText = ""
-                state.isReplyingByVoice = false
-                state.statusMessage = "Sent"
-                state.resolvedOutcome = .replied
-                Self.dispatchNotificationCommand(
-                    WatchRemoteCommand(
-                        kind: .sendVoiceReply,
-                        cascadeId: approval.cascadeId,
-                        text: trimmed
-                    )
-                )
-            }
+            onDismiss: { [weak self] in self?.performDismissAction() }
         )
     }
 
-    private static func performWristVerifiedApproval(
-        state: WatchApprovalNotificationState
-    ) {
-        guard !state.isAuthorizing, state.resolvedOutcome == nil, let approval = state.approval else { return }
-        guard approval.canAllowOnWatch else { return }
+    private static func allow(_ approval: WatchPendingApproval, _ state: WatchApprovalNotificationState) async -> Bool {
+        guard canAnswer(approval, state), approval.canAllowOnWatch else { return false }
         state.isAuthorizing = true
-        Task { @MainActor in
-            defer { state.isAuthorizing = false }
-            let verified = await WatchWristUnlockGuard().verifyUnlockedOnWrist(
-                reason: "Approve \(approval.cascadeTitle) command"
-            )
-            guard verified else {
-                WatchHaptics.failure()
-                state.statusMessage = "Unlock Watch on wrist to approve"
-                return
-            }
-            let ack = await Self.dispatchLiveApprovalCommand(
-                WatchRemoteCommand(
-                    kind: .approveCommand,
-                    cascadeId: approval.cascadeId,
-                    stepIndex: approval.stepIndex,
-                    approvalRequestId: approval.requestId,
-                    approvalScope: .once,
-                    wristVerified: true
-                )
-            )
-            guard ack.accepted else {
-                WatchHaptics.failure()
-                state.statusMessage = ack.reason ?? "Not sent · Try again"
-                return
-            }
-            WatchHaptics.success()
-            state.statusMessage = "Allowed"
-            state.resolvedOutcome = .allowed
+        defer { state.isAuthorizing = false }
+        guard await WatchWristUnlockGuard().verifyUnlockedOnWrist(reason: approval.question(state.language)) else {
+            return refuse(PocketIonWords.unlockWatch(state.language), approval, state)
         }
+        let ack = await dispatchLiveApprovalCommand(
+            WatchRemoteCommand(
+                kind: .approveCommand,
+                cascadeId: approval.cascadeId,
+                stepIndex: approval.stepIndex,
+                approvalRequestId: approval.requestId,
+                approvalScope: .once,
+                wristVerified: true
+            ),
+            state.language
+        )
+        guard ack.accepted else { return refuse(ack.reason ?? PocketIonWords.notSent(state.language), approval, state) }
+        WatchHaptics.success()
+        finish(.allowed, approval, state)
+        return true
+    }
+
+    private static func deny(_ approval: WatchPendingApproval, _ state: WatchApprovalNotificationState) async -> Bool {
+        guard canAnswer(approval, state) else { return false }
+        state.isAuthorizing = true
+        defer { state.isAuthorizing = false }
+        let ack = await dispatchLiveApprovalCommand(
+            WatchRemoteCommand(
+                kind: .denyCommand,
+                cascadeId: approval.cascadeId,
+                stepIndex: approval.stepIndex,
+                approvalRequestId: approval.requestId
+            ),
+            state.language
+        )
+        guard ack.accepted else { return refuse(ack.reason ?? PocketIonWords.notSent(state.language), approval, state) }
+        finish(.denied, approval, state)
+        return true
+    }
+
+    private static func canAnswer(_ approval: WatchPendingApproval, _ state: WatchApprovalNotificationState) -> Bool {
+        !state.isAuthorizing && state.resolvedOutcome == nil && isShown(approval, state)
+    }
+
+    private static func isShown(_ approval: WatchPendingApproval, _ state: WatchApprovalNotificationState) -> Bool {
+        state.approval?.isSameRequest(as: approval) == true
+    }
+
+    /// The answer can come when the next request is already on the page. That one is still open.
+    private static func finish(
+        _ outcome: WatchApprovalResolutionOutcome,
+        _ approval: WatchPendingApproval,
+        _ state: WatchApprovalNotificationState
+    ) {
+        if isShown(approval, state) { state.resolvedOutcome = outcome }
+    }
+
+    /// Over the page of the next request it says which one it was.
+    private static func refuse(
+        _ words: String,
+        _ approval: WatchPendingApproval,
+        _ state: WatchApprovalNotificationState
+    ) -> Bool {
+        WatchHaptics.failure()
+        state.statusMessage = isShown(approval, state) ? words : "\(approval.cascadeTitle) · \(words)"
+        return false
     }
 
     public override func didReceive(_ notification: UNNotification) {
         let userInfo = notification.request.content.userInfo
         if let parsed = WatchConnectivityCodec.pendingApproval(fromNotificationUserInfo: userInfo) {
             state.approval = parsed
-            state.isReplyingByVoice = false
-            state.replyText = ""
             state.statusMessage = nil
             state.resolvedOutcome = nil
         }
         #if canImport(WatchConnectivity)
-        if WCSession.isSupported() {
-            let session = WCSession.default
-            if session.activationState != .activated {
-                session.activate()
-            }
-            let cachedSnap = WatchConnectivityCodec.decodeSnapshotPayload(session.receivedApplicationContext)
-            state.linkState = WatchLinkState.resolve(
-                isPhoneReachable: session.isReachable,
-                phoneOnline: cachedSnap?.phoneOnline ?? true,
-                hostOnline: cachedSnap?.activeDeviceOnline ?? true,
-                hostName: cachedSnap?.activeDeviceName ?? "Host"
-            )
+        if WCSession.isSupported(), WCSession.default.activationState != .activated {
+            WCSession.default.activate()
         }
         #endif
+        state.updateLink()
     }
 
-    private static func dispatchLiveApprovalCommand(_ command: WatchRemoteCommand) async -> WatchCommandAck {
+    private static func dispatchLiveApprovalCommand(
+        _ command: WatchRemoteCommand,
+        _ language: AppLanguage
+    ) async -> WatchCommandAck {
         #if canImport(WatchConnectivity)
         guard WCSession.isSupported(),
               let data = WatchConnectivityCodec.encodeCommand(command) else {
-            return WatchCommandAck(accepted: false, reason: "Needs iPhone to approve")
+            return WatchCommandAck(accepted: false, reason: PocketIonWords.needsIPhoneToApprove(language))
         }
         let session = WCSession.default
         if session.activationState != .activated {
@@ -732,7 +669,7 @@ public final class WatchApprovalNotificationController: WKUserNotificationHostin
             }
         }
         guard session.activationState == .activated, session.isReachable else {
-            return WatchCommandAck(accepted: false, reason: "Needs iPhone to approve")
+            return WatchCommandAck(accepted: false, reason: PocketIonWords.needsIPhoneToApprove(language))
         }
         let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
         return await withCheckedContinuation { continuation in
@@ -742,12 +679,12 @@ public final class WatchApprovalNotificationController: WKUserNotificationHostin
                     continuation.resume(returning: WatchConnectivityCodec.decodeCommandAckPayload(reply))
                 },
                 errorHandler: { _ in
-                    continuation.resume(returning: WatchCommandAck(accepted: false, reason: "Not sent · Try again"))
+                    continuation.resume(returning: WatchCommandAck(accepted: false, reason: PocketIonWords.notSent(language)))
                 }
             )
         }
         #else
-        return WatchCommandAck(accepted: false, reason: "Needs iPhone to approve")
+        return WatchCommandAck(accepted: false, reason: PocketIonWords.needsIPhoneToApprove(language))
         #endif
     }
 

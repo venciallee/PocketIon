@@ -883,6 +883,242 @@ public object UeWords {
     public fun pickAnotherProject(language: AppLanguage): String = language.t("Pick another project", "换一个项目")
     /** Only read aloud, for what a tap on the computer above the composer does. Not: Target Device, Switch host */
     public fun pickAnotherComputer(language: AppLanguage): String = language.t("Pick another computer", "换一台电脑")
+    /** The Watch’s pill for a new task. Held, it records. Not: New task, Dictate */
+    public fun holdToSpeak(language: AppLanguage): String = language.t("Hold to speak", "按住说话")
+    /** The same in a conversation. Not: Reply by voice */
+    public fun holdToReply(language: AppLanguage): String = language.t("Hold to reply", "按住回复")
+    /** The same on a question. Not: Dictate your answer */
+    public fun holdToAnswer(language: AppLanguage): String = language.t("Hold to answer", "按住回答")
+    /** The same pill on a Watch too small for the sentence. Not: Voice */
+    public fun speak(language: AppLanguage): String = language.t("Speak", "说话")
+    /** The name of the page while you speak, and of its row until it has a title. Not: New conversation */
+    public fun newTask(language: AppLanguage): String = language.t("New task", "新任务")
+    /** The name of the page while you speak to a conversation. Not: Respond */
+    public fun reply(language: AppLanguage): String = language.t("Reply", "回复")
+    /** The name of the page while you answer a question. Not: Respond */
+    public fun answer(language: AppLanguage): String = language.t("Answer", "回答")
+    /** Who an answer goes to, after To. Not: question */
+    public fun theQuestion(language: AppLanguage): String = language.t("the question", "这个问题")
+    /** While the finger is on the pill. Not: Recording, Listening */
+    public fun releaseToSend(language: AppLanguage): String = language.t("Release to send", "松开发送")
+    /** The line under it. Not: Drag away to cancel */
+    public fun slideOffToCancel(language: AppLanguage): String = language.t("Slide off to cancel.", "滑出取消。")
+    /** While the finger is off the pill. Not: Cancelled */
+    public fun releaseToCancel(language: AppLanguage): String = language.t("Release to cancel", "松开取消")
+    /** The line under it. Not: Drag back to continue */
+    public fun slideBackToGoOn(language: AppLanguage): String = language.t("Slide back to go on.", "滑回继续。")
+    /** After a tap on the pill: hands free, until the next tap. Not: Stop */
+    public fun tapToSend(language: AppLanguage): String = language.t("Tap to send", "轻点发送")
+    /** The line under it. Not: Listening */
+    public fun takeYourTime(language: AppLanguage): String = language.t("Take your time.", "慢慢说。")
+    /** iPhone has the recording and writes it down. Not: Processing, Thinking */
+    public fun transcribing(language: AppLanguage): String = language.t("Transcribing…", "正在转写…")
+    /** The computer has the task and hasn’t begun. Not: Sending */
+    public fun starting(language: AppLanguage): String = language.t("Starting…", "正在启动…")
+    /** iPhone heard no words. Not: No speech detected, Transcription failed */
+    public fun didntCatchThat(language: AppLanguage): String = language.t("Didn’t catch that", "没听清")
+    /** A message from the Watch that didn’t arrive. With Send again. Not: Failed to send */
+    public fun notSent(language: AppLanguage): String = language.t("Not sent", "未发送")
+    /** Next to Not sent. Not: Retry, Try again */
+    public fun sendAgain(language: AppLanguage): String = language.t("Send again", "重新发送")
+    /** A message from the Watch that waits. With what it waits for. Not: Pending */
+    public fun queued(language: AppLanguage): String = language.t("Queued", "已排队")
+    /** It is on its way. Not: Submitting */
+    public fun sending(language: AppLanguage): String = language.t("Sending", "正在发送")
+    /** What a queued message waits for, after Queued. Not: Waiting for iPhone */
+    public fun forIPhone(language: AppLanguage): String = language.t("for iPhone", "等待 iPhone")
+    /** The Watch doesn’t reach the iPhone. In place of the name. Not: iPhone not connected, Disconnected */
+    public fun noIPhone(language: AppLanguage): String = language.t("No iPhone", "无 iPhone")
+    /** What the Watch shows is from before. With how long ago. Not: Stale, Offline copy */
+    public fun cached(language: AppLanguage): String = language.t("Cached", "缓存")
+    /** The Watch’s page to pick one. Not: Devices, Hosts */
+    public fun computers(language: AppLanguage): String = language.t("Computers", "电脑")
+    /** Cloud, while the Watch can’t ask. Not: Online */
+    public fun cloudAlwaysOn(language: AppLanguage): String = language.t("Always on", "始终在线")
+    /** A computer while the iPhone has no network. Not: Unreachable, Offline */
+    public fun cantReach(language: AppLanguage): String = language.t("Can’t reach", "无法连接")
+    /** The Watch asks the iPhone again. Not: Refresh */
+    public fun syncNow(language: AppLanguage): String = language.t("Sync now", "立即同步")
+    /** The Watch has nothing yet. Heading. Not: Connecting to iPhone */
+    public fun waitingForIPhone(language: AppLanguage): String = language.t("Waiting for iPhone", "等待 iPhone")
+    /** The line under it. Not: Launch the app on your phone */
+    public fun openIPhoneToSync(language: AppLanguage): String = language.t("Open PocketIon on iPhone to sync.", "在 iPhone 上打开 PocketIon 以同步。")
+    /** No computer and no sign-in yet. Heading. Not: Not signed in */
+    public fun signInOnIPhone(language: AppLanguage): String = language.t("Sign in on iPhone", "在 iPhone 上登录")
+    /** The line under it. Not: Pair a host */
+    public fun openIPhoneToSignIn(language: AppLanguage): String = language.t("Open PocketIon on iPhone to sign in or pair.", "在 iPhone 上打开 PocketIon 登录或配对。")
+    /** In place of the name, before the first sync. Not: No data */
+    public fun notSynced(language: AppLanguage): String = language.t("Not synced", "未同步")
+    /** In place of the name, without a computer. Not: No host */
+    public fun notPaired(language: AppLanguage): String = language.t("Not paired", "未配对")
+    /** Home on the Watch when nothing runs or waits. Heading. Not: No sessions, Empty */
+    public fun noActiveAgents(language: AppLanguage): String = language.t("No active agents", "没有活跃的 Agent")
+    /** The line under it. Not: Tap Speak */
+    public fun startOneByVoice(language: AppLanguage): String = language.t("Start one by voice.", "用语音开始一个。")
+    /** The Watch doesn’t reach the iPhone, on Computers. Not: iPhone not connected */
+    public fun bringIPhoneNearby(language: AppLanguage): String = language.t("Bring iPhone nearby.", "把 iPhone 拿近一点。")
+    /** The iPhone has no network, on Computers. Not: Check your connection */
+    public fun connectIPhone(language: AppLanguage): String = language.t("Connect iPhone to Wi-Fi or cellular.", "让 iPhone 连上 Wi-Fi 或蜂窝网络。")
+    /** Over a locked Hold to allow. Not: Unavailable */
+    public fun needsIPhoneToApprove(language: AppLanguage): String = language.t("Needs iPhone to approve", "需要 iPhone 才能允许")
+    /** Over a locked Hold to answer. Not: Unavailable */
+    public fun needsIPhoneToAnswer(language: AppLanguage): String = language.t("Needs iPhone to answer", "需要 iPhone 才能回答")
+    /** Over a locked button. Not: Offline */
+    public fun iPhoneNoNetwork(language: AppLanguage): String = language.t("iPhone has no network", "iPhone 无网络")
+    /** The Watch allows only what is held. Not: Allow, Tap to approve */
+    public fun holdToAllow(language: AppLanguage): String = language.t("Hold to allow", "按住允许")
+    /** The question over a command. Not: Approve command */
+    public fun runThisCommand(language: AppLanguage): String = language.t("Run this command?", "运行此命令？")
+    /** The question over a file. Not: Approve file access */
+    public fun allowPath(language: AppLanguage): String = language.t("Allow access to this path?", "允许访问此路径？")
+    /** The question over a folder. Not: Approve folder access */
+    public fun allowFolder(language: AppLanguage): String = language.t("Allow access to this folder?", "允许访问此文件夹？")
+    /** The question over a page the agent wants to read. Not: Approve request */
+    public fun allowWebPage(language: AppLanguage): String = language.t("Allow fetching this URL?", "允许读取此网页？")
+    /** The question over what goes to a running command. Not: Approve input */
+    public fun allowInput(language: AppLanguage): String = language.t("Allow sending terminal input?", "允许发送终端输入？")
+    /** The question over a tool. Not: Approve tool call */
+    public fun allowTool(language: AppLanguage): String = language.t("Allow this MCP tool?", "允许使用此 MCP 工具？")
+    /** The question over files that leave the computer. Not: Approve upload */
+    public fun allowUpload(language: AppLanguage): String = language.t("Allow uploading files?", "允许上传文件？")
+    /** The question over a workflow. Not: Approve workflow */
+    public fun allowWorkflow(language: AppLanguage): String = language.t("Allow running workflow script?", "允许运行动态工作流脚本？")
+    /** The question over a deployment. Not: Approve deployment */
+    public fun allowDeployment(language: AppLanguage): String = language.t("Allow this deployment?", "允许执行部署？")
+    /** The question over what an extension does. Not: Approve extension */
+    public fun allowExtension(language: AppLanguage): String = language.t("Allow extension action?", "允许执行扩展操作？")
+    /** A row that waits, where the computer’s name stands behind it. Not: Approve command */
+    public fun approve(language: AppLanguage): String = language.t("Approve", "需要确认")
+    /** The agent asks something. Not: Input needed */
+    public fun question(language: AppLanguage): String = language.t("Question", "问题")
+    /** The agent waits for a word on its plan. Not: Plan review */
+    public fun planToReview(language: AppLanguage): String = language.t("Plan to review", "待审阅的计划")
+    /** A question after the answer. Not: Resolved */
+    public fun answered(language: AppLanguage): String = language.t("Answered", "已回答")
+    /** The answer the agent would take. Not: Default */
+    public fun recommended(language: AppLanguage): String = language.t("Recommended", "推荐")
+    /** The agent works and hasn’t said on what. Not: Running, Thinking */
+    public fun agentWorking(language: AppLanguage): String = language.t("Working…", "正在工作…")
+    /** The rest of a long answer. Not: Show more, Read more */
+    public fun fullReply(language: AppLanguage): String = language.t("Full reply", "完整回复")
+    /** Opens it there. Not: Open on phone, Continue on iPhone */
+    public fun onIPhone(language: AppLanguage): String = language.t("On iPhone", "在 iPhone 上看")
+    /** The same pill on a Watch too small for the sentence. Not: Phone */
+    public fun onIPhoneShort(language: AppLanguage): String = language.t("On iPhone", "去 iPhone")
+    /** Where the Watch can’t show it. Not: Not supported */
+    public fun onIPhoneOrMac(language: AppLanguage): String = language.t("On iPhone or Mac", "在 iPhone 或 Mac 上看")
+    /** The name of the page before its title is there. Not: Chat, Session */
+    public fun conversation(language: AppLanguage): String = language.t("Conversation", "对话")
+    /** The iPhone doesn’t have it. Heading. Not: Session unavailable */
+    public fun cantShowThis(language: AppLanguage): String = language.t("Can’t show this one", "无法显示这个对话")
+    /** The line under it, with Retry. Not: Something went wrong */
+    public fun openIPhoneThenRetry(language: AppLanguage): String = language.t("Open PocketIon on iPhone, then try again.", "在 iPhone 上打开 PocketIon，然后重试。")
+    /** What was asked for didn’t come. With Retry. Not: Failed to load */
+    public fun couldntLoad(language: AppLanguage): String = language.t("Couldn’t load", "无法加载")
+    /** Code in an answer, before it is opened. Not: Snippet */
+    public fun codeBlock(language: AppLanguage): String = language.t("Code block", "代码块")
+    /** A question the iPhone can’t answer either. Not: Unsupported */
+    public fun onlyOnComputer(language: AppLanguage): String = language.t("This one can only be answered on your computer.", "这个只能在电脑上回答。")
+    /** A command that doesn’t fit whole, so the Watch doesn’t allow it. Not: Truncated */
+    public fun tooLongHere(language: AppLanguage): String = language.t("Too long here.", "在这里放不下。")
+    /** Over the system’s dictation, without an iPhone. Not: Dictate a prompt */
+    public fun sayWhat(language: AppLanguage): String = language.t("Say what the agent should do.", "说说要让 Agent 做什么。")
+    /** PocketIon may not record. Not: Permission denied */
+    public fun microphoneOff(language: AppLanguage): String = language.t("Microphone is off", "麦克风已关闭")
+    /** The line under it. Not: Grant access */
+    public fun turnOnMicrophone(language: AppLanguage): String = language.t("Turn it on in the Watch’s Settings.", "在手表的“设置”中打开。")
+    /** The iPhone may not write it down. Not: Not authorized */
+    public fun speechOffOnIPhone(language: AppLanguage): String = language.t("Speech is off on iPhone", "iPhone 未开启语音识别")
+    /** The iPhone was restarted and not unlocked since. Not: Unlock your paired iPhone */
+    public fun unlockIPhoneOnce(language: AppLanguage): String = language.t("Unlock iPhone once to reconnect.", "解锁一次 iPhone 即可重新连接。")
+    /** The button that sends what was said or typed. Not: Submit */
+    public fun send(language: AppLanguage): String = language.t("Send", "发送")
+    /** The button that goes back one page. Not: Return */
+    public fun back(language: AppLanguage): String = language.t("Back", "返回")
+    /** What VoiceOver says for the mic on the Watch’s Home. Not: Speak, new voice task */
+    public fun newTaskByVoice(language: AppLanguage): String = language.t("New task by voice", "用语音新建任务")
+    /** What VoiceOver says for the mic in a conversation on the Watch. Not: Dictate */
+    public fun replyByVoice(language: AppLanguage): String = language.t("Reply by voice", "用语音回复")
+    /** A recording that waits and has no words yet. Not: Audio */
+    public fun voiceMessage(language: AppLanguage): String = language.t("Voice message", "语音消息")
+    /** The Watch’s microphone didn’t start. Not: Recording failed */
+    public fun couldntRecord(language: AppLanguage): String = language.t("Couldn’t record", "无法录音")
+    /** The system’s dictation didn’t come up, without an iPhone. Not: Dictation unavailable */
+    public fun couldntDictate(language: AppLanguage): String = language.t("Couldn’t open dictation", "无法打开听写")
+    /** What VoiceOver adds to Hold to allow. Not: Long press */
+    public fun doubleTapAndHold(language: AppLanguage): String = language.t("Double-tap and hold", "双击并按住")
+    /** The computer has the Allow. Not: Approved */
+    public fun allowed(language: AppLanguage): String = language.t("Allowed", "已允许")
+    /** The computer has the Deny. Not: Rejected */
+    public fun denied(language: AppLanguage): String = language.t("Denied", "已拒绝")
+    /** A command that isn’t wholly readable on the Watch. Not: Open on iPhone to approve */
+    public fun approveOnIPhone(language: AppLanguage): String = language.t("Approve it on iPhone", "在 iPhone 上允许")
+    /** The Watch is locked or not on the wrist. Not: Wrist not verified */
+    public fun unlockWatch(language: AppLanguage): String = language.t("Unlock your Watch to allow", "解锁手表后才能允许")
+    /** The complication opened an approval that is gone. Not: No pending approvals */
+    public fun nothingToApprove(language: AppLanguage): String = language.t("Nothing to approve", "没有需要确认的操作")
+    /** What a command can do that has no way back. Not: Destructive, High risk */
+    public fun deletesFiles(language: AppLanguage): String = language.t("Deletes files", "删除文件")
+    /** The same: git reset --hard, git push --force. Not: Dangerous */
+    public fun destructiveGit(language: AppLanguage): String = language.t("Destructive Git action", "破坏性 Git 操作")
+    /** The same: sudo, chmod. Not: Root access */
+    public fun elevatedPrivileges(language: AppLanguage): String = language.t("Elevated privileges", "高权限操作")
+    /** An Allow, a Deny or an answer that came after another one. Not: Request is no longer pending */
+    public fun alreadyAnswered(language: AppLanguage): String = language.t("Already answered", "已处理")
+    /** Said out loud after the name of where it went. Not: Dispatched */
+    public fun sent(language: AppLanguage): String = language.t("Sent", "已发送")
+    /** The switch at the end of Computers. On, the Watch says what was sent and which conversation is done. Not: Voice feedback, Mute */
+    public fun speakStatus(language: AppLanguage): String = language.t("Speak status", "朗读状态")
+    /** It may have arrived, and nobody knows yet. Not: Unconfirmed, Checking */
+    public fun notConfirmed(language: AppLanguage): String = language.t("Sent, not confirmed yet", "已发送，尚未确认")
+    /** A conversation on the Watch before its first message. Not: Empty, Nothing here */
+    public fun noMessages(language: AppLanguage): String = language.t("No messages yet", "还没有消息")
+    /** The Watch has no more and doesn’t reach the iPhone. Not: Load failed */
+    public fun earlierNeedIPhone(language: AppLanguage): String = language.t("Earlier ones need iPhone", "更早的消息需要 iPhone")
+    /** A turn that was ended and that nobody timed. Not: Cancelled, Aborted */
+    public fun stopped(language: AppLanguage): String = language.t("Stopped", "已停止")
+    /** What a long message of your own is, on its card. Not: Message */
+    public fun text(language: AppLanguage): String = language.t("Text", "文本")
+    /** The kind of a file, under its name. Not: Webpage, .html */
+    public fun htmlPage(language: AppLanguage): String = language.t("HTML page", "HTML 网页")
+    /** The same. Not: Jupyter, .ipynb */
+    public fun notebook(language: AppLanguage): String = language.t("Notebook", "笔记本")
+    /** The same. Not: Picture, PNG */
+    public fun image(language: AppLanguage): String = language.t("Image", "图片")
+    /** The same. Not: Movie, MP4 */
+    public fun video(language: AppLanguage): String = language.t("Video", "视频")
+    /** The same. Not: Sound, MP3 */
+    public fun audio(language: AppLanguage): String = language.t("Audio", "音频")
+    /** A page that runs, with its site under it. Not: URL, Link */
+    public fun preview(language: AppLanguage): String = language.t("Preview", "预览")
+    /** The plan of the agent, as a card. Not: Implementation plan, implementation_plan.md */
+    public fun planFile(language: AppLanguage): String = language.t("Plan", "计划")
+    /** What the agent says it did, as a card. Not: walkthrough.md */
+    public fun walkthroughFile(language: AppLanguage): String = language.t("Walkthrough", "变更说明")
+    /** The agent’s list, as a card. Not: task.md, Todo */
+    public fun tasksFile(language: AppLanguage): String = language.t("Tasks", "任务")
+    /** A table in an answer, before it is opened. Not: Data */
+    public fun table(language: AppLanguage): String = language.t("Table", "表格")
+    /** A drawing in an answer, before it is opened. Not: Chart, Mermaid */
+    public fun diagram(language: AppLanguage): String = language.t("Diagram", "图表")
+    /** A formula on its own line, before it is opened. Not: Equation, Math */
+    public fun formula(language: AppLanguage): String = language.t("Formula", "公式")
+    /** Pictures to swipe through, before they are opened. Not: Carousel */
+    public fun slides(language: AppLanguage): String = language.t("Slides", "幻灯片")
+    /** Something to use in an answer, before it is opened. Not: Embed */
+    public fun widget(language: AppLanguage): String = language.t("Widget", "组件")
+    /** The line under a widget. Not: HTML */
+    public fun interactive(language: AppLanguage): String = language.t("Interactive", "可交互")
+    /** A plugin that offers itself and has no name. Not: Extension */
+    public fun pluginCard(language: AppLanguage): String = language.t("Plugin", "插件")
+    /** The agent needs an account for something. Not: Credentials, Authenticate */
+    public fun signInCard(language: AppLanguage): String = language.t("Sign in", "登录")
+    /** Only the computer can show it. Not: Not supported */
+    public fun onYourComputer(language: AppLanguage): String = language.t("On your computer", "在电脑上看")
+    /** The iPhone sent something this Watch doesn’t know. Not: Unknown, Unsupported */
+    public fun newKind(language: AppLanguage): String = language.t("New kind of item", "新类型的内容")
+    /** The line under it. Not: Please upgrade the app */
+    public fun updatePocketIon(language: AppLanguage): String = language.t("Update PocketIon", "更新 PocketIon")
     /** Only read aloud, for Retry while it works. Not: Loading Retry */
     public fun retrying(language: AppLanguage): String = language.t("Retrying", "正在重试")
     /** The line under No conversations yet, in Search. Not: The title alone */
@@ -1002,6 +1238,27 @@ public object UeWords {
     public fun subagentsNeedApproval(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count subagent needs approval" else "$count subagents need approval", "$count 个子 Agent 需要确认")
     public fun addToMessage(count: Int, language: AppLanguage): String = language.t("Add $count to message", "添加 $count 项到消息")
     public fun finishedCount(count: Int, language: AppLanguage): String = language.t("$count done", "$count 项已完成")
+    public fun moreLines(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count more line." else "$count more lines.", "还有 $count 行。")
+    public fun words(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count word" else "$count words", "$count 字")
+    public fun moreOnIPhone(count: Int, language: AppLanguage): String = language.t("$count more on iPhone", "iPhone 上还有 $count 条")
+    public fun moreWaiting(count: Int, language: AppLanguage): String = language.t("$count more waiting", "还有 $count 个等待确认")
+    public fun newMessages(count: Int, language: AppLanguage): String = language.t("$count new", "$count 条新消息")
+    public fun commandsFailed(count: Int, language: AppLanguage): String = language.t("$count failed", "$count 个失败")
+    public fun edits(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count edit" else "$count edits", "$count 处编辑")
+    public fun filesChanged(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count file changed" else "$count files changed", "已更改 $count 个文件")
+    public fun questions(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count question" else "$count questions", "$count 个问题")
+    public fun pickAnyOf(count: Int, language: AppLanguage): String = language.t("Pick any of $count", "$count 项中任选")
+    public fun subagentsBlocked(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count subagent blocked" else "$count subagents blocked", "$count 个子 Agent 受阻")
+    public fun pickOneOf(count: Int, language: AppLanguage): String = language.t("Pick one of $count", "$count 项中选一项")
+    public fun commands(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count command" else "$count commands", "$count 条命令")
+    public fun filesRead(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count file read" else "$count files read", "读取 $count 个文件")
+    public fun searches(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count search" else "$count searches", "$count 次搜索")
+    public fun subagents(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count subagent" else "$count subagents", "$count 个子 Agent")
+    public fun lines(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count line" else "$count lines", "$count 行")
+    public fun columns(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count column" else "$count columns", "$count 列")
+    public fun rows(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count row" else "$count rows", "$count 行")
+    public fun slides(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count slide" else "$count slides", "$count 张")
+    public fun images(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count image" else "$count images", "$count 张图片")
     /** Something failed. what: open the conversation · 打开对话. Not: Failed to, Unable to, Could not */
     public fun couldnt(what: String, language: AppLanguage): String = language.t("Couldn’t ${what}", "无法${spaced(what, before = true, after = false)}")
     /** The computer can’t be reached. what: its name. Not: Host offline */
@@ -1046,8 +1303,6 @@ public object UeWords {
     public fun targetProject(what: String, language: AppLanguage): String = language.t("Project, ${what}", "项目，${what}")
     /** Only read aloud, for the computer above the composer. what: its name. Not: The name alone */
     public fun targetComputer(what: String, language: AppLanguage): String = language.t("Computer, ${what}", "电脑，${what}")
-    /** The line under No plugins yet, No skills yet, No rules yet, No custom agents yet. what: the computer’s name. Not: The title alone */
-    public fun addInAntigravity(what: String, language: AppLanguage): String = language.t("Add them in Antigravity on ${what}.", "请在 ${what} 的 Antigravity 中添加。")
     /** What the agent thought, folded. what: how long, 12s · 12 秒. Not: Thinking took · 思考过程 */
     public fun thoughtFor(what: String, language: AppLanguage): String = language.t("Thought for ${what}", "思考了 ${what}")
     /** Over the box, while the computer of this conversation can’t be reached and the app tries again. what: its name. Not: Reconnecting to host */
@@ -1064,6 +1319,44 @@ public object UeWords {
     public fun noRepositoriesOn(what: String, language: AppLanguage): String = language.t("No repositories on ${what}", "${what} 上还没有仓库")
     /** The posts of one subagent. what: @ and its name. Not: 暂无涉及 … 的讨论记录 */
     public fun noPostsAbout(what: String, language: AppLanguage): String = language.t("No board posts mentioning ${what} yet", "还没有提到 ${what} 的讨论")
+    /** What a turn took, on the Watch. what: 2m. Not: Finished in, Duration */
+    public fun worked(what: String, language: AppLanguage): String = language.t("Worked ${what}", "工作了 ${what}")
+    /** The step it is at. what: load test · 压测. Not: Executing */
+    public fun runningWhat(what: String, language: AppLanguage): String = language.t("Running ${what}…", "正在运行${spaced(what, before = true, after = false)}…")
+    /** Who hears it, while you speak. what: the conversation’s title. Not: Recipient, Target */
+    public fun to(what: String, language: AppLanguage): String = language.t("To ${what}", "发给 ${what}")
+    /** Where a new task runs, while you speak. what: the computer’s name. Not: Host */
+    public fun on(what: String, language: AppLanguage): String = language.t("On ${what}", "在 ${what} 上")
+    /** When the Watch last got something. what: 12m ago. Not: Updated */
+    public fun lastSynced(what: String, language: AppLanguage): String = language.t("Last synced ${what}.", "上次同步：${what}。")
+    /** The same as is offline, in the second line of a row. what: its name. Not: Host offline */
+    public fun whatOffline(what: String, language: AppLanguage): String = language.t("${what} offline", "${what} 离线")
+    /** A computer while the Watch can’t ask. what: 12m ago. Not: Last seen */
+    public fun onlineAgo(what: String, language: AppLanguage): String = language.t("Online ${what}", "${spaced(what, before = false, after = true)}在线")
+    /** What you did, in the conversation. what: the command. Not: Approved */
+    public fun youAllowed(what: String, language: AppLanguage): String = language.t("You allowed ${what}", "你允许了 ${what}")
+    /** What you did, in the conversation. what: the command. Not: Rejected */
+    public fun youDenied(what: String, language: AppLanguage): String = language.t("You denied ${what}", "你拒绝了 ${what}")
+    /** The question over a command on the Watch. what: the computer’s name. Not: Approve command, Allow execution */
+    public fun runOn(what: String, language: AppLanguage): String = language.t("Run on ${what}?", "在 ${what} 上运行？")
+    /** The question over a download. what: the file’s name. Not: Approve download */
+    public fun allowDownload(what: String, language: AppLanguage): String = language.t("Allow downloading ${what}?", "允许下载 ${what}？")
+    /** The question over what the agent does in the browser. what: the site. Not: Approve browser action */
+    public fun allowBrowser(what: String, language: AppLanguage): String = language.t("Allow browser action on ${what}?", "允许在 ${what} 执行浏览器操作？")
+    /** Between two numbers, 1 of 3. what: the second. Not: Step 1 / 3 */
+    public fun outOf(what: String, language: AppLanguage): String = language.t(" of ${what}", "/${what}")
+    /** How far the plan is. what: 1 of 3. Not: Step 1 of 3, Progress */
+    public fun partDone(what: String, language: AppLanguage): String = language.t("${what} done", "已完成 ${what}")
+    /** A turn that was ended. what: 12s. Not: Cancelled, Aborted */
+    public fun stoppedAfter(what: String, language: AppLanguage): String = language.t("Stopped after ${what}", "工作 ${what} 后停止")
+    /** A turn that ended with an error. what: 12s. Not: Error */
+    public fun failedAfter(what: String, language: AppLanguage): String = language.t("Failed after ${what}", "工作 ${what} 后失败")
+    /** The kind of a file, under its name. what: Word. Not: .docx */
+    public fun whatDocument(what: String, language: AppLanguage): String = language.t("${what} document", "${what} 文档")
+    /** A plugin the agent offers, as a card. what: its name. Not: Extension */
+    public fun whatPlugin(what: String, language: AppLanguage): String = language.t("${what} plugin", "${what} 插件")
+    /** The line under No plugins yet, No skills yet, No rules yet, No custom agents yet. what: the computer’s name. Not: The title alone */
+    public fun addInAntigravity(what: String, language: AppLanguage): String = language.t("Add them in Antigravity on ${what}.", "请在 ${what} 的 Antigravity 中添加。")
     /** In Chinese a space stands between a Chinese word and a Latin letter or a number. */
     private fun spaced(what: String, before: Boolean, after: Boolean): String {
         fun isLatin(character: Char?) = character != null && character.code < 128 && character.isLetterOrDigit()

@@ -40,6 +40,13 @@ PREFERRED_WATCHES = [
     "Apple Watch Series 9 (45mm)",
 ]
 
+WATCH_UITEST_CLASSES = (
+    "PocketIonWatchUITests",
+    "PocketIonWatchStateTests",
+    "PocketIonWatchVoiceTests",
+    "PocketIonWatchConversationTests",
+)
+
 WATCH_SCENES: list[tuple[str, str]] = [
     ("W01_SESSIONS", "W01 Sessions"),
     ("W02_DEVICES", "W02 Devices"),
@@ -624,8 +631,8 @@ def main() -> int:
             f"platform=watchOS Simulator,id={udid}",
             "-derivedDataPath",
             str(derived_sim),
-            # The class, not the whole target: the target also holds the warm-up class run below.
-            "-only-testing:PocketIonWatchUITests/PocketIonWatchUITests",
+            # The classes, not the whole target: the target also holds the warm-up class run below.
+            *(f"-only-testing:PocketIonWatchUITests/{name}" for name in WATCH_UITEST_CLASSES),
             # Same as the iPhone lane: retry a failed test once in a fresh app process.
             "-retry-tests-on-failure",
             "-test-iterations",
@@ -697,10 +704,9 @@ def main() -> int:
                     watch_uitest_cmd,
                     repo_root,
                     uitest_log,
-                    # 11 tests make ~14 app launches; 480 s cut the suite off at WTC08 in Batch.
-                    # One Batch pass took ~16 min with slow launches (WTC15 190 s), and a failed
-                    # test reruns the suite, so allow 30 min.
-                    timeout_sec=1800,
+                    # 19 tests took ~16 min in one Batch pass with slow launches (WTC15 190 s). There are
+                    # more than twice as many now, and a failed test runs again, so allow 55 min.
+                    timeout_sec=3300,
                     finish_grace_sec=25,
                     watch_test_markers=True,
                 )

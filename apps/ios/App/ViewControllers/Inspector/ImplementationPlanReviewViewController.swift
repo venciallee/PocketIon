@@ -350,7 +350,7 @@ public struct ImplementationPlanReviewViewController: View {
             if isEmbeddedInNavigationStack {
                 AntigravityBackButton(
                     diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    accessibilityLabel: lang.t("Back", "返回"),
+                    accessibilityLabel: PocketIonWords.back(lang),
                     accessibilityIdentifier: "btn-back-from-plan"
                 ) {
                     dismiss()

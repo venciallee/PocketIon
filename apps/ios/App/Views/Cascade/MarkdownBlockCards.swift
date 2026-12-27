@@ -333,7 +333,7 @@ internal struct MarkdownCredentialCardView: View {
     private var place: String {
         if let envVar = data.envVar, !envVar.isEmpty { return lang.t("Environment", "环境变量") }
         if let header = data.headerName, !header.isEmpty { return header }
-        if let pluginId = data.pluginId, !pluginId.isEmpty { return lang.t("Plugin", "插件") }
+        if let pluginId = data.pluginId, !pluginId.isEmpty { return PocketIonWords.pluginCard(lang) }
         return data.kind.capitalized
     }
 
@@ -533,7 +533,7 @@ internal struct MarkdownImageBlockView: View {
             items: [
                 ImagePreviewItem(
                     id: "md-img-\(src)",
-                    title: captionText.isEmpty ? lang.t("Image", "图片") : captionText,
+                    title: captionText.isEmpty ? PocketIonWords.image(lang) : captionText,
                     mimeType: activeResolved?.mimeType ?? ResolvedEmbedResource.inferredMimeType(for: src),
                     binaryData: activeResolved?.binaryData,
                     remoteURL: isHttp ? URL(string: src) : nil,
@@ -708,7 +708,7 @@ internal struct MarkdownImageBlockView: View {
                         items: [
                             ImagePreviewItem(
                                 id: "md-img-\(src)",
-                                title: captionText.isEmpty ? lang.t("Image", "图片") : captionText,
+                                title: captionText.isEmpty ? PocketIonWords.image(lang) : captionText,
                                 mimeType: activeRes?.mimeType ?? ResolvedEmbedResource.inferredMimeType(for: src),
                                 binaryData: activeRes?.binaryData,
                                 remoteURL: isHttp ? URL(string: src) : nil,
@@ -722,7 +722,7 @@ internal struct MarkdownImageBlockView: View {
             #else
             content
                 .sheet(isPresented: $showFullScreen) {
-                    EmbedFullScreenModalView(title: captionText.isEmpty ? lang.t("Image", "图片") : captionText, src: src, resolved: resolved)
+                    EmbedFullScreenModalView(title: captionText.isEmpty ? PocketIonWords.image(lang) : captionText, src: src, resolved: resolved)
                 }
             #endif
         }

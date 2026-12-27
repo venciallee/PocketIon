@@ -94,6 +94,15 @@ extension AntigravitySessionStore {
         return isConnectingToBackend || connectionLifecyclePhase == .connecting || isTryingAgain
     }
 
+    /// The relay asks for a new sign-in, or a computer on the local network has turned this iPhone away. Neither is offline.
+    public func isSignInRefused(by scope: AgentsHostFilterScope) -> Bool {
+        if isSignInNeeded(for: scope) { return true }
+        guard let refused = signInRefusedHostId else { return false }
+        // The cloud behind a computer on the local network is reached through that computer.
+        guard case .localHost(let id, _) = scope else { return activeHost.instanceId == refused }
+        return id == refused
+    }
+
     /// The sign-in belongs to the relay: a computer on the local network is reached without it.
     private func isSignInNeeded(for scope: AgentsHostFilterScope) -> Bool {
         if isCloudReauthRequired && activeHost.channel == .cloudRelay { return true }

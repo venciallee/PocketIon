@@ -228,7 +228,7 @@ public extension AutomationItem {
         case "Created": return language.t("Created", "已创建")
         case "Resumed": return language.t("Resumed", "已恢复")
         case "Error": return language.t("Error", "错误")
-        case "Starting...": return language.t("Starting…", "正在启动…")
+        case "Starting...": return PocketIonWords.starting(language)
         case "Restarting...": return language.t("Restarting…", "正在重启…")
         case awaitingRunReportText: return language.t("Triggered", "已触发")
         default:

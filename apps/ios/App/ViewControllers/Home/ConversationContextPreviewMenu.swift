@@ -36,7 +36,7 @@ public struct ConversationContextPreviewMenu: View {
         if let summary = targetSummary {
             return store.displayTitle(for: summary)
         }
-        return lang.t("Conversation", "对话")
+        return PocketIonWords.conversation(lang)
     }
 
     private var targetProject: ProjectWorkspace? {
@@ -77,7 +77,7 @@ public struct ConversationContextPreviewMenu: View {
     public var body: some View {
         PocketIonModalSheet(
             .short,
-            header: .title(lang.t("Conversation", "对话")),
+            header: .title(PocketIonWords.conversation(lang)),
             identifiers: .init(close: "btn-close-context-preview"),
             onClose: onDismiss
         ) {

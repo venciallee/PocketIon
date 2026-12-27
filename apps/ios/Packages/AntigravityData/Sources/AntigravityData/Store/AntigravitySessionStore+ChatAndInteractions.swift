@@ -3740,9 +3740,9 @@ extension AntigravitySessionStore {
     ) async -> Bool {
         if let step = targetStep {
             let kind = step.effectiveRequestedInteraction?.kind
-            if kind == .askQuestion || kind == .elicitation {
-                return false
-            }
+            // Allow is no answer to a question, and an answer allows nothing.
+            let isQuestion = kind == .askQuestion || kind == .elicitation
+            guard isQuestion == (decisionOverride?.isAnswer ?? false) else { return false }
             if step.effectiveRequestedInteraction?.isUnrecognizedWireMember == true,
                (step.effectiveRequestedInteraction?.rawMemberKey?.isEmpty != false),
                isLive {
