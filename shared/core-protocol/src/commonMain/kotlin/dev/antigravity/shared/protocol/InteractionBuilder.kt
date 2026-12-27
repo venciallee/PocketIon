@@ -264,6 +264,20 @@ public object InteractionBuilder {
         }
     }
 
+    /**
+     * Whether an answer to this can last longer than one request. The others only carry a yes or no, so "Allow in this
+     * conversation" and "Always allow" are never offered for them. The same kinds as in `InteractionBuilder.swift`.
+     */
+    public fun supportsWireScope(requested: RequestedInteraction): Boolean = when (requested.kind) {
+        RequestedInteraction.MemberKind.PERMISSION ->
+            requested.permission?.persistSuggestionType != PersistSuggestionType.BLOCKED
+        RequestedInteraction.MemberKind.FILE_PERMISSION,
+        RequestedInteraction.MemberKind.EXECUTE_URL,
+        RequestedInteraction.MemberKind.DOWNLOAD_URL,
+        -> true
+        else -> false
+    }
+
     public fun canSafeAutoAccept(step: CascadeStep, allowedWorkspaceRoots: List<String>): Boolean {
         if (step.status != CortexStepStatus.WAITING) return false
         val requested = step.requestedInteraction ?: return false
