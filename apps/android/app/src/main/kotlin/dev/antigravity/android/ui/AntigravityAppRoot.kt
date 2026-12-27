@@ -141,8 +141,13 @@ private sealed interface AppRoute {
     data class ContextMenu(val cascadeId: String) : AppRoute
     data object CreateProject : AppRoute
     data class Automations(val expandedMenuId: String? = null) : AppRoute
-    data class AutomationDetail(val automationId: String) : AppRoute
-    data class AutomationEdit(val automationId: String) : AppRoute
+    data class AutomationDetail(val automationId: String, val openedInChat: OpenedInChat? = null) : AppRoute
+    data class AutomationEdit(
+        val automationId: String,
+        val openedInChat: OpenedInChat? = null,
+        /** Its page is behind it, not the conversation. */
+        val isOverDetail: Boolean = true,
+    ) : AppRoute
     data object AutomationNew : AppRoute
     data class CascadeChat(val cascadeId: String) : AppRoute
     data class PermissionsPreset(val isRemote: Boolean = false) : AppRoute
@@ -172,13 +177,26 @@ private sealed interface AppRoute {
         get() = isAutomationForm || this is Automations || this is RulesAndSkills || this is CascadeChat ||
             this == PlanReview || this == TurnDiffReview
 
+    /** Back from here leads to this conversation. */
+    val chatBehind: OpenedInChat?
+        get() = when (this) {
+            is AutomationDetail -> openedInChat
+            is AutomationEdit -> openedInChat.takeUnless { isOverDetail }
+            else -> null
+        }
+
     /** Home stays where it is behind these. */
     val opensOverHome: Boolean
         get() = this == ModelAndMode || this == AddContext || this is PermissionsPreset || this is SlashMenu
 }
 
+/** The conversation whose card opened an automation, and the page behind that conversation. */
+private data class OpenedInChat(val cascadeId: String, val chatOrigin: AppRoute)
+
 private fun AppRoute.chatPlaceScreen(): ChatPlaceScreen = when (this) {
     is AppRoute.CascadeChat -> ChatPlaceScreen.Chat(cascadeId)
+    is AppRoute.AutomationDetail -> if (openedInChat == null) ChatPlaceScreen.Elsewhere else ChatPlaceScreen.OnTopOfChat
+    is AppRoute.AutomationEdit -> if (openedInChat == null) ChatPlaceScreen.Elsewhere else ChatPlaceScreen.OnTopOfChat
     AppRoute.PlanReview,
     AppRoute.TurnDiffReview,
     AppRoute.Settings,
@@ -1045,6 +1063,24 @@ private fun AntigravityAppShell(
 
     val isPairedOrVerifyMode = connectionState.hasPairedBackend || coordinator.isVerificationMode
 
+    fun returnToChat(opened: OpenedInChat) {
+        if (opened.cascadeId == coordinator.chatState.value.activeCascadeId) {
+            currentRoute = AppRoute.CascadeChat(opened.cascadeId)
+        } else {
+            openConversation(opened.cascadeId)
+        }
+        chatOriginRoute = opened.chatOrigin
+    }
+
+    fun leaveAutomationEdit(route: AppRoute.AutomationEdit) {
+        val chat = route.chatBehind
+        if (chat == null) {
+            navigateTo(AppRoute.AutomationDetail(route.automationId, route.openedInChat))
+        } else {
+            returnToChat(chat)
+        }
+    }
+
     fun navigateBack() {
         dismissKeyboard()
         if (isDrawerOpen) {
@@ -1061,6 +1097,10 @@ private fun AntigravityAppShell(
         }
         if (activeChatOverlay != ChatOverlaySheet.NONE) {
             activeChatOverlay = ChatOverlaySheet.NONE
+            return
+        }
+        currentRoute.chatBehind?.let { chat ->
+            returnToChat(chat)
             return
         }
         currentRoute = when (val route = currentRoute) {
@@ -1086,7 +1126,7 @@ private fun AntigravityAppShell(
             is AppRoute.AutomationDetail,
             -> AppRoute.Automations()
 
-            is AppRoute.AutomationEdit -> AppRoute.AutomationDetail(route.automationId)
+            is AppRoute.AutomationEdit -> AppRoute.AutomationDetail(route.automationId, route.openedInChat)
 
             is AppRoute.RulesAndSkills -> rulesAndSkillsOriginRoute
 
@@ -1478,7 +1518,7 @@ private fun AntigravityAppShell(
                             coordinator = coordinator,
                             automationId = route.automationId,
                             onBack = { navigateBack() },
-                            onEdit = { aid -> navigateTo(AppRoute.AutomationEdit(aid)) },
+                            onEdit = { aid -> navigateTo(AppRoute.AutomationEdit(aid, route.openedInChat)) },
                             onOpenConversation = { cascadeId -> openConversation(cascadeId) },
                             deleteScope = scope,
                         )
@@ -1488,8 +1528,8 @@ private fun AntigravityAppShell(
                         AutomationEditScreen(
                             coordinator = coordinator,
                             automationId = route.automationId,
-                            onDismiss = { navigateTo(AppRoute.AutomationDetail(route.automationId)) },
-                            onDeleted = { navigateTo(AppRoute.Automations()) },
+                            onDismiss = { leaveAutomationEdit(route) },
+                            onDeleted = { route.chatBehind?.let(::returnToChat) ?: navigateTo(AppRoute.Automations()) },
                             onRequestSignIn = openReSignIn,
                             saveScope = scope,
                         )
@@ -1556,6 +1596,16 @@ private fun AntigravityAppShell(
                                     )
                                 },
                                 onOpenConversation = { cascadeId -> openConversation(cascadeId) },
+                                onOpenAutomation = { automationId ->
+                                    val chat = OpenedInChat(coordinator.chatState.value.activeCascadeId, chatOriginRoute)
+                                    coordinator.workspaceStore.selectAutomation(automationId)
+                                    navigateTo(AppRoute.AutomationDetail(automationId, chat))
+                                },
+                                onEditAutomation = { automationId ->
+                                    val chat = OpenedInChat(coordinator.chatState.value.activeCascadeId, chatOriginRoute)
+                                    coordinator.workspaceStore.selectAutomation(automationId)
+                                    navigateTo(AppRoute.AutomationEdit(automationId, chat, isOverDetail = false))
+                                },
                                 mentionTriggerNonce = chatMentionTriggerNonce,
                                 slashTriggerNonce = chatSlashTriggerNonce,
                                 forceSlashPopupNonce = chatForceSlashPopupNonce,

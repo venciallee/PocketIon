@@ -180,6 +180,7 @@ import dev.antigravity.shared.domain.conversationComputerName
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AlertWords
+import dev.antigravity.shared.model.AutomationMentions
 import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeSummary
@@ -219,6 +220,7 @@ import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.availableForkTargets
 import dev.antigravity.shared.model.barTitle
 import dev.antigravity.shared.model.canForkAssistantStep
+import dev.antigravity.shared.model.finalReplyText
 import dev.antigravity.shared.model.localizedTitle
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
 import dev.antigravity.shared.protocol.DesktopVersionCompatibilityEvaluator
@@ -567,6 +569,8 @@ fun CascadeChatScreen(
     onOpenVoiceMode: () -> Unit = {},
     onOpenCustomizations: () -> Unit = {},
     onOpenConversation: (String) -> Unit = {},
+    onOpenAutomation: (automationId: String) -> Unit = {},
+    onEditAutomation: (automationId: String) -> Unit = {},
     mentionTriggerNonce: Int = 0,
     slashTriggerNonce: Int = 0,
     forceSlashPopupNonce: Int = 0,
@@ -1620,6 +1624,14 @@ fun CascadeChatScreen(
         isHeaderHostOffline &&
         (isNoInternetTopLevel || isOfflinePairedTopLevel)
 
+    // An automation the agent has just made is known only to its computer. It is asked when the turn has ended, and when the
+    // computer is back.
+    val lastStepOfEndedTurn = chatState.activeSteps.lastOrNull()?.stepIndex
+        .takeIf { !isCascadeStreaming && pendingWaitingStep == null && !isHeaderHostOffline }
+    LaunchedEffect(activeCascadeId, lastStepOfEndedTurn) {
+        if (lastStepOfEndedTurn != null) coordinator.readAutomationsNamedInReplies(activeCascadeId)
+    }
+
     // Finished turns fold into one line of work plus the answer (`v2-ds-chat-type`). Everything below reads the folded
     // items, so windowing, paging, anchors and rows agree. Each turn's fold is kept: a streaming tick only works on the
     // turn that changed, and turns far above the first screen fold on a background thread.
@@ -2284,16 +2296,10 @@ fun CascadeChatScreen(
                     onStop = {
                         voiceController.stopRecording()
                         effectiveSendScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                            try {
-                                coordinator.cancelActiveTurn(
-                                    cascadeId = activeCascadeId,
-                                    instanceUuidOverride = activeSummary?.originInstanceUuid,
-                                )
-                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                throw e
-                            } catch (_: Throwable) {
-                                // Best-effort cancel; local state already transitioned to cancelled.
-                            }
+                            coordinator.stopConversation(
+                                cascadeId = activeCascadeId,
+                                instanceUuidOverride = activeSummary?.originInstanceUuid,
+                            )
                         }
                     },
                     onSendWithStrategy = { overrideStrategy ->
@@ -5220,6 +5226,13 @@ fun CascadeChatScreen(
                                     } else {
                                         null
                                     }
+                                val reply = step.finalReplyText
+                                val firstKnownStep = chatState.activeSteps.firstOrNull()?.stepIndex
+                                val namedAutomations = remember(reply, workspaceState.automations, firstKnownStep) {
+                                    AutomationMentions.newlyNamed(reply.orEmpty(), step.stepIndex, workspaceState.automations) {
+                                        chatState.activeSteps
+                                    }
+                                }
                                 Box(
                                     modifier = Modifier.padding(
                                         top = (rowTopGaps[row.id] ?: 0).dp,
@@ -5286,7 +5299,7 @@ fun CascadeChatScreen(
                                         }
                                     },
                                     isBackendOnline = canReplayQueuedNow,
-                                    automations = workspaceState.automations,
+                                    namedAutomations = namedAutomations,
                                     onTurnOnAutomation = { autoItem ->
                                         scope.launch {
                                             val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
@@ -5307,20 +5320,25 @@ fun CascadeChatScreen(
                                             coordinator.presentAutomationActionError(autoItem.id)
                                         }
                                     },
+                                    onEditAutomation = { autoItem -> onEditAutomation(autoItem.id) },
                                     onOpenAutomationRun = { autoItem ->
-                                        val runCascadeId = autoItem.recentRuns.firstOrNull()?.cascadeId
-                                        if (!runCascadeId.isNullOrBlank()) {
+                                        val runCascadeId = autoItem.lastRunCascadeId
+                                        // Without a conversation of its run there is still the page that lists the runs.
+                                        if (runCascadeId.isNullOrBlank()) {
+                                            onOpenAutomation(autoItem.id)
+                                        } else {
                                             onOpenConversation(runCascadeId)
                                         }
                                     },
                                     onCancelAutomationRun = { autoItem ->
-                                        val runCascadeId = autoItem.recentRuns.firstOrNull()?.cascadeId
-                                        if (!runCascadeId.isNullOrBlank()) {
-                                            scope.launch {
-                                                val rpc = coordinator.connectionStore.activeClient()
-                                                if (rpc != null) {
-                                                    runCatching { rpc.cancelCascadeInvocation(runCascadeId) }
-                                                }
+                                        val runCascadeId = autoItem.lastRunCascadeId
+                                        scope.launch {
+                                            if (runCascadeId.isNullOrBlank()) {
+                                                val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
+                                                coordinator.workspaceStore.pauseAutomation(client = rpc, automationId = autoItem.id)
+                                                coordinator.presentAutomationActionError(autoItem.id)
+                                            } else {
+                                                coordinator.stopConversation(runCascadeId, autoItem.originInstanceUuid)
                                             }
                                         }
                                     },

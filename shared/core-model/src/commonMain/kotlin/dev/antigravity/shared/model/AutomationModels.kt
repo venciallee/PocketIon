@@ -179,6 +179,15 @@ public data class AutomationListResult(
             it.originInstanceUuid in unavailableUuids && (it.originInstanceUuid to it.id) !in readKeys
         }
     }
+
+    /** The answer of one computer in place of what [previous] had for it. [origins]: how its automations name it. */
+    public fun itemsReplacing(origins: Set<String>, previous: List<AutomationItem>): List<AutomationItem> {
+        val readKeys = items.map { it.originInstanceUuid.orEmpty() to it.id }.toSet()
+        return previous.filterNot { item ->
+            val origin = item.originInstanceUuid.orEmpty()
+            origin in origins || (origin to item.id) in readKeys
+        } + items
+    }
 }
 
 public data class UnavailableAutomationHost(

@@ -65,6 +65,14 @@ public enum class RpcFallbackOutcome {
         get() = this == CAPABILITY_UNSUPPORTED
 }
 
+/** When the lists of automations that are here were asked for, in ms. */
+private data class AutomationsReadAt(
+    val page: Long? = null,
+    /** Set when the page showed one computer only. */
+    val onlyComputerOfPage: String? = null,
+    val byComputer: Map<String, Long> = emptyMap(),
+)
+
 public data class WorkspaceAndAutomationState(
     public val projects: List<ProjectWorkspace> = emptyList(),
     public val automations: List<AutomationItem> = emptyList(),
@@ -159,6 +167,7 @@ public class WorkspaceAndAutomationStore(
         ),
     )
     public val state: StateFlow<WorkspaceAndAutomationState> = _state.asStateFlow()
+    private val automationsReadAt = MutableStateFlow(AutomationsReadAt())
     private val verificationCreatedDirectories: MutableSet<String> = mutableSetOf()
     private val branchFetchMutex = Mutex()
     private val inFlightBranchFetches: MutableMap<String, CompletableDeferred<RepoBranchesSnapshot?>> = mutableMapOf()
@@ -521,6 +530,7 @@ public class WorkspaceAndAutomationStore(
             onFailureBesideList?.invoke()
             return _state.value.automations
         }
+        val askedAtMs = currentTimeMillis()
         val readGeneration = _state.updateAndGet {
             if (silent) it else it.copy(isLoadingAutomations = true)
         }.automationsReadGeneration
@@ -562,6 +572,11 @@ public class WorkspaceAndAutomationStore(
                         automationSetupIssue = prev.automationSetupIssue?.stillOpenIn(remote),
                     )
                 }
+                if (committed.automationsReadGeneration == readGeneration) {
+                    automationsReadAt.update {
+                        it.copy(page = askedAtMs, onlyComputerOfPage = targetInstanceUuid?.trim()?.takeIf(String::isNotEmpty))
+                    }
+                }
                 val optionsSnapshot = optionsDeferred.await()
                 if (optionsSnapshot != null) {
                     _state.update { prev ->
@@ -586,20 +601,76 @@ public class WorkspaceAndAutomationStore(
             val isSaidBesideList = onFailureBesideList != null &&
                 _state.value.let { it.automations.isNotEmpty() && it.automationsLoadError == null }
             if (isAboutCurrentHosts && (e is AntigravityRpcError.Unauthorized || (!silent && !isSaidBesideList))) {
-                val message = client.failureSentence(e, HostCapability.SIDECAR_AUTOMATIONS, language())
-                // The page says it itself, so it isn't a notice as well.
-                _state.update {
-                    it.copy(
-                        automationsLoadError = message,
-                        automationsLoadFailure = failureToShow(e, client.channel),
-                        lastCapabilityError = message,
-                        capabilityErrorAutomationId = null,
-                    )
-                }
+                keepLoadFailure(e, client)
             } else if (isAboutCurrentHosts) {
                 onFailureBesideList?.invoke()
             }
             _state.value.automations
+        }
+    }
+
+    /**
+     * Asks one computer for its automations, because a reply names one that isn't known here. What is listed of the other
+     * computers stays. Throws when it answers with an error that nothing else on screen tells.
+     *
+     * @param isUserWaiting asks also while the computer recovers, as the page does
+     * @return `false` when it wasn't asked, or nobody needs the answer any more
+     */
+    @Throws(Throwable::class)
+    internal suspend fun readAutomationsOf(
+        client: AntigravityKmpRpcClient,
+        computer: String,
+        isActiveComputer: Boolean,
+        isUserWaiting: Boolean,
+    ): Boolean {
+        val circuitState = client.heartbeatArbiter?.effectiveCircuitState(computer) ?: HostCircuitState.HEALTHY
+        val isPutOff = !isUserWaiting &&
+            shouldShedAuxiliaryMetadata(circuitState = circuitState, isUnderPressure = client.isWeakNetworkLink(computer))
+        if (isPutOff || circuitState == HostCircuitState.CIRCUIT_OPEN) return false
+        val askedAtMs = currentTimeMillis()
+        val readGeneration = _state.value.automationsReadGeneration
+        val result = try {
+            client.loadAutomations(targetInstanceUuid = computer, isUserWaiting = isUserWaiting)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            if (_state.value.automationsReadGeneration != readGeneration) return false
+            // It has no automations at all, and their page says so.
+            if (ProtocolCompatibilityEngine.isMethodUnimplementedError(e)) return true
+            if (e !is AntigravityRpcError.Unauthorized) throw e
+            keepLoadFailure(e, client)
+            return true
+        }
+        val missing = result.unavailableHosts.firstOrNull { it.instanceUuid == computer }
+        if (missing?.isOffline == true || _state.value.automationsReadGeneration != readGeneration) return false
+        check(missing == null) { "The computer did not send its automations" }
+        val origins = if (isActiveComputer) setOf(computer, "") else setOf(computer)
+        _state.update { prev ->
+            if (prev.automationsReadGeneration != readGeneration) return@update prev
+            prev.copy(automations = result.itemsReplacing(origins, prev.automations))
+        }
+        automationsReadAt.update { it.copy(byComputer = it.byComputer + (computer to askedAtMs)) }
+        return true
+    }
+
+    /** When the list of [computer] was last asked for, here or by the Automations page. Null when it never answered. */
+    internal fun automationsReadAtMs(computer: String): Long? {
+        val readAt = automationsReadAt.value
+        val isOnPage = _state.value.unavailableAutomationHosts.none { it.instanceUuid == computer } &&
+            (readAt.onlyComputerOfPage == null || readAt.onlyComputerOfPage == computer)
+        return listOfNotNull(readAt.byComputer[computer], readAt.page.takeIf { isOnPage }).maxOrNull()
+    }
+
+    /** The page says it itself, so it isn't a notice as well. */
+    private fun keepLoadFailure(error: Throwable, client: AntigravityKmpRpcClient) {
+        val message = client.failureSentence(error, HostCapability.SIDECAR_AUTOMATIONS, language())
+        _state.update {
+            it.copy(
+                automationsLoadError = message,
+                automationsLoadFailure = failureToShow(error, client.channel),
+                lastCapabilityError = message,
+                capabilityErrorAutomationId = null,
+            )
         }
     }
 
@@ -624,6 +695,7 @@ public class WorkspaceAndAutomationStore(
 
     /** Forgets what the last read covered. The listed automations stay until the next read. */
     public fun resetAutomationReadStatus() {
+        automationsReadAt.value = AutomationsReadAt()
         _state.update {
             it.copy(
                 automationsReadGeneration = it.automationsReadGeneration + 1,

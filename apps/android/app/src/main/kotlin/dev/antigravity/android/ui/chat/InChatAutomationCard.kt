@@ -59,30 +59,6 @@ import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.localizedTitle
 import dev.antigravity.shared.model.rowText
 
-object InChatAutomationMatcher {
-    fun matchedAutomations(
-        prose: String,
-        automations: List<AutomationItem>,
-        maxCount: Int = 2,
-    ): List<AutomationItem> {
-        if (prose.isBlank() || automations.isEmpty()) return emptyList()
-        val lower = prose.lowercase()
-        val out = mutableListOf<AutomationItem>()
-        val seen = mutableSetOf<String>()
-        for (item in automations) {
-            if (!seen.add(item.id)) continue
-            val title = item.title.trim()
-            val matchId = item.id.length >= 6 && lower.contains(item.id.lowercase())
-            val matchTitle = title.length >= 4 && lower.contains(title.lowercase())
-            if (matchId || matchTitle) {
-                out.add(item)
-                if (out.size >= maxCount) break
-            }
-        }
-        return out
-    }
-}
-
 private enum class AutoCardState { OFF, ON, STARTING, RUNNING, FAILED }
 
 /**

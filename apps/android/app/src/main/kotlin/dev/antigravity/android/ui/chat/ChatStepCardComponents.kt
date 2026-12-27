@@ -271,10 +271,12 @@ internal fun CascadeStepItemView(
     onOpenActivity: (() -> Unit)? = null,
     isLatestAssistantReply: Boolean = true,
     onEditUserMessage: (String) -> Unit = {},
-    automations: List<AutomationItem> = emptyList(),
+    /** The automations this reply is the first to name. Each has its card under the text. */
+    namedAutomations: List<AutomationItem> = emptyList(),
     onTurnOnAutomation: (AutomationItem) -> Unit = {},
     onPauseAutomation: (AutomationItem) -> Unit = {},
     onRunAutomationNow: (AutomationItem) -> Unit = {},
+    onEditAutomation: (AutomationItem) -> Unit = {},
     onOpenAutomationRun: (AutomationItem) -> Unit = {},
     onCancelAutomationRun: (AutomationItem) -> Unit = {},
 ) {
@@ -588,12 +590,6 @@ internal fun CascadeStepItemView(
 
         // 6. Planner Response (Thought + v2 Markdown Prose + Footer Actions + Plan Card + PR Pills + In-Chat Automation Cards)
         step.type == CortexStepType.PLANNER_RESPONSE || step.type == CortexStepType.NOTIFY_USER -> {
-            val matchedAutomations = remember(step.plannerResponse?.response, automations) {
-                InChatAutomationMatcher.matchedAutomations(
-                    prose = step.plannerResponse?.response.orEmpty(),
-                    automations = automations,
-                )
-            }
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -616,9 +612,9 @@ internal fun CascadeStepItemView(
                     isSessionStreaming = isSessionStreaming,
                     isLatestAssistantReply = isLatestAssistantReply,
                 )
-                if (matchedAutomations.isNotEmpty()) {
+                if (namedAutomations.isNotEmpty()) {
                     val currentLang = LocalAppLanguage.current
-                    matchedAutomations.forEach { autoItem ->
+                    namedAutomations.forEach { autoItem ->
                         InChatAutomationCard(
                             item = autoItem,
                             hostName = hostLabel.orEmpty(),
@@ -626,7 +622,7 @@ internal fun CascadeStepItemView(
                             onTurnOn = { onTurnOnAutomation(autoItem) },
                             onPause = { onPauseAutomation(autoItem) },
                             onRunNow = { onRunAutomationNow(autoItem) },
-                            onEdit = { onOpenAutomationRun(autoItem) },
+                            onEdit = { onEditAutomation(autoItem) },
                             onOpenRun = { onOpenAutomationRun(autoItem) },
                             onCancelRun = { onCancelAutomationRun(autoItem) },
                         )

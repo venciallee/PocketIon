@@ -11707,6 +11707,19 @@ public class AntigravityCoreCoordinator(
             it == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it, cascadeId)
         }
 
+    /** Stop, for whoever looks at the screen. When the computer doesn't take it, a notice says so and the turn goes on. */
+    @Throws(CancellationException::class)
+    public suspend fun stopConversation(cascadeId: String, instanceUuidOverride: String? = null) {
+        try {
+            cancelActiveTurn(cascadeId, instanceUuidOverride)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            manuallyCancelledCascadeIds.update { it - cascadeId }
+            reportFailedWrite(cascadeId, "stop the conversation", "停止对话", e)
+        }
+    }
+
     @Throws(Throwable::class)
     public suspend fun cancelActiveTurn(
         cascadeId: String,
@@ -12531,6 +12544,70 @@ public class AntigravityCoreCoordinator(
             includeAllOnlineLocalHosts = effectiveAllHosts,
             targetInstanceUuid = scopedInstanceUuid,
             onFailureBesideList = onFailureBesideList,
+        )
+    }
+
+    private val namedAutomations = NamedAutomationsReader(
+        known = { workspaceStore.state.value.automations },
+        readAtMs = { workspaceStore.automationsReadAtMs(it) },
+        ask = { readAutomationsOf(it, isUserWaiting = false) },
+    )
+
+    /**
+     * For a conversation whose turn has ended, or whose computer is back: asks that computer for its automations when a
+     * reply names one that isn't known here ([NamedAutomationsReader]).
+     */
+    @Throws(CancellationException::class)
+    public suspend fun readAutomationsNamedInReplies(cascadeId: String) {
+        val connection = connectionStore.state.value
+        val summary = conversationSyncStore.state.value.summaries.firstOrNull { it.cascadeId == cascadeId }
+        val isReachable = connection.hasPairedBackend && !isVerificationMode && !connection.isNetworkingSuspended &&
+            isHostOnlineForSummary(summary)
+        if (!isReachable || isCascadeActivelyStreaming(cascadeId)) return
+        val computer = if (isSummaryCloudRuntime(cascadeId, summary)) {
+            DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID
+        } else {
+            summary?.originInstanceUuid?.trim()?.ifEmpty { null } ?: connection.activeHost?.instanceId ?: return
+        }
+        val steps = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
+        // A question to the user is in the middle of a turn, not at its end.
+        if (steps.any { it.isWaitingForUser }) return
+        // On its own: leaving the conversation doesn't take the question back.
+        scope.launch {
+            try {
+                namedAutomations.look(steps, computer)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                postFailedAutomations(computer)
+            }
+        }.join()
+    }
+
+    /** Said once. Only who taps Retry asks again. */
+    private fun postFailedAutomations(computer: String, isAgain: Boolean = false) {
+        postActionFeedback(ActionFeedback.failedAutomations(id = nextActionFeedbackId("automations")).copy(isAgain = isAgain)) {
+            scope.launch {
+                try {
+                    if (!readAutomationsOf(computer, isUserWaiting = true)) postFailedAutomations(computer, isAgain = true)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    postFailedAutomations(computer, isAgain = true)
+                }
+            }
+        }
+    }
+
+    private suspend fun readAutomationsOf(computer: String, isUserWaiting: Boolean): Boolean = withContext(workDispatcher) {
+        val connection = connectionStore.state.value
+        if (connection.isNetworkingSuspended || !connection.isDeviceNetworkReachable) return@withContext false
+        val client = awaitActiveClientIfConnecting() ?: return@withContext false
+        workspaceStore.readAutomationsOf(
+            client = client,
+            computer = computer,
+            isActiveComputer = computer == connection.activeHost?.instanceId,
+            isUserWaiting = isUserWaiting,
         )
     }
 

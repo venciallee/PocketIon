@@ -6514,23 +6514,35 @@ public class CascadeChatDomainStore(
     ) {
         invalidateFreshness(cascadeId)
         val currentSteps = _state.value.stepsByCascadeId[cascadeId].orEmpty()
-        if (currentSteps.isNotEmpty()) {
-            val updated = currentSteps.map { step ->
-                if (step.status == CortexStepStatus.IN_PROGRESS ||
-                    step.status == CortexStepStatus.PENDING ||
-                    step.status == CortexStepStatus.WAITING
-                ) {
-                    step.copy(status = CortexStepStatus.CANCELLED)
-                } else {
-                    step
-                }
+        val stoppedSteps = currentSteps.map { step ->
+            if (step.status == CortexStepStatus.IN_PROGRESS ||
+                step.status == CortexStepStatus.PENDING ||
+                step.status == CortexStepStatus.WAITING
+            ) {
+                step.copy(status = CortexStepStatus.CANCELLED)
+            } else {
+                step
             }
-            syncConfirmedServerStepsFromLocalMutation(cascadeId, updated)
-            putSteps(cascadeId, updated)
         }
+        if (stoppedSteps.isNotEmpty()) {
+            syncConfirmedServerStepsFromLocalMutation(cascadeId, stoppedSteps)
+            putSteps(cascadeId, stoppedSteps)
+        }
+        val shownSteps = _state.value.stepsByCascadeId[cascadeId]
         if (client != null) {
-            withContext(workDispatcher) {
-                client.cancelCascadeInvocation(cascadeId, instanceUuidOverride = instanceUuidOverride)
+            try {
+                withContext(workDispatcher) {
+                    client.cancelCascadeInvocation(cascadeId, instanceUuidOverride = instanceUuidOverride)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                // The computer goes on, so the steps do too, unless newer ones have come since.
+                if (stoppedSteps.isNotEmpty() && _state.value.stepsByCascadeId[cascadeId] == shownSteps) {
+                    syncConfirmedServerStepsFromLocalMutation(cascadeId, currentSteps)
+                    putSteps(cascadeId, currentSteps)
+                }
+                throw e
             }
         }
     }
