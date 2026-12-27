@@ -176,7 +176,7 @@ internal fun ChatNothingToShowCard(
 ) {
     PocketIonStateCard(
         title = if (hasSteps) {
-            tr("No visible messages in this conversation", "该对话暂无可显示的消息")
+            UeWords.nothingToShow(LocalAppLanguage.current)
         } else {
             tr("No conversation history loaded", "未加载到对话记录")
         },

@@ -12,8 +12,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
@@ -170,7 +168,6 @@ private fun rememberModelSelect(
     cascadeId: String?,
     choices: ModelChoices,
 ): ModelSelect {
-    val haptics = LocalHapticFeedback.current
     // Where the switch goes back to when it is turned off.
     var lastSingleModel by remember { mutableStateOf(choices.chosen?.modelId ?: choices.primary.firstOrNull()?.modelId.orEmpty()) }
     LaunchedEffect(choices.selectedModelId, choices.isOrchestratorOn) {
@@ -178,13 +175,11 @@ private fun rememberModelSelect(
     }
     fun selectModel(id: String?) {
         if (id.isNullOrBlank()) return
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         coordinator.settingsStore.selectModelForConversation(cascadeId = cascadeId, modelId = id)
     }
     return ModelSelect(
         model = ::selectModel,
         effort = { level ->
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             coordinator.settingsStore.selectThinkingEffortForConversation(cascadeId = cascadeId, effort = level)
         },
         orchestrator = { isOn -> selectModel(if (isOn) choices.orchestrator?.modelId else lastSingleModel) },

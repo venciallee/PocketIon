@@ -492,7 +492,10 @@ public struct WatchRowToggleStyle: ToggleStyle {
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
-        Button { configuration.isOn.toggle() } label: {
+        Button {
+            WatchHaptics.click()
+            configuration.isOn.toggle()
+        } label: {
             HStack(spacing: WatchMetrics.rowMarkGap) {
                 configuration.label
                     .frame(maxWidth: .infinity, alignment: .leading)

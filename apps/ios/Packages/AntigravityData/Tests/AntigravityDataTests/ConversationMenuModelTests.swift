@@ -161,8 +161,8 @@ final class ConversationMenuModelTests: XCTestCase {
         )
         XCTAssertEqual(unimplementedReason.en, "Needs a newer Antigravity")
 
-        let syncing = ActionFeedback.syncing(id: "5")
-        XCTAssertNil(syncing.autoDismissMilliseconds)
-        XCTAssertEqual(syncing.textEn, "Syncing\u{2026}")
+        let pinning = ActionFeedback.pendingPin(id: "5", isPinning: true)
+        XCTAssertNil(pinning.autoDismissMilliseconds)
+        XCTAssertEqual(pinning.textEn, "Pinning\u{2026}")
     }
 }

@@ -2,22 +2,25 @@ import AntigravityData
 import SwiftUI
 
 extension ApprovalCheckFailure {
-    func text(_ lang: AppLanguage) -> String {
-        switch self {
-        case .hostUnreachable: return lang.t("Couldn't check: host unreachable", "核对失败：主机连不上")
-        case .signInRequired: return lang.t("Couldn't check: sign in again", "核对失败：请重新登录")
-        case .timedOut: return lang.t("Couldn't check: timed out", "核对失败：连接超时")
-        case .noResult: return lang.t("Couldn't check: no answer yet", "核对失败：主机还没返回结果")
-        case .other: return lang.t("Couldn't check: try again", "核对失败，请重试")
+    func text(_ lang: AppLanguage, computer: String?) -> String {
+        let why: String? = switch self {
+        case .hostUnreachable:
+            PocketIonComputerWords.fill(lang.t("{name} can’t be reached", "连不上 {name}"), computer, lang)
+        case .signInRequired: PocketIonWords.signInNeeded(lang)
+        case .timedOut: lang.t("It took too long", "等待时间过长")
+        case .noResult:
+            PocketIonComputerWords.fill(lang.t("No answer from {name} yet", "{name} 还没有返回结果"), computer, lang)
+        case .other: nil
         }
+        return [PocketIonWords.couldnt(lang.t("check", "核对"), lang), why].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
 extension ApprovalCheckProgress {
     /// One line about an approval whose outcome is not known yet.
-    func text(_ lang: AppLanguage) -> String {
+    func text(_ lang: AppLanguage, computer: String?) -> String {
         if isChecking { return lang.t("Checking approval…", "正在核对审批结果…") }
-        return failure?.text(lang) ?? lang.t("Approval unconfirmed", "审批结果待核对")
+        return failure?.text(lang, computer: computer) ?? lang.t("Approval unconfirmed", "审批结果待核对")
     }
 }
 
@@ -29,7 +32,15 @@ extension AntigravitySessionStore {
         guard state.isConnectionLost else { return nil }
         if !isDeviceNetworkReachable { return PocketIonWords.noNetwork(lang) }
         if isSignInNeeded(hostId: summary.originInstanceUuid) { return PocketIonWords.signInNeeded(lang) }
-        return state == .reconnecting ? PocketIonWords.reconnecting(lang) : lang.t("Host offline", "主机离线")
+        return state == .reconnecting
+            ? PocketIonWords.reconnecting(lang)
+            : PocketIonComputerWords.isOffline(computerName(of: summary, lang), lang)
+    }
+
+    /// What a sentence calls the computer of a conversation in a list. The one in the cloud is called Cloud.
+    func computerName(of summary: CascadeSummary, _ lang: AppLanguage) -> String {
+        if summary.isCloud { return PocketIonWords.cloud(lang) }
+        return resolvedHostName(forInstanceUuid: summary.originInstanceUuid, fallback: summary.originHostName)
     }
 
     /// The sign-in belongs to the relay: a computer on the local network is reached without it.
@@ -53,7 +64,6 @@ struct ApprovalCheckButton: View {
         let isChecking = connectionLost == nil && progress.isChecking
         let canCheck = connectionLost == nil && !isChecking
         Button {
-            AntigravityHaptics.selection()
             Task { await store.requestApprovalCheck(cascadeId) }
         } label: {
             HStack(spacing: PocketIonSpacing.s8) {
@@ -76,7 +86,8 @@ struct ApprovalCheckButton: View {
         if let connectionLost {
             return lang.t("\(connectionLost) · Checks again once connected", "\(connectionLost) · 恢复后自动核对")
         }
-        if progress.isChecking { return progress.text(lang) }
-        return progress.text(lang) + lang.t(" · Check status", " · 核对状态")
+        let said = progress.text(lang, computer: store.openConversationComputerName(lang))
+        if progress.isChecking { return said }
+        return said + lang.t(" · Check status", " · 核对状态")
     }
 }

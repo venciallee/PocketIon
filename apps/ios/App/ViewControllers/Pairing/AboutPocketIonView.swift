@@ -171,7 +171,7 @@ public struct AboutPocketIonView: View {
         PocketIonPageBar(title: lang.t("About", "关于"), keepsButtonsBesideSystemBar: true) {
             AntigravityBackButton(
                 diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                accessibilityLabel: lang.t("Back", "返回"),
+                accessibilityLabel: PocketIonWords.back(lang),
                 accessibilityIdentifier: "btn-about-back"
             ) {
                 if let onBack {
@@ -190,14 +190,13 @@ public struct AboutPocketIonView: View {
             PocketIonWordmarkView(fontSize: 22, weight: .bold)
 
             Button {
-                AntigravityHaptics.selection()
                 let fullVersion = "PocketIon v\(appShortVersion) (\(appBuildNumber))"
                 #if canImport(UIKit)
                 UIPasteboard.general.string = fullVersion
                 #endif
-                store.postActionFeedback(.copied(en: "Copied \(fullVersion)", zh: "已复制：\(fullVersion)"))
+                store.postActionFeedback(.copied(what: fullVersion))
             } label: {
-                Text("Version \(appShortVersion) (\(appBuildNumber))")
+                Text(lang.t("Version \(appShortVersion) (\(appBuildNumber))", "版本 \(appShortVersion) (\(appBuildNumber))"))
                     .pocketIonFont(.subhead, maxPointSize: 18)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .padding(.horizontal, PocketIonSpacing.s10)
@@ -213,7 +212,6 @@ public struct AboutPocketIonView: View {
     private var primaryAboutGroupCard: some View {
         PocketIonGroupedCard {
             Button {
-                AntigravityHaptics.selection()
                 if let onOpenLicenses {
                     onOpenLicenses()
                 } else {
@@ -233,7 +231,6 @@ public struct AboutPocketIonView: View {
             PocketIonInsetDivider()
 
             Button {
-                AntigravityHaptics.selection()
                 if let url = URL(string: PocketIonAppMetadata.privacyPolicyURLString) {
                     openURL(url)
                 }
@@ -251,7 +248,6 @@ public struct AboutPocketIonView: View {
             PocketIonInsetDivider()
 
             Button {
-                AntigravityHaptics.selection()
                 if let url = URL(string: PocketIonAppMetadata.githubRepoURLString) {
                     openURL(url)
                 }
@@ -269,7 +265,6 @@ public struct AboutPocketIonView: View {
             PocketIonInsetDivider()
 
             Button {
-                AntigravityHaptics.selection()
                 if let url = URL(string: PocketIonAppMetadata.supportURLString) {
                     openURL(url)
                 }
@@ -289,7 +284,6 @@ public struct AboutPocketIonView: View {
     private var releaseAndReviewGroupCard: some View {
         PocketIonGroupedCard {
             Button {
-                AntigravityHaptics.selection()
                 if let onOpenFeatures {
                     onOpenFeatures()
                 } else {
@@ -309,7 +303,6 @@ public struct AboutPocketIonView: View {
             PocketIonInsetDivider()
 
             Button {
-                AntigravityHaptics.selection()
                 handleUpdateCheckTap()
             } label: {
                 PocketIonListRow(
@@ -352,7 +345,7 @@ public struct AboutPocketIonView: View {
                     .pocketIonFont(.footnote, maxPointSize: 15)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
             case .failed where didPerformManualCheck:
-                Text(lang.t("Failed", "检查失败") + " · " + PocketIonWords.retry(lang))
+                Text(PocketIonWords.couldnt(lang.t("check", "检查"), lang) + " · " + PocketIonWords.retry(lang))
                     .pocketIonFont(.footnote, maxPointSize: 15)
                     .foregroundStyle(PocketIonAccentSlot.coral.textColor)
             default:
@@ -391,6 +384,7 @@ public struct AboutPocketIonView: View {
         }
         guard !store.isCheckingAppUpdate else { return }
         didPerformManualCheck = true
+        let start = ContinuousClock.now
         Task {
             let result = await store.checkForAppUpdate(
                 currentVersion: appShortVersion,
@@ -398,6 +392,8 @@ public struct AboutPocketIonView: View {
                 iosAppStoreId: PocketIonAppMetadata.configuredAppStoreId(),
                 forceRefresh: true
             )
+            // A check that failed is felt with its toast.
+            if isOpen, result.status != .failed { AntigravityHaptics.ended(worked: true, since: start) }
             switch result.status {
             case .updateAvailable:
                 activeModalSheet = .updateAvailable(result)
@@ -421,6 +417,7 @@ public struct AboutPocketIonView: View {
         let toast = ActionFeedback.failed(
             en: PocketIonWords.couldnt("check for updates", .english) + ". Check your connection.",
             zh: PocketIonWords.couldnt("检查更新", .zhHans) + "，请检查网络连接。",
+            needs: .network,
             retryActionId: "retry_update_check"
         )
         failedCheckToast = toast.id
@@ -576,7 +573,7 @@ public struct AboutFeaturesView: View {
             PocketIonPageBar(title: lang.t("Features & what’s new", "功能介绍"), keepsButtonsBesideSystemBar: true) {
                 AntigravityBackButton(
                     diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    accessibilityLabel: lang.t("Back", "返回"),
+                    accessibilityLabel: PocketIonWords.back(lang),
                     accessibilityIdentifier: "btn-features-back"
                 ) {
                     if let onBack {
@@ -636,7 +633,6 @@ public struct OpenSourceLicensesView: View {
                         PocketIonGroupedCard {
                             ForEach(Array(section.notices.enumerated()), id: \.element.id) { index, notice in
                                 Button {
-                                    AntigravityHaptics.selection()
                                     selectedNotice = notice
                                 } label: {
                                     PocketIonListRow(
@@ -682,7 +678,7 @@ public struct OpenSourceLicensesView: View {
             PocketIonPageBar(title: lang.t("Acknowledgements", "开源许可与致谢"), keepsButtonsBesideSystemBar: true) {
                 AntigravityBackButton(
                     diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    accessibilityLabel: lang.t("Back", "返回"),
+                    accessibilityLabel: PocketIonWords.back(lang),
                     accessibilityIdentifier: "btn-licenses-back"
                 ) {
                     if let onBack {

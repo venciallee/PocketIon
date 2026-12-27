@@ -42,6 +42,7 @@ import dev.antigravity.android.core.ui.components.SheetListScope
 import dev.antigravity.android.core.ui.components.SheetRowLineText
 import dev.antigravity.android.core.ui.components.SheetTab
 import dev.antigravity.android.core.ui.components.tabs
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -57,6 +58,7 @@ import dev.antigravity.shared.model.SheetRowLine
 import dev.antigravity.shared.model.SwarmBoardPayload
 import dev.antigravity.shared.model.SwarmBoardPost
 import dev.antigravity.shared.model.SwarmMemberItem
+import dev.antigravity.shared.model.UeConversationState
 import dev.antigravity.shared.model.UeWords
 
 /** What the swarm belongs to, beside the board itself. */
@@ -141,11 +143,11 @@ private fun SwarmContext(text: String) {
 
 /** How an agent stands. */
 private fun swarmStatusWord(status: CortexStepStatus, language: AppLanguage): String = when (status) {
-    CortexStepStatus.DONE -> language.t("Done", "已完成")
+    CortexStepStatus.DONE -> UeWords.finished(language)
     CortexStepStatus.WAITING, CortexStepStatus.BLOCKED -> UeWords.needsYou(language)
-    CortexStepStatus.ERROR -> language.t("Failed", "失败")
-    CortexStepStatus.CANCELLED -> language.t("Stopped", "已停止")
-    else -> language.t("Running", "运行中")
+    CortexStepStatus.ERROR -> UeConversationState.FAILED.voice(language).orEmpty()
+    CortexStepStatus.CANCELLED -> UeWords.stopped(language)
+    else -> UeConversationState.RUNNING.voice(language).orEmpty()
 }
 
 private fun swarmStatusLine(status: CortexStepStatus, language: AppLanguage): SheetRowLine = SheetRowLine(
@@ -388,7 +390,7 @@ internal fun SwarmWorkerPage(
             if (posts.isEmpty()) {
                 item(key = "none") {
                     SheetWords(
-                        tr("No board posts mentioning @$name yet.", "暂无涉及 @$name 的讨论记录。"),
+                        UeWords.noPostsAbout("@$name", language),
                         LocalPocketIonStyle.current.colors.inkSecondary,
                     )
                 }
@@ -427,7 +429,7 @@ private fun SwarmWorkerButtons(
     }
     Column(verticalArrangement = Arrangement.spacedBy(LocalPocketIonStyle.current.spacing.s12)) {
         PocketIonPrimaryButton(
-            text = tr("Open @$name Conversation", "查看 @$name 对话"),
+            text = tr("Open @$name’s conversation", "查看 @$name 对话"),
             onClick = { onOpenConversation(conversationId) },
             leadingIcon = Icons.Rounded.OpenInNew,
             size = PocketIonButtonSize.REGULAR_48,
@@ -452,6 +454,7 @@ internal fun SwarmBoardPage(
     onSelectMember: (String?) -> Unit,
 ) {
     val language = LocalAppLanguage.current
+    val haptics = rememberAntigravityHaptics()
     val posts = remember(board?.posts, memberFilter) {
         board?.posts.orEmpty().filter { memberFilter == null || it.isAbout(memberFilter) }
     }
@@ -466,8 +469,11 @@ internal fun SwarmBoardPage(
                 tabs = listOf(SheetTab<String?>(null, "swarm-filter-all") { language.t("All", "全部") }) +
                     members.map { member -> SheetTab<String?>(member.name, "swarm-filter-${member.name}") { "@${member.name}" } },
                 selected = memberFilter,
-                // A second tap on an agent shows them all again.
-                onSelect = { name -> onSelectMember(name.takeIf { it != memberFilter }) },
+                // A second tap on an agent shows them all again. The tabs only feel a tap on another one.
+                onSelect = { name ->
+                    if (name != null && name == memberFilter) haptics.changed()
+                    onSelectMember(name.takeIf { it != memberFilter })
+                },
                 tag = "swarm-filter-strip",
             )
         }
@@ -478,7 +484,7 @@ internal fun SwarmBoardPage(
                         if (memberFilter != null) {
                             tr("No posts by or for @$memberFilter.", "没有与 @$memberFilter 相关的讨论记录。")
                         } else {
-                            tr("No board posts yet.", "暂无讨论记录。")
+                            LocalAppLanguage.current.let { UeWords.noneYet(it.t("board posts", "讨论记录"), it) }
                         },
                         LocalPocketIonStyle.current.colors.inkSecondary,
                     )

@@ -70,6 +70,7 @@ import dev.antigravity.android.core.platform.SharedIncomingPayload
 import dev.antigravity.android.core.ui.components.PocketIonOutlinedChip
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -139,6 +140,7 @@ fun AndroidShareIntakeScreen(
     val spacing = style.spacing
     val radii = style.radii
     val type = style.typography
+    val haptics = rememberAntigravityHaptics()
     val scope = rememberCoroutineScope()
 
     val connectionState by coordinator.connectionState.collectAsStateWithLifecycle()
@@ -241,6 +243,7 @@ fun AndroidShareIntakeScreen(
 
     fun submitSharedConversation() {
         if (!canSend) return
+        haptics.sent()
         isSending = true
         val filesToSend = attachments
         val titleCandidate = payload.subject?.trim()?.takeIf { it.isNotEmpty() }
@@ -375,6 +378,7 @@ fun AndroidShareIntakeScreen(
                                 },
                                 onClick = {
                                     val clickedAt = coordinator.deviceSwitchTelemetry.nowMs()
+                                    if (!selected) haptics.changed()
                                     hostMenuExpanded = false
                                     coordinator.selectHostScope(
                                         targetScope = AgentsHostFilterScope.LocalHost(
@@ -416,6 +420,7 @@ fun AndroidShareIntakeScreen(
                             },
                             onClick = {
                                 val clickedAt = coordinator.deviceSwitchTelemetry.nowMs()
+                                if (!isCloudScope) haptics.changed()
                                 hostMenuExpanded = false
                                 coordinator.selectHostScope(
                                     targetScope = AgentsHostFilterScope.AntigravityCloud,
@@ -513,6 +518,7 @@ fun AndroidShareIntakeScreen(
                                 null
                             },
                             onClick = {
+                                if (!isCurrent) haptics.changed()
                                 projectMenuExpanded = false
                                 coordinator.selectProjectForCurrentScope(project.id)
                             },
@@ -558,6 +564,7 @@ fun AndroidShareIntakeScreen(
                                     null
                                 },
                                 onClick = {
+                                    if (!isCurrent) haptics.changed()
                                     branchMenuExpanded = false
                                     selectedBranch = branch
                                 },
@@ -664,6 +671,7 @@ fun AndroidShareIntakeScreen(
             }
 
             // Detached 48x48dp M3 Expressive Squircle Send FAB (`r=16dp`, monochrome `#F4F5F6`/`#08090A`)
+            val sendLabel = UeWords.send(LocalAppLanguage.current)
             Surface(
                 onClick = ::submitSharedConversation,
                 enabled = canSend,
@@ -672,7 +680,7 @@ fun AndroidShareIntakeScreen(
                     .defaultMinSize(minWidth = style.metrics.minTouchTarget, minHeight = style.metrics.minTouchTarget)
                     .semantics {
                         role = Role.Button
-                        contentDescription = "Send"
+                        contentDescription = sendLabel
                     }
                     .testTag("share-btn-send"),
                 shape = RoundedCornerShape(radii.fab),

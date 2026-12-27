@@ -179,6 +179,7 @@ class PickSheetMemoryTest {
         hostId = AutomationLiveHost.HOST_UUID,
         hostName = "MacBook Pro",
         language = AppLanguage.ENGLISH,
+        haptics = HapticsSpy(),
     )
 
     private suspend fun waitUntil(isTrue: () -> Boolean) = withTimeout(10_000) { while (!isTrue()) delay(5) }

@@ -4110,6 +4110,7 @@ extension AntigravitySessionStore {
                 applyRecordedConversationConfig(from: latestCfgStep)
             }
         }
+        noteRequestOnOpening(cascadeId)
         activeRoute = .cascadeChat(cascadeId)
         unreadStreamingStepCount = 0
         isAutoScrollPinnedToBottom = true

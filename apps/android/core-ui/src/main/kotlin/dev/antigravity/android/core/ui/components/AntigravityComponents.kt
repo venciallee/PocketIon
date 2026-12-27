@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -60,6 +61,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -86,6 +91,7 @@ import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 import kotlin.math.ceil
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
@@ -534,7 +540,7 @@ fun HostSwitcherPill(
             }
             Icon(
                 imageVector = LineGlyphs.ChevronDown,
-                contentDescription = tr("Switch host", "切换主机"),
+                contentDescription = UeWords.switchComputer(LocalAppLanguage.current),
                 tint = colors.inkSecondary,
                 modifier = Modifier.size(18.dp),
             )
@@ -777,9 +783,9 @@ private fun MarkdownBlockItem(
                                 else -> Icons.Rounded.CheckBoxOutlineBlank
                             },
                             contentDescription = when {
-                                marker.checked -> "Completed"
-                                marker.inProgress -> "In progress"
-                                else -> "Incomplete"
+                                marker.checked -> UeWords.finished(LocalAppLanguage.current)
+                                marker.inProgress -> tr("In progress", "进行中")
+                                else -> tr("Not done", "未完成")
                             },
                             tint = when {
                                 marker.checked -> colors.statusDone
@@ -953,7 +959,7 @@ private fun MarkdownBlockItem(
                 ) {
                     Icon(
                         imageVector = SolidGlyphs.Puzzle,
-                        contentDescription = tr("Plugin", "插件"),
+                        contentDescription = UeWords.pluginCard(LocalAppLanguage.current),
                         tint = colors.accentPeriwinkle,
                         modifier = Modifier.size(20.dp),
                     )
@@ -1882,12 +1888,15 @@ private fun AnnotatedString.Builder.appendMarkdownInlines(
 
 /**
  * Floating top-center capsule pill overlaid over the chat viewport while loading historical or older messages.
+ * First only a ring, which TalkBack reads as [title], then [title] itself, and [onRetry] once it takes very long.
  */
 @Composable
 fun AntigravityFloatingLoadingPill(
     title: String,
+    showsTitle: Boolean,
     modifier: Modifier = Modifier,
     animated: Boolean = true,
+    onRetry: (() -> Unit)? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -1907,19 +1916,46 @@ fun AntigravityFloatingLoadingPill(
         shadowElevation = if (style.profile.supportsSurfaceBlur) spacing.s6 else spacing.s4,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = spacing.s14, vertical = spacing.s8),
+            modifier = Modifier.padding(horizontal = if (showsTitle) spacing.s14 else spacing.s8),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s8),
         ) {
-            PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp, animated = animated)
-            Text(
-                text = title,
-                style = style.typography.secondary.copy(fontWeight = FontWeight.Medium),
-                color = colors.inkBody,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
+            PocketIonBrandRingSpinner(
+                modifier = Modifier.padding(vertical = spacing.s8),
+                size = UeSpec.Ring.INLINE.dp,
+                label = title.takeUnless { showsTitle },
+                animated = animated,
             )
+            if (showsTitle) {
+                Text(
+                    text = title,
+                    style = style.typography.secondary.copy(fontWeight = FontWeight.Medium),
+                    color = colors.inkBody,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+            if (onRetry != null) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .heightIn(min = style.metrics.minTouchTarget)
+                        .clickable(role = Role.Button, onClick = onRetry)
+                        .padding(horizontal = spacing.s8)
+                        .testTag("btn-pill-retry"),
+                ) {
+                    Text(
+                        text = UeWords.retry(LocalAppLanguage.current),
+                        style = style.typography.secondary.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.slotIonBlueText,
+                        maxLines = 1,
+                    )
+                }
+            }
         }
     }
 }

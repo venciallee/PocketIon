@@ -715,12 +715,10 @@ public final class WatchAppStore {
     public func selectDevice(_ device: WatchDeviceSnapshot) {
         if !isVerificationMode && homeLinkState.isPhoneLevelBreak {
             showToast(homeLinkState.shortWords(language) ?? PocketIonWords.noIPhone(language))
-            WatchHaptics.failure()
             return
         }
         guard device.isOnline else {
             showToast(PocketIonWords.isOffline(device.name, language))
-            WatchHaptics.failure()
             return
         }
         snapshot.showsAllHosts = false
@@ -758,7 +756,6 @@ public final class WatchAppStore {
     public func selectAllHosts() {
         if !isVerificationMode && homeLinkState.isPhoneLevelBreak {
             showToast(homeLinkState.shortWords(language) ?? PocketIonWords.noIPhone(language))
-            WatchHaptics.failure()
             return
         }
         snapshot.showsAllHosts = true
@@ -794,7 +791,6 @@ public final class WatchAppStore {
     public func proceedPlan(cascadeId: String, artifact: WatchArtifactSummarySnapshot) {
         let link = linkState(for: session(for: cascadeId))
         if !isVerificationMode && link.isBlockedForApproval {
-            WatchHaptics.failure()
             showToast(link.blockedWords(language) ?? PocketIonWords.needsIPhoneToApprove(language))
             return
         }
@@ -857,13 +853,11 @@ public final class WatchAppStore {
     /// live end-to-end path is up, AND Watch is unlocked on wrist.
     public func acceptAllChanges(for cascadeId: String) {
         if let changes = session(for: cascadeId)?.changes, !changes.canAcceptAllOnWatch {
-            WatchHaptics.failure()
             openOnPhone(cascadeId: cascadeId, target: .changes)
             return
         }
         let link = linkState(for: session(for: cascadeId))
         if !isVerificationMode && link.isBlockedForApproval {
-            WatchHaptics.failure()
             showToast(link.blockedWords(language) ?? PocketIonWords.needsIPhoneToApprove(language))
             return
         }
@@ -1486,6 +1480,11 @@ public final class WatchAppStore {
         }
 
         if hasSyncedFromPhone {
+            let asksNow = mergedSnapshot.sessions.contains {
+                $0.status == .waitingApproval && previousById[$0.cascadeId].map { $0.status != .waitingApproval } == true
+            }
+            // Not into a recording: the microphone would hear it.
+            if asksNow, isSceneActive, !voice.isSpeaking { WatchHaptics.notification() }
             say(WatchSpokenStatus.news(from: snapshot.sessions, to: mergedSnapshot.sessions, mergedSnapshot.language))
         }
         self.hasSyncedFromPhone = true

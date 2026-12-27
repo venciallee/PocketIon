@@ -120,7 +120,7 @@ class HostCapabilityRegistryAndCompatTest {
             profile.userFacingUnsupportedMessage(HostCapability.TURN_DIFF),
         )
         assertEquals(
-            "文件变更需要 Antigravity $needed 或更高版本。MacBook Pro 上是 2.31.0。",
+            "变更文件需要 Antigravity $needed 或更高版本。MacBook Pro 上是 2.31.0。",
             profile.userFacingUnsupportedMessage(HostCapability.TURN_DIFF, AppLanguage.ZH_HANS, computer = "MacBook Pro"),
         )
         assertEquals(

@@ -13,7 +13,8 @@ public final class NotificationCoordinator: NSObject {
 
     private var deliveredEventIds: Set<String> = []
     private weak var attachedStore: AntigravitySessionStore?
-    private var categoriesRegistered: Bool = false
+    /// The language the buttons of a request were given to the system in.
+    private var registeredLanguage: AppLanguage?
     private var hasAttemptedContextualAuthorization: Bool = false
 
     private override init() {
@@ -45,26 +46,35 @@ public final class NotificationCoordinator: NSObject {
         registerApprovalCategoryIfNeeded()
     }
 
+    private var language: AppLanguage {
+        let isChinese = SharedAppGroupLanguageStore.resolveIsChinese(
+            explicitLanguageTag: attachedStore?.appearancePreferences.language.rawValue
+        )
+        return isChinese ? .zhHans : .english
+    }
+
+    /// Before every request that is shown: the system keeps the words of the buttons, and the language can change.
     public func registerApprovalCategoryIfNeeded() {
-        guard !categoriesRegistered else { return }
-        categoriesRegistered = true
+        let lang = language
+        guard registeredLanguage != lang else { return }
+        registeredLanguage = lang
         #if canImport(UserNotifications) && os(iOS)
         let allowAction = UNNotificationAction(
             identifier: WatchConnectivityCodec.allowActionIdentifier,
-            title: "Allow",
+            title: PocketIonWords.allow(lang),
             options: [.authenticationRequired]
         )
         let denyAction = UNNotificationAction(
             identifier: WatchConnectivityCodec.denyActionIdentifier,
-            title: "Deny",
+            title: PocketIonWords.deny(lang),
             options: [.destructive]
         )
         let replyVoiceAction = UNTextInputNotificationAction(
             identifier: WatchConnectivityCodec.replyVoiceActionIdentifier,
-            title: "Reply by voice",
+            title: lang.t("Reply by voice", "语音回复"),
             options: [],
-            textInputButtonTitle: "Send",
-            textInputPlaceholder: "Speak instruction…"
+            textInputButtonTitle: PocketIonWords.send(lang),
+            textInputPlaceholder: lang.t("Say what to do…", "说说要做什么…")
         )
         let approvalCategory = UNNotificationCategory(
             identifier: WatchConnectivityCodec.approvalNotificationCategory,
@@ -131,7 +141,7 @@ public final class NotificationCoordinator: NSObject {
 
         var info: [String: Any] = ["cascadeId": event.cascadeId]
         if isApproval {
-            let isZh = Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true
+            let lang = language
             content.categoryIdentifier = WatchConnectivityCodec.approvalNotificationCategory
             info["cascadeTitle"] = summary?.title ?? event.title
             info["stepIndex"] = waitingStep?.stepIndex ?? max(1, event.stepIndex)
@@ -141,21 +151,23 @@ public final class NotificationCoordinator: NSObject {
             }
             info["totalSteps"] = max(event.totalSteps, summary?.totalSteps ?? 1, waitingStep?.stepIndex ?? 1)
             let permSpec = waitingStep?.effectiveRequestedInteraction?.permission
-            let language = activeStore?.appearancePreferences.language ?? (isZh ? .zhHans : .english)
             let wholeCommand = WatchAskProjector.command(in: waitingStep)
-            let ask = WatchAskProjector.ask(in: waitingStep, language)
+            let ask = WatchAskProjector.ask(in: waitingStep, lang)
             let lowerPermAction = permSpec?.action.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
             let dynamicPromptTitle: String = {
                 if let desc = permSpec?.actionDescription?.trimmingCharacters(in: .whitespacesAndNewlines), !desc.isEmpty {
                     return desc
                 }
                 if lowerPermAction == "execute_url" {
-                    return isZh ? "允许在此网址执行操作？" : "Allow executing actions on this URL?"
+                    return lang.t("Allow executing actions on this URL?", "允许在此网址执行操作？")
                 }
-                if wholeCommand != nil || lowerPermAction == "command" || lowerPermAction == "unsandboxed" {
-                    return isZh ? "确认执行命令？" : "Run this command?"
+                if lowerPermAction == "unsandboxed" {
+                    return lang.t("Allow running outside sandbox?", "允许在沙箱外运行此命令？")
                 }
-                return ask?.question ?? (isZh ? "需要你的审批" : "Approval required")
+                if wholeCommand != nil || lowerPermAction == "command" {
+                    return PocketIonWords.runThisCommand(lang)
+                }
+                return ask?.question ?? PocketIonConversationState.needsYou.word(lang) ?? ""
             }()
             info["promptTitle"] = dynamicPromptTitle
             if let wholeCommand {
@@ -195,8 +207,20 @@ public final class NotificationCoordinator: NSObject {
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 0.5, repeats: false)
         let request = UNNotificationRequest(identifier: event.id, content: content, trigger: trigger)
         UNUserNotificationCenter.current().add(request)
+        if event.isApproval, activeStore?.isAppInForeground == true { feelRequestWithoutSound() }
         #endif
     }
+
+    #if canImport(UserNotifications) && os(iOS)
+    /// In the open app a notification with a sound can be felt already. One that may not show, or has no sound, can't.
+    private func feelRequestWithoutSound() {
+        Task {
+            let settings = await UNUserNotificationCenter.current().notificationSettings()
+            guard settings.authorizationStatus != .authorized || settings.soundSetting != .enabled else { return }
+            AntigravityHaptics.needsYou()
+        }
+    }
+    #endif
 
     public func deliverIfNeeded(
         event: (id: String, title: String, body: String, cascadeId: String)?,
@@ -253,17 +277,19 @@ public final class NotificationCoordinator: NSObject {
     /// Tells the user that a background Allow / Deny was not sent, so it never fails silently.
     private func deliverApprovalNotSentNotice(cascadeId: String) {
         #if canImport(UserNotifications) && os(iOS)
-        let isZh = Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true
+        let lang = language
         let content = UNMutableNotificationContent()
-        content.title = isZh ? "操作未发送" : "Decision not sent"
+        content.title = lang.t("Decision not sent", "操作未发送")
         if attachedStore?.isCloudReauthRequired == true {
-            content.body = isZh
-                ? "Google 登录已过期。打开应用重新登录后再决定。"
-                : "Your Google sign-in expired. Open the app, sign in again, then decide."
+            content.body = lang.t(
+                "Your Google sign-in expired. Open the app, sign in again, then decide.",
+                "Google 登录已过期。打开应用重新登录后再决定。"
+            )
         } else {
-            content.body = isZh
-                ? "这条请求可能已变化，或暂时无法确认。打开对话查看后再决定。"
-                : "This request may have changed or could not be confirmed. Open the conversation to review it."
+            content.body = lang.t(
+                "This request may have changed or could not be confirmed. Open the conversation to review it.",
+                "这条请求可能已变化，或暂时无法确认。打开对话查看后再决定。"
+            )
         }
         content.sound = .default
         content.userInfo = ["cascadeId": cascadeId]

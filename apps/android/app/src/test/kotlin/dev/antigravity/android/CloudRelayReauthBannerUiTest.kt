@@ -1,16 +1,23 @@
 package dev.antigravity.android
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.home.AgentsHomeScreen
 import dev.antigravity.android.ui.home.shouldShowHomeCloudReauthBanner
+import dev.antigravity.android.ui.pairing.SettingsAndCustomizationsScreen
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.domain.InMemoryProjectionStorage
@@ -187,13 +194,23 @@ class CloudRelayReauthBannerUiTest {
             }
             assertTrue(coordinator.connectionState.value.requiresCloudSignIn)
 
+            var isSettingsOpen by mutableStateOf(false)
+            var signInCount = 0
             composeRule.setContent {
                 AntigravityTheme(darkTheme = false) {
-                    AgentsHomeScreen(
-                        coordinator = coordinator,
-                        onOpenSidebar = {},
-                        onOpenConversation = {},
-                    )
+                    if (isSettingsOpen) {
+                        SettingsAndCustomizationsScreen(
+                            coordinator = coordinator,
+                            onOpenPairing = {},
+                            onSignInToGoogle = { signInCount++ },
+                        )
+                    } else {
+                        AgentsHomeScreen(
+                            coordinator = coordinator,
+                            onOpenSidebar = {},
+                            onOpenConversation = {},
+                        )
+                    }
                 }
             }
 
@@ -223,6 +240,20 @@ class CloudRelayReauthBannerUiTest {
             }
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("home-google-reauth-banner").assertIsDisplayed()
+
+            // Trying the computer again would not help there: the one button signs in.
+            isSettingsOpen = true
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("row-settings-hosts").performScrollTo().performClick()
+            composeRule.waitUntil(5_000L) {
+                composeRule.onAllNodesWithText("Sign in to Google").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("Google sign-in expired").assertIsDisplayed()
+            composeRule.onNodeWithText("Sign in to Google").performClick()
+            composeRule.waitForIdle()
+            assertEquals(1, signInCount)
+            isSettingsOpen = false
+            composeRule.waitForIdle()
 
             rejectListWith401 = false
             runBlocking {

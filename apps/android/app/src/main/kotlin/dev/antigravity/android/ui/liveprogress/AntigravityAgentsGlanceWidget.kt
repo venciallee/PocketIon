@@ -62,9 +62,11 @@ import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
 import dev.antigravity.android.ui.time.PageNow
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeSummary
+import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.UeConversationState
 import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.conversationState
 import dev.antigravity.shared.model.hasGreyMark
 import kotlin.math.roundToInt
@@ -150,7 +152,7 @@ internal fun buildGlanceWidgetPresentation(
         val state = summary.conversationState(isConnected = online)
         glanceRow(
             cascadeId = summary.cascadeId,
-            title = summary.title.ifBlank { language.t("Conversation", "对话") },
+            title = summary.title.ifBlank { UeWords.conversation(language) },
             state = state,
             isGrey = state.hasGreyMark(isConnected = online),
             stepRatio = if (summary.totalSteps > 0) {
@@ -171,8 +173,7 @@ internal fun buildGlanceWidgetPresentation(
     val offlineHost = if (allOffline) {
         ordered.firstOrNull()?.let { first ->
             val host = first.originHostName?.takeIf { it.isNotBlank() }
-                ?: fallbackHostName?.takeIf { it.isNotBlank() }
-                ?: language.t("Computer", "电脑")
+                ?: fallbackHostName
             offlineLine(host, offlineSinceMs(first), now, language)
         }
     } else {
@@ -201,19 +202,19 @@ private fun glanceRow(
     isFailure: Boolean,
     language: AppLanguage,
 ): GlanceWidgetRowModel {
-    val cloud = language.t("Cloud", "云端")
-    val host = hostName ?: if (isCloud) cloud else language.t("Computer", "电脑")
+    val cloud = UeWords.cloud(language)
+    val host = if (isCloud) cloud else ComputerWords.label(hostName, language)
     val (compactSubtitle, trailingLabel) = when {
-        isGrey -> offlineLine(host, offlineSinceMs, now, language) to now.ago(offlineSinceMs, language).orEmpty()
-        state == UeConversationState.NEEDS_YOU -> state.word(language).orEmpty() to language.t("Review", "审批")
+        isGrey -> offlineLine(if (isCloud) cloud else hostName, offlineSinceMs, now, language) to now.ago(offlineSinceMs, language).orEmpty()
+        state == UeConversationState.NEEDS_YOU -> state.word(language).orEmpty() to UeWords.review(language)
         state == UeConversationState.RUNNING -> {
-            val progress = stepRatio ?: language.t("Running", "运行中")
+            val progress = stepRatio ?: UeConversationState.RUNNING.voice(language).orEmpty()
             val place = if (isCloud) cloud else host.takeIf { stepRatio != null }
             listOfNotNull(progress, place).joinToString(" · ") to progress
         }
         // Opening a failed conversation puts the dot out. It still didn't get done.
         isFailure -> UeConversationState.FAILED.word(language).orEmpty().let { it to it }
-        else -> (state.word(language) ?: language.t("Done", "已完成")).let { it to it }
+        else -> (state.word(language) ?: UeWords.finished(language)).let { it to it }
     }
     return GlanceWidgetRowModel(
         cascadeId = cascadeId,
@@ -225,8 +226,8 @@ private fun glanceRow(
     )
 }
 
-private fun offlineLine(host: String, sinceMs: Long?, now: PageNow, language: AppLanguage): String =
-    now.after(language.t("$host offline", "$host 离线"), sinceMs, language)
+private fun offlineLine(host: String?, sinceMs: Long?, now: PageNow, language: AppLanguage): String =
+    now.after(ComputerWords.isOffline(host, language), sinceMs, language)
 
 /** The word of a state that has a dot is in the dot's colour. Everything else is quiet. */
 internal fun UeConversationState.widgetInk(colors: AntigravityExtendedColors): Color =
@@ -483,7 +484,7 @@ internal fun AntigravityGlanceWide4x2(presentation: GlanceWidgetPresentation) {
             ) {
                 Image(
                     provider = ImageProvider(plusIcon),
-                    contentDescription = presentation.language.t("New conversation", "新建对话"),
+                    contentDescription = UeWords.newConversation(presentation.language),
                     modifier = GlanceModifier.size(18.dp),
                 )
             }
@@ -504,7 +505,7 @@ internal fun AntigravityGlanceWide4x2(presentation: GlanceWidgetPresentation) {
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Text(
-                    text = presentation.language.t("Tap + to start a conversation", "轻点 + 开始对话"),
+                    text = presentation.language.t("Tap + to start a conversation", "点击 + 开始对话"),
                     style = TextStyle(
                         color = ColorProvider(colors.inkSecondary),
                         fontSize = 14.sp,

@@ -189,7 +189,7 @@ struct HomeBranchPickerSheet: View {
                 }
             }
             .tint(AntigravityTheme.switchOn)
-            .sensoryFeedback(.selection, trigger: createsWorktree)
+            .onChange(of: createsWorktree) { _, _ in AntigravityHaptics.changed() }
             .accessibilityIdentifier("home-branch-new-worktree-toggle")
             .pocketIonSheetRow(hasIcon: false)
         }
@@ -377,7 +377,7 @@ private struct HomeBranchRow: View {
 
     var body: some View {
         Button {
-            if !isChosen { AntigravityHaptics.selection() }
+            if !isChosen { AntigravityHaptics.changed() }
             onSelect()
         } label: {
             AtPageNow { row(at: $0) }

@@ -308,7 +308,7 @@ internal struct MarkdownTableCardView: View {
                 MarkdownTableFullScreenPresentation(
                     written: table,
                     shown: shown,
-                    title: title ?? lang.t("Table", "表格"),
+                    title: title ?? PocketIonWords.table(lang),
                     zoomSource: PocketIonZoomSource(id: Self.tableZoomSourceID, namespace: tableZoomNamespace)
                 )
             )
@@ -346,7 +346,7 @@ internal struct MarkdownTableCardView: View {
                 Button {
                     MarkdownClipboardHelper.copyText(table.plainText)
                 } label: {
-                    Label(lang.t("Copy table", "拷贝表格"), systemImage: "doc.on.doc")
+                    Label(lang.t("Copy table", "复制表格"), systemImage: "doc.on.doc")
                 }
             }
             .accessibilityElement(children: .contain)
@@ -358,7 +358,7 @@ internal struct MarkdownTableCardView: View {
             } else {
                 tableContent
                     .fullScreenCover(isPresented: $showsWholeTable) {
-                        MarkdownTableFullScreenView(written: table, shown: layout.shown, title: title ?? lang.t("Table", "表格"))
+                        MarkdownTableFullScreenView(written: table, shown: layout.shown, title: title ?? PocketIonWords.table(lang))
                             .pocketIonZoomTransitionDestination(sourceID: Self.tableZoomSourceID, in: tableZoomNamespace)
                     }
                     .pocketIonCoverFadesUnderReduceMotion(value: showsWholeTable)

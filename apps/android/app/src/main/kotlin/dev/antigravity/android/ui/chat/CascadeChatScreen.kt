@@ -1,7 +1,6 @@
 package dev.antigravity.android.ui.chat
 
 import android.os.SystemClock
-import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -87,7 +86,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -97,10 +95,8 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.AnnotatedString
@@ -154,6 +150,8 @@ import dev.antigravity.android.core.ui.components.rememberPocketIonLoadingState
 import dev.antigravity.android.core.ui.components.spokenAs
 import dev.antigravity.android.core.ui.components.toastGround
 import dev.antigravity.android.core.ui.components.tonalFillOnCard
+import dev.antigravity.android.core.ui.haptics.ended
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.antigravityInteractiveScrollDismissIme
@@ -162,8 +160,10 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.ApprovalCheckButton
+import dev.antigravity.android.ui.answerWaitingStep
 import dev.antigravity.android.ui.awaitedComputer
 import dev.antigravity.android.ui.connectionLostText
+import dev.antigravity.android.ui.hasAnswerFailed
 import dev.antigravity.android.ui.rememberIsHostLossTooShortToShow
 import dev.antigravity.android.ui.rememberPageRetry
 import dev.antigravity.android.ui.rememberShownHostStatus
@@ -193,6 +193,7 @@ import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.ForkConversationTarget
 import dev.antigravity.shared.model.InteractionDecision
+import dev.antigravity.shared.model.LoadingPhase
 import dev.antigravity.shared.model.MessageDeliveryStrategy
 import dev.antigravity.shared.model.MissingSkill
 import dev.antigravity.shared.model.NewPageMiddle
@@ -209,7 +210,9 @@ import dev.antigravity.shared.model.SlashCommandExecutionKind
 import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.StepDisplayPathFormatter
 import dev.antigravity.shared.model.StepInterval
+import dev.antigravity.shared.model.StoredErrorWords
 import dev.antigravity.shared.model.TopBarPolicy
+import dev.antigravity.shared.model.UeConversationState
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.UeWords
@@ -235,6 +238,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -720,7 +724,7 @@ fun CascadeChatScreen(
     val unsentPage = activePendingDraft ?: coordinator.openUnsentConversation(activeCascadeId)
     val rawTitle = unsentPage?.barTitle(LocalAppLanguage.current)
         ?: activeSummary?.let { coordinator.displayTitleForSummary(it) }
-        ?: if (coordinator.isVerificationMode) "Add rate limiter" else tr("Conversation", "对话")
+        ?: if (coordinator.isVerificationMode) "Add rate limiter" else UeWords.conversation(LocalAppLanguage.current)
     val headerTitle = if (rawTitle == "Add rate limiter to /transfers") "Add rate limiter" else rawTitle
     val rawHostLabel = activePendingDraft?.originHostName
         ?: activeSummary?.originHostName
@@ -741,12 +745,15 @@ fun CascadeChatScreen(
         !coordinator.isVerificationMode &&
         (connectionState.hasPairedBackend || connectionState.isConnected) &&
         (!connectionState.isDeviceNetworkReachable || !isActiveSessionHostOnline)
-    val unsentPageHostName = if (resolvedIsCloud) UeWords.cloud(LocalAppLanguage.current) else cleanHostLabel
+    // For sentences: they say "your computer" when it has no name.
+    val hostNameInSentences = if (resolvedIsCloud) UeWords.cloud(LocalAppLanguage.current) else cleanHostLabel
+    val isCloudRelay = connectionState.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
+    val computerLabel = ComputerWords.label(hostNameInSentences, LocalAppLanguage.current)
     val shownHostStatus = rememberShownHostStatus(coordinator)
     val isHostLossTooShortToShow = rememberIsHostLossTooShortToShow(coordinator)
     val unsentPageHostStatus = {
         val id = unsentPage?.originInstanceUuid ?: connectionState.activeHost?.instanceId.orEmpty()
-        val computer = if (resolvedIsCloud) AgentsHostFilterScope.AntigravityCloud else AgentsHostFilterScope.LocalHost(id, unsentPageHostName)
+        val computer = if (resolvedIsCloud) AgentsHostFilterScope.AntigravityCloud else AgentsHostFilterScope.LocalHost(id, computerLabel)
         shownHostStatus(computer).forUnsentPage(
             isSendBlocked = isUnsentPageSendBlocked,
             isTooShortToShow = isHostLossTooShortToShow(computer),
@@ -811,14 +818,7 @@ fun CascadeChatScreen(
         connectionState.isConnecting -> UeWords.connecting(LocalAppLanguage.current)
         else -> UeWords.offline(LocalAppLanguage.current)
     }
-    val effectiveHeaderHostLabel = listOfNotNull(
-        headerHostState,
-        when {
-            !resolvedIsCloud -> cleanHostLabel
-            connectionState.hasPairedBackend || connectionState.isConnected -> "Antigravity"
-            else -> "Cloud"
-        },
-    ).joinToString(" · ")
+    val effectiveHeaderHostLabel = listOfNotNull(headerHostState, computerLabel).joinToString(" · ")
     val fallbackProjectSlug = workspaceState.projects.firstOrNull { it.id == workspaceState.selectedProjectId }?.id
         ?: syncProjects.firstOrNull { it.id == workspaceState.selectedProjectId }?.id
         ?: if (coordinator.isVerificationMode) "ledger-svc" else dev.antigravity.shared.model.AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME
@@ -891,7 +891,6 @@ fun CascadeChatScreen(
     var renameDraftTitle by remember(activeCascadeId) { mutableStateOf("") }
     var isDockedApprovalExpanded by remember(activeCascadeId) { mutableStateOf(false) }
     val clipboardManager = LocalClipboardManager.current
-    val headerHaptics = LocalHapticFeedback.current
     LaunchedEffect(activeCascadeId) {
         voiceController.stopRecording()
     }
@@ -988,6 +987,33 @@ fun CascadeChatScreen(
         }
     }
 
+    val haptics = rememberAntigravityHaptics()
+
+    FailedMessageHaptic(activeCascadeId, chatState.lastFailedSendByCascadeId[activeCascadeId])
+
+    /** Opens the copy. A toast says that it failed, and is felt itself. */
+    fun fork(atStepIndex: Int, target: ForkConversationTarget) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val askedAtMs = SystemClock.elapsedRealtime()
+            val copyId = try {
+                coordinator.forkConversation(
+                    cascadeId = activeCascadeId,
+                    forkAtStepIndex = atStepIndex,
+                    target = target,
+                    isCloudOverride = resolvedIsCloud,
+                    instanceUuidOverride = activeSummary?.originInstanceUuid,
+                )?.newCascadeId?.takeIf { it.isNotBlank() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Surfaced via chatStore.stepLoadErrorText
+                null
+            } ?: return@launch
+            haptics.ended(hasWorked = true, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
+            onOpenConversation(copyId)
+        }
+    }
+
     fun dispatchWaitingInteractionDecision(
         step: CascadeStep,
         decision: InteractionDecision,
@@ -1014,22 +1040,24 @@ fun CascadeChatScreen(
 
         if (chatState.isSubmittingApproval(activeCascadeId, step)) return
         coordinator.chatStore.clearStepLoadError()
+        val askedAtMs = SystemClock.elapsedRealtime()
+        // What is said in words was felt when it was sent.
+        val isPlainAnswer = decision !is InteractionDecision.AnswerQuestion && trimmedFeedback == null
         effectiveSendScope.launch {
             var approvalFailed = false
+            var isFelt = false
             try {
-                coordinator.resolveWaitingInteraction(
-                    cascadeId = activeCascadeId,
-                    stepIndex = step.stepIndex,
-                    decision = decision,
-                    workspaceUri = activeSummary?.workspaceUri,
-                    instanceUuidOverride = activeSummary?.originInstanceUuid,
-                    stepOverride = step,
-                )
+                isFelt = coordinator.answerWaitingStep(activeCascadeId, step, decision, activeSummary) && isPlainAnswer
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
                 approvalFailed = true
+                isFelt = coordinator.hasAnswerFailed(activeCascadeId)
                 // CascadeChatDomainStore rolls back step status and sets stepLoadErrorText = "Approval failed: ..."
+            }
+            val isStillOpen = scope.isActive && coordinator.chatState.value.activeCascadeId == activeCascadeId
+            if (isStillOpen && isFelt) {
+                haptics.ended(hasWorked = !approvalFailed, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
             }
             if (!approvalFailed) {
                 if (trimmedFeedback != null && activeCascadeId.isNotBlank()) {
@@ -1645,11 +1673,6 @@ fun CascadeChatScreen(
             turnFoldRevision += 1
         }
     }
-    val offlineReconnectingHostLabel = if (resolvedIsCloud) {
-        tr("Antigravity Cloud", "Antigravity 云端")
-    } else {
-        cleanHostLabel
-    }
     val isBrandNewEmptyTopLevel = activeCascadeId.startsWith("cascade-new-") ||
         (activeSummary == null && chatState.activeSteps.isEmpty()) ||
         (activeSummary != null &&
@@ -1708,7 +1731,6 @@ fun CascadeChatScreen(
                             },
                             isSheetOpen = isHostInfoPopoverVisible,
                             onPlaceClick = {
-                                headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 isHostInfoPopoverVisible = !isHostInfoPopoverVisible
                             },
                         )
@@ -1761,7 +1783,7 @@ fun CascadeChatScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.MoreVert,
-                                        contentDescription = tr("More options", "更多操作"),
+                                        contentDescription = UeWords.moreOptions(lang),
                                         tint = colors.inkReading,
                                         modifier = Modifier.size(style.iconSizes.androidBar),
                                     )
@@ -1804,49 +1826,24 @@ fun CascadeChatScreen(
                                     menuTestTag = "chat-more-menu",
                                     offset = DpOffset(x = (-8).dp, y = 0.dp),
                                     onOverview = {
-                                        headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onOpenOverview()
                                     },
                                     onPinToggle = {
-                                        headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         coordinator.toggleConversationPinned(activeCascadeId)
                                     },
                                     onRename = {
                                         renameDraftTitle = rawTitle
                                         isRenameDialogVisible = true
                                     },
-                                    onFork = { target ->
-                                        val forkStep = latestForkableStep ?: return@ConversationMenuDropdown
-                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                            try {
-                                                val result = coordinator.forkConversation(
-                                                    cascadeId = activeCascadeId,
-                                                    forkAtStepIndex = forkStep.stepIndex,
-                                                    target = target,
-                                                    isCloudOverride = resolvedIsCloud,
-                                                    instanceUuidOverride = activeSummary?.originInstanceUuid,
-                                                )
-                                                if (result != null && result.newCascadeId.isNotBlank()) {
-                                                    onOpenConversation(result.newCascadeId)
-                                                }
-                                            } catch (e: CancellationException) {
-                                                throw e
-                                            } catch (_: Throwable) {
-                                                // Surfaced via chatStore.stepLoadErrorText
-                                            }
-                                        }
-                                    },
+                                    onFork = { target -> latestForkableStep?.let { fork(it.stepIndex, target) } },
                                     onBackgroundTasks = {
-                                        headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onOpenActivityCenter()
                                     },
                                     onCopyId = {
                                         clipboardManager.setText(AnnotatedString(activeCascadeId))
-                                        headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         coordinator.notifyConversationIdCopied(activeCascadeId)
                                     },
                                     onArchiveToggle = {
-                                        headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         coordinator.setConversationArchived(activeCascadeId, isArchived = !isArchived)
                                     },
                                     onDelete = {
@@ -1894,15 +1891,15 @@ fun CascadeChatScreen(
                 if (chatState.isForkingConversation) {
                     val progressText = when (chatState.forkProgressTarget) {
                         ForkConversationTarget.NEW_WORKTREE -> tr(
-                            "Creating git worktree for the forked conversation...",
-                            "正在为分叉对话创建 Git Worktree…",
+                            "Creating a worktree for the forked conversation…",
+                            "正在为分叉对话创建 Worktree…",
                         )
                         ForkConversationTarget.NEW_WORKSPACE -> tr(
-                            "Creating workspace for the forked conversation...",
-                            "正在为分叉对话创建工作区…",
+                            "Creating a project for the forked conversation…",
+                            "正在为分叉对话创建项目…",
                         )
                         else -> tr(
-                            "Creating the forked conversation...",
+                            "Creating the forked conversation…",
                             "正在创建分叉对话…",
                         )
                     }
@@ -1954,7 +1951,7 @@ fun CascadeChatScreen(
                 ) {
                     DesktopCompatBanner(
                         assessment = compatAssessment,
-                        hostName = connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() } ?: tr("Desktop", "桌面端"),
+                        hostName = ComputerWords.label(connectionState.activeHost?.hostname, lang),
                         lang = LocalAppLanguage.current,
                         onOpenGuide = { showCompatGuideSheet = true },
                         onRetry = {
@@ -1990,10 +1987,8 @@ fun CascadeChatScreen(
                                 )
                             },
                         ) {
-                            PocketIonTextActionButton(
-                                text = tr("Dismiss", "关闭"),
+                            ChatBannerCloseButton(
                                 onClick = { coordinator.dismissForkWarning() },
-                                horizontalPadding = style.spacing.s8,
                                 modifier = Modifier.testTag("chat-fork-warning-dismiss"),
                             )
                         }
@@ -2029,7 +2024,7 @@ fun CascadeChatScreen(
                     ) {
                         ChatBannerContent(
                             text = missingSkill?.let { UeWords.couldntFind(it, lang) }
-                                ?: chatState.stepLoadErrorText.orEmpty(),
+                                ?: StoredErrorWords.line(chatState.stepLoadErrorText, hostNameInSentences, lang, isCloudRelay),
                             textColor = colors.statusError,
                             mark = {
                                 Box(
@@ -2041,7 +2036,7 @@ fun CascadeChatScreen(
                             },
                         ) {
                             PocketIonTextActionButton(
-                                text = if (missingSkill != null) UeWords.edit(lang) else tr("Retry", "重试"),
+                                text = if (missingSkill != null) UeWords.edit(lang) else UeWords.retry(lang),
                                 onClick = {
                                     if (missingSkill != null) {
                                         editFailedSend()
@@ -2070,8 +2065,7 @@ fun CascadeChatScreen(
                                     if (missingSkill != null) "chat-inline-error-edit" else "chat-inline-error-retry",
                                 ),
                             )
-                            PocketIonTextActionButton(
-                                text = tr("Dismiss", "关闭"),
+                            ChatBannerCloseButton(
                                 onClick = {
                                     if (hasFailedSend) {
                                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -2090,7 +2084,6 @@ fun CascadeChatScreen(
                                         coordinator.chatStore.clearStepLoadError()
                                     }
                                 },
-                                horizontalPadding = style.spacing.s8,
                                 modifier = Modifier.testTag("chat-inline-error-dismiss"),
                             )
                         }
@@ -2136,7 +2129,8 @@ fun CascadeChatScreen(
                         },
                         queueCountLabel = pendingAskQueueCountLabel,
                         isSubmitting = chatState.isSubmittingApproval(activeCascadeId, waitingForDock),
-                        failureMessage = chatState.approvalFailureMessage(activeCascadeId, waitingForDock),
+                        failureMessage = chatState.approvalFailureMessage(activeCascadeId, waitingForDock)
+                            ?.let { StoredErrorWords.unanswered(it, hostNameInSentences, lang, isCloudRelay) },
                         modifier = Modifier.padding(start = style.spacing.screenHorizontal, end = style.spacing.screenHorizontal, top = 8.dp, bottom = 4.dp),
                     )
                 }
@@ -2147,7 +2141,7 @@ fun CascadeChatScreen(
                         draft = unsentPage,
                         selectableProjects = draftSelectableProjects,
                         pairedLocalHosts = pairedLocalHosts,
-                        hostName = unsentPageHostName,
+                        hostName = computerLabel,
                         pickedHostStatus = unsentPageHostStatus(),
                         hostStatus = { host -> shownHostStatus(AgentsHostFilterScope.LocalHost(host.instanceId, host.hostname)) },
                         onSelectProject = { slug -> coordinator.updatePendingDraftProject(slug) },
@@ -2165,9 +2159,10 @@ fun CascadeChatScreen(
                     ApprovalCheckButton(
                         connectionLostText = activeSummary
                             ?.let { connectionState.displaySyncState(it, health, coordinator.isVerificationMode) }
-                            ?.connectionLostText(lang, connectionState, health[activeSummary.originInstanceUuid]),
+                            ?.connectionLostText(lang, connectionState, health[activeSummary.originInstanceUuid], hostNameInSentences),
                         progress = approvalCheckProgress[activeCascadeId],
                         lang = lang,
+                        computer = hostNameInSentences,
                         onCheck = { coordinator.requestApprovalCheck(activeCascadeId) },
                     )
                 } else if (hasDockedApprovalCard) {
@@ -2183,7 +2178,8 @@ fun CascadeChatScreen(
                             requested = takeoverInteraction,
                             isSubmitting = chatState.isSubmittingApproval(activeCascadeId, takeoverStep),
                             isDenying = chatState.isSubmittingDenial(activeCascadeId, takeoverStep),
-                            failureMessage = chatState.approvalFailureMessage(activeCascadeId, takeoverStep),
+                            failureMessage = chatState.approvalFailureMessage(activeCascadeId, takeoverStep)
+                                ?.let { StoredErrorWords.unanswered(it, hostNameInSentences, lang, isCloudRelay) },
                             onResolve = { decision ->
                                 keyboardController?.hide()
                                 focusManager.clearFocus()
@@ -2193,6 +2189,7 @@ fun CascadeChatScreen(
                                 )
                             },
                             onRejectWithFeedback = { feedback ->
+                                haptics.sent()
                                 keyboardController?.hide()
                                 focusManager.clearFocus()
                                 dispatchWaitingInteractionDecision(
@@ -2207,7 +2204,7 @@ fun CascadeChatScreen(
                                 focusManager.clearFocus()
                                 approvalCommandDetailPreview = preview
                             },
-                            hostLabel = cleanHostLabel,
+                            hostLabel = computerLabel,
                             repoLabel = displayHeaderProject,
                             worktreeLabel = branchForPopover.ifBlank { null },
                             isDocked = true,
@@ -3121,14 +3118,12 @@ fun CascadeChatScreen(
             }
         }
 
-        val chatView = LocalView.current
         fun triggerPullRefresh() {
             if (!latestPullToRefreshPolicy.canStartRefresh) return
             remoteRelayTracker.clearFailureBoundary()
             failedEarlierServerHistoryBeforeStepIndex = null
             earlierServerHistoryErrorMessage = null
             manualDataVersionOffset += 1L
-            val initialStepCount = coordinator.chatState.value.activeSteps.size
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 isPullRefreshing = true
                 try {
@@ -3138,11 +3133,7 @@ fun CascadeChatScreen(
                 } catch (_: Throwable) {
                     // Sync errors are surfaced via chatStore.stepLoadErrorText.
                 } finally {
-                    val didReceiveNewSteps = coordinator.chatState.value.activeSteps.size > initialStepCount
                     isPullRefreshing = false
-                    if (!didReceiveNewSteps && !coordinator.isVerificationMode) {
-                        chatView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    }
                 }
             }
         }
@@ -3175,82 +3166,21 @@ fun CascadeChatScreen(
         // While the card is tried again its button shows that, and nothing else does.
         val isShowingHistoryLoadPill = floatingPillKind != AndroidChatFloatingPillKind.NONE &&
             chatLoadRetry.retried == null
-        val hasVisibleTimelineContent = displayItems.isNotEmpty()
-        // Board 154 hysteresis: syncs shorter than `SHOW_DELAY_MS` remain silent when cached messages are already
-        // visible; once shown, the pill dwells for `MIN_VISIBLE_MS` so it never flashes in and out.
-        var hysteresisFloatingPillKind by remember(activeCascadeId) {
-            mutableStateOf(
-                if (ChatFloatingPillHysteresisPolicy.shouldDelayShow(
-                        hasVisibleContent = hasVisibleTimelineContent,
-                        isVerificationMode = coordinator.isVerificationMode,
-                    )
-                ) {
-                    AndroidChatFloatingPillKind.NONE
-                } else {
-                    floatingPillKind
-                },
-            )
-        }
-        var floatingPillShownAtMs by remember(activeCascadeId) { mutableLongStateOf(0L) }
-        LaunchedEffect(activeCascadeId, floatingPillKind, hasVisibleTimelineContent, coordinator.isVerificationMode) {
-            val useDelay = ChatFloatingPillHysteresisPolicy.shouldDelayShow(
-                hasVisibleContent = hasVisibleTimelineContent,
-                isVerificationMode = coordinator.isVerificationMode,
-            )
-            val useMinDwell = ChatFloatingPillHysteresisPolicy.shouldEnforceMinDwell(
-                hasVisibleContent = hasVisibleTimelineContent,
-                isVerificationMode = coordinator.isVerificationMode,
-            )
-            if (floatingPillKind != AndroidChatFloatingPillKind.NONE) {
-                if (hysteresisFloatingPillKind != AndroidChatFloatingPillKind.NONE) {
-                    hysteresisFloatingPillKind = floatingPillKind
-                } else {
-                    if (useDelay) {
-                        delay(ChatFloatingPillHysteresisPolicy.SHOW_DELAY_MS)
-                    }
-                    floatingPillShownAtMs = if (useDelay) SystemClock.elapsedRealtime() else 0L
-                    hysteresisFloatingPillKind = floatingPillKind
-                }
-            } else if (hysteresisFloatingPillKind != AndroidChatFloatingPillKind.NONE) {
-                if (useMinDwell && floatingPillShownAtMs > 0L) {
-                    val elapsed = SystemClock.elapsedRealtime() - floatingPillShownAtMs
-                    val remaining = ChatFloatingPillHysteresisPolicy.MIN_VISIBLE_MS - elapsed
-                    if (remaining > 10L) {
-                        delay(remaining)
-                    }
-                }
-                floatingPillShownAtMs = 0L
-                hysteresisFloatingPillKind = AndroidChatFloatingPillKind.NONE
-            }
-        }
-        val effectiveFloatingPillKind = ChatFloatingPillHysteresisPolicy.effectivePill(
-            targetPill = floatingPillKind,
-            hysteresisDisplayedPill = hysteresisFloatingPillKind,
-            hasVisibleContent = hasVisibleTimelineContent,
-            isVerificationMode = coordinator.isVerificationMode,
+        // Without messages the page itself waits, with grey bars. One loader is enough.
+        val shownPillKind = floatingPillKind.takeIf {
+            displayItems.isNotEmpty() &&
+                chatLoadRetry.retried == null &&
+                it != AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION
+        } ?: AndroidChatFloatingPillKind.NONE
+        val pillWait = rememberPocketIonLoadingState(
+            isLoading = shownPillKind != AndroidChatFloatingPillKind.NONE,
+            of = activeCascadeId,
         )
-        val activeFloatingPillTitle: String? = when (effectiveFloatingPillKind) {
-            // Without messages the page itself waits, with grey bars. One loader is enough.
-            AndroidChatFloatingPillKind.NONE,
-            AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION,
-            -> null
-            AndroidChatFloatingPillKind.CONNECTING ->
-                tr("Connecting to $cleanHostLabel...", "正在连接 $cleanHostLabel...")
-            AndroidChatFloatingPillKind.SYNCING_LATEST ->
-                tr("Syncing latest messages...", "正在同步最新消息...")
-            AndroidChatFloatingPillKind.AWAITING_HISTORICAL_PREFIX ->
-                tr("Loading older messages...", "正在加载历史消息...")
-        }.takeIf { hasVisibleTimelineContent }
-        val activeFloatingPillTag = when (effectiveFloatingPillKind) {
-            AndroidChatFloatingPillKind.SYNCING_LATEST -> "chat-syncing-latest-pill"
-            else -> "chat-loading-steps"
-        }
-        var lastFloatingPillTitle by remember(activeCascadeId) { mutableStateOf("") }
-        var lastFloatingPillTag by remember(activeCascadeId) { mutableStateOf("chat-loading-steps") }
-        if (activeFloatingPillTitle != null) {
-            lastFloatingPillTitle = activeFloatingPillTitle
-            lastFloatingPillTag = activeFloatingPillTag
-        }
+        // It stays a moment after the wait, and fades out with what it said.
+        var pillKind by remember(activeCascadeId) { mutableStateOf(shownPillKind) }
+        var pillPhase by remember(activeCascadeId) { mutableStateOf(LoadingPhase.NOTHING) }
+        if (shownPillKind != AndroidChatFloatingPillKind.NONE) pillKind = shownPillKind
+        if (pillWait.isShowing) pillPhase = pillWait.phase
 
         KeyboardFriendlyBox(
             modifier = Modifier
@@ -3271,7 +3201,7 @@ fun CascadeChatScreen(
             val delayedRead by produceState(false, activeCascadeId, timeoutSince) {
                 value = false
                 if (timeoutSince != null) {
-                    delay((10_000L - (System.currentTimeMillis() - timeoutSince)).coerceIn(0L, 10_000L))
+                    delay((UeSpec.Wait.WAY_OUT - (System.currentTimeMillis() - timeoutSince)).coerceIn(0L, UeSpec.Wait.WAY_OUT))
                     value = true
                 }
             }
@@ -3377,7 +3307,7 @@ fun CascadeChatScreen(
                         draft = unsentPage,
                         isComputerOffline = status.state == HostShown.OFFLINE,
                         hasInternet = status.reason != HostStatusReason.NO_NETWORK,
-                        computerName = unsentPageHostName,
+                        computerName = hostNameInSentences,
                         computers = pairedLocalHosts.size,
                     )
                 }
@@ -3403,7 +3333,7 @@ fun CascadeChatScreen(
             } else if (displayItems.isEmpty() && activeFailedSend != null && !isShowingHistoryLoadPill) {
                 val missingSkill = MissingSkill.nameIn(activeFailedSend.errorMessage)
                 val trimmedReason = missingSkill?.let { UeWords.couldntFind(it, lang) }
-                    ?: activeFailedSend.errorMessage.trim()
+                    ?: StoredErrorWords.why(activeFailedSend.errorMessage, hostNameInSentences, lang, isCloudRelay).orEmpty()
                 val retrySuffix = if (activeFailedSend.attemptCount > 0) {
                     tr(
                         " (retried ${activeFailedSend.attemptCount}×)",
@@ -3452,7 +3382,7 @@ fun CascadeChatScreen(
                                     )
                                 }
                                 Text(
-                                    text = tr("Couldn’t send$retrySuffix", "发送失败$retrySuffix"),
+                                    text = UeWords.couldntSend(lang) + retrySuffix,
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = colors.inkReading,
                                 )
@@ -3501,7 +3431,7 @@ fun CascadeChatScreen(
                                     }
                                 }
                                 PocketIonSecondaryButton(
-                                    text = if (missingSkill != null) UeWords.edit(lang) else tr("Retry Send", "重试发送"),
+                                    text = if (missingSkill != null) UeWords.edit(lang) else UeWords.retry(lang),
                                     onClick = if (missingSkill != null) editFailedSend else retryFailedSend,
                                     size = PocketIonButtonSize.SMALL_40,
                                     leadingIcon = if (missingSkill != null) LineGlyphs.Edit else Icons.Rounded.Refresh,
@@ -3511,7 +3441,7 @@ fun CascadeChatScreen(
                                     ),
                                 )
                                 PocketIonDestructiveButton(
-                                    text = tr("Delete", "删除"),
+                                    text = UeWords.delete(LocalAppLanguage.current),
                                     onClick = {
                                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                             try {
@@ -5018,10 +4948,10 @@ fun CascadeChatScreen(
                     }
                 }
 
-                // Where a file, page or picture in a reply lives. No name when it isn't known: "Desktop" stands in for it
-                // elsewhere on this screen.
+                // Where a file, page or picture in a reply lives. No name when it isn't known: "your computer" stands in
+                // for it elsewhere on this screen.
                 val embedHostName = if (resolvedIsCloud) {
-                    tr("Antigravity Cloud", "Antigravity 云端")
+                    UeWords.cloud(lang)
                 } else {
                     (activePendingDraft?.originHostName ?: activeSummary?.originHostName)
                         ?.takeIf { it.isNotBlank() }
@@ -5228,7 +5158,7 @@ fun CascadeChatScreen(
                                     onOpenFullScreenCommand = { preview ->
                                         fullScreenCommandOutputPreview = preview
                                     },
-                                    hostLabel = cleanHostLabel,
+                                    hostLabel = hostNameInSentences,
                                     workspacePath = activeSummary?.workspaceUri,
                                 )
                             }
@@ -5467,26 +5397,7 @@ fun CascadeChatScreen(
                                     },
                                     isHistoricalFork = step.stepIndex < latestConversationalStepIndex,
                                     isForkingConversation = chatState.isForkingConversation,
-                                    onForkConversation = { forkTarget ->
-                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                            try {
-                                                val result = coordinator.forkConversation(
-                                                    cascadeId = activeCascadeId,
-                                                    forkAtStepIndex = step.stepIndex,
-                                                    target = forkTarget,
-                                                    isCloudOverride = resolvedIsCloud,
-                                                    instanceUuidOverride = activeSummary?.originInstanceUuid,
-                                                )
-                                                if (result != null && result.newCascadeId.isNotBlank()) {
-                                                    onOpenConversation(result.newCascadeId)
-                                                }
-                                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                                throw e
-                                            } catch (_: Throwable) {
-                                                // Error state is already surfaced via chatStore.stepLoadErrorText
-                                            }
-                                        }
-                                    },
+                                    onForkConversation = { forkTarget -> fork(step.stepIndex, forkTarget) },
                                     isCloudConversation = resolvedIsCloud,
                                     isPendingOptimistic = chatState.isPendingOptimisticStep(activeCascadeId, step.stepIndex),
                                     onRevertToStep = { targetIndex ->
@@ -5537,7 +5448,8 @@ fun CascadeChatScreen(
                                     onOpenFullScreenCommand = { preview ->
                                         fullScreenCommandOutputPreview = preview
                                     },
-                                    hostLabel = cleanHostLabel,
+                                    hostLabel = hostNameInSentences,
+                                    isCloudRelay = isCloudRelay,
                                     workspacePath = activeSummary?.workspaceUri,
                                     onOpenActivity = onOpenActivityCenter,
                                     isLatestAssistantReply = step.id == latestAssistantReplyStepId,
@@ -5598,14 +5510,7 @@ fun CascadeChatScreen(
                                         .background(colors.statusWaiting),
                                 )
                                 Text(
-                                    text = if (pendingSubagentWaitingSteps.size == 1) {
-                                        tr("1 subagent blocked", "1 个子代理等待审批")
-                                    } else {
-                                        tr(
-                                            "${pendingSubagentWaitingSteps.size} subagents blocked",
-                                            "${pendingSubagentWaitingSteps.size} 个子代理等待审批",
-                                        )
-                                    },
+                                    text = UeWords.subagentsNeedApproval(pendingSubagentWaitingSteps.size, lang),
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                     color = colors.inkSecondary,
                                 )
@@ -5628,7 +5533,7 @@ fun CascadeChatScreen(
                                         Text(
                                             text = subStep.subagentRole?.takeIf { it.isNotBlank() }
                                                 ?: subStep.displayToolSummary?.takeIf { it.isNotBlank() }
-                                                ?: tr("Subagent action pending approval", "子代理操作等待审批"),
+                                                ?: tr("An action of a subagent", "子 Agent 的操作"),
                                             style = MaterialTheme.typography.bodySmall.copy(
                                                 fontSize = 13.5.sp,
                                                 fontWeight = FontWeight.Medium,
@@ -5638,7 +5543,7 @@ fun CascadeChatScreen(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
-                                            text = tr("Waiting for user input.", "等待你的确认。"),
+                                            text = UeConversationState.NEEDS_YOU.word(lang).orEmpty(),
                                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                                             color = colors.inkMuted,
                                         )
@@ -5668,9 +5573,9 @@ fun CascadeChatScreen(
                                 CascadeDisplayItem.TrailingLiveStatusKind.SENDING ->
                                     tr("Sending…", "正在发送…")
                                 CascadeDisplayItem.TrailingLiveStatusKind.WORKING ->
-                                    tr("Working…", "处理中…")
+                                    UeWords.nowWorking(lang)
                                 CascadeDisplayItem.TrailingLiveStatusKind.THINKING ->
-                                    tr("Thinking…", "思考中…")
+                                    UeWords.nowThinking(lang)
                                 CascadeDisplayItem.TrailingLiveStatusKind.FOCUS -> {
                                     val rawFocus = trailingLiveStatus.focusText
                                     if (!rawFocus.isNullOrBlank()) {
@@ -5678,13 +5583,13 @@ fun CascadeChatScreen(
                                             text = rawFocus,
                                             workspacePath = activeSummary?.workspaceUri,
                                             isChinese = lang.isChinese,
-                                        ).ifBlank { tr("Working…", "处理中…") }
+                                        ).ifBlank { UeWords.nowWorking(lang) }
                                     } else {
-                                        tr("Working…", "处理中…")
+                                        UeWords.nowWorking(lang)
                                     }
                                 }
                                 CascadeDisplayItem.TrailingLiveStatusKind.SUBAGENTS_RUNNING ->
-                                    tr("Subagents running…", "子代理运行中…")
+                                    tr("Subagents running…", "子 Agent 运行中…")
                                 CascadeDisplayItem.TrailingLiveStatusKind.BACKGROUND_WORKING ->
                                     tr("Background tasks running…", "后台任务运行中…")
                             }
@@ -5711,7 +5616,7 @@ fun CascadeChatScreen(
                                 items = activeQueuedMessages,
                                 editingMessageId = activeEditingQueuedId,
                                 isHostOnline = !connectionState.hasPairedBackend || isActiveSessionHostOnline,
-                                hostDisplayName = cleanHostLabel,
+                                hostDisplayName = hostNameInSentences,
                                 unsentSlots = activeUnsentSlots,
                                 onEditItem = { queued -> beginEditingQueued(queued) },
                                 onUnsendItem = { queued, _ ->
@@ -5749,7 +5654,7 @@ fun CascadeChatScreen(
                             contentType = "offline_reconnecting_live_line",
                         ) {
                             OfflineReconnectingLiveLine(
-                                hostLabel = offlineReconnectingHostLabel,
+                                hostLabel = hostNameInSentences,
                                 isNoInternet = isNoInternet,
                                 pendingOutboxCount = chatState.pendingOutboxCount,
                                 lastSyncedAtMs = lastSyncedAtMs(chatState.activeSteps, activeSummary),
@@ -5861,7 +5766,7 @@ fun CascadeChatScreen(
             }
 
             AnimatedVisibility(
-                visible = activeFloatingPillTitle != null,
+                visible = pillWait.isShowing,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 10.dp),
@@ -5871,11 +5776,22 @@ fun CascadeChatScreen(
                     slideOutVertically(animationSpec = tween(durationMillis = 180)) { -it / 2 },
             ) {
                 AntigravityFloatingLoadingPill(
-                    title = activeFloatingPillTitle ?: lastFloatingPillTitle,
+                    title = pillKind.words(computerName).orEmpty(),
+                    showsTitle = pillPhase >= LoadingPhase.SAYS,
                     animated = !coordinator.isVerificationMode,
-                    modifier = Modifier.testTag(
-                        if (activeFloatingPillTitle != null) activeFloatingPillTag else lastFloatingPillTag,
-                    ),
+                    onRetry = if (pillPhase == LoadingPhase.WAY_OUT) {
+                        {
+                            pillWait.startAgain()
+                            if (pillKind == AndroidChatFloatingPillKind.CONNECTING) {
+                                scope.launch { coordinator.reconnectNow() }
+                            } else {
+                                onRetryLoadSteps()
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    modifier = Modifier.testTag(pillKind.testTag),
                 )
             }
 
@@ -6124,7 +6040,7 @@ fun CascadeChatScreen(
                         isSearchingHostFiles = isSearchingMentionHostFiles,
                         hostSearchUnsupportedMessage = mentionHostSearchResult.unsupportedMessage,
                         hostSearchErrorMessage = mentionHostSearchResult.errorMessage,
-                        hostDisplayName = cleanHostLabel,
+                        hostDisplayName = hostNameInSentences,
                         maxHeight = chatPopupMaxHeight,
                         onRetryHostSearch = { mentionSearchRetryNonce += 1 },
                         onSelectCandidate = { candidate ->
@@ -6194,7 +6110,7 @@ fun CascadeChatScreen(
                 throw e
             } catch (t: Throwable) {
                 revertPreview = RevertPreviewResult(
-                    errorMessage = t.message,
+                    errorMessage = t.message?.takeIf { it.isNotBlank() } ?: "Unknown error",
                     supportsConversationOnly = true,
                     isDerivedLocally = true,
                 )
@@ -6260,8 +6176,8 @@ fun CascadeChatScreen(
                     if (!supportsConversationOnly) {
                         Text(
                             text = tr(
-                                "Conversation-only undo requires Antigravity Desktop 2.15+.",
-                                "仅回退对话需要 Antigravity Desktop 2.15 及以上版本。",
+                                "To undo only the conversation, update Antigravity on your computer to 2.15 or later.",
+                                "如需仅回退对话，请将电脑上的 Antigravity 更新到 2.15 或更高版本。",
                             ),
                             style = style.typography.secondary,
                             color = colors.inkMuted,
@@ -6300,22 +6216,21 @@ fun CascadeChatScreen(
                     }
                 } else {
                     val preview = revertPreview
-                    val errMsg = preview?.errorMessage?.trim().orEmpty()
-                    val hasPreviewError = errMsg.isNotEmpty()
-                    if (hasPreviewError) {
+                    val problem = revertPreviewProblem(preview?.errorMessage, hostNameInSentences, lang, isCloudRelay)
+                    if (problem != null) {
                         Text(
-                            text = errMsg,
+                            text = problem,
                             style = style.typography.secondary,
                             color = colors.slotAmberText,
                         )
                     }
                     val files = preview?.files.orEmpty()
                     if (files.isEmpty()) {
-                        if (!hasPreviewError) {
+                        if (problem == null) {
                             Text(
                                 text = tr(
-                                    "No workspace file changes to revert.",
-                                    "本次回退不涉及工作区文件改动。",
+                                    "No file changes to revert",
+                                    "没有要还原的文件改动",
                                 ),
                                 style = style.typography.secondary,
                                 color = colors.inkMuted,
@@ -6413,7 +6328,7 @@ fun CascadeChatScreen(
     if (isRenameDialogVisible && activeCascadeId.isNotBlank()) {
         val trimmedDraft = renameDraftTitle.trim()
         PocketIonModalDialog(
-            title = tr("Rename conversation", "重命名会话"),
+            title = UeWords.renameConversation(lang),
             onDismiss = { isRenameDialogVisible = false },
             dialogTestTag = "dialog-rename-conversation",
             actions = {
@@ -6436,7 +6351,7 @@ fun CascadeChatScreen(
                 singleLine = true,
                 placeholder = {
                     Text(
-                        text = tr("Conversation name", "会话名称"),
+                        text = UeWords.conversationName(lang),
                         color = colors.inkMuted,
                     )
                 },
@@ -6571,7 +6486,7 @@ fun CascadeChatScreen(
         }
         DesktopCompatUpdateGuideSheet(
             assessment = compatSheetAssessment,
-            hostName = connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() } ?: tr("Desktop", "桌面端"),
+            hostName = ComputerWords.label(connectionState.activeHost?.hostname, lang),
             appVersion = BuildConfig.VERSION_NAME,
             lang = LocalAppLanguage.current,
             onDismiss = { showCompatGuideSheet = false },
@@ -6662,7 +6577,6 @@ private fun ChatComposerCard(
     val appLanguage = LocalAppLanguage.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
-    val view = LocalView.current
     val inputFocusRequester = remember { FocusRequester() }
     val dictationHandoff = rememberDictationHandoff(inputFocusRequester)
 
@@ -6947,13 +6861,17 @@ internal fun OfflineReconnectingLiveLine(
     }
     val subtitle = when {
         saysWhen -> lastSyncedText(UeTime.Style.LINE)
+        isNoInternet && pendingOutboxCount > 0 -> tr(
+            "$pendingOutboxCount queued until back online",
+            "$pendingOutboxCount 条消息将在恢复联网后发送",
+        )
         isNoInternet -> tr(
-            "No internet connection · messages will queue",
-            "当前无网络连接 · 消息将排队等待",
+            "Messages queue until back online",
+            "消息将在恢复联网后自动发送",
         )
         pendingOutboxCount > 0 -> tr(
             "$pendingOutboxCount queued for reconnect · showing state as of last sync",
-            "$pendingOutboxCount 条消息已排队 · 当前展示为上次同步时的状态",
+            "$pendingOutboxCount 条消息将在重连后发送 · 当前展示为上次同步时的状态",
         )
         else -> tr(
             "Offline · showing state as of last sync",
@@ -6978,9 +6896,9 @@ internal fun OfflineReconnectingLiveLine(
             )
             Text(
                 text = if (isNoInternet) {
-                    tr("No Internet Connection", "无网络连接")
+                    UeWords.noInternet(language)
                 } else {
-                    tr("Reconnecting to $hostLabel…", "正在重连 $hostLabel…")
+                    ComputerWords.fill(UeWords.reconnectingTo("{name}", language), hostLabel, language)
                 },
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontSize = 14.sp,
@@ -7009,3 +6927,17 @@ internal fun OfflineReconnectingLiveLine(
         )
     }
 }
+
+/** What is going on, with the name of the computer where it is about the computer. The first load is said by the page itself. */
+@Composable
+private fun AndroidChatFloatingPillKind.words(computer: String): String? = when (this) {
+    AndroidChatFloatingPillKind.NONE,
+    AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION,
+    -> null
+    AndroidChatFloatingPillKind.CONNECTING -> ComputerWords.connectingTo(computer, LocalAppLanguage.current)
+    AndroidChatFloatingPillKind.SYNCING_LATEST -> UeWords.syncing(LocalAppLanguage.current)
+    AndroidChatFloatingPillKind.AWAITING_HISTORICAL_PREFIX -> UeWords.gettingEarlier(LocalAppLanguage.current)
+}
+
+private val AndroidChatFloatingPillKind.testTag: String
+    get() = if (this == AndroidChatFloatingPillKind.SYNCING_LATEST) "chat-syncing-latest-pill" else "chat-loading-steps"

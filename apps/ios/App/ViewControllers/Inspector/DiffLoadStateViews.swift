@@ -363,7 +363,6 @@ struct DiffHunkGapRow: View {
 
         if let onExpand {
             Button {
-                AntigravityHaptics.selection()
                 onExpand()
             } label: {
                 rowLabel

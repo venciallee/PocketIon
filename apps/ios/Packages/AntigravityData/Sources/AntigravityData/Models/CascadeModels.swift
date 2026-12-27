@@ -2919,7 +2919,7 @@ public struct CascadeEvidenceGroupMetadata: Sendable, Equatable {
         }
         var secondary: [(Int, String)] = []
         if subagents > 0 {
-            secondary.append((subagents, isChinese ? "运行 \(subagents) 个子代理" : (subagents == 1 ? "1 subagent" : "\(subagents) subagents")))
+            secondary.append((subagents, isChinese ? "运行 \(subagents) 个子 Agent" : (subagents == 1 ? "1 subagent" : "\(subagents) subagents")))
         }
         if reads > 0 {
             secondary.append((reads, isChinese ? "读取 \(reads) 个文件" : (reads == 1 ? "1 file read" : "\(reads) files read")))
@@ -3614,9 +3614,9 @@ public struct ToolGroupSummary: Sendable, Equatable {
     public func formatTitle(isChinese: Bool = false) -> String {
         if subagents > 0 && files == 0 && searches == 0 && commands == 0 && edits == 0 && !other {
             if isLive {
-                return isChinese ? "正在运行 \(subagents) 个子代理" : (subagents == 1 ? "Running 1 subagent" : "Running \(subagents) subagents")
+                return isChinese ? "正在运行 \(subagents) 个子 Agent" : (subagents == 1 ? "Running 1 subagent" : "Running \(subagents) subagents")
             }
-            return isChinese ? "运行了 \(subagents) 个子代理" : (subagents == 1 ? "Ran 1 subagent" : "Ran \(subagents) subagents")
+            return isChinese ? "运行了 \(subagents) 个子 Agent" : (subagents == 1 ? "Ran 1 subagent" : "Ran \(subagents) subagents")
         }
         var parts: [String] = []
         if files > 0 {
@@ -3636,7 +3636,7 @@ public struct ToolGroupSummary: Sendable, Equatable {
             parts.append(isChinese ? "编辑了 \(edits) 个文件" : (edits == 1 ? "\(verb) 1 file" : "\(verb) \(edits) files"))
         }
         if subagents > 0 {
-            parts.append(isChinese ? "\(subagents) 个子代理" : (subagents == 1 ? "1 subagent" : "\(subagents) subagents"))
+            parts.append(isChinese ? "\(subagents) 个子 Agent" : (subagents == 1 ? "1 subagent" : "\(subagents) subagents"))
         }
         return parts.joined(separator: " · ")
     }

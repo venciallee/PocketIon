@@ -10,7 +10,7 @@ public enum class ActivityTaskSection {
     public fun title(count: Int, language: AppLanguage): String {
         val name = when (this) {
             WAITING -> UeWords.needsYou(language)
-            RUNNING -> language.t("Running", "运行中")
+            RUNNING -> UeConversationState.RUNNING.voice(language).orEmpty()
             FINISHED -> language.t("Finished", "已完成")
         }
         return "$name · $count"
@@ -58,13 +58,13 @@ public fun ConversationActivityTask.rowLine(isOffline: Boolean, language: AppLan
         ),
     )
     ActivityTaskMark.FAILED -> {
-        val failed = language.t("Failed", "失败")
+        val failed = UeConversationState.FAILED.word(language).orEmpty()
         val exit = exitCode?.takeIf { it != 0 }?.let { SheetRowLine.SEPARATOR + language.t("exit $it", "退出码 $it") }
         SheetRowLine(failed + exit.orEmpty(), SheetRowLine.Tone.FAILED)
     }
     ActivityTaskMark.RUNNING -> whatItRuns(language)
     ActivityTaskMark.DONE ->
-        if (status == CortexStepStatus.CANCELLED) SheetRowLine(language.t("Stopped", "已停止")) else whatItRuns(language)
+        if (status == CortexStepStatus.CANCELLED) SheetRowLine(UeWords.stopped(language)) else whatItRuns(language)
 }
 
 private fun ConversationActivityTask.whatItRuns(language: AppLanguage): SheetRowLine? = when (kind) {

@@ -47,6 +47,7 @@ import dev.antigravity.android.core.ui.components.SheetContentState
 import dev.antigravity.android.core.ui.components.SheetHeader
 import dev.antigravity.android.core.ui.components.SheetKind
 import dev.antigravity.android.core.ui.components.SheetLastRow
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
@@ -69,6 +70,7 @@ fun SideQuestionBottomSheet(
     val orchestration by coordinator.orchestrationStore.state.collectAsStateWithLifecycle()
     val chat by coordinator.chatState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    val haptics = rememberAntigravityHaptics()
     val cascadeId = chat.activeCascadeId.ifBlank { "cas-rate-limiter" }
     LaunchedEffect(cascadeId) { coordinator.orchestrationStore.openSideQuestion(cascadeId) }
 
@@ -80,6 +82,7 @@ fun SideQuestionBottomSheet(
     fun send() {
         val text = draft.trim()
         if (!isSupported || text.isEmpty()) return
+        haptics.sent()
         draft = ""
         scope.launch {
             coordinator.orchestrationStore.sendSideQuestion(

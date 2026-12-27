@@ -32,6 +32,14 @@ extension AntigravitySessionStore {
         return isLocalHostOnline(instanceId: project.originInstanceUuid, hostname: project.hostName)
     }
 
+    /// Without the computer an act is no try: the line that says why it can't work now comes without a buzz.
+    /// - Parameter instanceId: the one that is asked, or the Cloud. `nil` for the connected one
+    public func isComputerThere(_ instanceId: String? = nil) -> Bool {
+        if isVerificationMode { return true }
+        if instanceId == DirectOnePlatformCodec.cloudTriggerOriginUuid { return isCloudReachable }
+        return isLocalHostOnline(instanceId: instanceId, hostname: nil)
+    }
+
     /// `true` when All Hosts has somewhere online to send work, so a project cached from an
     /// offline computer must not become the default.
     private var hasReachableHostInAllHostsScope: Bool {

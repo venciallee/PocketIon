@@ -985,7 +985,7 @@ internal fun MarkdownInlineImageCard(
             var showsMenu by remember { mutableStateOf(false) }
             val toast = LocalPocketIonToast.current
             val holdActions = listOf(
-                ReplyHoldAction(tr("Copy picture", "复制图片")) {
+                ReplyHoldAction(tr("Copy image", "复制图片")) {
                     toast.attempt(whatEn = "copy this picture", whatZh = "复制这张图片") {
                         copyPicture(context, previewItem, bitmap, name, resolveEmbed).also { isCopied ->
                             if (isCopied) toast.showDone("Image copied", "已复制图片", ActionFeedbackKind.COPY_ID)
@@ -1212,7 +1212,7 @@ private fun PictureMenu(item: ImagePreviewItem, onResetZoom: () -> Unit, onReloa
     Box {
         PocketIonFrameButton(
             icon = ReplyGlyphs.More,
-            label = tr("More options", "更多选项"),
+            label = UeWords.moreOptions(LocalAppLanguage.current),
             onClick = { isOpen = true },
             modifier = Modifier.testTag("image-preview-more"),
         )

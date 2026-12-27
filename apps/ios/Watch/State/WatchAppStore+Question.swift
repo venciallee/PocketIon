@@ -11,7 +11,6 @@ extension WatchAppStore {
               questionAnswers[cascadeId]?.question.requestId != question.requestId else { return }
         let link = linkState(for: session(for: cascadeId))
         guard link.isOk else {
-            WatchHaptics.failure()
             return showToast(link.blockedAnswerWords(language) ?? PocketIonWords.notSent(language))
         }
         questionAnswers[cascadeId] = WatchQuestionAnswer(question: question, option: option)

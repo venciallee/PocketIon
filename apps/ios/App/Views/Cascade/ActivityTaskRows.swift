@@ -61,7 +61,7 @@ struct ActivityTaskRow: View {
         }
     }
 
-    private var review: String { lang.t("Review", "审批") }
+    private var review: String { PocketIonWords.review(lang) }
 
     private var row: some View {
         let badge = task.leadBadge(isOffline: isOffline)

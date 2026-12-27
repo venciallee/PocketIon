@@ -6,10 +6,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.hapticfeedback.HapticFeedback
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
@@ -30,6 +27,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.createBitmap
+import dev.antigravity.android.core.ui.haptics.LocalAntigravityHaptics
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.AntigravityAppRoot
 import dev.antigravity.android.ui.pairing.PairingScannerActions
@@ -46,6 +44,16 @@ import dev.antigravity.shared.model.RemoteControlPairingGuide
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.platform.NetworkReachabilityMonitoring
 import dev.antigravity.shared.platform.NetworkReachabilityStatus
+import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import java.time.Duration
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -56,6 +64,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
 
 /** The scanner says where the code is on the computer, and every way it can go wrong ends in a sentence. */
 @RunWith(RobolectricTestRunner::class)
@@ -69,7 +78,7 @@ class PairingScannerTest {
     private val submitted = mutableListOf<String>()
     private lateinit var pageView: View
     private var isNetworkReachable by mutableStateOf(true)
-    private val haptics = mutableListOf<HapticFeedbackType>()
+    private val haptics = HapticsSpy()
 
     private fun showPage(
         state: PairingScannerState,
@@ -95,12 +104,7 @@ class PairingScannerTest {
     private fun showScanner(link: String) {
         composeRule.setContent {
             AntigravityTheme(reducedMotionOverride = true) {
-                val recorder = object : HapticFeedback {
-                    override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
-                        haptics += hapticFeedbackType
-                    }
-                }
-                CompositionLocalProvider(LocalHapticFeedback provides recorder) {
+                CompositionLocalProvider(LocalAntigravityHaptics provides haptics) {
                     RemoteControlQrScannerDialog(
                         isNetworkReachable = isNetworkReachable,
                         initialValue = link,
@@ -224,8 +228,10 @@ class PairingScannerTest {
         assertEquals(emptyList<String>(), submitted)
 
         composeRule.onNodeWithTag("input-remote-control-link").performTextReplacement(LINK)
+        assertEquals(listOf("failed"), haptics.felt)
         tapConnect()
         assertEquals(listOf(LINK), submitted)
+        assertEquals("connecting has only begun", listOf("failed"), haptics.felt)
         composeRule.onNodeWithTag("qr-notice").assertDoesNotExist()
     }
 
@@ -241,7 +247,7 @@ class PairingScannerTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("qr-notice").assertExists()
         assertEquals("still no network", emptyList<String>(), submitted)
-        assertEquals("both tries are answered", List(2) { HapticFeedbackType.Reject }, haptics)
+        assertEquals("it was no try", emptyList<String>(), haptics.felt)
 
         isNetworkReachable = true
         composeRule.waitForIdle()
@@ -355,6 +361,66 @@ class PairingScannerTest {
 
     // endregion
 
+    // region What is felt when connecting with it ends
+
+    /** Pastes a link to a computer in the same network. It answers with [answer] once the wait shows. */
+    private fun connectDirectly(answer: HttpStatusCode) {
+        val isLetThrough = CompletableDeferred<Unit>()
+        val asked = AtomicInteger()
+        val computer = MockEngine { request ->
+            asked.incrementAndGet()
+            isLetThrough.await()
+            val body = if (request.url.encodedPath.endsWith("/GetWorkspaceInfos")) """{"workspaces":[]}""" else "{}"
+            respond(body, answer, headersOf(HttpHeaders.ContentType, "application/json"))
+        }
+        val coordinator = AntigravityCoreCoordinator(
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+            enablePostConnectHydration = false,
+            clientFactory = { host, csrf, _, _, _, _, _ ->
+                AntigravityKmpRpcClient(host = host, csrfToken = csrf, httpClientOverride = HttpClient(computer))
+            },
+        )
+        try {
+            composeRule.setContent {
+                CompositionLocalProvider(LocalAntigravityHaptics provides haptics) {
+                    AntigravityAppRoot(coordinator = coordinator, initialVerifyScene = null)
+                }
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("btn-welcome-get-started").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("btn-welcome-scan-qr").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("input-remote-control-link").performTextReplacement(DIRECT_LINK)
+            tapConnect()
+            composeRule.waitUntil(WAIT_MS) { asked.get() > 0 }
+            assertEquals("reading a code is not the end", emptyList<String>(), haptics.felt)
+
+            ShadowSystemClock.advanceBy(Duration.ofMillis(UeSpec.Wait.SHOW))
+            isLetThrough.complete(Unit)
+            composeRule.waitUntil(WAIT_MS) { haptics.felt.isNotEmpty() }
+            composeRule.waitForIdle()
+        } finally {
+            isLetThrough.complete(Unit)
+            runBlocking { coordinator.close() }
+        }
+    }
+
+    @Test
+    fun `a connection that stands is felt once`() {
+        connectDirectly(HttpStatusCode.OK)
+        assertEquals(listOf("worked"), haptics.felt)
+    }
+
+    @Test
+    fun `a connection that fails is felt once`() {
+        connectDirectly(HttpStatusCode.InternalServerError)
+        assertEquals(listOf("failed"), haptics.felt)
+    }
+
+    // endregion
+
     // region Motion
 
     /** Whether the page looks different half a second later. It has come in by then. */
@@ -399,6 +465,8 @@ class PairingScannerTest {
         /** Made up. */
         const val LINK = "https://antigravity.google.com/r/11111111-2222-3333-4444-555555555555"
         const val OTHER_LINK = "https://antigravity.google.com/r/66666666-7777-8888-9999-000000000000"
+        const val DIRECT_LINK = "pocketion://pair?url=https://192.0.2.7:8443&csrf=made-up&name=Studio%20Mac"
+        const val WAIT_MS = 20_000L
 
         val NoNetwork = object : NetworkReachabilityMonitoring {
             override fun start(onChange: (NetworkReachabilityStatus) -> Unit) = onChange(NetworkReachabilityStatus.Unsatisfied)

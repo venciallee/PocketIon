@@ -126,20 +126,20 @@ struct SlashCommandsSheet: View {
 
     private var sampleActions: [Item] {
         var items = [
-            Item(command: "/plan", summary: lang.t("Explore first, then draft a reviewable plan", "先探索代码库，再起草可审查的方案")),
-            Item(command: "/goal", summary: lang.t("Keep working until the goal is verified", "持续执行直至目标验证通过")),
+            Item(command: "/plan", summary: lang.t("Explore first, then draft a reviewable plan", "先探索代码，再起草可审查的计划")),
+            Item(command: "/goal", summary: lang.t("Keep working until the goal is verified", "持续推进，直到目标验证通过")),
             Item(command: "/schedule", summary: lang.t("Wake this conversation later", "稍后自动唤醒此对话")),
-            Item(command: "/automation", summary: lang.t("Set up a recurring automation", "配置定时循环自动化"))
+            Item(command: "/automation", summary: lang.t("Set up a recurring automation", "设置周期性自动化"))
         ]
         if store.includeSideQuestionInSlashMenu {
-            items.append(Item(command: "/btw", summary: lang.t("Side question in a read-only fork", "在只读分支中提出临时旁路问题")))
+            items.append(Item(command: "/btw", summary: lang.t("Side question in a read-only fork", "在只读分叉中顺便提问")))
         }
         return items
     }
 
     private var sampleSkills: [Item] {
         [
-            Item(command: "/go-testing", summary: lang.t("Table-driven tests with -race", "带 -race 检测的表驱动测试")),
+            Item(command: "/go-testing", summary: lang.t("Table-driven tests with -race", "使用 -race 运行表驱动测试")),
             Item(command: "/api-review", summary: lang.t("Check handlers against API rules", "按 API 规范检查接口处理器"))
         ]
     }

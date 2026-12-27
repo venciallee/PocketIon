@@ -1,9 +1,12 @@
 package dev.antigravity.android.ui.projects
 
+import android.os.SystemClock
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.antigravity.android.core.ui.haptics.AntigravityHaptics
+import dev.antigravity.android.core.ui.haptics.ended
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.from
 import dev.antigravity.shared.model.AppLanguage
@@ -31,6 +34,7 @@ internal class RemoteFolderBrowser(
     private val hostId: String?,
     private val hostName: String,
     private val language: AppLanguage,
+    private val haptics: AntigravityHaptics,
 ) {
     /** The folder whose rows are shown. The next one takes its place when its answer is there. */
     var path by mutableStateOf("")
@@ -194,7 +198,7 @@ internal class RemoteFolderBrowser(
         val wanted = RemoteFolderPathUtils.normalizeDisplayPath(typed)
         if (isUnsupported) return wanted
         var chosen: String? = null
-        checkTyped(wanted, PathCheck.USE_THIS_FOLDER, onFolder = { chosen = it }, onUnknown = { problem = whyNot(it) })
+        checkTyped(wanted, PathCheck.USE_THIS_FOLDER, onFolder = { chosen = it }, onUnknown = { fail(it) })
         return chosen
     }
 
@@ -242,16 +246,23 @@ internal class RemoteFolderBrowser(
 
     private suspend fun make(folder: String): String? {
         var made: String? = null
+        val askedAtMs = SystemClock.elapsedRealtime()
         working {
             try {
                 made = coordinator.workspaceStore.createRemoteDirectory(client(), folder, hostId, coordinator.isVerificationMode)
+                haptics.ended(hasWorked = true, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                problem = whyNot(e)
+                fail(e)
             }
         }
         return made
+    }
+
+    private suspend fun fail(error: Exception) {
+        problem = whyNot(error)
+        if (coordinator.isComputerThere) haptics.failed()
     }
 
     private suspend fun whyNot(error: Exception): String {

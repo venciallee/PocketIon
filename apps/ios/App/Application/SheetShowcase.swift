@@ -121,7 +121,7 @@ struct SheetShowcaseSearch: View {
             }
         } pinned: {
             PocketIonSheetSection {
-                Toggle(lang.t("New worktree", "新建工作树"), isOn: $newWorktree)
+                Toggle(PocketIonWords.newWorktree(lang), isOn: $newWorktree)
                     .pocketIonFont(.callout)
                     .pocketIonSheetRow(lines: 1, hasIcon: false)
             }
@@ -251,7 +251,7 @@ struct SheetShowcaseShort: View {
                         titleWeight: .regular,
                         subtitle: index == 1 ? lang.t("4 files changed", "4 个文件有变更") : nil,
                         subtitleDot: index == 1 ? .amber : nil,
-                        subtitleState: index == 1 ? lang.t("Needs review", "待审阅") : nil,
+                        subtitleState: index == 1 ? PocketIonWords.needsReview(lang) : nil,
                         isSelected: index == picked
                     )
                 }

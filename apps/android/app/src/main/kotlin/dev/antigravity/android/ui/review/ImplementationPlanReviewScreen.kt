@@ -3,6 +3,7 @@ package dev.antigravity.android.ui.review
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,13 +60,17 @@ import dev.antigravity.android.core.ui.components.PocketIonWayOut
 import dev.antigravity.android.core.ui.components.rememberPocketIonLoadingState
 import dev.antigravity.android.core.ui.components.shareText
 import dev.antigravity.android.core.ui.components.spokenAs
+import dev.antigravity.android.core.ui.haptics.ended
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.LoadFailedCard
 import dev.antigravity.android.ui.StateCardRoom
+import dev.antigravity.android.ui.answerWaitingStep
 import dev.antigravity.android.ui.conversationPageContent
+import dev.antigravity.android.ui.hasAnswerFailed
 import dev.antigravity.android.ui.isFailure
 import dev.antigravity.android.ui.rememberConversationComputer
 import dev.antigravity.android.ui.rememberPageRetry
@@ -166,6 +171,7 @@ fun ImplementationPlanReviewScreen(
     // The approval outlives this screen, so coming back must not offer to send it a second time.
     val isApproving = isApprovingHere || chatState.hasInFlightSend(activeCascadeId) ||
         (waitingStep != null && chatState.isSubmittingApproval(activeCascadeId, waitingStep))
+    val haptics = rememberAntigravityHaptics()
     var approvalError by remember(activeCascadeId) { mutableStateOf<String?>(null) }
     var copiedNotice by remember(activeCascadeId) { mutableStateOf<String?>(null) }
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -318,7 +324,7 @@ fun ImplementationPlanReviewScreen(
                                         showOverflowMenu = false
                                         copyPlanText(
                                             effectiveMarkdown,
-                                            lang.t("Copied plan to clipboard", "已复制计划到剪贴板"),
+                                            UeWords.copied(UeWords.planFile(lang), lang),
                                         )
                                     },
                                 )
@@ -336,7 +342,7 @@ fun ImplementationPlanReviewScreen(
                                         showOverflowMenu = false
                                         copyPlanText(
                                             FilePatchDiff.cleanDisplayFilePath(livePlanArtifact.artifactPath),
-                                            lang.t("Copied artifact path", "已复制产物路径"),
+                                            UeWords.copied(lang.t("Path", "路径"), lang),
                                         )
                                     },
                                 )
@@ -383,18 +389,18 @@ fun ImplementationPlanReviewScreen(
                                 return@PocketIonPrimaryButton
                             }
                             isApprovingHere = true
+                            val askedAtMs = SystemClock.elapsedRealtime()
                             (sendScope ?: scope).launch(start = CoroutineStart.UNDISPATCHED) {
                                 try {
                                     coordinator.notifyUserTaskDispatched()
                                     val targetWaiting = waitingStep
+                                    var isApplied = true
                                     if (activeCascadeId.isNotBlank() && targetWaiting != null) {
-                                        coordinator.resolveWaitingInteraction(
+                                        isApplied = coordinator.answerWaitingStep(
                                             cascadeId = activeCascadeId,
-                                            stepIndex = targetWaiting.stepIndex,
+                                            step = targetWaiting,
                                             decision = InteractionDecision.AllowOnce,
-                                            workspaceUri = activeSummary?.workspaceUri,
-                                            instanceUuidOverride = activeSummary?.originInstanceUuid,
-                                            stepOverride = targetWaiting,
+                                            summary = activeSummary,
                                         )
                                     } else if (activeCascadeId.isNotBlank()) {
                                         coordinator.sendMessage(
@@ -414,10 +420,16 @@ fun ImplementationPlanReviewScreen(
                                     }
                                     coordinator.reviewStore.proceedPlan()
                                     // The user may have left already; do not navigate away from where they are now.
-                                    if (scope.isActive) onProceed()
+                                    if (scope.isActive) {
+                                        if (isApplied) {
+                                            haptics.ended(hasWorked = true, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
+                                        }
+                                        onProceed()
+                                    }
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (t: Throwable) {
+                                    if (scope.isActive && coordinator.hasAnswerFailed(activeCascadeId)) haptics.failed()
                                     approvalError = couldntBecause(
                                         what = lang.t("approve the plan", "批准计划"),
                                         error = t,

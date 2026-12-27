@@ -53,7 +53,7 @@ internal fun RatePocketIonSheet(onDismiss: () -> Unit) {
         }
         item(key = "play", belongsAbove = true) {
             PocketIonSecondaryButton(
-                text = tr("Open Google Play Listing", "打开 Google Play 商店"),
+                text = tr("Open Google Play", "打开 Google Play 商店"),
                 onClick = {
                     var isOpen = true
                     openPlayStoreListing(context) { url -> isOpen = links.open(url, name = "Google Play") }

@@ -926,7 +926,7 @@ internal struct MarkdownMermaidCardView: View {
                     }
                     .overlay {
                         if isWaitingForRender {
-                            MarkdownLoadingSurface(name: lang.t("Diagram", "图表"), height: shownHeight)
+                            MarkdownLoadingSurface(name: PocketIonWords.diagram(lang), height: shownHeight)
                         }
                     }
                     .overlay(alignment: .bottomTrailing) {
@@ -951,7 +951,7 @@ internal struct MarkdownMermaidCardView: View {
                         Button {
                             MarkdownClipboardHelper.copyText(source)
                         } label: {
-                            Label(lang.t("Copy source", "拷贝源码"), systemImage: "doc.on.doc")
+                            Label(lang.t("Copy source", "复制源码"), systemImage: "doc.on.doc")
                         }
                     }
             }
@@ -1127,7 +1127,7 @@ internal struct MermaidFullScreenModalView: View {
 
     var body: some View {
         PocketIonFullScreenFrame(
-            title: lang.t("Diagram", "图表"),
+            title: PocketIonWords.diagram(lang),
             subtitle: metadata.compactBadge(isChinese: lang == .zhHans),
             // One finger moves the diagram.
             swipeToClose: drawnDiagram == nil ? .everywhere : .bar,
@@ -1183,6 +1183,7 @@ internal struct MermaidFullScreenModalView: View {
         let toast = ActionFeedback.failed(
             en: "Couldn’t share the diagram",
             zh: "无法分享这张图表",
+            needs: .nothing,
             retryActionId: "retry_share_diagram"
         )
         failedShareToast = toast.id
@@ -1226,7 +1227,7 @@ internal struct MermaidFullScreenModalView: View {
                 systemImage: didCopy ? "checkmark" : "doc.on.doc",
                 diameter: PocketIonSpec.Button.bar,
                 iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
-                accessibilityLabel: lang.t("Copy source", "拷贝源码"),
+                accessibilityLabel: lang.t("Copy source", "复制源码"),
                 accessibilityIdentifier: "mermaid-fullscreen-copy"
             ) {
                 MarkdownClipboardHelper.copyText(source)
@@ -1309,7 +1310,6 @@ internal struct MermaidFullScreenModalView: View {
     private var zoomPill: some View {
         HStack(spacing: PocketIonSpacing.s2) {
             Button {
-                AntigravityHaptics.selection()
                 zoomCommand = MermaidZoomCommand(.zoomOut)
             } label: {
                 Image(systemName: "minus")
@@ -1322,7 +1322,6 @@ internal struct MermaidFullScreenModalView: View {
             .accessibilityLabel(lang.t("Zoom out", "缩小"))
 
             Button {
-                AntigravityHaptics.selection()
                 zoomCommand = MermaidZoomCommand(.reset100)
             } label: {
                 Text(zoomPercentageText)
@@ -1336,7 +1335,6 @@ internal struct MermaidFullScreenModalView: View {
             .accessibilityLabel(lang.t("Reset zoom to 100%", "重置缩放到 100%"))
 
             Button {
-                AntigravityHaptics.selection()
                 zoomCommand = MermaidZoomCommand(.zoomIn)
             } label: {
                 Image(systemName: "plus")
@@ -1354,7 +1352,6 @@ internal struct MermaidFullScreenModalView: View {
                 .padding(.horizontal, PocketIonSpacing.s4)
 
             Button {
-                AntigravityHaptics.selection()
                 zoomCommand = MermaidZoomCommand(.fit)
             } label: {
                 Text(lang.t("Fit", "适配"))

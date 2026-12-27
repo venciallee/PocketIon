@@ -1953,7 +1953,7 @@ public enum MessageDeliveryStrategy: String, ResilientStringEnum, CaseIterable, 
         case .nextInvocation:
             return lang.t("Steer (Send Immediately)", "即时引导 (Steer)")
         case .whenIdle:
-            return lang.t("Queue", "排队等待 (Queue)")
+            return lang.t("Queue", "排队等待")
         case .unspecified:
             return lang.t("Default", "默认")
         }

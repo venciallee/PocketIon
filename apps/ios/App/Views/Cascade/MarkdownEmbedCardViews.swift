@@ -362,7 +362,7 @@ internal struct MarkdownAgentEmbedCardView: View {
             Button {
                 MarkdownClipboardHelper.copyText(MarkdownLinkFormatting.cleanDisplayPath(src))
             } label: {
-                Label(lang.t("Copy path", "拷贝路径"), systemImage: "doc.on.doc")
+                Label(lang.t("Copy path", "复制路径"), systemImage: "doc.on.doc")
             }
         }
     }
@@ -580,7 +580,7 @@ internal struct MarkdownAgentEmbedCardView: View {
             MarkdownSurfaceRow(title: name, subtitle: fileSubtitle, icon: { fileIcon }) {
                 if store != nil {
                     Button(action: retry) {
-                        Text(lang.t("Retry", "重试"))
+                        Text(PocketIonWords.retry(lang))
                             .markdownText(.cell, weight: .medium)
                             .foregroundStyle(AntigravityTheme.accentPeriwinkle)
                             .fixedSize()
@@ -594,7 +594,6 @@ internal struct MarkdownAgentEmbedCardView: View {
             QuickLookDocumentLauncher(data: data, fileName: name) { openRow }
         } else {
             Button {
-                AntigravityHaptics.selection()
                 showsFullScreen = true
             } label: {
                 openRow
@@ -727,7 +726,6 @@ internal struct InlineEmbedImageView: View {
             if let image {
                 let shape = RoundedRectangle(cornerRadius: PocketIonRadii.contentSurface, style: .continuous)
                 Button {
-                    AntigravityHaptics.selection()
                     onTap()
                 } label: {
                     MarkdownPictureLayout(maxWidth: image.size.width, maxHeight: Self.maxHeight) {
@@ -900,7 +898,6 @@ internal struct InlineVideoPosterCardView: View {
 
     var body: some View {
         Button {
-            AntigravityHaptics.selection()
             onTapPlay()
         } label: {
             let shape = RoundedRectangle(cornerRadius: PocketIonRadii.contentSurface, style: .continuous)
@@ -1029,7 +1026,6 @@ internal struct InlineAudioPlayerCardView: View {
     var body: some View {
         HStack(spacing: 14) {
             Button {
-                AntigravityHaptics.selection()
                 togglePlayback()
             } label: {
                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")

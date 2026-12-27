@@ -43,6 +43,7 @@ import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedControl
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.components.isLargeText
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
@@ -66,6 +67,7 @@ internal fun OrchestratorRow(
     onSelectPreset: (String) -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
+    val haptics = rememberAntigravityHaptics()
     val spacing = style.spacing
     val reducedMotion = style.reducedMotion
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -78,7 +80,10 @@ internal fun OrchestratorRow(
             trailingContent = { PocketIonSwitch(checked = isOn, onCheckedChange = null) },
             modifier = Modifier
                 .testTag("model-row-orchestrator")
-                .toggleable(value = isOn, role = Role.Switch, onValueChange = onToggle),
+                .toggleable(value = isOn, role = Role.Switch) { turnsOn ->
+                    haptics.changed(turnsOn)
+                    onToggle(turnsOn)
+                },
         )
         AnimatedVisibility(
             visible = isOn && presets.size > 1,
@@ -140,13 +145,17 @@ internal fun ChosenModelCard(
 
 @Composable
 internal fun ModelRow(model: CascadeModelConfig, onClick: () -> Unit) {
+    val haptics = rememberAntigravityHaptics()
     val spacing = LocalPocketIonStyle.current.spacing
     val height = if (model.subtitle.isBlank()) spacing.androidRowSingleLineHeight else spacing.androidRowTwoLineHeight
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = height)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(role = Role.Button) {
+                haptics.changed()
+                onClick()
+            }
             .testTag("model-row-${model.modelId}")
             .padding(horizontal = spacing.s16, vertical = spacing.s12),
         verticalAlignment = Alignment.CenterVertically,
@@ -293,7 +302,7 @@ internal fun QuotaTiles(quota: ModelUsageQuota, onOpen: () -> Unit) {
         QuotaMetricTile(
             icon = SolidGlyphs.Clock,
             value = "${quota.geminiWeeklyPercent.coerceIn(0, 100)}%",
-            label = tr("Weekly quota", "每周额度"),
+            label = tr("Weekly limit", "每周额度"),
             onClick = onOpen,
             modifier = modifier.testTag("btn-view-usage"),
         )

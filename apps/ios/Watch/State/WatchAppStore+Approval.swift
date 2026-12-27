@@ -10,7 +10,7 @@ extension WatchAppStore {
     /// wrist. Then you are back where you came from (`navigationPath` stays).
     /// - Returns: whether the iPhone has allowed it. If not, it has already been said why.
     func approveCommand(_ approval: WatchPendingApproval) async -> Bool {
-        guard approval.canAllowOnWatch else { return refuse(PocketIonWords.approveOnIPhone(language)) }
+        guard approval.canAllowOnWatch else { return tell(PocketIonWords.approveOnIPhone(language)) }
         guard !isAuthorizingApproval, isWayOpen(for: approval) else { return false }
         isAuthorizingApproval = true
         guard await wristAuthorizer.verifyUnlockedOnWrist(reason: approval.question(language)) else {
@@ -67,7 +67,7 @@ extension WatchAppStore {
     private func isWayOpen(for approval: WatchPendingApproval) -> Bool {
         let link = linkState(for: approval)
         guard !isVerificationMode, link.isBlockedForApproval else { return true }
-        return refuse(link.blockedWords(language) ?? PocketIonWords.needsIPhoneToApprove(language))
+        return tell(link.blockedWords(language) ?? PocketIonWords.needsIPhoneToApprove(language))
     }
 
     private func sendDecision(
@@ -86,8 +86,14 @@ extension WatchAppStore {
         return (ack.accepted, wasInSight)
     }
 
+    /// It was tried and failed.
     private func refuse(_ words: String) -> Bool {
         WatchHaptics.failure()
+        return tell(words)
+    }
+
+    /// It can't work now, and nothing was tried. The words are enough.
+    private func tell(_ words: String) -> Bool {
         showToast(words)
         return false
     }

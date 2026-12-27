@@ -31,7 +31,7 @@ public enum AntigravityRPCError: Error, LocalizedError, Sendable, Equatable {
             return "Biometric verification cancelled or rejected."
         case .interactionRejectedDetail(let reason):
             let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? "Action could not be completed." : trimmed
+            return trimmed.isEmpty ? PocketIonAppNotes.notCompleted : trimmed
         }
     }
 }

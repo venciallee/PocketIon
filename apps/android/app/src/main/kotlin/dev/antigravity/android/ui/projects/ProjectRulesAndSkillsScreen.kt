@@ -60,6 +60,7 @@ import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.PocketIonWayOut
 import dev.antigravity.android.core.ui.components.StatusDot
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -113,6 +114,7 @@ fun ProjectRulesAndSkillsScreen(
     val catalog = settingsState.customizations
     val loadPhase = settingsState.customizationsLoadPhase
     val scope = rememberCoroutineScope()
+    val haptics = rememberAntigravityHaptics()
 
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -239,6 +241,7 @@ fun ProjectRulesAndSkillsScreen(
     }
 
     fun setPluginEnabled(plugin: PluginCatalogItem, isEnabled: Boolean) {
+        haptics.changed(isEnabled)
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 coordinator.togglePlugin(pluginId = plugin.id, isEnabled = isEnabled)
@@ -305,7 +308,7 @@ fun ProjectRulesAndSkillsScreen(
         ) {
             if (!isGlobalCustomizations) {
                 val access = if (catalog.supportsPluginToggle) {
-                    tr("view and switch only", "仅支持查看与开关")
+                    UeWords.viewAndSwitch(LocalAppLanguage.current)
                 } else {
                     tr("view only", "仅支持查看")
                 }
@@ -528,7 +531,7 @@ fun ProjectRulesAndSkillsScreen(
                     // Plugins in this project section (shown below Skills and on Plugins tab)
                     if ((selectedTabIndex == 0 || selectedTabIndex == 2) && catalog.plugins.isNotEmpty()) {
                         PluginSection(
-                            title = tr("Plugins in this project", "此项目中的插件"),
+                            title = tr("Plugins in this project", "当前项目中的插件"),
                             plugins = catalog.plugins,
                             supportsToggle = catalog.supportsPluginToggle,
                             onToggle = onTogglePlugin,
@@ -892,6 +895,7 @@ private fun PluginSwitch(plugin: PluginCatalogItem, onToggle: (Boolean) -> Unit)
         checked = plugin.isEnabled,
         onCheckedChange = onToggle,
         modifier = Modifier.testTag("switch-plugin-${plugin.id}"),
+        isFelt = false,
     )
 }
 
@@ -920,7 +924,7 @@ private fun buildPluginComponentSummary(plugin: PluginCatalogItem): String {
 @Composable
 private fun localizedScopeLabel(scope: String): String = when (scope.lowercase()) {
     "global" -> tr("Global", "全局")
-    "plugin" -> tr("Plugin", "插件")
+    "plugin" -> UeWords.pluginCard(LocalAppLanguage.current)
     "built-in", "builtin" -> tr("Built-in", "内置")
     "workspace", "project" -> tr("Project", "项目")
     else -> scope

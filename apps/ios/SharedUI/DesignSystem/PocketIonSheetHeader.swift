@@ -126,9 +126,9 @@ struct PocketIonSheetWayOutButton: View {
     var body: some View {
         switch kind {
         case .close:
-            round("xmark", size: HeaderGlyph.close, says: lang.t("Close", "关闭"))
+            round("xmark", size: HeaderGlyph.close, says: PocketIonWords.close(lang))
         case .back:
-            round("chevron.left", size: HeaderGlyph.back, says: lang.t("Back", "返回"))
+            round("chevron.left", size: HeaderGlyph.back, says: PocketIonWords.back(lang))
         case .cancel:
             PocketIonSheetNestedPillButton(
                 PocketIonWords.cancel(lang),

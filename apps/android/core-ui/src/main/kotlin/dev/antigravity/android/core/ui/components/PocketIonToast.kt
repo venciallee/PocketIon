@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import dev.antigravity.shared.model.ActionFeedback
 import dev.antigravity.shared.model.ActionFeedbackAction
 import dev.antigravity.shared.model.ActionFeedbackKind
+import dev.antigravity.shared.model.ActionFeedbackNeed
 import dev.antigravity.shared.model.ActionFeedbackTone
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.UeWords
@@ -57,6 +58,9 @@ class PocketIonToast(
     /** With a sheet in front the toast waits until it is closed, and then has its whole time (`v2-ds-sheets`). */
     private val isCovered: Boolean get() = layers.lastOrNull() is Sheet
 
+    /** What can be seen of it now: nothing while a sheet covers it. */
+    val visible: ActionFeedback? get() = current.takeUnless { isCovered }
+
     fun show(feedback: ActionFeedback, onAction: (() -> Unit)? = null) = onPost(feedback, onAction)
 
     /** Says that something worked that can't be seen. */
@@ -67,14 +71,26 @@ class PocketIonToast(
     fun showCopied() = showDone(textEn = "Copied", textZh = "已复制", kind = ActionFeedbackKind.COPY_ID)
 
     /** Says what didn't work ([whatEn]: "share this table"), with Retry where it can be done again. */
-    fun showFailed(whatEn: String, whatZh: String, onRetry: (() -> Unit)? = null): String = showError(
+    fun showFailed(whatEn: String, whatZh: String, isAgain: Boolean = false, onRetry: (() -> Unit)? = null): String = showError(
         textEn = UeWords.couldnt(whatEn, AppLanguage.ENGLISH),
         textZh = UeWords.couldnt(whatZh, AppLanguage.ZH_HANS),
+        isAgain = isAgain,
         onRetry = onRetry,
     )
 
-    /** For more than the bare "Couldn’t …". Returns the toast's id, for a page that takes it away when it closes. */
-    fun showError(textEn: String, textZh: String, onRetry: (() -> Unit)? = null): String {
+    /**
+     * For more than the bare "Couldn’t …". Returns the toast's id, for a page that takes it away when it closes.
+     *
+     * @param needs what the act can't do without
+     * @param isAgain it comes from the Retry on such a toast
+     */
+    fun showError(
+        textEn: String,
+        textZh: String,
+        needs: ActionFeedbackNeed = ActionFeedbackNeed.NOTHING,
+        isAgain: Boolean = false,
+        onRetry: (() -> Unit)? = null,
+    ): String {
         val id = newId()
         show(
             ActionFeedback(
@@ -90,6 +106,8 @@ class PocketIonToast(
                     )
                 },
                 tone = ActionFeedbackTone.ERROR,
+                needs = needs,
+                isAgain = isAgain,
             ),
             onAction = onRetry,
         )
@@ -98,8 +116,12 @@ class PocketIonToast(
 
     /** Does [action], and when it returns false says so with Retry. */
     fun attempt(whatEn: String, whatZh: String, action: suspend () -> Boolean) {
+        attempt(whatEn, whatZh, isAgain = false, action)
+    }
+
+    private fun attempt(whatEn: String, whatZh: String, isAgain: Boolean, action: suspend () -> Boolean) {
         scope.launch {
-            if (!action()) showFailed(whatEn, whatZh, onRetry = { attempt(whatEn, whatZh, action) })
+            if (!action()) showFailed(whatEn, whatZh, isAgain) { attempt(whatEn, whatZh, isAgain = true, action) }
         }
     }
 

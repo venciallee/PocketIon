@@ -1011,8 +1011,6 @@ public enum PocketIonWords {
     public static func question(_ language: AppLanguage) -> String { language.t("Question", "问题") }
     /// The agent waits for a word on its plan. Not: Plan review
     public static func planToReview(_ language: AppLanguage) -> String { language.t("Plan to review", "待审阅的计划") }
-    /// Goes to what waits, one tap. Not: Approve, Open
-    public static func review(_ language: AppLanguage) -> String { language.t("Review", "查看") }
     /// A question after the answer. Not: Resolved
     public static func answered(_ language: AppLanguage) -> String { language.t("Answered", "已回答") }
     /// The answer the agent would take. Not: Default
@@ -1145,6 +1143,104 @@ public enum PocketIonWords {
     public static func newConversationsShowHere(_ language: AppLanguage) -> String { language.t("New conversations show up here.", "新对话会显示在这里。") }
     /// The line under This folder is empty. Not: The title alone
     public static func pickAnotherFolderAbove(_ language: AppLanguage) -> String { language.t("Pick another folder above.", "可以在上方换一个文件夹。") }
+    /// Lets the agent do the same again, only in this conversation. Beside Always allow it gets the width it needs, and wraps before it is cut. Not: Allow for this chat, Always allow in this conversation
+    public static func allowHere(_ language: AppLanguage) -> String { language.t("Allow in this conversation", "本对话内允许") }
+    /// Under a message that didn’t go out, and on its conversation in a list. With Retry. Not: Send failed · 发送失败
+    public static func couldntSend(_ language: AppLanguage) -> String { language.t("Couldn’t send", "无法发送") }
+    /// The same message after Retry. Not: Retrying send · 正在重试发送
+    public static func sendingAgain(_ language: AppLanguage) -> String { language.t("Sending again", "正在重新发送") }
+    /// Shows your computers, to work on another one. Not: Switch host · 切换主机
+    public static func switchComputer(_ language: AppLanguage) -> String { language.t("Switch computer", "切换电脑") }
+    /// Adds a computer to this phone. Not: Pair host, Connect to Remote Host
+    public static func pairComputer(_ language: AppLanguage) -> String { language.t("Pair a computer", "配对电脑") }
+    /// The title while no computer is connected. Not: Connect to Remote Host, Connect host
+    public static func connectComputer(_ language: AppLanguage) -> String { language.t("Connect to a computer", "连接电脑") }
+    /// The line under it on the first page. Not: Desktop, session
+    public static func welcomeLine(_ language: AppLanguage) -> String { language.t("Connect to Antigravity on your computer to go on with your conversations.", "连接电脑上的 Antigravity，继续你的对话。") }
+    /// Under the last message while the agent is at it and nothing better is known. Not: Processing, Running… · 处理中, 执行中
+    public static func nowWorking(_ language: AppLanguage) -> String { language.t("Working…", "正在处理…") }
+    /// The same while it thinks. Not: 思考中
+    public static func nowThinking(_ language: AppLanguage) -> String { language.t("Thinking…", "正在思考…") }
+    /// Opens what waits for you, when it can’t be answered right there. Not: Check, View · 审批
+    public static func review(_ language: AppLanguage) -> String { language.t("Review", "查看") }
+    /// Only read aloud, for ⋯ and ⋮. Not: Actions, More · 更多选项
+    public static func moreOptions(_ language: AppLanguage) -> String { language.t("More options", "更多操作") }
+    /// The magnifier on Home and in the sidebar. Not: Search chats · 搜索会话
+    public static func searchConversations(_ language: AppLanguage) -> String { language.t("Search conversations", "搜索对话") }
+    /// In its menu, and the title of the question for the name. Not: Rename session · 重命名会话
+    public static func renameConversation(_ language: AppLanguage) -> String { language.t("Rename conversation", "重命名对话") }
+    /// The field in that question. Not: Title, Session name · 会话名称
+    public static func conversationName(_ language: AppLanguage) -> String { language.t("Conversation name", "对话名称") }
+    /// The state of what is over: a step, a run, a conversation on a widget. The button Done is 完成. Not: Completed, Finished · 任务已完成
+    public static func finished(_ language: AppLanguage) -> String { language.t("Done", "已完成") }
+    /// Under a computer in Settings that can’t be reached. Not: Paired · Connect to sync
+    public static func offlineConnect(_ language: AppLanguage) -> String { language.t("Offline · Connect to sync", "离线 · 连接后同步") }
+    /// Only read aloud, for what a tap on the running tasks does. Not: Opens Tasks
+    public static func openTasks(_ language: AppLanguage) -> String { language.t("Open tasks", "打开任务") }
+    /// Only read aloud, for what a tap on a plan does. Not: Opens plan review · 打开计划详情
+    public static func openPlan(_ language: AppLanguage) -> String { language.t("Open plan", "打开计划") }
+    /// The question, when the computer sent none. Not: Agent needs your input to continue · 需要你的确认才能继续
+    public static func agentNeedsInput(_ language: AppLanguage) -> String { language.t("The agent needs your input", "Agent 需要你的回复") }
+    /// Under a question without answers to pick from. Not: In the composer below
+    public static func answerBelow(_ language: AppLanguage) -> String { language.t("Type your answer in the field below.", "请在下方输入框中直接回复。") }
+    /// Pairing stopped because nobody has signed in on this phone yet. Not: Sign-in expired
+    public static func signInToConnect(_ language: AppLanguage) -> String { language.t("Sign in to Google to connect", "登录 Google 后才能连接") }
+    /// After Couldn’t connect to …, when a computer that isn’t paired yet refused or didn’t answer in time. Not: Connection interrupted · 正在自动重试
+    public static func pairingNoAnswer(_ language: AppLanguage) -> String { language.t("It didn’t answer. Check that Remote Control is on, then retry.", "它没有回应。请确认已开启 Remote Control，然后重试。") }
+    /// After Couldn’t connect to …, when Google doesn’t know the computer. Not: Not registered
+    public static func pairingOffline(_ language: AppLanguage) -> String { language.t("It is offline, or Remote Control is off", "它已离线，或未开启 Remote Control") }
+    /// After Couldn’t connect to …, when the code has expired. Not: 401, Invalid token
+    public static func pairingRefused(_ language: AppLanguage) -> String { language.t("It refused this phone. Scan a new QR code.", "它拒绝了这部手机。请扫描新的配对二维码。") }
+    /// After Couldn’t connect to …, when Google’s side is down. Not: 502, 503
+    public static func relayUnavailable(_ language: AppLanguage) -> String { language.t("The relay isn’t available right now", "中继服务暂时不可用") }
+    /// After Couldn’t answer the request. Not: Approval changed on Desktop
+    public static func requestChanged(_ language: AppLanguage) -> String { language.t("The request has changed. Look at it again, then decide.", "请求已变化，请查看后再决定。") }
+    /// After Couldn’t answer the request. Not: No longer waiting
+    public static func requestIsOver(_ language: AppLanguage) -> String { language.t("It no longer waits for an answer", "它已不再等待回应") }
+    /// After Couldn’t answer the request, while the computer isn’t connected. Not: Review it on Desktop
+    public static func reconnectToAnswer(_ language: AppLanguage) -> String { language.t("Reconnect, then answer it", "请重新连接后再回应") }
+    /// After Couldn’t send, while nobody knows whether the first one came through. Not: Waiting to verify delivery on server
+    public static func checkingArrival(_ language: AppLanguage) -> String { language.t("Checking whether it arrived before it is sent again", "正在确认是否已送达，然后再重新发送") }
+    /// The title over what a Cloud project starts from. Not: 资源
+    public static func sourceOptional(_ language: AppLanguage) -> String { language.t("Source · optional", "来源 · 可选") }
+    /// Under it, when GitHub gave none. Not: No GitHub repos · 暂未连接
+    public static func noRepositories(_ language: AppLanguage) -> String { language.t("No GitHub repositories connected", "还没有连接 GitHub 仓库") }
+    /// The line under Google Drive there. Not: Mount a Drive folder
+    public static func mountDrive(_ language: AppLanguage) -> String { language.t("Mount a Drive folder in Cloud", "把 Drive 文件夹挂载到云端") }
+    /// The big field of Feedback. Not: Description
+    public static func whatHappened(_ language: AppLanguage) -> String { language.t("What happened (optional)", "详细说明（可选）") }
+    /// Under Auto pin, in Display options. Not: Pin when you send a message
+    public static func autoPinLine(_ language: AppLanguage) -> String { language.t("Pin a conversation when you message it", "发送消息后自动置顶该对话") }
+    /// A switch in Display options. The others go away while it is on. Not: Show archived · 仅看已归档
+    public static func archivedOnly(_ language: AppLanguage) -> String { language.t("Archived only", "仅显示已归档") }
+    /// The list while that switch is on, and nothing is archived. Not: 暂无已归档对话
+    public static func noArchived(_ language: AppLanguage) -> String { language.t("No archived conversations", "没有已归档的对话") }
+    /// The list when the filters let nothing through. Not: 暂无符合条件的对话
+    public static func noMatching(_ language: AppLanguage) -> String { language.t("No matching conversations", "没有符合条件的对话") }
+    /// A conversation that came, but has nothing to show. Not: 暂无可显示的消息
+    public static func nothingToShow(_ language: AppLanguage) -> String { language.t("No visible messages in this conversation", "这个对话里没有可显示的消息") }
+    /// The page of a command that is over and wrote nothing. Not: 暂无捕获输出
+    public static func noOutput(_ language: AppLanguage) -> String { language.t("No output captured", "没有捕获到输出") }
+    /// Connection diagnostics, when nothing went wrong. Not: 暂无近期连接事件
+    public static func noConnectionEvents(_ language: AppLanguage) -> String { language.t("No recent connection events", "最近没有连接事件") }
+    /// Leaves the sample project. Not: Exit demo & pair
+    public static func exitDemo(_ language: AppLanguage) -> String { language.t("Exit demo", "退出演示") }
+    /// A step of one, when it says nothing itself. Not: Browser subagent activity
+    public static func browserSubagent(_ language: AppLanguage) -> String { language.t("Browser subagent", "浏览器子 Agent") }
+    /// Why a command is worth a look. Not: Runs container command
+    public static func runsContainer(_ language: AppLanguage) -> String { language.t("Runs a container", "运行容器") }
+    /// The line under it. Not: Docker on the host
+    public static func runsContainerLine(_ language: AppLanguage) -> String { language.t("Runs a command in a container on your computer", "在电脑上的容器中运行命令") }
+    /// On a request that asks to leave the sandbox. Not: Unsandboxed
+    public static func outsideSandbox(_ language: AppLanguage) -> String { language.t("Runs outside the sandbox with full network and disk access", "将在沙箱外运行，并拥有完整的网络与磁盘访问权限") }
+    /// After the name of a project, over its rules and skills. Not: Read-only · 仅查看
+    public static func viewAndSwitch(_ language: AppLanguage) -> String { language.t("view and switch only", "仅支持查看与开关") }
+    /// Speaking didn’t start. Not: Recognizer unavailable
+    public static func speechUnavailable(_ language: AppLanguage) -> String { language.t("Speech recognition is temporarily unavailable on this phone.", "这部手机的语音识别服务暂不可用。") }
+    /// The same, when there is no sound. Not: Microphone audio input
+    public static func microphoneUnavailable(_ language: AppLanguage) -> String { language.t("The microphone is temporarily unavailable. Retry in a moment.", "麦克风暂不可用，请稍后重试。") }
+    /// In Settings, when this app is behind the computer. Not: 更新 App
+    public static func updateApp(_ language: AppLanguage) -> String { language.t("Update app", "更新应用") }
     public static func needYou(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) needs you" : "\(count) need you", "\(count) 项等你处理") }
     public static func unread(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) unread", "\(count) 项未读") }
     public static func running(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) running", "\(count) 项运行中") }
@@ -1157,6 +1253,9 @@ public enum PocketIonWords {
     public static func conversationsFailed(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) failed", "\(count) 条失败") }
     public static func conversationsRunning(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) running", "\(count) 条运行中") }
     public static func conversationsUnread(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) unread", "\(count) 条未读") }
+    public static func subagentsNeedApproval(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) subagent needs approval" : "\(count) subagents need approval", "\(count) 个子 Agent 需要确认") }
+    public static func addToMessage(_ count: Int, _ language: AppLanguage) -> String { language.t("Add \(count) to message", "添加 \(count) 项到消息") }
+    public static func finishedCount(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) done", "\(count) 项已完成") }
     public static func moreLines(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) more line." : "\(count) more lines.", "还有 \(count) 行。") }
     public static func words(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) word" : "\(count) words", "\(count) 字") }
     public static func moreOnIPhone(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) more on iPhone", "iPhone 上还有 \(count) 条") }
@@ -1179,7 +1278,7 @@ public enum PocketIonWords {
     public static func slides(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) slide" : "\(count) slides", "\(count) 张") }
     public static func images(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) image" : "\(count) images", "\(count) 张图片") }
     /// Something failed. what: open the conversation · 打开对话. Not: Failed to, Unable to, Could not
-    public static func couldnt(_ what: String, _ language: AppLanguage) -> String { language.t("Couldn’t \(what)", "无法\(what)") }
+    public static func couldnt(_ what: String, _ language: AppLanguage) -> String { language.t("Couldn’t \(what)", "无法\(spaced(what, before: true, after: false))") }
     /// The computer can’t be reached. what: its name. Not: Host offline
     public static func isOffline(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) is offline", "\(what) 已离线") }
     /// A search without results. Not: No results
@@ -1193,17 +1292,17 @@ public enum PocketIonWords {
     /// The computer rejected this phone. what: its name. Not: Unauthorized, HTTP 401
     public static func signInAgain(_ what: String, _ language: AppLanguage) -> String { language.t("Sign in again on \(what), then retry.", "请在 \(what) 上重新登录，然后重试。") }
     /// Only read aloud, for grey bars and for a ring that stands alone. what: artifacts · 产物. Not: Loading…
-    public static func loading(_ what: String, _ language: AppLanguage) -> String { language.t("Loading \(what)", "正在加载\(what)") }
+    public static func loading(_ what: String, _ language: AppLanguage) -> String { language.t("Loading \(what)", "正在加载\(spaced(what, before: true, after: false))") }
     /// After why the branches didn’t load. what: the default branch. Not: Use {what} for now
     public static func startOn(_ what: String, _ language: AppLanguage) -> String { language.t("You can start on \(what).", "可以先从 \(what) 开始。") }
     /// After Offline, when we know it. what: a time in a line with other words, 2h ago · 2 小时前. Not: Last online, Last active
-    public static func lastSeen(_ what: String, _ language: AppLanguage) -> String { language.t("Last seen \(what)", "\(what)在线") }
+    public static func lastSeen(_ what: String, _ language: AppLanguage) -> String { language.t("Last seen \(what)", "\(spaced(what, before: false, after: true))在线") }
     /// The toast after a tap that copies. what: Path · 路径. Not: Copied to clipboard
-    public static func copied(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) copied", "已复制\(what)") }
+    public static func copied(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) copied", "已复制\(spaced(what, before: true, after: false))") }
     /// Under grey bars or a ring, after 2 s. what: the computer’s name. Not: Loading, Please wait
     public static func connectingTo(_ what: String, _ language: AppLanguage) -> String { language.t("Connecting to \(what)", "正在连接 \(what)") }
     /// The title where a list will be. what: automations · 自动化. Not: Nothing here · 暂无
-    public static func noneYet(_ what: String, _ language: AppLanguage) -> String { language.t("No \(what) yet", "还没有\(what)") }
+    public static func noneYet(_ what: String, _ language: AppLanguage) -> String { language.t("No \(what) yet", "还没有\(spaced(what, before: true, after: false))") }
     /// The computer doesn’t know a skill any more, under the message that asked for it. what: its name. Not: Unknown skill, Skill not found
     public static func couldntFind(_ what: String, _ language: AppLanguage) -> String { language.t("Couldn’t find \(what)", "没有找到 \(what)") }
     /// The ✕ of a chip, only read aloud. what: /automation. Not: Remove workflow, Tap to remove
@@ -1222,10 +1321,26 @@ public enum PocketIonWords {
     public static func targetProject(_ what: String, _ language: AppLanguage) -> String { language.t("Project, \(what)", "项目，\(what)") }
     /// Only read aloud, for the computer above the composer. what: its name. Not: The name alone
     public static func targetComputer(_ what: String, _ language: AppLanguage) -> String { language.t("Computer, \(what)", "电脑，\(what)") }
+    /// What the agent thought, folded. what: how long, 12s · 12 秒. Not: Thinking took · 思考过程
+    public static func thoughtFor(_ what: String, _ language: AppLanguage) -> String { language.t("Thought for \(what)", "思考了 \(what)") }
+    /// Over the box, while the computer of this conversation can’t be reached and the app tries again. what: its name. Not: Reconnecting to host
+    public static func reconnectingTo(_ what: String, _ language: AppLanguage) -> String { language.t("Reconnecting to \(what)", "正在重连 \(what)") }
+    /// Over a message that waits for its computer. what: its name. Not: Sends when host is back · 主机恢复连接后发送
+    public static func sendsWhenBack(_ what: String, _ language: AppLanguage) -> String { language.t("Sends when \(what) is back", "\(what) 恢复连接后发送") }
+    /// Pairing didn’t work, with why after it. what: its name. Not: Connection interrupted, Handshake failed
+    public static func couldntConnectTo(_ what: String, _ language: AppLanguage) -> String { language.t("Couldn’t connect to \(what)", "无法连接 \(what)") }
+    /// A request this app doesn’t know yet. what: the computer’s name. Not: Newer Antigravity Desktop schema
+    public static func onlyAnsweredOn(_ what: String, _ language: AppLanguage) -> String { language.t("This request can only be answered on \(what)", "这条请求只能在 \(what) 上回应") }
+    /// A step that failed without saying why. what: the computer’s name, or Cloud · 云端. Not: Internal error
+    public static func ranIntoProblem(_ what: String, _ language: AppLanguage) -> String { language.t("Antigravity ran into a problem on \(what)", "\(what) 上的 Antigravity 出现了问题") }
+    /// The list of projects to pick from. what: the computer’s name. Not: 暂无仓库
+    public static func noRepositoriesOn(_ what: String, _ language: AppLanguage) -> String { language.t("No repositories on \(what)", "\(what) 上还没有仓库") }
+    /// The posts of one subagent. what: @ and its name. Not: 暂无涉及 … 的讨论记录
+    public static func noPostsAbout(_ what: String, _ language: AppLanguage) -> String { language.t("No board posts mentioning \(what) yet", "还没有提到 \(what) 的讨论") }
     /// What a turn took, on the Watch. what: 2m. Not: Finished in, Duration
     public static func worked(_ what: String, _ language: AppLanguage) -> String { language.t("Worked \(what)", "工作了 \(what)") }
     /// The step it is at. what: load test · 压测. Not: Executing
-    public static func runningWhat(_ what: String, _ language: AppLanguage) -> String { language.t("Running \(what)…", "正在运行\(what)…") }
+    public static func runningWhat(_ what: String, _ language: AppLanguage) -> String { language.t("Running \(what)…", "正在运行\(spaced(what, before: true, after: false))…") }
     /// Who hears it, while you speak. what: the conversation’s title. Not: Recipient, Target
     public static func to(_ what: String, _ language: AppLanguage) -> String { language.t("To \(what)", "发给 \(what)") }
     /// Where a new task runs, while you speak. what: the computer’s name. Not: Host
@@ -1235,7 +1350,7 @@ public enum PocketIonWords {
     /// The same as is offline, in the second line of a row. what: its name. Not: Host offline
     public static func whatOffline(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) offline", "\(what) 离线") }
     /// A computer while the Watch can’t ask. what: 12m ago. Not: Last seen
-    public static func onlineAgo(_ what: String, _ language: AppLanguage) -> String { language.t("Online \(what)", "\(what)在线") }
+    public static func onlineAgo(_ what: String, _ language: AppLanguage) -> String { language.t("Online \(what)", "\(spaced(what, before: false, after: true))在线") }
     /// What you did, in the conversation. what: the command. Not: Approved
     public static func youAllowed(_ what: String, _ language: AppLanguage) -> String { language.t("You allowed \(what)", "你允许了 \(what)") }
     /// What you did, in the conversation. what: the command. Not: Rejected
@@ -1260,6 +1375,11 @@ public enum PocketIonWords {
     public static func whatPlugin(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) plugin", "\(what) 插件") }
     /// The line under No plugins yet, No skills yet, No rules yet, No custom agents yet. what: the computer’s name. Not: The title alone
     public static func addInAntigravity(_ what: String, _ language: AppLanguage) -> String { language.t("Add them in Antigravity on \(what).", "请在 \(what) 的 Antigravity 中添加。") }
+    /// In Chinese a space stands between a Chinese word and a Latin letter or a number.
+    private static func spaced(_ what: String, before: Bool, after: Bool) -> String {
+        func isLatin(_ character: Character?) -> Bool { character.map { $0.isASCII && ($0.isLetter || $0.isNumber) } ?? false }
+        return (before && isLatin(what.first) ? " " : "") + what + (after && isLatin(what.last) ? " " : "")
+    }
     /// 7, 99+
     public static func short(_ count: Int) -> String { count > 99 ? "99+" : "\(count)" }
 }

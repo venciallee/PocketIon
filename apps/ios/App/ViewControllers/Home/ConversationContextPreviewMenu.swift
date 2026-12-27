@@ -36,7 +36,7 @@ public struct ConversationContextPreviewMenu: View {
         if let summary = targetSummary {
             return store.displayTitle(for: summary)
         }
-        return lang.t("Conversation", "对话")
+        return PocketIonWords.conversation(lang)
     }
 
     private var targetProject: ProjectWorkspace? {
@@ -77,7 +77,7 @@ public struct ConversationContextPreviewMenu: View {
     public var body: some View {
         PocketIonModalSheet(
             .short,
-            header: .title(lang.t("Conversation", "对话")),
+            header: .title(PocketIonWords.conversation(lang)),
             identifiers: .init(close: "btn-close-context-preview"),
             onClose: onDismiss
         ) {
@@ -107,9 +107,9 @@ public struct ConversationContextPreviewMenu: View {
             }
         }
         .accessibilityIdentifier("sheet-context-preview")
-        .alert(lang.t("Rename conversation", "重命名对话"), isPresented: $isRenameAlertPresented) {
-            TextField(lang.t("Conversation name", "对话名称"), text: $renameDraftTitle)
-            Button(lang.t("Cancel", "取消"), role: .cancel) {}
+        .alert(PocketIonWords.renameConversation(lang), isPresented: $isRenameAlertPresented) {
+            TextField(PocketIonWords.conversationName(lang), text: $renameDraftTitle)
+            Button(PocketIonWords.cancel(lang), role: .cancel) {}
             Button(lang.t("Save", "保存")) {
                 let trimmed = renameDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty {
@@ -153,6 +153,7 @@ public struct ConversationContextPreviewMenu: View {
     private func handleContextMenuAction(_ id: ConversationMenuItemID) {
         switch id {
         case .stop:
+            AntigravityHaptics.sent()
             store.stopCascadeStreaming(targetCascadeId)
             onDismiss?()
         case .pinToggle:
@@ -188,11 +189,6 @@ public struct ConversationContextPreviewMenu: View {
         action: @escaping () -> Void
     ) -> some View {
         Button {
-            if isDestructive {
-                AntigravityHaptics.softImpact()
-            } else {
-                AntigravityHaptics.selection()
-            }
             action()
         } label: {
             PocketIonListRow(

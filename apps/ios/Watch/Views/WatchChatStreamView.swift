@@ -258,7 +258,6 @@ private struct WatchConversationView: View {
         let isSent = store.continueOnPhone(
             cascadeId: cascadeId, target: target, path: target == .artifact ? file?.path : nil
         )
-        if !isSent { WatchHaptics.failure() }
         let words = isSent ? PocketIonWords.onIPhoneOrMac(language) : PocketIonWords.noIPhone(language)
         withAnimation(WatchMotion.fade) { told = WatchToldCard(id: id, words: words) }
         AccessibilityNotification.Announcement(words).post()
@@ -376,7 +375,6 @@ private struct WatchConversationControl: View {
                 accessibilityLabel: words,
                 accessibilityId: "watch.chat.cut"
             ) {
-                WatchHaptics.failure()
                 store.showToast(words)
             }
         }

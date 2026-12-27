@@ -561,15 +561,13 @@ public struct QueuedDimmedUserBubbleView: View, Equatable {
                     .accessibilityHint(
                         lang.t(
                             "Tap or hold to edit or unsend.",
-                            "点按或长按以编辑或撤回。"
+                            "点击或长按以编辑或撤回。"
                         )
                     )
-                    .accessibilityAction(named: Text(lang.t("Edit", "编辑"))) {
-                        AntigravityHaptics.selection()
+                    .accessibilityAction(named: Text(PocketIonWords.edit(lang))) {
                         onEdit(item)
                     }
                     .accessibilityAction(named: Text(lang.t("Unsend", "撤回"))) {
-                        AntigravityHaptics.lightImpact()
                         onUnsend(item)
                     }
                     .accessibilityIdentifier(
@@ -590,15 +588,13 @@ public struct QueuedDimmedUserBubbleView: View, Equatable {
     @ViewBuilder
     private var bubbleMenuActions: some View {
         Button {
-            AntigravityHaptics.selection()
             onEdit(item)
         } label: {
-            Label(lang.t("Edit", "编辑"), systemImage: "pencil")
+            Label(PocketIonWords.edit(lang), systemImage: "pencil")
         }
         .accessibilityIdentifier("btn-queued-bubble-edit-\(item.id)")
 
         Button(role: .destructive) {
-            AntigravityHaptics.lightImpact()
             onUnsend(item)
         } label: {
             Label(lang.t("Unsend", "撤回"), systemImage: "arrow.uturn.backward")
@@ -726,7 +722,6 @@ public struct QueuedUnsentSlotView: View, Equatable {
                     .accessibilityHidden(true)
 
                 Button {
-                    AntigravityHaptics.selection()
                     onReedit(unsentText)
                 } label: {
                     Text(lang.t("Re-edit", "重新编辑"))
@@ -789,7 +784,7 @@ public struct QueuedInlineCaptionView: View, Equatable {
                             .accessibilityHidden(true)
 
                         Button {
-                            AntigravityHaptics.lightImpact()
+                            AntigravityHaptics.sent()
                             onSendNow()
                         } label: {
                             Text(lang.t("Send now", "立即发送"))
@@ -811,13 +806,9 @@ public struct QueuedInlineCaptionView: View, Equatable {
                         .foregroundStyle(AntigravityTheme.inkMuted)
                         .padding(.vertical, PocketIonSpacing.s2)
 
-                case .offline(let rawHostName):
-                    let host = rawHostName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    Text(
-                        host.isEmpty
-                            ? lang.t("Sends when host is back", "主机恢复连接后发送")
-                            : lang.t("Sends when \(host) is back", "\(host) 恢复连接后发送")
-                    )
+                case .offline(let hostName):
+                    let sentence = PocketIonWords.sendsWhenBack(PocketIonComputerWords.place, lang)
+                    Text(PocketIonComputerWords.fill(sentence, hostName, lang))
                     .pocketIonFont(.caption1, maxPointSize: 15)
                     .foregroundStyle(AntigravityTheme.inkMuted)
                     .padding(.vertical, PocketIonSpacing.s2)

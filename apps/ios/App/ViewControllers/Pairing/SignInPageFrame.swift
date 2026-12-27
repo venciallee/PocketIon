@@ -95,7 +95,7 @@ private struct SignInHeader: View {
                 diameter: PocketIonSpec.Button.bar,
                 // ui-standard-allow: ios-icon-size the X of this bar, as its board draws it
                 iconSize: 17,
-                accessibilityLabel: lang.t("Close", "关闭"),
+                accessibilityLabel: PocketIonWords.close(lang),
                 accessibilityIdentifier: "btn-signin-cancel",
                 action: actions.close
             )
@@ -151,7 +151,7 @@ private struct SignInHeader: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(lang.t("More options", "更多选项"))
+        .accessibilityLabel(PocketIonWords.moreOptions(lang))
         .accessibilityIdentifier("btn-signin-more")
     }
 }

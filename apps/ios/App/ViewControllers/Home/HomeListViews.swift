@@ -173,7 +173,6 @@ struct HomeApproveButton: View {
     var body: some View {
         let phase = isBatchOnScreen ? progress.phase : nil
         Button {
-            AntigravityHaptics.lightImpact()
             action()
         } label: {
             HomeListCapsule(text: label(for: phase), isSolid: true, isWide: isWide) {
@@ -215,7 +214,6 @@ struct HomeMarkReadButton: View {
 
     var body: some View {
         Button {
-            AntigravityHaptics.lightImpact()
             action()
         } label: {
             HomeListCapsule(
@@ -458,7 +456,6 @@ struct HomeNeedsYouRow: View {
     var body: some View {
         HStack(spacing: 0) {
             Button {
-                AntigravityHaptics.selection()
                 onOpen()
             } label: {
                 HomeListRowText(title: title) {
@@ -504,7 +501,7 @@ struct HomeNeedsYouRow: View {
                 .padding(.leading, PocketIonSpacing.s8)
             case .retry:
                 PocketIonCapsuleButton(
-                    language.t("Retry", "重试"),
+                    PocketIonWords.retry(language),
                     systemImage: "arrow.clockwise",
                     role: .secondary,
                     size: .compact,

@@ -404,7 +404,7 @@ private fun EmbedFileRow(src: String, explicitTitle: String?) {
                 trailing = if (LocalEmbedResourceResolver.current != null) {
                     {
                         ReplyBlueAction(
-                            text = tr("Retry", "重试"),
+                            text = UeWords.retry(LocalAppLanguage.current),
                             onClick = load::retry,
                             modifier = Modifier.testTag("reply-retry"),
                         )
@@ -580,7 +580,7 @@ private fun EmbedContent(src: String, explicitTitle: String?, kind: MarkdownEmbe
                 ReplyFailedRow(
                     name = name,
                     reason = embedHostReason(load.refusal),
-                    actionLabel = if (LocalEmbedResourceResolver.current != null) tr("Retry", "重试") else null,
+                    actionLabel = if (LocalEmbedResourceResolver.current != null) UeWords.retry(LocalAppLanguage.current) else null,
                     onAction = load::retry,
                 )
             }
@@ -691,7 +691,7 @@ private fun EmbedPage(src: String, name: String, resource: ResolvedEmbedResource
         ReplyFailedRow(
             name = name,
             reason = tr("Couldn’t load this page", "无法加载这个页面"),
-            actionLabel = tr("Retry", "重试"),
+            actionLabel = UeWords.retry(LocalAppLanguage.current),
             onAction = {
                 isReady = false
                 didFail = false
@@ -974,13 +974,13 @@ private fun EmbedFullScreen(load: EmbedLoad, uri: String, explicitTitle: String?
             Box {
                 PocketIonFrameButton(
                     icon = ReplyGlyphs.More,
-                    label = tr("More options", "更多选项"),
+                    label = UeWords.moreOptions(LocalAppLanguage.current),
                     onClick = { showsMenu = true },
                     modifier = Modifier.testTag("embed-more"),
                 )
                 if (showsMenu) {
                     val source = ReplyHoldAction(
-                        label = if (showsSource) tr("Show the page", "查看页面") else tr("View source", "查看源码"),
+                        label = if (showsSource) tr("View page", "查看页面") else tr("View source", "查看源码"),
                         tag = "embed-source",
                     ) { showsSource = !showsSource }
                     val copy = ReplyHoldAction(
@@ -1023,7 +1023,7 @@ private fun EmbedFullScreen(load: EmbedLoad, uri: String, explicitTitle: String?
                 else -> ReplyFailedRow(
                     name = name,
                     reason = embedHostReason(load.refusal),
-                    actionLabel = if (LocalEmbedResourceResolver.current != null) tr("Retry", "重试") else null,
+                    actionLabel = if (LocalEmbedResourceResolver.current != null) UeWords.retry(LocalAppLanguage.current) else null,
                     onAction = load::retry,
                     modifier = Modifier
                         .padding(horizontal = 16.dp)

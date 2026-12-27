@@ -63,7 +63,7 @@ public struct PocketIonSheetTabs<ID: Hashable>: View {
         let isSelected = tab.id == selection
         return Button {
             guard !isSelected else { return }
-            AntigravityHaptics.selection()
+            AntigravityHaptics.changed()
             withAnimation(AntigravityMotion.pressFeedback(reduceMotion: reduceMotion)) { selection = tab.id }
         } label: {
             Text(tab.label(!dynamicTypeSize.isAccessibilitySize))

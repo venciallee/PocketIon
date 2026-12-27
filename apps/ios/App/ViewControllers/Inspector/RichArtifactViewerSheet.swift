@@ -188,7 +188,6 @@ public struct RichArtifactViewerSheet: View {
             shareIdentifier: "btn-artifact-viewer-share",
             accessibilityIdentifier: "sheet_rich_artifact_viewer",
             onClose: {
-                AntigravityHaptics.selection()
                 if !isEmbeddedInNavigationStack {
                     store.presentedSheet = nil
                 }
@@ -401,7 +400,7 @@ public struct RichArtifactViewerSheet: View {
     private func jupyterArtifactView(_ art: ArtifactSnapshot) -> some View {
         VStack(spacing: PocketIonSpacing.s12) {
             HStack(spacing: PocketIonSpacing.s4) {
-                notebookModePill(title: lang.t("Preview", "预览"), isSelected: !showRawNotebook) {
+                notebookModePill(title: PocketIonWords.preview(lang), isSelected: !showRawNotebook) {
                     showRawNotebook = false
                 }
                 notebookModePill(title: lang.t("Raw JSON", "原始 JSON"), isSelected: showRawNotebook) {
@@ -442,7 +441,6 @@ public struct RichArtifactViewerSheet: View {
                                             .foregroundStyle(AntigravityTheme.inkSecondary)
                                         Spacer()
                                         Button(lang.t("Comment", "评论")) {
-                                            AntigravityHaptics.selection()
                                             store.quoteDiffLinesToComposer(
                                                 filePath: art.artifactPath,
                                                 startLine: idx + 1,
@@ -496,7 +494,7 @@ public struct RichArtifactViewerSheet: View {
 
     private func notebookModePill(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
         Button {
-            AntigravityHaptics.selection()
+            if !isSelected { AntigravityHaptics.changed() }
             withAnimation(AntigravityMotion.pressFeedback(reduceMotion: reduceMotion)) {
                 action()
             }
@@ -778,7 +776,7 @@ public struct RichArtifactViewerSheet: View {
 
                     #if canImport(UIKit)
                     PocketIonCapsuleButton(
-                        didCopy ? lang.t("Copied path", "已复制路径") : lang.t("Copy artifact path", "复制产物路径"),
+                        didCopy ? PocketIonWords.copied(lang.t("Path", "路径"), lang) : lang.t("Copy artifact path", "复制产物路径"),
                         systemImage: didCopy ? "checkmark" : "doc.on.doc",
                         role: .prominent,
                         size: .regular,

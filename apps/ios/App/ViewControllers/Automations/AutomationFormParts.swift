@@ -153,7 +153,7 @@ struct AutomationScheduleSection: View {
             ForEach(Self.weekdayItems, id: \.0) { day, enLabel, zhLabel in
                 let isActive = schedule.weekday == day
                 Button {
-                    AntigravityHaptics.selection()
+                    if !isActive { AntigravityHaptics.changed() }
                     schedule.weekday = day
                 } label: {
                     Text(lang.t(enLabel, zhLabel))
@@ -179,7 +179,10 @@ struct AutomationMenuChoice: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            if !isSelected { AntigravityHaptics.changed() }
+            action()
+        } label: {
             if isSelected {
                 Label(title, systemImage: "checkmark")
             } else {

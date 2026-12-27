@@ -80,7 +80,7 @@ class PocketIonHostPillTest {
             modifier = modifier,
             spokenName = name,
             steadyWords = steadyHostPillWords(lang),
-            switchLabel = "Switch host",
+            switchLabel = "Switch computer",
             allowsHalo = allowsHalo,
         )
     }

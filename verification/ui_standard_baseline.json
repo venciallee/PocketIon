@@ -67,19 +67,7 @@
   "apps/android/core-ui/src/main/kotlin/dev/antigravity/android/core/ui/components/ReplyType.kt": 1,
   "apps/android/core-ui/src/main/kotlin/dev/antigravity/android/core/ui/components/RichMediaPreviewComponents.kt": 2
  },
- "android-word": {
-  "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/ApprovalCheckPresentation.kt": 5,
-  "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/CascadeChatScreen.kt": 29,
-  "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/ChatStepCardComponents.kt": 8,
-  "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/ComposerOverlays.kt": 3,
-  "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/QueuedMessagesUi.kt": 2,
-  "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/VoiceDictationHelper.kt": 2,
-  "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/home/AgentsHomeScreen.kt": 24,
-  "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/pairing/PairingAndSettingsScreens.kt": 6,
-  "apps/android/core-ui/src/main/kotlin/dev/antigravity/android/core/ui/components/AntigravityComponents.kt": 2,
-  "apps/android/core-ui/src/main/kotlin/dev/antigravity/android/core/ui/components/RichMarkdownComponents.kt": 5,
-  "shared/core-markdown/src/commonMain/kotlin/dev/antigravity/shared/markdown/MarkdownAst.kt": 4
- },
+ "android-typed-word": {},
  "ios-color": {
   "apps/ios/App/ViewControllers/Cascade/StructuredQuestionCardView.swift": 6,
   "apps/ios/App/ViewControllers/Pairing/RemotePairingViewController.swift": 1,
@@ -115,7 +103,7 @@
   "apps/ios/App/Views/Composer/ChatComposerView.swift": 3
  },
  "ios-radius": {
-  "apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift": 9,
+  "apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift": 7,
   "apps/ios/App/ViewControllers/Cascade/StructuredQuestionCardView.swift": 2,
   "apps/ios/App/ViewControllers/Home/AgentsHomeViewController.swift": 4,
   "apps/ios/App/ViewControllers/Home/HomeGreetingView.swift": 1,
@@ -131,7 +119,7 @@
  },
  "ios-space": {
   "apps/ios/App/Navigation/AntigravityShellController.swift": 7,
-  "apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift": 40,
+  "apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift": 35,
   "apps/ios/App/ViewControllers/Cascade/ConversationActivitySheetView.swift": 2,
   "apps/ios/App/ViewControllers/Cascade/SideQuestionSheetView.swift": 2,
   "apps/ios/App/ViewControllers/Home/AgentsHomeViewController.swift": 16,
@@ -166,7 +154,7 @@
  },
  "ios-text-size": {
   "apps/ios/App/Navigation/AntigravityShellController.swift": 1,
-  "apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift": 21,
+  "apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift": 16,
   "apps/ios/App/ViewControllers/Cascade/ConversationActivitySheetView.swift": 9,
   "apps/ios/App/ViewControllers/Home/AgentsHomeViewController.swift": 7,
   "apps/ios/App/ViewControllers/Home/HomeGreetingView.swift": 1,
@@ -188,22 +176,5 @@
   "apps/ios/SharedUI/DesignSystem/AntigravityLiquidGlassChrome.swift": 1,
   "apps/ios/SharedUI/DesignSystem/AntigravityScrollToBottomButton.swift": 1
  },
- "ios-word": {
-  "apps/ios/App/Services/VoiceInputManager.swift": 1,
-  "apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift": 34,
-  "apps/ios/App/ViewControllers/Home/AgentsHomeViewController.swift": 9,
-  "apps/ios/App/ViewControllers/Home/HomeHostMenuContent.swift": 6,
-  "apps/ios/App/ViewControllers/Pairing/AntigravityWelcomeView.swift": 10,
-  "apps/ios/App/ViewControllers/Pairing/RemotePairingViewController.swift": 23,
-  "apps/ios/App/Views/Cascade/ApprovalCheckButton.swift": 5,
-  "apps/ios/App/Views/Cascade/MarkdownBlockCards.swift": 2,
-  "apps/ios/App/Views/Cascade/StepCellViews.swift": 12,
-  "apps/ios/App/Views/Cascade/UserPromptCapsuleViews.swift": 2,
-  "apps/ios/App/Views/Cascade/V233StepCards.swift": 14,
-  "apps/ios/App/Views/Composer/ChatComposerView.swift": 2,
-  "apps/ios/App/Views/Composer/MentionAutocompletePopupView.swift": 2,
-  "apps/ios/Packages/AntigravityData/Sources/AntigravityData/Models/AntigravityMarkdownParser.swift": 4,
-  "apps/ios/Packages/AntigravityData/Sources/AntigravityData/Models/CloudRelaySignInUXPolicy.swift": 18,
-  "apps/ios/WatchWidgets/WatchComplicationWidgets.swift": 6
- }
+ "ios-typed-word": {}
 }

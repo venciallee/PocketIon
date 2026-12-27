@@ -394,9 +394,9 @@ private struct StatusComplicationView: View {
             return t("Not live · Tap to check", "未实时同步 · 点击查看")
         case .needsApproval:
             if entry.waitingCount > 1 {
-                return t("Needs approval · \(entry.waitingCount)", "待确认 · \(entry.waitingCount)")
+                return t("Needs approval · \(entry.waitingCount)", "需要确认 · \(entry.waitingCount)")
             }
-            return t("Needs approval", "待确认")
+            return word(.needsYou)
         case .running:
             if let steps = entry.stepProgress {
                 return t("Running · \(steps.current)/\(steps.total)", "进行中 · \(steps.current)/\(steps.total)")
@@ -408,7 +408,7 @@ private struct StatusComplicationView: View {
         case .unread:
             return word(.unread)
         case .done:
-            return t("Done", "已完成")
+            return PocketIonWords.finished(language)
         case .ready:
             return t("Ready · Tap to open", "就绪 · 点击打开")
         }
@@ -511,14 +511,14 @@ private struct StatusComplicationView: View {
     private var cornerLabelText: String {
         switch entry.focus {
         case .offline:
-            return entry.isPhoneNoNetwork ? t("No network", "无网络") : t("Offline", "离线")
+            return entry.isPhoneNoNetwork ? t("No network", "无网络") : PocketIonWords.offline(language)
         case .stale:
             return t("Tap to check", "点击查看")
         case .needsApproval:
             if let steps = entry.stepProgress {
-                return t("\(steps.current)/\(steps.total) · Needs you", "\(steps.current)/\(steps.total) · 待确认")
+                return t("\(steps.current)/\(steps.total) · Needs you", "\(steps.current)/\(steps.total) · 需要确认")
             }
-            return t("Needs you", "待确认")
+            return PocketIonWords.needsYou(language)
         case .running:
             if let steps = entry.stepProgress {
                 return t("\(steps.current)/\(steps.total) · Running", "\(steps.current)/\(steps.total) · 进行中")
@@ -529,7 +529,7 @@ private struct StatusComplicationView: View {
         case .unread:
             return word(.unread)
         case .done:
-            return t("Done", "已完成")
+            return PocketIonWords.finished(language)
         case .ready:
             return t("Ready", "就绪")
         }
@@ -552,11 +552,11 @@ private struct StatusComplicationView: View {
         case .needsApproval:
             if let steps = entry.stepProgress {
                 Label(
-                    t("\(primaryTitle) · \(steps.current)/\(steps.total) · needs you", "\(primaryTitle) · \(steps.current)/\(steps.total) · 待确认"),
+                    t("\(primaryTitle) · \(steps.current)/\(steps.total) · needs you", "\(primaryTitle) · \(steps.current)/\(steps.total) · 需要确认"),
                     systemImage: "terminal"
                 )
             } else {
-                Label(t("\(primaryTitle) · needs you", "\(primaryTitle) · 待确认"), systemImage: "terminal")
+                Label(t("\(primaryTitle) · needs you", "\(primaryTitle) · 需要确认"), systemImage: "terminal")
             }
         case .running:
             if let steps = entry.stepProgress {

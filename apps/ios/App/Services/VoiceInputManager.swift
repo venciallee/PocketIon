@@ -1260,10 +1260,7 @@ public final class VoiceInputManager {
                 guard let recognizer = resolution.primary, recognizer.isAvailable else {
                     continuation.resume(
                         returning: .failure(
-                            appLanguage.t(
-                                "Speech recognizer is temporarily unavailable on this device.",
-                                "当前设备的语音识别服务暂不可用。"
-                            )
+                            PocketIonWords.speechUnavailable(appLanguage)
                         )
                     )
                     return
@@ -1325,10 +1322,7 @@ public final class VoiceInputManager {
                         rollbackPartialStart()
                         continuation.resume(
                             returning: .failure(
-                                appLanguage.t(
-                                    "Microphone audio input is temporarily unavailable. Please try again.",
-                                    "麦克风音频输入暂不可用，请重试。"
-                                )
+                                PocketIonWords.microphoneUnavailable(appLanguage)
                             )
                         )
                         return
@@ -1380,8 +1374,8 @@ public final class VoiceInputManager {
                     continuation.resume(
                         returning: .failure(
                             appLanguage.t(
-                                "Unable to start microphone capture: \(error.localizedDescription)",
-                                "无法启动麦克风采集：\(error.localizedDescription)"
+                                "Couldn’t start the microphone: \(error.localizedDescription)",
+                                "无法启动麦克风：\(error.localizedDescription)"
                             )
                         )
                     )

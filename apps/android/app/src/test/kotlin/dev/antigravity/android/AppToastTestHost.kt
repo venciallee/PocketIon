@@ -7,6 +7,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import dev.antigravity.android.core.ui.components.LocalPocketIonToast
 import dev.antigravity.android.ui.AppToastHost
+import dev.antigravity.android.ui.ToastHaptics
 import dev.antigravity.android.ui.rememberPocketIonToast
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 
@@ -17,6 +18,7 @@ internal fun AppToastTestHost(coordinator: AntigravityCoreCoordinator, content: 
         Box {
             content()
             AppToastHost(Modifier.align(Alignment.BottomCenter))
+            ToastHaptics(coordinator)
         }
     }
 }

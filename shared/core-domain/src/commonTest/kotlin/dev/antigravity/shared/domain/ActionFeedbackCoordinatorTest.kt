@@ -1,13 +1,18 @@
 package dev.antigravity.shared.domain
 
 import dev.antigravity.shared.model.ActionFeedback
+import dev.antigravity.shared.model.ActionFeedbackFeel
 import dev.antigravity.shared.model.ActionFeedbackKind
 import dev.antigravity.shared.model.ActionFeedbackTone
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.FilePatchDiff
+import dev.antigravity.shared.model.HostRemovalFailure
 import dev.antigravity.shared.model.RemoteConnectionChannel
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.platform.InMemorySecretStore
+import dev.antigravity.shared.platform.NetworkReachabilityMonitoring
+import dev.antigravity.shared.platform.NetworkReachabilityStatus
 import dev.antigravity.shared.platform.SavedBackendCredentials
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import io.ktor.client.HttpClient
@@ -22,6 +27,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlin.test.Test
@@ -222,6 +231,44 @@ class ActionFeedbackCoordinatorTest {
                 "Expected failure toast text starting with 'Couldn’t pin · ', got ${feedback?.textEn}",
             )
             assertEquals("Retry", feedback?.action?.labelEn)
+        }
+    }
+
+    /** The toast says what didn't work and which computer it was, not "HTTP 500". */
+    @Test
+    fun aRenameTheComputerRefusesIsTakenBackAndSaysWhy() = runTest {
+        withContext(Dispatchers.Default) {
+            var isRefusing = false
+            val json = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["uuid-online",["demo-mac","2.42.0",1],1,[1794406100,0]]],5]""",
+                        status = HttpStatusCode.OK,
+                        headers = json,
+                    )
+                    path.endsWith("/ProxyCommand") && isRefusing ->
+                        respond(content = "", status = HttpStatusCode.InternalServerError)
+                    path.endsWith("/ProxyCommand") -> respond(
+                        content = """["e30=",[["content-type","application/json"]]]""",
+                        status = HttpStatusCode.OK,
+                        headers = json,
+                    )
+                    else -> respond(content = "{}", status = HttpStatusCode.OK)
+                }
+            }
+            val cascadeId = "cas-live-refused-rename"
+            val coordinator = createLiveCoordinatorWithMockEngine(engine = engine, cascadeId = cascadeId)
+            isRefusing = true
+
+            coordinator.renameConversation(cascadeId, "Another name")
+
+            assertTrue(waitUntil { coordinator.currentActionFeedback.value != null }, "The refusal must be told")
+            val said = coordinator.currentActionFeedback.value?.textEn.orEmpty()
+            assertTrue(said.startsWith("Couldn’t rename the conversation \u00B7 "), said)
+            assertFalse("HTTP" in said || "500" in said, said)
+            assertEquals("Live test conversation", coordinator.syncState.value.summaries.first { it.cascadeId == cascadeId }.title)
         }
     }
 
@@ -557,6 +604,142 @@ class ActionFeedbackCoordinatorTest {
             coordinator.invokeCurrentActionFeedbackAction()
             assertEquals(1, undone, "Undo works after the sheet too")
         }
+    }
+
+    /** Everything on the clock of the test, and nothing on the network. */
+    private fun TestScope.coordinatorOnTheTestClock() = AntigravityCoreCoordinator(
+        secretStore = InMemorySecretStore(),
+        scope = backgroundScope,
+        autoPreloadConversations = false,
+        enableForegroundHeartbeatLoop = false,
+    )
+
+    private fun TestScope.pass(ms: Long) {
+        advanceTimeBy(ms)
+        runCurrent()
+    }
+
+    @Test
+    fun whatIsOverQuicklyShowsNoRing() = runTest {
+        val coordinator = coordinatorOnTheTestClock()
+        coordinator.schedulePendingActionFeedback("pin", ActionFeedback.pendingPin("ring", isPinning = true))
+        pass(UeSpec.Wait.SHOW - 1L)
+        assertNull(coordinator.currentActionFeedback.value)
+
+        coordinator.cancelPendingActionFeedback("pin")
+        coordinator.postActionResult(ActionFeedback.confirmedPin("done", isPinned = true))
+        assertEquals("done", coordinator.currentActionFeedback.value?.id)
+        pass(UeSpec.Toast.WITH_ACTION - 1L)
+        assertEquals("done", coordinator.currentActionFeedback.value?.id)
+        pass(1L)
+        assertNull(coordinator.currentActionFeedback.value)
+    }
+
+    @Test
+    fun aRingThatShowsStaysForHalfASecond() = runTest {
+        val coordinator = coordinatorOnTheTestClock()
+        coordinator.schedulePendingActionFeedback("pin", ActionFeedback.pendingPin("ring", isPinning = true))
+        pass(UeSpec.Wait.SHOW)
+        assertEquals("ring", coordinator.currentActionFeedback.value?.id)
+
+        pass(100L)
+        backgroundScope.launch {
+            coordinator.cancelPendingActionFeedback("pin")
+            coordinator.postActionResult(ActionFeedback.confirmedPin("done", isPinned = true))
+        }
+        pass(UeSpec.Wait.HOLD - 101L)
+        assertEquals("ring", coordinator.currentActionFeedback.value?.id)
+        pass(1L)
+        assertEquals("done", coordinator.currentActionFeedback.value?.id)
+    }
+
+    @Test
+    fun aPinThatKeepsFailingIsFeltOnce() = runTest {
+        withContext(Dispatchers.Default) {
+            val computer = RefusingComputer()
+            val coordinator = createLiveCoordinatorWithMockEngine(engine = computer.engine, cascadeId = "cas-refused")
+            computer.refuses = HttpStatusCode.BadRequest
+            var lastId: String? = null
+            suspend fun failed(): String {
+                assertTrue(
+                    waitUntil(timeoutMs = 10_000L) {
+                        coordinator.currentActionFeedback.value?.let { it.tone == ActionFeedbackTone.ERROR && it.id != lastId } == true
+                    },
+                    "Nobody said that it failed",
+                )
+                return coordinator.currentActionFeedback.value!!.id.also { lastId = it }
+            }
+
+            coordinator.toggleConversationPinned("cas-refused")
+            val first = failed()
+            assertEquals(ActionFeedbackFeel.FAILED, coordinator.takeActionFeedbackFeel(first))
+            assertNull(coordinator.takeActionFeedbackFeel(first), "A screen that is made again plays it again")
+
+            repeat(3) {
+                coordinator.invokeCurrentActionFeedbackAction()
+                assertNull(coordinator.takeActionFeedbackFeel(failed()), "Its own Retry is the same act")
+            }
+
+            coordinator.toggleConversationPinned("cas-refused")
+            assertEquals(ActionFeedbackFeel.FAILED, coordinator.takeActionFeedbackFeel(failed()), "Pinned from the menu: a new act")
+        }
+    }
+
+    @Test
+    fun withoutTheComputerAnActIsNoTryAndItsRetryIsTheFirstOne() {
+        val coordinator = AntigravityCoreCoordinator(autoPreloadConversations = false, enableForegroundHeartbeatLoop = false)
+        coordinator.actionFeedbackAutoDismissEnabled = false
+        fun failedPin(id: String) = ActionFeedback.failedPin(id, isPinning = true, reasonEn = "Retry", reasonZh = "重试")
+
+        coordinator.postActionFeedback(failedPin("offline"))
+        assertNull(coordinator.takeActionFeedbackFeel("offline"))
+
+        val host = EsddVerificationFixtures.macHost
+        coordinator.connectionStore.seedVerificationConnection(activeHost = host, knownHosts = listOf(host))
+        coordinator.postActionFeedback(failedPin("refused").copy(isAgain = true))
+        assertEquals(ActionFeedbackFeel.FAILED, coordinator.takeActionFeedbackFeel("refused"))
+        coordinator.postActionFeedback(failedPin("refused again").copy(isAgain = true))
+        assertNull(coordinator.takeActionFeedbackFeel("refused again"))
+    }
+
+    @Test
+    fun withoutANetworkOnlyWhatNeedsNoneCanFail() {
+        val coordinator = AntigravityCoreCoordinator(
+            networkMonitor = NoNetwork,
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+        )
+        coordinator.actionFeedbackAutoDismissEnabled = false
+        coordinator.startNetworkMonitoring()
+        assertFalse(coordinator.connectionState.value.isDeviceNetworkReachable)
+
+        coordinator.postActionFeedback(ActionFeedback.failedHostRemoval("host", "Mac mini", HostRemovalFailure.Unreachable))
+        assertNull(coordinator.takeActionFeedbackFeel("host"))
+        coordinator.postActionFeedback(ActionFeedback.failedAttachments("files", names = listOf("notes.pdf")))
+        assertEquals(ActionFeedbackFeel.FAILED, coordinator.takeActionFeedbackFeel("files"))
+    }
+
+    @Test
+    fun whatTakesThePlaceOfARingIsFelt() {
+        val coordinator = verificationCoordinator()
+        coordinator.postActionFeedback(ActionFeedback.confirmedPin("quick", isPinned = true))
+        assertNull(coordinator.takeActionFeedbackFeel("quick"))
+
+        coordinator.postActionFeedback(ActionFeedback.pendingPin("ring", isPinning = true))
+        assertNull(coordinator.takeActionFeedbackFeel("ring"))
+        coordinator.postActionFeedback(ActionFeedback.confirmedPin("done", isPinned = true))
+        assertNull(coordinator.takeActionFeedbackFeel("ring"), "That one is gone")
+        assertEquals(ActionFeedbackFeel.WORKED, coordinator.takeActionFeedbackFeel("done"))
+        assertNull(coordinator.takeActionFeedbackFeel("done"))
+
+        coordinator.postActionFeedback(ActionFeedback.pendingPin("another ring", isPinning = true))
+        coordinator.postActionFeedback(ActionFeedback.idCopied("copied"))
+        assertNull(coordinator.takeActionFeedbackFeel("copied"), "Copying was no wait")
+    }
+
+    private object NoNetwork : NetworkReachabilityMonitoring {
+        override fun start(onChange: (NetworkReachabilityStatus) -> Unit) = onChange(NetworkReachabilityStatus.Unsatisfied)
+        override fun stop() = Unit
     }
 
     private companion object {

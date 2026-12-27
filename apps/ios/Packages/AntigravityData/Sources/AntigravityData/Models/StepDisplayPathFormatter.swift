@@ -294,7 +294,7 @@ public enum StepDisplayPathFormatter {
 
     /// Formats a step into one plain grey sentence (`v2-ds-process-weight` & `v2-ds-turn-expanded`):
     /// our verb (`Ran` / `Read` / `Edited` / `Searched` / `Explored` / `Thought for Ns`;
-    /// zh `运行` / `读取` / `编辑` / `搜索` / `浏览` / `思考 Ns`) + the tool's summary/target.
+    /// zh `运行` / `读取` / `编辑` / `搜索` / `浏览` / `思考了 Ns`) + the tool's summary/target.
     /// Fallback when a `run_command` has no `toolSummary`: `"Ran "` + command in mono.
     public static func outputSource(for step: CascadeStep, steps: [CascadeStep]) -> String? {
         guard step.activityLabel == nil, let uri = step.viewFile?.fileUri, let ref = parseAgentStepFile(uri),
@@ -382,7 +382,7 @@ public enum StepDisplayPathFormatter {
                 let target = shortDisplayName(rawPath, isDirectory: true)
                 let verb = isLive ? (isChinese ? "正在浏览" : "Exploring") : (isChinese ? "浏览" : "Explored")
                 if target.isEmpty {
-                    return StepSentence(text: isLive ? (isChinese ? "正在浏览工作区" : "Exploring workspace") : (isChinese ? "浏览工作区" : "Explored workspace"))
+                    return StepSentence(text: isLive ? (isChinese ? "正在浏览项目" : "Exploring the project") : (isChinese ? "浏览项目" : "Explored the project"))
                 }
                 return StepSentence.fromParts(verb: verb, objectText: target)
             }
@@ -419,8 +419,8 @@ public enum StepDisplayPathFormatter {
             if cleanQuery.isEmpty {
                 return StepSentence(
                     text: isLive
-                        ? (isChinese ? "正在搜索工作区" : "Searching workspace")
-                        : (isChinese ? "搜索工作区" : "Searched workspace")
+                        ? (isChinese ? "正在搜索项目" : "Searching the project")
+                        : (isChinese ? "搜索项目" : "Searched the project")
                 )
             }
             let verb = isLive
@@ -455,14 +455,14 @@ public enum StepDisplayPathFormatter {
         if let sub = step.subagent {
             let role = sub.role.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? (sub.typeName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    ? (isChinese ? "子代理" : "subagent")
+                    ? (isChinese ? "子 Agent" : "subagent")
                     : sub.typeName.trimmingCharacters(in: .whitespacesAndNewlines))
                 : sub.role.trimmingCharacters(in: .whitespacesAndNewlines)
             let verb = isLive ? (isChinese ? "正在运行" : "Running") : (isChinese ? "运行" : "Ran")
             return StepSentence.fromParts(verb: verb, objectText: role)
         } else if step.type == .subagentInvocation {
             let verb = isLive ? (isChinese ? "正在运行" : "Running") : (isChinese ? "运行" : "Ran")
-            return StepSentence.fromParts(verb: verb, objectText: isChinese ? "子代理" : "subagent")
+            return StepSentence.fromParts(verb: verb, objectText: isChinese ? "子 Agent" : "subagent")
         }
 
         if let thinking = step.plannerResponse?.thinking?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -472,8 +472,8 @@ public enum StepDisplayPathFormatter {
             }
             let seconds = Int(step.plannerResponse?.thinkingDurationSeconds ?? 0)
             if seconds > 0 {
-                let took = PocketIonTime.took(seconds, isChinese ? .zhHans : .english)
-                return StepSentence(text: isChinese ? "思考 \(took)" : "Thought for \(took)")
+                let language: AppLanguage = isChinese ? .zhHans : .english
+                return StepSentence(text: PocketIonWords.thoughtFor(PocketIonTime.took(seconds, language), language))
             }
             return StepSentence(text: isChinese ? "思考" : "Thought")
         }

@@ -2,6 +2,7 @@ package dev.antigravity.shared.protocol
 
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ComputerWords
+import dev.antigravity.shared.model.StoredErrorWords
 import dev.antigravity.shared.model.UeWords
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -32,9 +33,9 @@ public object ComputerFailureWords {
             computer,
             language,
         )
-        is AntigravityRpcError.InteractionRejected -> error.detail.trim().ifEmpty {
-            ComputerWords.fill(language.t("{name} refused this action", "{name} 拒绝了该操作"), computer, language)
-        }
+        // Most of them are the app's own notes: nothing was sent, or the request is another one by now.
+        is AntigravityRpcError.InteractionRejected -> StoredErrorWords.why(error.detail, computer, language, isCloudRelay)
+            ?: ComputerWords.fill(language.t("{name} refused this action", "{name} 拒绝了该操作"), computer, language)
         is AntigravityRpcError.HttpError -> httpSentence(error, computer, language)
         is ProjectNotFoundException -> ComputerWords.fill(
             language.t(

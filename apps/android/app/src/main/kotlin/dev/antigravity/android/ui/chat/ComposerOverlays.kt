@@ -139,12 +139,12 @@ fun SlashMenuOverlayScreen(
     // Feature-flag gated preview entry while keeping `/btw` deferred on live Desktop.
     val actionItems = if (coordinator.isVerificationMode) {
         buildList {
-            add("/plan" to tr("Explore first, then draft a reviewable plan", "先探索代码，再起草可审核的实施计划"))
-            add("/goal" to tr("Keep working until the goal is verified", "持续推进直到验证达成目标"))
-            add("/schedule" to tr("Wake this conversation later", "稍后定时唤醒此会话"))
-            add("/automation" to tr("Set up a recurring automation", "设置周期性自动化任务"))
+            add("/plan" to tr("Explore first, then draft a reviewable plan", "先探索代码，再起草可审查的计划"))
+            add("/goal" to tr("Keep working until the goal is verified", "持续推进，直到目标验证通过"))
+            add("/schedule" to tr("Wake this conversation later", "稍后自动唤醒此对话"))
+            add("/automation" to tr("Set up a recurring automation", "设置周期性自动化"))
             if (includeSideQuestionPreview) {
-                add("/btw" to tr("Side question in a read-only fork", "在只读分支中顺便提问"))
+                add("/btw" to tr("Side question in a read-only fork", "在只读分叉中顺便提问"))
             }
         }
     } else {
@@ -358,21 +358,21 @@ private fun localizedSlashSummary(cmd: SlashCommandItem, lang: AppLanguage): Str
         "/goal" -> "持续自主推进与验证，直至完整达成目标"
         "/compact" -> "压缩总结当前对话上下文以释放窗口，可附带后续指令"
         "/schedule" -> "在当前对话内设置一次性定时提醒或周期任务"
-        "/browser" -> "调用浏览器子代理浏览网页、排查问题或交互测试"
-        "/boost" -> "多代理深度推理与对抗验证，攻克复杂难题"
-        "/swarm" -> "并行调度多名具名工作代理与验证者协作完成大任务"
-        "/teamwork" -> "组建自主代理团队协同推进大型多阶段项目"
+        "/browser" -> "调用浏览器子 Agent 浏览网页、排查问题或交互测试"
+        "/boost" -> "多个 Agent 深度推理与对抗验证，攻克复杂难题"
+        "/swarm" -> "并行调度多个具名 Agent 与验证者协作完成大任务"
+        "/teamwork" -> "组建自主 Agent 团队协同推进大型多阶段项目"
         "/run-workflow" -> "生成并审批 Python 动态编排脚本，并行/流水线执行"
-        "/learn" -> "将本次会话的经验与纠偏沉淀为持久化规则和技能"
+        "/learn" -> "将本次对话的经验与纠偏沉淀为持久化规则和技能"
         "/automation" -> "交互式引导创建跨项目定时循环自动化任务"
         "/plugin" -> "安装、启停、管理或创建扩展插件（技能/规则/MCP）"
-        "/new" -> "清空当前会话视图并新建一段全新对话（别名 /clear）"
+        "/new" -> "清空当前对话视图并新建一段全新对话（别名 /clear）"
         "/model" -> "打开模型与思考深度选择器"
         "/permissions" -> "切换当前对话的权限预设（审查/默认/自动/极速）"
         "/generative_ui" -> "在对话内渲染交互式 HTML 图表、架构图与控件"
         "/agy-customizations" -> "查看与编写规则、技能、插件、Hook 与 MCP 配置"
         "/antigravity-guide" -> "内置 Antigravity 2.0 功能与工作流速查指南"
-        "/conversations" -> "列出、搜索、重命名、置顶、归档或新建本地会话"
+        "/conversations" -> "列出、搜索、重命名、置顶、归档或新建本地对话"
         "/mcp-app-development" -> "构建、打包、主题化与调试交互式 MCP Apps"
         "/migrate-agent-settings" -> "从 Claude Code / Codex / Cursor / Gemini CLI 导入配置"
         "/migrate-workflows" -> "将旧版 Workflows 迁移为现代 Agent Skills"
@@ -493,7 +493,7 @@ private fun mentionHostNotice(
 private fun mentionEmptyLine(typed: String, isCloudSession: Boolean, isSearching: Boolean): SuggestionEmptyLine {
     if (isSearching) {
         return SuggestionEmptyLine.Says(
-            text = tr("Searching workspace files…", "正在搜索主机文件…"),
+            text = tr("Searching project files…", "正在搜索项目文件…"),
             tag = "composer-mention-searching",
         )
     }
@@ -580,9 +580,9 @@ private fun MentionCandidateRow(
 private fun mentionKind(category: ContextCandidateCategory): String = when (category) {
     ContextCandidateCategory.FILES -> tr("File", "文件")
     ContextCandidateCategory.FOLDER -> tr("Folder", "文件夹")
-    ContextCandidateCategory.MENTIONS -> tr("Conversation", "对话")
+    ContextCandidateCategory.MENTIONS -> UeWords.conversation(LocalAppLanguage.current)
     ContextCandidateCategory.RULES -> tr("Rule", "规则")
-    ContextCandidateCategory.PLUGINS, ContextCandidateCategory.DRIVE -> tr("Plugin", "插件")
+    ContextCandidateCategory.PLUGINS, ContextCandidateCategory.DRIVE -> UeWords.pluginCard(LocalAppLanguage.current)
     ContextCandidateCategory.ACTIONS -> tr("Command", "命令")
     ContextCandidateCategory.SKILLS -> tr("Skill", "技能")
 }
@@ -592,7 +592,7 @@ private fun mentionKind(category: ContextCandidateCategory): String = when (cate
 private fun MentionGoogleDriveRow(isHighlighted: Boolean, onClick: () -> Unit) {
     PocketIonSuggestionRow(
         title = AnnotatedString("Google Drive"),
-        kind = tr("Plugin", "插件"),
+        kind = UeWords.pluginCard(LocalAppLanguage.current),
         line = tr("Search files with @drive: or paste Drive links", "使用 @drive: 搜索文件或粘贴 Drive 链接"),
         isHighlighted = isHighlighted,
         onClick = onClick,
@@ -620,7 +620,7 @@ private fun MentionGoogleDriveRow(isHighlighted: Boolean, onClick: () -> Unit) {
  * 1. [isEditingQueuedMessage] -> `"Edit message (empty to unsend)…"` / `"编辑消息（清空即撤回）…"`
  * 2. [isHostOffline] -> `"Queue a message for when it’s back"` / `"离线排队，恢复连接后自动发送"`
  * 3. [isWaitingForQuestion] -> `"Or type your own answer…"` / `"或输入你的回答…"`
- * 4. [isWaitingForApproval] -> `"Or tell the agent what to do instead…"` / `"或者告诉 agent 改做什么…"`
+ * 4. [isWaitingForApproval] -> `"Or tell the agent what to do instead…"` / `"或者告诉 Agent 改做什么…"`
  * 5. [isRunning] -> `"Queue for after this turn…"` / `"本轮结束后发送…"`
  * 6. [isExistingChat] -> `"Reply…"` / `"回复…"`
  * 7. New empty chat -> `"Ask anything…"` / `"输入任何问题…"`
@@ -639,7 +639,7 @@ fun resolveComposerPlaceholderText(
         isEditingQueuedMessage -> if (zh) "编辑消息（清空即撤回）…" else "Edit message (empty to unsend)…"
         isHostOffline -> if (zh) "离线排队，恢复连接后自动发送" else "Queue a message for when it’s back"
         isWaitingForQuestion -> if (zh) "或输入你的回答…" else "Or type your own answer…"
-        isWaitingForApproval -> if (zh) "或者告诉 agent 改做什么…" else "Or tell the agent what to do instead…"
+        isWaitingForApproval -> if (zh) "或者告诉 Agent 改做什么…" else "Or tell the agent what to do instead…"
         isRunning -> if (zh) "本轮结束后发送…" else "Queue for after this turn…"
         isExistingChat -> if (zh) "回复…" else "Reply…"
         else -> if (zh) "输入任何问题…" else "Ask anything…"
@@ -653,7 +653,7 @@ fun resolveComposerPlaceholderText(
  * - Idle (existing chat): `"Reply…"` / `"回复…"`
  * - Idle (new empty chat): `"Ask anything…"` / `"输入任何问题…"`
  * - Running: `"Queue for after this turn…"` / `"本轮结束后发送…"`
- * - Waiting for approval: `"Or tell the agent what to do instead…"` / `"或者告诉 agent 改做什么…"`
+ * - Waiting for approval: `"Or tell the agent what to do instead…"` / `"或者告诉 Agent 改做什么…"`
  * - Waiting for agent question: `"Or type your own answer…"` / `"或输入你的回答…"`
  */
 @Composable

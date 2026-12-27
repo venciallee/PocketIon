@@ -115,7 +115,7 @@ public enum HostCapability: String, Codable, Sendable, CaseIterable, Hashable {
         case .jetboxSummaries: return language.t("Live conversation list", "实时对话列表")
         case .sidecarAutomations: return language.t("Automations", "自动化")
         case .conversationAnnotations: return language.t("Conversation settings", "对话设置")
-        case .turnDiff: return language.t("Changed files", "文件变更")
+        case .turnDiff: return language.t("Changed files", "变更文件")
         case .gitVcs: return language.t("Commit and push", "提交与推送")
         case .backgroundTaskList: return language.t("Background tasks", "后台任务")
         case .conversationOverview: return language.t("Conversation overview", "对话概览")

@@ -147,10 +147,10 @@ class PocketIonLoadingState internal constructor(
     /** Read it in a `graphicsLayer`: content that comes after bars fades in. */
     val contentAlpha: Float get() = wait.contentAlpha.value
 
-    internal val phase: LoadingPhase get() = wait.phase
+    val phase: LoadingPhase get() = wait.phase
 
     /** Another try has begun: the words and the way out come back when it, too, takes long. */
-    internal fun startAgain() {
+    fun startAgain() {
         wait.attempt += 1
     }
 }

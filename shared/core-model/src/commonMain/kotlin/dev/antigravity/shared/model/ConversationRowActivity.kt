@@ -6,20 +6,25 @@ package dev.antigravity.shared.model
  *
  * Mirrored by `ConversationRowActivity.swift`.
  */
-public enum class ConversationRowActivity(
-    public val labelEn: String,
-    public val labelZh: String,
-) {
-    SEND_FAILED("Send failed", "发送失败"),
-    RETRYING_SEND("Sending again", "正在重新发送"),
-    NEEDS_APPROVAL("Needs approval", "需要确认"),
-    FAILED("Failed", "失败"),
-    BACKGROUND_TASK("Background task running", "后台任务运行中"),
-    RUNNING("Running", "运行中"),
-    NEW_REPLY("New reply", "新回复"),
+public enum class ConversationRowActivity {
+    SEND_FAILED,
+    RETRYING_SEND,
+    NEEDS_APPROVAL,
+    FAILED,
+    BACKGROUND_TASK,
+    RUNNING,
+    NEW_REPLY,
     ;
 
-    public fun localizedLabel(isChinese: Boolean): String = if (isChinese) labelZh else labelEn
+    public fun label(language: AppLanguage): String = when (this) {
+        SEND_FAILED -> UeWords.couldntSend(language)
+        RETRYING_SEND -> UeWords.sendingAgain(language)
+        NEEDS_APPROVAL -> UeConversationState.NEEDS_YOU.word(language).orEmpty()
+        FAILED -> UeConversationState.FAILED.word(language).orEmpty()
+        BACKGROUND_TASK -> language.t("Background task running", "后台任务运行中")
+        RUNNING -> UeConversationState.RUNNING.voice(language).orEmpty()
+        NEW_REPLY -> UeConversationState.UNREAD.word(language).orEmpty()
+    }
 
     public companion object {
         /** The one thing worth saying, or `null` when nothing is going on. Trouble first, then work, then news. */

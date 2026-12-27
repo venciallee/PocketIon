@@ -13,7 +13,7 @@ public enum HomeListActionLabel {
         language: AppLanguage = .english
     ) -> String {
         if total == 1 { return language.t("Approve", "批准") }
-        if approvable == total { return language.t("Approve all", "全部批准") }
+        if approvable == total { return PocketIonWords.approveAll(language) }
         return language.t("Approve \(approvable)", "批准 \(approvable) 项")
     }
 

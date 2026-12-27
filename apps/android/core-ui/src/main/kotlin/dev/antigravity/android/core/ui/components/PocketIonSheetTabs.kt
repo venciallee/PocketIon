@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -59,6 +60,7 @@ fun <T> SheetListScope.tabs(
 @Composable
 private fun SheetTabChip(label: String, spoken: String, isSelected: Boolean, onClick: () -> Unit, modifier: Modifier) {
     val style = LocalPocketIonStyle.current
+    val haptics = rememberAntigravityHaptics()
     val colors = style.colors
     val spacing = style.spacing
     val fill by animateColorAsState(
@@ -72,7 +74,10 @@ private fun SheetTabChip(label: String, spoken: String, isSelected: Boolean, onC
         label = "sheetTabLine",
     )
     Surface(
-        onClick = onClick,
+        onClick = {
+            if (!isSelected) haptics.changed()
+            onClick()
+        },
         shape = RoundedCornerShape(style.radii.chip),
         color = fill,
         border = BorderStroke(style.metrics.dividerThickness, line),

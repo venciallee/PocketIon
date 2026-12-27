@@ -39,6 +39,7 @@ import dev.antigravity.android.core.ui.components.SheetTags
 import dev.antigravity.android.core.ui.components.TimedLine
 import dev.antigravity.android.core.ui.components.toContentState
 import dev.antigravity.android.core.ui.components.toLastRow
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -125,7 +126,7 @@ internal fun AddContextPickerPage(
                 text = if (count == 0) {
                     tr("Add to message", "添加到消息")
                 } else {
-                    tr("Add to message ($count)", "添加到消息（$count）")
+                    UeWords.addToMessage(count, LocalAppLanguage.current)
                 },
                 enabled = count > 0,
                 onClick = {
@@ -145,7 +146,7 @@ internal fun AddContextPickerPage(
 private fun placeholder(category: ContextCandidateCategory, language: AppLanguage): String = when (category) {
     ContextCandidateCategory.FILES -> language.t("Search files", "搜索文件")
     ContextCandidateCategory.FOLDER -> language.t("Search folders", "搜索文件夹")
-    ContextCandidateCategory.MENTIONS -> language.t("Search conversations and rules", "搜索对话与规则")
+    ContextCandidateCategory.MENTIONS -> language.t("Search conversations and rules", "搜索对话和规则")
     else -> language.t("Search", "搜索")
 }
 
@@ -269,6 +270,7 @@ private fun PickRow(
     showsSubtitle: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
+    val haptics = rememberAntigravityHaptics()
     val isPicked = browser.isPicked(item)
     val isFolder = item.category == ContextCandidateCategory.FOLDER
     PocketIonListRow(
@@ -280,7 +282,10 @@ private fun PickRow(
         },
         selected = isPicked,
         showCheckmark = false,
-        onClick = { browser.toggle(item) },
+        onClick = {
+            haptics.changed(!isPicked)
+            browser.toggle(item)
+        },
         leadingContent = if (isFolder || item.category == ContextCandidateCategory.FILES) {
             { ContextFileIcon(iconPath, isFolder) }
         } else {

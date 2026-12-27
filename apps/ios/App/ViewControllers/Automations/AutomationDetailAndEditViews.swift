@@ -44,12 +44,12 @@ public struct AutomationDetailView: View {
 
     private func displayScheduleTitle(for item: AutomationItem) -> String {
         if item.section == .alwaysOn {
-            return lang.t("Always on", "常驻运行")
+            return PocketIonWords.alwaysOn(lang)
         }
         let base = item.repeatsLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         let time = item.timeLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         if base.isEmpty {
-            return time.isEmpty ? lang.t("Scheduled", "定时触发") : time
+            return time.isEmpty ? lang.t("Scheduled", "定时") : time
         }
         let lower = base.lowercased()
         let alreadyHasTimeOrCadence = base.contains("·")
@@ -105,13 +105,12 @@ public struct AutomationDetailView: View {
             || trimmed.contains("PDT")
             || trimmed.contains("UTC")
         if hasTz {
-            return lang.t("Next run \(trimmed)", "下次运行：\(trimmed)")
+            return lang.t("Next run \(trimmed)", "下次运行 \(trimmed)")
         }
-        return lang.t("Next run \(trimmed) \(tz)", "下次运行：\(trimmed) \(tz)")
+        return lang.t("Next run \(trimmed) \(tz)", "下次运行 \(trimmed) \(tz)")
     }
 
     private func openEdit(for item: AutomationItem) {
-        AntigravityHaptics.selection()
         if let onEdit {
             onEdit(item.id)
         } else {
@@ -183,7 +182,7 @@ public struct AutomationDetailView: View {
                                 Menu {
                                     automationOverflowMenuActions(for: item)
                                 } label: {
-                                    Label(lang.t("Actions", "更多操作"), systemImage: "ellipsis")
+                                    Label(PocketIonWords.moreOptions(lang), systemImage: "ellipsis")
                                 }
                             }
                         }
@@ -192,7 +191,7 @@ public struct AutomationDetailView: View {
                             Menu {
                                 automationOverflowMenuActions(for: item)
                             } label: {
-                                Label(lang.t("Actions", "更多操作"), systemImage: "ellipsis")
+                                Label(PocketIonWords.moreOptions(lang), systemImage: "ellipsis")
                             }
                         }
                         #endif
@@ -299,7 +298,7 @@ public struct AutomationDetailView: View {
     private var backButton: some View {
         AntigravityBackButton(
             diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-            accessibilityLabel: lang.t("Back", "返回"),
+            accessibilityLabel: PocketIonWords.back(lang),
             accessibilityIdentifier: "btn-back-automations",
             action: navigateBack
         )
@@ -341,7 +340,7 @@ public struct AutomationDetailView: View {
                     isOn: Binding(
                         get: { !paused },
                         set: { active in
-                            AntigravityHaptics.selection()
+                            AntigravityHaptics.changed()
                             if active {
                                 store.resumeAutomation(item.id)
                             } else {
@@ -357,7 +356,7 @@ public struct AutomationDetailView: View {
                 .accessibilityLabel(paused ? lang.t("Resume automation", "恢复自动化") : lang.t("Pause automation", "暂停自动化"))
                 .accessibilityIdentifier("btn-automation-pause-toggle")
 
-                Text(paused ? lang.t("Paused", "已暂停") : lang.t("Active", "运行中"))
+                Text(paused ? lang.t("Paused", "已暂停") : lang.t("Active", "已启用"))
                     .pocketIonFont(.subheadSemibold, maxPointSize: 18)
                     .foregroundStyle(paused ? AntigravityTheme.inkSecondary : AntigravityTheme.inkReading)
                     .accessibilityIdentifier("automation-detail-status-badge")
@@ -371,7 +370,7 @@ public struct AutomationDetailView: View {
                 role: .prominent,
                 size: .regular,
                 isLoading: item.isRunningNow,
-                workingLabel: isStarting ? lang.t("Starting…", "正在启动…") : lang.t("Running…", "运行中…"),
+                workingLabel: isStarting ? PocketIonWords.starting(lang) : lang.t("Running…", "运行中…"),
                 accessibilityIdentifier: "btn-automation-run-now"
             ) {
                 store.triggerAutomationNow(item.id)
@@ -492,7 +491,6 @@ public struct AutomationDetailView: View {
             PocketIonSectionEyebrow(lang.t("Runs · \(runs.count)", "运行记录 · \(runs.count)")) {
                 if runs.count > 3 {
                     Button {
-                        AntigravityHaptics.selection()
                         withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                             isShowingAllRuns.toggle()
                         }
@@ -581,7 +579,6 @@ public struct AutomationDetailView: View {
 
         if let cid = targetCascadeId, !cid.isEmpty {
             let rowButton = Button {
-                AntigravityHaptics.selection()
                 store.selectCascade(cid)
             } label: {
                 rowView
@@ -852,11 +849,16 @@ public struct AutomationEditSheetView: View {
         .accessibilityIdentifier("label-automation-trigger")
     }
 
+    private func pickModel(_ modelArg: String?, label: String) {
+        if modelArg != selectedModelArg { AntigravityHaptics.changed() }
+        selectedModelArg = modelArg
+        selectedModelLabel = label
+    }
+
     private var modelMenu: some View {
         Menu {
             Button {
-                selectedModelArg = nil
-                selectedModelLabel = store.selectedModelConfig.displayName
+                pickModel(nil, label: store.selectedModelConfig.displayName)
             } label: {
                 let defaultTitle = lang.t(
                     "\(store.selectedModelConfig.displayName) (Default)",
@@ -871,8 +873,7 @@ public struct AutomationEditSheetView: View {
             Divider()
             ForEach(enabledModels) { model in
                 Button {
-                    selectedModelArg = model.modelId
-                    selectedModelLabel = model.displayName
+                    pickModel(model.modelId, label: model.displayName)
                 } label: {
                     if selectedModelArg == model.modelId {
                         Label(model.displayName, systemImage: "checkmark")
@@ -935,6 +936,7 @@ public struct AutomationEditSheetView: View {
         saveError = nil
         defer { isSaving = false }
 
+        let start = ContinuousClock.now
         let id = targetAutomationId
         let slug = selectedProjectSlug
         let matchedLocalId = isCloudAutomation ? nil : store.automationProjects(in: runsIn).first(where: {
@@ -955,6 +957,7 @@ public struct AutomationEditSheetView: View {
             saveError = store.automationsErrorText ?? PocketIonWords.couldnt(lang.t("save the automation", "保存自动化"), lang)
             return
         }
+        AntigravityHaptics.ended(worked: true, since: start)
         if let idx = store.automations.firstIndex(where: { $0.id == id }) {
             if let cadence = schedule.cadence {
                 store.automations[idx].repeatsLabel = "\(cadence.rawValue) · \(schedule.timeLabel)"

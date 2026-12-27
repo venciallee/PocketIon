@@ -466,7 +466,6 @@ public struct PocketIonFloatingProgressStrip: View {
 
         if let onTap {
             Button {
-                AntigravityHaptics.selection()
                 onTap()
             } label: {
                 cardContent

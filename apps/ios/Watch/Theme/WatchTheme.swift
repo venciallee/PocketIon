@@ -296,9 +296,9 @@ public enum WatchMotion {
 /// Semantic watchOS haptics:
 /// - `notification`: something needs you
 /// - `start` / `stop`: recording starts / stops
-/// - `click`: progress ticks while holding to allow; finger leaving or re-entering Hold to speak
-/// - `success` / `failure`: allowed, sent / not sent, can't reach
-/// Never play haptics on ordinary taps or navigation.
+/// - `click`: progress ticks while holding to allow; finger leaving or re-entering Hold to speak; a switch
+/// - `success` / `failure`: allowed, sent / not sent
+/// Never on ordinary taps or navigation, and not for a tap that can't work now: that one says why. One per act.
 public enum WatchHaptics {
     public static func notification() {
         #if os(watchOS)

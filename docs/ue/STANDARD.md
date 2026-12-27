@@ -796,7 +796,6 @@ That is iPhone. Android has the ripple.
 | Approve | 需要确认 | A row that waits, where the computer’s name stands behind it | Approve command |
 | Question | 问题 | The agent asks something | Input needed |
 | Plan to review | 待审阅的计划 | The agent waits for a word on its plan | Plan review |
-| Review | 查看 | Goes to what waits, one tap | Approve, Open |
 | Answered | 已回答 | A question after the answer | Resolved |
 | Recommended | 推荐 | The answer the agent would take | Default |
 | Working… | 正在工作… | The agent works and hasn’t said on what | Running, Thinking |
@@ -863,6 +862,55 @@ That is iPhone. Android has the ripple.
 | Retrying | 正在重试 | Only read aloud, for Retry while it works | Loading Retry |
 | New conversations show up here. | 新对话会显示在这里。 | The line under No conversations yet, in Search | The title alone |
 | Pick another folder above. | 可以在上方换一个文件夹。 | The line under This folder is empty | The title alone |
+| Allow in this conversation | 本对话内允许 | Lets the agent do the same again, only in this conversation. Beside Always allow it gets the width it needs, and wraps before it is cut | Allow for this chat, Always allow in this conversation |
+| Couldn’t send | 无法发送 | Under a message that didn’t go out, and on its conversation in a list. With Retry | Send failed · 发送失败 |
+| Sending again | 正在重新发送 | The same message after Retry | Retrying send · 正在重试发送 |
+| Switch computer | 切换电脑 | Shows your computers, to work on another one | Switch host · 切换主机 |
+| Pair a computer | 配对电脑 | Adds a computer to this phone | Pair host, Connect to Remote Host |
+| Connect to a computer | 连接电脑 | The title while no computer is connected | Connect to Remote Host, Connect host |
+| Connect to Antigravity on your computer to go on with your conversations. | 连接电脑上的 Antigravity，继续你的对话。 | The line under it on the first page | Desktop, session |
+| Working… | 正在处理… | Under the last message while the agent is at it and nothing better is known | Processing, Running… · 处理中, 执行中 |
+| Thinking… | 正在思考… | The same while it thinks | 思考中 |
+| Review | 查看 | Opens what waits for you, when it can’t be answered right there | Check, View · 审批 |
+| More options | 更多操作 | Only read aloud, for ⋯ and ⋮ | Actions, More · 更多选项 |
+| Search conversations | 搜索对话 | The magnifier on Home and in the sidebar | Search chats · 搜索会话 |
+| Rename conversation | 重命名对话 | In its menu, and the title of the question for the name | Rename session · 重命名会话 |
+| Conversation name | 对话名称 | The field in that question | Title, Session name · 会话名称 |
+| Done | 已完成 | The state of what is over: a step, a run, a conversation on a widget. The button Done is 完成 | Completed, Finished · 任务已完成 |
+| Offline · Connect to sync | 离线 · 连接后同步 | Under a computer in Settings that can’t be reached | Paired · Connect to sync |
+| Open tasks | 打开任务 | Only read aloud, for what a tap on the running tasks does | Opens Tasks |
+| Open plan | 打开计划 | Only read aloud, for what a tap on a plan does | Opens plan review · 打开计划详情 |
+| The agent needs your input | Agent 需要你的回复 | The question, when the computer sent none | Agent needs your input to continue · 需要你的确认才能继续 |
+| Type your answer in the field below. | 请在下方输入框中直接回复。 | Under a question without answers to pick from | In the composer below |
+| Sign in to Google to connect | 登录 Google 后才能连接 | Pairing stopped because nobody has signed in on this phone yet | Sign-in expired |
+| It didn’t answer. Check that Remote Control is on, then retry. | 它没有回应。请确认已开启 Remote Control，然后重试。 | After Couldn’t connect to …, when a computer that isn’t paired yet refused or didn’t answer in time | Connection interrupted · 正在自动重试 |
+| It is offline, or Remote Control is off | 它已离线，或未开启 Remote Control | After Couldn’t connect to …, when Google doesn’t know the computer | Not registered |
+| It refused this phone. Scan a new QR code. | 它拒绝了这部手机。请扫描新的配对二维码。 | After Couldn’t connect to …, when the code has expired | 401, Invalid token |
+| The relay isn’t available right now | 中继服务暂时不可用 | After Couldn’t connect to …, when Google’s side is down | 502, 503 |
+| The request has changed. Look at it again, then decide. | 请求已变化，请查看后再决定。 | After Couldn’t answer the request | Approval changed on Desktop |
+| It no longer waits for an answer | 它已不再等待回应 | After Couldn’t answer the request | No longer waiting |
+| Reconnect, then answer it | 请重新连接后再回应 | After Couldn’t answer the request, while the computer isn’t connected | Review it on Desktop |
+| Checking whether it arrived before it is sent again | 正在确认是否已送达，然后再重新发送 | After Couldn’t send, while nobody knows whether the first one came through | Waiting to verify delivery on server |
+| Source · optional | 来源 · 可选 | The title over what a Cloud project starts from | 资源 |
+| No GitHub repositories connected | 还没有连接 GitHub 仓库 | Under it, when GitHub gave none | No GitHub repos · 暂未连接 |
+| Mount a Drive folder in Cloud | 把 Drive 文件夹挂载到云端 | The line under Google Drive there | Mount a Drive folder |
+| What happened (optional) | 详细说明（可选） | The big field of Feedback | Description |
+| Pin a conversation when you message it | 发送消息后自动置顶该对话 | Under Auto pin, in Display options | Pin when you send a message |
+| Archived only | 仅显示已归档 | A switch in Display options. The others go away while it is on | Show archived · 仅看已归档 |
+| No archived conversations | 没有已归档的对话 | The list while that switch is on, and nothing is archived | 暂无已归档对话 |
+| No matching conversations | 没有符合条件的对话 | The list when the filters let nothing through | 暂无符合条件的对话 |
+| No visible messages in this conversation | 这个对话里没有可显示的消息 | A conversation that came, but has nothing to show | 暂无可显示的消息 |
+| No output captured | 没有捕获到输出 | The page of a command that is over and wrote nothing | 暂无捕获输出 |
+| No recent connection events | 最近没有连接事件 | Connection diagnostics, when nothing went wrong | 暂无近期连接事件 |
+| Exit demo | 退出演示 | Leaves the sample project | Exit demo & pair |
+| Browser subagent | 浏览器子 Agent | A step of one, when it says nothing itself | Browser subagent activity |
+| Runs a container | 运行容器 | Why a command is worth a look | Runs container command |
+| Runs a command in a container on your computer | 在电脑上的容器中运行命令 | The line under it | Docker on the host |
+| Runs outside the sandbox with full network and disk access | 将在沙箱外运行，并拥有完整的网络与磁盘访问权限 | On a request that asks to leave the sandbox | Unsandboxed |
+| view and switch only | 仅支持查看与开关 | After the name of a project, over its rules and skills | Read-only · 仅查看 |
+| Speech recognition is temporarily unavailable on this phone. | 这部手机的语音识别服务暂不可用。 | Speaking didn’t start | Recognizer unavailable |
+| The microphone is temporarily unavailable. Retry in a moment. | 麦克风暂不可用，请稍后重试。 | The same, when there is no sound | Microphone audio input |
+| Update app | 更新应用 | In Settings, when this app is behind the computer | 更新 App |
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
 | No matches for “{what}” | 没有找到“{what}” | A search without results | No results |
@@ -885,6 +933,14 @@ That is iPhone. Android has the ripple.
 | {what}, folder | {what}，文件夹 | A chip, only read aloud. what: its name | Directory |
 | Project, {what} | 项目，{what} | Only read aloud, for the project above the composer. what: its name, or No project · 无项目 | The name alone |
 | Computer, {what} | 电脑，{what} | Only read aloud, for the computer above the composer. what: its name | The name alone |
+| Thought for {what} | 思考了 {what} | What the agent thought, folded. what: how long, 12s · 12 秒 | Thinking took · 思考过程 |
+| Reconnecting to {what} | 正在重连 {what} | Over the box, while the computer of this conversation can’t be reached and the app tries again. what: its name | Reconnecting to host |
+| Sends when {what} is back | {what} 恢复连接后发送 | Over a message that waits for its computer. what: its name | Sends when host is back · 主机恢复连接后发送 |
+| Couldn’t connect to {what} | 无法连接 {what} | Pairing didn’t work, with why after it. what: its name | Connection interrupted, Handshake failed |
+| This request can only be answered on {what} | 这条请求只能在 {what} 上回应 | A request this app doesn’t know yet. what: the computer’s name | Newer Antigravity Desktop schema |
+| Antigravity ran into a problem on {what} | {what} 上的 Antigravity 出现了问题 | A step that failed without saying why. what: the computer’s name, or Cloud · 云端 | Internal error |
+| No repositories on {what} | {what} 上还没有仓库 | The list of projects to pick from. what: the computer’s name | 暂无仓库 |
+| No board posts mentioning {what} yet | 还没有提到 {what} 的讨论 | The posts of one subagent. what: @ and its name | 暂无涉及 … 的讨论记录 |
 | Worked {what} | 工作了 {what} | What a turn took, on the Watch. what: 2m | Finished in, Duration |
 | Running {what}… | 正在运行{what}… | The step it is at. what: load test · 压测 | Executing |
 | To {what} | 发给 {what} | Who hears it, while you speak. what: the conversation’s title | Recipient, Target |

@@ -16,6 +16,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -24,8 +25,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -43,6 +42,7 @@ import dev.antigravity.android.core.ui.components.SheetLastRow
 import dev.antigravity.android.core.ui.components.SheetListScope
 import dev.antigravity.android.core.ui.components.SheetRowLineText
 import dev.antigravity.android.core.ui.components.SheetTags
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.toAccentSlot
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -183,7 +183,12 @@ private class PermissionSaving(
     var isSaved by mutableStateOf(false)
         private set
 
+    /** How many choices failed. Retry is not another one. */
+    var failedChoices by mutableIntStateOf(0)
+        private set
+
     fun pick(preset: AgentPermissionPreset, isAlreadyOn: Boolean) {
+        val isRetry = failed?.preset == preset
         failed = null
         if (isAlreadyOn) {
             isSaved = true
@@ -193,6 +198,7 @@ private class PermissionSaving(
             val failure = save(preset)
             failed = failure
             isSaved = failure == null
+            if (failure != null && !isRetry) failedChoices += 1
         }
     }
 }
@@ -227,6 +233,10 @@ private fun rememberPermissionChoice(
     // Only while the sheet is there: a choice that is saved later must not close what is open by then.
     LaunchedEffect(saving.isSaved) {
         if (saving.isSaved) currentOnSaved()
+    }
+    val haptics = rememberAntigravityHaptics()
+    LaunchedEffect(saving.failedChoices) {
+        if (saving.failedChoices > 0 && coordinator.isComputerThere) haptics.failed()
     }
     val global = settings.permissionPresetFor(isRemote = target.isRemote)
     val active = if (target.isGlobal) {
@@ -298,7 +308,7 @@ private fun SheetListScope.permissionPresets(
 @Composable
 private fun PermissionPresetRow(preset: AgentPermissionPreset, choice: PermissionChoice) {
     val language = LocalAppLanguage.current
-    val haptics = LocalHapticFeedback.current
+    val haptics = rememberAntigravityHaptics()
     val isActive = choice.active == preset
     PocketIonListRow(
         title = preset.localizedTitle(language),
@@ -306,7 +316,7 @@ private fun PermissionPresetRow(preset: AgentPermissionPreset, choice: Permissio
         subtitleContent = { SheetRowLineText(permissionLine(preset, isDefault = choice.default == preset, language)) },
         selected = isActive,
         onClick = {
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            if (!isActive) haptics.changed()
             choice.pick(preset)
         },
         leadingContent = { PocketIonLeadingIconBox(icon = preset.semanticIcon.toMaterialIcon(), slot = preset.toAccentSlot()) },

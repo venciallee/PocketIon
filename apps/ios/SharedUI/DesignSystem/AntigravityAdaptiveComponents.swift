@@ -137,7 +137,7 @@ public struct AntigravitySegmentedPill<Option: Hashable>: View {
                 let isSelected = (option == selected)
                 Button {
                     guard option != selected else { return }
-                    AntigravityHaptics.selection()
+                    AntigravityHaptics.changed()
                     withAnimation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion)) {
                         onSelect(option)
                     }

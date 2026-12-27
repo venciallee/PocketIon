@@ -639,7 +639,7 @@ fun RemoteControlLinkDialog(
     var linkText by rememberSaveable { mutableStateOf(initialValue) }
 
     PocketIonModalDialog(
-        title = tr("Pair via Remote Control Link", "通过 Remote Control 链接配对"),
+        title = tr("Pair via Remote Control link", "通过 Remote Control 链接配对"),
         onDismiss = onDismiss,
         dialogTestTag = "dialog-remote-control-link",
         icon = Icons.Rounded.QrCodeScanner,
@@ -686,7 +686,7 @@ fun RemoteControlLinkDialog(
             )
 
             PocketIonTextActionButton(
-                text = tr("Paste from Clipboard", "从剪贴板粘贴"),
+                text = tr("Paste from clipboard", "从剪贴板粘贴"),
                 onClick = {
                     val mgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                     val pasted = mgr?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()

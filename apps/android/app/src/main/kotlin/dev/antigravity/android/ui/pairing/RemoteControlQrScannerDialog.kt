@@ -71,11 +71,9 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -92,6 +90,7 @@ import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.ZoomSuggestionOptions
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -123,7 +122,7 @@ fun RemoteControlQrScannerDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val haptic = LocalHapticFeedback.current
+    val haptics = rememberAntigravityHaptics()
     val scope = rememberCoroutineScope()
     val camera = rememberScannerCamera()
 
@@ -141,10 +140,11 @@ fun RemoteControlQrScannerDialog(
         scan = next
         val code = next.codeToPair
         if (code != null) {
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            // What is felt is how connecting with it ends.
             onSubmitLink(code)
-        } else if (isAct && next.notice != null) {
-            haptic.performHapticFeedback(HapticFeedbackType.Reject)
+        } else if (isAct && next.notice != null && next.notice != PairingScan.Notice.NO_NETWORK) {
+            // Without a network it was no try: the line only says why it can't work now.
+            haptics.failed()
         }
     }
 
@@ -170,7 +170,10 @@ fun RemoteControlQrScannerDialog(
         actions = PairingScannerActions(
             onClose = onDismiss,
             onRetry = { take(scan.retrying(isNetworkReachable), isAct = true) },
-            onToggleTorch = { isTorchOn = !isTorchOn },
+            onToggleTorch = {
+                haptics.changed(!isTorchOn)
+                isTorchOn = !isTorchOn
+            },
             onPickPicture = {
                 picturePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             },
@@ -406,7 +409,6 @@ private fun CameraXQrPreviewView(
     val colors = style.colors
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
 
     val previewView = remember(context) {
@@ -630,7 +632,6 @@ private fun CameraXQrPreviewView(
             }
             .pointerInput(boundCamera) {
                 detectTapGestures { offset ->
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     triggerFocusAndExposure(offset.x, offset.y, showRing = true)
                 }
             },

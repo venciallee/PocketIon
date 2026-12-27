@@ -51,14 +51,19 @@ import dev.antigravity.android.core.ui.components.AntigravityBackButton
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.review.couldntBecause
+import dev.antigravity.android.ui.review.rememberConversationComputerName
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.InteractionDecision
+import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.StructuredQuestionStepItem
 import dev.antigravity.shared.model.TopBarPolicy
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -81,6 +86,7 @@ fun StructuredQuestionScreen(
     val lang = LocalAppLanguage.current
     val chatState by coordinator.chatState.collectAsStateWithLifecycle()
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
+    val computerName = rememberConversationComputerName(coordinator, chatState.activeCascadeId)
     val screenScope = rememberCoroutineScope()
     val scope = sendScope ?: screenScope
     val activeSummary = syncState.summaries.firstOrNull { it.cascadeId == chatState.activeCascadeId }
@@ -112,6 +118,7 @@ fun StructuredQuestionScreen(
     // The button that was tapped has the ring. The other one is only turned off.
     var isSubmittingChoices by remember { mutableStateOf(false) }
     val voiceController = rememberVoiceDictationController()
+    val haptics = rememberAntigravityHaptics()
 
     /** Says that the answer was sent only once it was. Returns false when there was nothing to answer. */
     fun sendAnswer(
@@ -123,18 +130,18 @@ fun StructuredQuestionScreen(
         answerError = null
         submittedBanner = null
         if (coordinator.isVerificationMode) {
+            haptics.sent()
             submittedBanner = sentText
             onSent()
             return true
         }
         val waiting = chatState.activePendingWaitingStep
         if (waiting == null) {
-            answerError = lang.t(
-                "This question is no longer waiting for an answer.",
-                "这个问题已不再等待回答。",
-            )
+            haptics.failed()
+            answerError = "${UeWords.couldnt(lang.t("send your answer", "发送回答"), lang)} · ${UeWords.requestIsOver(lang)}"
             return false
         }
+        haptics.sent()
         isSubmitting = true
         scope.launch {
             try {
@@ -149,8 +156,14 @@ fun StructuredQuestionScreen(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                answerError = e.message?.takeIf { it.isNotBlank() }
-                    ?: lang.t("Couldn't send your answer. Try again.", "回答发送失败，请重试。")
+                if (coordinator.isComputerThere) haptics.failed()
+                answerError = couldntBecause(
+                    what = lang.t("send your answer", "发送回答"),
+                    error = e,
+                    computerName = computerName,
+                    isCloudRelay = coordinator.connectionState.value.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY,
+                    lang = lang,
+                )
             } finally {
                 isSubmitting = false
                 isSubmittingChoices = false
@@ -383,6 +396,7 @@ fun StructuredQuestionScreen(
                                             .filter { it.isNotEmpty() }
                                             .joinToString(" ")
                                             .ifBlank { null }
+                                        haptics.sent()
                                         voiceController.toggleRecording(
                                             existingDraft = freeformReply,
                                             appLanguage = lang,

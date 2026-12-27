@@ -111,7 +111,7 @@ public struct CustomizationsSettingsView: View {
         case .global:
             return PocketIonComputerWords.label(activeHostLabel, lang)
         case .project(_, let projectName, _, _, _):
-            return projectName.isEmpty ? lang.t("No project", "无项目") : projectName
+            return projectName.isEmpty ? PocketIonWords.noProject(lang) : projectName
         }
     }
 
@@ -177,12 +177,7 @@ public struct CustomizationsSettingsView: View {
                 if isGlobalMode {
                     globalCustomizationsBody
                 } else {
-                    PocketIonPageNote(
-                        lang.t(
-                            "\(projectScopeName) · view and switch only",
-                            "\(projectScopeName) · 仅查看与开关"
-                        )
-                    )
+                    PocketIonPageNote("\(projectScopeName) · \(PocketIonWords.viewAndSwitch(lang))")
                     projectRulesAndSkillsBody
                 }
 
@@ -253,6 +248,8 @@ public struct CustomizationsSettingsView: View {
             presenting: pendingEnablePlugin
         ) { plugin in
             Button(lang.t("Enable plugin", "启用插件")) {
+                // Its switch turns on only now.
+                AntigravityHaptics.changed()
                 store.togglePlugin(plugin.id, isEnabled: true)
             }
             .accessibilityIdentifier("btn-dialog-confirm")
@@ -281,7 +278,7 @@ public struct CustomizationsSettingsView: View {
         ) {
             AntigravityBackButton(
                 diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                accessibilityLabel: lang.t("Back", "返回"),
+                accessibilityLabel: PocketIonWords.back(lang),
                 accessibilityIdentifier: "btn-back",
                 action: goBack
             )
@@ -810,6 +807,7 @@ public struct CustomizationsSettingsView: View {
 
     private func handlePluginToggle(plugin: PluginCatalogItem, enable: Bool) {
         if !enable || store.isVerificationMode {
+            AntigravityHaptics.changed()
             store.togglePlugin(plugin.id, isEnabled: enable)
             return
         }
@@ -853,7 +851,7 @@ public struct CustomizationsSettingsView: View {
         let localizedScope: String
         switch lower {
         case "global": localizedScope = lang.t("Global", "全局")
-        case "plugin": localizedScope = lang.t("Plugin", "插件")
+        case "plugin": localizedScope = PocketIonWords.pluginCard(lang)
         case "built-in", "builtin": localizedScope = lang.t("Built-in", "内置")
         case "workspace", "project": localizedScope = lang.t("Project", "项目")
         default: localizedScope = scope

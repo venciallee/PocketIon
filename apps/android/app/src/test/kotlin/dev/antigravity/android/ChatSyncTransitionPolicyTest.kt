@@ -1,6 +1,5 @@
 package dev.antigravity.android
 
-import dev.antigravity.android.ui.chat.ChatFloatingPillHysteresisPolicy
 import dev.antigravity.android.ui.chat.ChatTimelineTransitionMode
 import dev.antigravity.android.ui.chat.ChatUnreadTailCounter
 import dev.antigravity.shared.model.CascadeStep
@@ -9,9 +8,7 @@ import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.PlannerResponsePayload
 import dev.antigravity.shared.model.RunCommandPayload
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatSyncTransitionPolicyTest {
@@ -163,42 +160,6 @@ class ChatSyncTransitionPolicyTest {
                 isActivelyStreamingTailGrowth = false,
                 isVerificationMode = true,
                 reducedMotion = false,
-            ),
-        )
-    }
-
-    @Test
-    fun floatingPillHysteresisOnlyDelaysWhenCachedContentIsVisible() {
-        assertTrue(ChatFloatingPillHysteresisPolicy.shouldDelayShow(hasVisibleContent = true, isVerificationMode = false))
-        assertTrue(ChatFloatingPillHysteresisPolicy.shouldEnforceMinDwell(hasVisibleContent = true, isVerificationMode = false))
-        assertFalse(ChatFloatingPillHysteresisPolicy.shouldDelayShow(hasVisibleContent = false, isVerificationMode = false))
-        assertFalse(ChatFloatingPillHysteresisPolicy.shouldEnforceMinDwell(hasVisibleContent = false, isVerificationMode = false))
-        assertFalse(ChatFloatingPillHysteresisPolicy.shouldDelayShow(hasVisibleContent = true, isVerificationMode = true))
-
-        assertEquals(
-            "Loading conversation...",
-            ChatFloatingPillHysteresisPolicy.effectivePill(
-                targetPill = "Loading conversation...",
-                hysteresisDisplayedPill = null,
-                hasVisibleContent = false,
-                isVerificationMode = false,
-            ),
-        )
-        assertNull(
-            ChatFloatingPillHysteresisPolicy.effectivePill(
-                targetPill = "Syncing latest messages...",
-                hysteresisDisplayedPill = null,
-                hasVisibleContent = true,
-                isVerificationMode = false,
-            ),
-        )
-        assertEquals(
-            "Syncing latest messages...",
-            ChatFloatingPillHysteresisPolicy.effectivePill(
-                targetPill = "Syncing latest messages...",
-                hysteresisDisplayedPill = "Syncing latest messages...",
-                hasVisibleContent = true,
-                isVerificationMode = false,
             ),
         )
     }

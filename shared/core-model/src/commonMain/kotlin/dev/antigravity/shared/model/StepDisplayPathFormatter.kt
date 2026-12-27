@@ -395,7 +395,7 @@ public object StepDisplayPathFormatter {
                 val target = shortDisplayName(rawPath, isDirectory = true)
                 val verb = if (isLive) (if (isChinese) "正在浏览" else "Exploring") else (if (isChinese) "浏览" else "Explored")
                 if (target.isEmpty()) {
-                    return StepSentence(text = if (isLive) (if (isChinese) "正在浏览工作区" else "Exploring workspace") else (if (isChinese) "浏览工作区" else "Explored workspace"))
+                    return StepSentence(text = if (isLive) (if (isChinese) "正在浏览项目" else "Exploring the project") else (if (isChinese) "浏览项目" else "Explored the project"))
                 }
                 return StepSentence.fromParts(verb = verb, objectText = target)
             }
@@ -433,9 +433,9 @@ public object StepDisplayPathFormatter {
             if (cleanQuery.isEmpty()) {
                 return StepSentence(
                     text = if (isLive) {
-                        if (isChinese) "正在搜索工作区" else "Searching workspace"
+                        if (isChinese) "正在搜索项目" else "Searching the project"
                     } else {
-                        if (isChinese) "搜索工作区" else "Searched workspace"
+                        if (isChinese) "搜索项目" else "Searched the project"
                     },
                 )
             }
@@ -471,7 +471,7 @@ public object StepDisplayPathFormatter {
         if (sub != null || step.type == CortexStepType.SUBAGENT_INVOCATION) {
             val role = sub?.role?.trim()?.takeIf { it.isNotEmpty() }
                 ?: sub?.typeName?.trim()?.takeIf { it.isNotEmpty() }
-                ?: if (isChinese) "子代理" else "subagent"
+                ?: if (isChinese) "子 Agent" else "subagent"
             val verb = if (isLive) (if (isChinese) "正在运行" else "Running") else (if (isChinese) "运行" else "Ran")
             return StepSentence.fromParts(verb = verb, objectText = role)
         }
@@ -483,8 +483,8 @@ public object StepDisplayPathFormatter {
             }
             val seconds = step.plannerResponse?.thinkingDurationSeconds?.toLong() ?: 0L
             return if (seconds > 0L) {
-                val took = UeTime.took(seconds, if (isChinese) AppLanguage.ZH_HANS else AppLanguage.ENGLISH)
-                StepSentence(text = if (isChinese) "思考 $took" else "Thought for $took")
+                val language = if (isChinese) AppLanguage.ZH_HANS else AppLanguage.ENGLISH
+                StepSentence(text = UeWords.thoughtFor(UeTime.took(seconds, language), language))
             } else {
                 StepSentence(text = if (isChinese) "思考" else "Thought")
             }

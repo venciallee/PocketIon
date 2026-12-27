@@ -202,7 +202,7 @@ struct PromptCapsuleTests {
 
         let reason = MissingSkill.reason("/release-notes")
         #expect(AntigravitySessionStore.failedSendSubtitle(for: reason) == reason, "Retry alone would not help")
-        #expect(AntigravitySessionStore.failedSendSubtitle(for: "dev-mac is offline") == "Send failed · Tap to retry")
+        #expect(AntigravitySessionStore.failedSendSubtitle(for: "dev-mac is offline") == "Couldn’t send · Tap to retry")
     }
 }
 

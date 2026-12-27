@@ -21,6 +21,19 @@ public enum class ActionFeedbackTone {
     ERROR,
 }
 
+/** What an act can't do without. While that isn't there it is no try, and its toast only says why it can't work now. */
+public enum class ActionFeedbackNeed {
+    NOTHING,
+    NETWORK,
+    COMPUTER,
+}
+
+/** How a toast ends its act, as far as you can feel it. */
+public enum class ActionFeedbackFeel {
+    WORKED,
+    FAILED,
+}
+
 public data class ActionFeedbackAction(
     public val id: String,
     public val labelEn: String,
@@ -79,6 +92,9 @@ public data class ActionFeedback(
     public val action: ActionFeedbackAction? = null,
     public val tone: ActionFeedbackTone = ActionFeedbackTone.NEUTRAL,
     public val autoDismissMs: Long? = defaultAutoDismissMs(tone = tone, hasAction = action != null),
+    public val needs: ActionFeedbackNeed = defaultNeed(kind),
+    /** Its act had failed before, and this comes from the Retry on that toast. */
+    public val isAgain: Boolean = false,
 ) {
     public fun localizedText(isChinese: Boolean): String = if (isChinese) textZh else textEn
 
@@ -90,7 +106,11 @@ public data class ActionFeedback(
         if (isScreenReaderOn && action != null) null else autoDismissMs
 
     public companion object {
-        public const val PENDING_SPINNER_DELAY_MS: Long = 600L
+        /** Quicker than this and only the result is said. */
+        public const val PENDING_SPINNER_DELAY_MS: Long = UeSpec.Wait.SHOW
+
+        /** A ring that was seen stays this long before the result takes its place. */
+        public const val PENDING_SPINNER_HOLD_MS: Long = UeSpec.Wait.HOLD
         public const val AUTO_DISMISS_NO_ACTION_MS: Long = UeSpec.Toast.PLAIN
         public const val AUTO_DISMISS_WITH_ACTION_MS: Long = UeSpec.Toast.WITH_ACTION
         public const val AUTO_DISMISS_NOTICE_MS: Long = UeSpec.Toast.NOTICE
@@ -101,6 +121,15 @@ public data class ActionFeedback(
         public fun defaultAutoDismissMs(tone: ActionFeedbackTone, hasAction: Boolean): Long? {
             if (tone == ActionFeedbackTone.PROGRESS) return null
             return if (hasAction) AUTO_DISMISS_WITH_ACTION_MS else AUTO_DISMISS_NO_ACTION_MS
+        }
+
+        private fun defaultNeed(kind: ActionFeedbackKind): ActionFeedbackNeed = when (kind) {
+            ActionFeedbackKind.PIN, ActionFeedbackKind.UNPIN,
+            ActionFeedbackKind.ARCHIVE, ActionFeedbackKind.UNARCHIVE,
+            ActionFeedbackKind.MARK_READ, ActionFeedbackKind.SYNC,
+            ActionFeedbackKind.NOTICE,
+            -> ActionFeedbackNeed.COMPUTER
+            ActionFeedbackKind.COPY_ID, ActionFeedbackKind.GENERAL -> ActionFeedbackNeed.NOTHING
         }
 
         public fun resolveFailureReason(
@@ -211,40 +240,6 @@ public data class ActionFeedback(
             tone = ActionFeedbackTone.ERROR,
         )
 
-        public fun syncing(id: String): ActionFeedback = ActionFeedback(
-            id = id,
-            kind = ActionFeedbackKind.SYNC,
-            textEn = "Syncing\u2026",
-            textZh = "正在同步\u2026",
-            tone = ActionFeedbackTone.PROGRESS,
-        )
-
-        public fun upToDate(id: String): ActionFeedback = ActionFeedback(
-            id = id,
-            kind = ActionFeedbackKind.SYNC,
-            textEn = "Up to date",
-            textZh = "已是最新",
-            tone = ActionFeedbackTone.SUCCESS,
-        )
-
-        public fun failedSync(
-            id: String,
-            reasonEn: String,
-            reasonZh: String,
-            retryActionId: String = "retry_sync",
-        ): ActionFeedback = ActionFeedback(
-            id = id,
-            kind = ActionFeedbackKind.SYNC,
-            textEn = "Couldn’t sync \u00B7 $reasonEn",
-            textZh = "无法同步 \u00B7 $reasonZh",
-            action = ActionFeedbackAction(
-                id = retryActionId,
-                labelEn = UeWords.retry(AppLanguage.ENGLISH),
-                labelZh = UeWords.retry(AppLanguage.ZH_HANS),
-            ),
-            tone = ActionFeedbackTone.ERROR,
-        )
-
         /** A list that was pulled and got nothing. */
         public fun failedRefresh(
             id: String,
@@ -282,6 +277,7 @@ public data class ActionFeedback(
                 null
             },
             tone = ActionFeedbackTone.ERROR,
+            needs = ActionFeedbackNeed.NETWORK,
         )
 
         /** Pictures or files that could not be added to a draft. [count] may include files without a name. */
@@ -294,7 +290,7 @@ public data class ActionFeedback(
             return ActionFeedback(
                 id = id,
                 kind = ActionFeedbackKind.GENERAL,
-                textEn = "Couldn't add ${onlyName ?: if (count == 1) "1 file" else "$count files"} \u00B7 " +
+                textEn = "Couldn’t add ${onlyName ?: if (count == 1) "1 file" else "$count files"} \u00B7 " +
                     "Unreadable or too large (pictures 24 MB, files 8 MB)",
                 textZh = "无法添加 ${onlyName ?: "$count 个文件"} \u00B7 打不开或太大（图片上限 24 MB，其他文件 8 MB）",
                 tone = ActionFeedbackTone.ERROR,
@@ -399,6 +395,7 @@ public data class ActionFeedback(
                     labelZh = UeWords.retry(AppLanguage.ZH_HANS),
                 ),
                 tone = ActionFeedbackTone.ERROR,
+                needs = ActionFeedbackNeed.COMPUTER,
             )
         }
 

@@ -37,11 +37,12 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.shared.model.TopBarPolicy
 import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.WorkingButton
 import kotlin.math.ceil
 import kotlin.math.max
@@ -58,7 +59,7 @@ import kotlin.math.max
 fun AntigravityBackButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    contentDescription: String = tr("Back", "返回"),
+    contentDescription: String = UeWords.back(LocalAppLanguage.current),
     tint: Color = LocalAntigravityColors.current.inkReading,
 ) {
     PocketIonTopBarIconButton(

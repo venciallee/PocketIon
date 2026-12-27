@@ -387,7 +387,7 @@ struct RemoteFolderPickerPage: View {
                 Toggle(lang.t("Show hidden folders", "显示隐藏文件夹"), isOn: Binding(
                     get: { showHiddenFolders },
                     set: { next in
-                        AntigravityHaptics.selection()
+                        AntigravityHaptics.changed()
                         showHiddenFolders = next
                     }
                 ))
@@ -593,7 +593,7 @@ struct RemoteFolderPickerPage: View {
                 pendingMissingPathToCreate = normalized
             }
         } catch {
-            createFolderError = failureSentence(error)
+            sayThatItFailed(error)
         }
     }
 
@@ -611,12 +611,13 @@ struct RemoteFolderPickerPage: View {
         createFolderError = nil
         defer { isCreatingFolder = false }
 
+        let start = ContinuousClock.now
         do {
             let created = try await store.createRemoteDirectory(path: targetPath, targetHostId: targetHostId)
-            AntigravityHaptics.selection()
+            AntigravityHaptics.ended(worked: true, since: start)
             await loadDirectory(path: created)
         } catch {
-            createFolderError = failureSentence(error)
+            sayThatItFailed(error)
         }
     }
 
@@ -626,13 +627,19 @@ struct RemoteFolderPickerPage: View {
         createFolderError = nil
         defer { isCreatingFolder = false }
 
+        let start = ContinuousClock.now
         do {
             let created = try await store.createRemoteDirectory(path: targetPath, targetHostId: targetHostId)
-            AntigravityHaptics.selection()
+            AntigravityHaptics.ended(worked: true, since: start)
             onSelectFolder(created)
         } catch {
-            createFolderError = failureSentence(error)
+            sayThatItFailed(error)
         }
+    }
+
+    private func sayThatItFailed(_ error: Error) {
+        createFolderError = failureSentence(error)
+        if store.isComputerThere(targetHostId) { AntigravityHaptics.failed() }
     }
 
     private func failureSentence(_ error: Error) -> String {

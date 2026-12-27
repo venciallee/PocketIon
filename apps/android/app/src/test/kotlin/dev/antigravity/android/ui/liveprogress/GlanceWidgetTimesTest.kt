@@ -46,13 +46,13 @@ class GlanceWidgetTimesTest {
     fun anOfflineComputerSaysSinceWhenItIsOfflineAndNotWhenTheConversationChanged() {
         val english = offline(nowMs - 4 * 60_000, AppLanguage.ENGLISH)
         assertTrue(english.isOffline)
-        assertEquals("MacBook Pro offline · 4m ago", english.offlineHostLabel)
-        assertEquals("MacBook Pro offline · 4m ago", english.rows.single().compactSubtitle)
+        assertEquals("MacBook Pro is offline · 4m ago", english.offlineHostLabel)
+        assertEquals("MacBook Pro is offline · 4m ago", english.rows.single().compactSubtitle)
         assertEquals("4m", english.rows.single().trailingLabel)
 
         val chinese = offline(nowMs - 4 * 60_000, AppLanguage.ZH_HANS)
-        assertEquals("MacBook Pro 离线 · 4 分钟前", chinese.offlineHostLabel)
-        assertEquals("MacBook Pro 离线 · 4 分钟前", chinese.rows.single().compactSubtitle)
+        assertEquals("MacBook Pro 已离线 · 4 分钟前", chinese.offlineHostLabel)
+        assertEquals("MacBook Pro 已离线 · 4 分钟前", chinese.rows.single().compactSubtitle)
         assertEquals("4 分钟前", chinese.rows.single().trailingLabel)
     }
 
@@ -60,10 +60,10 @@ class GlanceWidgetTimesTest {
     fun whenNobodyKnowsSinceWhenItSaysOnlyOffline() {
         for (sinceMs in listOf(null, nowMs + 3_600_000)) {
             val english = offline(sinceMs, AppLanguage.ENGLISH)
-            assertEquals("MacBook Pro offline", english.offlineHostLabel)
-            assertEquals("MacBook Pro offline", english.rows.single().compactSubtitle)
+            assertEquals("MacBook Pro is offline", english.offlineHostLabel)
+            assertEquals("MacBook Pro is offline", english.rows.single().compactSubtitle)
             assertEquals("", english.rows.single().trailingLabel)
-            assertEquals("MacBook Pro 离线", offline(sinceMs, AppLanguage.ZH_HANS).offlineHostLabel)
+            assertEquals("MacBook Pro 已离线", offline(sinceMs, AppLanguage.ZH_HANS).offlineHostLabel)
         }
     }
 
@@ -74,7 +74,7 @@ class GlanceWidgetTimesTest {
 
         val waiting = summary(CortexStepStatus.WAITING)
         assertEquals("Needs approval" to "Review", words(waiting, AppLanguage.ENGLISH))
-        assertEquals("需要确认" to "审批", words(waiting, AppLanguage.ZH_HANS))
+        assertEquals("需要确认" to "查看", words(waiting, AppLanguage.ZH_HANS))
         assertEquals("Running" to "Running", words(summary(), AppLanguage.ENGLISH))
         assertEquals("运行中" to "运行中", words(summary(), AppLanguage.ZH_HANS))
         assertEquals("运行中 · 云端" to "运行中", words(summary(isCloud = true), AppLanguage.ZH_HANS))

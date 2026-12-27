@@ -81,6 +81,7 @@ import dev.antigravity.shared.markdown.MermaidDocumentBuilder
 import dev.antigravity.shared.markdown.MermaidRenderMode
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.TopBarPolicy
+import dev.antigravity.shared.model.UeWords
 import java.io.ByteArrayInputStream
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -798,7 +799,7 @@ internal fun MermaidDiagramCard(
             )
         }
         if (shown == null) {
-            ReplyLoading(name = tr("Diagram", "图表"), height = height)
+            ReplyLoading(name = UeWords.diagram(LocalAppLanguage.current), height = height)
         } else {
             if (hasMoreAtRight) {
                 val fade = remember(colors) {
@@ -908,7 +909,7 @@ private fun MermaidFullScreenDialog(
     }
 
     PocketIonFullScreenFrame(
-        title = tr("Diagram", "图表"),
+        title = UeWords.diagram(LocalAppLanguage.current),
         subtitle = kindLabel,
         onClose = onDismiss,
         closeTag = "mermaid-fullscreen-close",
@@ -919,7 +920,7 @@ private fun MermaidFullScreenDialog(
         actions = {
             if (renderError == null) {
                 PocketIonTextActionButton(
-                    text = if (showCode) tr("Diagram", "图表") else tr("Code", "源码"),
+                    text = if (showCode) UeWords.diagram(LocalAppLanguage.current) else tr("Code", "源码"),
                     onClick = { showCode = !showCode },
                     size = PocketIonButtonSize.SMALL_40,
                     tint = colors.inkReading,

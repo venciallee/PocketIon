@@ -749,9 +749,9 @@ private fun BulletMark(isHollow: Boolean, color: Color) {
 private fun TaskMark(marker: MarkdownListMarker.Task) {
     val colors = LocalPocketIonStyle.current.colors
     val label = when {
-        marker.checked -> tr("Completed", "已完成")
+        marker.checked -> UeWords.finished(LocalAppLanguage.current)
         marker.inProgress -> tr("In progress", "进行中")
-        else -> tr("Incomplete", "未完成")
+        else -> tr("Not done", "未完成")
     }
     Box(
         modifier = Modifier
@@ -1118,7 +1118,7 @@ fun PocketIonMarkdownPluginCard(
 
     if (showDesktopDialog) {
         PocketIonModalDialog(
-            title = tr("Manage plugins on Desktop", "在电脑端管理插件"),
+            title = tr("Manage plugins on your computer", "在电脑上管理插件"),
             onDismiss = { showDesktopDialog = false },
             icon = ReplyGlyphs.Puzzle,
             iconSlot = PocketIonAccentSlot.CYAN,
@@ -1132,8 +1132,8 @@ fun PocketIonMarkdownPluginCard(
         ) {
             PocketIonDialogText(
                 tr(
-                    "Plugins ($displayTitle) are installed and managed in Antigravity Desktop. Open this conversation on your paired machine to install or configure it.",
-                    "插件（$displayTitle）需在电脑端 Antigravity 中安装与管理，请在已配对主机上打开此对话进行配置。",
+                    "Open this conversation in Antigravity on your computer to install or set up $displayTitle.",
+                    "请在电脑上的 Antigravity 中打开此对话，安装或设置 $displayTitle。",
                 ),
             )
         }
@@ -1183,13 +1183,13 @@ internal fun PocketIonMarkdownCredentialCard(
     val kind = when {
         !card.envVar.isNullOrBlank() -> tr("Environment", "环境变量")
         !card.headerName.isNullOrBlank() -> listOfNotNull(card.headerPrefix?.takeIf { it.isNotBlank() }, card.headerName).joinToString(" ")
-        !card.pluginId.isNullOrBlank() -> tr("Plugin", "插件")
+        !card.pluginId.isNullOrBlank() -> UeWords.pluginCard(LocalAppLanguage.current)
         else -> card.kind.replaceFirstChar { it.uppercase() }
     }
-    // What doesn't fit the row: why, for which hosts, where it lives.
+    // What doesn't fit the row: why, for which sites, where it lives.
     val notes = listOfNotNull(
         card.reason?.takeIf { it.isNotBlank() },
-        card.allowedHosts?.takeIf { it.isNotBlank() }?.let { tr("Hosts: $it", "主机：$it") },
+        card.allowedHosts?.takeIf { it.isNotBlank() }?.let { tr("Sites: $it", "网站：$it") },
         card.location?.takeIf { it.isNotBlank() }?.let { tr("Location: $it", "位置：$it") },
         card.projectId?.takeIf { it.isNotBlank() }?.let { tr("Project: $it", "项目：$it") },
     )

@@ -351,10 +351,9 @@ public struct ImplementationPlanReviewViewController: View {
             if isEmbeddedInNavigationStack {
                 AntigravityBackButton(
                     diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    accessibilityLabel: lang.t("Back", "返回"),
+                    accessibilityLabel: PocketIonWords.back(lang),
                     accessibilityIdentifier: "btn-back-from-plan"
                 ) {
-                    AntigravityHaptics.selection()
                     dismiss()
                 }
             } else {
@@ -365,7 +364,6 @@ public struct ImplementationPlanReviewViewController: View {
                     accessibilityLabel: PocketIonWords.close(lang),
                     accessibilityIdentifier: "btn-back-from-plan"
                 ) {
-                    AntigravityHaptics.selection()
                     store.currentRoute = .chatAndComposer
                 }
             }

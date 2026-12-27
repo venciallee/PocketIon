@@ -125,6 +125,52 @@ extension AntigravityInteractiveUITests {
         XCTAssertFalse(says.exists || wayOut.exists)
     }
 
+    /// With messages on the page the same wait stands in a capsule over them. A long name gets shorter, Retry doesn't.
+    func testTheCapsuleOverAChatOffersRetryBesideALongName() throws {
+        let app = launchWaitingAndEmpty()
+        let button = app.buttons["showcase-btn-wait"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 10))
+        let capsule = part("showcase-wait-capsule", in: app)
+        XCTAssertFalse(capsule.exists)
+        let retry = app.buttons["btn-pill-retry"].firstMatch
+
+        let began = Date()
+        tapOnScreen(button.frame)
+        XCTAssertTrue(capsule.waitForExistence(timeout: 5))
+        XCTAssertEqual(capsule.label, "Connecting to MacBook Pro in the Small Studio Downstairs")
+        XCTAssertFalse(retry.exists)
+        XCTAssertTrue(retry.waitForExistence(timeout: 16))
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(began), 10, "The way out comes after ten seconds")
+        XCTAssertEqual(retry.label, "Retry")
+        XCTAssertTrue(waitUntilResting(retry))
+        XCTAssertGreaterThanOrEqual(capsule.frame.minX, 16)
+        XCTAssertLessThanOrEqual(capsule.frame.maxX, app.frame.width - 16)
+        XCTAssertLessThan(retry.frame.maxX, capsule.frame.maxX)
+        XCTAssertGreaterThanOrEqual(retry.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(retry.frame.width, 44)
+        attachScreenshot(named: "Waiting_Capsule_Retry")
+
+        tapOnScreen(retry.frame)
+        XCTAssertTrue(waitForNonExistence(retry, timeout: 5), "It was used: the wait is counted anew")
+        tapOnScreen(button.frame)
+        XCTAssertTrue(waitForNonExistence(capsule, timeout: 5))
+    }
+
+    /// The word is only half as wide as in English.
+    @MainActor
+    func testRetryInTheCapsuleIsAsEasyToHitInChinese() throws {
+        let app = launchWaitingAndEmpty(language: "zh-Hans")
+        let button = app.buttons["showcase-btn-wait"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 10))
+        tapOnScreen(button.frame)
+        let retry = app.buttons["btn-pill-retry"].firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 16))
+        XCTAssertEqual(retry.label, "重试")
+        XCTAssertGreaterThanOrEqual(retry.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(retry.frame.width, 44)
+        attachScreenshot(named: "Waiting_Capsule_Retry_Chinese")
+    }
+
     /// The ring says that something goes on, so it turns with Reduce Motion too. The bars then stand still.
     func testRingsTurnAndBarsFollowReduceMotion() throws {
         let app = launchWaitingAndEmpty()
@@ -629,11 +675,12 @@ extension AntigravityInteractiveUITests {
 
     private func launchWaitingAndEmpty(
         appearance: String = "dark",
-        text: String = AntigravityInteractiveUITests.normalText
+        text: String = AntigravityInteractiveUITests.normalText,
+        language: String = "en"
     ) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = [
-            "--ui-showcase", "waiting-and-empty", "--ui-appearance", appearance, "--ui-language", "en",
+            "--ui-showcase", "waiting-and-empty", "--ui-appearance", appearance, "--ui-language", language,
             "-UIPreferredContentSizeCategoryName", text,
         ]
         app.launchEnvironment["ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT"] = "1"

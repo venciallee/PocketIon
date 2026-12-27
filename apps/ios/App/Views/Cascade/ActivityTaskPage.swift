@@ -52,9 +52,9 @@ struct ActivityTaskPage: View {
         let state: SheetRowLine.Part = switch task.mark(isOffline: isOffline) {
         case .needsYou: .init(PocketIonConversationState.needsYou.word(lang) ?? "", tone: .needsYou)
         case .notLive: .init(PocketIonConversationState.notConnected.word(lang) ?? "")
-        case .running: .init(lang.t("Running", "运行中"))
-        case .failed: .init(task.rowLine(isOffline: isOffline, lang)?.text ?? lang.t("Failed", "失败"), tone: .failed)
-        case .done: .init(task.status == .cancelled ? lang.t("Stopped", "已停止") : lang.t("Finished", "已完成"))
+        case .running: .init(PocketIonConversationState.running.voice(lang) ?? "")
+        case .failed: .init(task.rowLine(isOffline: isOffline, lang)?.text ?? PocketIonConversationState.failed.word(lang) ?? "", tone: .failed)
+        case .done: .init(task.status == .cancelled ? PocketIonWords.stopped(lang) : lang.t("Finished", "已完成"))
         }
         let time = task.timeText(isOffline: isOffline, now: now, lang).map { SheetRowLine.Part($0) }
         return SheetRowLine([state, time].compactMap { $0 })
@@ -127,7 +127,7 @@ struct ActivityTaskPage: View {
                         "Running… output will update as the command progresses.",
                         "运行中… 输出将在执行过程中同步更新。"
                     )
-                    : lang.t("No output captured.", "暂无捕获输出。")
+                    : PocketIonWords.noOutput(lang)
             ),
             isPlaceholder: task.outputText == nil,
             copyIdentifier: "btn-copy-out-\(task.id)"
@@ -141,8 +141,10 @@ struct ActivityTaskPage: View {
             role: .destructive,
             size: .large,
             isFullWidth: true,
-            accessibilityIdentifier: "btn-activity-stop-task",
-            action: stop
-        )
+            accessibilityIdentifier: "btn-activity-stop-task"
+        ) {
+            AntigravityHaptics.sent()
+            stop()
+        }
     }
 }

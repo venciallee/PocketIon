@@ -169,6 +169,8 @@ public struct WatchHoldToConfirmButton: View {
         isPressing = false
         holdProgress = 1.0
         isSending = true
+        // The last tick. `success` comes when the computer has it.
+        WatchHaptics.click()
         // Not tied to the page: an answer that is on its way arrives, also when you go back.
         Task { @MainActor in
             let hasArrived = await onConfirm()

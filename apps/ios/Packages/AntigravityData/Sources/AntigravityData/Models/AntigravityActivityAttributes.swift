@@ -521,30 +521,20 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
         public func localizedToolAction(isChinese: Bool) -> String {
             let trimmed = activeToolAction.trimmingCharacters(in: .whitespacesAndNewlines)
             let lower = trimmed.lowercased()
+            let language: AppLanguage = isChinese ? .zhHans : .english
             if trimmed.isEmpty || lower == "running" || lower == "working..." || lower == "in progress" {
-                switch phase {
-                case .waitingApproval:
-                    return isChinese ? "需要确认" : "Needs approval"
-                case .completed:
-                    return isChinese ? "已完成" : "Done"
-                case .failed:
-                    return isChinese ? "失败" : "Failed"
-                case .unread:
-                    return isChinese ? "新回复" : "New reply"
-                case .running:
-                    return isChinese ? "任务执行中..." : "Working..."
-                }
+                return phase == .running ? PocketIonWords.nowWorking(language) : phase.word(language)
             }
             if isChinese {
                 switch lower {
                 case "needs your confirmation", "waiting for approval", "waiting for your confirmation", "needs approval":
-                    return "需要确认"
+                    return Phase.waitingApproval.word(language)
                 case "completed", "done":
-                    return "已完成"
+                    return Phase.completed.word(language)
                 case "failed", "error":
-                    return "失败"
+                    return Phase.failed.word(language)
                 case "new reply":
-                    return "新回复"
+                    return Phase.unread.word(language)
                 case "idle":
                     return "空闲"
                 default:
@@ -555,49 +545,27 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
         }
 
         /// Scannable portfolio header for Lock Screen multi-agent card (`v2-ds-live-queue` section 9):
-        /// e.g. `"1 needs you · 1 running · 1 unread"` / `"1 等你处理 · 1 运行中 · 1 未读"`.
+        /// e.g. `"1 needs you · 1 running · 1 unread"` / `"1 项等你处理 · 1 项运行中 · 1 项未读"`.
         public func portfolioSummaryLabel(isChinese: Bool) -> String? {
+            let language: AppLanguage = isChinese ? .zhHans : .english
             var parts: [String] = []
             if effectiveWaitingCount > 0 {
-                parts.append(isChinese ? "\(effectiveWaitingCount) 等你处理" : "\(effectiveWaitingCount) needs you")
+                parts.append(PocketIonWords.needYou(effectiveWaitingCount, language))
             }
             if effectiveRunningCount > 0 {
-                parts.append(isChinese ? "\(effectiveRunningCount) 运行中" : "\(effectiveRunningCount) running")
+                parts.append(PocketIonWords.running(effectiveRunningCount, language))
             }
             if effectiveUnreadCount > 0 {
-                parts.append(isChinese ? "\(effectiveUnreadCount) 未读" : "\(effectiveUnreadCount) unread")
+                parts.append(PocketIonWords.unread(effectiveUnreadCount, language))
             }
             if parts.isEmpty && effectiveCompletedCount > 0 {
-                parts.append(isChinese ? "\(effectiveCompletedCount) 已完成" : "\(effectiveCompletedCount) done")
+                parts.append(PocketIonWords.finishedCount(effectiveCompletedCount, language))
             }
             let total = effectiveWaitingCount + effectiveRunningCount + effectiveUnreadCount + effectiveCompletedCount
             if total <= 1 && (topAgents?.count ?? 0) < 2 {
                 return nil
             }
             return parts.isEmpty ? nil : parts.joined(separator: " · ")
-        }
-
-        public func expandedProgressSubtitle(isChinese: Bool) -> String {
-            if let portfolio = portfolioSummaryLabel(isChinese: isChinese) {
-                return portfolio
-            }
-            if hasDeterminateTotal {
-                return isChinese
-                    ? "已完成 \(currentStepIndex)/\(totalSteps)"
-                    : "\(currentStepIndex) of \(totalSteps) done"
-            }
-            switch phase {
-            case .waitingApproval:
-                return isChinese ? "需要确认" : "needs approval"
-            case .completed:
-                return isChinese ? "已完成" : "done"
-            case .failed:
-                return isChinese ? "失败" : "failed"
-            case .unread:
-                return isChinese ? "新回复" : "new reply"
-            case .running:
-                return isChinese ? "进行中" : "running"
-            }
         }
 
         /// True when a real `startedAt` timestamp is present and the activity is actively running/waiting (not stale).
@@ -612,6 +580,8 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             isChinese: Bool,
             isStale: Bool = false
         ) -> String {
+            let language: AppLanguage = isChinese ? .zhHans : .english
+            let computer = PocketIonComputerWords.label(hostName, language)
             if isJustRead == true {
                 return isChinese ? "已读" : "Read"
             }
@@ -625,23 +595,21 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             switch phase {
             case .waitingApproval:
                 if hasPendingCommandApproval == true || pendingApprovalCommand != nil {
-                    return isChinese ? "执行命令？\n解锁以查看" : "Run a command?\nUnlock to see it"
+                    return isChinese ? "运行命令？\n解锁以查看" : "Run a command?\nUnlock to see it"
                 }
-                return isChinese ? "需要你的确认\n解锁以查看" : "Needs your approval\nUnlock to see it"
-            case .unread:
-                return isChinese ? "新回复" : "New reply"
+                return phase.word(language) + language.t("\nUnlock to see it", "\n解锁以查看")
+            case .unread, .failed:
+                return phase.word(language)
             case .completed:
-                return isChinese ? "\(hostName) · 已完成" : "\(hostName) · Done"
-            case .failed:
-                return isChinese ? "失败" : "Failed"
+                return "\(computer) · \(phase.word(language))"
             case .running:
                 if hasDeterminateTotal {
                     let stepLabel = isChinese
                         ? "已完成 \(currentStepIndex)/\(totalSteps)"
                         : "\(currentStepIndex) of \(totalSteps) done"
-                    return "\(hostName) · \(stepLabel)"
+                    return "\(computer) · \(stepLabel)"
                 }
-                return "\(hostName) · \(localizedToolAction(isChinese: isChinese))"
+                return "\(computer) · \(localizedToolAction(isChinese: isChinese))"
             }
         }
 
@@ -673,7 +641,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                 next.statusRaw = "CORTEX_STEP_STATUS_IN_PROGRESS"
                 let label = rpcSucceeded
                     ? action.confirmationLabel(isChinese: isChinese)
-                    : (isChinese ? "已排队确认 · 打开 App 同步" : "Approval queued · Open app to sync")
+                    : (isChinese ? "批准已排队 · 打开应用同步" : "Approval queued · Open the app to sync")
                 next.actionFeedback = label
                 next.activeToolAction = label
 
@@ -694,7 +662,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                 }
                 let label = rpcSucceeded
                     ? action.confirmationLabel(isChinese: isChinese)
-                    : (isChinese ? "已排队拒绝 · 打开 App 同步" : "Deny queued · Open app to sync")
+                    : (isChinese ? "拒绝已排队 · 打开应用同步" : "Deny queued · Open the app to sync")
                 next.actionFeedback = label
                 next.activeToolAction = label
 
@@ -713,7 +681,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                 }
                 let label = rpcSucceeded
                     ? action.confirmationLabel(isChinese: isChinese)
-                    : (isChinese ? "已排队停止 · 打开 App 同步" : "Stop queued · Open app to sync")
+                    : (isChinese ? "停止已排队 · 打开应用同步" : "Stop queued · Open the app to sync")
                 next.actionFeedback = label
                 next.activeToolAction = label
 

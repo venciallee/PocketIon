@@ -236,10 +236,6 @@ public struct AntigravityMarkdownDocumentView<Header: View, Footer: View>: View 
         if url.scheme == "antigravity-desktop" {
             let kind = MarkdownLinkFormatting.extractDesktopOnlyLinkKind(from: url)
             Task { @MainActor in
-                #if canImport(UIKit)
-                let generator = UINotificationFeedbackGenerator()
-                generator.notificationOccurred(.warning)
-                #endif
                 desktopOnlyLinkNotice = kind
             }
             return .handled
@@ -254,7 +250,7 @@ public struct AntigravityMarkdownDocumentView<Header: View, Footer: View>: View 
                     return
                 }
                 MarkdownClipboardHelper.copyText(MarkdownLinkFormatting.cleanDisplayPath(targetRef))
-                toastStore?.postActionFeedback(.copied(en: "Copied \(shortBadge)", zh: "已复制 \(shortBadge)"))
+                toastStore?.postActionFeedback(.copied(what: shortBadge))
             }
             return .handled
         }
