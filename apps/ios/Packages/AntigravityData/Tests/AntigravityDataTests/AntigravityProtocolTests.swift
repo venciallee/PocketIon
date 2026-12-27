@@ -11419,13 +11419,6 @@ final class StepBrowserAlignmentTests: XCTestCase {
         XCTAssertTrue(InteractionBuilder.supportsWireScope(for: RequestedInteraction(kind: .permission, permission: mcpSpec)))
         XCTAssertFalse(InteractionBuilder.supportsWireScope(for: RequestedInteraction(kind: .runCommand)))
         XCTAssertFalse(InteractionBuilder.supportsWireScope(for: RequestedInteraction(kind: .mcp)))
-        XCTAssertTrue(InteractionBuilder.permissionGrantCovers(grantSpec: mcpSpec, candidateSpec: mcpSpec))
-        XCTAssertTrue(
-            InteractionBuilder.permissionGrantCovers(
-                grantSpec: cmdSpec,
-                candidateSpec: PermissionInteractionSpec(action: "command", target: "go test ./...")
-            )
-        )
         XCTAssertEqual(
             ApprovalDisplayFormatter.permissionQuestionTitle(action: "mcp", language: .zhHans),
             "允许使用此 MCP 工具？"

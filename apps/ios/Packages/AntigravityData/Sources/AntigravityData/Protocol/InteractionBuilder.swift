@@ -306,46 +306,6 @@ public enum InteractionBuilder: Sendable {
         }
     }
 
-    /// Returns `true` when a remembered permission approval (`Allow in this chat` / `Always allow`)
-    /// covers another pending waiting permission ask in the same conversation.
-    public static func permissionGrantCovers(
-        grantSpec: PermissionInteractionSpec,
-        candidateSpec: PermissionInteractionSpec
-    ) -> Bool {
-        guard grantSpec.persistSuggestionType != .blocked else { return false }
-        let grantAction = grantSpec.action.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let candAction = candidateSpec.action.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !grantAction.isEmpty, grantAction == candAction else { return false }
-
-        let normalize: (String) -> String = { raw in
-            var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            let prefix = "\(grantAction)("
-            if s.lowercased().hasPrefix(prefix), s.hasSuffix(")") {
-                s = String(s.dropFirst(prefix.count).dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-            if ApprovalDisplayFormatter.isMCPAction(grantAction) {
-                s = ApprovalDisplayFormatter.stripMCPPrefix(s)
-            }
-            return s
-        }
-
-        let candTarget = normalize(candidateSpec.target)
-        guard !candTarget.isEmpty else { return false }
-
-        let rawPattern = grantSpec.suggestedPersistPattern?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let pattern = normalize((rawPattern?.isEmpty == false) ? rawPattern! : grantSpec.target)
-        guard !pattern.isEmpty else { return false }
-
-        if pattern == "*" || pattern == candTarget {
-            return true
-        }
-        if pattern.hasSuffix("*") {
-            let prefix = String(pattern.dropLast())
-            return !prefix.isEmpty && candTarget.hasPrefix(prefix)
-        }
-        return false
-    }
-
     /// Evaluates whether a `WAITING` step is eligible for Safe Auto-Accept on mobile.
     /// Read-only permissions and workspace-scoped file reads auto-resolve; commands, browser
     /// actions/downloads/uploads, workflow scripts, MCP writes, and `ask_question` always require explicit user action.

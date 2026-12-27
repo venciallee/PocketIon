@@ -142,6 +142,7 @@ class OpenedPairingLinkTest {
             withTimeout(30_000) { app.currentActionFeedback.first { it?.tone == ActionFeedbackTone.ERROR } }
         }
         assertNotNull(said?.action, "it can be tried again")
+        assertEquals("192.0.2.7:8443 didn’t answer.", said.textEn)
         val after = app.connectionState.value
         assertTrue(after.isConnected)
         assertFalse(after.isConnecting)

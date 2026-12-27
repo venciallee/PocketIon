@@ -21,7 +21,7 @@ extension AntigravitySessionStore {
     /// Says why a link is of no use: on the page to pair on, or in a toast beside a paired computer.
     public func refuseOpenedLink(_ link: String) {
         let note = "Invalid endpoint URL: \(link)"
-        if hasPairedBackend { sayOpenedLinkFailed(note, again: nil) } else { connectionErrorText = note }
+        if hasPairedBackend { sayOpenedLinkFailed(link, note) {} } else { connectionErrorText = note }
     }
 
     /// Connects after the yes. When its computer doesn't answer, the one that was paired before is connected again.
@@ -42,7 +42,7 @@ extension AntigravitySessionStore {
         activeCascadeId = before.cascadeId
         activeRoute = before.route
         connectionErrorText = nil
-        sayOpenedLinkFailed(note) { [weak self] in
+        sayOpenedLinkFailed(link, note) { [weak self] in
             Task { await self?.connectOpenedLink(link, readCookie: readCookie) }
         }
         await restoreSavedBackendSession()
@@ -67,20 +67,21 @@ extension AntigravitySessionStore {
         }
     }
 
-    private func sayOpenedLinkFailed(_ note: String?, again: (@MainActor () -> Void)?) {
+    private func sayOpenedLinkFailed(_ link: String, _ note: String?, again: @escaping @MainActor () -> Void) {
         func words(_ language: AppLanguage) -> String {
-            PocketIonConnectionErrorWords.pairing(
-                note, computer: nil, isDeviceNetworkReachable: isDeviceNetworkReachable, language
+            PocketIonConnectionErrorWords.pairingInToast(
+                note,
+                address: PairingLinkQuestion(link)?.address,
+                isDeviceNetworkReachable: isDeviceNetworkReachable,
+                language
             )
         }
+        let canRetry = !PocketIonConnectionErrorWords.isForeignCode(note) && !PocketIonConnectionErrorWords.isSignInMissing(note)
         postActionFeedback(
-            .failed(
-                en: words(.english),
-                zh: words(.zhHans),
-                needs: .nothing,
-                retryActionId: again == nil ? nil : "retry_pairing_link"
+            .failedPairingLink(
+                en: words(.english), zh: words(.zhHans), retryActionId: canRetry ? "retry_pairing_link" : nil
             ),
-            onAction: again
+            onAction: canRetry ? again : nil
         )
     }
 }

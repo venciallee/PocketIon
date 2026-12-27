@@ -70,6 +70,18 @@ public object ConnectionErrorWords {
         return if (why == null) what else "$what · $why"
     }
 
+    /** [pairing] for a toast: it has two lines, and a Retry of its own. */
+    public fun pairingInToast(
+        note: String?,
+        address: String?,
+        isDeviceNetworkReachable: Boolean,
+        language: AppLanguage,
+    ): String {
+        val said = pairing(note, address, isDeviceNetworkReachable, language)
+        if (address == null || UeWords.pairingNoAnswer(language) !in said) return said
+        return UeWords.didntAnswer(address, language)
+    }
+
     /** Nobody has signed in to Google on this phone yet, which is something else than a sign-in that ran out. */
     public fun isSignInMissing(note: String?): Boolean = signInMissing.containsMatchIn(note.orEmpty())
 }

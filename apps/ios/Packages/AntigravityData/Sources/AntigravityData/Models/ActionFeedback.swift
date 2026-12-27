@@ -396,6 +396,21 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
         )
     }
 
+    /// A pairing link that was opened outside the app. No page asked for it, so this is the only place that says it.
+    /// - Parameter retryActionId: `nil` where the same link again changes nothing.
+    public static func failedPairingLink(
+        id: String = UUID().uuidString,
+        en: String,
+        zh: String,
+        retryActionId: String?
+    ) -> ActionFeedback {
+        let said = failed(id: id, en: en, zh: zh, needs: .network, retryActionId: retryActionId)
+        return ActionFeedback(
+            id: said.id, kind: said.kind, textEn: en, textZh: zh, action: said.action, tone: said.tone,
+            autoDismissMilliseconds: autoDismissNoticeMilliseconds, needs: said.needs
+        )
+    }
+
     public static func feedbackPosted(
         id: String = UUID().uuidString,
         issueNumber: Int,

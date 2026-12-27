@@ -3341,7 +3341,7 @@ public class AntigravityCoreCoordinator(
     } catch (error: CancellationException) {
         throw error
     } catch (error: Throwable) {
-        sayPairingLinkFailed(error) { openPairingLink(rawUri) }
+        sayPairingLinkFailed(error, addressOf(rawUri)) { openPairingLink(rawUri) }
         false
     }
 
@@ -3384,7 +3384,7 @@ public class AntigravityCoreCoordinator(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
-            sayPairingLinkFailed(error) { connectOpenedLink(rawUri) }
+            sayPairingLinkFailed(error, addressOf(rawUri)) { connectOpenedLink(rawUri) }
             goOnWithTheComputerBefore()
         }
     }
@@ -3405,14 +3405,16 @@ public class AntigravityCoreCoordinator(
     /**
      * Why a link didn't connect, in the words of the page to pair on: by that page while nothing is paired, else in a toast.
      * Its Retry does [again].
+     *
+     * @param address where the link leads. Without one it says "your computer".
      */
-    public fun sayPairingLinkFailed(error: Throwable, again: suspend () -> Unit) {
+    public fun sayPairingLinkFailed(error: Throwable, address: String? = null, again: suspend () -> Unit) {
         if (error is CancellationException) return
         val note = ConnectionErrorWords.note(error)
         val connection = connectionStore.state.value
         if (!connection.hasPairedBackend && !connection.errorText.isNullOrBlank()) return
         fun words(language: AppLanguage) =
-            ConnectionErrorWords.pairing(note, computer = null, connection.isDeviceNetworkReachable, language)
+            ConnectionErrorWords.pairingInToast(note, address, connection.isDeviceNetworkReachable, language)
         postActionFeedback(
             ActionFeedback.failedPairingLink(
                 id = nextActionFeedbackId("pairing-link"),
@@ -3427,12 +3429,14 @@ public class AntigravityCoreCoordinator(
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (failure: Throwable) {
-                        sayPairingLinkFailed(failure, again)
+                        sayPairingLinkFailed(failure, address, again)
                     }
                 }
             },
         )
     }
+
+    private fun addressOf(pairingLink: String): String? = PairingLinkQuestion.of(pairingLink)?.address
 
     private val restoreCoalesceMutex = Mutex()
     private var inFlightRestoreDeferred: kotlinx.coroutines.Deferred<BackendHandshakeResult?>? = null

@@ -3889,25 +3889,6 @@ extension AntigravitySessionStore {
                 isSubagentTarget: isSubagentTarget,
                 isLive: true
             )
-            if (decision == .allowInConversation || decision == .alwaysAllow),
-               let grantSpec = step.effectiveRequestedInteraction?.permission {
-                let siblingWaitings = self.pendingWaitingSteps(for: resolvedCid).filter { candidate in
-                    candidate.waitingInteractionKey != step.waitingInteractionKey
-                        && candidate.effectiveRequestedInteraction?.kind == .permission
-                        && candidate.effectiveRequestedInteraction?.permission.map {
-                            InteractionBuilder.permissionGrantCovers(grantSpec: grantSpec, candidateSpec: $0)
-                        } == true
-                }
-                for sibling in siblingWaitings {
-                    _ = await resolveWaitingApprovalForConversation(
-                        resolvedCid,
-                        allow: true,
-                        preferredStepIndex: sibling.stepIndex,
-                        biometricVerified: biometricVerified,
-                        decisionOverride: .allowOnce
-                    )
-                }
-            }
             if effectiveAllow {
                 optimisticActiveUntilByCascadeId[resolvedCid] = Date().addingTimeInterval(6.0)
             }
@@ -4280,9 +4261,7 @@ extension AntigravitySessionStore {
         decision: InteractionDecision,
         stepOverride: CascadeStep? = nil,
         denialFeedback: String? = nil,
-        denialFeedbackAttachments: [ComposerAttachmentChip] = [],
-        // The answer to another request covers this one too: it is one act with it.
-        followsAnother: Bool = false
+        denialFeedbackAttachments: [ComposerAttachmentChip] = []
     ) {
         let trimmedFeedback = (decision == .reject)
             ? (denialFeedback?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
@@ -4436,9 +4415,9 @@ extension AntigravitySessionStore {
                     if self.activeCascadeId == cid {
                         self.stepLoadErrorText = "Approval failed: \(interactionError)"
                     }
-                    if !followsAnother { self.feelEnd(in: cid, worked: false, since: askedAt) }
+                    self.feelEnd(in: cid, worked: false, since: askedAt)
                 } else {
-                    if !followsAnother, !interactionExpiredOnHost, isPlainAnswer {
+                    if !interactionExpiredOnHost, isPlainAnswer {
                         self.feelEnd(in: cid, worked: true, since: askedAt)
                     }
                     self.stepConfirmedWaitingCascadeIds.remove(cid)
@@ -4461,24 +4440,6 @@ extension AntigravitySessionStore {
                         isSubagentTarget: isSubagentTarget,
                         isLive: true
                     )
-                    if (decision == .allowInConversation || decision == .alwaysAllow),
-                       let grantSpec = targetStep.effectiveRequestedInteraction?.permission {
-                        let siblingWaitings = self.pendingWaitingSteps(for: cid).filter { candidate in
-                            candidate.waitingInteractionKey != targetStep.waitingInteractionKey
-                                && candidate.effectiveRequestedInteraction?.kind == .permission
-                                && candidate.effectiveRequestedInteraction?.permission.map {
-                                    InteractionBuilder.permissionGrantCovers(grantSpec: grantSpec, candidateSpec: $0)
-                                } == true
-                        }
-                        for sibling in siblingWaitings {
-                            self.resolveWaitingStep(
-                                stepIndex: sibling.stepIndex,
-                                decision: .allowOnce,
-                                stepOverride: sibling,
-                                followsAnother: true
-                            )
-                        }
-                    }
                     if interactionExpiredOnHost {
                         self.optimisticActiveUntilByCascadeId.removeValue(forKey: cid)
                         if self.activeCascadeId == cid, self.stepLoadErrorText?.hasPrefix("Approval failed:") == true {

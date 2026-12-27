@@ -96,6 +96,14 @@ struct PairingLinkTests {
         #expect(!store.isConnectingToBackend)
     }
 
+    @Test func aLinkOfNoUseSaysSoWithoutARetry() async {
+        let store = await pairedStore()
+        store.refuseOpenedLink("pocketion://pair?url=http://localhost@192.0.2.7&csrf=x")
+        #expect(store.currentActionFeedback?.textEn == PairingScan.Notice.foreignCode.text(.english))
+        #expect(store.currentActionFeedback?.action == nil)
+        #expect(store.activeHost.instanceId == "direct-127.0.0.1")
+    }
+
     @Test func aConversationOnAPairedComputerOpensAtOnce() async {
         let store = await pairedStore()
         #expect(await store.whatToDo(withOpenedLink: "\(relay)/r/office-imac?p=c%2Fabc") == .connect)
@@ -111,6 +119,8 @@ struct PairingLinkTests {
         #expect(!store.hosts.contains { $0.instanceId == "direct-localhost" })
         #expect(store.currentActionFeedback?.tone == .error)
         #expect(store.currentActionFeedback?.action != nil)
+        #expect(store.currentActionFeedback?.textEn == "localhost:10 didn’t answer.")
+        #expect(store.currentActionFeedback?.autoDismissMilliseconds == ActionFeedback.autoDismissNoticeMilliseconds)
         #expect(await secrets.loadCredentials()?.endpointURLString == paired)
     }
 }
