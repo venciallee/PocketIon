@@ -62,8 +62,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.components.FullScreenImagePreviewDialog
@@ -75,6 +77,7 @@ import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.isAccessibilityTextSize
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeModelConfig
@@ -221,7 +224,11 @@ internal fun ComposerModelAssistChip(
     val chipCd = remember(parts, lang) {
         formatComposerModelChipAccessibilityLabel(parts, lang)
     }
-    // At the usual sizes 32; it grows with its text at the largest ones.
+    if (isAccessibilityTextSize()) {
+        ComposerModelWrappingChip(parts, chipCd, onClick, modifier, enabled)
+        return
+    }
+    // At the usual size 32; it grows with its text.
     val chipHeight = with(LocalDensity.current) {
         maxOf(style.spacing.s32, style.typography.labelLarge.lineHeight.toDp() + style.spacing.s12)
     }
@@ -277,6 +284,60 @@ internal fun ComposerModelAssistChip(
         )
     }
 }
+
+/** At the largest text sizes it has a line of its own under the text, and wraps there: nothing is cut. */
+@Composable
+private fun ComposerModelWrappingChip(
+    parts: ComposerModelPillParts,
+    spoken: String,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    enabled: Boolean,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    // Its spaces don't break, so the effort goes to the next line in one piece.
+    val effort = parts.effort?.takeIf(String::isNotBlank)?.let { "· $it".replace(' ', NO_BREAK_SPACE) }
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.semantics { contentDescription = spoken },
+        shape = RoundedCornerShape(style.radii.sm8),
+        color = Color.Transparent,
+        contentColor = colors.inkReading,
+        border = BorderStroke(style.metrics.dividerThickness, colors.outlineControl),
+    ) {
+        Row(
+            modifier = Modifier.padding(
+                start = style.spacing.s12,
+                end = style.spacing.s8,
+                top = style.spacing.s6,
+                bottom = style.spacing.s6,
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(style.spacing.s6),
+        ) {
+            Text(
+                text = buildAnnotatedString {
+                    append(parts.name)
+                    if (effort != null) {
+                        withStyle(style.typography.bodyMedium.toSpanStyle().copy(color = colors.inkSecondary)) { append(" $effort") }
+                    }
+                },
+                style = style.typography.labelLarge,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Icon(
+                imageVector = LineGlyphs.ChevronDown,
+                contentDescription = null,
+                tint = colors.inkSecondary,
+                modifier = Modifier.size(style.iconSizes.row),
+            )
+        }
+    }
+}
+
+private const val NO_BREAK_SPACE = '\u00A0'
 
 /**
  * Normalizes a model display name for the single-line Home composer pill (`Gemini 4 Neon ⌄`),

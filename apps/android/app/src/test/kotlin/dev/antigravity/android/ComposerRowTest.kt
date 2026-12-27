@@ -3,6 +3,7 @@ package dev.antigravity.android
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -45,6 +46,8 @@ import dev.antigravity.android.ui.chat.CascadeChatScreen
 import dev.antigravity.android.ui.chat.ComposerActionSlot
 import dev.antigravity.android.ui.chat.ComposerActionState
 import dev.antigravity.android.ui.chat.ComposerLeadingSlot
+import dev.antigravity.android.ui.chat.ComposerModelAssistChip
+import dev.antigravity.android.ui.chat.ComposerModelPillParts
 import dev.antigravity.android.ui.chat.ComposerTextArea
 import dev.antigravity.android.ui.chat.DictationHandoff
 import dev.antigravity.android.ui.chat.VoiceDictationController
@@ -304,6 +307,26 @@ class ComposerRowTest {
         assertTrue("the model stands under the text", model.top >= bounds(chat.input).bottom)
         assertTrue("the model stands above the row", model.bottom <= bounds(chat.add).top)
         assertDp(TextInset, model.left - bounds(chat.box).left, "the model on its own line")
+    }
+
+    @Test
+    fun `at the largest text the name of the model wraps and is not cut`() {
+        val name = "Gemini 4 Ultra Preview Extended"
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                AntigravityTheme {
+                    Box(Modifier.width(240.dp)) {
+                        ComposerModelAssistChip(parts = ComposerModelPillParts(name = name, effort = "Extra High"), onClick = {})
+                    }
+                }
+            }
+        }
+        val drawn = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithText(name, substring = true, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(drawn) }
+        val layout = drawn.single()
+        assertTrue("it needs more than a line", layout.lineCount > 1)
+        assertFalse(layout.hasVisualOverflow || (0 until layout.lineCount).any(layout::isLineEllipsized))
     }
 
     @Test

@@ -2020,7 +2020,12 @@ fun CascadeChatScreen(
                     waitingForDock != null &&
                     chatState.stepLoadErrorText?.startsWith("Approval failed:") == true &&
                     chatState.approvalFailureMessage(activeCascadeId, waitingForDock) != null
-                if (displayItems.isNotEmpty() && !hasInlineFailedBubble && !hideDuplicateApprovalBanner && !chatState.stepLoadErrorText.isNullOrBlank()) {
+                // The line at the end of the conversation says that the computer is away, and what waits to be sent.
+                val saysOnlyWhatTheOfflineLineSays = isOfflineReconnectingTopLevel && activeFailedSend == null &&
+                    StoredErrorWords.saysOnlyThatTheComputerIsAway(chatState.stepLoadErrorText)
+                if (displayItems.isNotEmpty() && !hasInlineFailedBubble && !hideDuplicateApprovalBanner &&
+                    !saysOnlyWhatTheOfflineLineSays && !chatState.stepLoadErrorText.isNullOrBlank()
+                ) {
                     val hasFailedSend = activeFailedSend != null
                     val missingSkill = MissingSkill.nameIn(activeFailedSend?.errorMessage)
                     Surface(
@@ -2160,8 +2165,9 @@ fun CascadeChatScreen(
                     )
                 }
 
-                // Board 051/054/055: Docked approval card sits cleanly ABOVE the live composer
-                if (hasDockedApprovalCard && activeCascadeId in pendingApprovalChecks) {
+                // Above the composer. Suggestions stand in its place while they are open, right above what you type.
+                val showsApproval = hasDockedApprovalCard && !isChatAutocompleteVisible
+                if (showsApproval && activeCascadeId in pendingApprovalChecks) {
                     val health by coordinator.hostSyncHealthFlow.collectAsStateWithLifecycle()
                     ApprovalCheckButton(
                         connectionLostText = activeSummary
@@ -2172,7 +2178,7 @@ fun CascadeChatScreen(
                         computer = hostNameInSentences,
                         onCheck = { coordinator.requestApprovalCheck(activeCascadeId) },
                     )
-                } else if (hasDockedApprovalCard) {
+                } else if (showsApproval) {
                     val takeoverStep = waitingForDock!!
                     val takeoverInteraction = dockInteraction!!
                     Box(
@@ -3264,7 +3270,10 @@ fun CascadeChatScreen(
             val isChatAutocompleteOpen = isChatSlashPopupOpen || chatMentionContext != null
             LaunchedEffect(isChatAutocompleteOpen) {
                 isChatAutocompleteVisible = isChatAutocompleteOpen
-                if (!isChatAutocompleteOpen) {
+                if (isChatAutocompleteOpen) {
+                    // The request steps aside and comes back closed.
+                    isDockedApprovalExpanded = false
+                } else {
                     chatAutocompleteActionHolder.selectHighlighted = null
                 }
             }

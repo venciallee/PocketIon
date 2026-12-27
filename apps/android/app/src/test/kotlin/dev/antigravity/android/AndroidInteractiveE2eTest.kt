@@ -5966,6 +5966,14 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("chat-offline-live-line", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Retry", useUnmergedTree = true).assertDoesNotExist()
 
+        // 4. The line says it, so no strip on the composer says it again. What was refused is more than that.
+        coordinator.chatStore.setStepLoadError("devstation-mac-mini-long-relay-slug is offline")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat-step-load-error-banner").assertDoesNotExist()
+        coordinator.chatStore.setStepLoadError("Approval failed: devstation-mac-mini-long-relay-slug is offline")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat-step-load-error-banner").assertIsDisplayed()
+
         kotlinx.coroutines.runBlocking { coordinator.close() }
     }
 

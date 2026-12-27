@@ -324,7 +324,7 @@ private fun SlashSuggestionRow(
             imageVector = icon,
             contentDescription = null,
             tint = slot.textColor(colors),
-            modifier = Modifier.size(UeSpec.Icon.INLINE.dp),
+            modifier = Modifier.size(UeSpec.Icon.BADGE.dp),
         )
     }
 }
@@ -549,7 +549,7 @@ private fun MentionCandidateRow(
                 imageVector = icon,
                 contentDescription = null,
                 tint = tint,
-                modifier = Modifier.size(UeSpec.Icon.INLINE.dp),
+                modifier = Modifier.size(UeSpec.Icon.BADGE.dp),
             )
         }
     }
@@ -581,7 +581,7 @@ private fun MentionGoogleDriveRow(isHighlighted: Boolean, onClick: () -> Unit) {
             imageVector = Icons.Rounded.CloudQueue,
             contentDescription = null,
             tint = LocalPocketIonStyle.current.colors.slotIonBlue,
-            modifier = Modifier.size(UeSpec.Icon.INLINE.dp),
+            modifier = Modifier.size(UeSpec.Icon.BADGE.dp),
         )
     }
 }
