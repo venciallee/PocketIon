@@ -34,6 +34,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
@@ -292,6 +293,10 @@ class NewConversationPageTest {
         assertDp(UeSpec.NewPage.ABOVE_BUTTON.dp, retry.top - bounds("new-page-line").bottom, "from the line to Retry")
         composeRule.onNodeWithTag("composer-btn-send").assertIsNotEnabled()
         assertTrue("the text is kept", coordinator.chatStore.state.value.draftInputText.isNotBlank())
+        composeRule.onNodeWithTag("composer-text-input").performTextReplacement("")
+        composeRule.waitForIdle()
+        // Send is off, so the box must not promise that a message waits.
+        composeRule.onNodeWithText("Ask anything…", useUnmergedTree = true).assertIsDisplayed()
         node("draft-host-selector").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Offline"))
     }
 

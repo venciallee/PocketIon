@@ -223,6 +223,7 @@ import dev.antigravity.shared.model.canForkAssistantStep
 import dev.antigravity.shared.model.finalReplyText
 import dev.antigravity.shared.model.localizedTitle
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
+import dev.antigravity.shared.protocol.DesktopCompatibilityAssessment
 import dev.antigravity.shared.protocol.DesktopVersionCompatibilityEvaluator
 import dev.antigravity.shared.protocol.MessageDeliveryAnomalyKind
 import dev.antigravity.shared.protocol.MessageDeliveryDiagnostics
@@ -1969,7 +1970,7 @@ fun CascadeChatScreen(
                     )
                 }
                 if (!coordinator.isVerificationMode &&
-                    DesktopVersionCompatibilityEvaluator.shouldPresent(compatAssessment, dismissedCompatKeys)
+                    showsVersionBanner(compatAssessment, dismissedCompatKeys, isAgentAsking = pendingWaitingStep != null)
                 ) {
                     DesktopCompatBanner(
                         assessment = compatAssessment,
@@ -2138,7 +2139,8 @@ fun CascadeChatScreen(
                     null
                 }
 
-                if (waitingForDock != null && dockInteraction != null && isQuestionGate) {
+                val questionPicks = remember(waitingForDock?.waitingInteractionKey) { QuestionPicks() }
+                if (waitingForDock != null && dockInteraction != null && isQuestionGate && !isChatAutocompleteVisible) {
                     DockedAgentQuestionPanel(
                         step = waitingForDock,
                         requested = dockInteraction,
@@ -2151,6 +2153,7 @@ fun CascadeChatScreen(
                                 decision = decision,
                             )
                         },
+                        picks = questionPicks,
                         queueCountLabel = pendingAskQueueCountLabel,
                         isSubmitting = chatState.isSubmittingApproval(activeCascadeId, waitingForDock),
                         failureMessage = chatState.approvalFailureMessage(activeCascadeId, waitingForDock)
@@ -6578,6 +6581,13 @@ private fun <T> rememberSame(value: T): T {
 
 private class Kept<T>(var value: T)
 
+/** The bar about an old Antigravity steps aside while the agent asks something, and comes back after the answer. */
+internal fun showsVersionBanner(
+    assessment: DesktopCompatibilityAssessment,
+    dismissedKeys: Set<String>,
+    isAgentAsking: Boolean,
+): Boolean = !isAgentAsking && DesktopVersionCompatibilityEvaluator.shouldPresent(assessment, dismissedKeys)
+
 /** Kept free under the last message. As long as only this is hidden, the message is in view and needs no button to it. */
 private val RoomBelowMessages = 20.dp
 
@@ -6649,7 +6659,7 @@ private fun ChatComposerCard(
         isWaitingForApproval = isWaitingForApproval,
         isWaitingForQuestion = isWaitingForQuestion,
         isExistingChat = isExistingChat,
-        isHostOffline = isHostOffline,
+        canWaitForComputer = isHostOffline && !isSendBlocked,
         isEditingQueuedMessage = isEditingQueuedMessage,
     )
 

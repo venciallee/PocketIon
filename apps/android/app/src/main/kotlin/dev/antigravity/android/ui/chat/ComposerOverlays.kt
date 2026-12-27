@@ -597,7 +597,7 @@ private fun MentionGoogleDriveRow(isHighlighted: Boolean, onClick: () -> Unit) {
  *
  * Resolution precedence:
  * 1. [isEditingQueuedMessage] -> `"Edit message (empty to unsend)…"` / `"编辑消息（清空即撤回）…"`
- * 2. [isHostOffline] -> `"Queue a message for when it’s back"` / `"离线排队，恢复连接后自动发送"`
+ * 2. [canWaitForComputer] -> `"Queue a message for when it’s back"` / `"离线排队，恢复连接后自动发送"`
  * 3. [isWaitingForQuestion] -> `"Or type your own answer…"` / `"或输入你的回答…"`
  * 4. [isWaitingForApproval] -> `"Or tell the agent what to do instead…"` / `"或者告诉 Agent 改做什么…"`
  * 5. [isRunning] -> `"Queue for after this turn…"` / `"本轮结束后发送…"`
@@ -609,14 +609,15 @@ fun resolveComposerPlaceholderText(
     isWaitingForApproval: Boolean = false,
     isWaitingForQuestion: Boolean = false,
     isExistingChat: Boolean = true,
-    isHostOffline: Boolean = false,
+    /** The computer is away, and a message can wait for it. The first one of a new conversation can't: its Send is off. */
+    canWaitForComputer: Boolean = false,
     isEditingQueuedMessage: Boolean = false,
     language: AppLanguage = AppLanguage.ENGLISH,
 ): String {
     val zh = language.isChinese
     return when {
         isEditingQueuedMessage -> if (zh) "编辑消息（清空即撤回）…" else "Edit message (empty to unsend)…"
-        isHostOffline -> if (zh) "离线排队，恢复连接后自动发送" else "Queue a message for when it’s back"
+        canWaitForComputer -> if (zh) "离线排队，恢复连接后自动发送" else "Queue a message for when it’s back"
         isWaitingForQuestion -> if (zh) "或输入你的回答…" else "Or type your own answer…"
         isWaitingForApproval -> if (zh) "或者告诉 Agent 改做什么…" else "Or tell the agent what to do instead…"
         isRunning -> if (zh) "本轮结束后发送…" else "Queue for after this turn…"
@@ -642,14 +643,14 @@ fun resolveComposerPlaceholder(
     isWaitingForApproval: Boolean = false,
     isWaitingForQuestion: Boolean = false,
     isExistingChat: Boolean = true,
-    isHostOffline: Boolean = false,
+    canWaitForComputer: Boolean = false,
     isEditingQueuedMessage: Boolean = false,
 ): String = resolveComposerPlaceholderText(
     isRunning = isRunning,
     isWaitingForApproval = isWaitingForApproval,
     isWaitingForQuestion = isWaitingForQuestion,
     isExistingChat = isExistingChat,
-    isHostOffline = isHostOffline,
+    canWaitForComputer = canWaitForComputer,
     isEditingQueuedMessage = isEditingQueuedMessage,
     language = LocalAppLanguage.current,
 )

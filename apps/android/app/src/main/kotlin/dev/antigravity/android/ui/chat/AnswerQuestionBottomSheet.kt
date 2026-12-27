@@ -173,6 +173,7 @@ internal fun DockedAgentQuestionPanel(
     queueCountLabel: String? = null,
     isSubmitting: Boolean = false,
     failureMessage: String? = null,
+    picks: QuestionPicks = remember(step.waitingInteractionKey) { QuestionPicks() },
 ) {
     Surface(
         modifier = modifier
@@ -190,8 +191,17 @@ internal fun DockedAgentQuestionPanel(
             queueCountLabel = queueCountLabel,
             isSubmitting = isSubmitting,
             failureMessage = failureMessage,
+            picks = picks,
         )
     }
+}
+
+/** What was picked so far. The page keeps it, so the card can step aside for a list of suggestions and come back. */
+internal class QuestionPicks {
+    var stepIndex by mutableIntStateOf(0)
+
+    /** Only what was picked by hand. Until then what the agent recommends counts. */
+    val byStep = mutableStateMapOf<Int, Set<String>>()
 }
 
 @Composable
@@ -203,6 +213,7 @@ private fun AgentQuestionPanelContent(
     queueCountLabel: String? = null,
     isSubmitting: Boolean = false,
     failureMessage: String? = null,
+    picks: QuestionPicks,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -253,22 +264,14 @@ private fun AgentQuestionPanelContent(
         }
     }
 
-    var currentStepIndex by remember(step.waitingInteractionKey) { mutableIntStateOf(0) }
-    val selectedByStep = remember(step.waitingInteractionKey) {
-        mutableStateMapOf<Int, Set<String>>().apply {
-            modalSteps.forEach { item ->
-                if (item.preselectedOptions.isNotEmpty()) {
-                    put(item.index, item.preselectedOptions)
-                }
-            }
-        }
-    }
+    val recommended = remember(step.waitingInteractionKey) { modalSteps.associate { it.index to it.preselectedOptions } }
+    fun picked(index: Int): Set<String> = picks.byStep[index] ?: recommended[index].orEmpty()
 
-    val safeIndex = currentStepIndex.coerceIn(0, modalSteps.lastIndex)
+    val safeIndex = picks.stepIndex.coerceIn(0, modalSteps.lastIndex)
     val activeStep = modalSteps[safeIndex]
     val isMultiStep = modalSteps.size > 1
     val isLastStep = safeIndex >= modalSteps.lastIndex
-    val currentSelections = selectedByStep[safeIndex].orEmpty()
+    val currentSelections = picked(safeIndex)
     val hasCurrentAnswer = currentSelections.isNotEmpty()
 
     val counterText = when {
@@ -288,7 +291,7 @@ private fun AgentQuestionPanelContent(
         haptics.sent()
         val orderedAnswers = buildList {
             for (item in modalSteps) {
-                val chosen = selectedByStep[item.index].orEmpty()
+                val chosen = picked(item.index)
                 if (chosen.isNotEmpty()) {
                     val orderedForStep = item.options
                         .map { it.rawOption }
@@ -312,7 +315,7 @@ private fun AgentQuestionPanelContent(
     fun handlePrimaryAction() {
         if (!hasCurrentAnswer || isSubmitting) return
         if (!isLastStep) {
-            currentStepIndex = (safeIndex + 1).coerceAtMost(modalSteps.lastIndex)
+            picks.stepIndex = (safeIndex + 1).coerceAtMost(modalSteps.lastIndex)
         } else {
             submitAllAnswers()
         }
@@ -370,9 +373,9 @@ private fun AgentQuestionPanelContent(
                                 } else {
                                     updated.add(rawOption)
                                 }
-                                selectedByStep[safeIndex] = updated
+                                picks.byStep[safeIndex] = updated
                             } else {
-                                selectedByStep[safeIndex] = setOf(rawOption)
+                                picks.byStep[safeIndex] = setOf(rawOption)
                             }
                         },
                         modifier = Modifier.testTag("q-opt-live-$safeIndex-$optionIdx"),
@@ -409,7 +412,7 @@ private fun AgentQuestionPanelContent(
                 if (isMultiStep && safeIndex > 0) {
                     PocketIonSecondaryButton(
                         text = tr("Back", "上一步"),
-                        onClick = { currentStepIndex = (safeIndex - 1).coerceAtLeast(0) },
+                        onClick = { picks.stepIndex = (safeIndex - 1).coerceAtLeast(0) },
                         enabled = !isSubmitting,
                         containerColor = Color.Transparent,
                         borderColor = colors.hairlineStrong,

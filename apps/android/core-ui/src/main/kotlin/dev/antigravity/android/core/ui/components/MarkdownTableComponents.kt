@@ -899,16 +899,14 @@ private fun WideTable(model: ReplyTable, viewport: Dp, onLinkClick: (String, Str
             .fillMaxSize()
             .scrollable(sideways, Orientation.Horizontal, enabled = farthest > 0f)
             .drawWithCache {
-                val width = FADE_MORE.toPx()
-                val brush = Brush.horizontalGradient(
-                    colors = listOf(fade.copy(alpha = 0f), fade),
-                    startX = size.width - width,
-                    endX = size.width,
-                )
+                // Rows end at the margin of the page, so they have to be gone there and not only at the edge of the screen.
+                val end = size.width - WIDE_MARGIN.toPx()
+                val start = end - FADE_MORE.toPx()
+                val brush = Brush.horizontalGradient(listOf(fade.copy(alpha = 0f), fade), startX = start, endX = end)
                 val hasMore = derivedStateOf { offset < farthest - 0.5f }
                 onDrawWithContent {
                     drawContent()
-                    if (hasMore.value) drawRect(brush, Offset(size.width - width, 0f), Size(width, size.height))
+                    if (hasMore.value) drawRect(brush, Offset(start, 0f), Size(size.width - start, size.height))
                 }
             },
     ) {
@@ -940,9 +938,9 @@ private fun WideTable(model: ReplyTable, viewport: Dp, onLinkClick: (String, Str
                     GroupName(
                         model = model,
                         row = row,
-                        room = viewport - WIDE_MARGIN - FADE_MORE,
+                        room = viewport - WIDE_MARGIN * 2 - FADE_MORE,
                         onLinkClick = onLinkClick,
-                        modifier = Modifier.padding(start = WIDE_MARGIN, end = FADE_MORE),
+                        modifier = Modifier.padding(start = WIDE_MARGIN, end = WIDE_MARGIN + FADE_MORE),
                         style = head,
                         tag = "markdown-table-full-name-$row",
                     )

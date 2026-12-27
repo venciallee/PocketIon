@@ -557,7 +557,7 @@ class ComposerRowTest {
                 isRunning = isRunning,
                 isWaitingForApproval = isWaiting,
                 isWaitingForQuestion = isWaiting,
-                isHostOffline = isOffline,
+                canWaitForComputer = isOffline,
                 isEditingQueuedMessage = isEditing,
                 language = language,
             )

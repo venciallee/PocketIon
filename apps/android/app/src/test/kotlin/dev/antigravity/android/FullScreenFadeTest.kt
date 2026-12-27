@@ -11,6 +11,8 @@ import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.components.PocketIonMarkdownContentView
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import org.junit.Assert.assertEquals
@@ -23,13 +25,17 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** How opaque the middle of the window with [tag] is, from 0 to 255: its own drawing, without what is behind it. */
-internal fun middleAlpha(rule: ComposeContentTestRule, tag: String): Int {
+/** The window with [tag] as it draws itself, without what is behind it. */
+private fun drawing(rule: ComposeContentTestRule, tag: String): Bitmap {
     val view = (rule.onNodeWithTag(tag).fetchSemanticsNode().root as ViewRootForTest).view
     val screen = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
     rule.runOnUiThread { view.draw(Canvas(screen)) }
-    return screen.getPixel(view.width / 2, view.height * 3 / 4) ushr 24
+    return screen
 }
+
+/** How opaque the middle of the window with [tag] is, from 0 to 255. */
+internal fun middleAlpha(rule: ComposeContentTestRule, tag: String): Int =
+    drawing(rule, tag).let { it.getPixel(it.width / 2, it.height * 3 / 4) ushr 24 }
 
 /** "Remove animations" sets the animator scale of the phone to 0. The fade in place of the movement keeps its 200 ms. */
 @OptIn(ExperimentalTestApi::class)
@@ -100,6 +106,26 @@ class FullScreenFadeTest {
         assertEquals(255, middleAlpha(composeRule, FULL_SCREEN))
         tapAndWait("markdown-table-close", millis = 0)
         assertFalse(exists(FULL_SCREEN))
+    }
+
+    /** `v2-and-table-full`: rows end at the margin of the page, and they have faded out there instead of being cut off. */
+    @Test
+    fun theFadeEndsAtTheMarginOfThePage() {
+        show(reducedMotion = false)
+        composeRule.mainClock.autoAdvance = true
+        composeRule.onNodeWithTag("markdown-table-expand").performClick()
+        composeRule.waitForIdle()
+        val row = composeRule.onNodeWithTag("markdown-table-full-row-0").fetchSemanticsNode().boundsInRoot
+        val page = drawing(composeRule, FULL_SCREEN)
+
+        /** How much the line under the row differs from the page, that far from the right edge. */
+        fun line(fromRight: Dp): Int = with(composeRule.density) {
+            val x = page.width - fromRight.roundToPx()
+            val greens = (row.bottom.toInt() - 4.dp.roundToPx() until row.bottom.toInt()).map { page.getPixel(x, it) shr 8 and 0xFF }
+            greens.max() - greens.min()
+        }
+        assertTrue("there before the fade: ${line(60.dp)}", line(60.dp) > 4)
+        assertTrue("gone at the margin: ${line(17.dp)} of ${line(60.dp)}", line(17.dp) * 4 <= line(60.dp))
     }
 
     private companion object {

@@ -1,19 +1,6 @@
 package dev.antigravity.android.ui.chat
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -25,14 +12,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.SheetAction
@@ -47,7 +28,6 @@ import dev.antigravity.android.core.ui.components.toContentState
 import dev.antigravity.android.core.ui.components.toLastRow
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
-import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.googleSignInFor
 import dev.antigravity.android.ui.time.PageSeconds
@@ -59,12 +39,15 @@ import dev.antigravity.shared.model.ActivityTaskSection
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ArtifactKind
 import dev.antigravity.shared.model.BackgroundTaskItem
+import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.ConversationActivitySnapshot
 import dev.antigravity.shared.model.ConversationActivityTab
 import dev.antigravity.shared.model.ConversationActivityTask
+import dev.antigravity.shared.model.ConversationOverviewSnapshot
 import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.SheetListState
+import dev.antigravity.shared.model.SwarmBoardPayload
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.protocol.CapabilitySupportState
@@ -80,103 +63,6 @@ private sealed interface ActivitySheetRoute {
     data class TaskDetail(val taskId: String) : ActivitySheetRoute
     data class WorkerDetail(val memberName: String) : ActivitySheetRoute
     data object DiscussionBoard : ActivitySheetRoute
-}
-
-/**
- * Compact Material 3 tonal capsule rendered in the chat top bar whenever the active conversation
- * has background tasks or an active `/swarm`.
- */
-@Composable
-fun ChatHeaderActivityCapsuleButton(
-    snapshot: ConversationActivitySnapshot,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    if (!snapshot.hasAnyActivity) return
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-    val hasWaiting = snapshot.waitingCount > 0
-    val isRunning = snapshot.activeCount > 0
-
-    val ringColor = when {
-        hasWaiting -> colors.statusWaiting
-        isRunning -> colors.slotIonBlue
-        else -> colors.inkSecondary
-    }
-    val containerColor = when {
-        hasWaiting -> colors.slotAmber.copy(alpha = if (colors.isDark) 0.16f else 0.14f)
-        isRunning -> colors.surfacePopover
-        else -> colors.surfaceWell
-    }
-    val contentColor = when {
-        hasWaiting -> colors.slotAmberText
-        else -> colors.inkReading
-    }
-
-    Box(
-        modifier = modifier.defaultMinSize(
-            minWidth = style.metrics.minTouchTarget,
-            minHeight = style.metrics.minTouchTarget,
-        ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Surface(
-            onClick = onClick,
-            shape = CircleShape,
-            color = containerColor,
-            border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
-            shadowElevation = 0.dp,
-            modifier = Modifier
-                .defaultMinSize(minHeight = style.metrics.toolbarPillHeight)
-                .testTag("btn-chat-activity"),
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = spacing.s8, vertical = spacing.s4),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(spacing.s6),
-            ) {
-                Box(
-                    modifier = Modifier.size(style.iconSizes.mark),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val trackColor = contentColor.copy(alpha = 0.2f)
-                    val sweep = (snapshot.completionFraction.toFloat().coerceIn(0.08f, 1f)) * 360f
-                    Canvas(modifier = Modifier.size(style.iconSizes.mark)) {
-                        drawArc(
-                            color = trackColor,
-                            startAngle = 0f,
-                            sweepAngle = 360f,
-                            useCenter = false,
-                            style = Stroke(width = style.iconSizes.strokeWidth.toPx(), cap = StrokeCap.Round),
-                        )
-                        drawArc(
-                            color = ringColor,
-                            startAngle = -90f,
-                            sweepAngle = sweep,
-                            useCenter = false,
-                            style = Stroke(width = style.iconSizes.strokeWidth.toPx(), cap = StrokeCap.Round),
-                        )
-                    }
-                    val countLabel = if (snapshot.badgeCount > 99) "99+" else snapshot.badgeCount.toString()
-                    Text(
-                        text = countLabel,
-                        style = style.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = contentColor,
-                        maxLines = 1,
-                    )
-                }
-                if (hasWaiting) {
-                    Box(
-                        modifier = Modifier
-                            .size(spacing.s6)
-                            .clip(CircleShape)
-                            .background(colors.slotAmber),
-                    )
-                }
-            }
-        }
-    }
 }
 
 /**
@@ -468,6 +354,26 @@ private class RunningTasks {
     var items by mutableStateOf<List<BackgroundTaskItem>?>(null)
 }
 
+/** What the sheet is made from. Two are the same only when they are one object. */
+private class ActivityParts(
+    private val steps: List<CascadeStep>,
+    private val overview: ConversationOverviewSnapshot,
+    private val board: SwarmBoardPayload?,
+    private val canStopAgent: Boolean,
+    private val canStopTask: Boolean,
+) {
+    fun build(): ConversationActivitySnapshot = ConversationActivitySnapshot.build(
+        steps = steps,
+        overview = overview,
+        fallbackSwarmBoard = board,
+        supportsStopSubagent = canStopAgent,
+        supportsCancelBackgroundTask = canStopTask,
+    )
+}
+
+/** Reading more steps than this takes a part of a frame that is felt, and an answer that grows asks for it again and again. */
+private const val LONG_CONVERSATION = 120
+
 @Composable
 private fun rememberConversationActivity(coordinator: AntigravityCoreCoordinator): ConversationActivity {
     val language = LocalAppLanguage.current
@@ -491,14 +397,19 @@ private fun rememberConversationActivity(coordinator: AntigravityCoreCoordinator
         owner.isNullOrBlank() || cascadeId.isBlank() || owner == cascadeId
     }
     val listed = runningTasks.items
-    val snapshot = remember(steps, orchestration.overview, board, canStop, listed) {
-        ConversationActivitySnapshot.build(
+    val parts = remember(steps, orchestration.overview, board, canStop, listed) {
+        ActivityParts(
             steps = steps,
             overview = listed?.let { orchestration.overview.copy(backgroundTasks = it) } ?: orchestration.overview,
-            fallbackSwarmBoard = board,
-            supportsStopSubagent = canStop,
-            supportsCancelBackgroundTask = canStop && listed == null,
+            board = board,
+            canStopAgent = canStop,
+            canStopTask = canStop && listed == null,
         )
+    }
+    val snapshot = if (steps.size > LONG_CONVERSATION) {
+        rememberMadeInTurn(cascadeId, parts, ActivityParts::build)
+    } else {
+        remember(parts) { parts.build() }
     }
     val surroundings = remember(summary, board, review.artifacts, orchestration.overview.artifacts) {
         SwarmSurroundings(

@@ -22,11 +22,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -120,6 +122,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -3406,6 +3409,20 @@ internal fun GenericFallbackInteractionCard(
     }
 }
 
+/**
+ * "Show all" shows all as long as there is room. The buttons and the box to write in stay in sight, over the keyboard too.
+ */
+@Composable
+private fun roomForWholeCommand(): Dp {
+    val keyboard = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
+    return roomForWholeCommand(screen = LocalConfiguration.current.screenHeightDp.dp, keyboard = keyboard)
+}
+
+internal fun roomForWholeCommand(screen: Dp, keyboard: Dp): Dp = ((screen - keyboard) / 2).coerceAtLeast(LeastRoomForCommand)
+
+/** Four lines, so that there is something to scroll. */
+private val LeastRoomForCommand = 96.dp
+
 @Composable
 private fun CollapsibleApprovalCommandWell(
     highlightedCommand: AnnotatedString,
@@ -3452,8 +3469,7 @@ private fun CollapsibleApprovalCommandWell(
             val textContainerModifier = if (isExpanded) {
                 Modifier
                     .fillMaxWidth()
-                    // "Show all" shows all as long as there is room; the buttons and the box to write in stay in sight.
-                    .heightIn(max = (LocalConfiguration.current.screenHeightDp / 2).dp)
+                    .heightIn(max = roomForWholeCommand())
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             } else {
