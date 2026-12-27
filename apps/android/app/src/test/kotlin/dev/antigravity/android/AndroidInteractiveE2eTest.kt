@@ -2805,17 +2805,28 @@ class AndroidInteractiveE2eTest {
         }
 
         val listExists = composeRule.onAllNodesWithTag("chat-steps-list").fetchSemanticsNodes().isNotEmpty()
+        // Transient retried error (201) recovered by active retry thinking (202) folds into the work group
+        // so it does not clutter the collapsed timeline or show a Retry CTA.
+        val workGroupTag = "row-worked-for-cas-rate-limiter-group-201"
         if (listExists) {
-            composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("step-error-201"))
+            composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag(workGroupTag))
         }
-        // Transient retried error collapses into a single-line gray disclosure row (no red card, no Copy/Retry visible until tapped)
-        composeRule.onNodeWithTag("row-step-error-collapsed-201", useUnmergedTree = true).assertIsDisplayed()
-        assertEquals(0, composeRule.onAllNodesWithTag("btn-step-error-copy-201", useUnmergedTree = true).fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag(workGroupTag, useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("row-step-error-collapsed-201", useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("btn-step-error-retry-201", useUnmergedTree = true).fetchSemanticsNodes().size)
 
-        // Active thinking-only step (0 tool steps, no plan, no focus) produces zero standalone Thought row
-        // and never renders a duplicate empty inline WorkGroup card beneath the top status strip.
-        assertEquals(0, composeRule.onAllNodesWithTag("row-worked-for-cas-rate-limiter-group-202", useUnmergedTree = true).fetchSemanticsNodes().size)
+        // Expanding the work group reveals the retried error row on the rail, expandable for details + Copy debug info.
+        composeRule.onNodeWithTag(workGroupTag, useUnmergedTree = true).performClick()
+        if (listExists) {
+            composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("row-step-error-collapsed-201"))
+        }
+        composeRule.onNodeWithTag("row-step-error-collapsed-201", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("btn-step-error-copy-201", useUnmergedTree = true).fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("row-step-error-collapsed-201", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithTag("btn-step-error-copy-201", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("btn-step-error-retry-201", useUnmergedTree = true).fetchSemanticsNodes().size)
+
+        // Active thinking-only step produces zero standalone Thought row.
         assertEquals(0, composeRule.onAllNodesWithTag("row-thought-202", useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("thought-body-202", useUnmergedTree = true).fetchSemanticsNodes().size)
     }

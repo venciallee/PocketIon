@@ -373,6 +373,27 @@ public enum StepDisplayPathFormatter {
         workspacePath: String? = nil,
         isChinese: Bool = false
     ) -> StepSentence {
+        if step.isErrorMessageStep {
+            let presentation = step.resolveErrorPresentation()
+            let singleLine = (presentation.headline ?? presentation.shortReason ?? presentation.detail)?
+                .replacingOccurrences(of: "\r\n", with: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanLine = (singleLine?.isEmpty == false) ? singleLine : nil
+            let code = presentation.errorCode?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanCode = (code?.isEmpty == false) ? code : nil
+            let summary: String
+            if let cleanCode, let cleanLine {
+                summary = cleanLine.localizedCaseInsensitiveContains(cleanCode) ? cleanLine : "\(cleanCode) · \(cleanLine)"
+            } else if let cleanLine {
+                summary = cleanLine
+            } else if let cleanCode {
+                summary = isChinese ? "\(cleanCode) · 已重试的瞬时错误" : "\(cleanCode) · Transient error (retried)"
+            } else {
+                summary = isChinese ? "已重试的瞬时错误" : "Transient error (retried)"
+            }
+            return StepSentence(text: summary)
+        }
         let isLive = step.status == .inProgress || step.status == .pending
         if let cmd = step.runCommand {
             if let rawSummary = (step.activityLabel ?? cmd.summary)?.trimmingCharacters(in: .whitespacesAndNewlines),

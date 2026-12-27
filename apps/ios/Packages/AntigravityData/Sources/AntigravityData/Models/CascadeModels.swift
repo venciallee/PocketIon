@@ -1596,6 +1596,9 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
             return false
         }
         if isErrorMessageStep {
+            return true
+        }
+        if isErrorMessageStep {
             let errText = errorMessage?.message.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let fbText = (fallbackSummary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             return !errText.isEmpty || !fbText.isEmpty
@@ -1626,6 +1629,9 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
         }
         if isInternalHousekeepingStep {
             return false
+        }
+        if isErrorMessageStep {
+            return true
         }
         if voiceSummary != nil || subagent != nil || dynamicWorkflow != nil || swarmBoard != nil || mcpToolCall != nil {
             return true
@@ -3087,6 +3093,39 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
     }
 
     public static func buildDisplayItems(from steps: [CascadeStep]) -> [CascadeDisplayItem] {
+        // Precompute per-turn recovery: an ERROR_MESSAGE step followed later in the SAME turn
+        // (before the next confirmed non-queued USER_INPUT) by non-error agent progress
+        // (any non-error renderable agent step, or an EPHEMERAL_MESSAGE carrying focus/plan)
+        // was auto-retried and recovered in-turn, so it folds into the turn's work group
+        // instead of splitting the timeline or marking preceding work `Failed after`.
+        var recoveredTransientErrorIndices = Array(repeating: false, count: steps.count)
+        var hasAgentProgressAhead = false
+        for idx in stride(from: steps.count - 1, through: 0, by: -1) {
+            let rawStep = steps[idx]
+            if rawStep.type == .userInput && !rawStep.isQueuedInOutbox {
+                hasAgentProgressAhead = false
+                continue
+            }
+            if rawStep.isErrorMessageStep {
+                if hasAgentProgressAhead {
+                    recoveredTransientErrorIndices[idx] = true
+                }
+                continue
+            }
+            let hasFocus = !(rawStep.focusUpdate?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            let hasPlan = !(rawStep.stepPlan?.steps.isEmpty ?? true)
+            if hasFocus || hasPlan {
+                hasAgentProgressAhead = true
+                continue
+            }
+            let sanitized = rawStep.sanitizingLegacyCorruptedMcpStep()
+            if sanitized.hasRenderableChatContent &&
+                sanitized.type != .userInput &&
+                !sanitized.isErrorMessageStep {
+                hasAgentProgressAhead = true
+            }
+        }
+
         var result: [CascadeDisplayItem] = []
         var bufferSteps: [CascadeStep] = []
         var bufferFirstIdx: Int? = nil
@@ -3189,7 +3228,7 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
                 if bufferHasActiveWork {
                     return .completed
                 }
-                if bufferSteps.last?.showsStepError == true {
+                if let last = bufferSteps.last, last.showsStepError && !last.isErrorMessageStep {
                     return .failed
                 }
                 if bufferSteps.last?.status == .cancelled {
@@ -3238,7 +3277,7 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
             resetBuffer()
         }
 
-        for rawStep in steps {
+        for (idx, rawStep) in steps.enumerated() {
             let step = rawStep.sanitizingLegacyCorruptedMcpStep()
 
             let focusText = step.focusUpdate?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3273,6 +3312,9 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
             } else if step.type == .taskBoundary {
                 flushBuffer(followingStandaloneStep: step)
                 result.append(.single(step))
+            } else if recoveredTransientErrorIndices[idx] {
+                recordMeta(step, markActiveWork: false)
+                bufferSteps.append(step)
             } else if (step.type.isGroupableEvidenceStep || step.isGenericToolStep || step.isUnrecognizedForwardStep)
                 && !step.isWaitingForUser
                 && step.requestedInteraction == nil {
@@ -3559,7 +3601,7 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
 public extension CascadeStep {
     /// True when this step renders a visible row inside an expanded `CascadeDisplayItem.evidenceGroup`.
     var isRailFailed: Bool {
-        showsStepError || runCommand?.isFailedExit == true || mcpToolCall?.isError == true
+        showsStepError || (isErrorMessageStep && !errorIsBenign) || runCommand?.isFailedExit == true || mcpToolCall?.isError == true
     }
 
     var isSkippedStep: Bool {
@@ -3574,6 +3616,9 @@ public extension CascadeStep {
     var hasVisibleEvidenceRowContent: Bool {
         if isInternalHousekeepingStep {
             return false
+        }
+        if isErrorMessageStep {
+            return true
         }
         if codeAction != nil || viewFile != nil || search != nil || runCommand != nil || subagent != nil
             || mcpToolCall != nil {
@@ -3860,7 +3905,7 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                 rows.append(.evidenceNoteRow(groupId: groupId, step: step))
             case .work(let steps):
                 let visible = steps.filter(\.hasVisibleEvidenceRowContent)
-                if visible.count < 2 {
+                if visible.count < 2 || visible.allSatisfy(\.isErrorMessageStep) {
                     rows += visible.map { .evidenceStepRow(groupId: groupId, step: $0, position: .middle) }
                     continue
                 }
@@ -3900,8 +3945,10 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                     return CascadeTimelineRow.evidenceNoteRow(groupId: groupId, step: note).id
                 }
             case .work(let work):
+                let visibleWork = work.filter(\.hasVisibleEvidenceRowContent)
                 if work.contains(where: { $0.stepIndex == stepIndex }),
-                   work.filter(\.hasVisibleEvidenceRowContent).count > 1 {
+                   visibleWork.count > 1,
+                   !visibleWork.allSatisfy(\.isErrorMessageStep) {
                     let key = workRowKey(work)
                     if !expandedEvidenceGroupIds.contains(key) { return key }
                 }
@@ -3939,11 +3986,12 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                     && autoExpandTrailingRunning
                     && !collapsedLiveEvidenceGroupIds.contains(groupId)
                 let wantsRows = isAutoRail || expandedEvidenceGroupIds.contains(groupId)
-                let active = steps.last { ($0.status == .inProgress || $0.status == .pending) && $0.hasVisibleEvidenceRowContent }
-                let currentStep = active ?? steps.last(where: \.hasVisibleEvidenceRowContent)
+                let active = steps.last { !$0.isErrorMessageStep && ($0.status == .inProgress || $0.status == .pending) && $0.hasVisibleEvidenceRowContent }
+                let currentStep = active ?? steps.last { !$0.isErrorMessageStep && $0.hasVisibleEvidenceRowContent }
                 let hasActiveStep = metadata.hasActiveWork || active != nil
                 let segments = metadata.segments
-                let hasRows = currentStep != nil || !segments.isEmpty
+                let hasVisibleSteps = steps.contains(where: \.hasVisibleEvidenceRowContent)
+                let hasRows = hasVisibleSteps || !segments.isEmpty
                 let isExpanded = wantsRows && (hasRows || (isTrailing && trailingWaitingStep != nil))
                 var resolvedMetadata = metadata
                 // The rows below carry the segments; the header stays cheap to compare.
@@ -3975,7 +4023,7 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                 rows.append(
                     .evidenceGroupHeader(
                         groupId: groupId,
-                        stepCount: currentStep == nil ? segments.count : steps.count,
+                        stepCount: hasVisibleSteps ? steps.count : segments.count,
                         hasActiveStep: hasActiveStep,
                         metadata: resolvedMetadata,
                         currentStep: currentStep,
@@ -4009,7 +4057,7 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                             end = idx + 1
                             open = true
                             let isSubagentRun = step.type == .subagentInvocation || step.subagent != nil
-                            let webGroup = step.executionId != nil
+                            let webGroup = step.executionId != nil && !step.isErrorMessageStep
                             let isCurrentLiveTail = isTrailing
                                 && trailingWaitingStep == nil
                                 && idx == total - 1
@@ -4031,7 +4079,7 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                                     )
                                 }
                             } else if !isCurrentLiveTail && (webGroup || step.isExploration) {
-                                while end < total && visibleSteps[end].executionId == step.executionId &&
+                                while end < total && !visibleSteps[end].isErrorMessageStep && visibleSteps[end].executionId == step.executionId &&
                                         (webGroup || visibleSteps[end].isExploration) {
                                     let nextStep = visibleSteps[end]
                                     let isNextLiveTail = isTrailing

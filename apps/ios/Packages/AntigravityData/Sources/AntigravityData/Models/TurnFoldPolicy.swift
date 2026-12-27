@@ -88,7 +88,8 @@ public enum TurnFoldPolicy {
     /// - A turn is what stands between two confirmed `USER_INPUT` items; queued outbox messages are no boundary.
     /// - The last message of a turn is its answer: it never folds, and what follows it stays as it is.
     /// - Before the answer, a run of work groups and foldable notes becomes one group, up to its last work group.
-    ///   Longer messages, approvals, questions, errors, pictures and cards stay and end the run.
+    ///   Longer messages, approvals, questions, unrecovered errors, pictures and cards stay and end the run.
+    ///   In-turn auto-retried errors are already absorbed into work groups by `CascadeDisplayItem.buildDisplayItems`.
     /// - A run that is one single work group is kept as it is, with the same id.
     ///
     /// - Parameters:
