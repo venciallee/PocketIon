@@ -1353,12 +1353,9 @@ class DesignSystemAndPlatformUnitTest {
     fun hostStatusSlotUsesOnlineGreenForOnlineAndSyncingAmberForDelayedAndCoralForOffline() {
         for (state in listOf(HostShown.ONLINE, HostShown.CATCHING_UP, HostShown.SYNCING, HostShown.TRYING)) {
             assertEquals(PocketIonAccentSlot.EMERALD, HostStatusShown(state).hostStatusSlot())
-            assertEquals(PocketIonAccentSlot.ION_BLUE, HostStatusShown(state).hostStatusSlot(cloud = true))
         }
         assertEquals(PocketIonAccentSlot.AMBER, HostStatusShown(HostShown.DELAYED).hostStatusSlot())
-        assertEquals(PocketIonAccentSlot.AMBER, HostStatusShown(HostShown.DELAYED).hostStatusSlot(cloud = true))
         assertEquals(PocketIonAccentSlot.CORAL, HostStatusShown(HostShown.OFFLINE).hostStatusSlot())
-        assertEquals(PocketIonAccentSlot.CORAL, HostStatusShown(HostShown.OFFLINE).hostStatusSlot(cloud = true))
     }
 
     @Test

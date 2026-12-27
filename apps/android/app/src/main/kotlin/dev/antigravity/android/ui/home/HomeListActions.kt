@@ -281,9 +281,16 @@ internal fun HomeListHead(
                 color = style.colors.inkReading,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
+                modifier = Modifier.weight(1f, fill = false).alignByBaseline(),
             )
-            Text(text = count.toString(), style = textStyle, color = countColor, maxLines = 1, softWrap = false)
+            Text(
+                text = count.toString(),
+                style = textStyle,
+                color = countColor,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.alignByBaseline(),
+            )
         }
         if (action != null) {
             Spacer(Modifier.size(style.spacing.s8))
@@ -306,8 +313,6 @@ internal fun HomeApproveButton(
     motion: HomeMotion,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    /** At the lower end of the sheet: as wide as its rows. */
-    fillsWidth: Boolean = false,
 ) {
     val colors = LocalPocketIonStyle.current.colors
     val lang = LocalAppLanguage.current
@@ -321,7 +326,6 @@ internal fun HomeApproveButton(
         container = colors.monochromeCtaBackground,
         ink = colors.monochromeCtaForeground,
         isEnabled = current == HomeApproveState.Idle,
-        fillsWidth = fillsWidth,
         motion = motion,
         onClick = onClick,
         modifier = modifier,
@@ -368,7 +372,6 @@ private fun HomeCapsuleButton(
     motion: HomeMotion,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    fillsWidth: Boolean = false,
     glyph: @Composable () -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
@@ -391,8 +394,7 @@ private fun HomeCapsuleButton(
                 .clip(CircleShape)
                 .background(container)
                 .indication(interactionSource, ripple(color = ink))
-                .then(if (fillsWidth) Modifier.fillMaxWidth() else Modifier)
-                .heightIn(min = if (fillsWidth) style.metrics.minTouchTarget else style.metrics.buttonSmallHeight)
+                .heightIn(min = style.metrics.buttonSmallHeight)
                 .padding(start = 14.dp, end = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),

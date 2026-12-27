@@ -364,7 +364,7 @@ class ComputerWordsUiTest {
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator().also { opened = it }
         coordinator.settingsStore.selectPermissionPreset(preset, isRemote = true)
         show(language, fontScale = 2f) {
-            PermissionsPresetOverlayScreen(coordinator, onDismiss = {}, isRemote = true, showHomeBackdrop = false)
+            PermissionsPresetOverlayScreen(coordinator, onDismiss = {}, isRemote = true)
         }
         assertNowhere("Remote permissions")
     }

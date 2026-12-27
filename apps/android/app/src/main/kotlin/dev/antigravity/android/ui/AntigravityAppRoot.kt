@@ -171,6 +171,10 @@ private sealed interface AppRoute {
     val waitsBehindSignIn: Boolean
         get() = isAutomationForm || this is Automations || this is RulesAndSkills || this is CascadeChat ||
             this == PlanReview || this == TurnDiffReview
+
+    /** Home stays where it is behind these. */
+    val opensOverHome: Boolean
+        get() = this == ModelAndMode || this == AddContext || this is PermissionsPreset || this is SlashMenu
 }
 
 private fun AppRoute.chatPlaceScreen(): ChatPlaceScreen = when (this) {
@@ -1307,8 +1311,8 @@ private fun AntigravityAppShell(
                     },
             ) {
                 AnimatedContent(
-                    // The model list opens over the Home that is there. As a page of its own it would need a second one.
-                    targetState = if (currentRoute == AppRoute.ModelAndMode) AppRoute.NewConversationHome else currentRoute,
+                    // These open over the Home that is there. As pages of their own they would each need a second one.
+                    targetState = if (currentRoute.opensOverHome) AppRoute.NewConversationHome else currentRoute,
                     transitionSpec = {
                         // Under the launch picture Home takes Welcome's place at once, or both would be there when it opens.
                         if (Snapshot.withoutReadObservation { launchMotion?.isCovering == true }) {
@@ -1333,7 +1337,12 @@ private fun AntigravityAppShell(
                     label = "antigravityRouteTransition",
                 ) { route ->
                     when (route) {
-                    AppRoute.NewConversationHome, AppRoute.ModelAndMode -> {
+                    AppRoute.NewConversationHome,
+                    AppRoute.ModelAndMode,
+                    AppRoute.AddContext,
+                    is AppRoute.PermissionsPreset,
+                    is AppRoute.SlashMenu,
+                    -> {
                         AgentsHomeScreen(
                             coordinator = coordinator,
                             onOpenSidebar = { openDrawer() },
@@ -1365,14 +1374,61 @@ private fun AntigravityAppShell(
                             initialSearchOpen = initialShowcaseScene == AndroidShowcaseScene.GLOBAL_SEARCH,
                             searchOpenTriggerNonce = homeSearchOpenTriggerNonce,
                             sendScope = scope,
+                            composerDraftOverride = if (currentRoute is AppRoute.SlashMenu) "/" else null,
+                            highlightAddContextButton = currentRoute == AppRoute.AddContext,
                         )
                         if (initialShowcaseScene?.isPickSheet == true) PickSheetShowcase(initialShowcaseScene, coordinator)
-                        if (currentRoute == AppRoute.ModelAndMode) {
-                            ModelAndModeSheetScreen(
+                        when (val overHome = currentRoute) {
+                            AppRoute.ModelAndMode -> ModelAndModeSheetScreen(
                                 coordinator = coordinator,
                                 onDismiss = { navigateTo(AppRoute.NewConversationHome) },
                                 initialShowUsagePage = initialShowcaseScene == AndroidShowcaseScene.MODEL_USAGE,
                             )
+
+                            is AppRoute.PermissionsPreset -> PermissionsPresetOverlayScreen(
+                                coordinator = coordinator,
+                                onDismiss = { navigateTo(AppRoute.NewConversationHome) },
+                                onOpenSettings = { navigateTo(AppRoute.Settings) },
+                                isRemote = overHome.isRemote,
+                                isGlobalSettings = true,
+                                actionScope = scope,
+                            )
+
+                            AppRoute.AddContext -> {
+                                val wsState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
+                                val selectedHomeProject = wsState.projects.firstOrNull { it.id == wsState.selectedProjectId }
+                                AddContextSheetScreen(
+                                    coordinator = coordinator,
+                                    onDismiss = { navigateTo(AppRoute.NewConversationHome) },
+                                    isCloudSessionOverride =
+                                        selectedHomeProject?.runtime == dev.antigravity.shared.model.ProjectRuntimeTarget.CLOUD,
+                                    isNewConversationContext = true,
+                                    onOpenDriveSetup = {
+                                        navigateTo(
+                                            AppRoute.RulesAndSkills(
+                                                projectName = "",
+                                                isGlobalCustomizations = true,
+                                            ),
+                                        )
+                                    },
+                                    onOpenSettings = { navigateTo(AppRoute.Settings) },
+                                    actionScope = scope,
+                                )
+                            }
+
+                            is AppRoute.SlashMenu -> SlashMenuOverlayScreen(
+                                coordinator = coordinator,
+                                onSelectCommand = { cmd ->
+                                    coordinator.chatStore.setDraftInputText("$cmd ")
+                                    coordinator.chatStore.setHomeDraftInputText("$cmd ")
+                                    navigateTo(AppRoute.NewConversationHome)
+                                },
+                                onDismiss = { navigateTo(AppRoute.NewConversationHome) },
+                                includeSideQuestionPreview = overHome.includeSideQuestionPreview,
+                                isNewConversation = true,
+                            )
+
+                            else -> Unit
                         }
                     }
 
@@ -1515,7 +1571,6 @@ private fun AntigravityAppShell(
                                     AddContextSheetScreen(
                                         coordinator = coordinator,
                                         onDismiss = { activeChatOverlay = ChatOverlaySheet.NONE },
-                                        showHomeBackdrop = false,
                                         isCloudSessionOverride = chatIsCloud,
                                         isNewConversationContext = false,
                                         workspaceUriOverride = activeChatSummary?.workspaceUri,
@@ -1572,7 +1627,6 @@ private fun AntigravityAppShell(
                                         isRemote = isCloudConversation(route.cascadeId, activeChatSummary),
                                         isGlobalSettings = false,
                                         cascadeId = route.cascadeId,
-                                        showHomeBackdrop = false,
                                         actionScope = scope,
                                     )
                                 }
@@ -1585,7 +1639,6 @@ private fun AntigravityAppShell(
                                             activeChatOverlay = ChatOverlaySheet.NONE
                                         },
                                         onDismiss = { activeChatOverlay = ChatOverlaySheet.NONE },
-                                        showHomeBackdrop = false,
                                     )
                                 }
 
@@ -1655,56 +1708,6 @@ private fun AntigravityAppShell(
                                 )
                             }
                         }
-                    }
-
-                    is AppRoute.PermissionsPreset -> {
-                        PermissionsPresetOverlayScreen(
-                            coordinator = coordinator,
-                            onDismiss = { navigateTo(AppRoute.NewConversationHome) },
-                            onOpenSettings = { navigateTo(AppRoute.Settings) },
-                            isRemote = route.isRemote,
-                            isGlobalSettings = true,
-                            showHomeBackdrop = true,
-                            actionScope = scope,
-                        )
-                    }
-
-                    AppRoute.AddContext -> {
-                        val wsState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
-                        val selectedHomeProject = wsState.projects.firstOrNull { it.id == wsState.selectedProjectId }
-                        val isSelectedHomeProjectCloud =
-                            selectedHomeProject?.runtime == dev.antigravity.shared.model.ProjectRuntimeTarget.CLOUD
-                        AddContextSheetScreen(
-                            coordinator = coordinator,
-                            onDismiss = { navigateTo(AppRoute.NewConversationHome) },
-                            showHomeBackdrop = true,
-                            isCloudSessionOverride = isSelectedHomeProjectCloud,
-                            isNewConversationContext = true,
-                            onOpenDriveSetup = {
-                                navigateTo(
-                                    AppRoute.RulesAndSkills(
-                                        projectName = "",
-                                        isGlobalCustomizations = true,
-                                    ),
-                                )
-                            },
-                            onOpenSettings = { navigateTo(AppRoute.Settings) },
-                            actionScope = scope,
-                        )
-                    }
-
-                    is AppRoute.SlashMenu -> {
-                        SlashMenuOverlayScreen(
-                            coordinator = coordinator,
-                            onSelectCommand = { cmd ->
-                                coordinator.chatStore.setDraftInputText("$cmd ")
-                                coordinator.chatStore.setHomeDraftInputText("$cmd ")
-                                navigateTo(AppRoute.NewConversationHome)
-                            },
-                            onDismiss = { navigateTo(AppRoute.NewConversationHome) },
-                            includeSideQuestionPreview = route.includeSideQuestionPreview,
-                            showHomeBackdrop = true,
-                        )
                     }
 
                     AppRoute.StructuredQuestion -> {
@@ -1976,7 +1979,7 @@ private fun AntigravityAppShell(
                             topEnd = style.radii.xxl28,
                             bottomEnd = style.radii.xxl28,
                         ),
-                        color = colors.surfaceSubtleBox,
+                        color = colors.surfaceDrawer,
                         tonalElevation = 0.dp,
                         shadowElevation = 0.dp,
                     ) {

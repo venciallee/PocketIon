@@ -1,6 +1,5 @@
 package dev.antigravity.android.ui.chat
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,7 +58,6 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
-import dev.antigravity.android.ui.home.AgentsHomeScreen
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AppLanguage
@@ -110,17 +108,16 @@ fun SlashMenuOverlayScreen(
     onSelectCommand: (String) -> Unit,
     onDismiss: () -> Unit,
     includeSideQuestionPreview: Boolean = false,
-    showHomeBackdrop: Boolean = true,
+    /** Over Home, else over a conversation. */
+    isNewConversation: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
     val lang = LocalAppLanguage.current
     val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
     val chatState by coordinator.chatState.collectAsStateWithLifecycle()
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
     val connectionState by coordinator.connectionState.collectAsStateWithLifecycle()
-    val isRemoteSession = if (showHomeBackdrop) {
+    val isRemoteSession = if (isNewConversation) {
         connectionState.selectedHostScope is dev.antigravity.shared.model.AgentsHostFilterScope.AntigravityCloud
     } else {
         val activeSummary = syncState.summaries.firstOrNull { it.cascadeId == chatState.activeCascadeId }
@@ -151,7 +148,7 @@ fun SlashMenuOverlayScreen(
         SlashCommandItem.commands(
             isRemoteAgent = isRemoteSession,
             customSkills = coordinator.effectiveCustomSkillsForSlashMenu(),
-            isNewConversation = showHomeBackdrop,
+            isNewConversation = isNewConversation,
             liveCommands = liveCommands,
         ).filterNot { it.isSkillSection }.map { it.command to localizedSlashSummary(it, lang) }
     }
@@ -164,30 +161,12 @@ fun SlashMenuOverlayScreen(
         SlashCommandItem.commands(
             isRemoteAgent = isRemoteSession,
             customSkills = coordinator.effectiveCustomSkillsForSlashMenu(),
-            isNewConversation = showHomeBackdrop,
+            isNewConversation = isNewConversation,
             liveCommands = liveCommands,
         ).filter { it.isSkillSection }.map { it.command to localizedSlashSummary(it, lang) }
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(if (showHomeBackdrop) colors.canvasObsidian else Color.Transparent),
-    ) {
-        if (showHomeBackdrop) {
-            AgentsHomeScreen(
-                coordinator = coordinator,
-                onOpenSidebar = {},
-                onOpenConversation = {},
-                composerDraftOverride = "/",
-                showGreeting = false,
-                showNeedsApprovalBanner = false,
-                showSearchAction = false,
-                showHostChevron = false,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-
+    Box(modifier = modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
                 .fillMaxSize()

@@ -1211,8 +1211,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("settings-subpage-hosts").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-scan-new-qr").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("settings-host-macbook-pro-local").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("settings-host-version-macbook-pro-local").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Ver 2.33.1").assertIsDisplayed()
+            .assertTextContains("Ver 2.33.1", substring = true)
         composeRule.onNodeWithTag("btn-settings-subpage-back").performClick()
 
         composeRule.onNodeWithTag("row-settings-appearance").performClick()
@@ -12706,7 +12705,6 @@ class AndroidInteractiveE2eTest {
                     dev.antigravity.android.ui.chat.AddContextSheetScreen(
                         coordinator = coordinator,
                         onDismiss = { dismissed = true },
-                        showHomeBackdrop = false,
                         isCloudSessionOverride = false,
                         workspaceUriOverride = "file:///Users/dev/sample-repo",
                     )

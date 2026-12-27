@@ -114,10 +114,10 @@ internal val sheetsUnderTest: List<SheetUnderTest> = listOf(
         ChatLocationSheet(coordinator = rememberDemo(), location = sampleLocation(), onReconnect = {}, onDismiss = it)
     },
     SheetUnderTest("add-context", SheetKind.Short) {
-        AddContextSheetScreen(coordinator = rememberDemo(), onDismiss = it, showHomeBackdrop = false)
+        AddContextSheetScreen(coordinator = rememberDemo(), onDismiss = it)
     },
     SheetUnderTest("permissions", SheetKind.Short) {
-        PermissionsPresetOverlayScreen(coordinator = rememberDemo(), onDismiss = it, showHomeBackdrop = false)
+        PermissionsPresetOverlayScreen(coordinator = rememberDemo(), onDismiss = it)
     },
     SheetUnderTest("display-options", SheetKind.Short) { DisplayOptionsSheet(coordinator = rememberDemo(), onDismiss = it) },
     SheetUnderTest("conversation", SheetKind.Short) { ConversationContextSheetScreen(coordinator = rememberDemo(), onDismiss = it) },

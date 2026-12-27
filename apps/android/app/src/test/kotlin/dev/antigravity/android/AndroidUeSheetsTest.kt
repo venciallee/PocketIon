@@ -291,7 +291,7 @@ class AndroidUeSheetsTest(private val theme: String) {
     @Test
     fun addContext() {
         val coordinator = demo()
-        show { AddContextSheetScreen(coordinator = coordinator, onDismiss = {}, showHomeBackdrop = false) }
+        show { AddContextSheetScreen(coordinator = coordinator, onDismiss = {}) }
         capture("add-context")
     }
 
@@ -299,7 +299,7 @@ class AndroidUeSheetsTest(private val theme: String) {
     fun addContextInChineseWithLargeText() {
         val coordinator = demo()
         show(AppLanguage.ZH_HANS, fontScale = 2f) {
-            AddContextSheetScreen(coordinator = coordinator, onDismiss = {}, showHomeBackdrop = false)
+            AddContextSheetScreen(coordinator = coordinator, onDismiss = {})
         }
         capture("add-context-zh-200")
     }
@@ -307,7 +307,7 @@ class AndroidUeSheetsTest(private val theme: String) {
     @Test
     fun permissions() {
         val coordinator = demo()
-        show { PermissionsPresetOverlayScreen(coordinator = coordinator, onDismiss = {}, showHomeBackdrop = false) }
+        show { PermissionsPresetOverlayScreen(coordinator = coordinator, onDismiss = {}) }
         capture("permissions")
     }
 

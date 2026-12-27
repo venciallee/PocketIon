@@ -50,7 +50,6 @@ class AddContextFolderStatesTest {
                     AddContextSheetScreen(
                         coordinator = host.coordinator,
                         onDismiss = {},
-                        showHomeBackdrop = false,
                         isCloudSessionOverride = false,
                         workspaceUriOverride = ROOT,
                     )

@@ -163,6 +163,7 @@ import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.PocketIonWaitingRoom
 import dev.antigravity.android.core.ui.components.PocketIonWayOut
 import dev.antigravity.android.core.ui.components.SheetHeader
+import dev.antigravity.android.core.ui.components.isLargeText
 import dev.antigravity.android.core.ui.components.SheetKind
 import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.components.TimedLine
@@ -227,6 +228,7 @@ import dev.antigravity.android.ui.time.rowTimeTag
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.ApprovalRiskClassifier
 import dev.antigravity.shared.domain.BatchApprovalItemOutcome
+import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.domain.DeviceSwitchEntryPoint
 import dev.antigravity.shared.domain.HomeRunningRowState
 import dev.antigravity.shared.domain.HostShown
@@ -309,7 +311,6 @@ fun AgentsHomeScreen(
     onExitDemoMode: () -> Unit = {},
     composerDraftOverride: String? = null,
     highlightAddContextButton: Boolean = false,
-    highlightPermissionsPill: Boolean = false,
     showGreeting: Boolean = true,
     showNeedsApprovalBanner: Boolean = true,
     showSearchAction: Boolean = true,
@@ -425,28 +426,7 @@ fun AgentsHomeScreen(
         connectionState.availableRelayInstances,
         connectionState.activeHost,
         connectionState.selectedHostScope,
-    ) {
-        val authoritativeRelayIds = if (connectionState.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY &&
-            connectionState.availableRelayInstances.isNotEmpty()
-        ) {
-            connectionState.availableRelayInstances.map { it.uuid }.toSet()
-        } else {
-            null
-        }
-        val selectedLocalId = (connectionState.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id
-        connectionState.knownHosts
-            .filter {
-                it.instanceId != "unpaired" &&
-                    it.instanceId != "antigravity-cloud" &&
-                    !it.hostname.equals("cloud", ignoreCase = true) &&
-                    (authoritativeRelayIds == null ||
-                        it.channel != RemoteConnectionChannel.CLOUD_RELAY ||
-                        it.instanceId in authoritativeRelayIds ||
-                        it.instanceId == connectionState.activeHost?.instanceId ||
-                        it.instanceId == selectedLocalId)
-            }
-            .distinctBy { it.instanceId }
-    }
+    ) { connectionState.pairedComputers() }
 
     val allProjects = remember(
         workspaceState.projects,
@@ -565,18 +545,25 @@ fun AgentsHomeScreen(
 
     val shownHostStatus = rememberShownHostStatus(coordinator)
     val shownStatus = shownHostStatus(hostScope)
-    val hostName = when (hostScope) {
-        AgentsHostFilterScope.AntigravityCloud -> UeWords.cloud(lang)
-        is AgentsHostFilterScope.LocalHost -> ComputerWords.label(hostScope.name, lang)
-        AgentsHostFilterScope.AllHosts -> {
-            val isPaired = connectionState.hasPairedBackend && !coordinator.isVerificationMode
-            val activeName = connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() && (isPaired || coordinator.isVerificationMode) }
-            when {
-                isPaired && showsCloudOnly && shownStatus.state != HostShown.TRYING -> UeWords.cloud(lang)
-                isPaired && pairedLocalHosts.size > 1 -> UeWords.allComputers(lang)
-                else -> ComputerWords.label(activeName, lang)
-            }
-        }
+    val isPaired = connectionState.hasPairedBackend && !coordinator.isVerificationMode
+    val capsuleSaysCloud = hostScope is AgentsHostFilterScope.AntigravityCloud ||
+        (hostScope == AgentsHostFilterScope.AllHosts && isPaired && showsCloudOnly && shownStatus.state != HostShown.TRYING)
+    val capsuleSaysAll = hostScope == AgentsHostFilterScope.AllHosts && isPaired && !capsuleSaysCloud && pairedLocalHosts.size > 1
+    val hostName = when {
+        capsuleSaysCloud -> UeWords.cloud(lang)
+        capsuleSaysAll -> UeWords.allComputers(lang)
+        hostScope is AgentsHostFilterScope.LocalHost -> ComputerWords.label(hostScope.name, lang)
+        else -> ComputerWords.label(
+            connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() && (isPaired || coordinator.isVerificationMode) },
+            lang,
+        )
+    }
+
+    /** Where a conversation runs, for its row. Null where the capsule says it already. */
+    fun placeOf(summary: CascadeSummary): String? = when {
+        summary.isCloud -> UeWords.cloud(lang).takeUnless { capsuleSaysCloud }
+        capsuleSaysAll -> ComputerWords.label(summary.originHostName, lang)
+        else -> null
     }
 
     var openList by remember(hostScope) { mutableStateOf<HomeList?>(null) }
@@ -588,19 +575,17 @@ fun AgentsHomeScreen(
         }
     }
     val workingLabel = UeWords.nowWorking(lang)
-    fun runningSubtitle(runtime: String, summary: CascadeSummary, focus: String?): String {
+    fun runningWork(summary: CascadeSummary, focus: String?): String {
         if (summary.isBackgroundWorking) {
             val bgCount = summary.effectiveRunningBackgroundTaskCount
-            val bgLabel = lang.t(
+            return lang.t(
                 if (bgCount == 1) "1 task running" else "$bgCount tasks running",
                 "$bgCount 个后台任务运行中",
             )
-            return if (hostScope is AgentsHostFilterScope.AllHosts) "$runtime · $bgLabel" else bgLabel
         }
         val raw = (focus ?: summary.statusSubtitle).trim()
-        val action = if (raw.isBlank() || raw.equals("Running", true) || raw == "运行中" ||
+        return if (raw.isBlank() || raw.equals("Running", true) || raw == "运行中" ||
             raw.startsWith("Step ", true) || raw.contains(" · Step ", true)) workingLabel else raw
-        return if (hostScope is AgentsHostFilterScope.AllHosts) "$runtime · $action" else action
     }
     val scopedSummaries = remember(
         syncState.summaries,
@@ -1049,15 +1034,10 @@ fun AgentsHomeScreen(
 
     val renderWaiting: @Composable (CascadeSummary, PocketIonSegmentedPosition?, Int, Boolean) -> Unit = { summary, pos, idx, inSheet ->
         val now = LocalPageNow.current
-        val isQuestionOnly = coordinator.isWaitingConversationQuestionOnly(summary)
         val request = coordinator.buildBatchApprovalItems(listOf(summary)).firstOrNull()
-        val action = when {
-            isQuestionOnly -> tr("Answer a question", "回答问题")
-            request?.isCommandPreview == true -> tr("Run a command", "运行命令")
-            waitingIconForSummary(summary) == HomeRowGlyphs.Page -> tr("Open a page", "打开页面")
-            else -> tr("Review request", "查看请求")
-        }
-        val isRisky = request?.riskLevel == dev.antigravity.shared.domain.ApprovalRiskLevel.HIGH
+        val ask = HomeAsk.of(summary, request)
+        val action = ask.words(lang)
+        val isRisky = ask != HomeAsk.QUESTION && request?.riskLevel == dev.antigravity.shared.domain.ApprovalRiskLevel.HIGH
         val waitingReason = if (isRisky) action + tr(" · risky", " · 高风险") else action
         val mark by remember(approvals, summary.cascadeId) {
             derivedStateOf { approvals.markOf(summary.cascadeId) }
@@ -1085,7 +1065,7 @@ fun AgentsHomeScreen(
             subtitle = subtitle ?: now.after(waitingReason, summary.updatedAtEpochMs, lang),
             spokenSubtitle = if (subtitle == null) now.spokenAfter(waitingReason, summary.updatedAtEpochMs, lang) else null,
             isWaiting = true,
-            waitingIcon = waitingIconForSummary(summary),
+            waitingIcon = ask.glyph,
             motion = homeMotion,
             segmentPosition = pos,
             isOffline = connectionLostText != null,
@@ -1135,11 +1115,6 @@ fun AgentsHomeScreen(
                 focus to user?.takeUnless { it.isQueuedInOutbox || it.isOptimisticLocal }?.createdAtEpochMs
             }.distinctUntilChanged()
         }.collectAsStateWithLifecycle(initialValue = Pair<String?, Long?>(null, null))
-        val runtimePrefix = if (summary.isCloud) {
-            UeWords.cloud(lang)
-        } else {
-            ComputerWords.label(summary.originHostName, lang)
-        }
         val rowState = runningRowState(summary)
         // Only a row whose computer is late says when it last heard from it.
         val now = if (rowState == HomeRunningRowState.LIVE) null else LocalPageNow.current
@@ -1152,7 +1127,8 @@ fun AgentsHomeScreen(
             rowKey = homeRowKey(summary, inSheet),
             summary = summary,
             title = coordinator.displayTitleForSummary(summary),
-            subtitle = lateSubtitle(UeTime.Style.LINE) ?: runningSubtitle(runtimePrefix, summary, activity.first),
+            subtitle = lateSubtitle(UeTime.Style.LINE)
+                ?: HomeRowLine.running(runningWork(summary, activity.first), placeOf(summary)),
             spokenSubtitle = if (saysWhen) lateSubtitle(UeTime.Style.VOICE) else null,
             seconds = homeSeconds,
             startedAt = activity.second?.takeIf { rowState.showsElapsedTime && it > 1_000_000_000_000L },
@@ -1170,30 +1146,13 @@ fun AgentsHomeScreen(
         // A row on Home has its place among the marks of the launch, one in a sheet has none.
         val inSheet = launchOrder == null
         val isError = summary.status == CortexStepStatus.ERROR
-        val runtimePrefix = if (summary.isCloud) {
-            UeWords.cloud(lang)
-        } else {
-            ComputerWords.label(summary.originHostName, lang)
-        }
-        val rawPreview = summary.lastMessagePreview?.trim().orEmpty()
-        val bodyText = when {
-            rawPreview.isNotEmpty() -> rawPreview
-            isError -> UeConversationState.FAILED.word(lang).orEmpty()
-            summary.statusSubtitle.isNotBlank() -> summary.statusSubtitle.trim()
-            else -> UeWords.finished(lang)
-        }
-        val unreadSubtitle = if (hostScope == AgentsHostFilterScope.AllHosts) {
-            "$runtimePrefix · $bodyText"
-        } else {
-            bodyText
-        }
         HomeUnreadSegmentedRow(
             coordinator = coordinator,
             menu = rowMenu,
             rowKey = homeRowKey(summary, inSheet),
             summary = summary,
             title = coordinator.displayTitleForSummary(summary),
-            subtitle = unreadSubtitle,
+            subtitle = HomeRowLine.unread(summary, placeOf(summary), lang),
             isError = isError,
             segmentPosition = pos,
             launchOrder = launchOrder,
@@ -1207,7 +1166,7 @@ fun AgentsHomeScreen(
         )
     }
 
-    val approveButton: @Composable (Modifier, Boolean) -> Unit = { buttonModifier, isPinned ->
+    val approveButton: @Composable (Modifier) -> Unit = { buttonModifier ->
         HomeApproveButton(
             state = { approvals.button },
             approvable = approvableCount,
@@ -1217,7 +1176,6 @@ fun AgentsHomeScreen(
                 launchBatchApprovals(targetSummaries = waitingApprovalSummaries, isSingleRetry = false)
             },
             modifier = buttonModifier,
-            fillsWidth = isPinned,
         )
     }
 
@@ -1461,10 +1419,7 @@ fun AgentsHomeScreen(
                                 .testTag("host-switcher-pill"),
                             contentAlignment = Alignment.Center,
                         ) {
-                            val hostSlot = shownStatus.hostStatusSlot(
-                                cloud = hostScope == AgentsHostFilterScope.AntigravityCloud ||
-                                    (hostScope == AgentsHostFilterScope.AllHosts && showsCloudOnly),
-                            )
+                            val hostSlot = shownStatus.hostStatusSlot()
                             // The ion doesn't go through the colours of a computer that nobody has asked yet.
                             val isRingAtLaunch = shownStatus.hostPillMark == PocketIonHostMark.RING ||
                                 connectionState.isFirstTryOpen(isStoreRead)
@@ -2657,8 +2612,8 @@ fun AgentsHomeScreen(
                     HomeList.RUNNING -> runningSummaries.size
                 },
                 // Mark all read stays on Home; only Needs you has its button here too.
-                pinned = if (section == HomeList.WAITING && showApproveButton) {
-                    { approveButton(Modifier.fillMaxWidth().testTag("btn-approve-all-sheet"), true) }
+                action = if (section == HomeList.WAITING && showApproveButton) {
+                    { approveButton(Modifier.testTag("btn-approve-all-sheet")) }
                 } else {
                     null
                 },
@@ -2703,7 +2658,6 @@ fun AgentsHomeScreen(
             AddContextSheetScreen(
                 coordinator = coordinator,
                 onDismiss = { isAddContextOverlayOpen = false },
-                showHomeBackdrop = false,
                 isCloudSessionOverride = isSelectedProjectCloud,
                 isNewConversationContext = true,
                 workspaceUriOverride = selectedProject?.workspaceUri.orEmpty(),
@@ -2881,13 +2835,20 @@ fun AgentsHomeScreen(
     }
 }
 
-private fun waitingIconForSummary(summary: CascadeSummary): androidx.compose.ui.graphics.vector.ImageVector {
-    val reason = summary.pendingInteractionTitle.orEmpty().lowercase()
-    return when {
-        reason.contains("browser") || reason.contains("url") || reason.contains("navigate") -> HomeRowGlyphs.Page
-        reason.contains("question") || reason.contains("reply") || reason.contains("ask") -> HomeRowGlyphs.Question
-        else -> HomeRowGlyphs.Command
-    }
+/** The computers this phone is paired with, without the ones the account's list no longer has. */
+private fun ConnectionState.pairedComputers(): List<RemoteHostInstance> {
+    val listed = availableRelayInstances.map { it.uuid }.toSet()
+        .takeIf { it.isNotEmpty() && activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY }
+    val chosen = (selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id
+    return knownHosts
+        .filter {
+            it.instanceId != "unpaired" && it.instanceId != "antigravity-cloud" && !it.hostname.equals("cloud", ignoreCase = true) &&
+                (
+                    listed == null || it.channel != RemoteConnectionChannel.CLOUD_RELAY || it.instanceId in listed ||
+                        it.instanceId == activeHost?.instanceId || it.instanceId == chosen
+                    )
+        }
+        .distinctBy { it.instanceId }
 }
 
 /** Android rows of Home's lists and their sheets: a 40 tile with 12 above and below. */
@@ -3031,7 +2992,7 @@ private fun HomeNeedsYouSegmentedRow(
                 text = title,
                 style = style.typography.rowTitle.copy(fontWeight = FontWeight.Medium),
                 color = colors.inkReading,
-                maxLines = 1,
+                maxLines = if (isLargeText()) Int.MAX_VALUE else 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (isWaiting) {
@@ -3087,15 +3048,16 @@ private fun HomeNeedsYouSegmentedRow(
 @Composable
 private fun HomeRowSubtitle(text: String, color: Color, spoken: String? = null) {
     val textStyle = LocalPocketIonStyle.current.typography.rowSubtitle
+    val lines = if (isLargeText()) Int.MAX_VALUE else 1
     if (spoken != null) {
-        TimedLine(text = text, spoken = spoken, style = textStyle, color = color)
+        TimedLine(text = text, spoken = spoken, style = textStyle, color = color, maxLines = lines)
         return
     }
     Text(
         text = text,
         style = textStyle,
         color = color,
-        maxLines = 1,
+        maxLines = lines,
         overflow = TextOverflow.Ellipsis,
     )
 }
@@ -3146,7 +3108,7 @@ private fun HomeUnreadSegmentedRow(
                 text = title,
                 style = style.typography.rowTitle.copy(fontWeight = FontWeight.Medium),
                 color = colors.inkReading,
-                maxLines = 1,
+                maxLines = if (isLargeText()) Int.MAX_VALUE else 1,
                 overflow = TextOverflow.Ellipsis,
             )
             HomeRowSubtitle(
@@ -3211,7 +3173,7 @@ private fun HomeSectionSheet(
     section: HomeList,
     summaries: List<CascadeSummary>,
     count: Int,
-    pinned: (@Composable () -> Unit)?,
+    action: (@Composable () -> Unit)?,
     isAsking: Boolean,
     dialogs: @Composable () -> Unit,
     onDismiss: () -> Unit,
@@ -3236,7 +3198,7 @@ private fun HomeSectionSheet(
         header = SheetHeader.Title("$title · $count"),
         onDismiss = onDismiss,
         modifier = Modifier.testTag(tag),
-        pinned = pinned,
+        ownAction = action,
         dialogs = dialogs,
     ) {
         section(key = "conversations", movesRows = true) {
@@ -3310,7 +3272,7 @@ fun AgentsSidebarDrawerOverlay(
                 topEnd = style.radii.xxl28,
                 bottomEnd = style.radii.xxl28,
             ),
-            color = colors.surfaceSubtleBox,
+            color = colors.surfaceDrawer,
             tonalElevation = 0.dp,
             shadowElevation = 0.dp,
         ) {
@@ -4173,7 +4135,7 @@ fun AgentsSidebarDrawerContent(
 
                         is DrawerListEntry.RuntimeSectionHeader -> {
                             val status = shownHostStatus(entry.scope)
-                            val headerIconTint = status.hostStatusSlot(entry.isCloud).fillColor(colors)
+                            val headerIconTint = status.hostStatusSlot().fillColor(colors)
                             Box(
                                 modifier = rowMotion
                                     .fillMaxWidth()
@@ -4209,7 +4171,7 @@ fun AgentsSidebarDrawerContent(
                                         Text(
                                             text = word,
                                             style = style.typography.bodyMedium,
-                                            color = status.hostStatusSlot(entry.isCloud).textColor(colors),
+                                            color = status.hostStatusSlot().textColor(colors),
                                         )
                                     }
                                 }
@@ -4398,60 +4360,78 @@ fun AgentsSidebarDrawerContent(
         val drawerStatus = shownHostStatus(hostScope)
         val drawerCloud = hostScope == AgentsHostFilterScope.AntigravityCloud ||
             (hostScope == AgentsHostFilterScope.AllHosts && connectionState.isCloudOnlyOnline && drawerStatus.state != HostShown.TRYING)
+        val pairedComputers = connectionState.pairedComputers()
         val drawerHostTitle = when (hostScope) {
             AgentsHostFilterScope.AntigravityCloud -> UeWords.cloud(lang)
             is AgentsHostFilterScope.LocalHost -> ComputerWords.label(hostScope.name, lang)
-            AgentsHostFilterScope.AllHosts -> if (drawerCloud) UeWords.cloud(lang) else UeWords.allComputers(lang)
+            AgentsHostFilterScope.AllHosts -> when {
+                drawerCloud -> UeWords.cloud(lang)
+                // With one computer it says its name, as the capsule on Home does.
+                pairedComputers.size == 1 -> ComputerWords.label(pairedComputers.single().hostname, lang)
+                else -> UeWords.allComputers(lang)
+            }
         }
         // Online is the normal case and needs no word; anything else is said next to the name.
         val drawerHostProblem = drawerStatus.hostStatusWord(lang)?.let { drawerStatus.selectedHostStatusText(lang) }
-        val drawerHostSlot = drawerStatus.hostStatusSlot(drawerCloud)
+        val drawerHostSlot = drawerStatus.hostStatusSlot()
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(DrawerFooterHeight)
+                .heightIn(min = DrawerFooterHeight)
                 .clickable(onClick = onOpenSettings)
-                .padding(horizontal = spacing.s28)
+                .padding(horizontal = spacing.s28, vertical = spacing.s8)
                 .testTag("drawer-settings"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s12),
         ) {
             DrawerLeadingGlyph(icon = SolidGlyphs.Gear, tint = colors.inkReading)
-            Text(
-                text = tr("Settings", "设置"),
-                style = style.typography.titleMedium,
-                color = colors.inkReading,
-                maxLines = 1,
-            )
-            // The computer gets what "Settings" leaves, so that large text shortens its name and not the button's.
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(spacing.s6, Alignment.End),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("drawer-host"),
-            ) {
-                StatusDot(
-                    color = drawerHostSlot.fillColor(colors),
-                    size = style.metrics.statusDotSize,
-                    glow = false,
-                )
+            val title: @Composable () -> Unit = {
                 Text(
-                    text = drawerHostTitle,
-                    style = style.typography.bodyMedium,
-                    color = colors.inkSecondary,
+                    text = tr("Settings", "设置"),
+                    style = style.typography.titleMedium,
+                    color = colors.inkReading,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
                 )
-                if (drawerHostProblem != null) {
-                    Text(
-                        text = drawerHostProblem,
-                        style = style.typography.bodyMedium,
-                        color = drawerHostSlot.textColor(colors),
-                        maxLines = 1,
+            }
+            val computer: @Composable (Modifier, Alignment.Horizontal) -> Unit = { place, side ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(spacing.s6, side),
+                    modifier = place.testTag("drawer-host"),
+                ) {
+                    StatusDot(
+                        color = drawerHostSlot.fillColor(colors),
+                        size = style.metrics.statusDotSize,
+                        glow = false,
                     )
+                    Text(
+                        text = drawerHostTitle,
+                        style = style.typography.bodyMedium,
+                        color = colors.inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (drawerHostProblem != null) {
+                        Text(
+                            text = drawerHostProblem,
+                            style = style.typography.bodyMedium,
+                            color = drawerHostSlot.textColor(colors),
+                            maxLines = 1,
+                        )
+                    }
                 }
+            }
+            if (isLargeText()) {
+                // Beside a large word there is no room for the computer's name.
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(spacing.s2)) {
+                    title()
+                    computer(Modifier.fillMaxWidth(), Alignment.Start)
+                }
+            } else {
+                // The computer gets what "Settings" leaves, so that a long name is cut and not the button's word.
+                title()
+                computer(Modifier.weight(1f), Alignment.End)
             }
         }
     }

@@ -159,7 +159,7 @@ internal fun HomeConversationCard(
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = if (segmentPosition != null) HomeRowMinHeight else spacing.androidRowTwoLineHeight)
                 .clip(shape)
-                .background(if (segmentPosition != null) colors.surfaceElevated else Color.Transparent)
+                .background(if (segmentPosition != null) colors.surfaceRowBox else Color.Transparent)
                 .background(tint)
                 .combinedClickable(
                     role = Role.Button,
