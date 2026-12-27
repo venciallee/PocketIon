@@ -4780,6 +4780,7 @@ private struct CascadeFloatingSyncPillHost: View {
                     } : nil
                 )
                 .accessibilityLabel(shown.title)
+                .padding(.horizontal, PocketIonSpec.Distance.edge)
                 .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                 .accessibilityIdentifier(shown.accessibilityId)
             }
