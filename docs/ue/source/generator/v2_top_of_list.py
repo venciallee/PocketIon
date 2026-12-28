@@ -10,7 +10,7 @@ with contextlib.redirect_stdout(io.StringIO()):
     import v2_home_unread as HU
 
 D = T['dark']
-W, H = 1720, 1672
+W, H = 1720, 2960
 PC = 'MacBook Pro'
 
 
@@ -53,6 +53,34 @@ def history(th, plat, state):
     return CT.ios_screen(th, inner, top=112) if plat == 'ios' else CT.and_screen(inner, top=116)
 
 
+def later(k):
+    """A turn a background task started: no message of yours above it, a line of work and a short answer."""
+    return k.work('Worked for 48s · 3 commands, 1 file read') + CT.flow(k.p(f'All {k.c("214")} tests pass. I am waiting for {k.c("ci/verify")} and will merge when it is green.')) + k.actions() + k.bg()
+
+
+def slot(th, plat, state):
+    return f'<div style="height: 44px; flex: none; display: flex; align-items: center; justify-content: center; gap: 8px">{state(th, plat)}</div>'
+
+
+def opened(th, plat, what):
+    """A whole screen, right after it opened. The answer stands above the composer; what comes, comes in above it."""
+    k = CT.Chat(th, plat)
+    x = CT.text(k, 'en')
+    before = k.bubble(x['ask']) + k.work(CT.SUM) + x['reply'] + k.actions() + CT.gap(CT.TURN)
+    inner = {'full': lambda: CT.prev(k, 'en') + before + later(k),
+             'all': lambda: k.bubble(CT.PREV['en'][0]) + CT.gap(20) + k.p(CT.PREV['en'][1]) + k.actions()}.get(what, lambda: slot(th, plat, STATES[what][2]) + later(k))()
+    return CT.ios_screen(th, inner) if plat == 'ios' else CT.and_screen(inner)
+
+
+OPENED = [
+    ('It opens', 'The newest answer, and above it as much as fills the screen. What the phone has is there at once.', 'full'),
+    ('The phone has too little', 'It gets more by itself until the screen is full. The ring stands on the oldest message.', 0),
+    ('It stopped', 'After three pages, still not full. The button stands there too, not under the bar.', 3),
+    ('The computer is offline', 'What the phone has, and why there is no more.', 5),
+    ('That is all of it', 'The whole conversation fits. Nothing above it, no “Beginning”.', 'all'),
+]
+
+
 def refresh(plat, th, busy):
     """iPhone: the page goes down by 60 and the ring stands in the middle of that room, between the bar and the greeting.
     Android: Material's own ring, in a circle over the page, which stays where it is."""
@@ -76,13 +104,17 @@ def board():
     rf = row(''.join((cell('iPhone, pulled', 'The page follows the finger. The arc closes.', crop('light', 'ios', refresh('ios', 'light', False), 330, 300)), cell('iPhone, refreshing', 'The page rests 60 lower, the ring is in the middle of that room.', crop('light', 'ios', refresh('ios', 'light', True), 330, 300)),
                       cell('iPhone, dark', '', crop('dark', 'ios', refresh('ios', 'dark', True), 330, 300)), cell('Android, pulled', 'Material’s own: a circle over the page.', crop('dark', 'and', refresh('and', 'dark', False), 330, 300)),
                       cell('Android, refreshing', 'The page stays where it is.', crop('dark', 'and', refresh('and', 'dark', True), 330, 300)))).replace('width: 228px"><div', 'width: 300px"><div'))
-    rules = [('Place', 'The first thing above the oldest message on the phone. 44 high whether something is in it or not, so no state moves the text.'),
+    op = row(''.join(cell(a, b, crop('light', 'ios', opened('light', 'ios', s), 494)) for a, b, s in OPENED)).replace('width: 228px"><div style="min-height: 58px"', 'width: 300px"><div style="min-height: 58px"').replace('justify-content: space-between', 'justify-content: space-between', 1)
+    op += row(''.join(cell('Android', '', crop('dark', 'and', opened('dark', 'and', s), 507)).replace('min-height: 58px', 'min-height: 18px').replace('gap: 10px; width: 228px', 'gap: 10px; width: 300px') for a, b, s in OPENED))
+    rules = [('Place', 'The first thing above the oldest message on the phone, never apart from it. 44 high whether something is in it or not, so no state moves the text.'),
+             ('A full screen', 'A conversation opens with the screen filled. The screen counts, not the number of steps: twenty steps can be one line. It goes on until the page scrolls, for three pages at most, once each time it is opened. News that comes in while it is open doesn’t start it again.'),
+             ('The answer stays', 'Earlier messages come in above. The newest answer doesn’t move by a point.'),
              ('Pull', 'Asks the computer again. When it is done the page goes back up; nothing says “updated”. If it fails: one line in a toast, Couldn’t refresh, with Retry.'),
              ('Read aloud', 'The ring is “Getting earlier messages” and “Refreshing”. Each state is said once.'),
              ('Large text, Reduce Motion', 'The capsule grows with its text, up to two lines. The ring keeps turning: it says that something works.')]
     lst = ''.join(f'<div style="display: flex; gap: 14px; padding: 9px 0; border-top: 1px solid {D["hair"]}; font-size: 13px; line-height: 19px"><span style="width: 200px; flex: none; font-weight: 600">{a}</span><span style="color: {D["body"]}">{b}</span></div>' for a, b in rules)
     return (f'<div style="position: absolute; inset: 0; padding: 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 28px"><div style="display: flex; flex-direction: column; gap: 6px"><h1 style="margin: 0; font-size: 30px; font-weight: 700; letter-spacing: -0.02em">The top of a list</h1>'
-            f'<span style="font-size: 15px; color: {D["sec"]}">Earlier messages in a conversation, and pulling down on Home.</span></div>{head("Earlier messages", "One place, seven states.")}{hist}{head("Pull to refresh", "Only on lists that come from the computer.")}{rf}<div>{lst}</div></div>')
+            f'<span style="font-size: 15px; color: {D["sec"]}">Earlier messages in a conversation, and pulling down on Home.</span></div>{head("Earlier messages", "One place, seven states.")}{hist}{head("A conversation opens", "With a full screen, whenever there is enough to fill it.")}{op}{head("Pull to refresh", "Only on lists that come from the computer.")}{rf}<div>{lst}</div></div>')
 
 
 import re
