@@ -50,7 +50,6 @@ def components():
     {h('PocketIon v2 · Components', 'Glass is for the floating control layer; content stays on solid cards')}
     <div style="display: flex; gap: 32px">{panel('dark')}{panel('light')}</div>
   </div>'''
-    page('v2-ds-components', 'PocketIon v2 · Components', body, 1440, 1200, 'dark', bg='#0B0C0E')
 
 
 # =============================================================== brand icon

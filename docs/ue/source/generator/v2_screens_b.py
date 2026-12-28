@@ -180,7 +180,6 @@ def chat_menu(plat):
     return head('and', 'running', menu_open=True) + run_stream('and', 120) + A.input_bar('Queue for after this turn…', running=True) + menu
 
 
-B({'id': 'chat-menu', 'name': 'Conversation options (•••)', 'custom': chat_menu})
 
 
 # ================================================================== 2 · Long command: collapsed / expanded

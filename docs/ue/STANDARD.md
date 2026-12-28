@@ -39,6 +39,18 @@ iPhone, Android and Watch say and mean the same. They don’t have to look the s
 
 `python3 scripts/render-ue-spec.py` after a change to `specs/ue/ue-spec.json`. CI runs it with `--check`, and `verification/verify_ui_standard.py` counts what is still made by hand: the count only goes down.
 
+### From a picture to the app
+
+`docs/ue` holds the newest design and nothing else: one board for one thing, always under the same name. A new drawing replaces the old one, git keeps it.
+
+1. **One design PR**, `docs(ue): …`: boards, ue-spec.json and what the script makes from it. Merged, its commit is the version: `git log --oneline -- docs/ue/source` lists them all.
+2. **What changed is never written by hand.** `python3 scripts/ue-diff.py <commit>^..<commit>` lists the values with old and new, and the boards that are new, changed or gone, with both pictures side by side. Whoever builds it starts there, not from all boards.
+3. **One issue for each change that needs code**: what people see, the boards, what to do, when it is done. A changed value needs none.
+4. **One PR for one issue.** It shows the app: a screenshot for each board it names, named after the board, in the same state. `python3 scripts/ue-diff.py --app <folder>` puts them next to the design.
+5. **Somebody compares**, design left, app right: places, sizes, words, states, what a tap does. What differs is fixed in the same PR, or the board was wrong and changes.
+
+An older design: `git show <commit>:docs/ue/ios/v2-ios-home.png`.
+
 Before a design or a change goes out:
 
 - Which rule of the platform is it? Say it, with the link
@@ -140,6 +152,7 @@ Something on top of the page. Which one is for what: v2-ds-sheets. Eight kinds, 
 
 - The mildest kind that does the job
 - A sheet never opens another sheet
+- On the Watch an approval has no control row: Close in the corner beside the clock, whose and what, the command, one line of buttons. One set of distances: without room the name goes first, then lines of the command and with them Allow
 
 iPhone `PocketIonModalSheet and the seven others` · Android `The same names` · Watch A full page
 

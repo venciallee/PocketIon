@@ -12,7 +12,7 @@ from v2_watch_kit import *
 
 lock = lambda: fi('lock', 11, SOFT)
 queued = lambda rest: f'<span><span style="color: {AMBER}; {B}">Queued</span> · {rest}</span>'
-BROKEN = {'no_iphone': lambda: chip(iphone_slash() + word_('No iPhone')), 'no_network': lambda: chip(wifi_slash() + word_('No network')),
+BROKEN = {'no_iphone': lambda: chip(iphone_slash() + word_(W_['noIPhone'])), 'no_network': lambda: chip(wifi_slash() + word_(W_['noNetwork'])),
           'host_offline': lambda: left_btn('laptop', 'MacBook', CORAL)}
 
 
@@ -23,7 +23,7 @@ def home(kind):
     else:
         top = (left_btn(), speak())
     if kind in ('no_iphone', 'no_network'):
-        why, age = ('for iPhone', '8m') if kind == 'no_iphone' else ('No network', '4m')
+        why, age = ('for iPhone', '8m') if kind == 'no_iphone' else (W_['noNetwork'], '4m')
         rows = (row(GREY(), 'Retry budget', queued(why), 'v2-watch-chat-queued.dc.html')
                 + row(GREY(dot_c=AMBER), 'Add rate limiter', lock() + 'Needs approval', 'v2-watch-approve-blocked.dc.html')
                 + row(GREY(), 'Dark mode', f'Cached · {age} ago'))
@@ -41,10 +41,10 @@ def notice(icon, title, body):
 
 def devices(kind):
     if kind == 'no_iphone':
-        d = notice(iphone_slash(15), 'No iPhone', 'Bring iPhone nearby. Last synced 12m ago.')
+        d = notice(iphone_slash(15), W_['noIPhone'], 'Bring iPhone nearby. Last synced 12m ago.')
         rows, op = row(tile('laptop'), 'MacBook Pro', 'Online 12m ago') + row(tile('cloud'), 'Cloud', 'Always on'), .45
     else:
-        d = notice(wifi_slash(15), 'No network', 'Connect iPhone to Wi-Fi or cellular.')
+        d = notice(wifi_slash(15), W_['noNetwork'], 'Connect iPhone to Wi-Fi or cellular.')
         rows, op = row(tile('laptop'), 'MacBook Pro', 'Can’t reach', sub_c=CORAL) + row(tile('cloud'), 'Cloud', 'Can’t reach', sub_c=CORAL), .7
     return frame('PocketIon', back('v2-watch-home-no-iphone.dc.html'), titled('Devices'), shapes(d + f'<div style="display: flex; flex-direction: column; gap: {SIB}px; opacity: {op}">{rows}</div>'))
 
@@ -53,8 +53,7 @@ titled = lambda s: f'<span style="flex: 1; padding-left: {SIB + 2}px; {F15}; {B}
 
 
 def approve_blocked(kind):
-    ic_, why = (iphone_slash(13), 'Needs iPhone to approve') if kind == 'no_iphone' else (wifi_slash(13), 'iPhone has no network')
-    return approve(bottom=locked(status(ic_, why)))
+    return approve(out_of_reach(iphone_slash(14), W_['noIPhone']) if kind == 'no_iphone' else out_of_reach(wifi_slash(14), W_['noNetwork']))
 
 
 def chat_queued(state='queued'):
@@ -84,27 +83,27 @@ if __name__ == '__main__':
                                               'Rings turn grey and stop; subtitles say <b>Cached · 8m ago</b>.', 'Asks keep their amber dot (still true) but show a lock: nothing to press now.']))
     row2 = line(mini('Devices', 'No iPhone', 'One sentence, then the last known hosts, greyed.', devices('no_iphone'), True),
                 mini('Devices', 'No network', 'Both “Can’t reach” — unlike Host offline, where Cloud is one tap away.', devices('no_network'), True),
-                mini('Approve', 'Without iPhone', 'Read the command. The button is locked, with the reason above it. No Deny either.', approve_blocked('no_iphone'), True),
-                mini('Approve', 'iPhone has no network', 'Same lock, different reason. It unlocks by itself when the path is back.', approve_blocked('no_network'), True),
-                note('Approving never waits in a queue', ['Allow and Deny need the whole path: Watch ↔ iPhone ↔ internet ↔ host.', 'Missing any link → locked before the user touches it. No “Allowed” that never arrived, no approval landing 30 minutes later.',
-                                                          'No Retry button: the lock follows the connection by itself.']))
+                mini('Approve', 'Without iPhone', 'Read the command. In place of the buttons, what is missing. No Deny either.', approve_blocked('no_iphone'), True),
+                mini('Approve', 'iPhone has no network', 'Same place, another word. The buttons come back by themselves with the path.', approve_blocked('no_network'), True),
+                note('Approving never waits in a queue', ['Allow and Deny need the whole path: Watch ↔ iPhone ↔ internet ↔ host.', 'Missing any link → no buttons before the user touches one. No “Allowed” that never arrived, no approval landing 30 minutes later.',
+                                                          'No Retry button: it follows the connection by itself.']))
     row3 = line(mini('New task', 'Without iPhone', 'The mic opens Watch dictation, the system’s own page. Its Done sends: the row says “Queued · for iPhone”.', home('no_iphone')),
                 mini('Reply', 'Queued', 'Dashed bubble + “Queued · for iPhone”. A normal bubble once the host has it.', chat_queued()),
                 mini('Reply', 'Not sent', 'Given up (15 min on the Watch, or the iPhone stopped retrying): coral, with Send again.', chat_queued('failed'), True),
                 note('Messages may wait, and say so', ['Replies and new tasks queue: on the Watch (No iPhone) or on the iPhone (No network / Host offline).', 'States: <b>Queued</b> → normal bubble (the host accepted it) or <b>Not sent</b> (given up) with Send again.',
                                                        'A reply older than 15 minutes is not delivered late: it turns Not sent.', 'A new task shows on the home screen with “Queued · for iPhone” until the conversation exists.']))
     matrix = table(['', 'Normal', 'Host offline', 'iPhone · no network', 'No iPhone'], [
-        ('Left control', 'Host icon; the name hides after 3 s (v2-ds-watch-hosts)', 'Coral dot · MacBook, the name stays', 'wifi.slash · No network', 'iphone.slash · No iPhone'),
+        ('Left control', 'Host icon; the name hides after 3 s (v2-ds-watch-hosts)', 'Coral dot · MacBook, the name stays', 'wifi.slash · No Network', 'iphone.slash · No iPhone'),
         ('Home', 'Live; work spins', 'That host’s rows “MacBook offline”; Cloud live', 'All rows “Cached · 4m ago”, grey rings', 'All rows “Cached · 8m ago”, grey rings'),
-        ('Approve', 'Deny · Hold to allow', 'That host’s asks locked: “MacBook is offline”', 'Locked: “iPhone has no network”', 'Locked: “Needs iPhone to approve”'),
+        ('Approve', 'Deny · Hold to allow', '“MacBook Pro offline” in place of the buttons', '“No Network” in place of the buttons', '“No iPhone” in place of the buttons'),
         ('Devices', 'Switchable', 'MacBook “Offline”, Cloud switchable', 'All hosts “Can’t reach”', 'Last known hosts, greyed'),
         ('Speak', 'Hold, release', 'Hold, release', 'Hold, release if the iPhone can transcribe, else Watch dictation', 'Watch dictation'),
-        ('Send', 'Bubble or row appears', 'It says “Queued · MacBook offline”', 'It says “Queued · No network”', 'It says “Queued · for iPhone”')])
+        ('Send', 'Bubble or row appears', 'It says “Queued · MacBook offline”', 'It says “Queued · No Network”', 'It says “Queued · for iPhone”')])
     rl = rules([('Decide once', 'WatchLinkState = ok · hostOffline(host) · phoneNoNetwork · phoneUnreachable. Order: WCSession not reachable → phoneUnreachable (even if a cached snapshot says otherwise); else the snapshot’s phoneOnline == false → phoneNoNetwork; else the session’s host offline → hostOffline. One value drives the control, the rows, the locks and the toasts.'),
                 ('Approvals', 'sendMessage with a reply handler only. No transferUserInfo, no optimistic state; “Allowed” only after the iPhone replies. On error: failure haptic + “Not sent · Try again”. iPhone side: drop approval commands older than 30 s or whose stepIndex is no longer the pending step.'),
                 ('Messages', 'sendVoiceReply / createVoiceTask may queue (transferUserInfo) with an id. The Watch keeps them as Queued until the snapshot shows the iPhone’s outbox state for that id: accepted → normal bubble, failed → Not sent. Older than 15 min and still on the Watch → cancel the transfer, Not sent.'),
                 ('Voice', 'iPhone unreachable → a tap on the mic opens Watch dictation. Never show “Transcribing” while nothing is listening on the other side.'),
-                ('Words', 'No iPhone · No network · Cached · 8m ago · Queued · for iPhone · Needs iPhone to approve · iPhone has no network · Not sent · Send again. No “WCSession”, “RPC”, “outbox”, “reachability”.')], 170)
+                ('Words', 'No iPhone · No Network · Cached · 8m ago · Queued · for iPhone · MacBook Pro offline · Not sent · Send again. No “WCSession”, “RPC”, “outbox”, “reachability”.')], 170)
     spec('v2-ds-watch-offline', 'PocketIon v3 · Watch when the path breaks', 'Watch · when the path breaks', 'The Watch reaches the agent only through the iPhone. Say which link is down, keep reading, never queue an approval, and let messages wait honestly.', 2060,
          row1, row2, row3, sec('State matrix', matrix), sec('Rules', rl))
     print('watch offline ok')
