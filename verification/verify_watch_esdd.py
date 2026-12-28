@@ -340,8 +340,8 @@ def inspect_watch_spec_and_contracts(repo_root: Path = ROOT) -> dict[str, Any]:
         ),
         (
             "apps/ios/Watch/Views/WatchApprovalNotificationView.swift",
-            ("ViewThatFits(in: .vertical)", "scrollable: false", "PocketIonWords.tooLongHere", "watch.approval.openOnPhone", "canAllowOnWatch"),
-            "W08 whole-command ViewThatFits approval gate & On iPhone pill",
+            ("ViewThatFits(in: .vertical)", "PocketIonWords.moreLines", "watch.approval.openOnPhone", "canAllowOnWatch"),
+            "W08 whole-command ViewThatFits approval gate & On iPhone button",
         ),
     ]
     for rel_path, tokens, label in v12_contracts:
