@@ -1,6 +1,14 @@
 package dev.antigravity.android
 
 import android.app.Application
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.database.Cursor
+import android.net.Uri
+import android.os.Environment
+import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
+import android.util.Base64
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -28,6 +36,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.test.core.app.ApplicationProvider
+import dev.antigravity.android.core.ui.components.FullScreenImagePreviewDialog
+import dev.antigravity.android.core.ui.components.ImagePreviewItem
 import dev.antigravity.android.core.ui.components.PocketIonMarkdownContentView
 import dev.antigravity.android.core.ui.haptics.LocalAntigravityHaptics
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
@@ -40,13 +50,16 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respondError
 import io.ktor.http.HttpStatusCode
+import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -208,7 +221,120 @@ class FailureToastUiTest {
         awaitToast("Couldn’t share this picture")
     }
 
+    @Test
+    fun `saving a picture from the lightbox writes original bytes to Photos and says so`() {
+        val provider = registerFakeMediaStoreProvider()
+        val rawPng = Base64.decode(PIXEL, Base64.DEFAULT)
+        show {
+            FullScreenImagePreviewDialog(
+                items = listOf(
+                    ImagePreviewItem(
+                        id = "save-img-1",
+                        title = "pier-mecha-scene.png",
+                        mimeType = "image/png",
+                        binaryData = rawPng,
+                    ),
+                ),
+                onDismiss = {},
+            )
+        }
+        composeRule.waitUntil(WAIT_MS) {
+            composeRule.onAllNodesWithTag("image-preview-more").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("image-preview-more").performClick()
+        composeRule.onNodeWithTag("image-preview-save").assertIsDisplayed().performClick()
+
+        awaitToast("Saved to Photos")
+        composeRule.onNode(hasTestTag(TOAST) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        composeRule.onNodeWithTag(ACTION).assertDoesNotExist()
+        assertEquals("pier-mecha-scene.png", provider.lastInsertedValues?.getAsString(MediaStore.Images.Media.DISPLAY_NAME))
+        assertEquals("image/png", provider.lastInsertedValues?.getAsString(MediaStore.Images.Media.MIME_TYPE))
+        assertEquals("${Environment.DIRECTORY_PICTURES}/PocketIon", provider.lastInsertedValues?.getAsString(MediaStore.Images.Media.RELATIVE_PATH))
+        assertEquals(0, provider.lastUpdatedValues?.getAsInteger(MediaStore.Images.Media.IS_PENDING))
+        assertArrayEquals(rawPng, provider.writtenFile?.readBytes())
+    }
+
+    @Test
+    fun `a picture that cannot be saved says so with Retry and recovers when retried`() {
+        val provider = registerFakeMediaStoreProvider(failNextInsert = true)
+        val rawPng = Base64.decode(PIXEL, Base64.DEFAULT)
+        show {
+            FullScreenImagePreviewDialog(
+                items = listOf(
+                    ImagePreviewItem(
+                        id = "save-img-fail",
+                        title = "chart.png",
+                        mimeType = "image/png",
+                        binaryData = rawPng,
+                    ),
+                ),
+                onDismiss = {},
+            )
+        }
+        composeRule.waitUntil(WAIT_MS) {
+            composeRule.onAllNodesWithTag("image-preview-more").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("image-preview-more").performClick()
+        composeRule.onNodeWithTag("image-preview-save").performClick()
+
+        awaitToast("Couldn’t save this picture")
+        assertFelt("failed")
+
+        provider.failInsert = false
+        composeRule.onNodeWithTag(ACTION).assertTextEquals("Retry").performClick()
+        awaitToast("Saved to Photos")
+        assertArrayEquals(rawPng, provider.writtenFile?.readBytes())
+    }
+
+    private fun registerFakeMediaStoreProvider(failNextInsert: Boolean = false): FakeMediaStoreProvider {
+        val provider = Robolectric.setupContentProvider(FakeMediaStoreProvider::class.java, MediaStore.AUTHORITY)
+        provider.failInsert = failNextInsert
+        return provider
+    }
+
     // endregion
+
+    private class FakeMediaStoreProvider : ContentProvider() {
+        var failInsert: Boolean = false
+        var lastInsertedValues: ContentValues? = null
+        var lastUpdatedValues: ContentValues? = null
+        var writtenFile: File? = null
+
+        override fun onCreate(): Boolean = true
+
+        override fun insert(uri: Uri, values: ContentValues?): Uri? {
+            if (failInsert) return null
+            lastInsertedValues = values?.let { ContentValues(it) }
+            val file = File.createTempFile("pocketion-saved-", ".bin", context?.cacheDir)
+            writtenFile = file
+            return Uri.withAppendedPath(uri, "1")
+        }
+
+        override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+            val file = writtenFile ?: File.createTempFile("pocketion-saved-", ".bin", context?.cacheDir).also { writtenFile = it }
+            return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_TRUNCATE)
+        }
+
+        override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int {
+            lastUpdatedValues = values?.let { ContentValues(it) }
+            return 1
+        }
+
+        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int {
+            writtenFile?.delete()
+            return 1
+        }
+
+        override fun query(
+            uri: Uri,
+            projection: Array<out String>?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+            sortOrder: String?,
+        ): Cursor? = null
+
+        override fun getType(uri: Uri): String? = null
+    }
 
     private companion object {
         const val TOAST = "action-feedback-snackbar"
