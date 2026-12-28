@@ -273,6 +273,101 @@ class AutomationAndCloud403RegressionTest {
                 },
             ),
         )
+        assertNull(
+            JsonStepAndSummaryDecoder.decodeTrajectorySummaryEntry(
+                cascadeId = "json-snake-case-hide",
+                value = buildJsonObject {
+                    put("summary", "Hidden workflow")
+                    put("stepCount", 4)
+                    put("trajectory_metadata", buildJsonObject {
+                        put("source_metadata", buildJsonObject { put("hide_from_conversation_list", true) })
+                    })
+                },
+            ),
+        )
+        assertNull(
+            JsonStepAndSummaryDecoder.decodeTrajectorySummaryEntry(
+                cascadeId = "json-non-interactive-str",
+                value = buildJsonObject {
+                    put("summary", "Non-interactive workflow")
+                    put("stepCount", 4)
+                    put("trajectoryMetadata", buildJsonObject {
+                        put("interactionMode", "INTERACTION_MODE_NON_INTERACTIVE")
+                    })
+                },
+            ),
+        )
+        assertNull(
+            JsonStepAndSummaryDecoder.decodeTrajectorySummaryEntry(
+                cascadeId = "json-non-interactive-int",
+                value = buildJsonObject {
+                    put("summary", "Non-interactive workflow numeric")
+                    put("stepCount", 4)
+                    put("trajectoryMetadata", buildJsonObject {
+                        put("interactionMode", 2)
+                    })
+                },
+            ),
+        )
+
+        // DirectOnePlatformCodec protobuf field 17 -> field 25 == 2 (INTERACTION_MODE_NON_INTERACTIVE)
+        val nonInteractiveCloudEntry = pbStr(1, "Hidden workflow proto") +
+            pbVarint(2, 4L) +
+            pbStr(4, "projects/demo-proj/locations/global/conversations/cid-workflow-noninteractive") +
+            pbVarint(5, 1L) +
+            pbLen(17, pbVarint(25, 2L))
+        val visibleCloudEntry = pbStr(1, "Visible interactive chat") +
+            pbVarint(2, 4L) +
+            pbStr(4, "projects/demo-proj/locations/global/conversations/cid-interactive-visible") +
+            pbVarint(5, 1L) +
+            pbLen(17, pbVarint(25, 1L))
+        val nonInteractivePage = DirectOnePlatformCodec.decodeListConversationsResponse(
+            pbLen(1, nonInteractiveCloudEntry) + pbLen(1, visibleCloudEntry),
+        )
+        assertEquals(1, nonInteractivePage.summaries.size)
+        assertEquals("projects/demo-proj/locations/global/conversations/cid-interactive-visible", nonInteractivePage.summaries[0].cascadeId)
+
+        // Jetbox event decoding: reports rawEntryCount before filtering and emits hidden IDs into removedCascadeIds
+        val jetboxPayload = buildJsonObject {
+            put("updates", buildJsonObject {
+                put("cid-visible-1", buildJsonObject {
+                    put("summary", "Visible Chat")
+                    put("stepCount", 3)
+                    put("status", "CASCADE_RUN_STATUS_IDLE")
+                    put("trajectoryMetadata", buildJsonObject {
+                        put("interactionMode", "INTERACTION_MODE_INTERACTIVE")
+                    })
+                })
+                for (i in 1..99) {
+                    put("cid-workflow-$i", buildJsonObject {
+                        put("summary", "RedTeam Audit Template")
+                        put("stepCount", 4)
+                        put("status", "CASCADE_RUN_STATUS_IDLE")
+                        put("trajectoryMetadata", buildJsonObject {
+                            put("sourceMetadata", buildJsonObject {
+                                put("hideFromConversationList", true)
+                            })
+                            put("interactionMode", "INTERACTION_MODE_NON_INTERACTIVE")
+                        })
+                    })
+                }
+            })
+        }
+        val jetboxEvent = JsonStepAndSummaryDecoder.decodeJetboxSummariesEvent(jetboxPayload)
+        assertEquals(100, jetboxEvent.rawEntryCount, "rawEntryCount must reflect pre-filter frame size for tail detection")
+        assertEquals(listOf("cid-visible-1"), jetboxEvent.summaries.map { it.cascadeId })
+        assertEquals(99, jetboxEvent.removedCascadeIds.size, "Hidden workflow rows must emit into removedCascadeIds for cache eviction")
+        assertTrue("cid-workflow-1" in jetboxEvent.removedCascadeIds)
+        assertTrue("cid-workflow-99" in jetboxEvent.removedCascadeIds)
+
+        val gactDetailed = JsonStepAndSummaryDecoder.decodeTrajectorySummariesResponseDetailed(
+            buildJsonObject {
+                put("trajectorySummaries", jetboxPayload["updates"]!!)
+            },
+        )
+        assertEquals(listOf("cid-visible-1"), gactDetailed.summaries.map { it.cascadeId })
+        assertEquals(99, gactDetailed.hiddenCascadeIds.size)
+        assertTrue("cid-workflow-42" in gactDetailed.hiddenCascadeIds)
     }
 
     @Test

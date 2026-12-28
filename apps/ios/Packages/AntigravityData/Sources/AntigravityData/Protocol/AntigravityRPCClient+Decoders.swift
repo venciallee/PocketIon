@@ -1540,6 +1540,19 @@ extension AntigravityRPCClient {
         }
         if isSoftDeleted { return true }
 
+        let isNonInteractive = containers.contains { container in
+            if let intMode = container["interactionMode"]?.intValue ?? container["interaction_mode"]?.intValue {
+                return intMode == 2
+            }
+            if let rawMode = (container["interactionMode"]?.stringValue ?? container["interaction_mode"]?.stringValue)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .uppercased() {
+                return rawMode == "INTERACTION_MODE_NON_INTERACTIVE" || rawMode == "NON_INTERACTIVE"
+            }
+            return false
+        }
+        if isNonInteractive { return true }
+
         let numericSource = obj["source"]?.intValue ?? trajMeta?["source"]?.intValue
         if numericSource == 16 { return true } // CORTEX_TRAJECTORY_SOURCE_SUBAGENT
 
@@ -1566,6 +1579,19 @@ extension AntigravityRPCClient {
         }
     }
 
+    internal static func isHiddenInternalSummaryValue(_ value: JSONValue) -> Bool {
+        guard let obj = value.objectValue else { return false }
+        let annotations = obj["annotations"]?.objectValue ?? obj["conversationAnnotations"]?.objectValue
+        let trajMeta = obj["trajectoryMetadata"]?.objectValue ?? obj["trajectory_metadata"]?.objectValue
+        let sourceMetadata = obj["sourceMetadata"]?.objectValue ?? obj["source_metadata"]?.objectValue
+        return Self.isHiddenInternalConversationSummary(
+            obj: obj,
+            annotations: annotations,
+            trajMeta: trajMeta,
+            sourceMetadata: sourceMetadata
+        )
+    }
+
     /// Decodes a single entry from `GetAllCascadeTrajectories.trajectorySummaries` or `JetboxSubscribeToSummaries.updates`,
     /// filtering out blank 0-step unused Desktop tabs and hidden/internal trajectories, and computing accurate Cloud/local/`No Project`/unread/status fields.
     public static func decodeTrajectorySummaryEntry(
@@ -1577,7 +1603,7 @@ extension AntigravityRPCClient {
     ) -> CascadeSummary? {
         guard let obj = value.objectValue else { return nil }
         let annotations = obj["annotations"]?.objectValue ?? obj["conversationAnnotations"]?.objectValue
-        let trajMeta = obj["trajectoryMetadata"]?.objectValue
+        let trajMeta = obj["trajectoryMetadata"]?.objectValue ?? obj["trajectory_metadata"]?.objectValue
         let sourceMetadata = obj["sourceMetadata"]?.objectValue ?? obj["source_metadata"]?.objectValue
 
         // Align 1:1 with Antigravity Web Remote Control (`Fo`): exclude subagent/child

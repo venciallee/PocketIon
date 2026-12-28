@@ -325,6 +325,7 @@ public enum DirectOnePlatformCodec: Sendable {
         var hasSubagentSpec = false
         var hideFromConversationList = false
         var isBattleModeFork = false
+        var isNonInteractive = false
         var rawHasActiveChildren = false
         var trajectorySource = 0
         var rawNotFullyIdle = false
@@ -456,6 +457,8 @@ public enum DirectOnePlatformCodec: Sendable {
                         case (18, 2):
                             let p = (mr.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                             if !p.isEmpty { metaProjectId = p }
+                        case (25, 0):
+                            if Int(mr.readVarint() ?? 0) == 2 { isNonInteractive = true }
                         default:
                             mr.skipField(wireType: mw)
                         }
@@ -512,6 +515,7 @@ public enum DirectOnePlatformCodec: Sendable {
             || hasSubagentSpec
             || isBattleModeFork
             || hideFromConversationList
+            || isNonInteractive
             || trajectorySource == cortexTrajectorySourceSubagent
             || trajectoryType == cortexTrajectoryTypeSideQuestion
             || trajectoryType == cortexTrajectoryTypeCommitMessageGeneration

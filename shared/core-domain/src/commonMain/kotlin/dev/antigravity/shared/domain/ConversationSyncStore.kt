@@ -406,6 +406,7 @@ public class ConversationSyncStore(
                 null
             },
             isInitialSync = true,
+            hiddenCascadeIds = handshake.hiddenCascadeIds,
         )
         val missingReachableSummaryHosts = host.channel == RemoteConnectionChannel.CLOUD_RELAY &&
             (!handshake.initialSyncCompleted ||
@@ -828,6 +829,7 @@ public class ConversationSyncStore(
                 refreshedWorkspaceHostKeys = refreshedWorkspaceKeys,
                 preserveOlderCloudTailBeforeMs = preserveOlderCloudTailBeforeMs,
                 persistShardsAsync = persistShardsAsync,
+                hiddenCascadeIds = result.hiddenCascadeIds,
             )
             fun isSummarySyncSatisfiedForHost(uuid: String): Boolean =
                 uuid in authoritativeUuidSet ||
@@ -1172,7 +1174,33 @@ public class ConversationSyncStore(
                                                                 nowMs = lastFrameAtMs,
                                                             )
                                                         }
-                                                        applyStreamEvent(event)
+                                                        val evictedSummaries = applyStreamEventInternal(event)
+                                                        if (evictedSummaries.isNotEmpty()) {
+                                                            val evictedKeys = evictedSummaries.map { evicted ->
+                                                                HostProjectionKey.compute(
+                                                                    isCloud = evicted.isCloud,
+                                                                    instanceId = evicted.originInstanceUuid,
+                                                                    hostname = evicted.originHostName,
+                                                                    fallbackHostId = host.instanceId,
+                                                                    fallbackHostName = host.hostname,
+                                                                )
+                                                            }.toSet()
+                                                            val capturedEvictEpoch = clearEpoch.value
+                                                            scope.launch {
+                                                                runCatching {
+                                                                    persistShardsMutex.withLock {
+                                                                        if (clearEpoch.value != capturedEvictEpoch) return@withLock
+                                                                        val latestSnap = _state.value
+                                                                        persistShards(
+                                                                            host = host,
+                                                                            summaries = latestSnap.summaries,
+                                                                            projects = latestSnap.projects,
+                                                                            refreshedHostKeys = evictedKeys,
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
                                                         if (summaryStreamGeneration.value == capturedStreamGeneration) {
                                                             _state.update { prev ->
                                                                 prev.copy(
@@ -1779,6 +1807,10 @@ public class ConversationSyncStore(
     }
 
     public fun applyStreamEvent(event: JsonStepAndSummaryDecoder.JetboxDecodedEvent) {
+        applyStreamEventInternal(event)
+    }
+
+    private fun applyStreamEventInternal(event: JsonStepAndSummaryDecoder.JetboxDecodedEvent): List<CascadeSummary> {
         recordObservedCloudIds(event.summaries)
         val affectedParents = linkedSetOf<String>()
         val updatedChildIndex = if (event.childWaitingUpdates.isNotEmpty() || event.removedCascadeIds.isNotEmpty()) {
@@ -1816,14 +1848,25 @@ public class ConversationSyncStore(
         }
 
         var committedTransitions: List<SummaryStatusTransition> = emptyList()
+        var committedRemovedSummaries: List<CascadeSummary> = emptyList()
         _state.update { prev ->
             val byId = prev.summaries.associateBy { it.cascadeId }.toMutableMap()
             val nextHydrating = prev.hydratingCascadeIds.toMutableSet()
             val nextSettled = prev.settledEmptyTitleCascadeIds.toMutableSet()
             val transitions = mutableListOf<SummaryStatusTransition>()
+            val removedSummaries = mutableListOf<CascadeSummary>()
             val processedParentIds = hashSetOf<String>()
             for (removedId in event.removedCascadeIds) {
-                byId.remove(removedId)
+                val matchedRemovalKey = if (removedId in byId) {
+                    removedId
+                } else {
+                    byId.keys.firstOrNull { AntigravityCloudDetector.matchesCascadeIdentifier(it, removedId) }
+                }
+                if (matchedRemovalKey != null) {
+                    byId.remove(matchedRemovalKey)?.let { removedSummaries.add(it) }
+                    nextHydrating.remove(matchedRemovalKey)
+                    nextSettled.remove(matchedRemovalKey)
+                }
                 nextHydrating.remove(removedId)
                 nextSettled.remove(removedId)
             }
@@ -1899,6 +1942,7 @@ public class ConversationSyncStore(
                 compareByDescending<CascadeSummary> { it.updatedAtEpochMs }.thenBy { it.cascadeId }
             )
             committedTransitions = transitions
+            committedRemovedSummaries = removedSummaries
             prev.copy(
                 summaries = merged,
                 isStreamHealthy = true,
@@ -1910,6 +1954,7 @@ public class ConversationSyncStore(
         if (committedTransitions.isNotEmpty()) {
             onSummaryTransitions?.invoke(committedTransitions, false)
         }
+        return committedRemovedSummaries
     }
 
     public fun recordPendingPinOverride(
@@ -3615,6 +3660,7 @@ public class ConversationSyncStore(
         preserveOlderCloudTailBeforeMs: Long? = null,
         isInitialSync: Boolean = false,
         persistShardsAsync: Boolean = false,
+        hiddenCascadeIds: Set<String> = emptySet(),
     ) {
         fun workspaceCompositeKey(ws: WorkspaceInfo): String {
             val hostKey = HostProjectionKey.compute(
@@ -3630,6 +3676,7 @@ public class ConversationSyncStore(
         val nowMs = currentTimeMillis()
         var committedIncomingIds: Set<String> = emptySet()
         var committedMatchedExistingIds: Set<String> = emptySet()
+        var committedEvictedHostKeys: Set<String> = emptySet()
         var committedMergedProjects: List<ProjectWorkspace> = emptyList()
         var committedNormalizedSummaries: List<CascadeSummary> = emptyList()
         var committedTransitions: List<SummaryStatusTransition> = emptyList()
@@ -3675,8 +3722,25 @@ public class ConversationSyncStore(
 
             // Preserve local optimistic drafts, recently created/migrated conversations, the currently open conversation,
             // older paged Cloud conversations beyond page 0, and summaries belonging to offline/unrefreshed host shards.
+            // Explicitly evict any cached summary the server now classifies as a hidden internal/subagent/workflow row.
+            val evictedHostKeys = mutableSetOf<String>()
             val preservedSummaries = prev.summaries.filter { existing ->
                 if (existing.cascadeId in incomingIds || existing.cascadeId in matchedExistingIds) return@filter false
+                val key = HostProjectionKey.compute(
+                    isCloud = existing.isCloud,
+                    instanceId = existing.originInstanceUuid,
+                    hostname = existing.originHostName,
+                    fallbackHostId = host.instanceId,
+                    fallbackHostName = host.hostname,
+                )
+                if (hiddenCascadeIds.isNotEmpty() && (
+                        existing.cascadeId in hiddenCascadeIds ||
+                            hiddenCascadeIds.any { AntigravityCloudDetector.matchesCascadeIdentifier(existing.cascadeId, it) }
+                        )
+                ) {
+                    evictedHostKeys.add(key)
+                    return@filter false
+                }
                 if (existing.cascadeId.startsWith("cas-") || existing.cascadeId.startsWith("cascade-new-")) return@filter true
                 if (existing.cascadeId in activeProtectedIds) return@filter true
                 if (viewedId.isNotEmpty() && AntigravityCloudDetector.matchesCascadeIdentifier(existing.cascadeId, viewedId)) {
@@ -3685,13 +3749,6 @@ public class ConversationSyncStore(
                 if (existing.isCloud && preserveOlderCloudTailBeforeMs != null && existing.updatedAtEpochMs <= preserveOlderCloudTailBeforeMs) {
                     return@filter true
                 }
-                val key = HostProjectionKey.compute(
-                    isCloud = existing.isCloud,
-                    instanceId = existing.originInstanceUuid,
-                    hostname = existing.originHostName,
-                    fallbackHostId = host.instanceId,
-                    fallbackHostName = host.hostname,
-                )
                 key !in refreshedSummaryHostKeys
             }
 
@@ -3788,6 +3845,7 @@ public class ConversationSyncStore(
 
             committedIncomingIds = incomingIds
             committedMatchedExistingIds = matchedExistingIds
+            committedEvictedHostKeys = evictedHostKeys
             committedMergedProjects = mergedProjects
             committedNormalizedSummaries = normalizedSummaries
             committedTransitions = transitions
@@ -3813,7 +3871,7 @@ public class ConversationSyncStore(
 
         // Persist ONLY refreshed host shards so offline/partial host shards on disk stay intact.
         // Never rewrite shards when a failed/deferred handshake returned empty data.
-        val keysToPersist = refreshedSummaryHostKeys + refreshedWorkspaceHostKeys
+        val keysToPersist = refreshedSummaryHostKeys + refreshedWorkspaceHostKeys + committedEvictedHostKeys
         if (keysToPersist.isNotEmpty() || incomingWorkspaces.isNotEmpty() || incomingSummaries.isNotEmpty() || incomingCloudProjects.isNotEmpty()) {
             if (persistShardsAsync) {
                 val targetKeys = keysToPersist.ifEmpty { setOf("all") }

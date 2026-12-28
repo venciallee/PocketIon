@@ -5263,9 +5263,9 @@ public class AntigravityCoreCoordinator(
         }
         val effectiveTargetUuid = (effectiveScope as? AgentsHostFilterScope.LocalHost)?.id?.takeIf { it.isNotBlank() }
         val resolvedIncludeJetbox = includeJetboxSnapshot
-            ?: !(effectiveHost.channel == RemoteConnectionChannel.CLOUD_RELAY &&
+            ?: (userInitiated || !(effectiveHost.channel == RemoteConnectionChannel.CLOUD_RELAY &&
                 effectiveTargetUuid != null &&
-                conversationSyncStore.hasHealthySummaryStreamForTarget(effectiveTargetUuid))
+                conversationSyncStore.hasHealthySummaryStreamForTarget(effectiveTargetUuid)))
         val forceProjectIndexRefresh = userInitiated || forceInvalidateTargetCache
         val fetchStartMono = deviceSwitchTelemetry.nowMs()
         val result = try {
@@ -5280,6 +5280,7 @@ public class AntigravityCoreCoordinator(
                     skipRelayListRefresh = skipRelayListRefresh,
                     includeJetboxSnapshot = includeJetboxSnapshot,
                     forceLocalProjectIndexRefresh = forceProjectIndexRefresh,
+                    userInitiated = userInitiated,
                 )
             } else {
                 conversationSyncStore.refreshWorkspacesAndSummaries(
@@ -6359,10 +6360,13 @@ public class AntigravityCoreCoordinator(
         skipRelayListRefresh: Boolean,
         includeJetboxSnapshot: Boolean?,
         forceLocalProjectIndexRefresh: Boolean = false,
+        userInitiated: Boolean = false,
     ): FederatedWorkspaceSyncResult {
-        // A healthy push stream already carries the snapshot; asking again only repeats the download.
+        // A healthy push stream already carries incremental updates; skip repeat snapshots on
+        // automatic background refreshes, but let explicit user-initiated Retry/pull-to-refresh
+        // fetch an authoritative snapshot so stale cached conversations are pruned cleanly.
         fun needsSnapshot(uuid: String): Boolean =
-            includeJetboxSnapshot ?: !conversationSyncStore.hasHealthySummaryStreamForTarget(uuid)
+            includeJetboxSnapshot ?: (userInitiated || !conversationSyncStore.hasHealthySummaryStreamForTarget(uuid))
         val knownReachable = client.currentCachedRelayInstances()
             .ifEmpty { connState.availableRelayInstances }
             .filter { it.status.isReachable }
