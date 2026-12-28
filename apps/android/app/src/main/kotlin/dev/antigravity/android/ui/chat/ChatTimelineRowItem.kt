@@ -146,6 +146,8 @@ internal fun ChatTimelineRowItem(
     onEditFailedSend: () -> Unit,
     onFork: (Int, ForkConversationTarget) -> Unit,
     onDispatchWaitingDecision: (CascadeStep, InteractionDecision) -> Unit,
+    renderAssistantProse: Boolean = true,
+    overrideTopGapDp: Int? = null,
 ) {
     when (row) {
         is CascadeTimelineRow.EvidenceGroupHeader -> {
@@ -296,8 +298,9 @@ internal fun ChatTimelineRowItem(
                 isLatestAssistantReply = row.step.id == latestAssistantReplyStepId,
                 terminalErrorStepIndex = terminalErrorStepIndex,
                 isSupersededWaiting = row.step.id in supersededWaitingStepIds,
-                topGapDp = rowTopGaps[row.id] ?: 0,
+                topGapDp = overrideTopGapDp ?: (rowTopGaps[row.id] ?: 0),
                 isTailActionsRow = row.id == tailActionsRowId,
+                renderAssistantProse = renderAssistantProse,
                 automations = automations,
                 automationsComputer = automationsComputer,
                 activeComputerId = activeComputerId,
@@ -354,6 +357,7 @@ private fun ChatSingleStepTimelineRow(
     isSupersededWaiting: Boolean,
     topGapDp: Int,
     isTailActionsRow: Boolean,
+    renderAssistantProse: Boolean = true,
     automations: List<AutomationItem>,
     automationsComputer: String?,
     activeComputerId: String?,
@@ -410,15 +414,18 @@ private fun ChatSingleStepTimelineRow(
         if (step.type == CortexStepType.USER_INPUT && step.isQueuedInOutbox) retryingOutboxStatus else null
     val reply = step.finalReplyText
     val namedAutomations = remember(
-        reply, automations, automationsComputer, activeComputerId, firstKnownStepIndex,
+        activeCascadeId, reply, automations, automationsComputer, activeComputerId, firstKnownStepIndex,
     ) {
-        AutomationMentions.newlyNamed(
+        AndroidAutomationMentionsCache.newlyNamed(
+            cascadeId = activeCascadeId,
             prose = reply.orEmpty(),
             stepIndex = step.stepIndex,
             automations = automations,
             originInstanceUuid = automationsComputer,
             activeInstanceUuid = activeComputerId,
-        ) { coordinator.chatState.value.activeSteps }
+            firstKnownStepIndex = firstKnownStepIndex,
+            stepsProvider = { coordinator.chatState.value.activeSteps },
+        )
     }
     Box(
         modifier = Modifier.padding(
@@ -616,6 +623,7 @@ private fun ChatSingleStepTimelineRow(
             workspacePath = activeSummary?.workspaceUri,
             onOpenActivity = onOpenActivityCenter,
             isLatestAssistantReply = isLatestAssistantReply,
+            renderAssistantProse = renderAssistantProse,
             onEditUserMessage = { promptText ->
                 val split = LongText.split(
                     promptText = promptText,

@@ -115,6 +115,7 @@ public struct CascadeChatViewController: View {
 
     @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(PocketIonToastGround.self) private var toastGround: PocketIonToastGround?
     @State private var isCheckingDraftComputer: Bool = false
@@ -164,6 +165,7 @@ public struct CascadeChatViewController: View {
     @State private var imagePreviewPresentation: ImagePreviewPresentation? = nil
     @State private var mermaidFullScreenPresentation: MermaidFullScreenPresentation? = nil
     @State private var tableFullScreenPresentation: MarkdownTableFullScreenPresentation? = nil
+    @State private var embedFullScreenPresentation: EmbedFullScreenPresentation? = nil
     @State private var toolDetails: CascadeStep? = nil
     @State private var longTextPresentation: LongTextPresentation? = nil
     @State private var desktopOnlyLinkNotice: MarkdownDesktopOnlyLinkKind? = nil
@@ -1306,6 +1308,15 @@ public struct CascadeChatViewController: View {
     }
 
     #if canImport(UIKit)
+    private struct AssistantReplyMenuContext {
+        let step: CascadeStep
+        let feedback: MessageFeedbackKind?
+        let isCloudConversation: Bool
+        let hasWorkspace: Bool
+        let isForkingConversation: Bool
+        let showAssistantFooter: Bool
+    }
+
     private func buildLiveTimelineEntries(
         renderedRows: [CascadeTimelineRow],
         activePendingWaitingStep: CascadeStep?,
@@ -1320,7 +1331,11 @@ public struct CascadeChatViewController: View {
         lastUserStepIndex: Int?,
         isCurrentTargetHostOnline: Bool,
         isHeaderOffline: Bool
-    ) -> (entries: [ChatTimelineEntry], inlineSubagentWaitingsCount: Int) {
+    ) -> (
+        entries: [ChatTimelineEntry],
+        inlineSubagentWaitingsCount: Int,
+        assistantReplyContextsByStepId: [String: AssistantReplyMenuContext]
+    ) {
         let subagentWaitings = store.activeSubagentWaitingSteps
         let dockedWaitingKey: String? = {
             guard !isTurnStopped,
@@ -1342,7 +1357,8 @@ public struct CascadeChatViewController: View {
             }
         }
         var entries: [ChatTimelineEntry] = []
-        entries.reserveCapacity(renderedRows.count + inlineSubagentWaitings.count + 6)
+        entries.reserveCapacity(renderedRows.count + inlineSubagentWaitings.count + 16)
+        var assistantReplyContextsByStepId: [String: AssistantReplyMenuContext] = [:]
 
         // What follows the messages, known first: a reply that ends the conversation keeps the space under its actions
         // that the live line had, so the end of a turn changes no heights below the answer.
@@ -1415,12 +1431,98 @@ public struct CascadeChatViewController: View {
                 let rowTargetHostOnline = rowNeedsHostOnline ? isCurrentTargetHostOnline : true
                 let rowHasWorkspace = showFooter ? activeWorkspaceHasUri : false
                 let rowIsForking = showFooter ? store.isForkingConversation : false
+                let rowFeedback = store.feedbackKind(for: step)
+
+                // Block-level virtualization for multi-block assistant replies so scrolled-off
+                // `<agent-embed>` WebViews, Mermaid diagrams, tables, and dense inline-code
+                // paragraphs recycle independently instead of living inside one monolithic cell.
+                if (step.type == .plannerResponse || step.type == .notifyUser),
+                   !step.showsStepError,
+                   let prose = step.plannerResponse?.response,
+                   !prose.isEmpty {
+                    let plan = MarkdownBlockRenderPlanCache.plan(for: prose, variant: .assistant)
+                    if plan.items.count > 1 {
+                        assistantReplyContextsByStepId[step.id] = AssistantReplyMenuContext(
+                            step: step,
+                            feedback: rowFeedback,
+                            isCloudConversation: isActiveSessionCloud,
+                            hasWorkspace: rowHasWorkspace,
+                            isForkingConversation: rowIsForking,
+                            showAssistantFooter: showFooter
+                        )
+                        let stepIsActive = (step.status == .inProgress || step.status == .pending)
+                            && store.isCascadeStreamingForDisplay
+                            && isTrailingItem
+                        let namedAutomations: [AutomationItem] = (!stepIsActive && !store.automations.isEmpty)
+                            ? AutomationMentionsCache.newlyNamed(
+                                cascadeId: step.cascadeId,
+                                prose: prose,
+                                stepIndex: step.stepIndex,
+                                automations: store.automations,
+                                originInstanceUuid: store.openConversationComputerId,
+                                activeInstanceUuid: store.activeHost.instanceId,
+                                steps: { store.untrackedStepsSnapshot(for: step.cascadeId) }
+                            )
+                            : []
+                        let hasFooterChrome = showFooter && isLatestReply && !stepIsActive && shouldAnimateLive
+                        let hasRefsChrome = !store.isVerificationMode
+                            && !(step.plannerResponse?.referencedFiles.isEmpty ?? true)
+                        let hasVoiceChrome = !store.isVerificationMode && step.voiceSummary != nil
+                        let hasTrailingChrome = !namedAutomations.isEmpty
+                            || hasFooterChrome
+                            || hasRefsChrome
+                            || hasVoiceChrome
+
+                        var seenBlockIds: Set<String> = []
+                        seenBlockIds.reserveCapacity(plan.items.count)
+                        let lastItemIndex = plan.items.count - 1
+                        for (blockIdx, blockItem) in plan.items.enumerated() {
+                            let baseBlockId = "\(step.displayId)-md-\(blockItem.id)"
+                            let uniqueBlockId = seenBlockIds.insert(baseBlockId).inserted
+                                ? baseBlockId
+                                : "\(baseBlockId)#\(blockIdx)"
+                            entries.append(
+                                .assistantMarkdownBlock(
+                                    id: uniqueBlockId,
+                                    stepId: step.id,
+                                    stepIndex: step.stepIndex,
+                                    isFirstBlock: blockIdx == 0,
+                                    isLastBlock: blockIdx == lastItemIndex && !hasTrailingChrome,
+                                    isLatestAssistantReply: isLatestReply,
+                                    isAgentReplyInCurrentTurn: isAgentReplyInCurrentTurn,
+                                    topGap: blockIdx == 0 ? gap.top : 0,
+                                    bottomGap: (blockIdx == lastItemIndex && !hasTrailingChrome) ? gap.bottom : 0,
+                                    item: blockItem
+                                )
+                            )
+                        }
+                        if hasTrailingChrome {
+                            entries.append(
+                                .assistantReplyTrailing(
+                                    step: step,
+                                    isTrailingItem: isTrailingItem,
+                                    bottomGap: gap.bottom,
+                                    feedback: rowFeedback,
+                                    isCloudConversation: isActiveSessionCloud,
+                                    hasWorkspace: rowHasWorkspace,
+                                    isHistoricalFork: isHistoricalFork,
+                                    isForkingConversation: rowIsForking,
+                                    showAssistantFooter: showFooter,
+                                    isLatestAssistantReply: isLatestReply,
+                                    namedAutomations: namedAutomations
+                                )
+                            )
+                        }
+                        break
+                    }
+                }
+
                 entries.append(
                     .singleStep(
                         step: step,
                         isTrailingItem: isTrailingItem,
                         gap: gap,
-                        feedback: store.feedbackKind(for: step),
+                        feedback: rowFeedback,
                         isTargetHostOnline: rowTargetHostOnline,
                         isCloudConversation: isActiveSessionCloud,
                         hasWorkspace: rowHasWorkspace,
@@ -1559,7 +1661,213 @@ public struct CascadeChatViewController: View {
         if effectiveBackgroundCount > 0 {
             entries.append(.backgroundSummary(effectiveBackgroundCount, topSpacing: spacing.gapAboveTaskLine()))
         }
-        return (entries, inlineSubagentWaitings.count)
+        return (entries, inlineSubagentWaitings.count, assistantReplyContextsByStepId)
+    }
+
+    /// Lazily builds UIKit `UIContextMenuConfiguration` ONLY on long-press so scrolling through
+    /// messages never invokes `ChatMessageContextPreviewFormatter.assistantExcerpt` / regex scrubbing
+    /// or allocates per-cell SwiftUI `.contextMenu` interactions. Works uniformly across monolithic
+    /// `.singleStep` rows and block-virtualized `.assistantMarkdownBlock` / `.assistantReplyTrailing`
+    /// rows (always targeting the full reply).
+    private func makeTimelineContextMenuConfiguration(
+        for entry: ChatTimelineEntry,
+        assistantReplyContextsByStepId: [String: AssistantReplyMenuContext]
+    ) -> UIContextMenuConfiguration? {
+        let context: AssistantReplyMenuContext
+        switch entry {
+        case .singleStep(
+            let step, _, _, let currentFeedback, _, let isCloudConversation,
+            let hasWorkspace, _, _, let isForkingConversation, let showAssistantFooter, _, _
+        ):
+            guard ChatMessageContextPreviewFormatter.isConversationalContextMenuStepType(step.type) else {
+                return nil
+            }
+            context = AssistantReplyMenuContext(
+                step: step,
+                feedback: currentFeedback,
+                isCloudConversation: isCloudConversation,
+                hasWorkspace: hasWorkspace,
+                isForkingConversation: isForkingConversation,
+                showAssistantFooter: showAssistantFooter
+            )
+        case .assistantMarkdownBlock(_, let stepId, _, _, _, _, _, _, _, _):
+            guard let resolved = assistantReplyContextsByStepId[stepId] else { return nil }
+            context = resolved
+        case .assistantReplyTrailing(
+            let step, _, _, let feedback, let isCloudConversation, let hasWorkspace,
+            _, let isForkingConversation, let showAssistantFooter, _, _
+        ):
+            context = AssistantReplyMenuContext(
+                step: step,
+                feedback: feedback,
+                isCloudConversation: isCloudConversation,
+                hasWorkspace: hasWorkspace,
+                isForkingConversation: isForkingConversation,
+                showAssistantFooter: showAssistantFooter
+            )
+        default:
+            return nil
+        }
+
+        let step = context.step
+        let currentFeedback = context.feedback
+        let isCloudConversation = context.isCloudConversation
+        let hasWorkspace = context.hasWorkspace
+        let isForkingConversation = context.isForkingConversation
+        let showAssistantFooter = context.showAssistantFooter
+
+        return UIContextMenuConfiguration(
+            identifier: entry.id as NSString,
+            previewProvider: { [self] in
+                let previewView: ChatMessageContextPreviewCard
+                if step.type == .userInput {
+                    previewView = ChatMessageContextPreviewCard(
+                        style: .user,
+                        text: ChatMessageContextPreviewFormatter.userExcerpt(
+                            promptText: step.userInput,
+                            contextChips: step.attachedMentions,
+                            userInputItems: step.userInputItems,
+                            attachmentCount: step.attachedMedia.count,
+                            isChinese: lang == .zhHans,
+                            known: store.knownCommands
+                        )
+                    )
+                } else {
+                    previewView = ChatMessageContextPreviewCard(
+                        style: .assistant,
+                        text: ChatMessageContextPreviewFormatter.assistantExcerpt(
+                            from: step.plannerResponse?.response ?? ""
+                        )
+                    )
+                }
+                let hosting = UIHostingController(
+                    rootView: previewView
+                        .environment(\.appLanguage, lang)
+                        .environment(\.colorScheme, colorScheme)
+                )
+                hosting.view.backgroundColor = .clear
+                let width: CGFloat = 312
+                let fitting = hosting.sizeThatFits(
+                    in: CGSize(width: width, height: UIView.layoutFittingExpandedSize.height)
+                )
+                hosting.preferredContentSize = CGSize(
+                    width: max(width, ceil(fitting.width)),
+                    height: max(56, ceil(fitting.height))
+                )
+                return hosting
+            },
+            actionProvider: { [self] _ in
+                var elements: [UIMenuElement] = []
+                if step.type == .userInput {
+                    let fullUserText: String = {
+                        let direct = step.userInput?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        if !direct.isEmpty { return direct }
+                        return step.userInputItems.map(\.plainText).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+                    }()
+                    if !fullUserText.isEmpty {
+                        elements.append(
+                            UIAction(
+                                title: lang.t("Copy", "复制"),
+                                image: UIImage(systemName: "doc.on.doc")
+                            ) { _ in
+                                MarkdownClipboardHelper.copyText(fullUserText)
+                            }
+                        )
+                        elements.append(
+                            UIAction(
+                                title: PocketIonWords.edit(lang),
+                                image: UIImage(systemName: "pencil")
+                            ) { _ in
+                                store.restorePromptIntoComposer(
+                                    promptText: fullUserText,
+                                    userInputItems: step.userInputItems,
+                                    limit: LongTextDeviceThreshold.lineLimit
+                                )
+                            }
+                        )
+                    }
+                    if store.isStepRevertible(step, isCloudConversation: isCloudConversation) {
+                        elements.append(
+                            UIAction(
+                                title: lang.t("Rewind", "回退"),
+                                image: UIImage(systemName: "arrow.uturn.backward"),
+                                attributes: [.destructive]
+                            ) { _ in
+                                askToRevert(step)
+                            }
+                        )
+                    }
+                } else {
+                    if let responseText = step.plannerResponse?.response, !responseText.isEmpty {
+                        elements.append(
+                            UIAction(
+                                title: lang.t("Copy", "复制"),
+                                image: UIImage(systemName: "doc.on.doc")
+                            ) { _ in
+                                MarkdownClipboardHelper.copyText(responseText)
+                            }
+                        )
+                        elements.append(
+                            UIAction(
+                                title: lang.t("Quote in reply", "引用回复"),
+                                image: UIImage(systemName: "text.quote")
+                            ) { _ in
+                                store.composerDraftText += (store.composerDraftText.isEmpty ? "" : "\n") + "> \(String(responseText.prefix(240)))\n"
+                            }
+                        )
+                    }
+                    if showAssistantFooter,
+                       (step.type == .plannerResponse || step.type == .notifyUser),
+                       let responseText = step.plannerResponse?.response,
+                       !responseText.isEmpty,
+                       step.status != .inProgress,
+                       step.status != .pending,
+                       step.status != .error {
+                        elements.append(
+                            UIAction(
+                                title: lang.t("Good", "赞"),
+                                image: UIImage(systemName: currentFeedback == .positive ? "hand.thumbsup.fill" : "hand.thumbsup")
+                            ) { _ in
+                                store.toggleStepFeedback(for: step, kind: .positive)
+                            }
+                        )
+                        elements.append(
+                            UIAction(
+                                title: lang.t("Bad", "踩"),
+                                image: UIImage(systemName: currentFeedback == .negative ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                            ) { _ in
+                                store.toggleStepFeedback(for: step, kind: .negative)
+                            }
+                        )
+                        if store.canForkStep(
+                            step,
+                            isCloudConversation: isCloudConversation,
+                            isStepActivelyStreaming: false
+                        ) {
+                            let forkActions: [UIAction] = ForkConversationResult.availableTargets(hasWorkspace: hasWorkspace).map { target in
+                                UIAction(
+                                    title: target == .newWorktree
+                                        ? lang.t("Fork in new worktree", "在新的 Worktree 中分叉")
+                                        : lang.t("Fork in current folder", "在当前文件夹中分叉"),
+                                    image: UIImage(systemName: target == .newWorktree ? "arrow.triangle.branch" : "folder"),
+                                    attributes: isForkingConversation ? [.disabled] : []
+                                ) { _ in
+                                    store.forkConversation(fromStep: step, target: target)
+                                }
+                            }
+                            elements.append(
+                                UIMenu(
+                                    title: lang.t("Fork", "分叉"),
+                                    image: UIImage(systemName: "arrow.triangle.branch"),
+                                    children: forkActions
+                                )
+                            )
+                        }
+                    }
+                }
+                return UIMenu(children: elements)
+            }
+        )
     }
 
     /// The Copy / Fork / Good / Bad row is the last thing in this reply (`CascadeStepCellView` draws it on the same terms).
@@ -1646,12 +1954,33 @@ public struct CascadeChatViewController: View {
         hasher.combine(store.expandedTerminalStepIds.count)
         hasher.combine(store.collapsedFailedTerminalStepIds.count)
         hasher.combine(store.stepFeedbackByStepId.count)
+        var feedbackXor = 0
+        for (stepId, feedback) in store.stepFeedbackByStepId {
+            var entryHasher = Hasher()
+            entryHasher.combine(stepId)
+            entryHasher.combine(feedback)
+            feedbackXor ^= entryHasher.finalize()
+        }
+        hasher.combine(feedbackXor)
+        hasher.combine(store.automations.count)
+        for automation in store.automations {
+            hasher.combine(automation.id)
+            hasher.combine(automation.isEnabled)
+            hasher.combine(automation.title)
+            hasher.combine(automation.scheduleSummary)
+            hasher.combine(automation.lastRunText)
+            hasher.combine(automation.lastRunAt)
+            hasher.combine(automation.isRunningNow)
+            hasher.combine(automation.needsReview)
+            hasher.combine(automation.lastError)
+        }
         hasher.combine(inlineSubagentWaitingsCount)
         return hasher.finalize()
     }
 
     private func liveTimelineCollectionView(
         timelineEntries: [ChatTimelineEntry],
+        assistantReplyContextsByStepId: [String: AssistantReplyMenuContext],
         timelineRenderFingerprint: Int,
         effectiveTopInset: CGFloat,
         pullToRefreshPolicy: ChatPullToRefreshPolicy,
@@ -1779,6 +2108,12 @@ public struct CascadeChatViewController: View {
                     store.historyPagingEngine.instrumentation.endTopStallIfActive(nowMs: nowMs)
                 }
             },
+            onContextMenuConfiguration: { entry in
+                makeTimelineContextMenuConfiguration(
+                    for: entry,
+                    assistantReplyContextsByStepId: assistantReplyContextsByStepId
+                )
+            },
             cellContent: { (entry: ChatTimelineEntry) in
                 configuredTimelineCellView(
                     for: entry,
@@ -1882,6 +2217,9 @@ public struct CascadeChatViewController: View {
         .environment(\.antigravityOpenTableFullScreen) { presentation in
             tableFullScreenPresentation = presentation
         }
+        .environment(\.antigravityOpenEmbedFullScreen) { presentation in
+            embedFullScreenPresentation = presentation
+        }
         .environment(\.antigravityIsScrollingActive) { [weak store = store] in
             store?.isUiBusyForPreload == true
         }
@@ -1938,18 +2276,18 @@ public struct CascadeChatViewController: View {
             let step,
             let isTrailingItem,
             let gap,
-            let currentFeedback,
+            _,
             let isTargetHostOnline,
             let isCloudConversation,
             let hasWorkspace,
             let isHistoricalFork,
             let isLastUserStepForFailedMatch,
-            let isForkingConversation,
+            _,
             let showAssistantFooter,
             let isLatestAssistantReply,
             _
         ):
-            let stepCell = CascadeStepCellView(
+            CascadeStepCellView(
                 store: store,
                 step: step,
                 isTargetHostOnline: isTargetHostOnline,
@@ -1963,139 +2301,64 @@ public struct CascadeChatViewController: View {
                 onRequestRevert: { askToRevert(step) },
                 onEditFailedSend: { editFailedSend(for: step.cascadeId) }
             )
-            Group {
-                if ChatMessageContextPreviewFormatter.isConversationalContextMenuStepType(step.type) {
-                    stepCell
-                        .contentShape(
-                            .contextMenuPreview,
-                            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                        )
-                        .contextMenu {
-                            if step.type == .userInput {
-                                let fullUserText: String = {
-                                    let direct = step.userInput?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                                    if !direct.isEmpty { return direct }
-                                    return step.userInputItems.map(\.plainText).joined().trimmingCharacters(in: .whitespacesAndNewlines)
-                                }()
-                                if let userText = fullUserText.isEmpty ? nil : fullUserText {
-                                    Button {
-                                        MarkdownClipboardHelper.copyText(userText)
-                                    } label: {
-                                        Label(lang.t("Copy", "复制"), systemImage: "doc.on.doc")
-                                    }
-                                    Button {
-                                        store.restorePromptIntoComposer(
-                                            promptText: userText,
-                                            userInputItems: step.userInputItems,
-                                            limit: LongTextDeviceThreshold.lineLimit
-                                        )
-                                    } label: {
-                                        Label(PocketIonWords.edit(lang), systemImage: "pencil")
-                                    }
-                                }
-                                if store.isStepRevertible(
-                                    step,
-                                    isCloudConversation: isCloudConversation
-                                ) {
-                                    Button(role: .destructive) {
-                                        askToRevert(step)
-                                    } label: {
-                                        Label(lang.t("Rewind", "回退"), systemImage: "arrow.uturn.backward")
-                                    }
-                                }
-                            } else {
-                                if let responseText = step.plannerResponse?.response, !responseText.isEmpty {
-                                    Button {
-                                        MarkdownClipboardHelper.copyText(responseText)
-                                    } label: {
-                                        Label(lang.t("Copy", "复制"), systemImage: "doc.on.doc")
-                                    }
-                                    Button {
-                                        store.composerDraftText += (store.composerDraftText.isEmpty ? "" : "\n") + "> \(String(responseText.prefix(240)))\n"
-                                    } label: {
-                                        Label(lang.t("Quote in reply", "引用回复"), systemImage: "text.quote")
-                                    }
-                                }
-                                if showAssistantFooter,
-                                   (step.type == .plannerResponse || step.type == .notifyUser),
-                                   let responseText = step.plannerResponse?.response,
-                                   !responseText.isEmpty,
-                                   step.status != .inProgress,
-                                   step.status != .pending,
-                                   step.status != .error {
-                                    Button {
-                                        store.toggleStepFeedback(for: step, kind: .positive)
-                                    } label: {
-                                        Label(
-                                            lang.t("Good", "赞"),
-                                            systemImage: currentFeedback == .positive ? "hand.thumbsup.fill" : "hand.thumbsup"
-                                        )
-                                    }
-                                    Button {
-                                        store.toggleStepFeedback(for: step, kind: .negative)
-                                    } label: {
-                                        Label(
-                                            lang.t("Bad", "踩"),
-                                            systemImage: currentFeedback == .negative ? "hand.thumbsdown.fill" : "hand.thumbsdown"
-                                        )
-                                    }
-                                    if store.canForkStep(
-                                        step,
-                                        isCloudConversation: isCloudConversation,
-                                        isStepActivelyStreaming: false
-                                    ) {
-                                        Menu {
-                                            ForEach(ForkConversationResult.availableTargets(hasWorkspace: hasWorkspace), id: \.self) { target in
-                                                Button {
-                                                    store.forkConversation(fromStep: step, target: target)
-                                                } label: {
-                                                    Label(
-                                                        target == .newWorktree
-                                                            ? lang.t("Fork in new worktree", "在新的 Worktree 中分叉")
-                                                            : lang.t("Fork in current folder", "在当前文件夹中分叉"),
-                                                        systemImage: target == .newWorktree ? "arrow.triangle.branch" : "folder"
-                                                    )
-                                                }
-                                                .disabled(isForkingConversation)
-                                            }
-                                        } label: {
-                                            Label(
-                                                lang.t("Fork", "分叉"),
-                                                systemImage: "arrow.triangle.branch"
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        } preview: {
-                            if step.type == .userInput {
-                                ChatMessageContextPreviewCard(
-                                    style: .user,
-                                    text: ChatMessageContextPreviewFormatter.userExcerpt(
-                                        promptText: step.userInput,
-                                        contextChips: step.attachedMentions,
-                                        userInputItems: step.userInputItems,
-                                        attachmentCount: step.attachedMedia.count,
-                                        isChinese: lang == .zhHans,
-                                        known: store.knownCommands
-                                    )
-                                )
-                            } else {
-                                ChatMessageContextPreviewCard(
-                                    style: .assistant,
-                                    text: ChatMessageContextPreviewFormatter.assistantExcerpt(
-                                        from: step.plannerResponse?.response ?? ""
-                                    )
-                                )
-                            }
-                        }
-                } else {
-                    stepCell
-                }
-            }
             .padding(.top, gap.top)
             .padding(.bottom, gap.bottom)
             // A cell that draws nothing still needs a height, or self-sizing falls back to the estimate.
+            .frame(minHeight: 1)
+        case .assistantMarkdownBlock(
+            _,
+            _,
+            let stepIndex,
+            let isFirstBlock,
+            _,
+            _,
+            _,
+            let topGap,
+            let bottomGap,
+            let item
+        ):
+            let blockView = AntigravityMarkdownBlockCellView(
+                item: item,
+                variant: .assistant,
+                store: store
+            )
+            .padding(.top, topGap)
+            .padding(.bottom, bottomGap)
+            .frame(minHeight: 1)
+            if isFirstBlock {
+                blockView
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("step-prose-\(stepIndex)")
+            } else {
+                blockView
+            }
+        case .assistantReplyTrailing(
+            let step,
+            let isTrailingItem,
+            let bottomGap,
+            let feedback,
+            let isCloudConversation,
+            let hasWorkspace,
+            let isHistoricalFork,
+            let isForkingConversation,
+            let showAssistantFooter,
+            let isLatestAssistantReply,
+            let namedAutomations
+        ):
+            AssistantReplyTrailingView(
+                store: store,
+                step: step,
+                isCloudConversation: isCloudConversation,
+                isTrailingItem: isTrailingItem,
+                hasWorkspace: hasWorkspace,
+                isHistoricalFork: isHistoricalFork,
+                showAssistantFooter: showAssistantFooter,
+                isLatestAssistantReply: isLatestAssistantReply,
+                feedback: feedback,
+                isForkingConversation: isForkingConversation,
+                namedAutomations: namedAutomations
+            )
+            .padding(.bottom, bottomGap)
             .frame(minHeight: 1)
         case .evidenceGroupHeader(
             let groupId,
@@ -2762,6 +3025,7 @@ public struct CascadeChatViewController: View {
                                 )
                                 liveTimelineCollectionView(
                                     timelineEntries: builtTimeline.entries,
+                                    assistantReplyContextsByStepId: builtTimeline.assistantReplyContextsByStepId,
                                     timelineRenderFingerprint: timelineRenderFingerprint,
                                     effectiveTopInset: effectiveTopInset,
                                     pullToRefreshPolicy: pullToRefreshPolicy,
@@ -3027,6 +3291,9 @@ public struct CascadeChatViewController: View {
                 }
                 .environment(\.antigravityOpenTableFullScreen) { presentation in
                     tableFullScreenPresentation = presentation
+                }
+                .environment(\.antigravityOpenEmbedFullScreen) { presentation in
+                    embedFullScreenPresentation = presentation
                 }
                 .environment(\.antigravityIsScrollingActive) { [weak store = store] in
                     store?.isUiBusyForPreload == true
@@ -3532,7 +3799,11 @@ public struct CascadeChatViewController: View {
         #if canImport(WebKit) && canImport(UIKit)
         TurnDiffReviewViewController.warmUpListTypes()
         MarkdownDocumentCollectionViewController.warmUpListTypes()
-        guard !store.isVerificationMode else { return }
+        await ChatMarkdownPrewarmer.prewarmIfNeeded(
+            for: store.activeSteps,
+            textSize: dynamicTypeSize
+        ) { store.isUiBusyForPreload }
+        guard !Task.isCancelled, !store.isVerificationMode else { return }
         await InlineWebPreviewPrewarmer.prewarmIfNeeded(for: store.activeSteps) { store.isUiBusyForPreload }
         #endif
     }
@@ -3659,6 +3930,22 @@ public struct CascadeChatViewController: View {
                             .pocketIonZoomTransitionDestination(from: presentation.zoomSource)
                     }
                     .pocketIonCoverFadesUnderReduceMotion(value: tableFullScreenPresentation?.id)
+                Color.clear
+                    .frame(width: 0, height: 0)
+                    .fullScreenCover(item: $embedFullScreenPresentation) { presentation in
+                        let modal = EmbedFullScreenModalView(
+                            title: presentation.title,
+                            src: presentation.src,
+                            resolved: presentation.resolved,
+                            store: store
+                        )
+                        if let zoomSource = presentation.zoomSource {
+                            modal.pocketIonZoomTransitionDestination(from: zoomSource)
+                        } else {
+                            modal
+                        }
+                    }
+                    .pocketIonCoverFadesUnderReduceMotion(value: embedFullScreenPresentation?.id)
                 Color.clear
                     .frame(width: 0, height: 0)
                     .sheet(item: $toolDetails) { step in
@@ -5419,6 +5706,31 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         isLatestAssistantReply: Bool,
         isAgentReplyInCurrentTurn: Bool
     )
+    case assistantMarkdownBlock(
+        id: String,
+        stepId: String,
+        stepIndex: Int,
+        isFirstBlock: Bool,
+        isLastBlock: Bool,
+        isLatestAssistantReply: Bool,
+        isAgentReplyInCurrentTurn: Bool,
+        topGap: CGFloat,
+        bottomGap: CGFloat,
+        item: MarkdownBlockRenderPlan.Item
+    )
+    case assistantReplyTrailing(
+        step: CascadeStep,
+        isTrailingItem: Bool,
+        bottomGap: CGFloat,
+        feedback: MessageFeedbackKind?,
+        isCloudConversation: Bool,
+        hasWorkspace: Bool,
+        isHistoricalFork: Bool,
+        isForkingConversation: Bool,
+        showAssistantFooter: Bool,
+        isLatestAssistantReply: Bool,
+        namedAutomations: [AutomationItem]
+    )
     case evidenceGroupHeader(
         groupId: String,
         stepCount: Int,
@@ -5498,6 +5810,10 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
             return Self.historyTopStatusSlotId
         case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, _):
             return "\(step.displayId)-\(step.type.rawValue)"
+        case .assistantMarkdownBlock(let id, _, _, _, _, _, _, _, _, _):
+            return id
+        case .assistantReplyTrailing(let step, _, _, _, _, _, _, _, _, _, _):
+            return "\(step.displayId)-md-trailing"
         case .evidenceGroupHeader(let groupId, _, _, _, _, _, _, _, _, _):
             return groupId
         case .toolGroup(let key, _, _, _):
@@ -5535,8 +5851,14 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
 
     /// Empty space at the top of the cell, above what the reader sees of the row.
     var spaceAbove: CGFloat {
-        if case .singleStep(_, _, let gap, _, _, _, _, _, _, _, _, _, _) = self { return gap.top }
-        return 0
+        switch self {
+        case .singleStep(_, _, let gap, _, _, _, _, _, _, _, _, _, _):
+            return gap.top
+        case .assistantMarkdownBlock(_, _, _, _, _, _, _, let topGap, _, _):
+            return topGap
+        default:
+            return 0
+        }
     }
 
     /// Classifies rows by SwiftUI view tree shape so `UICollectionView` only recycles cells across
@@ -5545,6 +5867,12 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         case userPrompt
         case assistantMarkdown
         case assistantRichEmbed
+        case assistantMarkdownProse
+        case assistantMarkdownCode
+        case assistantMarkdownTable
+        case assistantMarkdownMermaid
+        case assistantMarkdownEmbed
+        case assistantReplyTrailing
         case evidenceGroupHeader
         case evidenceNoteRow
         case evidenceStepRow
@@ -5558,6 +5886,16 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         switch self {
         case .historyTopStatusSlot, .subagentBlockedHeader, .backgroundSummary, .offlineReconnecting:
             return .chrome
+        case .assistantMarkdownBlock(_, _, _, _, _, _, _, _, _, let item):
+            switch item.reuseCategory {
+            case .prose: return .assistantMarkdownProse
+            case .code: return .assistantMarkdownCode
+            case .table: return .assistantMarkdownTable
+            case .mermaid: return .assistantMarkdownMermaid
+            case .embed: return .assistantMarkdownEmbed
+            }
+        case .assistantReplyTrailing:
+            return .assistantReplyTrailing
         case .evidenceGroupHeader:
             return .evidenceGroupHeader
         case .evidenceNoteRow:
@@ -5758,6 +6096,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     var onScrollViewportChanged: (@MainActor (_ signals: ViewportScrollSignals, _ topContentRowId: String?, _ distanceFromBottomPts: Double) -> Void)?
     var onRecordAnchorDrift: (@MainActor (_ driftPts: Double) -> Void)?
     var onTopStallStateChanged: (@MainActor (_ isStalled: Bool) -> Void)?
+    var onContextMenuConfiguration: (@MainActor (ChatTimelineEntry) -> UIContextMenuConfiguration?)?
     var configureCell: (@MainActor (UICollectionViewCell, ChatTimelineEntry) -> Void)?
 
     override func viewDidLoad() {
@@ -5803,6 +6142,12 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         let userPromptRegistration = makeRegistration()
         let assistantMarkdownRegistration = makeRegistration()
         let assistantRichEmbedRegistration = makeRegistration()
+        let assistantMarkdownProseRegistration = makeRegistration()
+        let assistantMarkdownCodeRegistration = makeRegistration()
+        let assistantMarkdownTableRegistration = makeRegistration()
+        let assistantMarkdownMermaidRegistration = makeRegistration()
+        let assistantMarkdownEmbedRegistration = makeRegistration()
+        let assistantReplyTrailingRegistration = makeRegistration()
         let evidenceHeaderRegistration = makeRegistration()
         let evidenceNoteRegistration = makeRegistration()
         let evidenceStepRegistration = makeRegistration()
@@ -5821,6 +6166,18 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                 registration = assistantMarkdownRegistration
             case .assistantRichEmbed:
                 registration = assistantRichEmbedRegistration
+            case .assistantMarkdownProse:
+                registration = assistantMarkdownProseRegistration
+            case .assistantMarkdownCode:
+                registration = assistantMarkdownCodeRegistration
+            case .assistantMarkdownTable:
+                registration = assistantMarkdownTableRegistration
+            case .assistantMarkdownMermaid:
+                registration = assistantMarkdownMermaidRegistration
+            case .assistantMarkdownEmbed:
+                registration = assistantMarkdownEmbedRegistration
+            case .assistantReplyTrailing:
+                registration = assistantReplyTrailingRegistration
             case .evidenceGroupHeader:
                 registration = evidenceHeaderRegistration
             case .evidenceNoteRow:
@@ -5852,12 +6209,12 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         UICollectionViewCompositionalLayout { _, _ in
             let itemSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1.0),
-                heightDimension: .estimated(44)
+                heightDimension: .estimated(88)
             )
             let item = NSCollectionLayoutItem(layoutSize: itemSize)
             let groupSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1.0),
-                heightDimension: .estimated(44)
+                heightDimension: .estimated(88)
             )
             let group = NSCollectionLayoutGroup.vertical(layoutSize: groupSize, subitems: [item])
             let section = NSCollectionLayoutSection(group: group)
@@ -5873,6 +6230,10 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        let replyWidth = floor(collectionView.bounds.width - PocketIonSpacing.pageMargin * 2)
+        if replyWidth > 1, abs(MarkdownTableLayoutCache.lastWidth - replyWidth) > 0.5 {
+            MarkdownTableLayoutCache.lastWidth = replyWidth
+        }
         let currentHeight = collectionView.bounds.height
         let boundsHeightChanged = abs(currentHeight - lastBoundsHeight) > 0.5
         if currentHeight > 0
@@ -6397,6 +6758,15 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                 }
             case .evidenceStepRow, .evidenceNoteRow, .evidenceWorkRow:
                 hasContentEntry = true
+            case .assistantMarkdownBlock(_, _, _, _, _, _, let isAgentReplyInCurrentTurn, _, _, _):
+                hasContentEntry = true
+                hasReadableBodyEntry = true
+                hasReadableContentEntry = true
+                if isAgentReplyInCurrentTurn {
+                    hasLatestReplyEntry = true
+                }
+            case .assistantReplyTrailing:
+                hasContentEntry = true
             case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, let isAgentReplyInCurrentTurn):
                 hasContentEntry = true
                 let hasBody = CascadeTimelineCompleteness.hasReadableBodyStep(step)
@@ -6506,11 +6876,15 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             }
             guard didTurnEnd, isAutoScrollPinnedToBottom, !didRequestExplicitScroll else { return nil }
             let answerId = newIds.last { id in
-                guard let entry = newEntriesById[id],
-                      case .singleStep(_, _, _, _, _, _, _, _, _, _, _, let isLatestReply, _) = entry else {
+                guard let entry = newEntriesById[id] else { return false }
+                switch entry {
+                case .singleStep(_, _, _, _, _, _, _, _, _, _, _, let isLatestReply, _):
+                    return isLatestReply
+                case .assistantMarkdownBlock(_, _, _, let isFirstBlock, _, let isLatestReply, _, _, _, _):
+                    return isFirstBlock && isLatestReply
+                default:
                     return false
                 }
-                return isLatestReply
             }
             return answerId.flatMap { self.heldRow($0, from: previousEntriesById) }
         }()
@@ -7009,6 +7383,28 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                     reportedVisibleContent = true
                     onFirstVisibleContent?(lastCascadeId)
                 }
+            case .assistantMarkdownBlock(_, _, _, _, _, _, let isAgentReplyInCurrentTurn, _, _, _):
+                if !reportedFirstRowVisible {
+                    reportedFirstRowVisible = true
+                    onVisibilityMilestone?(lastCascadeId, "visible")
+                    onVisibilityMilestone?(lastCascadeId, "firstRowVisible")
+                }
+                if !reportedVisibleContent {
+                    reportedVisibleContent = true
+                    onFirstVisibleContent?(lastCascadeId)
+                }
+                if !reportedReadableBodyVisible {
+                    reportedReadableBodyVisible = true
+                    onVisibilityMilestone?(lastCascadeId, "firstReadableBodyVisible")
+                }
+                if !reportedReadableContent {
+                    reportedReadableContent = true
+                    onFirstReadableContent?(lastCascadeId)
+                }
+                if !reportedLatestReplyVisible && isAgentReplyInCurrentTurn {
+                    reportedLatestReplyVisible = true
+                    onVisibilityMilestone?(lastCascadeId, "latestReplyVisible")
+                }
             case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, let isAgentReplyInCurrentTurn):
                 if !reportedFirstRowVisible {
                     reportedFirstRowVisible = true
@@ -7147,10 +7543,13 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
               let entry = entriesById[id] else { return nil }
         switch entry {
         case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, _),
+             .assistantReplyTrailing(let step, _, _, _, _, _, _, _, _, _, _),
              .evidenceStepRow(_, let step, _, _, _, _),
              .evidenceNoteRow(_, let step, _),
              .evidenceWaitingRow(_, let step, _):
             return step.stepIndex
+        case .assistantMarkdownBlock(_, _, let stepIndex, _, _, _, _, _, _, _):
+            return stepIndex
         default:
             return nil
         }
@@ -7316,6 +7715,19 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
         reportOcclusionIfNeeded()
     }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
+        point: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard let indexPath = indexPaths.first,
+              let itemId = dataSource?.itemIdentifier(for: indexPath),
+              let entry = entriesById[itemId] else {
+            return nil
+        }
+        return onContextMenuConfiguration?(entry)
+    }
 }
 
 private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRepresentable {
@@ -7349,6 +7761,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
     let onScrollViewportChanged: @MainActor (_ signals: ViewportScrollSignals, _ topContentRowId: String?, _ distanceFromBottomPts: Double) -> Void
     let onRecordAnchorDrift: @MainActor (_ driftPts: Double) -> Void
     let onTopStallStateChanged: @MainActor (_ isStalled: Bool) -> Void
+    let onContextMenuConfiguration: @MainActor (ChatTimelineEntry) -> UIContextMenuConfiguration?
     @ViewBuilder let cellContent: @MainActor (ChatTimelineEntry) -> CellContent
 
     private func makeCellConfigurator() -> @MainActor (UICollectionViewCell, ChatTimelineEntry) -> Void {
@@ -7394,6 +7807,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
         controller.onScrollViewportChanged = onScrollViewportChanged
         controller.onRecordAnchorDrift = onRecordAnchorDrift
         controller.onTopStallStateChanged = onTopStallStateChanged
+        controller.onContextMenuConfiguration = onContextMenuConfiguration
         controller.configureCell = makeCellConfigurator()
         onAttachController(controller)
         return controller
@@ -7409,6 +7823,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
         uiViewController.onScrollViewportChanged = onScrollViewportChanged
         uiViewController.onRecordAnchorDrift = onRecordAnchorDrift
         uiViewController.onTopStallStateChanged = onTopStallStateChanged
+        uiViewController.onContextMenuConfiguration = onContextMenuConfiguration
         uiViewController.refreshLanguage = AppLanguage.fromTag(context.environment.locale.identifier)
         uiViewController.configureCell = makeCellConfigurator()
         onAttachController(uiViewController)
@@ -7449,6 +7864,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
         uiViewController.onScrollViewportChanged = nil
         uiViewController.onRecordAnchorDrift = nil
         uiViewController.onTopStallStateChanged = nil
+        uiViewController.onContextMenuConfiguration = nil
         uiViewController.configureCell = nil
     }
 }

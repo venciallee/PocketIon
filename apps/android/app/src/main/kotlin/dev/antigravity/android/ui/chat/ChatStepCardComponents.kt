@@ -271,6 +271,7 @@ internal fun CascadeStepItemView(
     workspacePath: String? = null,
     onOpenActivity: (() -> Unit)? = null,
     isLatestAssistantReply: Boolean = true,
+    renderAssistantProse: Boolean = true,
     onEditUserMessage: (String) -> Unit = {},
     /** The automations this reply is the first to name. Each has its card under the text. */
     namedAutomations: List<AutomationItem> = emptyList(),
@@ -608,6 +609,7 @@ internal fun CascadeStepItemView(
                     isTrailingItem = isTrailingItem,
                     isSessionStreaming = isSessionStreaming,
                     isLatestAssistantReply = isLatestAssistantReply,
+                    renderProse = renderAssistantProse,
                 )
                 if (namedAutomations.isNotEmpty()) {
                     val currentLang = LocalAppLanguage.current
@@ -3537,6 +3539,7 @@ private fun PlannerResponseStepView(
     isTrailingItem: Boolean = true,
     isSessionStreaming: Boolean = true,
     isLatestAssistantReply: Boolean = true,
+    renderProse: Boolean = true,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -3658,97 +3661,99 @@ private fun PlannerResponseStepView(
 
         // Borderless v2 Rich Markdown prose (Board 090) — older replies expose long-press menu
         if (planner.response.isNotBlank()) {
-            var olderReplyMenuExpanded by remember(step.id) { mutableStateOf(false) }
-            var olderReplyMenuAnchorOffset by remember(step.id) { mutableStateOf(Offset.Zero) }
+            if (renderProse) {
+                var olderReplyMenuExpanded by remember(step.id) { mutableStateOf(false) }
+                var olderReplyMenuAnchorOffset by remember(step.id) { mutableStateOf(Offset.Zero) }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(
-                        if (!isLatestAssistantReply && !isStepActivelyStreaming) {
-                            Modifier.pointerInput(step.id) {
-                                detectTapGestures(
-                                    onLongPress = { offset ->
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        olderReplyMenuAnchorOffset = offset
-                                        olderReplyMenuExpanded = true
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (!isLatestAssistantReply && !isStepActivelyStreaming) {
+                                Modifier.pointerInput(step.id) {
+                                    detectTapGestures(
+                                        onLongPress = { offset ->
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            olderReplyMenuAnchorOffset = offset
+                                            olderReplyMenuExpanded = true
+                                        },
+                                    )
+                                }
+                            } else {
+                                Modifier
+                            },
+                        ),
+                ) {
+                    PocketIonMarkdownContentView(
+                        markdown = planner.response,
+                        modifier = Modifier.fillMaxWidth(),
+                        onLinkClick = { target ->
+                            val trimmed = target.trim()
+                            AntigravityMarkdownParser.extractGitHubPRLinks(trimmed).firstOrNull()?.let(onOpenPullRequest)
+                            val lower = trimmed.lowercase()
+                            if (lower.startsWith("https://") || lower.startsWith("http://") || lower.startsWith("mailto:")) {
+                                runCatching { uriHandler.openUri(trimmed) }
+                            }
+                        },
+                    )
+                    if (!isLatestAssistantReply && !isStepActivelyStreaming) {
+                        Box(
+                            modifier = Modifier.offset {
+                                IntOffset(
+                                    olderReplyMenuAnchorOffset.x.roundToInt(),
+                                    olderReplyMenuAnchorOffset.y.roundToInt(),
+                                )
+                            },
+                        ) {
+                            DropdownMenu(
+                                expanded = olderReplyMenuExpanded,
+                                onDismissRequest = { olderReplyMenuExpanded = false },
+                                containerColor = colors.surfaceMenu,
+                                shape = RoundedCornerShape(style.radii.card),
+                                border = BorderStroke(1.dp, colors.cardBorder),
+                            ) {
+                            DropdownMenuItem(
+                                text = { Text(tr("Copy", "复制"), style = style.typography.bodyMedium, color = colors.inkReading) },
+                                leadingIcon = { Icon(ChatGlyphs.Copy, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
+                                onClick = {
+                                    olderReplyMenuExpanded = false
+                                    val mgr = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                    mgr?.setPrimaryClip(android.content.ClipData.newPlainText("Response", planner.response))
+                                },
+                                modifier = Modifier.testTag("menu-assistant-copy-${step.stepIndex}"),
+                            )
+                            if (forkTargets.isNotEmpty()) {
+                                DropdownMenuItem(
+                                    text = { Text(tr("Fork", "分叉"), style = style.typography.bodyMedium, color = colors.inkReading) },
+                                    leadingIcon = { Icon(ChatGlyphs.Branch, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
+                                    onClick = {
+                                        olderReplyMenuExpanded = false
+                                        onForkConversation(forkTargets.first())
                                     },
+                                    modifier = Modifier.testTag("menu-assistant-fork-${step.stepIndex}"),
                                 )
                             }
-                        } else {
-                            Modifier
-                        },
-                    ),
-            ) {
-                PocketIonMarkdownContentView(
-                    markdown = planner.response,
-                    modifier = Modifier.fillMaxWidth(),
-                    onLinkClick = { target ->
-                        val trimmed = target.trim()
-                        AntigravityMarkdownParser.extractGitHubPRLinks(trimmed).firstOrNull()?.let(onOpenPullRequest)
-                        val lower = trimmed.lowercase()
-                        if (lower.startsWith("https://") || lower.startsWith("http://") || lower.startsWith("mailto:")) {
-                            runCatching { uriHandler.openUri(trimmed) }
-                        }
-                    },
-                )
-                if (!isLatestAssistantReply && !isStepActivelyStreaming) {
-                    Box(
-                        modifier = Modifier.offset {
-                            IntOffset(
-                                olderReplyMenuAnchorOffset.x.roundToInt(),
-                                olderReplyMenuAnchorOffset.y.roundToInt(),
-                            )
-                        },
-                    ) {
-                        DropdownMenu(
-                            expanded = olderReplyMenuExpanded,
-                            onDismissRequest = { olderReplyMenuExpanded = false },
-                            containerColor = colors.surfaceMenu,
-                            shape = RoundedCornerShape(style.radii.card),
-                            border = BorderStroke(1.dp, colors.cardBorder),
-                        ) {
-                        DropdownMenuItem(
-                            text = { Text(tr("Copy", "复制"), style = style.typography.bodyMedium, color = colors.inkReading) },
-                            leadingIcon = { Icon(ChatGlyphs.Copy, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
-                            onClick = {
-                                olderReplyMenuExpanded = false
-                                val mgr = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                                mgr?.setPrimaryClip(android.content.ClipData.newPlainText("Response", planner.response))
-                            },
-                            modifier = Modifier.testTag("menu-assistant-copy-${step.stepIndex}"),
-                        )
-                        if (forkTargets.isNotEmpty()) {
-                            DropdownMenuItem(
-                                text = { Text(tr("Fork", "分叉"), style = style.typography.bodyMedium, color = colors.inkReading) },
-                                leadingIcon = { Icon(ChatGlyphs.Branch, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
-                                onClick = {
-                                    olderReplyMenuExpanded = false
-                                    onForkConversation(forkTargets.first())
-                                },
-                                modifier = Modifier.testTag("menu-assistant-fork-${step.stepIndex}"),
-                            )
-                        }
-                        if (showFooterActions) {
-                            DropdownMenuItem(
-                                text = { Text(tr("Good", "赞"), style = style.typography.bodyMedium, color = colors.inkReading) },
-                                leadingIcon = { Icon(ChatGlyphs.ThumbUp, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
-                                onClick = {
-                                    olderReplyMenuExpanded = false
-                                    onSelectFeedback(MessageFeedbackKind.POSITIVE)
-                                },
-                                modifier = Modifier.testTag("menu-assistant-good-${step.stepIndex}"),
-                            )
-                            DropdownMenuItem(
-                                text = { Text(tr("Bad", "踩"), style = style.typography.bodyMedium, color = colors.inkReading) },
-                                leadingIcon = { Icon(ChatGlyphs.ThumbDown, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
-                                onClick = {
-                                    olderReplyMenuExpanded = false
-                                    onSelectFeedback(MessageFeedbackKind.NEGATIVE)
-                                },
-                                modifier = Modifier.testTag("menu-assistant-bad-${step.stepIndex}"),
-                            )
-                        }
+                            if (showFooterActions) {
+                                DropdownMenuItem(
+                                    text = { Text(tr("Good", "赞"), style = style.typography.bodyMedium, color = colors.inkReading) },
+                                    leadingIcon = { Icon(ChatGlyphs.ThumbUp, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
+                                    onClick = {
+                                        olderReplyMenuExpanded = false
+                                        onSelectFeedback(MessageFeedbackKind.POSITIVE)
+                                    },
+                                    modifier = Modifier.testTag("menu-assistant-good-${step.stepIndex}"),
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(tr("Bad", "踩"), style = style.typography.bodyMedium, color = colors.inkReading) },
+                                    leadingIcon = { Icon(ChatGlyphs.ThumbDown, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
+                                    onClick = {
+                                        olderReplyMenuExpanded = false
+                                        onSelectFeedback(MessageFeedbackKind.NEGATIVE)
+                                    },
+                                    modifier = Modifier.testTag("menu-assistant-bad-${step.stepIndex}"),
+                                )
+                            }
+                            }
                         }
                     }
                 }

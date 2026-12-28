@@ -810,5 +810,8 @@ internal enum UIKitInlineAttributedBuilder {
         MarkdownTableLayoutCache.clear()
         MarkdownSyntaxHighlighter.clearCache()
         MarkdownDiffCache.clear()
+        MarkdownASTCache.clearAll()
+        MarkdownBlockRenderPlanCache.clearAll()
+        AutomationMentionsCache.clearAll()
     }
 }

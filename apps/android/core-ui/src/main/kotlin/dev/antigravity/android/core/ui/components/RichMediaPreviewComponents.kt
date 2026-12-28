@@ -493,6 +493,10 @@ object AndroidInlineWebViewPool {
 
     private val idlePool = ArrayDeque<PooledEntry>()
     private var hasCreatedEntry = false
+    private const val PREWARM_TARGET_IDLE = 2
+
+    internal fun hasWarmEntry(signature: String): Boolean =
+        idlePool.any { it.lastSignature == signature }
 
     @SuppressLint("SetJavaScriptEnabled")
     internal fun acquire(
@@ -544,15 +548,20 @@ object AndroidInlineWebViewPool {
         while (idlePool.size > targetSize) {
             destroyEntry(idlePool.removeFirst())
         }
+        if (clearAll) {
+            hasCreatedEntry = false
+        }
     }
 
     /**
-     * Creates the first inline `WebView` while a chat is idle. The first one in a process loads
+     * Creates warm inline `WebView` instances while a chat is idle. The first one in a process loads
      * Chromium; doing that when a card scrolls into view drops frames.
      */
     fun prewarm(context: Context) {
-        if (hasCreatedEntry) return
-        idlePool.addLast(createEntry(context.applicationContext))
+        val appContext = context.applicationContext
+        while (idlePool.size < PREWARM_TARGET_IDLE && idlePool.size < MAX_IDLE) {
+            idlePool.addLast(createEntry(appContext))
+        }
     }
 
     internal fun idleCountForTesting(): Int = idlePool.size
@@ -668,6 +677,16 @@ fun SandboxedHtmlWidgetWebView(
                 }
             }
         }
+    }
+
+    val deferColdWebViewMount = !allowInternalScroll &&
+        isParentListScrolling &&
+        pooledEntryRef == null &&
+        !AndroidInlineWebViewPool.hasWarmEntry(signature)
+
+    if (deferColdWebViewMount) {
+        Box(modifier = modifier.background(style.colors.canvasObsidian))
+        return
     }
 
     AndroidView(

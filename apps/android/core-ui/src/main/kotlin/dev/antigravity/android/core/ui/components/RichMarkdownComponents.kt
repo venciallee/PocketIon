@@ -283,9 +283,9 @@ fun PocketIonMarkdownDocumentLazyList(
     val initialPlaces = remember(markdown) {
         val cached = AndroidMarkdownAstCache.peek(markdown)
         when {
-            cached != null -> replyPlaces(cached)
+            cached != null -> AndroidMarkdownReplyPlanCache.places(markdown, cached)
             markdown.length <= ASYNC_MARKDOWN_PARSE_CHAR_THRESHOLD ->
-                replyPlaces(AndroidMarkdownAstCache.parse(markdown))
+                AndroidMarkdownReplyPlanCache.places(markdown)
             else -> null
         }
     }
@@ -298,6 +298,7 @@ fun PocketIonMarkdownDocumentLazyList(
             blocks to replyPlaces(blocks)
         }
         AndroidMarkdownAstCache.put(markdown, parsed.first)
+        AndroidMarkdownReplyPlanCache.put(markdown, parsed.second)
         places = parsed.second
     }
 
@@ -399,23 +400,14 @@ fun PocketIonMarkdownDocumentLazyList(
             itemsIndexed(
                 items = activePlaces,
                 key = { index, place -> "${place.block.id}#$index" },
-                contentType = { _, place ->
-                    when {
-                        place.files != null -> "files"
-                        place.block is MarkdownBlock.Mermaid -> "mermaid"
-                        place.block is MarkdownBlock.CodeBlock && place.block.isMermaidDiagram -> "mermaid"
-                        place.block is MarkdownBlock.Table -> "table"
-                        place.block is MarkdownBlock.CodeBlock -> "code"
-                        else -> "block"
-                    }
-                },
+                contentType = { _, place -> place.contentTypeKey },
             ) { _, place ->
                 val above = when (place.above) {
-                    ReplyGap.NONE -> 0.dp
-                    ReplyGap.BLOCK -> type.blockGap
-                    ReplyGap.ITEM -> type.itemGap
-                    ReplyGap.ABOVE_HEADING -> type.aboveHeading
-                    ReplyGap.BELOW_HEADING -> type.belowHeading
+                    MarkdownReplyGap.NONE -> 0.dp
+                    MarkdownReplyGap.BLOCK -> type.blockGap
+                    MarkdownReplyGap.ITEM -> type.itemGap
+                    MarkdownReplyGap.ABOVE_HEADING -> type.aboveHeading
+                    MarkdownReplyGap.BELOW_HEADING -> type.belowHeading
                 }
                 Column(modifier = Modifier.fillMaxWidth()) {
                     if (above > 0.dp) Spacer(modifier = Modifier.height(above))
@@ -436,22 +428,141 @@ fun PocketIonMarkdownDocumentLazyList(
 @Immutable
 private data class ReplyInk(val text: Color, val strong: Color)
 
+enum class MarkdownReplyGap { NONE, BLOCK, ITEM, ABOVE_HEADING, BELOW_HEADING }
+
 /** What is drawn for one place in a reply: one block, or several files that share one surface. */
-private class ReplyPlace(
+@Immutable
+data class MarkdownReplyPlace(
     val block: MarkdownBlock,
-    val above: ReplyGap,
+    val above: MarkdownReplyGap,
     val files: List<MarkdownBlock.AgentEmbed>? = null,
     /** Digits of the longest number in this item's list, so the text of 9 and 10 starts at one edge. */
     val digits: Int = 0,
     /** The heading a table stands under: its title when it fills the screen. */
     val title: String? = null,
-)
+) {
+    val contentTypeKey: String
+        get() = when {
+            files != null -> "md_files"
+            block is MarkdownBlock.Mermaid -> "md_mermaid"
+            block is MarkdownBlock.CodeBlock && block.isMermaidDiagram -> "md_mermaid"
+            block is MarkdownBlock.Table -> "md_table"
+            block is MarkdownBlock.AgentEmbed -> "md_embed"
+            block is MarkdownBlock.CodeBlock -> "md_code"
+            else -> "md_prose"
+        }
+}
 
-private enum class ReplyGap { NONE, BLOCK, ITEM, ABOVE_HEADING, BELOW_HEADING }
+/**
+ * Bounded synchronized LRU cache for precomputed [MarkdownReplyPlace] render plans so scrolling
+ * through chat timelines and Markdown documents never re-runs `replyPlaces(...)` on unchanged prose.
+ */
+object AndroidMarkdownReplyPlanCache {
+    private const val MAX_ENTRIES = 192
+    private data class Entry(val source: String, val places: List<MarkdownReplyPlace>)
+
+    private val cache = object : LinkedHashMap<String, Entry>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?): Boolean =
+            size > MAX_ENTRIES
+    }
+
+    fun places(markdown: String, preParsedBlocks: List<MarkdownBlock>? = null): List<MarkdownReplyPlace> {
+        if (markdown.isEmpty()) return emptyList()
+        val key = "${markdown.length}|${markdown.hashCode()}"
+        synchronized(cache) {
+            val hit = cache[key]
+            if (hit != null && hit.source == markdown) {
+                return hit.places
+            }
+        }
+        val blocks = preParsedBlocks ?: AndroidMarkdownAstCache.parse(markdown)
+        val built = replyPlaces(blocks)
+        put(markdown, built)
+        return built
+    }
+
+    fun put(markdown: String, places: List<MarkdownReplyPlace>) {
+        if (markdown.isEmpty()) return
+        val key = "${markdown.length}|${markdown.hashCode()}"
+        synchronized(cache) {
+            cache[key] = Entry(markdown, places)
+        }
+    }
+
+    fun clearAll() {
+        synchronized(cache) {
+            cache.clear()
+        }
+    }
+}
+
+/** Renders a single virtualized [MarkdownReplyPlace] inside an enclosing chat [LazyColumn]. */
+@Composable
+fun PocketIonMarkdownReplyPlaceView(
+    place: MarkdownReplyPlace,
+    modifier: Modifier = Modifier,
+    onLinkClick: ((String) -> Unit)? = null,
+) {
+    val style = LocalPocketIonStyle.current
+    val type = style.reply
+    val uriHandler = LocalUriHandler.current
+    val embedResolver = LocalEmbedResourceResolver.current
+    val openSwarmBoardHandler = LocalOpenSwarmBoardHandler.current
+
+    var inspectedArtifactUri by remember { mutableStateOf<String?>(null) }
+    var desktopOnlyLinkNotice by remember { mutableStateOf<MarkdownDesktopOnlyLinkKind?>(null) }
+
+    inspectedArtifactUri?.let { uri ->
+        RemoteArtifactPreviewDialog(
+            uri = uri,
+            onDismiss = { inspectedArtifactUri = null },
+        )
+    }
+
+    desktopOnlyLinkNotice?.let { DesktopOnlyLinkDialog(kind = it, onDismiss = { desktopOnlyLinkNotice = null }) }
+
+    val effectiveLinkClick: (String, String?) -> Unit = remember(onLinkClick, embedResolver, openSwarmBoardHandler, uriHandler) {
+        { target, label ->
+            val trimmed = target.trim()
+            val desktopKind = MarkdownDesktopOnlyLinkKind.detect(trimmed, label)
+            if (desktopKind == MarkdownDesktopOnlyLinkKind.SWARM_UI && openSwarmBoardHandler != null) {
+                openSwarmBoardHandler()
+            } else if (desktopKind != null) {
+                desktopOnlyLinkNotice = desktopKind
+            } else if (embedResolver != null && ResolvedEmbedResource.isPreviewableArtifactPath(trimmed)) {
+                inspectedArtifactUri = trimmed
+            } else if (onLinkClick != null) {
+                onLinkClick(target)
+            } else {
+                val lower = trimmed.lowercase()
+                if (lower.startsWith("https://") || lower.startsWith("http://") || lower.startsWith("mailto:")) {
+                    runCatching { uriHandler.openUri(trimmed) }
+                }
+            }
+        }
+    }
+
+    val above = when (place.above) {
+        MarkdownReplyGap.NONE -> 0.dp
+        MarkdownReplyGap.BLOCK -> type.blockGap
+        MarkdownReplyGap.ITEM -> type.itemGap
+        MarkdownReplyGap.ABOVE_HEADING -> type.aboveHeading
+        MarkdownReplyGap.BELOW_HEADING -> type.belowHeading
+    }
+    Column(modifier = modifier.fillMaxWidth()) {
+        if (above > 0.dp) Spacer(modifier = Modifier.height(above))
+        val files = place.files
+        if (files != null) {
+            MarkdownEmbedFileRows(files = files)
+        } else {
+            PocketIonMarkdownBlockItem(place = place, onLinkClick = effectiveLinkClick, ink = replyInk())
+        }
+    }
+}
 
 /** Goes over the blocks once: the space above each, and which files stand together. */
-private fun replyPlaces(blocks: List<MarkdownBlock>): List<ReplyPlace> {
-    val places = ArrayList<ReplyPlace>(blocks.size)
+private fun replyPlaces(blocks: List<MarkdownBlock>): List<MarkdownReplyPlace> {
+    val places = ArrayList<MarkdownReplyPlace>(blocks.size)
     var above: MarkdownBlock? = null
     var heading: String? = null
     var index = 0
@@ -464,12 +575,12 @@ private fun replyPlaces(blocks: List<MarkdownBlock>): List<ReplyPlace> {
             continue
         }
         val gap = when {
-            above == null -> ReplyGap.NONE
+            above == null -> MarkdownReplyGap.NONE
             above is MarkdownBlock.ListItem && block is MarkdownBlock.ListItem ->
-                if (startsAnotherList(above, block)) ReplyGap.BLOCK else ReplyGap.ITEM
-            above is MarkdownBlock.Heading -> ReplyGap.BELOW_HEADING
-            block is MarkdownBlock.Heading -> ReplyGap.ABOVE_HEADING
-            else -> ReplyGap.BLOCK
+                if (startsAnotherList(above, block)) MarkdownReplyGap.BLOCK else MarkdownReplyGap.ITEM
+            above is MarkdownBlock.Heading -> MarkdownReplyGap.BELOW_HEADING
+            block is MarkdownBlock.Heading -> MarkdownReplyGap.ABOVE_HEADING
+            else -> MarkdownReplyGap.BLOCK
         }
         if (isFileRow(block)) {
             val files = ArrayList<MarkdownBlock.AgentEmbed>()
@@ -477,13 +588,13 @@ private fun replyPlaces(blocks: List<MarkdownBlock>): List<ReplyPlace> {
                 files.add(blocks[index] as MarkdownBlock.AgentEmbed)
                 index += 1
             }
-            places.add(ReplyPlace(block, gap, files = files))
+            places.add(MarkdownReplyPlace(block, gap, files = files))
             above = files.last()
             continue
         }
         if (block is MarkdownBlock.Heading) heading = block.inlines.joinToString("") { it.plainText }
         places.add(
-            ReplyPlace(
+            MarkdownReplyPlace(
                 block = block,
                 above = gap,
                 digits = if (block is MarkdownBlock.ListItem) orderedDigits(blocks, index) else 0,
@@ -534,11 +645,11 @@ private fun PocketIonMarkdownBlockList(
     Column(modifier = modifier.fillMaxWidth()) {
         for (place in places) {
             val above = when (place.above) {
-                ReplyGap.NONE -> 0.dp
-                ReplyGap.BLOCK -> type.blockGap
-                ReplyGap.ITEM -> type.itemGap
-                ReplyGap.ABOVE_HEADING -> type.aboveHeading
-                ReplyGap.BELOW_HEADING -> type.belowHeading
+                MarkdownReplyGap.NONE -> 0.dp
+                MarkdownReplyGap.BLOCK -> type.blockGap
+                MarkdownReplyGap.ITEM -> type.itemGap
+                MarkdownReplyGap.ABOVE_HEADING -> type.aboveHeading
+                MarkdownReplyGap.BELOW_HEADING -> type.belowHeading
             }
             if (above > 0.dp) Spacer(modifier = Modifier.height(above))
             val files = place.files
@@ -559,7 +670,7 @@ private fun replyInk(): ReplyInk {
 
 @Composable
 private fun PocketIonMarkdownBlockItem(
-    place: ReplyPlace,
+    place: MarkdownReplyPlace,
     onLinkClick: (String, String?) -> Unit,
     ink: ReplyInk,
 ) {

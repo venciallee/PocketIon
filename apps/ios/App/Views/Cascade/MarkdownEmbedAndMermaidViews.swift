@@ -1102,6 +1102,20 @@ private final class InlineWKWebViewPool {
         }
     }
 
+    var idleScaledCount: Int {
+        idleScaledPool.count
+    }
+
+    func hasWarmEntry(
+        scaleToFitWidth: Bool,
+        signature: SandboxedHTMLWidgetWebView.ContentSignature
+    ) -> Bool {
+        if scaleToFitWidth {
+            return idleScaledPool.contains(where: { $0.lastSignature == signature })
+        }
+        return idleUnscaledPool.contains(where: { $0.lastSignature == signature })
+    }
+
     /// Adds one idle inline web view and starts its web content process.
     func addIdleInlineWebView() {
         guard idleScaledPool.count < maxScaledIdle else { return }
@@ -1231,6 +1245,7 @@ private final class InlineWKWebViewPool {
             entry.webView.configuration.userContentController.removeScriptMessageHandler(forName: "embedHeight")
         }
         idleUnscaledPool.removeAll()
+        InlineWebPreviewPrewarmer.resetPrewarmState()
     }
 
     private func makeEntry(scaleToFitWidth: Bool) -> PooledEntry {
@@ -1257,8 +1272,12 @@ private final class InlineWKWebViewPool {
 /// WebKit and launches its helper processes; doing that when a card scrolls into view freezes the scroll.
 @MainActor
 internal enum InlineWebPreviewPrewarmer {
-    private static let webViewCount = 2
+    private static let webViewCount = 4
     private static var hasPrewarmed = false
+
+    static func resetPrewarmState() {
+        hasPrewarmed = false
+    }
 
     static func prewarmIfNeeded(for steps: [CascadeStep], isBusy: @escaping @MainActor () -> Bool) async {
         guard !steps.isEmpty else { return }
@@ -1274,8 +1293,9 @@ internal enum InlineWebPreviewPrewarmer {
             return (web, mermaid)
         }.value
 
-        if hasWebPreview, !hasPrewarmed {
-            for _ in 0..<webViewCount {
+        if hasWebPreview, (!hasPrewarmed || InlineWKWebViewPool.shared.idleScaledCount < webViewCount) {
+            let needed = max(0, webViewCount - InlineWKWebViewPool.shared.idleScaledCount)
+            for _ in 0..<needed {
                 repeat {
                     do {
                         try await Task.sleep(for: .milliseconds(400))
@@ -1320,6 +1340,24 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
             scaleToFitWidth: scaleToFitWidth,
             htmlContent: htmlContent,
             remoteURL: remoteURL
+        )
+    }
+
+    @MainActor
+    static func hasWarmEntry(
+        htmlContent: String?,
+        remoteURL: URL?,
+        scaleToFitWidth: Bool,
+        isDarkMode: Bool
+    ) -> Bool {
+        InlineWKWebViewPool.shared.hasWarmEntry(
+            scaleToFitWidth: scaleToFitWidth,
+            signature: ContentSignature(
+                isDarkMode: isDarkMode,
+                scaleToFitWidth: scaleToFitWidth,
+                htmlContent: htmlContent,
+                remoteURL: remoteURL
+            )
         )
     }
 

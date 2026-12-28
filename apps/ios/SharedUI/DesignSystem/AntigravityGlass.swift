@@ -72,6 +72,7 @@ internal struct CoreAnimationRotatingArcView: UIViewRepresentable {
         private var configuredBreatheDuration: CFTimeInterval = PocketIonMotionSpec.ringArcBreatheDuration
         private var configuredMinArcFraction: CGFloat = CGFloat(PocketIonMotionSpec.ringArcMinFraction)
         private var configuredMaxArcFraction: CGFloat = CGFloat(PocketIonMotionSpec.ringArcMaxFraction)
+        private var configuredIsAnimated: Bool = true
         private var currentTrackColor: UIColor?
         private var currentArcColor: UIColor = .label
         private var lastLaidOutBounds: CGRect = .zero
@@ -85,6 +86,9 @@ internal struct CoreAnimationRotatingArcView: UIViewRepresentable {
             arcLayer.lineCap = .round
             layer.addSublayer(trackLayer)
             layer.addSublayer(arcLayer)
+            registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+                self.applyResolvedColors()
+            }
         }
 
         @available(*, unavailable)
@@ -108,7 +112,8 @@ internal struct CoreAnimationRotatingArcView: UIViewRepresentable {
             variableSweep: Bool = false,
             breatheDuration: CFTimeInterval = PocketIonMotionSpec.ringArcBreatheDuration,
             minArcFraction: CGFloat = CGFloat(PocketIonMotionSpec.ringArcMinFraction),
-            maxArcFraction: CGFloat = CGFloat(PocketIonMotionSpec.ringArcMaxFraction)
+            maxArcFraction: CGFloat = CGFloat(PocketIonMotionSpec.ringArcMaxFraction),
+            isAnimated: Bool = true
         ) {
             let sizeChanged = configuredSize != size
             configuredSize = size
@@ -126,23 +131,39 @@ internal struct CoreAnimationRotatingArcView: UIViewRepresentable {
                 || configuredBreatheDuration != breatheDuration
                 || configuredMinArcFraction != minArcFraction
                 || configuredMaxArcFraction != maxArcFraction
+                || configuredIsAnimated != isAnimated
             configuredStartRadians = nextStartRadians
             configuredDuration = duration
             configuredVariableSweep = variableSweep
             configuredBreatheDuration = breatheDuration
             configuredMinArcFraction = minArcFraction
             configuredMaxArcFraction = maxArcFraction
+            configuredIsAnimated = isAnimated
             applyResolvedColors()
             if sizeChanged {
                 lastLaidOutBounds = .zero
                 invalidateIntrinsicContentSize()
                 setNeedsLayout()
             }
-            if timingChanged && window != nil {
-                arcLayer.removeAnimation(forKey: "spin")
-                arcLayer.removeAnimation(forKey: "sweepMorph")
+            if !isAnimated {
+                stopAnimations()
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                arcLayer.transform = CATransform3DMakeRotation(CGFloat(nextStartRadians), 0, 0, 1)
+                CATransaction.commit()
+            } else if timingChanged && window != nil {
+                stopAnimations()
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                arcLayer.transform = CATransform3DIdentity
+                CATransaction.commit()
                 startSpinAnimationIfNeeded()
             }
+        }
+
+        func stopAnimations() {
+            arcLayer.removeAnimation(forKey: "spin")
+            arcLayer.removeAnimation(forKey: "sweepMorph")
         }
 
         override func layoutSubviews() {
@@ -175,10 +196,11 @@ internal struct CoreAnimationRotatingArcView: UIViewRepresentable {
             super.didMoveToWindow()
             if window != nil {
                 applyResolvedColors()
-                startSpinAnimationIfNeeded()
+                if configuredIsAnimated {
+                    startSpinAnimationIfNeeded()
+                }
             } else {
-                arcLayer.removeAnimation(forKey: "spin")
-                arcLayer.removeAnimation(forKey: "sweepMorph")
+                stopAnimations()
             }
         }
 

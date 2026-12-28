@@ -91,6 +91,7 @@ import dev.antigravity.shared.protocol.MessageDeliveryAnomalyKind
 import dev.antigravity.shared.protocol.MessageDeliveryDiagnostics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -302,8 +303,6 @@ internal fun ChatTimelineListContent(
         pendingWaitingStep = pendingWaitingStep,
         isCascadeStreamingForDisplay = isCascadeStreamingForDisplay,
     )
-    val renderedRowIds = remember(renderedRows) { renderedRows.map { it.id } }
-    val renderedRowIdSet = remember(renderedRowIds) { renderedRowIds.toHashSet() }
     val trailingTurnTerminalOutcome = remember(pagingSnapshot.projectionVersionKey, activeSummary?.status) {
         val terminal = CascadeStep.latestTurnTerminalStatus(chatState.activeSteps)
         when {
@@ -343,92 +342,6 @@ internal fun ChatTimelineListContent(
     )
     val hasTrailingLiveRunningLine = trailingLiveStatus != null
     val hasTrailingQueuedBubbles = activeQueuedMessages.isNotEmpty() || activeUnsentSlots.isNotEmpty()
-    val latestScrollCounts = rememberUpdatedState(
-        ChatTimelineScrollCounts(
-            renderedRowCount = renderedRows.size,
-            hiddenPrefixCount = pagingSnapshot.hiddenPrefixCount,
-            hasTopLoadEarlierItem = renderedRows.isNotEmpty(),
-            subagentWaitingItemCount = subagentWaitingItemCount,
-            hasTrailingLiveRunningLine = hasTrailingLiveRunningLine,
-            hasTrailingQueuedBubbles = hasTrailingQueuedBubbles,
-            hasTrailingOfflineLiveLine = isOfflineReconnecting,
-            hasTrailingBackgroundTasks = pagingSnapshot.runningTaskCount > 0,
-        ),
-    )
-    val scrollController = remember(activeCascadeId, listState) {
-        ChatScrollJobController(
-            listState = listState,
-            scope = scope,
-            pagingState = pagingState,
-            isUserDraggingProvider = { latestIsUserDragging.value },
-            latestScrollCounts = latestScrollCounts,
-        )
-    }
-
-    val unreadTailMessageCountState = remember(activeCascadeId) { mutableIntStateOf(returnPlace?.unreadCount ?: 0) }
-    val coldRevealAlpha = remember(activeCascadeId) {
-        Animatable(if (coordinator.isPictureMode || style.reducedMotion || !hadEmptyCanvasBeforeContentState.value) 1f else 0f)
-    }
-    val coldRevealOffsetPx = remember(activeCascadeId) {
-        Animatable(if (coordinator.isPictureMode || style.reducedMotion || !hadEmptyCanvasBeforeContentState.value) 0f else 18f)
-    }
-
-    ChatTimelineScrollFollowEffects(
-        coordinator = coordinator,
-        chatState = chatState,
-        activeCascadeId = activeCascadeId,
-        displayItems = displayItems,
-        renderedRows = renderedRows,
-        renderedRowIds = renderedRowIds,
-        renderedRowIdSet = renderedRowIdSet,
-        pagingState = pagingState,
-        pagingSnapshot = pagingSnapshot,
-        turnFoldSession = turnFoldSession,
-        returnPlace = returnPlace,
-        isReturningToPlaceState = isReturningToPlaceState,
-        isAutoScrollPinnedToBottomState = isAutoScrollPinnedToBottomState,
-        hadEmptyCanvasBeforeContentState = hadEmptyCanvasBeforeContentState,
-        unreadTailMessageCountState = unreadTailMessageCountState,
-        userSendScrollNonce = userSendScrollNonce,
-        isUnderBars = isUnderBars,
-        isUserDragging = isUserDragging,
-        isContentOccludedBelowComposer = isContentOccludedBelowComposer,
-        isCascadeStreaming = isCascadeStreaming,
-        isCascadeStreamingForDisplay = isCascadeStreamingForDisplay,
-        isSendingActiveMessage = isSendingActiveMessage,
-        isOfflineReconnecting = isOfflineReconnecting,
-        pendingWaitingStep = pendingWaitingStep,
-        subagentWaitingItemCount = subagentWaitingItemCount,
-        trailingLiveStatus = trailingLiveStatus,
-        activeQueuedMessagesCount = activeQueuedMessages.size,
-        activeUnsentSlotsCount = activeUnsentSlots.size,
-        terminalExpansionOverrides = terminalExpansionOverrides,
-        readingPlaceKeeper = readingPlaceKeeper,
-        listState = listState,
-        scrollController = scrollController,
-        coldRevealAlpha = coldRevealAlpha,
-        coldRevealOffsetPx = coldRevealOffsetPx,
-        onScrollingForMediaChanged = { isChatListScrollingForMedia = it },
-    )
-
-    ChatTimelinePagingEffects(
-        coordinator = coordinator,
-        connectionState = connectionState,
-        chatState = chatState,
-        activeCascadeId = activeCascadeId,
-        displayItems = displayItems,
-        renderedRows = renderedRows,
-        renderedRowIds = renderedRowIds,
-        renderedRowIdSet = renderedRowIdSet,
-        pagingState = pagingState,
-        pagingSnapshot = pagingSnapshot,
-        isAutoScrollPinnedToBottomState = isAutoScrollPinnedToBottomState,
-        isUserDragging = isUserDragging,
-        isCascadeStreaming = isCascadeStreaming,
-        listState = listState,
-        scrollController = scrollController,
-        scope = scope,
-    )
 
     val projectionVersionKey = pagingSnapshot.projectionVersionKey
     val lastUserStepIndex = remember(projectionVersionKey) {
@@ -525,6 +438,142 @@ internal fun ChatTimelineListContent(
     } else {
         null
     }
+    val firstKnownStepIndex = chatState.activeSteps.firstOrNull()?.stepIndex
+    val hasWorkspaceUri = !activeSummary?.workspaceUri.isNullOrBlank()
+    val virtualEntries = remember(
+        renderedRows,
+        rowTopGaps,
+        tailActionsRowId,
+        assistantFooterEligibleStepIds,
+        latestAssistantReplyStepId,
+        coordinator.isVerificationMode,
+        coordinator.isPictureMode,
+        isCascadeStreaming,
+        resolvedIsCloud,
+        isForkUnsupported,
+        hasWorkspaceUri,
+        activeCascadeId,
+        automations,
+        automationsComputer,
+        activeComputerId,
+        firstKnownStepIndex,
+    ) {
+        flattenChatTimelineEntries(
+            renderedRows = renderedRows,
+            rowTopGaps = rowTopGaps,
+            tailActionsRowId = tailActionsRowId,
+            assistantFooterEligibleStepIds = assistantFooterEligibleStepIds,
+            latestAssistantReplyStepId = latestAssistantReplyStepId,
+            isVerificationMode = coordinator.isVerificationMode,
+            isPictureMode = coordinator.isPictureMode,
+            isCascadeStreaming = isCascadeStreaming,
+            isCloudConversation = resolvedIsCloud,
+            isForkUnsupported = isForkUnsupported,
+            hasWorkspace = hasWorkspaceUri,
+            activeCascadeId = activeCascadeId,
+            automations = automations,
+            automationsComputer = automationsComputer,
+            activeComputerId = activeComputerId,
+            firstKnownStepIndex = firstKnownStepIndex,
+            stepsProvider = { coordinator.chatState.value.activeSteps },
+        )
+    }
+    val renderedRowIds = remember(virtualEntries) { virtualEntries.map { it.key } }
+    val renderedRowIdSet = remember(renderedRowIds) { renderedRowIds.toHashSet() }
+    val parentRowIdByEntryKey = remember(virtualEntries) {
+        val map = HashMap<String, String>(virtualEntries.size)
+        for (entry in virtualEntries) {
+            map[entry.key] = entry.parentRowId
+        }
+        map
+    }
+    val latestScrollCounts = rememberUpdatedState(
+        ChatTimelineScrollCounts(
+            renderedRowCount = virtualEntries.size,
+            hiddenPrefixCount = pagingSnapshot.hiddenPrefixCount,
+            hasTopLoadEarlierItem = virtualEntries.isNotEmpty(),
+            subagentWaitingItemCount = subagentWaitingItemCount,
+            hasTrailingLiveRunningLine = hasTrailingLiveRunningLine,
+            hasTrailingQueuedBubbles = hasTrailingQueuedBubbles,
+            hasTrailingOfflineLiveLine = isOfflineReconnecting,
+            hasTrailingBackgroundTasks = pagingSnapshot.runningTaskCount > 0,
+        ),
+    )
+    val scrollController = remember(activeCascadeId, listState) {
+        ChatScrollJobController(
+            listState = listState,
+            scope = scope,
+            pagingState = pagingState,
+            isUserDraggingProvider = { latestIsUserDragging.value },
+            latestScrollCounts = latestScrollCounts,
+        )
+    }
+
+    val unreadTailMessageCountState = remember(activeCascadeId) { mutableIntStateOf(returnPlace?.unreadCount ?: 0) }
+    val coldRevealAlpha = remember(activeCascadeId) {
+        Animatable(if (coordinator.isPictureMode || style.reducedMotion || !hadEmptyCanvasBeforeContentState.value) 1f else 0f)
+    }
+    val coldRevealOffsetPx = remember(activeCascadeId) {
+        Animatable(if (coordinator.isPictureMode || style.reducedMotion || !hadEmptyCanvasBeforeContentState.value) 0f else 18f)
+    }
+
+    ChatTimelineScrollFollowEffects(
+        coordinator = coordinator,
+        chatState = chatState,
+        activeCascadeId = activeCascadeId,
+        displayItems = displayItems,
+        renderedRows = renderedRows,
+        renderedRowIds = renderedRowIds,
+        renderedRowIdSet = renderedRowIdSet,
+        parentRowIdByEntryKey = parentRowIdByEntryKey,
+        pagingState = pagingState,
+        pagingSnapshot = pagingSnapshot,
+        turnFoldSession = turnFoldSession,
+        returnPlace = returnPlace,
+        isReturningToPlaceState = isReturningToPlaceState,
+        isAutoScrollPinnedToBottomState = isAutoScrollPinnedToBottomState,
+        hadEmptyCanvasBeforeContentState = hadEmptyCanvasBeforeContentState,
+        unreadTailMessageCountState = unreadTailMessageCountState,
+        userSendScrollNonce = userSendScrollNonce,
+        isUnderBars = isUnderBars,
+        isUserDragging = isUserDragging,
+        isContentOccludedBelowComposer = isContentOccludedBelowComposer,
+        isCascadeStreaming = isCascadeStreaming,
+        isCascadeStreamingForDisplay = isCascadeStreamingForDisplay,
+        isSendingActiveMessage = isSendingActiveMessage,
+        isOfflineReconnecting = isOfflineReconnecting,
+        pendingWaitingStep = pendingWaitingStep,
+        subagentWaitingItemCount = subagentWaitingItemCount,
+        trailingLiveStatus = trailingLiveStatus,
+        activeQueuedMessagesCount = activeQueuedMessages.size,
+        activeUnsentSlotsCount = activeUnsentSlots.size,
+        terminalExpansionOverrides = terminalExpansionOverrides,
+        readingPlaceKeeper = readingPlaceKeeper,
+        listState = listState,
+        scrollController = scrollController,
+        coldRevealAlpha = coldRevealAlpha,
+        coldRevealOffsetPx = coldRevealOffsetPx,
+        onScrollingForMediaChanged = { isChatListScrollingForMedia = it },
+    )
+
+    ChatTimelinePagingEffects(
+        coordinator = coordinator,
+        connectionState = connectionState,
+        chatState = chatState,
+        activeCascadeId = activeCascadeId,
+        displayItems = displayItems,
+        renderedRows = renderedRows,
+        renderedRowIds = renderedRowIds,
+        renderedRowIdSet = renderedRowIdSet,
+        pagingState = pagingState,
+        pagingSnapshot = pagingSnapshot,
+        isAutoScrollPinnedToBottomState = isAutoScrollPinnedToBottomState,
+        isUserDragging = isUserDragging,
+        isCascadeStreaming = isCascadeStreaming,
+        listState = listState,
+        scrollController = scrollController,
+        scope = scope,
+    )
     val noteStyle = remember(style) { evidenceNoteStyle(style) }
     val linkUriHandler = LocalUriHandler.current
     val openLinkInText = remember(coordinator, linkUriHandler) {
@@ -572,7 +621,6 @@ internal fun ChatTimelineListContent(
     val lastFailedSend = chatState.lastFailedSendByCascadeId[activeCascadeId]
     val retryingOutboxStatus = chatState.retryingOutboxByCascadeId[activeCascadeId]
     val isForkingConversation = chatState.isForkingConversation
-    val firstKnownStepIndex = chatState.activeSteps.firstOrNull()?.stepIndex
 
     Box(
         modifier = Modifier
@@ -653,10 +701,10 @@ internal fun ChatTimelineListContent(
                 }
 
                 items(
-                    items = renderedRows,
-                    key = { it.id },
-                    contentType = ::chatTimelineRowContentType,
-                ) { row ->
+                    items = virtualEntries,
+                    key = { it.key },
+                    contentType = { it.contentType },
+                ) { entry ->
                     val rowAnimationModifier = if (allowTailRowFadeIn) {
                         Modifier.animateItem(
                             fadeInSpec = tween(durationMillis = 200, easing = AntigravityMotion.EaseOutEasing),
@@ -667,66 +715,99 @@ internal fun ChatTimelineListContent(
                         Modifier
                     }
                     Box(modifier = rowAnimationModifier) {
-                        ChatTimelineRowItem(
-                            row = row,
-                            coordinator = coordinator,
-                            activeCascadeId = activeCascadeId,
-                            activeSummary = activeSummary,
-                            displayItems = displayItems,
-                            expandedEvidenceGroupIds = expandedEvidenceGroupIds,
-                            expandedThinkingStepIds = expandedThinkingStepIds,
-                            lastFailedSend = lastFailedSend,
-                            retryingOutboxStatus = retryingOutboxStatus,
-                            stepFeedbackByStepId = stepFeedbackByStepId,
-                            pendingOptimisticStepIndices = pendingOptimisticStepIndices,
-                            isForkingConversation = isForkingConversation,
-                            trailingTurnTerminalOutcome = trailingTurnTerminalOutcome,
-                            isCascadeStreaming = isCascadeStreaming,
-                            isCascadeStreamingForDisplay = isCascadeStreamingForDisplay,
-                            activeTurnStartedAtEpochMs = activeTurnStartedAtEpochMs,
-                            runCommandStepsByIndex = runCommandStepsByIndex,
-                            terminalExpansionOverrides = terminalExpansionOverrides,
-                            noteStyle = noteStyle,
-                            openLinkInText = openLinkInText,
-                            lastUserStepIndex = lastUserStepIndex,
-                            latestConversationalStepIndex = latestConversationalStepIndex,
-                            assistantFooterEligibleStepIds = assistantFooterEligibleStepIds,
-                            latestAssistantReplyStepId = latestAssistantReplyStepId,
-                            terminalErrorStepIndex = terminalErrorStepIndex,
-                            supersededWaitingStepIds = supersededWaitingStepIds,
-                            rowTopGaps = rowTopGaps,
-                            tailActionsRowId = tailActionsRowId,
-                            automations = automations,
-                            automationsComputer = automationsComputer,
-                            activeComputerId = activeComputerId,
-                            firstKnownStepIndex = firstKnownStepIndex,
-                            resolvedIsCloud = resolvedIsCloud,
-                            isCloudRelay = isCloudRelay,
-                            isForkUnsupported = isForkUnsupported,
-                            canReplayQueuedNow = canReplayQueuedNow,
-                            hostNameInSentences = hostNameInSentences,
-                            effectiveModelId = effectiveModelId,
-                            effectiveEffort = effectiveEffort,
-                            activePermissionPreset = activePermissionPreset,
-                            longTextLineLimit = longTextLineLimit,
-                            draftState = draftState,
-                            dialogState = dialogState,
-                            scope = scope,
-                            onUnpinBottomFollow = { isAutoScrollPinnedToBottomState.value = false },
-                            onPinAndScrollForSend = onPinAndScrollForSend,
-                            onOpenPlanReview = onOpenPlanReview,
-                            onOpenFileDiff = onOpenFileDiff,
-                            onOpenSwarmBoard = onOpenSwarmBoard,
-                            onOpenActivityCenter = onOpenActivityCenter,
-                            onOpenConversation = onOpenConversation,
-                            onOpenAutomation = onOpenAutomation,
-                            onEditAutomation = onEditAutomation,
-                            onRetryLoadSteps = onRetryLoadSteps,
-                            onBack = onBack,
-                            onEditFailedSend = onEditFailedSend,
-                            onFork = onFork,
-                            onDispatchWaitingDecision = onDispatchWaitingDecision,
-                        )
+                        if (entry is ChatVirtualTimelineEntry.AssistantMarkdownBlock) {
+                            ChatAssistantMarkdownBlockItem(
+                                entry = entry,
+                                openLinkInText = openLinkInText,
+                                onSelectFeedback = { feedbackKind ->
+                                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                        try {
+                                            coordinator.submitStepFeedback(
+                                                cascadeId = activeCascadeId,
+                                                stepIndex = entry.step.stepIndex,
+                                                feedback = feedbackKind,
+                                                modelName = entry.step.recordedModelId ?: effectiveModelId,
+                                                isCloudOverride = resolvedIsCloud,
+                                                instanceUuidOverride = activeSummary?.originInstanceUuid,
+                                            )
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (_: Throwable) {
+                                        }
+                                    }
+                                },
+                                onForkConversation = { forkTarget -> onFork(entry.step.stepIndex, forkTarget) },
+                            )
+                        } else {
+                            val resolvedRow = when (entry) {
+                                is ChatVirtualTimelineEntry.AssistantReplyTrailing -> entry.row
+                                is ChatVirtualTimelineEntry.Row -> entry.row
+                                is ChatVirtualTimelineEntry.AssistantMarkdownBlock -> error("unreachable")
+                            }
+                            val isTrailingChrome = entry is ChatVirtualTimelineEntry.AssistantReplyTrailing
+                            ChatTimelineRowItem(
+                                row = resolvedRow,
+                                coordinator = coordinator,
+                                activeCascadeId = activeCascadeId,
+                                activeSummary = activeSummary,
+                                displayItems = displayItems,
+                                expandedEvidenceGroupIds = expandedEvidenceGroupIds,
+                                expandedThinkingStepIds = expandedThinkingStepIds,
+                                lastFailedSend = lastFailedSend,
+                                retryingOutboxStatus = retryingOutboxStatus,
+                                stepFeedbackByStepId = stepFeedbackByStepId,
+                                pendingOptimisticStepIndices = pendingOptimisticStepIndices,
+                                isForkingConversation = isForkingConversation,
+                                trailingTurnTerminalOutcome = trailingTurnTerminalOutcome,
+                                isCascadeStreaming = isCascadeStreaming,
+                                isCascadeStreamingForDisplay = isCascadeStreamingForDisplay,
+                                activeTurnStartedAtEpochMs = activeTurnStartedAtEpochMs,
+                                runCommandStepsByIndex = runCommandStepsByIndex,
+                                terminalExpansionOverrides = terminalExpansionOverrides,
+                                noteStyle = noteStyle,
+                                openLinkInText = openLinkInText,
+                                lastUserStepIndex = lastUserStepIndex,
+                                latestConversationalStepIndex = latestConversationalStepIndex,
+                                assistantFooterEligibleStepIds = assistantFooterEligibleStepIds,
+                                latestAssistantReplyStepId = latestAssistantReplyStepId,
+                                terminalErrorStepIndex = terminalErrorStepIndex,
+                                supersededWaitingStepIds = supersededWaitingStepIds,
+                                rowTopGaps = rowTopGaps,
+                                tailActionsRowId = tailActionsRowId,
+                                automations = automations,
+                                automationsComputer = automationsComputer,
+                                activeComputerId = activeComputerId,
+                                firstKnownStepIndex = firstKnownStepIndex,
+                                resolvedIsCloud = resolvedIsCloud,
+                                isCloudRelay = isCloudRelay,
+                                isForkUnsupported = isForkUnsupported,
+                                canReplayQueuedNow = canReplayQueuedNow,
+                                hostNameInSentences = hostNameInSentences,
+                                effectiveModelId = effectiveModelId,
+                                effectiveEffort = effectiveEffort,
+                                activePermissionPreset = activePermissionPreset,
+                                longTextLineLimit = longTextLineLimit,
+                                draftState = draftState,
+                                dialogState = dialogState,
+                                scope = scope,
+                                onUnpinBottomFollow = { isAutoScrollPinnedToBottomState.value = false },
+                                onPinAndScrollForSend = onPinAndScrollForSend,
+                                onOpenPlanReview = onOpenPlanReview,
+                                onOpenFileDiff = onOpenFileDiff,
+                                onOpenSwarmBoard = onOpenSwarmBoard,
+                                onOpenActivityCenter = onOpenActivityCenter,
+                                onOpenConversation = onOpenConversation,
+                                onOpenAutomation = onOpenAutomation,
+                                onEditAutomation = onEditAutomation,
+                                onRetryLoadSteps = onRetryLoadSteps,
+                                onBack = onBack,
+                                onEditFailedSend = onEditFailedSend,
+                                onFork = onFork,
+                                onDispatchWaitingDecision = onDispatchWaitingDecision,
+                                renderAssistantProse = !isTrailingChrome,
+                                overrideTopGapDp = if (isTrailingChrome) 0 else null,
+                            )
+                        }
                     }
                 }
 
@@ -1016,6 +1097,7 @@ private fun ChatTimelineScrollFollowEffects(
     renderedRows: List<CascadeTimelineRow>,
     renderedRowIds: List<String>,
     renderedRowIdSet: Set<String>,
+    parentRowIdByEntryKey: Map<String, String>,
     pagingState: ChatHistoryPagingState,
     pagingSnapshot: ChatPagingDerivedSnapshot,
     turnFoldSession: ChatTurnFoldSession,
@@ -1085,6 +1167,7 @@ private fun ChatTimelineScrollFollowEffects(
     val latestHiddenPrefixCount by rememberUpdatedState(pagingSnapshot.hiddenPrefixCount)
     val latestDisplayItems by rememberUpdatedState(displayItems)
     val latestRows = rememberUpdatedState(renderedRows)
+    val latestParentRowIdByEntryKey = rememberUpdatedState(parentRowIdByEntryKey)
     val latestRenderedRowIdSet by rememberUpdatedState(renderedRowIdSet)
     val latestBodyCompleteness = rememberUpdatedState(pagingSnapshot.bodyCompleteness)
     val latestIsOccluded by rememberUpdatedState(isContentOccludedBelowComposer)
@@ -1184,8 +1267,12 @@ private fun ChatTimelineScrollFollowEffects(
     LaunchedEffect(activeCascadeId, listState, openVisibilityTracker) {
         if (openVisibilityTracker.isFullyObserved) return@LaunchedEffect
         snapshotFlow {
+            val parentMap = latestParentRowIdByEntryKey.value
             val visibleKeys = listState.layoutInfo.visibleItemsInfo
-                .mapNotNullTo(HashSet()) { it.key as? String }
+                .mapNotNullTo(HashSet()) { info ->
+                    val rawKey = info.key as? String ?: return@mapNotNullTo null
+                    parentMap[rawKey] ?: rawKey
+                }
             Triple(visibleKeys, latestRows.value, latestBodyCompleteness.value)
         }.first { (visibleKeys, rows, completeness) ->
             val stages = openVisibilityTracker.observeFrame(
@@ -1203,9 +1290,12 @@ private fun ChatTimelineScrollFollowEffects(
     LaunchedEffect(activeCascadeId, listState) {
         snapshotFlow {
             val rows = latestRows.value
+            val parentMap = latestParentRowIdByEntryKey.value
             listState.layoutInfo.visibleItemsInfo.any { visible ->
+                val rawKey = visible.key as? String
+                val mappedKey = if (rawKey != null) parentMap[rawKey] ?: rawKey else visible.key
                 rows.any {
-                    it.id == visible.key &&
+                    it.id == mappedKey &&
                         it is CascadeTimelineRow.SingleStep &&
                         it.step.hasReadableConversationText
                 }

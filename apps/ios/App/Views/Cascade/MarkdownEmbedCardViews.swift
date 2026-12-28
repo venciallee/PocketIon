@@ -165,6 +165,8 @@ internal struct MarkdownAgentEmbedCardView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appLanguage) private var lang
     @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
+    @Environment(\.antigravityOpenEmbedFullScreen) private var parentOpenEmbedFullScreen
+    @Environment(\.antigravityIsScrollingActive) private var envIsScrollingActive
     @State private var known: Known?
     @State private var didTry: Bool
     /// Set if the sign-in was the reason why there is nothing.
@@ -172,6 +174,8 @@ internal struct MarkdownAgentEmbedCardView: View {
     @State private var webViewHeight: CGFloat
     @State private var isPageReady: Bool
     @State private var didPageFail = false
+    /// Defers cold `WKWebView` instantiation while the enclosing list is actively flinging.
+    @State private var isWebViewMountReady = false
     /// Of the page itself, for the fade at its end.
     @State private var pageColor = AntigravityTheme.canvasObsidian
     @State private var fileDetail: MarkdownFileDetail?
@@ -182,6 +186,30 @@ internal struct MarkdownAgentEmbedCardView: View {
 
     private var usesZoomTransition: Bool {
         presentation != .picture && known?.resource.isImage != true
+    }
+
+    private func isParentScrollingActive() -> Bool {
+        if let envIsScrollingActive, envIsScrollingActive() {
+            return true
+        }
+        return store?.isUiBusyForPreload == true
+    }
+
+    private func openFullScreen() {
+        if let parentOpenEmbedFullScreen {
+            parentOpenEmbedFullScreen(
+                EmbedFullScreenPresentation(
+                    title: name,
+                    src: src,
+                    resolved: known?.resource,
+                    zoomSource: usesZoomTransition
+                        ? PocketIonZoomSource(id: Self.fullScreenZoomSourceID, namespace: fullScreenZoomNamespace)
+                        : nil
+                )
+            )
+        } else {
+            showsFullScreen = true
+        }
     }
 
     enum Presentation {
@@ -316,18 +344,18 @@ internal struct MarkdownAgentEmbedCardView: View {
     // MARK: Body
 
     var body: some View {
-        content
+        let base = content
             .pocketIonZoomTransitionSource(
                 id: Self.fullScreenZoomSourceID,
                 in: usesZoomTransition ? fullScreenZoomNamespace : nil
             )
-            .contextMenu { pathMenu }
             .onChange(of: src) { _, newSource in
                 known = isStreamingIncomplete ? nil : Self.known(newSource, store: store)
                 didTry = known != nil
                 webViewHeight = InlineEmbedHeightCache.height(for: Self.heightKey(newSource)) ?? 0
                 isPageReady = webViewHeight >= 40
                 didPageFail = false
+                isWebViewMountReady = false
                 fileDetail = nil
                 refusal = nil
             }
@@ -340,17 +368,31 @@ internal struct MarkdownAgentEmbedCardView: View {
                 await load()
                 await readDetail()
             }
-            .fullScreenCover(isPresented: $showsFullScreen) {
-                let modal = EmbedFullScreenModalView(title: name, src: src, resolved: known?.resource, store: store)
-                if usesZoomTransition {
-                    modal.pocketIonZoomTransitionDestination(
-                        sourceID: Self.fullScreenZoomSourceID,
-                        in: fullScreenZoomNamespace
-                    )
-                } else {
-                    modal
-                }
+
+        let withMenu = Group {
+            if !src.isEmpty, !src.isDataAddress {
+                base.contextMenu { pathMenu }
+            } else {
+                base
             }
+        }
+
+        if parentOpenEmbedFullScreen != nil {
+            withMenu
+        } else {
+            withMenu
+                .fullScreenCover(isPresented: $showsFullScreen) {
+                    let modal = EmbedFullScreenModalView(title: name, src: src, resolved: known?.resource, store: store)
+                    if usesZoomTransition {
+                        modal.pocketIonZoomTransitionDestination(
+                            sourceID: Self.fullScreenZoomSourceID,
+                            in: fullScreenZoomNamespace
+                        )
+                    } else {
+                        modal
+                    }
+                }
+        }
     }
 
     private struct LoadKey: Equatable {
@@ -421,7 +463,7 @@ internal struct MarkdownAgentEmbedCardView: View {
                         cacheKey: "embed-img:\(Self.heightKey(src)):\(data.count)",
                         binaryData: data,
                         name: name,
-                        onTap: { showsFullScreen = true }
+                        onTap: { openFullScreen() }
                     )
                     MarkdownCaption(text: name)
                 }
@@ -436,7 +478,7 @@ internal struct MarkdownAgentEmbedCardView: View {
                     maxInlineHeight: maxInlineHeight,
                     binaryData: resource.binaryData,
                     remoteURL: resource.source == .directNetwork ? URL(string: resource.uri) : nil,
-                    onTapPlay: { showsFullScreen = true }
+                    onTapPlay: { openFullScreen() }
                 )
                 MarkdownCaption(text: name)
             }
@@ -504,24 +546,54 @@ internal struct MarkdownAgentEmbedCardView: View {
                     scaleToFitWidth: true
                 )
             }
+            let remoteURL = html == nil ? URL(string: resource.uri) : nil
+            let scrollingNow = isParentScrollingActive()
+            let hasWarmWebView = SandboxedHTMLWidgetWebView.hasWarmEntry(
+                htmlContent: html,
+                remoteURL: remoteURL,
+                scaleToFitWidth: true,
+                isDarkMode: colorScheme == .dark
+            )
+            let shouldMountWebView = isWebViewMountReady || hasWarmWebView || !scrollingNow
             VStack(alignment: .leading, spacing: 0) {
-                SandboxedHTMLWidgetWebView(
-                    htmlContent: html,
-                    remoteURL: html == nil ? URL(string: resource.uri) : nil,
-                    allowInternalScroll: false,
-                    scaleToFitWidth: true,
-                    isDarkMode: colorScheme == .dark,
-                    isScrollingActive: { [weak store = store] in store?.isUiBusyForPreload == true },
-                    onSettled: { didLoad in
-                        isPageReady = didLoad
-                        didPageFail = !didLoad
-                    },
-                    onPageColor: { pageColor = $0 },
-                    measuredHeight: $webViewHeight
-                )
+                Group {
+                    if shouldMountWebView {
+                        SandboxedHTMLWidgetWebView(
+                            htmlContent: html,
+                            remoteURL: remoteURL,
+                            allowInternalScroll: false,
+                            scaleToFitWidth: true,
+                            isDarkMode: colorScheme == .dark,
+                            isScrollingActive: { isParentScrollingActive() },
+                            onSettled: { didLoad in
+                                isPageReady = didLoad
+                                didPageFail = !didLoad
+                            },
+                            onPageColor: { pageColor = $0 },
+                            measuredHeight: $webViewHeight
+                        )
+                    } else {
+                        MarkdownLoadingSurface(name: name, height: shown.height, isAnimated: false)
+                    }
+                }
                 .frame(height: shown.height)
+                .task(id: "\(Self.heightKey(src))|\(colorScheme == .dark)") {
+                    if shouldMountWebView {
+                        isWebViewMountReady = true
+                        return
+                    }
+                    for _ in 0..<8 {
+                        try? await Task.sleep(nanoseconds: 90_000_000)
+                        guard !Task.isCancelled else { return }
+                        if !isParentScrollingActive() { break }
+                    }
+                    guard !Task.isCancelled else { return }
+                    isWebViewMountReady = true
+                }
                 .overlay {
-                    if !isPageReady { MarkdownLoadingSurface(name: name, height: shown.height) }
+                    if shouldMountWebView && !isPageReady {
+                        MarkdownLoadingSurface(name: name, height: shown.height, isAnimated: !scrollingNow)
+                    }
                 }
                 .overlay(alignment: .bottom) {
                     if shown.isCut && isPageReady {
@@ -541,7 +613,7 @@ internal struct MarkdownAgentEmbedCardView: View {
                         text: name,
                         accessibilityLabel: lang.t("Expand \(name)", "展开 \(name)"),
                         accessibilityIdentifier: "embed-expand",
-                        onExpand: { showsFullScreen = true }
+                        onExpand: { openFullScreen() }
                     )
                 } else {
                     MarkdownCaption(text: name)
@@ -597,7 +669,7 @@ internal struct MarkdownAgentEmbedCardView: View {
             QuickLookDocumentLauncher(data: data, fileName: name) { openRow }
         } else {
             Button {
-                showsFullScreen = true
+                openFullScreen()
             } label: {
                 openRow
             }

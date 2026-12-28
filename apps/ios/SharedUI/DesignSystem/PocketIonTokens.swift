@@ -402,6 +402,58 @@ public enum PocketIonTypography {
         public func font(scaledSize: CGFloat) -> Font {
             .system(size: max(PocketIonTypography.minimumPointSize, scaledSize), weight: weight, design: design)
         }
+
+        #if canImport(UIKit) && os(iOS)
+        /// UIKit `UIFont.TextStyle` counterpart of `relativeTextStyle`.
+        public var uiTextStyle: UIFont.TextStyle {
+            switch self {
+            case .largeTitle: return .largeTitle
+            case .title1: return .title1
+            case .title2: return .title2
+            case .title3: return .title3
+            case .headline: return .headline
+            case .body: return .body
+            case .callout, .calloutSemibold: return .callout
+            case .subhead, .subheadSemibold: return .subheadline
+            case .footnote, .footnoteSemibold, .monoRegular: return .footnote
+            case .caption1, .caption1Bold, .monoSmall: return .caption1
+            case .caption2, .caption2Bold: return .caption2
+            }
+        }
+
+        /// UIKit `UIFont.Weight` counterpart of `weight`.
+        public var uiWeight: UIFont.Weight {
+            switch self {
+            case .largeTitle, .title1, .title2, .caption1Bold, .caption2Bold:
+                return .bold
+            case .title3, .headline, .calloutSemibold, .subheadSemibold, .footnoteSemibold:
+                return .semibold
+            case .body, .callout, .subhead, .footnote, .caption1, .caption2, .monoSmall, .monoRegular:
+                return .regular
+            }
+        }
+
+        /// Dynamic Type–aware `UIFont` sharing the exact `PocketIonTypography.Style` scale & weight SSOT.
+        public func uiFont(
+            compatibleWith traitCollection: UITraitCollection?,
+            monospacedDigits: Bool = false,
+            maxPointSize: CGFloat? = nil
+        ) -> UIFont {
+            let metrics = UIFontMetrics(forTextStyle: uiTextStyle)
+            let scaled = metrics.scaledValue(for: basePointSize, compatibleWith: traitCollection)
+            let clamped = max(
+                PocketIonTypography.minimumPointSize,
+                maxPointSize.map { min(scaled, $0) } ?? scaled
+            )
+            if design == .monospaced {
+                return .monospacedSystemFont(ofSize: clamped, weight: uiWeight)
+            }
+            if monospacedDigits {
+                return .monospacedDigitSystemFont(ofSize: clamped, weight: uiWeight)
+            }
+            return .systemFont(ofSize: clamped, weight: uiWeight)
+        }
+        #endif
     }
 }
 
