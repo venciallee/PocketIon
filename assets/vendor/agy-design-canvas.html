@@ -1699,6 +1699,190 @@ html, body {
 .comment-send-btn:hover { background: var(--ag-primary-hover); }
 .comment-send-btn:active { transform: scale(0.96); }
 
+/* Review Notes Queue Pill & Popover (Global Studio -> Native Chat Handoff) */
+.topbar-right-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.topbar-right-cluster > * {
+  pointer-events: auto;
+}
+.review-queue-pill {
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 12px;
+  border: 0.5px solid var(--ag-hairline);
+  background: var(--ag-surface-1);
+  backdrop-filter: var(--ag-glass-blur);
+  -webkit-backdrop-filter: var(--ag-glass-blur);
+  box-shadow: var(--ag-glass-shadow);
+  color: var(--ag-ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--ag-dur-fast) var(--ag-ease-out), transform var(--ag-dur-fast) var(--ag-ease-spring);
+}
+.review-queue-pill[hidden] { display: none !important; }
+.review-queue-pill:hover { background: var(--ag-surface-2); }
+.review-queue-pill:active { transform: scale(0.97); }
+.review-queue-pill[data-open="true"] {
+  border-color: rgba(59, 130, 246, 0.52);
+}
+.review-queue-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ag-accent);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.18);
+  flex-shrink: 0;
+}
+
+#review-queue-popover {
+  position: absolute;
+  top: 58px;
+  right: 16px;
+  width: 316px;
+  max-width: calc(100% - 28px);
+  max-height: min(440px, calc(100% - 136px));
+  background: rgba(28, 28, 32, 0.94);
+  backdrop-filter: saturate(190%) blur(26px);
+  -webkit-backdrop-filter: saturate(190%) blur(26px);
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 18px 42px rgba(0, 0, 0, 0.52),
+    0 2px 8px rgba(0, 0, 0, 0.28),
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.16);
+  border-radius: 14px;
+  padding: 11px 12px 10px;
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+  z-index: var(--z-comment-popover);
+  pointer-events: auto;
+  transform-origin: top right;
+}
+[data-theme="light"] #review-queue-popover {
+  background: rgba(255, 255, 255, 0.95);
+  border-color: rgba(0, 0, 0, 0.10);
+  box-shadow:
+    0 16px 38px rgba(0, 0, 0, 0.14),
+    0 2px 8px rgba(0, 0, 0, 0.06),
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.92);
+}
+#review-queue-popover[data-open="true"] {
+  display: flex;
+  animation: ag-spring-pop var(--ag-dur-med) var(--ag-ease-spring) both;
+}
+.rq-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.rq-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ag-ink);
+}
+.rq-origin {
+  font-size: 11px;
+  color: var(--ag-ink-secondary);
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--ag-surface-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rq-origin[hidden] { display: none; }
+.rq-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  max-height: 270px;
+  padding-right: 2px;
+}
+.rq-item {
+  border-radius: 10px;
+  background: var(--ag-surface-2);
+  padding: 8px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+  transition: background-color var(--ag-dur-fast) var(--ag-ease-out);
+}
+.rq-item:hover { background: var(--ag-surface-3); }
+.rq-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.rq-item-target {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ag-ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.rq-item-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.rq-mini-btn {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ag-ink-muted);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  font-size: 12px;
+  transition: background-color var(--ag-dur-fast) ease, color var(--ag-dur-fast) ease;
+}
+.rq-mini-btn:hover { background: var(--ag-surface-1); color: var(--ag-ink); }
+.rq-mini-btn.danger:hover { color: var(--ag-danger); }
+.rq-item-text {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ag-ink);
+  word-break: break-word;
+}
+.rq-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+}
+.rq-footer .comment-send-btn {
+  margin-left: auto;
+}
+.rq-hint {
+  font-size: 11px;
+  color: var(--ag-ink-muted);
+}
+.rq-hint[hidden] { display: none; }
+
 /* Crash / Offline Retry Banner */
 #canvas-error-banner {
   position: absolute;
@@ -4146,19 +4330,26 @@ html, body {
           <span class="canvas-only populated-only" id="sync-pill" data-status="saved" hidden>Saved</span>
         </div>
 
-        <div class="glass-pill">
-          <button class="tb-btn tb-icon-btn canvas-only populated-only" id="btn-top-play" data-tip="Play & Focus" aria-label="Play Prototype">
-            <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.75 5.45C6.75 4.55 7.72 4 8.5 4.46l6.65 4.49c.73.49.73 1.61 0 2.1L8.5 15.54c-.78.46-1.75-.09-1.75-.99V5.45Z" fill="currentColor" fill-opacity="0.16"/></svg>
+        <div class="topbar-right-cluster">
+          <button type="button" class="review-queue-pill canvas-only populated-only" id="review-queue-pill" data-open="false" hidden title="Queued Review Notes">
+            <span class="review-queue-dot" aria-hidden="true"></span>
+            <span id="review-queue-pill-label">0 notes</span>
           </button>
-          <button class="tb-btn tb-icon-btn canvas-only populated-only" id="btn-top-tweaks" data-tip="Live Tweaks" aria-label="Live Tweaks">
-            <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" aria-hidden="true"><path d="M3.5 6.5h3.2M11.3 6.5h5.2"/><circle cx="9" cy="6.5" r="2.1" fill="currentColor" fill-opacity="0.18"/><path d="M3.5 13.5h6.2M14.3 13.5h2.2"/><circle cx="12" cy="13.5" r="2.1" fill="currentColor" fill-opacity="0.18"/></svg>
-          </button>
-          <button class="tb-btn tb-icon-btn canvas-only populated-only" id="btn-top-share" data-tip="Share & Export" aria-label="Share and Export">
-            <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="8.75" width="13" height="7.75" rx="2" fill="currentColor" fill-opacity="0.12" stroke="none"/><path d="M10 12.25V3.75"/><path d="M6.75 6.75 10 3.5l3.25 3.25"/><path d="M6.25 8.75H5.5a2 2 0 0 0-2 2v3.75a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-3.75a2 2 0 0 0-2-2h-.75"/></svg>
-          </button>
-          <button class="tb-btn tb-icon-btn" id="btn-top-more" data-tip="More" aria-label="More Actions">
-            <svg width="16" height="16" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><circle cx="4.75" cy="10" r="1.25"/><circle cx="10" cy="10" r="1.25"/><circle cx="15.25" cy="10" r="1.25"/></svg>
-          </button>
+
+          <div class="glass-pill">
+            <button class="tb-btn tb-icon-btn canvas-only populated-only" id="btn-top-play" data-tip="Play & Focus" aria-label="Play Prototype">
+              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.75 5.45C6.75 4.55 7.72 4 8.5 4.46l6.65 4.49c.73.49.73 1.61 0 2.1L8.5 15.54c-.78.46-1.75-.09-1.75-.99V5.45Z" fill="currentColor" fill-opacity="0.16"/></svg>
+            </button>
+            <button class="tb-btn tb-icon-btn canvas-only populated-only" id="btn-top-tweaks" data-tip="Live Tweaks" aria-label="Live Tweaks">
+              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" aria-hidden="true"><path d="M3.5 6.5h3.2M11.3 6.5h5.2"/><circle cx="9" cy="6.5" r="2.1" fill="currentColor" fill-opacity="0.18"/><path d="M3.5 13.5h6.2M14.3 13.5h2.2"/><circle cx="12" cy="13.5" r="2.1" fill="currentColor" fill-opacity="0.18"/></svg>
+            </button>
+            <button class="tb-btn tb-icon-btn canvas-only populated-only" id="btn-top-share" data-tip="Share & Export" aria-label="Share and Export">
+              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="8.75" width="13" height="7.75" rx="2" fill="currentColor" fill-opacity="0.12" stroke="none"/><path d="M10 12.25V3.75"/><path d="M6.75 6.75 10 3.5l3.25 3.25"/><path d="M6.25 8.75H5.5a2 2 0 0 0-2 2v3.75a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-3.75a2 2 0 0 0-2-2h-.75"/></svg>
+            </button>
+            <button class="tb-btn tb-icon-btn" id="btn-top-more" data-tip="More" aria-label="More Actions">
+              <svg width="16" height="16" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><circle cx="4.75" cy="10" r="1.25"/><circle cx="10" cy="10" r="1.25"/><circle cx="15.25" cy="10" r="1.25"/></svg>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -4291,6 +4482,24 @@ html, body {
                 <span class="comment-kbd-hint" aria-hidden="true">⌘↵</span>
                 <button type="button" class="comment-send-btn" id="btn-comment-send">Send</button>
               </div>
+            </div>
+          </div>
+
+          <!-- Queued Studio Review Notes Popover (Batch Review -> Native Chat Handoff) -->
+          <div id="review-queue-popover" data-open="false" role="dialog" aria-label="Review Notes Queue">
+            <div class="rq-header">
+              <div class="rq-title-wrap">
+                <span class="review-queue-dot" aria-hidden="true"></span>
+                <strong id="review-queue-title">Review Notes</strong>
+              </div>
+              <button type="button" class="comment-close-btn" id="btn-review-queue-close" aria-label="Close review notes">×</button>
+            </div>
+            <div id="review-queue-origin" class="rq-origin" hidden></div>
+            <div id="review-queue-list" class="rq-list"></div>
+            <div class="rq-footer">
+              <button type="button" class="comment-note-btn" id="btn-review-copy-all">Copy all</button>
+              <span class="rq-hint" id="review-queue-hint" hidden>Auto-attaches in Chat</span>
+              <button type="button" class="comment-send-btn" id="btn-review-send-all">Send all</button>
             </div>
           </div>
 
@@ -6441,11 +6650,29 @@ class AgMiniprogramFrame extends (typeof HTMLElement !== 'undefined' ? HTMLEleme
     this._render();
   }
 
+  _resolveSurfaceMode() {
+    const own = this.getAttribute('data-surface-mode');
+    if (own === 'dark' || own === 'light') return own;
+    const theme = this.getAttribute('theme');
+    if (theme === 'dark' || theme === 'light') return theme;
+    if (typeof this.closest === 'function') {
+      const ancestor = this.closest('[data-surface-mode]');
+      const ancMode = ancestor?.getAttribute?.('data-surface-mode');
+      if (ancMode === 'dark' || ancMode === 'light') return ancMode;
+    }
+    if (typeof this.getRootNode === 'function') {
+      const root = this.getRootNode();
+      const hostMode = root?.host?.getAttribute?.('data-surface-mode');
+      if (hostMode === 'dark' || hostMode === 'light') return hostMode;
+    }
+    return 'light';
+  }
+
   _syncSurfaceMode() {
     if (!this.getAttribute('data-surface-mode')) {
-      const theme = this.getAttribute('theme');
-      if (theme === 'dark' || theme === 'light') {
-        this.setAttribute('data-surface-mode', theme);
+      const resolved = this._resolveSurfaceMode();
+      if (resolved === 'dark' || resolved === 'light') {
+        this.setAttribute('data-surface-mode', resolved);
       }
     }
   }
@@ -6489,7 +6716,8 @@ class AgMiniprogramFrame extends (typeof HTMLElement !== 'undefined' ? HTMLEleme
   _render() {
     if (!this._root) return;
     const m = this._getMetrics();
-    const dark = (this.getAttribute('data-surface-mode') || this.getAttribute('theme')) === 'dark';
+    const resolvedMode = this._resolveSurfaceMode();
+    const dark = resolvedMode === 'dark';
     const title = this.getAttribute('title') || 'MiniProgram';
     const isCustomNav = this.getAttribute('nav-style') === 'custom';
     const showBack = this.getAttribute('show-back') === 'true';
@@ -9029,7 +9257,7 @@ const {
 const { STRTree } = __agReq("./rtree.js");
 const { SharedThreePlane } = __agReq("./three-plane.js");
 const { ChromeController } = __agReq("./ue/chrome-controller.js");
-const { copyTextToClipboard, formatElementDisplayName } = __agReq("./ue/dom-utils.js");
+const { copyTextToClipboard, escapeHtml, escapeHtmlAttr, formatElementDisplayName } = __agReq("./ue/dom-utils.js");
 const { InspectorPanelController } = __agReq("./ue/inspector-panel.js");
 const { detectPreferredTheme, EMPTY_ARTBOARD_PRESETS } = __agReq("./ue/presets.js");
 const { normalizeHubProject, ProjectsHubController } = __agReq("./ue/projects-hub-controller.js");
@@ -9096,6 +9324,8 @@ class AntigravityCanvasApp {
                    selfSupersededHashes = new Set        ();
                    pendingArrivalBoardIds = new Set        ();
                    arrivalPulseTimers = new Map                                       ();
+          lastModelContextSignature = '';
+          selectedElementContextBlock                           = null;
 
           viewportSize               = { w: 1200, h: 800 };
           isMobileLayout = false;
@@ -9257,6 +9487,9 @@ class AntigravityCanvasApp {
         if (this.persistence.getPendingCount() > 0) return;
         void this.reloadWorkspaceManifest();
       },
+      onCommentsSynced: (comments) => {
+        this.applySharedAssets({ comments });
+      },
       onLoadError: (detail) => this.mobileUi.showErrorBanner(detail),
       onLoadRecovered: () => this.mobileUi.hideErrorBanner(),
     });
@@ -9365,7 +9598,7 @@ class AntigravityCanvasApp {
         }
         this.chrome.showToast(`Pack: ${packId}`);
       },
-      onToggleTheme: () => this.applyTheme(this.surfaceMode === 'dark' ? 'light' : 'dark'),
+      onToggleTheme: () => this.applyTheme(this.surfaceMode === 'dark' ? 'light' : 'dark', 'user'),
       onUndo: () => this.opEngine.performUndo(),
       onRedo: () => this.opEngine.performRedo(),
       onZoomStep: (factor) => {
@@ -9462,7 +9695,7 @@ class AntigravityCanvasApp {
       getSurfaceMode: () => this.surfaceMode,
       getUndoCount: () => this.undoRedo.getUndoCount(),
       getRedoCount: () => this.undoRedo.getRedoCount(),
-      onToggleTheme: () => this.applyTheme(this.surfaceMode === 'dark' ? 'light' : 'dark'),
+      onToggleTheme: () => this.applyTheme(this.surfaceMode === 'dark' ? 'light' : 'dark', 'user'),
       onToggleLayers: () => {
         if (this.isMobileLayout) {
           this.mobileUi.openHalfSheet('pages');
@@ -9629,6 +9862,51 @@ class AntigravityCanvasApp {
       { signal: this.ac.signal },
     );
 
+    document.getElementById('review-queue-pill')?.addEventListener(
+      'click',
+      () => this.toggleReviewQueuePopover(),
+      { signal: this.ac.signal },
+    );
+    document.getElementById('btn-review-queue-close')?.addEventListener(
+      'click',
+      () => this.toggleReviewQueuePopover(false),
+      { signal: this.ac.signal },
+    );
+    document.getElementById('btn-review-copy-all')?.addEventListener(
+      'click',
+      () => void this.copyAllReviewNotes(),
+      { signal: this.ac.signal },
+    );
+    document.getElementById('btn-review-send-all')?.addEventListener(
+      'click',
+      () => void this.sendAllCommentsToAgent(),
+      { signal: this.ac.signal },
+    );
+    document.getElementById('review-queue-list')?.addEventListener(
+      'click',
+      (ev) => {
+        const target = ev.target                      ;
+        if (!target) return;
+        const resolveBtn = target.closest             ('[data-rq-resolve]');
+        if (resolveBtn?.dataset.rqResolve) {
+          ev.stopPropagation();
+          this.resolveCommentThread(resolveBtn.dataset.rqResolve, true);
+          return;
+        }
+        const delBtn = target.closest             ('[data-rq-delete]');
+        if (delBtn?.dataset.rqDelete) {
+          ev.stopPropagation();
+          this.deleteCommentThread(delBtn.dataset.rqDelete);
+          return;
+        }
+        const row = target.closest             ('[data-rq-thread]');
+        if (row?.dataset.rqThread) {
+          this.focusCommentThread(row.dataset.rqThread);
+        }
+      },
+      { signal: this.ac.signal },
+    );
+
     const diffEl = document.getElementById('diff-overlay');
     if (diffEl) {
       this.diffView = new DiffViewCtrl(diffEl, {
@@ -9702,9 +9980,10 @@ class AntigravityCanvasApp {
    * Strict mutual exclusion across all floating overlays so 2-3 popovers/bars
    * never stack vertically on narrow Desktop side panes or mobile viewports.
    */
-          closeAllPopovers(except                                                    )       {
+          closeAllPopovers(except                                                               )       {
     if (except !== 'ask') this.chrome.toggleAskPopover(false);
     if (except !== 'comment') this.closeCommentPopover();
+    if (except !== 'review') this.toggleReviewQueuePopover(false);
     if (except !== 'sheet') this.mobileUi.closeHalfSheet();
     if (except !== 'context') {
       this.mobileUi.closeContextPropPopover();
@@ -9996,6 +10275,8 @@ class AntigravityCanvasApp {
         if (t && typeof t === 'object' && t.anchor) this.comments.set(id, t);
       }
       this.mobileUi.refreshOpenSheet();
+      this.syncReviewQueueUi();
+      this.syncModelContextState();
       changed = true;
     }
     if (changed) {
@@ -10243,6 +10524,46 @@ class AntigravityCanvasApp {
       tweaks: sc.tweaks,
       comments: sc.comments,
     });
+    if (!sc.comments && Array.isArray((sc                           ).unresolvedComments)) {
+      const rawOpen = (sc     
+                                    
+                      
+                           
+                               
+                        
+                        
+                             
+           
+       ).unresolvedComments;
+      if (Array.isArray(rawOpen)) {
+        this.comments.clear();
+        for (const item of rawOpen) {
+          if (!item?.id || !item.boardId || !item.text) continue;
+          this.comments.set(item.id, {
+            id: item.id,
+            anchor: {
+              boardId: item.boardId,
+              screenLabel: item.screenLabel || this.manifest.boards[item.boardId]?.label || item.boardId,
+              ueId: item.ueId || `board_${item.boardId}`,
+              astPath: 'root[0]',
+              fingerprint: { tag: 'div', relRect: [0, 0, 1, 1] },
+            },
+            relX: 0.5,
+            relY: 0.5,
+            text: item.text,
+            resolved: false,
+            createdAt: item.createdAt || new Date().toISOString(),
+            updatedAt: item.createdAt || new Date().toISOString(),
+            replies: [],
+          });
+        }
+        this.syncReviewQueueUi();
+        this.syncModelContextState();
+      }
+    } else {
+      this.syncReviewQueueUi();
+      this.syncModelContextState();
+    }
 
     for (const [bid, nextB] of Object.entries(this.manifest.boards)) {
       const oldB = prevBoards[bid];
@@ -10369,14 +10690,18 @@ class AntigravityCanvasApp {
     this.chrome.syncToolButtons(tool);
   }
 
-          applyTheme(theme                  )       {
+          applyTheme(theme                  , source                  = 'host')       {
     this.surfaceMode = theme;
     document.documentElement.setAttribute('data-theme', theme);
     document.documentElement.setAttribute('data-surface-mode', theme);
     document.documentElement.style.colorScheme = theme;
     const appEl = document.getElementById('app');
     if (appEl) appEl.dataset.theme = theme;
-    this.boardMounter.setSurfaceMode(theme);
+    // Only apply preview surface-mode override to mounted boards when the user explicitly
+    // clicks the theme toggle in Canvas/Tweaks; never let the dark IDE shell invert light boards.
+    if (source === 'user') {
+      this.boardMounter.setUserSurfaceModeOverride(theme);
+    }
     this.chrome.syncSurfaceModeButton();
     this.projectsHub?.syncThemeButton();
     this.scheduleRender();
@@ -10417,10 +10742,12 @@ class AntigravityCanvasApp {
           rect,
           styleSummary: `board=${board.w}x${board.h}; platform=${board.platform}`,
         });
-        const projBlock = this.buildActiveProjectContextBlock();
-        const blocks                      = projBlock ? [projBlock, block] : [block];
-        void this.bridge.updateModelContext(blocks).catch(() => {});
+        this.selectedElementContextBlock = block;
+        this.syncModelContextState();
       }
+    } else {
+      this.selectedElementContextBlock = null;
+      this.syncModelContextState();
     }
   }
 
@@ -10607,6 +10934,8 @@ class AntigravityCanvasApp {
     if (input) input.value = '';
     this.closeCommentPopover();
     this.syncLibraryData();
+    this.syncReviewQueueUi();
+    this.syncModelContextState();
     this.scheduleRender();
 
     if (sendToAgent) {
@@ -10625,24 +10954,227 @@ class AntigravityCanvasApp {
     }
   }
 
-          async sendAllCommentsToAgent()                {
-    const open = Array.from(this.comments.values()).filter((c) => !c.resolved);
-    if (open.length === 0) return;
+          formatReviewNotesBatchPrompt(open                       )         {
+    const projectLabel = this.manifest.title || 'Active Design Project';
     const lines = open.map(
-      (c, i) => `${i + 1}. [${c.anchor.screenLabel} · ${formatElementDisplayName(c.anchor.ueId)} (${c.anchor.ueId})]: ${c.text}`,
+      (c, i) =>
+        `${i + 1}. [${c.anchor.screenLabel} · ${formatElementDisplayName(c.anchor.ueId)} (${c.anchor.ueId}, threadId: ${c.id})]: ${c.text}`,
     );
-    const batchPrompt = `Apply these ${open.length} design review notes to the active boards:\n${lines.join('\n')}`;
+    return [
+      `Apply these ${open.length} Design Studio review note(s) in project "${projectLabel}"${this.activeWorkspaceRoot ? ` (workspaceRoot: ${this.activeWorkspaceRoot})` : ''}, then call design_resolve_comments:`,
+      ...lines,
+    ].join('\n');
+  }
+
+          async copyAllReviewNotes()                {
+    const open = this.getOpenReviewComments();
+    if (open.length === 0) return;
+    const prompt = this.formatReviewNotesBatchPrompt(open);
+    const ok = await copyTextToClipboard(prompt);
+    this.chrome.showToast(
+      ok
+        ? `Copied ${open.length} review ${open.length === 1 ? 'note' : 'notes'} for Chat`
+        : 'Unable to copy review notes',
+      3000,
+    );
+  }
+
+          async sendAllCommentsToAgent()                {
+    const open = this.getOpenReviewComments();
+    if (open.length === 0) return;
+    const batchPrompt = this.formatReviewNotesBatchPrompt(open);
+    this.toggleReviewQueuePopover(false);
     if (this.bridge.canSendMessage()) {
       await this.handlePromptAgent(batchPrompt);
     } else {
+      if (this.activeWorkspaceRoot) {
+        const activeProj = this.hubProjects.find((p) => p.rootPath === this.activeWorkspaceRoot);
+        await this.bindActiveProjectToChat({
+          title: activeProj?.title || this.manifest.title || 'Design Project',
+          rootPath: this.activeWorkspaceRoot,
+          boardCount: Object.keys(this.manifest.boards).length,
+        });
+      }
       const ok = await copyTextToClipboard(batchPrompt);
       this.chrome.showToast(
         ok
-          ? `Copied ${open.length} review notes — paste into Antigravity chat`
-          : 'Open /design in a chat side pane to send review notes live',
-        3600,
+          ? `Copied ${open.length} notes & bound project — switch to Chat and paste or ask Agent to fix`
+          : 'Project bound — switch to Chat and ask Agent to apply your review notes',
+        3800,
       );
     }
+  }
+
+          getOpenReviewComments()                        {
+    return Array.from(this.comments.values())
+      .filter((c) => !c.resolved)
+      .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
+  }
+
+          buildUnresolvedCommentsContextBlock()                           {
+    const open = this.getOpenReviewComments();
+    if (open.length === 0) return null;
+    const projectLabel = this.manifest.title || 'Design Project';
+    const items = open.slice(0, 12).map(
+      (c, idx) =>
+        `${idx + 1}. threadId=${c.id} board=${c.anchor.boardId} ("${c.anchor.screenLabel}") ueId=${c.anchor.ueId}: ${c.text}`,
+    );
+    return {
+      type: 'text',
+      text: [
+        '<studio-review-notes>',
+        `project: ${projectLabel}`,
+        ...(this.activeWorkspaceRoot ? [`workspaceRoot: ${this.activeWorkspaceRoot}`] : []),
+        `count: ${open.length}`,
+        'instruction: Address each review note on its board/ueId and call design_resolve_comments when done.',
+        ...items,
+        '</studio-review-notes>',
+      ].join('\n'),
+      _meta: {
+        'com.google.antigravity/ui': {
+          label: `Review notes (${open.length}) · ${projectLabel}`,
+          description: open.slice(0, 2).map((c) => c.text).join(' · '),
+          group: { label: 'Studio Review Notes' },
+        },
+      },
+    };
+  }
+
+          syncModelContextState(projectOverride    
+                  
+                     
+                       
+   )       {
+    if (!this.bridge.canUpdateModelContext()) return;
+    const blocks                      = [];
+    const projBlock = this.buildActiveProjectContextBlock(projectOverride);
+    if (projBlock) blocks.push(projBlock);
+    const notesBlock = this.buildUnresolvedCommentsContextBlock();
+    if (notesBlock) blocks.push(notesBlock);
+    if (this.selectedElementContextBlock) blocks.push(this.selectedElementContextBlock);
+    const sig = blocks.map((b) => b.text).join('\n---\n');
+    if (sig === this.lastModelContextSignature) return;
+    this.lastModelContextSignature = sig;
+    void this.bridge.updateModelContext(blocks).catch(() => {});
+  }
+
+          syncReviewQueueUi()       {
+    const open = this.getOpenReviewComments();
+    const pill = document.getElementById('review-queue-pill');
+    const pillLabel = document.getElementById('review-queue-pill-label');
+    const pop = document.getElementById('review-queue-popover');
+    const titleEl = document.getElementById('review-queue-title');
+    const originEl = document.getElementById('review-queue-origin');
+    const listEl = document.getElementById('review-queue-list');
+    const sendBtn = document.getElementById('btn-review-send-all');
+    const copyBtn = document.getElementById('btn-review-copy-all');
+
+    if (pill) {
+      pill.hidden = open.length === 0;
+      if (open.length === 0 && pop) {
+        pop.dataset.open = 'false';
+        pill.dataset.open = 'false';
+      }
+    }
+    if (pillLabel) {
+      pillLabel.textContent = `${open.length} ${open.length === 1 ? 'note' : 'notes'}`;
+    }
+    if (titleEl) {
+      titleEl.textContent = `Review Notes (${open.length})`;
+    }
+    if (originEl) {
+      const activeProj = this.hubProjects.find((p) => p.rootPath === this.activeWorkspaceRoot);
+      const originLabel = activeProj?.lastConversationTitle || activeProj?.lastConversationId;
+      if (originLabel) {
+        originEl.textContent = `Origin chat: ${originLabel}`;
+        originEl.hidden = false;
+      } else {
+        originEl.hidden = true;
+      }
+    }
+    if (sendBtn) {
+      sendBtn.textContent = this.bridge.canSendMessage()
+        ? `Send all (${open.length})`
+        : `Bind & copy (${open.length})`;
+    }
+    if (copyBtn) {
+      copyBtn.style.display = this.bridge.canSendMessage() ? '' : 'none';
+    }
+    const hintEl = document.getElementById('review-queue-hint');
+    if (hintEl) {
+      hintEl.hidden = this.bridge.canSendMessage();
+    }
+    if (listEl) {
+      listEl.innerHTML = open
+        .map((c) => {
+          const target = `${c.anchor.screenLabel} › ${formatElementDisplayName(c.anchor.ueId)}`;
+          return `<div class="rq-item" data-rq-thread="${escapeHtmlAttr(c.id)}">
+            <div class="rq-item-top">
+              <span class="rq-item-target" title="${escapeHtmlAttr(target)}">${escapeHtml(target)}</span>
+              <span class="rq-item-actions">
+                <button type="button" class="rq-mini-btn" data-rq-resolve="${escapeHtmlAttr(c.id)}" title="Mark resolved" aria-label="Mark resolved">✓</button>
+                <button type="button" class="rq-mini-btn danger" data-rq-delete="${escapeHtmlAttr(c.id)}" title="Delete note" aria-label="Delete note">×</button>
+              </span>
+            </div>
+            <div class="rq-item-text">${escapeHtml(c.text)}</div>
+          </div>`;
+        })
+        .join('');
+    }
+  }
+
+          toggleReviewQueuePopover(force          )       {
+    const pop = document.getElementById('review-queue-popover');
+    const pill = document.getElementById('review-queue-pill');
+    if (!pop || !pill) return;
+    const isOpen = pop.dataset.open === 'true';
+    const next = force ?? !isOpen;
+    if (next) {
+      this.closeAllPopovers('review');
+      this.syncReviewQueueUi();
+    }
+    pop.dataset.open = String(next);
+    pill.dataset.open = String(next);
+  }
+
+          resolveCommentThread(threadId        , resolved         )       {
+    const thread = this.comments.get(threadId);
+    if (!thread) return;
+    thread.resolved = resolved;
+    thread.updatedAt = new Date().toISOString();
+    this.persistence.enqueue(
+      [{ opId: createOpId('cmt'), type: 'comment.resolve', boardId: thread.anchor.boardId, payload: { threadId, resolved }, inverse: { threadId, resolved: !resolved } }],
+      'immediate',
+    );
+    this.syncLibraryData();
+    this.syncReviewQueueUi();
+    this.syncModelContextState();
+    this.scheduleRender();
+    this.chrome.showToast(resolved ? 'Marked note resolved' : 'Reopened note', 2000);
+  }
+
+          deleteCommentThread(threadId        )       {
+    const thread = this.comments.get(threadId);
+    if (!thread) return;
+    this.comments.delete(threadId);
+    this.persistence.enqueue(
+      [{ opId: createOpId('cmt'), type: 'comment.delete', boardId: thread.anchor.boardId, payload: { threadId }, inverse: { thread } }],
+      'immediate',
+    );
+    this.syncLibraryData();
+    this.syncReviewQueueUi();
+    this.syncModelContextState();
+    this.scheduleRender();
+    this.chrome.showToast('Deleted review note', 2000);
+  }
+
+          focusCommentThread(threadId        )       {
+    const thread = this.comments.get(threadId);
+    if (!thread) return;
+    this.toggleReviewQueuePopover(false);
+    const board = this.manifest.boards[thread.anchor.boardId];
+    if (board) this.panToBoard(board);
+    this.selectBoard(thread.anchor.boardId, thread.anchor.ueId);
   }
 
           formatPromptWithContext(prompt        )         {
@@ -10884,16 +11416,14 @@ class AntigravityCanvasApp {
       }
     }
     if (this.bridge.canUpdateModelContext()) {
-      const block = this.buildActiveProjectContextBlock({
+      this.syncModelContextState({
         title: project.title,
         rootPath: project.rootPath,
         boardCount: project.boardCount ?? Object.keys(this.manifest.boards).length,
       });
-      if (block) {
-        void this.bridge.updateModelContext([block]).catch(() => {});
-      }
     }
     this.syncTopbarProjectLabel();
+    this.syncReviewQueueUi();
     if (opts?.toast) {
       this.chrome.showToast(`Bound "${project.title}" to Chat`, 2800);
     }
@@ -12326,7 +12856,105 @@ const {
                              
                                 
                            
+                                                                                     
+                                       
+                                                                                                 
+                                        
+                                                                                                   
+                      
+                          
  
+
+const DEVICE_FRAME_TAG_SELECTOR = 'ag-miniprogram-frame, ag-ios-frame, ag-android-frame, ag-window-frame';
+
+/**
+ * Computes WCAG relative luminance (0 = pure black, 1 = pure white) for common CSS color formats
+ * (`#RGB`, `#RRGGBB`, `#RRGGBBAA`, `rgb(...)`, `rgba(...)`, and `white`/`black` keywords).
+ * Returns `null` if the string cannot be parsed into an opaque/semi-opaque RGB color.
+ */
+function computeCssColorLuminance(rawColor                )                {
+  if (!rawColor || typeof rawColor !== 'string') return null;
+  const trimmed = rawColor.trim().toLowerCase();
+  if (!trimmed || trimmed === 'transparent') return null;
+  if (trimmed === 'white') return 1;
+  if (trimmed === 'black') return 0;
+
+  let r        ;
+  let g        ;
+  let b        ;
+
+  const hex3 = /^#([0-9a-f]{3})$/.exec(trimmed);
+  const hex6 = /^#([0-9a-f]{6})(?:[0-9a-f]{2})?$/.exec(trimmed);
+  const rgbMatch = /^rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/.exec(
+    trimmed,
+  );
+
+  if (hex3?.[1]) {
+    r = Number.parseInt(hex3[1][0]  + hex3[1][0] , 16) / 255;
+    g = Number.parseInt(hex3[1][1]  + hex3[1][1] , 16) / 255;
+    b = Number.parseInt(hex3[1][2]  + hex3[1][2] , 16) / 255;
+  } else if (hex6?.[1]) {
+    r = Number.parseInt(hex6[1].slice(0, 2), 16) / 255;
+    g = Number.parseInt(hex6[1].slice(2, 4), 16) / 255;
+    b = Number.parseInt(hex6[1].slice(4, 6), 16) / 255;
+  } else if (rgbMatch) {
+    const alphaRaw = rgbMatch[4];
+    if (alphaRaw !== undefined) {
+      const alpha = alphaRaw.endsWith('%')
+        ? Number.parseFloat(alphaRaw) / 100
+        : Number.parseFloat(alphaRaw);
+      if (Number.isFinite(alpha) && alpha <= 0.01) return null;
+    }
+    r = Math.max(0, Math.min(255, Number.parseFloat(rgbMatch[1] ))) / 255;
+    g = Math.max(0, Math.min(255, Number.parseFloat(rgbMatch[2] ))) / 255;
+    b = Math.max(0, Math.min(255, Number.parseFloat(rgbMatch[3] ))) / 255;
+  } else {
+    return null;
+  }
+
+  const toLinear = (c        ) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+}
+
+/**
+ * Resolves a board's intended surface mode WITHOUT letting the IDE's dark/light shell invert it.
+ * Priority:
+ *  1. Explicit user preview override (only when user clicked the preview theme toggle in Canvas/Tweaks)
+ *  2. Explicit `data-surface-mode="light|dark"` (or device-frame `theme`/`appearance`) in board HTML
+ *  3. Explicit `board.surfaceMode` in manifest
+ *  4. `board.dominantBg` relative luminance (`< 0.4` => `'dark'`, else `'light'`)
+ *  5. Fallback `'light'`
+ */
+function resolveBoardSurfaceMode(
+  board                                                       ,
+  html         ,
+  userOverride                          ,
+)                   {
+  if (userOverride === 'light' || userOverride === 'dark') {
+    return userOverride;
+  }
+  if (typeof html === 'string' && html.length > 0) {
+    const explicitMode = /\bdata-surface-mode\s*=\s*["'](light|dark)["']/i.exec(html);
+    if (explicitMode?.[1]) {
+      return explicitMode[1].toLowerCase() === 'dark' ? 'dark' : 'light';
+    }
+    const frameMode =
+      /<ag-(?:ios|android|miniprogram|window)-frame\b[^>]*\b(?:theme|appearance)\s*=\s*["'](light|dark)["']/i.exec(
+        html,
+      );
+    if (frameMode?.[1]) {
+      return frameMode[1].toLowerCase() === 'dark' ? 'dark' : 'light';
+    }
+  }
+  if (board.surfaceMode === 'light' || board.surfaceMode === 'dark') {
+    return board.surfaceMode;
+  }
+  const lum = computeCssColorLuminance(board.dominantBg);
+  if (lum !== null) {
+    return lum < 0.4 ? 'dark' : 'light';
+  }
+  return 'light';
+}
 
                                    
                             
@@ -12380,6 +13008,7 @@ class BoardMounter {
           tokensCss = '';
           packCss = '';
           tweaksCss = '';
+          userSurfaceModeOverride                          = null;
 
   // Shared singleton CSSStyleSheets reused across ALL mounted Shadow DOM artboards
                    sharedBaseSheet                      ;
@@ -12583,12 +13212,15 @@ class BoardMounter {
     hostEl.className = 'artboard-host';
     hostEl.dataset.boardId = board.id;
     const isDeviceFramed = /<ag-(?:ios|android|miniprogram|window)-frame\b/i.test(cached.html);
+    const naturalSurfaceMode = resolveBoardSurfaceMode(board, cached.html, null);
+    const resolvedSurfaceMode = this.userSurfaceModeOverride ?? naturalSurfaceMode;
     if (isDeviceFramed) {
       hostEl.dataset.framed = 'true';
-    } else if (board.dominantBg && this.host.getSurfaceMode() !== 'dark') {
+    } else if (board.dominantBg && !this.userSurfaceModeOverride) {
       hostEl.style.background = board.dominantBg;
     }
-    hostEl.setAttribute('data-surface-mode', this.host.getSurfaceMode());
+    hostEl.setAttribute('data-surface-mode', resolvedSurfaceMode);
+    hostEl.dataset.naturalSurfaceMode = naturalSurfaceMode;
     hostEl.style.width = `${board.w}px`;
     hostEl.style.height = `${board.h}px`;
     hostEl.style.transform = `translate3d(${board.x}px, ${board.y}px, 0)`;
@@ -12653,6 +13285,7 @@ class BoardMounter {
     const contentWrap = document.createElement('div');
     contentWrap.style.cssText = 'width:100%;height:100%;position:relative;';
     contentWrap.innerHTML = cached.html;
+    this.syncFrameElementsSurfaceMode(contentWrap, resolvedSurfaceMode, Boolean(this.userSurfaceModeOverride));
     shadow.appendChild(contentWrap);
 
     if (!usedAdopted) {
@@ -12679,6 +13312,10 @@ class BoardMounter {
       layers,
       localRectsByUeId,
       lockedUeIds,
+      naturalSurfaceMode,
+      resolvedSurfaceMode,
+      dominantBg: board.dominantBg,
+      isDeviceFramed,
     };
 
     this.mountedBoards.set(board.id, record);
@@ -12718,9 +13355,62 @@ class BoardMounter {
     mounted.hostEl.style.transform = `translate3d(${x}px, ${y}px, 0)`;
   }
 
-         setSurfaceMode(theme                  )       {
+  /**
+   * Explicitly override mounted boards' preview surface mode (ONLY when the user clicks
+   * a preview-theme switch inside Canvas/Tweaks; pass `null` to restore each board's natural mode).
+   */
+         setUserSurfaceModeOverride(theme                         )       {
+    this.userSurfaceModeOverride = theme;
     for (const m of this.mountedBoards.values()) {
-      m.hostEl.setAttribute('data-surface-mode', theme);
+      const nextMode = theme ?? m.naturalSurfaceMode;
+      m.resolvedSurfaceMode = nextMode;
+      m.hostEl.setAttribute('data-surface-mode', nextMode);
+      if (!m.isDeviceFramed) {
+        if (!theme && m.dominantBg) {
+          m.hostEl.style.background = m.dominantBg;
+        } else if (theme && theme !== m.naturalSurfaceMode) {
+          m.hostEl.style.background = '';
+        } else if (m.dominantBg) {
+          m.hostEl.style.background = m.dominantBg;
+        }
+      }
+      this.syncFrameElementsSurfaceMode(m.shadow, nextMode, theme !== null, theme === null);
+    }
+  }
+
+         getUserSurfaceModeOverride()                          {
+    return this.userSurfaceModeOverride;
+  }
+
+  /** Backward-compatible explicit preview override setter. */
+         setSurfaceMode(theme                  )       {
+    this.setUserSurfaceModeOverride(theme);
+  }
+
+          syncFrameElementsSurfaceMode(
+    root            ,
+    mode                  ,
+    forceOverride         ,
+    restoreNatural = false,
+  )       {
+    if (typeof root.querySelectorAll !== 'function') return;
+    const frames = root.querySelectorAll(DEVICE_FRAME_TAG_SELECTOR);
+    for (let i = 0; i < frames.length; i++) {
+      const frame = frames[i];
+      if (!frame) continue;
+      if (restoreNatural) {
+        const authorMode = frame.getAttribute('data-ag-author-surface-mode');
+        frame.setAttribute('data-surface-mode', authorMode || mode);
+      } else if (forceOverride) {
+        frame.setAttribute('data-surface-mode', mode);
+      } else {
+        const existing = frame.getAttribute('data-surface-mode');
+        if (existing === 'light' || existing === 'dark') {
+          frame.setAttribute('data-ag-author-surface-mode', existing);
+        } else {
+          frame.setAttribute('data-surface-mode', mode);
+        }
+      }
     }
   }
 
@@ -12850,6 +13540,8 @@ class BoardMounter {
   }
 }
 
+exports["computeCssColorLuminance"] = computeCssColorLuminance;
+exports["resolveBoardSurfaceMode"] = resolveBoardSurfaceMode;
 exports["BoardMounter"] = BoardMounter;
 
   });
@@ -12993,7 +13685,7 @@ const {
          
 
 const INTERACTIVE_CHROME_SELECTOR =
-  '#comment-popover, #bottom-hud, #canvas-dock, #mobile-tool-dock, #context-prop-bar, #context-prop-popover, #ask-popover, #empty-canvas-stage, #canvas-error-banner';
+  '#comment-popover, #review-queue-popover, #bottom-hud, #canvas-dock, #mobile-tool-dock, #context-prop-bar, #context-prop-popover, #ask-popover, #empty-canvas-stage, #canvas-error-banner';
 class GestureController {
                    host                       ;
                    touchTracker                     ;
@@ -15294,6 +15986,10 @@ function toServerApplyOp(op          )                          {
       return { type: 'tweak.set', key: p.key, value: p.value };
     case 'comment.upsert':
       return { type: 'comment.upsert', thread: p.thread };
+    case 'comment.resolve':
+      return { type: 'comment.resolve', threadId: p.threadId, resolved: Boolean(p.resolved) };
+    case 'comment.delete':
+      return { type: 'comment.delete', threadId: p.threadId };
     case 'page.upsert':
       return { type: 'page.upsert', page: p.page };
     case 'page.delete':
@@ -15573,11 +16269,14 @@ class SessionSyncController {
         'poll:rev',
       );
       const sc = res.structuredContent   
-                                                                                              
+                                                                                                                  
                    ;
       if (!sc) return;
       const changed = sc.changed === true || sc.unchanged === false;
       if (changed && typeof sc.rev === 'number' && sc.rev > this.host.getCurrentRev()) {
+        if (sc.comments && typeof sc.comments === 'object') {
+          this.host.onCommentsSynced?.(sc.comments);
+        }
         this.host.onRemoteRevisionChanged(sc.rev, Array.isArray(sc.changedBoardIds) ? sc.changedBoardIds : []);
       }
     } catch {
@@ -15811,6 +16510,7 @@ exports["SESSION_SNAPSHOT_BATCH_SIZE"] = SESSION_SNAPSHOT_BATCH_SIZE;
                   
                      
                       
+                                 
                                 
                   
               
@@ -22871,6 +23571,8 @@ const { escapeHtml, escapeHtmlAttr, formatPlatformLabel } = __agReq("./ue/dom-ut
                         
                       
                      
+                              
+                                 
                                    
  
 
@@ -23079,6 +23781,8 @@ function normalizeHubProject(raw                         )                 {
     approvedCount,
     platforms,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
+    lastConversationId: typeof raw.lastConversationId === 'string' ? raw.lastConversationId : undefined,
+    lastConversationTitle: typeof raw.lastConversationTitle === 'string' ? raw.lastConversationTitle : undefined,
     previewBoards,
   };
 }
