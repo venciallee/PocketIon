@@ -547,45 +547,43 @@ final class PocketIonWatchUITests: PocketIonWatchTestCase {
     // MARK: - WTC-17: Approval Whole-Command Visibility (`ViewThatFits`) & Post-Action Navigation
 
     func testWTC17_ApprovalWholeCommandVisibilityAndNavigation() throws {
-        // 1. 4-line command: fits on 46mm (shows Hold to allow), omitted on smaller 40-42mm watches
+        // 1. 4-line command: fits on 46mm (shows Hold to allow, no On iPhone); on every size exactly one of Allow and On iPhone.
         let appFourLine = launchWatchApp(verifyScene: "W08_APPROVAL_NOTIFICATION", approvalCase: "four-line")
         XCTAssertTrue(appFourLine.staticTexts["watch.approval.title"].waitForExistence(timeout: 8))
         XCTAssertTrue(appFourLine.buttons["watch.nav.back"].exists)
         XCTAssertTrue(appFourLine.buttons["watch.approval.deny"].exists)
-        XCTAssertTrue(appFourLine.buttons["watch.approval.openOnPhone"].exists)
         XCTAssertFalse(appFourLine.buttons["watch.approval.showDetails"].exists)
         XCTAssertFalse(appFourLine.buttons["watch.approval.alwaysAllow"].exists)
         XCTAssertFalse(appFourLine.buttons["watch.approval.voiceConfirm"].exists)
-        XCTAssertFalse(try isWhite(appFourLine.buttons["watch.approval.openOnPhone"], of: appFourLine))
+
+        let hasAllow = appFourLine.buttons["watch.approval.allow"].exists
+        let hasOnPhone = appFourLine.buttons["watch.approval.openOnPhone"].exists
+        XCTAssertNotEqual(hasAllow, hasOnPhone, "On every size, exactly one of Allow and On iPhone is shown")
 
         let isLargeWatch = appFourLine.frame.height >= 240
         if isLargeWatch {
-            XCTAssertTrue(
-                appFourLine.buttons["watch.approval.allow"].waitForExistence(timeout: 4),
-                "4-line command must fit and show Hold to allow on 46mm Watch"
-            )
-        } else {
-            XCTAssertFalse(
-                appFourLine.buttons["watch.approval.allow"].exists,
-                "4-line command must hide Hold to allow on smaller 40-42mm Watches where it cannot fit whole"
-            )
+            XCTAssertTrue(hasAllow, "4-line command must fit and show Hold to allow on 46mm Watch")
+            XCTAssertFalse(hasOnPhone, "On iPhone is shown only without Allow")
+        } else if hasOnPhone {
+            XCTAssertTrue(try isWhite(appFourLine.buttons["watch.approval.openOnPhone"], of: appFourLine), "On iPhone is always white")
         }
 
-        // 2. 8-line command: NEVER shows Hold to allow; shows Deny, On iPhone, and Too long here.
+        // 2. 8-line command: NEVER shows Hold to allow; shows Deny, white On iPhone, and "more lines" inside the command well.
         let appLong = launchWatchApp(verifyScene: "W08_APPROVAL_NOTIFICATION", approvalCase: "long")
         XCTAssertTrue(appLong.staticTexts["watch.approval.title"].waitForExistence(timeout: 8))
         XCTAssertFalse(appLong.buttons["watch.approval.allow"].exists)
         XCTAssertTrue(appLong.buttons["watch.approval.deny"].exists)
         XCTAssertTrue(appLong.buttons["watch.approval.openOnPhone"].exists)
-        XCTAssertTrue(waitForTextAnywhere("Too long here.", in: appLong, timeout: 4))
+        XCTAssertTrue(waitForTextAnywhere("more lines", in: appLong, timeout: 4))
         XCTAssertTrue(try isWhite(appLong.buttons["watch.approval.openOnPhone"], of: appLong), "The iPhone is the way on")
 
-        // 3. Non-command approval: NEVER shows Hold to allow; shows Deny and On iPhone
+        // 3. Non-command approval: NEVER shows Hold to allow; shows Deny and white On iPhone
         let appNonCommand = launchWatchApp(verifyScene: "W08_APPROVAL_NOTIFICATION", approvalCase: "non-command")
         XCTAssertTrue(appNonCommand.staticTexts["watch.approval.title"].waitForExistence(timeout: 8))
         XCTAssertFalse(appNonCommand.buttons["watch.approval.allow"].exists)
         XCTAssertTrue(appNonCommand.buttons["watch.approval.deny"].exists)
         XCTAssertTrue(appNonCommand.buttons["watch.approval.openOnPhone"].exists)
+        XCTAssertTrue(try isWhite(appNonCommand.buttons["watch.approval.openOnPhone"], of: appNonCommand), "On iPhone is always white")
 
         // 4. Deny navigates to the conversation
         appNonCommand.buttons["watch.approval.deny"].tap()
@@ -595,6 +593,7 @@ final class PocketIonWatchUITests: PocketIonWatchTestCase {
         // 5. Allow returns to where you came from (PocketIon home)
         let appAllow = launchWatchApp(verifyScene: "W08_APPROVAL_NOTIFICATION")
         XCTAssertTrue(appAllow.buttons["watch.approval.allow"].waitForExistence(timeout: 8))
+        XCTAssertFalse(appAllow.buttons["watch.approval.openOnPhone"].exists)
         appAllow.buttons["watch.approval.allow"].tap()
         XCTAssertTrue(appAllow.staticTexts["PocketIon"].waitForExistence(timeout: 6))
     }
@@ -614,12 +613,10 @@ final class PocketIonWatchUITests: PocketIonWatchTestCase {
         let reason = blocked.descendants(matching: .any)["watch.approval.blockedReason"].firstMatch
         XCTAssertTrue(reason.exists)
         XCTAssertEqual(reason.label, "Needs iPhone to approve")
-        let locked = blocked.buttons["watch.approval.allow"]
-        XCTAssertTrue(locked.exists)
-        XCTAssertFalse(locked.isEnabled)
-        locked.press(forDuration: 1.2)
-        XCTAssertTrue(blocked.staticTexts["watch.approval.title"].exists, "Holding it does nothing")
+        XCTAssertLessThanOrEqual(reason.frame.maxY, blocked.frame.height - 11, "The reason capsule stays on the glass")
+        XCTAssertFalse(blocked.buttons["watch.approval.allow"].exists)
         XCTAssertFalse(blocked.buttons["watch.approval.deny"].exists)
+        XCTAssertFalse(blocked.buttons["watch.approval.openOnPhone"].exists)
     }
 
     // MARK: - WTC-18: Watch v4 Frame Layout & Snapshot Verification (Clock Band + Control Row Non-Overlap)
@@ -633,7 +630,6 @@ final class PocketIonWatchUITests: PocketIonWatchTestCase {
             "W05_CHANGED_FILES_COMPACT",
             "W06_CHANGED_FILES_GROUPED",
             "W07_VOICE_INPUT",
-            "W08_APPROVAL_NOTIFICATION",
         ]
 
         for scene in scenes {
@@ -688,10 +684,30 @@ final class PocketIonWatchUITests: PocketIonWatchTestCase {
                 "Scene \(scene) body content minY (\(body.frame.minY)) overlaps pinned control row maxY (\(controlFrame.maxY))"
             )
             if scene != "W03_CHAT_STREAM", scene != "W07_VOICE_INPUT" {
-                // Rows begin at 88, a page of words a little higher.
-                let start: CGFloat = scene == "W08_APPROVAL_NOTIFICATION" ? 84.5 : 88
-                XCTAssertEqual(body.frame.minY, start, accuracy: 1, "Scene \(scene) content must begin at \(start)")
+                XCTAssertEqual(body.frame.minY, 88, accuracy: 1, "Scene \(scene) content must begin at 88")
             }
         }
+
+        // W08_APPROVAL_NOTIFICATION has no control row: Close ends left of the clock, and the name starts below it.
+        let approval = launchWatchApp(verifyScene: "W08_APPROVAL_NOTIFICATION")
+        let close = approval.buttons["watch.nav.back"]
+        XCTAssertTrue(close.waitForExistence(timeout: 8), "Approval must show Close beside the clock")
+        XCTAssertFalse(approval.otherElements["watch.frame.controlRow"].exists, "Approval has no control row")
+        let approvalShot = XCTAttachment(screenshot: approval.screenshot())
+        approvalShot.name = "layout-W08_APPROVAL_NOTIFICATION"
+        approvalShot.lifetime = .keepAlways
+        add(approvalShot)
+        XCTAssertLessThanOrEqual(
+            close.frame.maxX,
+            approval.frame.width - 60,
+            "Close (\(close.frame.maxX)) must end left of the clock (width \(approval.frame.width))"
+        )
+        let name = approval.staticTexts["watch.approval.name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 4), "Approval must show the conversation name")
+        XCTAssertGreaterThanOrEqual(
+            name.frame.minY,
+            close.frame.maxY - 2,
+            "Conversation name (\(name.frame.minY)) must start below Close (\(close.frame.maxY))"
+        )
     }
 }

@@ -1037,8 +1037,6 @@ public enum PocketIonWords {
     public static func codeBlock(_ language: AppLanguage) -> String { language.t("Code block", "代码块") }
     /// A question the iPhone can’t answer either. Not: Unsupported
     public static func onlyOnComputer(_ language: AppLanguage) -> String { language.t("This one can only be answered on your computer.", "这个只能在电脑上回答。") }
-    /// A command that doesn’t fit whole, so the Watch doesn’t allow it. Not: Truncated
-    public static func tooLongHere(_ language: AppLanguage) -> String { language.t("Too long here.", "在这里放不下。") }
     /// Over the system’s dictation, without an iPhone. Not: Dictate a prompt
     public static func sayWhat(_ language: AppLanguage) -> String { language.t("Say what the agent should do.", "说说要让 Agent 做什么。") }
     /// PocketIon may not record. Not: Permission denied
@@ -1260,7 +1258,7 @@ public enum PocketIonWords {
     public static func subagentsNeedApproval(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) subagent needs approval" : "\(count) subagents need approval", "\(count) 个子 Agent 需要确认") }
     public static func addToMessage(_ count: Int, _ language: AppLanguage) -> String { language.t("Add \(count) to message", "添加 \(count) 项到消息") }
     public static func finishedCount(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) done", "\(count) 项已完成") }
-    public static func moreLines(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) more line." : "\(count) more lines.", "还有 \(count) 行。") }
+    public static func moreLines(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) more line" : "\(count) more lines", "还有 \(count) 行") }
     public static func words(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) word" : "\(count) words", "\(count) 字") }
     public static func moreOnIPhone(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) more on iPhone", "iPhone 上还有 \(count) 条") }
     public static func moreWaiting(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) more waiting", "还有 \(count) 个等待确认") }

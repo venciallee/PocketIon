@@ -12,6 +12,16 @@ public extension WatchLinkState {
         }
     }
 
+    /// In place of the approval buttons while the way to the computer is broken.
+    func dockWords(_ language: AppLanguage) -> String? {
+        if let short = shortWords(language) { return short }
+        switch self {
+        case .hostOffline(let name): return PocketIonWords.whatOffline(name, language)
+        case .signInNeeded: return PocketIonWords.signInOnIPhone(language)
+        case .ok, .phoneUnreachable, .phoneNoNetwork: return nil
+        }
+    }
+
     /// What to do about it, on Computers.
     func helpWords(_ language: AppLanguage) -> String? {
         switch self {

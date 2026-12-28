@@ -822,7 +822,6 @@ That is iPhone. Android has the ripple.
 | Couldn’t load | 无法加载 | What was asked for didn’t come. With Retry | Failed to load |
 | Code block | 代码块 | Code in an answer, before it is opened | Snippet |
 | This one can only be answered on your computer. | 这个只能在电脑上回答。 | A question the iPhone can’t answer either | Unsupported |
-| Too long here. | 在这里放不下。 | A command that doesn’t fit whole, so the Watch doesn’t allow it | Truncated |
 | Say what the agent should do. | 说说要让 Agent 做什么。 | Over the system’s dictation, without an iPhone | Dictate a prompt |
 | Microphone is off | 麦克风已关闭 | PocketIon may not record | Permission denied |
 | Turn it on in the Watch’s Settings. | 在手表的“设置”中打开。 | The line under it | Grant access |

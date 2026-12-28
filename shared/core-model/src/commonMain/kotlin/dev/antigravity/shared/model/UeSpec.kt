@@ -1019,8 +1019,6 @@ public object UeWords {
     public fun codeBlock(language: AppLanguage): String = language.t("Code block", "代码块")
     /** A question the iPhone can’t answer either. Not: Unsupported */
     public fun onlyOnComputer(language: AppLanguage): String = language.t("This one can only be answered on your computer.", "这个只能在电脑上回答。")
-    /** A command that doesn’t fit whole, so the Watch doesn’t allow it. Not: Truncated */
-    public fun tooLongHere(language: AppLanguage): String = language.t("Too long here.", "在这里放不下。")
     /** Over the system’s dictation, without an iPhone. Not: Dictate a prompt */
     public fun sayWhat(language: AppLanguage): String = language.t("Say what the agent should do.", "说说要让 Agent 做什么。")
     /** PocketIon may not record. Not: Permission denied */
@@ -1242,7 +1240,7 @@ public object UeWords {
     public fun subagentsNeedApproval(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count subagent needs approval" else "$count subagents need approval", "$count 个子 Agent 需要确认")
     public fun addToMessage(count: Int, language: AppLanguage): String = language.t("Add $count to message", "添加 $count 项到消息")
     public fun finishedCount(count: Int, language: AppLanguage): String = language.t("$count done", "$count 项已完成")
-    public fun moreLines(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count more line." else "$count more lines.", "还有 $count 行。")
+    public fun moreLines(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count more line" else "$count more lines", "还有 $count 行")
     public fun words(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count word" else "$count words", "$count 字")
     public fun moreOnIPhone(count: Int, language: AppLanguage): String = language.t("$count more on iPhone", "iPhone 上还有 $count 条")
     public fun moreWaiting(count: Int, language: AppLanguage): String = language.t("$count more waiting", "还有 $count 个等待确认")
