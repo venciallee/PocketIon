@@ -13219,6 +13219,7 @@ public class AntigravityKmpRpcClient(
         val authUser: String,
         val apiKey: String?,
         val requestBytes: Int,
+        val generation: Long?,
     )
 
     private data class RelayControlPlaneProbe(
@@ -13250,7 +13251,7 @@ public class AntigravityKmpRpcClient(
         attempt: suspend () -> Pair<HttpResponse, ByteArray>?,
     ): Pair<HttpResponse, ByteArray>? {
         val trace = relayNetworkTrace
-        val context = RelayAttemptContext(method, targetUuid, authUser, apiKey, requestBytes)
+        val context = RelayAttemptContext(method, targetUuid, authUser, apiKey, requestBytes, heartbeatArbiter?.currentGeneration)
         val startedAtMs = currentTimeMillis()
         val inFlightAtStart = trace.onAttemptStarted()
         val answer = try {
@@ -13300,6 +13301,14 @@ public class AntigravityKmpRpcClient(
             isHostTunnelUnavailable = answer != null && status != null && isError &&
                 isTunnelUnavailableAnswer(status, answer.second),
         )
+        // Count physical reads only. Queue expiry, waiter cancellation and a short compact retry
+        // do not establish a second independent timeout.
+        if (context.generation != null && sample.outcome == RelayRequestOutcome.CLIENT_TIMEOUT &&
+            sample.durationMs >= OperationDeadlineKind.FOREGROUND_LIGHTWEIGHT_VERIFY.defaultTotalBudgetMs &&
+            (context.method in TRAJECTORY_READ_METHODS || context.method == "GetWorkspaceInfos")
+        ) {
+            heartbeatArbiter?.recordUnaryTimeout(context.targetUuid, context.generation, startedAtMs)
+        }
         trace.onAttemptFinished(sample)
         runCatching { launchRelaySegmentProbeIfNeeded(trace, sample, context) }
             .onFailure { error ->

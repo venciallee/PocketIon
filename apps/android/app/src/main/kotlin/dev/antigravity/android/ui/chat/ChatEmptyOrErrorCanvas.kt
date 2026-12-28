@@ -398,10 +398,11 @@ internal fun BoxScope.ChatFloatingStatusPillHost(
     var pillKind by remember(activeCascadeId) { mutableStateOf(shownPillKind) }
     var pillPhase by remember(activeCascadeId) { mutableStateOf(LoadingPhase.NOTHING) }
     if (shownPillKind != AndroidChatFloatingPillKind.NONE) pillKind = shownPillKind
-    if (pillWait.isShowing) pillPhase = pillWait.phase
+    val delayed = shownPillKind == AndroidChatFloatingPillKind.DELAYED_READ
+    if (delayed) pillPhase = LoadingPhase.WAY_OUT else if (pillWait.isShowing) pillPhase = pillWait.phase
 
     AnimatedVisibility(
-        visible = pillWait.isShowing,
+        visible = delayed || pillWait.isShowing,
         modifier = Modifier
             .align(Alignment.TopCenter)
             .padding(top = style.spacing.s12),
@@ -437,6 +438,7 @@ private fun AndroidChatFloatingPillKind.pillWords(computer: String): String? = w
     AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION,
     -> null
     AndroidChatFloatingPillKind.CONNECTING -> ComputerWords.connectingTo(computer, LocalAppLanguage.current)
+    AndroidChatFloatingPillKind.DELAYED_READ -> UeWords.slowConnection(LocalAppLanguage.current)
     AndroidChatFloatingPillKind.SYNCING_LATEST -> UeWords.syncing(LocalAppLanguage.current)
     AndroidChatFloatingPillKind.AWAITING_HISTORICAL_PREFIX -> UeWords.gettingEarlier(LocalAppLanguage.current)
 }

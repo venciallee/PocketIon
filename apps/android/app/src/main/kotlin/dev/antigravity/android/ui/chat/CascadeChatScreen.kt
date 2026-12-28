@@ -1359,6 +1359,14 @@ private fun ChatScreenBodyCanvas(
         isAutoScrollPinnedToBottom = isAutoScrollPinnedToBottomState.value,
     )
 
+    val timeoutSince = chatState.stepReadTimeoutSinceMs
+    val delayedRead by produceState(false, activeCascadeId, timeoutSince) {
+        value = false
+        if (timeoutSince != null) {
+            delay((UeSpec.Wait.WAY_OUT - (System.currentTimeMillis() - timeoutSince)).coerceIn(0L, UeSpec.Wait.WAY_OUT))
+            value = true
+        }
+    }
     val floatingPillKind = resolveAndroidChatFloatingPillKind(
         isPullRefreshing = pagingState.isPullRefreshing,
         isOfflineReconnectingTopLevel = isOfflineReconnectingTopLevel,
@@ -1374,6 +1382,7 @@ private fun ChatScreenBodyCanvas(
         hasPendingWaitingStep = pendingWaitingStep != null,
         hasDisplayItems = displayItems.isNotEmpty(),
         isAwaitingHistoricalPrefix = pagingSnapshot.isAwaitingHistoricalPrefix,
+        isReadDelayed = delayedRead && timeoutSince != null && activeCascadeId !in chatState.lastFailedSendByCascadeId,
         isSendingActiveMessage = activeCascadeId in chatState.inFlightSendCascadeIds,
     )
     val chatLoadRetry = rememberChatLoadRetry(coordinator.chatState, activeCascadeId)
@@ -1401,16 +1410,7 @@ private fun ChatScreenBodyCanvas(
             .testTag("chat-pull-refresh"),
     ) { chatCanvasHeightPx ->
         val activeFailedSend = chatState.lastFailedSendByCascadeId[activeCascadeId]
-        val timeoutSince = chatState.stepReadTimeoutSinceMs
-        val delayedRead by produceState(false, activeCascadeId, timeoutSince) {
-            value = false
-            if (timeoutSince != null) {
-                delay((UeSpec.Wait.WAY_OUT - (System.currentTimeMillis() - timeoutSince)).coerceIn(0L, UeSpec.Wait.WAY_OUT))
-                value = true
-            }
-        }
-        val isOfflineReconnecting = isOfflineReconnectingTopLevel ||
-            (delayedRead && timeoutSince != null && displayItems.isNotEmpty() && activeFailedSend == null)
+        val isOfflineReconnecting = isOfflineReconnectingTopLevel
 
         val hadEmptyCanvasBeforeContentState = remember(activeCascadeId) {
             mutableStateOf(displayItems.isEmpty())
@@ -1552,7 +1552,11 @@ private fun ChatScreenBodyCanvas(
             if (!hasNewPageMiddle && firstLoad.isWaiting) {
                 ChatFirstLoadBars(
                     loading = firstLoad,
-                    says = ComputerWords.connectingTo(computerName, lang),
+                    says = if (floatingPillKind == AndroidChatFloatingPillKind.CONNECTING) {
+                        ComputerWords.connectingTo(computerName, lang)
+                    } else {
+                        UeWords.syncing(lang)
+                    },
                     onRetry = readStepsAgain,
                 )
             }

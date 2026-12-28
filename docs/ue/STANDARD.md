@@ -681,7 +681,7 @@ That is iPhone. Android has the ripple.
 | Undo | 撤销 | Takes back what you just did | Restore |
 | Online | 在线 | The computer can be reached | Connected |
 | Offline | 离线 | It can’t | Disconnected, Unavailable |
-| Syncing | 正在同步 | Reached, getting what is new, for more than 2 s | Loading, Refreshing |
+| Syncing | 正在同步 | Reached, getting what is new, including the first messages, for more than 2 s | Loading, Refreshing |
 | Delayed | 同步延迟 | Behind for 10 s, and the last check failed | Sync delayed, Degraded, Stale |
 | Connecting | 正在连接 | Read aloud while the ring turns for the first time | Loading |
 | Reconnecting | 正在重连 | It was there a moment ago, the app tries again | Connecting again |
@@ -733,7 +733,7 @@ That is iPhone. Android has the ripple.
 | Working | 正在处理 | Only read aloud: the button you tapped is at it, the ring says it to the eye | Loading, Processing, Please wait |
 | Earlier messages | 更早消息 | On top of a conversation, the button that gets more | Load earlier messages |
 | Getting earlier messages | 正在获取更早消息 | On top of a conversation, while they come, for more than 2 s | Loading earlier messages |
-| Slow connection | 网络较慢 | On top of a conversation, while they come, for more than 10 s | Slow network |
+| Slow connection | 网络较慢 | On top of a conversation after 10 s with stored messages and a delayed read. Keep Retry available while online | Slow network |
 | Couldn’t load earlier messages | 无法加载更早消息 | On top of a conversation, when they didn’t come. With Retry | Retry loading earlier messages |
 | Beginning | 最早的消息 | On top of a conversation, between two lines, when nothing is older | Reached earliest message |
 | Refreshing | 正在刷新 | Only read aloud, for the ring of a list that was pulled | Loading |
@@ -929,7 +929,7 @@ That is iPhone. Android has the ripple.
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
 | No matches for “{what}” | 没有找到“{what}” | A search without results | No results |
-| {what} didn’t answer. | {what} 没有回应。 | The second line when it is there but nothing came back. what: its name | Host didn’t answer, Request timed out |
+| {what} didn’t answer. | {what} 没有回应。 | The second line when it is there but nothing came back. In an empty chat show the failed read with Retry. what: its name | Host didn’t answer, Request timed out |
 | {what} answered with an error. | {what} 返回了错误。 | The second line when something came back that the app can’t use. what: its name | HTTP 500, what the computer wrote |
 | {what} refused access | {what} 拒绝了访问 | The title when the computer said no to this phone. what: its name | Host rejected access, 401, 403 |
 | Sign in again on {what}, then retry. | 请在 {what} 上重新登录，然后重试。 | The computer rejected this phone. what: its name | Unauthorized, HTTP 401 |
@@ -937,7 +937,7 @@ That is iPhone. Android has the ripple.
 | You can start on {what}. | 可以先从 {what} 开始。 | After why the branches didn’t load. what: the default branch | Use {what} for now |
 | Last seen {what} | {what}在线 | After Offline, when we know it. what: a time in a line with other words, 2h ago · 2 小时前 | Last online, Last active |
 | {what} copied | 已复制{what} | The toast after a tap that copies. what: Path · 路径 | Copied to clipboard |
-| Connecting to {what} | 正在连接 {what} | Under grey bars or a ring, after 2 s. what: the computer’s name | Loading, Please wait |
+| Connecting to {what} | 正在连接 {what} | Under grey bars or a ring, after 2 s. In chat only while connecting. what: the computer’s name | Loading, Please wait |
 | Connect to {what}? | 连接 {what}？ | The question before a pairing link that was opened outside the app connects. what: the real address in the link, never the name it gives itself | Pair with this host? |
 | A link you opened asks for this and calls the computer “{what}”. Your messages and files will go to that address. | 你打开的链接要求连接，并把这台电脑叫作“{what}”。连接后，你的消息和文件会发到这个地址。 | The same with the name from the link, which anybody can write. what: that name | Connect to {what}? |
 | No {what} yet | 还没有{what} | The title where a list will be. what: automations · 自动化 | Nothing here · 暂无 |

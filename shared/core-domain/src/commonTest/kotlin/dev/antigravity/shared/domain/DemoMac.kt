@@ -38,8 +38,10 @@ internal class DemoMac(otherComputer: String? = null) {
         .joinToString(",", prefix = "[[", postfix = "],5]") { """["$it",["demo-mac","2.42.0",1],1,[1794406100,0]]""" }
 
     /** The name of a request it answers with an error. */
+    var beforeListAnswer: (() -> Unit)? = null
     val refuses = MutableStateFlow<String?>(null)
     private val requests = MutableStateFlow(emptyList<String>())
+    val stepReads: Int get() = requests.value.count { "/GetCascadeTrajectorySteps" in it }
     val listsSent: Int get() = requests.value.count { "/GetSidecars" in it }
 
     /** What was sent to do something with an automation: on, off, run now, delete. */
@@ -51,6 +53,7 @@ internal class DemoMac(otherComputer: String? = null) {
             is TextContent -> content.text
             else -> ""
         }
+        if ("/GetSidecars" in body) beforeListAnswer?.invoke()
         requests.update { it + body }
         when {
             request.url.encodedPath.endsWith("/ListInstances") ->
