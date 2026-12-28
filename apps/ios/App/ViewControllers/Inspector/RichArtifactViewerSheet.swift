@@ -125,6 +125,7 @@ public struct RichArtifactViewerSheet: View {
     @State private var sharedText: String?
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.pocketIonSheetPop) private var sheetPop
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -188,6 +189,10 @@ public struct RichArtifactViewerSheet: View {
             shareIdentifier: "btn-artifact-viewer-share",
             accessibilityIdentifier: "sheet_rich_artifact_viewer",
             onClose: {
+                if isEmbeddedInNavigationStack, let sheetPop {
+                    sheetPop()
+                    return
+                }
                 if !isEmbeddedInNavigationStack {
                     store.presentedSheet = nil
                 }

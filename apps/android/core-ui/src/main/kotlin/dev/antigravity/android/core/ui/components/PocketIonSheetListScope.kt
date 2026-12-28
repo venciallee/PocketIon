@@ -26,6 +26,7 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -125,6 +126,79 @@ class SheetListScope internal constructor() {
         }
     }
 
+    /** Small static sheets skip `LazyColumn` SubcomposeLayout overhead and render directly in a `Column`. */
+    internal val canUseStaticColumn: Boolean
+        get() {
+            var items = 0
+            for (block in blocks) {
+                when (block) {
+                    is SheetBlock.Loose -> items += 1
+                    is SheetBlock.Section -> {
+                        if (block.movesRows || block.toggle != null || block.isCode) return false
+                        if (block.title != null) items += 1
+                        for (group in block.groups) items += group.count
+                    }
+                }
+                if (items > STATIC_COLUMN_MAX_ITEMS) return false
+            }
+            return true
+        }
+
+    /** Direct non-lazy emission for small static sheets (`SheetKind.Short` / compact forms). */
+    @Composable
+    internal fun EmitToColumn(boxTag: String) {
+        val style = LocalPocketIonStyle.current
+        val used = mutableSetOf<String>()
+        blocks.forEachIndexed { index, block ->
+            val wanted = block.key ?: "block-$index"
+            val blockKey = if (used.add(wanted)) wanted else "$wanted-$index".also(used::add)
+            val above = when {
+                index == 0 -> 0.dp
+                block is SheetBlock.Loose && block.belongsAbove -> PocketIonPopupSpec.underTitle
+                else -> PocketIonPopupSpec.section
+            }
+            when (block) {
+                is SheetBlock.Loose -> key(blockKey) {
+                    Box(modifier = Modifier.padding(top = above)) { block.content() }
+                }
+                is SheetBlock.Section -> {
+                    val title = block.title
+                    if (title != null) {
+                        key("$blockKey/title") {
+                            SheetSectionTitle(title, above, Modifier, block.trailing, block.tag, block.toggle)
+                        }
+                    }
+                    val total = block.groups.sumOf { it.count }
+                    var before = 0
+                    val innerRadius = if (block.isOneText) 0.dp else style.radii.xs4
+                    val outerRadius = if (block.isCode) UeSpec.Corner.CONTENT.dp else style.radii.card
+                    block.groups.forEachIndexed { groupIndex, group ->
+                        val first = before
+                        repeat(group.count) { rowIndex ->
+                            val position = first + rowIndex
+                            val rowKey = "$blockKey/$groupIndex/${group.key?.invoke(rowIndex) ?: rowIndex}"
+                            key(rowKey) {
+                                SheetBoxRow(
+                                    position = PocketIonSegmentedPosition.forIndex(position, total),
+                                    above = when {
+                                        position > 0 && block.isOneText -> 0.dp
+                                        position > 0 -> style.spacing.androidSegmentedRowGap
+                                        title == null -> above
+                                        else -> 0.dp
+                                    },
+                                    tag = boxTag,
+                                    innerRadius = innerRadius,
+                                    outerRadius = outerRadius,
+                                ) { group.row(rowIndex) }
+                            }
+                        }
+                        before += group.count
+                    }
+                }
+            }
+        }
+    }
+
     /** Every row is an item of the list, so a long section costs what is on screen. */
     internal fun emitTo(list: LazyListScope, boxTag: String) {
         // Everything under a row that leaves has to move with it, so one section decides for the whole list.
@@ -197,8 +271,7 @@ fun LazyListState.visibleSheetRows(section: String): List<String> = layoutInfo.v
 @Composable
 private fun LazyItemScope.movement(moves: Boolean): Modifier {
     if (!moves || LocalPocketIonStyle.current.reducedMotion) {
-        val fade = tween<Float>(PocketIonPopupSpec.contentFade)
-        return Modifier.animateItem(fadeInSpec = fade, placementSpec = null, fadeOutSpec = fade)
+        return Modifier.animateItem(fadeInSpec = ListItemFadeSpec, placementSpec = null, fadeOutSpec = ListItemFadeSpec)
     }
     return Modifier.animateItem(
         fadeInSpec = AntigravityMotion.Springs.defaultEffects(),
@@ -206,6 +279,9 @@ private fun LazyItemScope.movement(moves: Boolean): Modifier {
         fadeOutSpec = AntigravityMotion.Springs.fastEffects(),
     )
 }
+
+private val ListItemFadeSpec = tween<Float>(PocketIonPopupSpec.contentFade)
+private const val STATIC_COLUMN_MAX_ITEMS = 16
 
 /** @param above the room to the section before; it is a part of what can be touched when the title is a button. */
 @Composable

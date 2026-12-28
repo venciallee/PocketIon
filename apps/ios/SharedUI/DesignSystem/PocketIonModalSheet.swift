@@ -26,6 +26,7 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.isPresented) private var isPresented
     @Environment(\.pocketIonSheetPlace) private var place
+    @Environment(\.pocketIonSheetPop) private var sheetPop
 
     private let kind: PocketIonSheetKind
     private let header: PocketIonSheetHeader
@@ -42,7 +43,7 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
     private let pinned: Pinned
 
     @State private var ownHeight: PocketIonSheetHeight
-    @State private var measured = PocketIonSheetMeasures()
+    @State private var measured = PocketIonSheetMeasuresBox()
     @State private var latestRows = PocketIonSheetLatestRows()
     @State private var wait = LoadingWait()
     /// What the sheet showed before it had to wait.
@@ -113,13 +114,14 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
     private var tracked: some View {
         frame
             .onChange(of: kind, initial: true) { _, kind in
-                if place.isFirstPage { height.kind = kind }
-            }
-            .onChange(of: fittingHeight, initial: true) { _, fitting in
-                if place.isFirstPage { height.fit(to: fitting) }
+                if place.isFirstPage { height.setKind(kind) }
+                applyFittingHeight()
             }
             .onChange(of: height.isFull) {
-                if needsRowsHeight, latestRows.height > 0 { measured.rows = latestRows.height }
+                if needsRowsHeight, latestRows.height > 0, abs(measured.rows - latestRows.height) > 0.5 {
+                    measured.rows = latestRows.height
+                    applyFittingHeight()
+                }
             }
             .onChange(of: isDirty, initial: true) { _, isDirty in
                 height.setDirty(isDirty, page: place.page)
@@ -129,6 +131,10 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
             }
             .onChange(of: PocketIonSheetShown(state)) {
                 if !state.isLoading { before = PocketIonSheetBefore(state) }
+                applyFittingHeight()
+            }
+            .onChange(of: rowsPlace == .bars) {
+                applyFittingHeight()
             }
             .onChange(of: state.isLoading) { _, isLoading in
                 if !isLoading { retried = nil }
@@ -138,6 +144,11 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
                 if isWaiting { await wait.run() } else { await wait.finish() }
             }
             .accessibilityAction(.escape) { leave(by: header.wayOut) }
+    }
+
+    private func applyFittingHeight() {
+        guard place.isFirstPage, kind != .form else { return }
+        height.fit(to: fittingHeight)
     }
 
     /// A list whose rows aren't there opens half, also while nothing shows yet. Empty and failed keep the height the sheet
@@ -156,7 +167,7 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
     /// A long list makes its rows while it scrolls, so its height changes all the way. Once the sheet is full nobody asks
     /// for it.
     private var needsRowsHeight: Bool {
-        kind == .short || !height.isFull
+        kind == .short || (kind == .list && !height.isFull)
     }
 
     /// Under the last row: the sheet's own margin, or room to scroll clear of what is pinned.
@@ -208,7 +219,17 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
             isFull: height.isFull,
             isNativeSheet: place.isNativeSheet ?? isPresented,
             underPinned: hasPinned ? height.underPinned : nil,
-            measured: $measured
+            measuresHeight: place.isFirstPage && kind != .form,
+            onHeaderHeightChange: { newHeight in
+                guard abs(measured.header - newHeight) > 0.5 else { return }
+                measured.header = newHeight
+                applyFittingHeight()
+            },
+            onPinnedHeightChange: { newHeight in
+                guard abs(measured.pinned - newHeight) > 0.5 else { return }
+                measured.pinned = newHeight
+                applyFittingHeight()
+            }
         ) {
             headerRow
         } content: {
@@ -276,16 +297,26 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
                     if hasRoomForGreyRows {
                         skeleton
                             .accessibilityIdentifier(identifiers.skeleton)
-                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured.skeleton = $0 }
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
+                                guard abs(measured.skeleton - newHeight) > 0.5 else { return }
+                                measured.skeleton = newHeight
+                                applyFittingHeight()
+                            }
                             .opacity(rowsPlace == .bars ? 1 : 0)
                             .accessibilityHidden(rowsPlace != .bars)
                             .transition(.opacity)
+                    } else if place.isFirstPage && kind != .form {
+                        rows
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
+                                latestRows.height = newHeight
+                                if needsRowsHeight, abs(measured.rows - newHeight) > 0.5 {
+                                    measured.rows = newHeight
+                                    applyFittingHeight()
+                                }
+                            }
+                            .transition(.opacity)
                     } else {
                         rows
-                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                                latestRows.height = height
-                                if needsRowsHeight { measured.rows = height }
-                            }
                             .transition(.opacity)
                     }
                 }
@@ -314,6 +345,10 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
     private func leave(by wayOut: PocketIonSheetWayOut? = nil) {
         if let action = wayOut?.action {
             action()
+            return
+        }
+        if wayOut?.kind == .back, let sheetPop {
+            sheetPop()
             return
         }
         if wayOut?.kind != .back { onClose?() }
@@ -372,6 +407,16 @@ private enum PocketIonSheetBefore {
         if case .nothing = self { return true }
         return false
     }
+}
+
+/// Measured heights for detent fitting. Held in a non-observable reference box so reporting geometry never
+/// invalidates or re-evaluates `PocketIonModalSheet.body` or its child rows.
+@MainActor
+private final class PocketIonSheetMeasuresBox {
+    var header: CGFloat = 0
+    var rows: CGFloat = 0
+    var skeleton: CGFloat = 0
+    var pinned: CGFloat = 0
 }
 
 /// The height the rows have now. It draws nothing, so a change of it draws nothing again.

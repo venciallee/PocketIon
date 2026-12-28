@@ -2,16 +2,18 @@ package dev.antigravity.android.core.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -44,21 +46,24 @@ fun PocketIonSheetPage(
     BackHandler(enabled = header.onBack != null) { header.onBack?.invoke() }
     val title = header.spokenTitle
     val fills = LocalSheetSurroundings.current.pageFills
-    SheetParts(
-        header = header,
-        action = action,
-        shown = rememberShownState(state),
-        listState = key(listKey) { rememberLazyListState() },
-        skeleton = skeleton,
-        lastRow = lastRow,
-        tags = tags,
-        bodyFills = fills,
-        onFieldFocus = {},
-        onRefresh = null,
-        pinned = pinned,
-        modifier = modifier.then(if (fills) Modifier.fillMaxHeight() else Modifier).semantics { paneTitle = title },
-        content = content,
-    )
+    key(listKey) {
+        SheetParts(
+            header = header,
+            action = action,
+            shown = rememberShownState(state),
+            listState = null,
+            preferStaticList = !fills,
+            skeleton = skeleton,
+            lastRow = lastRow,
+            tags = tags,
+            bodyFills = fills,
+            onFieldFocus = {},
+            onRefresh = null,
+            pinned = pinned,
+            modifier = modifier.then(if (fills) Modifier.fillMaxHeight() else Modifier).semantics { paneTitle = title },
+            content = content,
+        )
+    }
 }
 
 /** What a page has to know about the sheet it is in. */
@@ -74,7 +79,8 @@ internal fun SheetParts(
     action: SheetAction?,
     /** `null`: nothing yet, see [rememberShownState]. */
     shown: SheetContentState?,
-    listState: LazyListState,
+    listState: LazyListState?,
+    preferStaticList: Boolean,
     skeleton: SheetSkeleton,
     lastRow: SheetLastRow?,
     tags: SheetTags,
@@ -108,6 +114,7 @@ internal fun SheetParts(
                 SheetBody(
                     shown = shown,
                     listState = listState,
+                    preferStaticList = preferStaticList,
                     place = place,
                     skeleton = skeleton,
                     loadingWhat = skeleton.what ?: header.spokenWhat,
@@ -130,10 +137,22 @@ internal fun SheetParts(
  */
 @Composable
 fun PocketIonSheetSteps(step: Int, modifier: Modifier = Modifier, content: @Composable (step: Int) -> Unit) {
+    PocketIonSheetSteps(step = step, initialStep = step, modifier = modifier, content = content)
+}
+
+@Composable
+internal fun PocketIonSheetSteps(
+    step: Int,
+    initialStep: Int,
+    modifier: Modifier = Modifier,
+    content: @Composable (step: Int) -> Unit,
+) {
     val style = LocalPocketIonStyle.current
     val slide = with(LocalDensity.current) { AntigravityMotion.Navigation.SharedAxisOffset.roundToPx() }
-    AnimatedContent(
-        targetState = step,
+    val transitionState = remember { MutableTransitionState(initialStep) }
+    transitionState.targetState = step
+    val transition = rememberTransition(transitionState, label = "sheet-step")
+    transition.AnimatedContent(
         modifier = modifier,
         transitionSpec = {
             AntigravityMotion.Navigation.sharedAxisXTransition(
@@ -142,6 +161,5 @@ fun PocketIonSheetSteps(step: Int, modifier: Modifier = Modifier, content: @Comp
                 reducedMotion = style.reducedMotion,
             )
         },
-        label = "sheet-step",
     ) { content(it) }
 }

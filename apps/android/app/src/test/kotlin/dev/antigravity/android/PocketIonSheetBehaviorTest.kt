@@ -245,6 +245,34 @@ class PocketIonSheetBehaviorTest {
     }
 
     @Test
+    fun `a short sheet stays in the host window and tracks dynamic height changes`() {
+        var extraRows by mutableIntStateOf(0)
+        open {
+            PocketIonModalSheet(
+                kind = SheetKind.Short,
+                header = SheetHeader.Title("Options"),
+                onDismiss = close,
+                modifier = Modifier.testTag("dynamic-short-sheet"),
+            ) {
+                section {
+                    item(key = "base") { PocketIonListRow(title = "Primary", onClick = {}) }
+                    items((1..extraRows).toList(), key = { "extra-$it" }) { idx ->
+                        PocketIonListRow(title = "Extra $idx", onClick = {})
+                    }
+                }
+            }
+        }
+        assertEquals("in-window sheet should not spawn a Dialog window", 1, composeRule.windowCount())
+        val initialTop = bounds("sheet-handle").top
+        assertDp(PocketIonSheetFrameTest.ScreenHeight, bounds("dynamic-short-sheet").bottom, "initial sheet bottom")
+
+        composeRule.runOnIdle { extraRows = 3 }
+        composeRule.waitForIdle()
+        assertTrue("sheet should grow upward when rows are added", bounds("sheet-handle").top < initialTop)
+        assertDp(PocketIonSheetFrameTest.ScreenHeight, bounds("dynamic-short-sheet").bottom, "grown sheet bottom")
+    }
+
+    @Test
     fun `a message stands where the grey rows stood`() {
         var state by mutableStateOf<SheetContentState>(SheetContentState.Loading)
         open { SampleBranchesSheet(onDismiss = close, state = state) }
