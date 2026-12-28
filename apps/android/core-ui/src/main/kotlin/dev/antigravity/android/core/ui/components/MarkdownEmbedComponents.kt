@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -1057,16 +1058,22 @@ private fun EmbedFullScreenContent(
                     else -> AndroidEmbedHtmlWrapper.wrapHtml(text, colors.isDark)
                 }
             }
-            SandboxedHtmlWidgetWebView(
-                htmlContent = html,
-                remoteUrl = if (html == null) resource.uri else null,
-                isDarkMode = colors.isDark,
-                allowInternalScroll = true,
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = TopBarPolicy.contentTop().dp)
                     .testTag("embed-full-page"),
-            )
+            ) {
+                HorizontalDivider(thickness = 0.5.dp, color = colors.subtleDivider)
+                SandboxedHtmlWidgetWebView(
+                    htmlContent = html,
+                    remoteUrl = if (html == null) resource.uri else null,
+                    isDarkMode = colors.isDark,
+                    allowInternalScroll = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                )
+            }
         }
 
         resource.isVideo && (bytes != null || isOnWeb) -> SandboxedVideoPreviewPlayer(
