@@ -1115,11 +1115,13 @@ public class SmartHeartbeatCoordinator(
      * `OFFLINE` states bypass the 120s fresh-evidence reuse window so active probes verify target
      * liveness immediately instead of trusting stale cache.
      */
-    public fun shouldBypassFreshEvidenceReuse(hostId: String): Boolean {
-        val snap = hostSnapshot(hostId)
+    public fun shouldBypassFreshEvidenceReuse(hostId: String, nowMs: Long = clockMs()): Boolean {
+        val snap = materializeCircuitStateLocked(hostSnapshot(hostId), nowMs)
         if (snap.healthState == DeviceHealthState.NOT_RESPONDING ||
             snap.healthState == DeviceHealthState.OFFLINE ||
-            snap.healthState == DeviceHealthState.RECONNECTING
+            snap.healthState == DeviceHealthState.RECONNECTING ||
+            snap.circuitState == HostCircuitState.CIRCUIT_OPEN ||
+            snap.circuitState == HostCircuitState.HALF_OPEN
         ) {
             return true
         }
@@ -1127,6 +1129,13 @@ public class SmartHeartbeatCoordinator(
             return true
         }
         return snap.lastAnomalyAtMs > 0L && snap.lastAnomalyAtMs > snap.lastRealTargetSuccessMs
+    }
+
+    /** Returns `true` when [hostId] is already marked offline or its circuit breaker is open. */
+    public fun isHostOfflineOrCircuitOpen(hostId: String, nowMs: Long = clockMs()): Boolean {
+        val snap = materializeCircuitStateLocked(hostSnapshot(hostId), nowMs)
+        return snap.healthState == DeviceHealthState.OFFLINE ||
+            snap.circuitState == HostCircuitState.CIRCUIT_OPEN
     }
 
     /** Returns `true` when per-host circuit breaker is actively open (only pauses non-essential work for [hostId]). */
