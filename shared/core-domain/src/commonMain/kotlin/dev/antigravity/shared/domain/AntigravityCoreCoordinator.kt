@@ -186,6 +186,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -1732,6 +1733,61 @@ public class AntigravityCoreCoordinator(
         return verified
     }
 
+    // Shared by Android and iOS. The iOS adapter disables the foreground heartbeat, so a
+    // heartbeat tick cannot be the only way to discover a step that changed in place.
+    // Like conversation list recovery, this observer must never hold its caller's scope open.
+    private val quietApprovalWatch = scope.launch(Job(), start = CoroutineStart.LAZY) {
+        try {
+            watchRunningApprovals()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Throwable) {
+            connectionStore.recordDiagnosticEvent("approval-watch-stopped", failure::class.simpleName ?: "error")
+        }
+    }.also { job -> scope.coroutineContext[Job]?.invokeOnCompletion { job.cancel() } }
+
+    private suspend fun watchRunningApprovals() {
+        combine(connectionState, isAppInForegroundState) { conn, foreground ->
+            if (!foreground || !conn.isConnected || !conn.isDeviceNetworkReachable ||
+                conn.isNetworkingSuspended || conn.requiresCloudSignIn || !conn.hasPairedBackend
+            ) null else when (val selected = conn.selectedHostScope) {
+                AgentsHostFilterScope.AntigravityCloud -> null
+                is AgentsHostFilterScope.LocalHost -> selected.id
+                AgentsHostFilterScope.AllHosts -> conn.activeHost?.instanceId
+            }
+        }.distinctUntilChanged().collectLatest { hostId ->
+            if (hostId.isNullOrBlank() || hostId == "unpaired") return@collectLatest
+            while (currentCoroutineContext().isActive) {
+                syncState.first { state ->
+                    state.summaries.any { row ->
+                        !row.isArchived && !row.isCloud && row.stepCount > 0 &&
+                            (row.originInstanceUuid.isNullOrBlank() || row.originInstanceUuid == hostId) &&
+                            (row.status == CortexStepStatus.IN_PROGRESS || row.status == CortexStepStatus.PENDING)
+                    }
+                }
+                // One reader per selected host. Do not enqueue missed ticks behind slow requests.
+                delay(1_000L)
+                if (isVerificationMode || boundedApprovalCatchUpJob?.isActive == true ||
+                    catchUpConcurrency.availablePermits == 0 || activeInteractiveRequestCount.value > 0 ||
+                    activeForegroundSyncCount.value > 0 || connectionStore.heartbeatArbiter.hasUnaryStall(hostId)
+                ) continue
+                val client = connectionStore.activeClient() ?: continue
+                val item = approvalSyncCoordinator.nextQuietTail(hostId, syncState.value.summaries) ?: continue
+                try {
+                    runApprovalCatchUpBatch(
+                        client, item.reason, hostId, 1, hostSyncHealthTracker.currentGeneration(hostId),
+                        ApprovalCatchUpPass(connectionStore.heartbeatArbiter.currentGeneration), quietCheck = item,
+                    )
+                } catch (cancelled: CancellationException) {
+                    // A preempted read must not stop discovery for the rest of the session.
+                    currentCoroutineContext().ensureActive()
+                } catch (failure: Exception) {
+                    connectionStore.recordDiagnosticEvent("approval-watch-failed", failure::class.simpleName ?: "error")
+                }
+            }
+        }
+    }
+
     private class ApprovalCatchUpPass(val connectionGeneration: Long) {
         val attempted = mutableSetOf<String>()
         val deferred = MutableStateFlow(false)
@@ -1744,12 +1800,13 @@ public class AntigravityCoreCoordinator(
         maxItems: Int,
         generation: Long,
         pass: ApprovalCatchUpPass,
+        quietCheck: ApprovalCatchUpPlanItem? = null,
     ): Int {
         val conn = connectionStore.state.value
         if (!conn.hasPairedBackend || !conn.isDeviceNetworkReachable || conn.isNetworkingSuspended) return 0
         if (isHostCircuitOpenForTarget(resolvedHostId)) return 0
         val summaries = conversationSyncStore.state.value.summaries
-        val plan = approvalSyncCoordinator.planCatchUpBatch(
+        val plan = if (quietCheck != null) listOf(quietCheck) else approvalSyncCoordinator.planCatchUpBatch(
             attempted = pass.attempted,
             hostId = resolvedHostId,
             activeCascadeId = chatStore.state.value.activeCascadeId.takeIf { it.isNotBlank() },
@@ -1777,7 +1834,7 @@ public class AntigravityCoreCoordinator(
         }
 
         plan.mapTo(pass.attempted) { it.cascadeId }
-        hostSyncHealthTracker.recordSyncStarted(resolvedHostId, generation = generation)
+        if (quietCheck == null) hostSyncHealthTracker.recordSyncStarted(resolvedHostId, generation = generation)
         val arbiter = connectionStore.heartbeatArbiter
         suspend fun stillCurrent(): Boolean = connectionStore.activeClient() === client &&
             pass.connectionGeneration == arbiter.currentGeneration &&
@@ -1804,6 +1861,13 @@ public class AntigravityCoreCoordinator(
                             return@withPermit 0
                         }
                         if (isHostCircuitOpenForTarget(itemHost)) return@withPermit 0
+                        if (quietCheck != null) {
+                            // A stream frame or another pass may have verified this tail while we waited.
+                            if (!isAppInForegroundState.value || arbiter.isAuthExpired ||
+                                approvalSyncCoordinator.nextQuietTail(itemHost, syncState.value.summaries) != item
+                            ) return@withPermit 0
+                            approvalSyncCoordinator.recordQuietTailCheck(item)
+                        }
                         val targetContext = TargetContext(
                             accountId = conn.activeAuthUser.takeIf { it.isNotBlank() } ?: "default",
                             hostId = itemHost,
@@ -16085,6 +16149,7 @@ public class AntigravityCoreCoordinator(
 
     @Throws(Throwable::class)
     public suspend fun close() {
+        quietApprovalWatch.cancelAndJoin()
         hostSwitchGeneration += 1L
         clearStreamingIdleGrace()
         outboxReplayLoop.cancel()
@@ -17683,6 +17748,7 @@ public class AntigravityCoreCoordinator(
     ) {
         summaryStreamEnabled = startSummaryStream
         val host = connectionStore.state.value.activeHost ?: return
+        quietApprovalWatch.start()
         val nowMs = currentTimeMillis()
         val hasAnyReachableBackend = handshake.isSelectedHostOnline || handshake.isCloudReachable
         consecutiveSyncFailures = 0

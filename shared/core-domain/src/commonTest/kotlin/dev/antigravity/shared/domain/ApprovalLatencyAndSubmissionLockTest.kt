@@ -30,6 +30,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -619,6 +620,52 @@ class ApprovalLatencyAndSubmissionLockTest {
             it.hostId == hostId && it.cascadeId == cid
         }
         assertEquals("running", convRecord?.homePresentation)
+    }
+
+    @Test
+    fun quietTailRunsWithoutHeartbeatAndSkipsBackgroundAndFreshSiblings() = runTest {
+        withContext(Dispatchers.Default) {
+            val read = CompletableDeferred<ByteArray>()
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                if (path.endsWith("/GetCascadeTrajectorySteps")) {
+                    read.complete((request.body as ByteArrayContent).bytes())
+                    respond(ByteArray(0), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/proto"))
+                } else {
+                    respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+            val coordinator = buildCoordinatorWithEngine(engine)
+            try {
+                coordinator.setAppForeground(false)
+                coordinator.connectDirectLan("http://127.0.0.1:42100", "demo", startSummaryStream = false)
+                val host = coordinator.connectionState.value.activeHost!!.instanceId
+                val rows = listOf("fresh", "quiet").map { id ->
+                    CascadeSummary(
+                        cascadeId = id, title = id, workspaceUri = "file:///sample", status = CortexStepStatus.IN_PROGRESS,
+                        stepCount = 50, originInstanceUuid = host,
+                    )
+                }
+                rows.forEach { coordinator.conversationSyncStore.upsertSummary(it) }
+                val approvals = coordinator.approvalSyncCoordinator
+                approvals.onSummaryBatchReceived(host, rows)
+                for (row in rows) {
+                    val step = CascadeStep(row.cascadeId, 49, CortexStepType.PLANNER_RESPONSE, CortexStepStatus.DONE)
+                    if (row.cascadeId == "quiet") {
+                        approvals.onStepPageReceived(host, row.cascadeId, listOf(step), 49, 50, 50, nowMs = 1L)
+                    } else {
+                        approvals.onStepPageReceived(host, row.cascadeId, listOf(step), 49, 50, 50)
+                    }
+                }
+                assertFalse(read.isCompleted)
+                coordinator.setAppForeground(true)
+                val request = withTimeout(8_000) { read.await() }
+                assertTrue(request.contentEquals(ProtobufStepCodec.encodeGetStepsRequest("quiet", 48, 50)))
+                assertEquals(1L, approvals.state.value.catchUpScheduled)
+            } finally {
+                coordinator.close()
+            }
+        }
     }
 
     @Test

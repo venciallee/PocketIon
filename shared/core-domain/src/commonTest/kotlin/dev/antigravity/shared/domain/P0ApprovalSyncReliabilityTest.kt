@@ -188,6 +188,87 @@ class P0ApprovalSyncReliabilityTest {
     }
 
     @Test
+    fun sameLengthApprovalChecksFollowOneHintThenRotateWithoutHostDebt() {
+        val start = 1_700_000_000_000L
+        val coordinator = ApprovalSyncCoordinator(clockMs = { start })
+        val rows = (1..6).map { makeSummary("task-$it", stepCount = 40) }
+        coordinator.onSummaryBatchReceived("host-a", rows)
+        fun verified(cid: String, time: Long) {
+            coordinator.onStepPageReceived("host-a", cid, listOf(makeDoneStep(cid, 39)), 16, 40, 40, nowMs = time)
+        }
+        rows.forEach { verified(it.cascadeId, start) }
+        fun due(ms: Long) = coordinator.nextQuietTail("host-a", rows, start + ms)
+        coordinator.recordCatchUpOutcome("host-a", "failed-sibling", succeeded = false)
+        coordinator.onSummaryBatchReceived("host-a", rows, nowMs = start + 2_000)
+        assertNull(due(2_000), "A batch refresh must not invalidate all tails")
+        val target = rows[4]
+        coordinator.onSummaryBatchReceived("host-a", listOf(target), nowMs = start + 2_001)
+        val probe = assertNotNull(due(2_002))
+        assertEquals(target.cascadeId, probe.cascadeId)
+        assertEquals(38, probe.fetchStartIndex)
+        assertEquals(2, probe.fetchCount)
+        assertNull(coordinator.nextQuietTail("host-b", rows, start + 8_000))
+        coordinator.recordQuietTailCheck(probe, start + 2_002)
+        verified(target.cascadeId, start + 2_100)
+        coordinator.onSummaryBatchReceived("host-a", listOf(target), nowMs = start + 4_000)
+        assertNull(due(4_500), "Repeated hints must not defeat the per-conversation cooldown")
+        val visited = mutableSetOf<String>()
+        for (tick in 6L..11L) {
+            val item = assertNotNull(due(tick * 1000))
+            assertTrue(visited.add(item.cascadeId))
+            coordinator.recordQuietTailCheck(item, start + tick * 1000)
+            verified(item.cascadeId, start + tick * 1000 + 50)
+        }
+        assertEquals(6, visited.size)
+    }
+
+    @Test
+    fun unchangedTailBacksOffUntilProgressOrAFocusedUpdate() {
+        val start = 1_700_000_000_000L
+        val coordinator = ApprovalSyncCoordinator(clockMs = { start })
+        val row = makeSummary("task", stepCount = 40)
+        coordinator.onSummaryBatchReceived("host-a", listOf(row))
+        fun verify(count: Int, ms: Long) {
+            coordinator.onStepPageReceived(
+                "host-a", "task", listOf(makeDoneStep("task", count - 1)), count - 2, count, count, nowMs = start + ms,
+            )
+        }
+        fun due(ms: Long, summary: CascadeSummary = row) =
+            coordinator.nextQuietTail("host-a", listOf(summary), start + ms)
+        verify(40, 0)
+        assertNull(due(5_999))
+        coordinator.recordQuietTailCheck(assertNotNull(due(6_000)), start + 6_000)
+        verify(40, 6_100)
+        assertNull(due(18_099))
+        assertNotNull(due(18_100))
+        val advanced = row.copy(stepCount = 41)
+        coordinator.onSummaryBatchReceived("host-a", listOf(advanced), nowMs = start + 18_200)
+        verify(41, 18_300)
+        assertNull(due(24_299, advanced))
+        assertNotNull(due(24_300, advanced))
+    }
+
+    @Test
+    fun quietTailChecksExcludeIneligibleAndAlreadyCoveredApprovals() {
+        val now = 1_700_000_000_000L
+        val coordinator = ApprovalSyncCoordinator(clockMs = { now })
+        val row = makeSummary("task", stepCount = 40)
+        fun due(s: CascadeSummary) = coordinator.nextQuietTail("host-a", listOf(s), now + 7_000)
+        coordinator.onSummaryBatchReceived("host-a", listOf(row))
+        assertNull(due(row))
+        coordinator.onStepPageReceived("host-a", "task", listOf(makeDoneStep("task", 39)), 16, 40, 40)
+        assertNotNull(due(row))
+        assertNull(due(row.copy(isArchived = true)))
+        assertNull(due(row.copy(isCloud = true)))
+        assertNull(due(row.copy(stepCount = 41)))
+        assertNull(due(row.copy(status = CortexStepStatus.DONE)))
+        coordinator.recordCatchUpOutcome("host-a", "task", succeeded = false)
+        assertNull(due(row))
+        coordinator.onStepPageReceived("host-a", "task", listOf(makeWaitingStep("task", 39)), 38, 40, 40)
+        assertNull(due(row))
+    }
+
+    @Test
     fun t03_unchangedStepCountMutatingToWaitingIsScheduledAfter30s() {
         var nowMs = 1_700_000_000_000L
         val coordinator = ApprovalSyncCoordinator(clockMs = { nowMs })

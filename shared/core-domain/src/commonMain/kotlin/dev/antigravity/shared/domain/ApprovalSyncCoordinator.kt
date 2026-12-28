@@ -151,6 +151,8 @@ public data class ConversationSyncRecord(
     public val nextRetryAtMs: Long? = null,
     public val consecutiveFailures: Int = 0,
     public val homePresentation: String = "idle",
+    internal val lastFocusedSummaryAtMs: Long? = null,
+    internal val lastQuietCheckAtMs: Long? = null,
 ) {
     public fun coversStepIndex(stepIndex: Int): Boolean =
         coveredRanges.any { stepIndex in it }
@@ -456,6 +458,11 @@ public class ApprovalSyncCoordinator(
                     pendingWaitingCount = activeForCid,
                     catchUpState = nextCatchUpState,
                     homePresentation = presentation,
+                    // An isolated update can be the only signal that the existing last step changed.
+                    // Snapshot batches must leave unrelated tails alone.
+                    lastFocusedSummaryAtMs = if (summaries.size == 1 && isRunning &&
+                        existingConv.summaryStepCount == summary.stepCount && existingConv.lastStepVerifiedAtMs != null
+                    ) nowMs else existingConv.lastFocusedSummaryAtMs,
                 )
             }
 
@@ -691,6 +698,7 @@ public class ApprovalSyncCoordinator(
             convs[convKey] = existingConv.copy(
                 summaryStepCount = max(existingConv.summaryStepCount, effectiveTotal),
                 latestLocalStepIndex = maxObservedStepIdx,
+                lastQuietCheckAtMs = if (maxObservedStepIdx > existingConv.latestLocalStepIndex) null else existingConv.lastQuietCheckAtMs,
                 coveredRanges = mergedRanges,
                 pendingWaitingCount = activeForCid,
                 lastStepVerifiedAtMs = nowMs,
@@ -1075,6 +1083,68 @@ public class ApprovalSyncCoordinator(
                 ),
             )
         }
+    }
+
+    /**
+     * A waiting interaction can replace the last step in place. Prefer a focused update, then
+     * rotate through quiet, fully covered tails by deadline. No host debt or gap is created.
+     */
+    internal fun nextQuietTail(
+        hostId: String,
+        summaries: List<CascadeSummary>,
+        nowMs: Long = clockMs(),
+    ): ApprovalCatchUpPlanItem? {
+        val snap = _state.value
+        var earliest = Long.MAX_VALUE
+        var candidate: CascadeSummary? = null
+        for (summary in summaries) {
+            if (summary.isArchived || summary.isCloud || summary.stepCount <= 0 ||
+                (summary.status != CortexStepStatus.IN_PROGRESS && summary.status != CortexStepStatus.PENDING) ||
+                !belongsToHost(summary, hostId) || summary.pendingWaitingSteps.isNotEmpty()
+            ) continue
+            val conv = snap.conversationsByKey[conversationKey(hostId, summary.cascadeId)] ?: continue
+            val verified = conv.lastStepVerifiedAtMs ?: continue
+            if (conv.catchUpState != ConversationCatchUpState.DONE || conv.pendingWaitingCount != 0 ||
+                conv.nextRetryAtMs != null || conv.latestLocalStepIndex + 1 != summary.stepCount ||
+                conv.summaryStepCount != summary.stepCount
+            ) continue
+            // Back off after the first unchanged read. A new step resets this, while a
+            // focused update can bring the check forward only once per cooldown.
+            val ageRequired = when {
+                (conv.lastFocusedSummaryAtMs ?: 0L) > verified -> FOCUSED_TAIL_MIN_AGE_MS
+                conv.lastQuietCheckAtMs == null -> QUIET_TAIL_MIN_AGE_MS
+                else -> UNCHANGED_TAIL_MIN_AGE_MS
+            }
+            val cooldownEnd = conv.lastQuietCheckAtMs?.plus(QUIET_TAIL_MIN_AGE_MS) ?: 0L
+            val due = max(verified + ageRequired, cooldownEnd)
+            if (due <= nowMs && due < earliest) {
+                earliest = due
+                candidate = summary
+            }
+        }
+        val target = candidate ?: return null
+        val count = minOf(DELTA_OVERLAP_STEPS, target.stepCount, maxBoundedCatchUpSteps)
+        return ApprovalCatchUpPlanItem(
+            cascadeId = target.cascadeId, hostId = hostId, priority = 4,
+            fetchStartIndex = target.stepCount - count, fetchCount = count,
+            reason = CatchUpReason.RUNNING_STALE_CHECK,
+        )
+    }
+
+    internal fun recordQuietTailCheck(item: ApprovalCatchUpPlanItem, nowMs: Long = clockMs()) {
+        val key = conversationKey(item.hostId, item.cascadeId)
+        _state.update { prev ->
+            val conv = prev.conversationsByKey[key] ?: return@update prev
+            prev.copy(
+                conversationsByKey = prev.conversationsByKey + (key to conv.copy(lastQuietCheckAtMs = nowMs)),
+                catchUpScheduled = prev.catchUpScheduled + 1,
+            )
+        }
+        recordLifecycleEvent(
+            stage = "catchup-scheduled", hostId = item.hostId, cascadeId = item.cascadeId,
+            stepIndex = null, generation = 0L, source = "quiet-tail",
+            outcome = "range=${item.fetchStartIndex}..${item.fetchStartIndex + item.fetchCount}", nowMs = nowMs,
+        )
     }
 
     /**
@@ -1728,6 +1798,9 @@ public class ApprovalSyncCoordinator(
         else "${((nowMs - timestampMs).coerceAtLeast(0L)) / 1_000L}s"
 
     public companion object {
+        private const val FOCUSED_TAIL_MIN_AGE_MS = 1_500L
+        private const val UNCHANGED_TAIL_MIN_AGE_MS = 12_000L
+        private const val QUIET_TAIL_MIN_AGE_MS = 6_000L
         public const val DEFAULT_RUNNING_QUEUE_STALE_MS: Long = 15_000L
         public const val DEFAULT_RUNNING_PRIORITY_VERIFY_STALE_MS: Long = 30_000L
         public const val TERMINAL_RESURRECTION_COOLDOWN_MS: Long = 15_000L
