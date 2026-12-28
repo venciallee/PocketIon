@@ -227,6 +227,9 @@ public class ApprovalSyncCoordinator(
     private val _lifecycleEvents = MutableStateFlow<List<ApprovalLifecycleEvent>>(emptyList())
     public val lifecycleEvents: StateFlow<List<ApprovalLifecycleEvent>> = _lifecycleEvents.asStateFlow()
 
+    /** True only while this host's subscription is delivering decoded Jetbox rows. */
+    internal var hasApprovalPush: (String) -> Boolean = { false }
+
     /**
      * Optional callback invoked when a live summary indicates a tracked pending approval may have
      * already been resolved on Desktop (e.g. status left WAITING/BLOCKED, IDLE/UNSPECIFIED, or
@@ -437,10 +440,11 @@ public class ApprovalSyncCoordinator(
                     it.identity.hostId == effectiveHost && matchesCascade(it.identity.cascadeId, cid) && it.state.isActiveOnUi
                 }
                 val isRunning = summary.status == CortexStepStatus.IN_PROGRESS || summary.status == CortexStepStatus.PENDING
+                val coveredByPush = hasApprovalPush(effectiveHost)
                 val hasUnfetchedStepGap = summary.stepCount > existingConv.latestLocalStepIndex + 1
                 val presentation = when {
                     activeForCid > 0 || summary.status == CortexStepStatus.WAITING || summary.status == CortexStepStatus.BLOCKED -> "waiting"
-                    isRunning && existingConv.lastStepVerifiedAtMs != null &&
+                    isRunning && !coveredByPush && existingConv.lastStepVerifiedAtMs != null &&
                         (nowMs - existingConv.lastStepVerifiedAtMs) > runningPriorityVerifyStaleMs -> "stale-running"
                     isRunning -> "running"
                     else -> "idle"
@@ -449,7 +453,9 @@ public class ApprovalSyncCoordinator(
                     activeForCid > 0 && records.values.any {
                         it.identity.hostId == effectiveHost && matchesCascade(it.identity.cascadeId, cid) && it.isStaleUnverified
                     } -> ConversationCatchUpState.QUEUED
-                    isRunning && hasUnfetchedStepGap -> ConversationCatchUpState.QUEUED
+                    coveredByPush && activeForCid == 0 && existingConv.catchUpState == ConversationCatchUpState.QUEUED ->
+                        ConversationCatchUpState.IDLE
+                    isRunning && !coveredByPush && hasUnfetchedStepGap -> ConversationCatchUpState.QUEUED
                     else -> existingConv.catchUpState
                 }
                 convs[convKey] = existingConv.copy(
@@ -1086,14 +1092,15 @@ public class ApprovalSyncCoordinator(
     }
 
     /**
-     * A waiting interaction can replace the last step in place. Prefer a focused update, then
-     * rotate through quiet, fully covered tails by deadline. No host debt or gap is created.
+     * Fallback only while this host lacks Jetbox delivery. A waiting interaction can replace
+     * a step in place. Prefer a focused update, then rotate through quiet tails by deadline.
      */
     internal fun nextQuietTail(
         hostId: String,
         summaries: List<CascadeSummary>,
         nowMs: Long = clockMs(),
     ): ApprovalCatchUpPlanItem? {
+        if (hasApprovalPush(hostId)) return null
         val snap = _state.value
         var earliest = Long.MAX_VALUE
         var candidate: CascadeSummary? = null
@@ -1103,11 +1110,16 @@ public class ApprovalSyncCoordinator(
                 !belongsToHost(summary, hostId) || summary.pendingWaitingSteps.isNotEmpty()
             ) continue
             val conv = snap.conversationsByKey[conversationKey(hostId, summary.cascadeId)] ?: continue
-            val verified = conv.lastStepVerifiedAtMs ?: continue
-            if (conv.catchUpState != ConversationCatchUpState.DONE || conv.pendingWaitingCount != 0 ||
-                conv.nextRetryAtMs != null || conv.latestLocalStepIndex + 1 != summary.stepCount ||
-                conv.summaryStepCount != summary.stepCount
+            if (conv.pendingWaitingCount != 0 || conv.nextRetryAtMs != null ||
+                conv.summaryStepCount != summary.stepCount || conv.catchUpState == ConversationCatchUpState.FAILED
             ) continue
+            // Rows first seen on Jetbox may not have a local page when the stream drops.
+            val recoveringGap = hostId in snap.pendingDebtHostIds &&
+                conv.catchUpState == ConversationCatchUpState.IDLE && conv.latestLocalStepIndex + 1 < summary.stepCount
+            val verifiedTail = conv.catchUpState == ConversationCatchUpState.DONE &&
+                conv.latestLocalStepIndex + 1 == summary.stepCount && conv.lastStepVerifiedAtMs != null
+            if (!recoveringGap && !verifiedTail) continue
+            val verified = conv.lastStepVerifiedAtMs ?: 0L
             // Back off after the first unchanged read. A new step resets this, while a
             // focused update can bring the check forward only once per cooldown.
             val ageRequired = when {
@@ -1207,6 +1219,10 @@ public class ApprovalSyncCoordinator(
             )
         }
 
+        val pushHealthy = hasApprovalPush(cleanHost)
+        // Returning to the foreground alone does not create a gap on a still-live subscription.
+        val recovery = reason == CatchUpReason.STREAM_RECONNECT
+
         // Priority 1: Reconciling unknown-result submissions & off-tail / stale / Desktop-progressed approvals.
         val hostApprovals = snap.activeApprovals(hostId = cleanHost)
         for (rec in hostApprovals) {
@@ -1220,7 +1236,7 @@ public class ApprovalSyncCoordinator(
                     conv.summaryStatus == CortexStepStatus.UNSPECIFIED
                 )
             val needsVerify = isReconciling || rec.isStaleUnverified || summaryProgressedPastWaiting ||
-                (nowMs - rec.lastVerifiedAtMs) >= runningPriorityVerifyStaleMs
+                ((!pushHealthy || recovery) && nowMs - rec.lastVerifiedAtMs >= runningPriorityVerifyStaleMs)
             if (!needsVerify) continue
             val targetStep = rec.identity.stepIndex
             val windowStart = max(0, targetStep - 2)
@@ -1244,9 +1260,14 @@ public class ApprovalSyncCoordinator(
             )
         }
 
-        // Filter summaries belonging to cleanHost.
+        // Jetbox delivers waitingSteps even when the row remains RUNNING and stepCount is
+        // unchanged. Only missing details need hydration. Contradictions are handled above.
         val hostSummaries = summaries.filter { summary ->
-            !summary.isArchived && belongsToHost(summary, cleanHost)
+            if (summary.isArchived || !belongsToHost(summary, cleanHost)) return@filter false
+            if (!pushHealthy || recovery) return@filter true
+            (summary.status == CortexStepStatus.WAITING || summary.status == CortexStepStatus.BLOCKED) &&
+                summary.pendingWaitingSteps.none { it.isWaitingForUser } &&
+                (snap.conversationsByKey[conversationKey(cleanHost, summary.cascadeId)]?.pendingWaitingCount ?: 0) == 0
         }
 
         // Priority 2: Active open conversation (if it belongs to this host and has a gap or is active).
@@ -1514,7 +1535,7 @@ public class ApprovalSyncCoordinator(
                 val isRunning = conv.summaryStatus == CortexStepStatus.IN_PROGRESS ||
                     conv.summaryStatus == CortexStepStatus.PENDING
                 val hasGap = conv.summaryStepCount > conv.latestLocalStepIndex + 1
-                isRunning && hasGap && conv.catchUpState == ConversationCatchUpState.IDLE
+                isRunning && hasGap && conv.catchUpState == ConversationCatchUpState.IDLE && !hasApprovalPush(targetHost)
             }
             if (hasUnscheduledRunningGap) {
                 anomalies.add(SyncDiagnosticAnomaly.APPROVAL_CATCHUP_MISSING)
@@ -1571,7 +1592,7 @@ public class ApprovalSyncCoordinator(
             val isRunning = conv.summaryStatus == CortexStepStatus.IN_PROGRESS ||
                 conv.summaryStatus == CortexStepStatus.PENDING
             val age = conv.lastStepVerifiedAtMs?.let { (nowMs - it).coerceAtLeast(0L) } ?: Long.MAX_VALUE
-            isRunning && age > runningPriorityVerifyStaleMs
+            isRunning && age > runningPriorityVerifyStaleMs && !hasApprovalPush(targetHost)
         }
         val pendingCatchUpCount = hostConvs.count {
             it.catchUpState == ConversationCatchUpState.QUEUED || it.catchUpState == ConversationCatchUpState.FAILED

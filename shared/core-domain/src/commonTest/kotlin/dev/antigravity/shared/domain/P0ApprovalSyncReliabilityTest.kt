@@ -188,6 +188,67 @@ class P0ApprovalSyncReliabilityTest {
     }
 
     @Test
+    fun jetboxOwnsDiscoveryAndOnlyRechecksTheDisappearingApproval() {
+        val start = 1_700_000_000_000L
+        val sync = ApprovalSyncCoordinator(clockMs = { start })
+        val host = "host-a"
+        sync.hasApprovalPush = { it == host }
+        val item = makeWaitingStep("task-a", 3)
+        val running = makeSummary("task-a", stepCount = 4)
+        val waiting = running.copy(status = CortexStepStatus.WAITING, pendingWaitingSteps = listOf(item))
+        val other = makeSummary("task-b", stepCount = 200)
+        fun emit(row: CascadeSummary, ms: Long) = sync.onSummaryBatchReceived(
+            host, listOf(row), source = ApprovalDiscoverySource.SUMMARY_STREAM, nowMs = start + ms,
+        )
+        fun plan(row: CascadeSummary, ms: Long) = sync.planBoundedCatchUp(
+            host, other.cascadeId, listOf(row, other), nowMs = start + ms,
+        )
+        emit(other, 0)
+        emit(waiting, 100)
+        emit(waiting, 200)
+        assertEquals(1, sync.activePendingApprovals(host).size)
+        assertTrue(plan(waiting, 40_000).isEmpty(), "No age-based read for a complete pushed approval or running sibling")
+        assertTrue(sync.planBoundedCatchUp(host, null, listOf(other), CatchUpReason.RUNNING_STEP_DELTA).isEmpty())
+        val verify = mutableListOf<String>()
+        sync.onImmediateVerificationNeeded = { verify.add(it) }
+        emit(running, 40_100)
+        assertEquals(listOf(host), verify)
+        assertTrue(sync.hasPendingApproval(running.cascadeId, host), "An omitted field alone must not clear an approval")
+        val check = plan(running, 40_101).single()
+        assertEquals(running.cascadeId, check.cascadeId)
+        assertEquals(3, check.targetApprovalStepIndex)
+        sync.onStepPageReceived(host, running.cascadeId, listOf(makeDoneStep("task-a", 3)), 3, 4, 4, nowMs = start + 40_110)
+        assertFalse(sync.hasPendingApproval(running.cascadeId, host))
+        assertTrue(plan(running, 90_000).isEmpty())
+        assertNull(sync.nextQuietTail(host, listOf(running), start + 90_000))
+        sync.hasApprovalPush = { false }
+        assertNotNull(sync.nextQuietTail(host, listOf(running), start + 90_000))
+    }
+
+    @Test
+    fun jetboxCoverageIsScopedAndIncompleteApprovalsCanStillFetch() {
+        val sync = ApprovalSyncCoordinator()
+        sync.hasApprovalPush = { it == "host-a" }
+        val a = makeSummary("task-a", stepCount = 9)
+        val b = makeSummary("task-b", hostId = "host-b", stepCount = 11)
+        val rows = listOf(a, b)
+        assertTrue(sync.planBoundedCatchUp("host-a", null, rows).isEmpty())
+        assertEquals("task-b", sync.planBoundedCatchUp("host-b", null, rows).single().cascadeId)
+        val incomplete = a.copy(status = CortexStepStatus.WAITING)
+        assertEquals("task-a", sync.planBoundedCatchUp("host-a", null, listOf(incomplete)).single().cascadeId)
+        assertTrue(sync.planBoundedCatchUp("host-a", null, rows, CatchUpReason.FOREGROUND_RECOVERY).isEmpty())
+        assertTrue(sync.planBoundedCatchUp("host-a", null, rows, CatchUpReason.STREAM_RECONNECT).isNotEmpty())
+        val cold = makeSummary("never-opened", stepCount = 800)
+        sync.onSummaryBatchReceived("host-a", listOf(cold), source = ApprovalDiscoverySource.SUMMARY_STREAM)
+        assertNull(sync.nextQuietTail("host-a", listOf(cold)))
+        sync.hasApprovalPush = { false }
+        sync.markHostCatchUpDebt("host-a", "stream-error")
+        val fallback = assertNotNull(sync.nextQuietTail("host-a", listOf(cold)))
+        assertEquals(798, fallback.fetchStartIndex)
+        assertEquals(2, fallback.fetchCount)
+    }
+
+    @Test
     fun sameLengthApprovalChecksFollowOneHintThenRotateWithoutHostDebt() {
         val start = 1_700_000_000_000L
         val coordinator = ApprovalSyncCoordinator(clockMs = { start })

@@ -130,6 +130,9 @@ public class ConversationSyncStore(
     private var activeSummaryStreamTargetKey: String? = null
     @kotlin.concurrent.Volatile
     private var activeSummaryStreamTargetUuids: Set<String> = emptySet()
+    // An open connection (or a healthy peer) does not establish delivery for this host.
+    private val _approvalPushHosts = MutableStateFlow<Set<String>>(emptySet())
+    internal val approvalPushHosts: StateFlow<Set<String>> = _approvalPushHosts.asStateFlow()
     private val summaryStreamGeneration = MutableStateFlow(0L)
     internal val workerRoutes = MutableStateFlow<Map<String, CascadeSummary>>(emptyMap())
     private val clearEpoch = MutableStateFlow(0L)
@@ -1164,6 +1167,13 @@ public class ConversationSyncStore(
                                                         hasBusinessPayload = hasBusinessPayload,
                                                         nowMs = lastFrameAtMs,
                                                     )
+                                                    if (healthHostId !in _approvalPushHosts.value &&
+                                                        event.summaries.any { !it.isCloud && (it.originInstanceUuid.isNullOrBlank() || it.originInstanceUuid == healthHostId) }
+                                                    ) {
+                                                        _approvalPushHosts.update { hosts ->
+                                                            if (summaryStreamGeneration.value == capturedStreamGeneration) hosts + healthHostId else hosts
+                                                        }
+                                                    }
                                                     if (hasBusinessPayload) {
                                                         if (event.summaries.isNotEmpty()) {
                                                             approvalSyncCoordinator?.onSummaryBatchReceived(
@@ -1224,6 +1234,12 @@ public class ConversationSyncStore(
                                                 isConnectionReplaced = true
                                             } catch (err: Throwable) {
                                                 collectorFailure = err
+                                            } finally {
+                                                // Includes normal EOF and watchdog cancellation. A replaced collector
+                                                // must not turn off a newer subscription for the same host.
+                                                _approvalPushHosts.update { hosts ->
+                                                    if (summaryStreamGeneration.value == capturedStreamGeneration) hosts - healthHostId else hosts
+                                                }
                                             }
                                         }
 
@@ -1593,6 +1609,7 @@ public class ConversationSyncStore(
 
     public fun stopSummarySubscriptionStream() {
         summaryStreamGeneration.update { it + 1L }
+        _approvalPushHosts.value = emptySet()
         summaryStreamJob?.cancel()
         summaryStreamJob = null
         activeSummaryStreamTargetKey = null

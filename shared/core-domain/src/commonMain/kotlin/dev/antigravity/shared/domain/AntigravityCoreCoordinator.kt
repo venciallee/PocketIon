@@ -816,6 +816,7 @@ public class AntigravityCoreCoordinator(
         onSummaryTransitions = ::handleSummaryTransitions,
         preferencesStore = preferencesStore,
     ).also { store ->
+        approvalSyncCoordinator.hasApprovalPush = { it in store.approvalPushHosts.value }
         store.approvalSyncCoordinator = approvalSyncCoordinator
         store.hostSyncHealthTracker = connectionStore.hostSyncHealthTracker
         approvalSyncCoordinator.onImmediateVerificationNeeded = { verifyHostId ->
@@ -1747,14 +1748,15 @@ public class AntigravityCoreCoordinator(
     }.also { job -> scope.coroutineContext[Job]?.invokeOnCompletion { job.cancel() } }
 
     private suspend fun watchRunningApprovals() {
-        combine(connectionState, isAppInForegroundState) { conn, foreground ->
+        // Stop the timer itself as soon as this host delivers a decoded summary frame.
+        combine(connectionState, isAppInForegroundState, conversationSyncStore.approvalPushHosts) { conn, foreground, live ->
             if (!foreground || !conn.isConnected || !conn.isDeviceNetworkReachable ||
                 conn.isNetworkingSuspended || conn.requiresCloudSignIn || !conn.hasPairedBackend
             ) null else when (val selected = conn.selectedHostScope) {
                 AgentsHostFilterScope.AntigravityCloud -> null
                 is AgentsHostFilterScope.LocalHost -> selected.id
                 AgentsHostFilterScope.AllHosts -> conn.activeHost?.instanceId
-            }
+            }?.takeUnless { it in live }
         }.distinctUntilChanged().collectLatest { hostId ->
             if (hostId.isNullOrBlank() || hostId == "unpaired") return@collectLatest
             while (currentCoroutineContext().isActive) {
@@ -12109,8 +12111,13 @@ public class AntigravityCoreCoordinator(
                     updated.status == CortexStepStatus.WAITING ||
                     updated.status == CortexStepStatus.BLOCKED
                 val stepAdvanced = updated.stepCount > (previous?.stepCount ?: 0)
+                val missingApproval = (updated.status == CortexStepStatus.WAITING || updated.status == CortexStepStatus.BLOCKED) &&
+                    previous?.status != updated.status && updated.pendingWaitingSteps.none { it.isWaitingForUser }
                 val allowAutoStreamCatchUp = enableForegroundHeartbeatLoop || conversationSyncStore.hasActiveSummaryStream()
-                if (!isVerificationMode && allowAutoStreamCatchUp && !updated.isArchived && isRunningOrWaiting && stepAdvanced) {
+                val pushCovered = updated.originInstanceUuid?.let(approvalSyncCoordinator.hasApprovalPush) == true
+                if (!isVerificationMode && allowAutoStreamCatchUp && !updated.isArchived && isRunningOrWaiting &&
+                    ((stepAdvanced && !pushCovered) || missingApproval)
+                ) {
                     scheduleBoundedRunningApprovalCatchUp(
                         reason = CatchUpReason.RUNNING_STEP_DELTA,
                         targetHostId = updated.originInstanceUuid,

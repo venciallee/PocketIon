@@ -16,6 +16,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -28,6 +30,42 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class StreamSilenceWatchdogTest {
+
+    @Test
+    fun approvalCoverageStartsWithARealRowAndStopsOnEndOfStream() = runTest {
+        withContext(Dispatchers.Default) {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val channel = ByteChannel(autoFlush = true)
+            val client = AntigravityKmpRpcClient(
+                host = RemoteHostInstance(
+                    instanceId = "direct-a", hostname = "Desktop",
+                    channel = RemoteConnectionChannel.DIRECT_HOST, endpointUrl = "http://127.0.0.1:42100",
+                ),
+                csrfToken = "test-only",
+                httpClientOverride = HttpClient(MockEngine {
+                    respond(channel, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/connect+json"))
+                }),
+            )
+            val store = ConversationSyncStore(scope = scope, projectionStorage = InMemoryProjectionStorage())
+            try {
+                store.startSummarySubscriptionStream(client, client.host)
+                channel.writeFully(ConnectEnvelope.encode("{}".encodeToByteArray()))
+                withTimeout(5_000) { store.state.first { it.isStreamHealthy } }
+                assertTrue(store.approvalPushHosts.value.isEmpty(), "An empty frame cannot establish approval delivery")
+                val row = """{"updates":{"task":{"summary":"Task","stepCount":4,"status":"CASCADE_RUN_STATUS_RUNNING"}}}"""
+                channel.writeFully(ConnectEnvelope.encode(row.encodeToByteArray()))
+                withTimeout(5_000) { store.approvalPushHosts.first { "direct-a" in it } }
+                assertEquals(setOf("direct-a"), store.approvalPushHosts.value)
+                channel.flushAndClose()
+                withTimeout(5_000) { store.approvalPushHosts.first { it.isEmpty() } }
+            } finally {
+                store.stopSummarySubscriptionStream()
+                scope.cancel()
+                channel.cancel(null)
+                client.close()
+            }
+        }
+    }
 
     @Test
     fun activeRunningStreamRecyclesOnSilenceAndIdleHealthyStreamStaysOpen() = runTest {
