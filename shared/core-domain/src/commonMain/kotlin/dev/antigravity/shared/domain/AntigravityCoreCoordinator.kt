@@ -1880,7 +1880,8 @@ public class AntigravityCoreCoordinator(
                 (it.catchUpState == ConversationCatchUpState.QUEUED || it.catchUpState == ConversationCatchUpState.FAILED)
         }
         val remainingQueued = remaining.size
-        if (verifiedCount == 0 && remainingQueued > 0) {
+        // An unsupported method or one unsuccessful batch is not evidence of a stalled path.
+        if (verifiedCount == 0 && remainingQueued > 0 && arbiter.hasUnaryStall(resolvedHostId)) {
             hostSyncHealthTracker.updateConversationCounts(
                 resolvedHostId, remainingQueued, remainingQueued, hasRunningConversations = true,
             )
