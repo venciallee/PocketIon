@@ -1150,6 +1150,36 @@ def main() -> None:
                 di_output = (di_proc.stdout + di_proc.stderr).splitlines()
                 di_errors = [line for line in di_output if "error:" in line]
                 print("\n".join(di_errors or di_output[-40:]), flush=True)
+                di_log_proc = subprocess.run(
+                    [
+                        "xcrun",
+                        "simctl",
+                        "spawn",
+                        udid,
+                        "log",
+                        "show",
+                        "--last",
+                        "60s",
+                        "--style",
+                        "compact",
+                        "--predicate",
+                        'process IN {"PocketIonLiveActivity", "WidgetRenderer_Activities", "chronod", "liveactivitiesd"} '
+                        'AND (eventMessage CONTAINS[c] "PocketIon" OR eventMessage CONTAINS[c] "LiveActivityIon" '
+                        'OR eventMessage CONTAINS[c] "dynamicIsland" OR eventMessage CONTAINS[c] "archive" '
+                        'OR eventMessage CONTAINS[c] "error" OR eventMessage CONTAINS[c] "fail")',
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=30,
+                )
+                di_sys_lines = [
+                    line for line in di_log_proc.stdout.splitlines()
+                    if not any(noise in line for noise in ("CalendarWidget", "HealthBalance", "HealthCycle", "BiomeFoundation"))
+                ]
+                if di_sys_lines:
+                    print("  [DYNAMIC ISLAND LOGS (tail 40)]", flush=True)
+                    print("\n".join(di_sys_lines[-40:]), flush=True)
                 dynamic_island_failed = True
 
             timings["appearanceScreenshots"] = round(time.monotonic() - t_appearance, 2)
