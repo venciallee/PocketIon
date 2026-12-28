@@ -95,6 +95,45 @@ public struct FoldedTimeline: Sendable {
             itemsWhenOver: nil
         )
     }
+
+    /// O(1) incremental update when only the trailing standalone reply grew in prose/thinking text.
+    /// Avoids re-running `TurnFoldPolicy.fold` (twice, including `itemsWhenOver`) over the full
+    /// conversation on every streamed chunk while preserving bit-identical output.
+    internal func updatingTrailingSingleStep(
+        _ updatedStep: CascadeStep,
+        previousSource: [CascadeDisplayItem],
+        input: TurnFoldInput
+    ) -> FoldedTimeline? {
+        guard input == self.input,
+              isMade(from: previousSource),
+              case .single(let oldSourceStep)? = source.last,
+              oldSourceStep.stepIndex == updatedStep.stepIndex,
+              updatedStep.onlyAddsText(to: oldSourceStep),
+              case .single(let oldItemStep)? = items.last,
+              oldItemStep.stepIndex == updatedStep.stepIndex else {
+            return nil
+        }
+        var nextSource = source
+        nextSource[nextSource.count - 1] = .single(updatedStep)
+        var nextItems = items
+        nextItems[nextItems.count - 1] = .single(updatedStep)
+        let nextItemsWhenOver: [CascadeDisplayItem]?
+        if let existingWhenOver = itemsWhenOver,
+           case .single(let oldOverStep)? = existingWhenOver.last,
+           oldOverStep.stepIndex == updatedStep.stepIndex {
+            var copy = existingWhenOver
+            copy[copy.count - 1] = .single(updatedStep)
+            nextItemsWhenOver = copy
+        } else {
+            nextItemsWhenOver = nil
+        }
+        return FoldedTimeline(
+            source: nextSource,
+            input: input,
+            items: nextItems,
+            itemsWhenOver: nextItemsWhenOver
+        )
+    }
 }
 
 /// Decides when the turns of the open conversation fold. Pure state, one value for the one open conversation:

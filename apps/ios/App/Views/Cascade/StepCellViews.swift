@@ -3307,18 +3307,20 @@ public struct CascadeStepCellView: View {
 
     /// The automations a reply names, each once: a later reply that names one again has no second card.
     @ViewBuilder
-    private func automationCards(in prose: String) -> some View {
-        let named = AutomationMentions.newlyNamed(
-            in: prose,
-            stepIndex: step.stepIndex,
-            automations: store.automations,
-            originInstanceUuid: store.openConversationComputerId,
-            activeInstanceUuid: store.activeHost.instanceId,
-            steps: { store.activeSteps }
-        )
-        ForEach(named) { automation in
-            InChatAutomationCardView(item: automation, store: store, lang: lang)
-                .padding(.top, PocketIonSpacing.s12)
+    private func automationCards(in prose: String, isStreaming: Bool = false) -> some View {
+        if !isStreaming, !store.automations.isEmpty {
+            let named = AutomationMentions.newlyNamed(
+                in: prose,
+                stepIndex: step.stepIndex,
+                automations: store.automations,
+                originInstanceUuid: store.openConversationComputerId,
+                activeInstanceUuid: store.activeHost.instanceId,
+                steps: { store.untrackedStepsSnapshot(for: step.cascadeId) }
+            )
+            ForEach(named) { automation in
+                InChatAutomationCardView(item: automation, store: store, lang: lang)
+                    .padding(.top, PocketIonSpacing.s12)
+            }
         }
     }
 
@@ -3340,6 +3342,7 @@ public struct CascadeStepCellView: View {
             )
             return !CascadeStep.isSupersededWaitingStep(
                 step,
+                // ui-perf-allow: ios-stepcell-active-steps-subscription (only evaluated on waiting-for-user steps that must clear when superseded)
                 in: store.activeSteps,
                 ignoringStepIndices: ignoredOptimisticIndices
             )
@@ -3417,7 +3420,7 @@ public struct CascadeStepCellView: View {
                                 .accessibilityElement(children: .contain)
                                 .accessibilityIdentifier("step-prose-\(step.stepIndex)")
 
-                            automationCards(in: prose)
+                            automationCards(in: prose, isStreaming: stepIsActive)
 
                             if showAssistantFooter && isLatestAssistantReply && !stepIsActive && shouldAnimateLive {
                                 let canFork = store.canForkStep(
@@ -3443,6 +3446,7 @@ public struct CascadeStepCellView: View {
                                     if let latestIdx = precomputedLatestConversationalStepIndex {
                                         return step.stepIndex < latestIdx
                                     }
+                                    // ui-perf-allow: ios-stepcell-active-steps-subscription (standalone preview fallback when precomputed indices are omitted)
                                     return store.activeSteps.contains { other in
                                         other.stepIndex > step.stepIndex
                                             && (other.type == .userInput || other.type == .plannerResponse || other.type == .notifyUser)
@@ -3733,7 +3737,10 @@ public struct CascadeStepCellView: View {
                         AntigravityMarkdownView(markdown: prose, variant: .assistant, store: store)
                             .accessibilityElement(children: .contain)
                             .accessibilityIdentifier("step-prose-\(step.stepIndex)")
-                        automationCards(in: prose)
+                        automationCards(
+                            in: prose,
+                            isStreaming: step.status == .inProgress || step.status == .pending
+                        )
                     }
                 }
             }
@@ -3864,6 +3871,7 @@ private struct ErrorMessageStepCardView: View {
     }
 
     private var isTerminalError: Bool {
+        // ui-perf-allow: ios-stepcell-active-steps-subscription (error card only; must hide retry if a newer step follows)
         CascadeStep.isTerminalErrorStep(in: store.activeSteps, errorStepIndex: step.stepIndex)
     }
 

@@ -1,5 +1,8 @@
 import AntigravityData
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// Glyphs of the header, as the boards draw them. Their buttons are `PocketIonPopupSpec.headerHeight`.
 private enum HeaderGlyph {
@@ -41,6 +44,9 @@ struct PocketIonSheetTitleHeader: View {
         }
         .frame(minHeight: PocketIonPopupSpec.headerHeight)
         .task {
+            #if canImport(UIKit)
+            guard UIAccessibility.isVoiceOverRunning else { return }
+            #endif
             // VoiceOver moves to the sheet when it has come up; before that the focus would be lost.
             try? await Task.sleep(for: .seconds(PocketIonSpec.Wait.hold))
             if !Task.isCancelled { isTitleFocused = true }
@@ -165,32 +171,46 @@ struct PocketIonSheetWayOutButton: View {
 
 /// `1fr auto 1fr`: both sides are as wide as the wider one, so what is between them is centred in the sheet.
 private struct PocketIonSheetHeaderColumns: Layout {
+    struct Cache {
+        var sides: [CGSize] = []
+        var maxSideWidth: CGFloat = 0
+        var maxSideHeight: CGFloat = 0
+    }
+
     let gap: CGFloat
 
-    private func sides(_ subviews: Subviews) -> [CGSize] {
-        subviews.indices.map { $0 == 1 ? .zero : subviews[$0].sizeThatFits(.unspecified) }
+    func makeCache(subviews: Subviews) -> Cache {
+        var cache = Cache()
+        updateCache(&cache, subviews: subviews)
+        return cache
     }
 
-    private func room(in width: CGFloat, beside sides: [CGSize]) -> CGFloat {
-        max(0, width - 2 * ((sides.map(\.width).max() ?? 0) + gap))
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        cache.sides = subviews.indices.map { $0 == 1 ? .zero : subviews[$0].sizeThatFits(.unspecified) }
+        cache.maxSideWidth = cache.sides.map(\.width).max() ?? 0
+        cache.maxSideHeight = cache.sides.map(\.height).max() ?? 0
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    private func room(in width: CGFloat, maxSideWidth: CGFloat) -> CGFloat {
+        max(0, width - 2 * (maxSideWidth + gap))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
         guard subviews.count > 1 else { return .zero }
-        let sides = sides(subviews)
-        let width = proposal.width ?? (subviews[1].sizeThatFits(.unspecified).width + 2 * ((sides.map(\.width).max() ?? 0) + gap))
-        let title = subviews[1].sizeThatFits(.init(width: room(in: width, beside: sides), height: nil))
-        return CGSize(width: width, height: max(title.height, sides.map(\.height).max() ?? 0))
+        if cache.sides.count != subviews.count { updateCache(&cache, subviews: subviews) }
+        let width = proposal.width ?? (subviews[1].sizeThatFits(.unspecified).width + 2 * (cache.maxSideWidth + gap))
+        let title = subviews[1].sizeThatFits(.init(width: room(in: width, maxSideWidth: cache.maxSideWidth), height: nil))
+        return CGSize(width: width, height: max(title.height, cache.maxSideHeight))
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
         guard subviews.count > 1 else { return }
-        let sides = sides(subviews)
+        if cache.sides.count != subviews.count { updateCache(&cache, subviews: subviews) }
         subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: .unspecified)
         subviews[1].place(
             at: CGPoint(x: bounds.midX, y: bounds.midY),
             anchor: .center,
-            proposal: .init(width: room(in: bounds.width, beside: sides), height: nil)
+            proposal: .init(width: room(in: bounds.width, maxSideWidth: cache.maxSideWidth), height: nil)
         )
         if subviews.count > 2 {
             subviews[2].place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: .unspecified)

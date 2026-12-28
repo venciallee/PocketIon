@@ -20,6 +20,7 @@ private struct LaunchMarkModifier: ViewModifier {
     @Environment(LaunchMotion.self) private var launch: LaunchMotion?
     @Environment(\.colorScheme) private var colorScheme
     @State private var place = LaunchMarkPlace()
+    @State private var scale: CGFloat = 1
 
     let color: Color?
     let order: Int?
@@ -34,11 +35,13 @@ private struct LaunchMarkModifier: ViewModifier {
     func body(content: Content) -> some View {
         let isMeasured = order != nil && launch?.isWaiting == true
         let flight = order == nil ? nil : launch?.flight
+        let ion = flight?.ions.first(where: { $0.owner == place.owner })
         // Rows are drawn again and again, and only the launch asks for their colors.
-        let look = isMeasured || flight != nil ? order.map { Look(order: $0, kind: kind, tint: tint) } : nil
+        let look = isMeasured || ion != nil ? order.map { Look(order: $0, kind: kind, tint: tint) } : nil
 
         content
-            .launchAnimated(flight) { LaunchMarkEffect(flight: flight, owner: place.owner, sinceGo: $0) }
+            .scaleEffect(scale)
+            .task(id: ion?.landsAt) { await animateLanding(ion: ion, flight: flight) }
             .onGeometryChange(for: CGPoint?.self) { proxy in
                 isMeasured ? Self.middle(in: proxy) : nil
             } action: { middle in
@@ -49,6 +52,66 @@ private struct LaunchMarkModifier: ViewModifier {
             }
             .onChange(of: look) { _, look in report(look) }
             .onDisappear { launch?.withdraw(owner: place.owner) }
+    }
+
+    /// Drives the mark's landing with standard Core Animation springs/curves so zero main-thread work runs per frame.
+    @MainActor
+    private func animateLanding(ion: LaunchFlight.Ion?, flight: LaunchFlight?) async {
+        guard let ion, let flight else {
+            if scale != 1 {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) { scale = 1 }
+            }
+            return
+        }
+        let targetAt = flight.goAt + (ion.landsAt - flight.go)
+        let delay = targetAt - ProcessInfo.processInfo.systemUptime
+        if delay > 0 {
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) { scale = 0.001 }
+            do {
+                try await Task.sleep(for: .seconds(delay))
+            } catch {
+                var reset = Transaction()
+                reset.disablesAnimations = true
+                withTransaction(reset) { scale = 1 }
+                return
+            }
+        }
+        guard !Task.isCancelled else { return }
+        switch ion.kind {
+        case .icon:
+            var snap = Transaction()
+            snap.disablesAnimations = true
+            withTransaction(snap) { scale = CGFloat(PocketIonSpec.Motion.Launch.iconScale) }
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            withAnimation(
+                .spring(
+                    response: PocketIonSpec.Motion.Spring.iconResponse,
+                    dampingFraction: PocketIonSpec.Motion.Spring.iconDamping
+                )
+            ) {
+                scale = 1
+            }
+        case .dot:
+            var snap = Transaction()
+            snap.disablesAnimations = true
+            withTransaction(snap) { scale = 1 }
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            let half = PocketIonSpec.Motion.Launch.swellTime / 2
+            withAnimation(.easeOut(duration: half)) {
+                scale = CGFloat(PocketIonSpec.Motion.Launch.swell)
+            }
+            try? await Task.sleep(for: .seconds(half))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeIn(duration: half)) {
+                scale = 1
+            }
+        }
     }
 
     private func report(_ look: Look?) {
@@ -96,66 +159,12 @@ private final class LaunchMarkPlace {
     var middle: CGPoint?
 }
 
-/// A mark before, while and after its ion turns into it; nothing of it shows before. A geometry effect, not a scale and an
-/// opacity in a body: those would be animated once more by themselves, and wait for the main thread with every frame.
-nonisolated private struct LaunchMarkEffect: GeometryEffect {
-    let flight: LaunchFlight?
-    let owner: UUID
-    var sinceGo: Double
-
-    var animatableData: Double {
-        get { sinceGo }
-        set { sinceGo = newValue }
-    }
-
-    func effectValue(size: CGSize) -> ProjectionTransform {
-        guard let flight else { return ProjectionTransform() }
-        return ProjectionTransform(
-            LaunchPlan.scaling(
-                by: flight.markScale(of: owner, sinceGo: sinceGo),
-                around: CGPoint(x: size.width / 2, y: size.height / 2)
-            )
-        )
-    }
-}
-
-extension View {
-    /// Runs `effect` with the seconds since go, while there is a flight. Without one it is still, at once.
-    /// Only for effects without a body: whatever is animated inside of one would be animated twice.
-    public func launchAnimated<Effect: GeometryEffect>(
-        _ flight: LaunchFlight?,
-        effect: @escaping (Double) -> Effect
-    ) -> some View {
-        animation(flight.map { Animation(LaunchClock(goAt: $0.goAt)) }) { content in
-            content.modifier(effect(flight == nil ? 0 : LaunchPlan.done))
-        }
-    }
-}
-
 extension Animation {
-    /// `LaunchPlan.badgeTurn`, for a turn of one round.
+    /// `LaunchPlan.badgeTurn`, for a turn of one round, run off-main by Core Animation.
     public static func launchBadge(_ flight: LaunchFlight) -> Animation {
-        Animation(LaunchClock(goAt: flight.goAt, isBadge: true))
-    }
-}
-
-/// Runs from go to the end on the clock of the ring, evenly or as the badge turns. SwiftUI counts from the first frame it
-/// has ready, and at a cold start that one comes late: Home would lag behind its ring.
-nonisolated private struct LaunchClock: CustomAnimation {
-    /// On the clock of Core Animation.
-    let goAt: Double
-    var isBadge = false
-
-    private struct Began: AnimationStateKey {
-        static let defaultValue: Double? = nil
-    }
-
-    func animate<V: VectorArithmetic>(value: V, time: TimeInterval, context: inout AnimationContext<V>) -> V? {
-        // Asked for once: from then on SwiftUI's own time is that of the frame it draws.
-        let began = context.state[Began.self] ?? ProcessInfo.processInfo.systemUptime - time
-        context.state[Began.self] = began
-        let progress = LaunchPlan.progress(at: began + time, goAt: goAt)
-        guard progress < 1 else { return nil }
-        return value.scaled(by: isBadge ? 1 + LaunchPlan.badgeTurn(progress * LaunchPlan.done) / 360 : progress)
+        let c = PocketIonSpec.Motion.Curve.settle
+        let delay = max(0, (flight.goAt + PocketIonSpec.Motion.Launch.badgeAfter) - ProcessInfo.processInfo.systemUptime)
+        return Animation.timingCurve(c[0], c[1], c[2], c[3], duration: PocketIonSpec.Motion.Launch.badge)
+            .delay(delay)
     }
 }

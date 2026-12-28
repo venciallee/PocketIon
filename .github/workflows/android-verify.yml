@@ -13,6 +13,7 @@ on:
       - "verification/e2e_impact_planner.py"
       - "verification/android_visual_compare.py"
       - "verification/android-emulator-screenshots.py"
+      - "verification/verify_android_dex_limits.py"
       - "verification/mock_language_server.py"
       - ".github/workflows/android-verify.yml"
   workflow_dispatch:
@@ -76,6 +77,7 @@ jobs:
           python3 verification/verify_compat_guardrails.py
           python3 verification/verify_ui_perf_guardrails.py --self-test
           python3 verification/verify_ui_perf_guardrails.py
+          python3 verification/verify_android_dex_limits.py --self-test
           python3 scripts/render-ue-spec.py --check
           python3 verification/verify_ui_standard.py --self-test
           python3 verification/verify_ui_standard.py

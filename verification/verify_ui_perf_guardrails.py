@@ -51,6 +51,21 @@ Catches high-frequency jank regressions before PR merge:
     Calling `withAnimation(...repeatForever...)` inside `apps/ios/App/Views/Cascade/` or
     `apps/ios/App/ViewControllers/Cascade/`, which leaks repeating SwiftUI transactions into
     enclosing `UICollectionView` `UIHostingConfiguration` cells/buttons and flashes whole cards.
+16. android-sheet-modal-window-or-layout-state:
+    Using `ModalBottomSheet(` in `PocketIonSheetFrame.kt` / `PocketIonModalSheet.kt` (separate
+    Android Dialog Window + HWUI EGLSurface tax), or writing `mutable*StateOf`-backed snapshot
+    state inside `Modifier.layout { ... }` in `PocketIonSheet*.kt`.
+17. ios-sheet-unconditional-refresh-bridge:
+    Mounting `AntigravityScrollViewRefreshSkinBridge` without an enclosing `if isEnabled` guard
+    in `AntigravityPullToRefresh.swift` (wastes a `UIViewRepresentable` + `UIScrollView` walk on
+    static sheets).
+18. ios-launch-mainthread-geometry-effect:
+    Using `CustomAnimation` or `GeometryEffect` in `LaunchMark.swift` / `LaunchedPage.swift`
+    (runs main-thread SwiftUI evaluation at 60/120Hz instead of GPU-offloaded CoreAnimation).
+19. ios-stepcell-active-steps-subscription:
+    Reading `store.activeSteps` inside `StepCellViews.swift`, which subscribes every historical
+    timeline cell to `@Observable` streaming chunks instead of using `untrackedStepsSnapshot` or
+    precomputed projection items.
 
 Escape hatch: add `// ui-perf-allow: <rule-id>` on the flagged line or the
 immediately preceding line when an exception is genuinely required.
@@ -119,6 +134,15 @@ IOS_MULTIDETENT_RE = re.compile(r"\.presentationDetents\s*\(\s*\[[^\]]*,[^\]]*\]
 IOS_SCROLL_BOUNCE_BASED_ON_SIZE_RE = re.compile(r"\.scrollBounceBehavior\s*\(\s*\.basedOnSize\b")
 ANDROID_REMEMBER_START_RE = re.compile(r"\bremember\s*(?:\([^)]*\))?\s*\{")
 ANDROID_SYNC_IMAGE_DECODE_RE = re.compile(r"\b(?:decodeBase64Sync|decodeBytesSync)\s*\(")
+ANDROID_MODAL_BOTTOM_SHEET_RE = re.compile(r"\bModalBottomSheet\s*\(")
+ANDROID_MUTABLE_STATE_DECL_RE = re.compile(
+    r"\b(?:var|val)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:by|=)\s*(?:remember(?:\([^)]*\))?\s*\{\s*)?mutable[A-Za-z]*StateOf\b"
+)
+ANDROID_MODIFIER_LAYOUT_START_RE = re.compile(r"(?:\bModifier\s*\.\s*layout|\.\s*layout|\b=\s*layout)\s*\{")
+IOS_REFRESH_SKIN_BRIDGE_CALL_RE = re.compile(r"\bAntigravityScrollViewRefreshSkinBridge\s*\(")
+IOS_IF_IS_ENABLED_RE = re.compile(r"\bif\s+isEnabled\b")
+IOS_LAUNCH_MAINTHREAD_EFFECT_RE = re.compile(r"\b(?:CustomAnimation|GeometryEffect)\b")
+IOS_STEPCELL_ACTIVE_STEPS_RE = re.compile(r"\bstore\??\.activeSteps\b")
 
 
 @dataclass(frozen=True)
@@ -212,7 +236,68 @@ def check_android_source(rel_path: str, text: str) -> list[Violation]:
     lines = text.splitlines()
     is_chat_screen = bool(ANDROID_CHAT_SCOPE_RE.search(rel_path))
 
+    basename = Path(rel_path).name
+    is_sheet_frame_or_modal = basename in ("PocketIonSheetFrame.kt", "PocketIonModalSheet.kt")
+    is_pocketion_sheet_file = basename.startswith("PocketIonSheet") and basename.endswith(".kt")
+    mutable_state_vars: set[str] = set()
+    if is_pocketion_sheet_file:
+        for line in lines:
+            code_line = _strip_line_comment(line)
+            m_state = ANDROID_MUTABLE_STATE_DECL_RE.search(code_line)
+            if m_state:
+                mutable_state_vars.add(m_state.group(1))
+    mutable_state_write_re = (
+        re.compile(
+            r"\b(?:"
+            + "|".join(re.escape(v) for v in sorted(mutable_state_vars))
+            + r")(?:\.(?:value|intValue|floatValue|longValue|doubleValue))?\s*(?:=(?!=)|\+=|-=)"
+        )
+        if mutable_state_vars
+        else None
+    )
+
     for idx, line in enumerate(lines):
+        code = _strip_line_comment(line)
+        if is_sheet_frame_or_modal and ANDROID_MODAL_BOTTOM_SHEET_RE.search(code):
+            rule_id = "android-sheet-modal-window-or-layout-state"
+            if not _is_allowed(lines, idx, rule_id):
+                violations.append(
+                    Violation(
+                        rule_id=rule_id,
+                        file=rel_path,
+                        line=idx + 1,
+                        message=(
+                            "Do not use `ModalBottomSheet(` in `PocketIonSheetFrame.kt` / "
+                            "`PocketIonModalSheet.kt`; keep sheets rendered in-window to avoid "
+                            "Dialog Window / HWUI EGLSurface frame drops."
+                        ),
+                    )
+                )
+
+        if is_pocketion_sheet_file and ANDROID_MODIFIER_LAYOUT_START_RE.search(code):
+            end_idx = _find_brace_block_end(lines, idx, max_lines=60)
+            for scan_idx in range(idx, end_idx + 1):
+                scan_code = _strip_line_comment(lines[scan_idx])
+                writes_inline_state = bool(re.search(r"\bmutable[A-Za-z]*StateOf\s*\(", scan_code))
+                writes_declared_state = bool(
+                    mutable_state_write_re is not None and mutable_state_write_re.search(scan_code)
+                )
+                if writes_inline_state or writes_declared_state:
+                    rule_id = "android-sheet-modal-window-or-layout-state"
+                    if not _is_allowed(lines, scan_idx, rule_id):
+                        violations.append(
+                            Violation(
+                                rule_id=rule_id,
+                                file=rel_path,
+                                line=scan_idx + 1,
+                                message=(
+                                    "Do not write `mutable*StateOf`-backed snapshot state inside "
+                                    "`Modifier.layout { ... }` in `PocketIonSheet*.kt`; store "
+                                    "geometry in plain fields to prevent Frame-0 relayout cascades."
+                                ),
+                            )
+                        )
+
         if not is_chat_screen and ANDROID_BROAD_CHATSTATE_RE.search(line):
             rule_id = "android-broad-chatstate-collect"
             if not _is_allowed(lines, idx, rule_id):
@@ -308,8 +393,68 @@ def check_ios_source(rel_path: str, text: str) -> list[Violation]:
                 best_heavy = is_heavy
         return best_name, best_heavy
 
+    basename = Path(rel_path).name
+
     for idx, line in enumerate(lines):
         code = _strip_line_comment(line)
+
+        if basename == "AntigravityPullToRefresh.swift" and IOS_REFRESH_SKIN_BRIDGE_CALL_RE.search(code):
+            # Look backward within the enclosing function for an `if isEnabled` guard before mounting.
+            has_guard = False
+            for back_idx in range(idx - 1, max(-1, idx - 8), -1):
+                back_code = _strip_line_comment(lines[back_idx]).strip()
+                if not back_code or back_code.startswith("#"):
+                    continue
+                if IOS_IF_IS_ENABLED_RE.search(back_code):
+                    has_guard = True
+                    break
+                if back_code.startswith(("func ", "else", "} else")):
+                    break
+            if not has_guard:
+                rule_id = "ios-sheet-unconditional-refresh-bridge"
+                if not _is_allowed(lines, idx, rule_id):
+                    violations.append(
+                        Violation(
+                            rule_id=rule_id,
+                            file=rel_path,
+                            line=idx + 1,
+                            message=(
+                                "Guard `AntigravityScrollViewRefreshSkinBridge` behind `if isEnabled` "
+                                "in `AntigravityPullToRefresh.swift` so non-refreshable sheets pay zero bridge overhead."
+                            ),
+                        )
+                    )
+
+        if basename in ("LaunchMark.swift", "LaunchedPage.swift") and IOS_LAUNCH_MAINTHREAD_EFFECT_RE.search(code):
+            rule_id = "ios-launch-mainthread-geometry-effect"
+            if not _is_allowed(lines, idx, rule_id):
+                violations.append(
+                    Violation(
+                        rule_id=rule_id,
+                        file=rel_path,
+                        line=idx + 1,
+                        message=(
+                            "Avoid `CustomAnimation` / `GeometryEffect` in `LaunchMark.swift` and "
+                            "`LaunchedPage.swift`; drive launch motion with GPU-offloaded CoreAnimation springs/curves."
+                        ),
+                    )
+                )
+
+        if basename == "StepCellViews.swift" and IOS_STEPCELL_ACTIVE_STEPS_RE.search(code):
+            rule_id = "ios-stepcell-active-steps-subscription"
+            if not _is_allowed(lines, idx, rule_id):
+                violations.append(
+                    Violation(
+                        rule_id=rule_id,
+                        file=rel_path,
+                        line=idx + 1,
+                        message=(
+                            "Do not read `store.activeSteps` inside `StepCellViews.swift`; use "
+                            "`store.untrackedStepsSnapshot(for:)` or precomputed projection fields "
+                            "to avoid waking every historical cell on streaming updates."
+                        ),
+                    )
+                )
 
         if IOS_ON_APPEAR_RE.search(code):
             window = _block_window(lines, idx, max_lines=8)
@@ -639,11 +784,12 @@ def scan_repo(repo_root: Path = REPO_ROOT) -> list[Violation]:
             rel = path.relative_to(repo_root).as_posix()
             violations.extend(check_android_source(rel, path.read_text(encoding="utf-8")))
 
-    ios_root = repo_root / "apps" / "ios" / "App"
-    if ios_root.exists():
-        for path in sorted(ios_root.rglob("*.swift")):
-            rel = path.relative_to(repo_root).as_posix()
-            violations.extend(check_ios_source(rel, path.read_text(encoding="utf-8")))
+    for ios_subdir in ("App", "SharedUI"):
+        ios_root = repo_root / "apps" / "ios" / ios_subdir
+        if ios_root.exists():
+            for path in sorted(ios_root.rglob("*.swift")):
+                rel = path.relative_to(repo_root).as_posix()
+                violations.extend(check_ios_source(rel, path.read_text(encoding="utf-8")))
 
     kmp_domain_root = repo_root / "shared" / "core-domain" / "src" / "commonMain"
     if kmp_domain_root.exists():
@@ -894,7 +1040,77 @@ def run_self_test() -> int:
     )
     assert len(v17_horiz) == 0, v17_horiz
 
-    print("[PASS] verify_ui_perf_guardrails.py self-test (34 assertions)")
+    # 18. Android sheet ModalBottomSheet window & Modifier.layout snapshot state write.
+    v18_modal = check_android_source(
+        "apps/android/core-ui/src/main/kotlin/dev/antigravity/android/core/ui/components/PocketIonSheetFrame.kt",
+        "ModalBottomSheet(onDismissRequest = onDismiss) { content() }\n",
+    )
+    assert len(v18_modal) == 1 and v18_modal[0].rule_id == "android-sheet-modal-window-or-layout-state", v18_modal
+
+    v18_modal_sheet = check_android_source(
+        "apps/android/core-ui/src/main/kotlin/dev/antigravity/android/core/ui/components/PocketIonModalSheet.kt",
+        "ModalBottomSheet(onDismissRequest = onDismiss) { content() }\n",
+    )
+    assert len(v18_modal_sheet) == 1 and v18_modal_sheet[0].rule_id == "android-sheet-modal-window-or-layout-state", v18_modal_sheet
+
+    v18_layout_state = check_android_source(
+        "apps/android/core-ui/src/main/kotlin/dev/antigravity/android/core/ui/components/PocketIonSheetFrame.kt",
+        "var fullHeight by mutableIntStateOf(0)\nval m = Modifier.layout { measurable, constraints ->\n    fullHeight = constraints.maxHeight\n    val p = measurable.measure(constraints)\n    layout(p.width, p.height) { p.place(0, 0) }\n}\n",
+    )
+    assert len(v18_layout_state) == 1 and v18_layout_state[0].rule_id == "android-sheet-modal-window-or-layout-state", v18_layout_state
+
+    v18_layout_plain_ok = check_android_source(
+        "apps/android/core-ui/src/main/kotlin/dev/antigravity/android/core/ui/components/PocketIonSheetFrame.kt",
+        "var fullHeightPx: Int = 0\nval m = Modifier.layout { measurable, constraints ->\n    fullHeightPx = constraints.maxHeight\n    val p = measurable.measure(constraints)\n    layout(p.width, p.height) { p.place(0, 0) }\n}\n",
+    )
+    assert len(v18_layout_plain_ok) == 0, v18_layout_plain_ok
+
+    # 19. iOS unconditional AntigravityScrollViewRefreshSkinBridge vs isEnabled-guarded mount.
+    v19_bad = check_ios_source(
+        "apps/ios/SharedUI/DesignSystem/AntigravityPullToRefresh.swift",
+        "func antigravityPullToRefreshStyle(isEnabled: Bool = true) -> some View {\n    self.background(\n        AntigravityScrollViewRefreshSkinBridge(isEnabled: isEnabled)\n    )\n}\n",
+    )
+    assert len(v19_bad) == 1 and v19_bad[0].rule_id == "ios-sheet-unconditional-refresh-bridge", v19_bad
+
+    v19_ok = check_ios_source(
+        "apps/ios/SharedUI/DesignSystem/AntigravityPullToRefresh.swift",
+        "func antigravityPullToRefreshStyle(isEnabled: Bool = true) -> some View {\n    if isEnabled {\n        self.background(\n            AntigravityScrollViewRefreshSkinBridge(isEnabled: true)\n        )\n    } else {\n        self\n    }\n}\n",
+    )
+    assert len(v19_ok) == 0, v19_ok
+
+    # 20. iOS launch CustomAnimation / GeometryEffect vs CoreAnimation springs.
+    v20_custom = check_ios_source(
+        "apps/ios/SharedUI/DesignSystem/LaunchMark.swift",
+        "private struct LaunchIonAnimation: CustomAnimation {}\n",
+    )
+    assert len(v20_custom) == 1 and v20_custom[0].rule_id == "ios-launch-mainthread-geometry-effect", v20_custom
+
+    v20_geom = check_ios_source(
+        "apps/ios/App/Views/Launch/LaunchedPage.swift",
+        "private struct HomeGrowEffect: GeometryEffect {}\n",
+    )
+    assert len(v20_geom) == 1 and v20_geom[0].rule_id == "ios-launch-mainthread-geometry-effect", v20_geom
+
+    v20_ok = check_ios_source(
+        "apps/ios/App/Views/Launch/LaunchedPage.swift",
+        "content.scaleEffect(scale, anchor: anchor)\n",
+    )
+    assert len(v20_ok) == 0, v20_ok
+
+    # 21. iOS StepCellViews store.activeSteps subscription vs untrackedStepsSnapshot.
+    v21_bad = check_ios_source(
+        "apps/ios/App/Views/Cascade/StepCellViews.swift",
+        "let steps = store.activeSteps\n",
+    )
+    assert len(v21_bad) == 1 and v21_bad[0].rule_id == "ios-stepcell-active-steps-subscription", v21_bad
+
+    v21_ok = check_ios_source(
+        "apps/ios/App/Views/Cascade/StepCellViews.swift",
+        "let steps = store.untrackedStepsSnapshot(for: step.cascadeId)\n",
+    )
+    assert len(v21_ok) == 0, v21_ok
+
+    print("[PASS] verify_ui_perf_guardrails.py self-test (45 assertions)")
     return 0
 
 

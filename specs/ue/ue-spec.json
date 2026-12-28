@@ -14,7 +14,7 @@
     "rows": [
       ["Material", "Liquid Glass for bars and what floats. Content is plain", "Material 3 Expressive, tonal surfaces, no glass", "Black, one grey for shapes"],
       ["Back", "44 circle on the left, swipe from the edge", "Arrow, and the system’s back gesture", "The system’s"],
-      ["Menu, sheet, alert", "Menu, .sheet, .alert", "DropdownMenu, ModalBottomSheet, AlertDialog", "A full page"],
+      ["Menu, sheet, alert", "Menu, .sheet, .alert", "DropdownMenu, PocketIonModalSheet (in-window), AlertDialog", "A full page"],
       ["Least you can touch", "44", "48", "44, never under 28"],
       ["Large text", "Dynamic Type, up to 200 %", "sp, up to 200 %", "Up to 140 %"],
       ["The main action", "One solid button; in a bar on the right", "One filled button", "Double tap does it"],

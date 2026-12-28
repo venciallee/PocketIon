@@ -6,9 +6,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.SheetValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -17,7 +14,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
@@ -25,7 +21,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
-import kotlinx.coroutines.flow.first
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 
 /** What a sheet is for. It decides how high it opens and whether it has a handle. */
 enum class SheetKind {
@@ -189,7 +185,7 @@ fun PocketIonModalSheet(
     page: (@Composable () -> Unit)? = null,
     isPageShort: Boolean = false,
     pinned: (@Composable () -> Unit)? = null,
-    listState: LazyListState = rememberLazyListState(),
+    listState: LazyListState? = null,
     dialogs: (@Composable () -> Unit)? = null,
     content: SheetListScope.() -> Unit,
 ) {
@@ -198,8 +194,9 @@ fun PocketIonModalSheet(
     // The page that leaves keeps the height it had.
     var lastPageWasShort by remember { mutableStateOf(isPageShort) }
     if (page != null) lastPageWasShort = isPageShort
-    if (kind == SheetKind.List) {
-        OpenFullWhen(place, page != null || fieldHasFocus)
+    val shouldExpand = kind == SheetKind.List && (page != null || fieldHasFocus)
+    if (shouldExpand) {
+        OpenFullWhen(place)
     }
     PocketIonSheetFrame(
         onDismiss = onDismiss,
@@ -231,6 +228,7 @@ fun PocketIonModalSheet(
                         action = action,
                         shown = shown,
                         listState = listState,
+                        preferStaticList = kind != SheetKind.List,
                         skeleton = skeleton,
                         lastRow = lastRow,
                         tags = tags,
@@ -264,21 +262,18 @@ internal val SheetHeader.spokenTitle: String
 internal val SheetHeader.spokenWhat: String
     get() = if (this is SheetHeader.Title) title.lowercase() else ""
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun OpenFullWhen(place: SheetPlace, isFull: Boolean) {
-    LaunchedEffect(place, isFull) {
-        if (!isFull) return@LaunchedEffect
-        // Material opens it first; before that there is no place to go to.
-        snapshotFlow { place.state.targetValue }.first { it != SheetValue.Hidden }
-        place.state.expand()
+private fun OpenFullWhen(place: SheetPlace) {
+    val reducedMotion = LocalPocketIonStyle.current.reducedMotion
+    LaunchedEffect(place) {
+        place.expand(reducedMotion)
     }
 }
 
 private class SheetHeight(val modifier: Modifier, val bodyFills: Boolean)
 
 /**
- * How high the content is made; Material does the rest.
+ * How high the content is made; [PocketIonSheetFrame] does the rest.
  *
  * A list keeps the full height behind grey rows, a message and a search, and while nothing shows yet, so it stands at
  * half, can be pulled up, and doesn't move when one takes the place of the other. With few rows it is only as high as they
@@ -296,14 +291,14 @@ private fun rememberSheetHeight(place: SheetPlace, kind: SheetKind, shown: Sheet
     return when {
         fills -> SheetHeight(Modifier.fillMaxHeight(), bodyFills = true)
         kind == SheetKind.Short && hasMessage -> SheetHeight(
-            Modifier.standsAt(isExact = true) { memory.loadingHeight.coerceAtLeast(place.fullHeight / 2 - handle) },
+            Modifier.standsAt(isExact = true) { memory.loadingHeight.coerceAtLeast(place.fullHeightPx / 2 - handle) },
             bodyFills = true,
         )
         kind == SheetKind.Short && (shown == null || shown is SheetContentState.Loading) ->
             SheetHeight(Modifier.onSizeChanged { memory.loadingHeight = it.height }, bodyFills = false)
         kind == SheetKind.List -> SheetHeight(
             Modifier.standsAt(isExact = false, onMeasured = { memory.tallest = maxOf(memory.tallest, it) }) {
-                minOf(memory.tallest, place.fullHeight / 2 - handle)
+                minOf(memory.tallest, place.fullHeightPx / 2 - handle)
             },
             bodyFills = false,
         )
@@ -335,10 +330,22 @@ private fun Modifier.standsAt(
 /** The list, or what was opened from it. The list keeps its place while the page is open. */
 @Composable
 private fun SheetPages(page: (@Composable () -> Unit)?, fills: Boolean, list: @Composable () -> Unit) {
+    val startedWithPage = remember { page != null }
+    var hasEverShownPage by remember { mutableStateOf(startedWithPage) }
     // The page that leaves is still drawn when the caller has already forgotten it.
     var lastPage by remember { mutableStateOf(page) }
-    if (page != null) lastPage = page
-    PocketIonSheetSteps(step = if (page != null) 1 else 0) { step ->
+    if (page != null) {
+        hasEverShownPage = true
+        lastPage = page
+    }
+    if (!hasEverShownPage) {
+        list()
+        return
+    }
+    PocketIonSheetSteps(
+        step = if (page != null) 1 else 0,
+        initialStep = if (startedWithPage) 1 else 0,
+    ) { step ->
         if (step == 1) {
             Box(modifier = if (fills) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) { lastPage?.invoke() }
         } else {
