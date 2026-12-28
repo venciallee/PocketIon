@@ -161,6 +161,7 @@ internal class SheetPlace(
         val prevFull = fullHeightPx
         fullHeightPx = constraints.maxHeight
         if (prevFull > 0 && prevFull != constraints.maxHeight) {
+            // ui-perf-allow: android-sheet-modal-window-or-layout-state (draw-only post-open resize bump; never fires on Frame 0)
             layerGeometryVersion += 1
         }
         val placeable = measurable.measure(constraints)
@@ -173,6 +174,7 @@ internal class SheetPlace(
         val prevSheet = sheetHeightPx
         sheetHeightPx = placeable.height
         if (prevSheet > 0 && prevSheet != placeable.height) {
+            // ui-perf-allow: android-sheet-modal-window-or-layout-state (draw-only post-open resize bump; never fires on Frame 0)
             layerGeometryVersion += 1
         }
         layout(placeable.width, placeable.height) { placeable.place(0, 0) }

@@ -119,6 +119,7 @@ jobs:
             verification/verify-v233-capabilities.py \
             verification/verify_compat_guardrails.py \
             verification/verify_ui_perf_guardrails.py \
+            verification/verify_android_dex_limits.py \
             verification/verify_ui_standard.py \
             verification/verify_advisory_hygiene.py \
             verification/verify_doc_hygiene.py \
@@ -139,6 +140,7 @@ jobs:
           fi
           python3 verification/verify_ui_perf_guardrails.py --self-test
           python3 verification/verify_ui_perf_guardrails.py
+          python3 verification/verify_android_dex_limits.py --self-test
           python3 scripts/render-ue-spec.py --check
           python3 verification/verify_ui_standard.py --self-test
           python3 verification/verify_ui_standard.py

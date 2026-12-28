@@ -3343,6 +3343,7 @@ public struct CascadeStepCellView: View {
             )
             return !CascadeStep.isSupersededWaitingStep(
                 step,
+                // ui-perf-allow: ios-stepcell-active-steps-subscription (only evaluated on waiting-for-user steps that must clear when superseded)
                 in: store.activeSteps,
                 ignoringStepIndices: ignoredOptimisticIndices
             )
@@ -3446,6 +3447,7 @@ public struct CascadeStepCellView: View {
                                     if let latestIdx = precomputedLatestConversationalStepIndex {
                                         return step.stepIndex < latestIdx
                                     }
+                                    // ui-perf-allow: ios-stepcell-active-steps-subscription (standalone preview fallback when precomputed indices are omitted)
                                     return store.activeSteps.contains { other in
                                         other.stepIndex > step.stepIndex
                                             && (other.type == .userInput || other.type == .plannerResponse || other.type == .notifyUser)
@@ -3869,6 +3871,7 @@ private struct ErrorMessageStepCardView: View {
     }
 
     private var isTerminalError: Bool {
+        // ui-perf-allow: ios-stepcell-active-steps-subscription (error card only; must hide retry if a newer step follows)
         CascadeStep.isTerminalErrorStep(in: store.activeSteps, errorStepIndex: step.stepIndex)
     }
 
