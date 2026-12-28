@@ -271,7 +271,7 @@ internal fun DiffHunkGapRow(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = spacing.s28 + spacing.s2)
+                    .heightIn(min = style.metrics.filterPillHeight)
                     .then(
                         if (onExpandUnchanged != null) {
                             Modifier.clickable(onClick = onExpandUnchanged)
@@ -316,7 +316,7 @@ internal fun DiffHunkGapRow(
                 Spacer(modifier = Modifier.width(36.dp + 14.dp))
                 Text(
                     text = header,
-                    style = style.typography.monoCompact.copy(fontStyle = FontStyle.Italic),
+                    style = style.typography.mono12.copy(fontStyle = FontStyle.Italic),
                     color = colors.inkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

@@ -364,7 +364,7 @@ public struct RichArtifactViewerSheet: View {
                 .foregroundStyle(AntigravityTheme.inkReading)
             #endif
 
-            HStack(spacing: PocketIonSpacing.s10) {
+            HStack(spacing: PocketIonSpacing.s8) {
                 ArtifactCommentField(example: lang.t("Comment or quote PDF passage…", "评论或引用 PDF 段落…"), text: $commentDraft)
 
                 PocketIonCapsuleButton(
@@ -409,7 +409,7 @@ public struct RichArtifactViewerSheet: View {
             if showRawNotebook {
                 ScrollView {
                     Text(art.content)
-                        .font(.system(size: 12, design: .monospaced))
+                        .pocketIonFont(.monoSmall)
                         .foregroundStyle(AntigravityTheme.inkLabel)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, PocketIonSpacing.s16)
@@ -432,7 +432,8 @@ public struct RichArtifactViewerSheet: View {
                                 VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                                     HStack {
                                         Text(cell.cellType == .code ? "In [\(cell.executionCount.map(String.init) ?? " ")]:" : "Markdown #\(idx + 1)")
-                                            .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                                            .pocketIonFont(.monoSmall)
+                                            .fontWeight(.bold)
                                             .foregroundStyle(AntigravityTheme.inkSecondary)
                                         Spacer()
                                         Button(lang.t("Comment", "评论")) {
@@ -450,10 +451,10 @@ public struct RichArtifactViewerSheet: View {
                                         .foregroundStyle(PocketIonAccentSlot.ionBlue.textColor)
                                     }
                                     Text(cell.source)
-                                        .font(cell.cellType == .code ? .system(size: 12, design: .monospaced) : .system(size: 14))
+                                        .pocketIonFont(cell.cellType == .code ? .monoSmall : .subhead)
                                         .foregroundStyle(AntigravityTheme.inkReading)
                                         .frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(PocketIonSpacing.s10)
+                                        .padding(PocketIonSpacing.s12)
                                         .background(
                                             AntigravityTheme.surfaceCode,
                                             in: RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
@@ -461,11 +462,11 @@ public struct RichArtifactViewerSheet: View {
                                     ForEach(cell.outputs) { out in
                                         if let errVal = out.errorValue {
                                             Text("\(out.errorName ?? lang.t("Error", "错误")): \(errVal)")
-                                                .font(.system(size: 12, design: .monospaced))
+                                                .pocketIonFont(.monoSmall)
                                                 .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                                         } else if let txt = out.text, !txt.isEmpty {
                                             Text(txt)
-                                                .font(.system(size: 12, design: .monospaced))
+                                                .pocketIonFont(.monoSmall)
                                                 .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
                                         }
                                     }
@@ -497,8 +498,8 @@ public struct RichArtifactViewerSheet: View {
             Text(title)
                 .pocketIonFont(.footnoteSemibold, maxPointSize: 16)
                 .foregroundStyle(isSelected ? AntigravityTheme.pillActiveForeground : AntigravityTheme.inkSecondary)
-                .padding(.horizontal, PocketIonSpacing.s14)
-                .frame(height: 30)
+                .padding(.horizontal, PocketIonSpacing.s16)
+                .frame(minHeight: PocketIonSpec.Button.chip)
                 .background(
                     Capsule()
                         .fill(isSelected ? AntigravityTheme.pillActiveBackground : Color.clear)
@@ -612,7 +613,7 @@ public struct RichArtifactViewerSheet: View {
                     }
             )
 
-            HStack(spacing: PocketIonSpacing.s10) {
+            HStack(spacing: PocketIonSpacing.s8) {
                 ArtifactCommentField(example: lang.t("Comment on selected region…", "评论所选区域…"), text: $commentDraft)
 
                 PocketIonCapsuleButton(
@@ -714,7 +715,7 @@ public struct RichArtifactViewerSheet: View {
                 #else
                 ScrollView {
                     Text(effectiveContent)
-                        .font(.system(size: 13, design: .monospaced))
+                        .pocketIonFont(.monoRegular)
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .padding(.horizontal, PocketIonSpacing.s16)
                         .padding(.top, TopBarPolicy.contentTop())
@@ -750,7 +751,7 @@ public struct RichArtifactViewerSheet: View {
                     Text(art.artifactPath)
                         .pocketIonFont(.monoSmall, maxPointSize: 14)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .padding(PocketIonSpacing.s10)
+                        .padding(PocketIonSpacing.s12)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
                             AntigravityTheme.surfaceCode,
@@ -809,7 +810,7 @@ private struct ArtifactCommentField: View {
             .pocketIonFont(.subhead, maxPointSize: 17)
             .foregroundStyle(AntigravityTheme.inkReading)
             .tint(AntigravityTheme.accentPeriwinkle)
-            .padding(.horizontal, PocketIonSpacing.s14)
+            .padding(.horizontal, PocketIonSpacing.s16)
             .frame(minHeight: PocketIonMetrics.Button.regularHeight)
             .background(AntigravityTheme.surfaceCard, in: Capsule())
             .overlay(Capsule().strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1))

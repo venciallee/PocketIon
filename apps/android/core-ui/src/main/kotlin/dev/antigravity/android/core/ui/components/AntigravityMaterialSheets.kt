@@ -44,7 +44,7 @@ import dev.antigravity.shared.model.UeWords
 @Composable
 fun AntigravityMaterialElevatedPopupSurface(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = LocalPocketIonStyle.current.radii.popover,
+    cornerRadius: Dp = LocalPocketIonStyle.current.radii.card,
     containerColor: Color = LocalAntigravityColors.current.surfaceMenu,
     tonalElevation: Dp = 0.dp,
     shadowElevation: Dp = if (LocalPocketIonStyle.current.profile.supportsSurfaceBlur) 6.dp else 4.dp,
@@ -153,7 +153,7 @@ fun AntigravityMaterialSearchBarPill(
                 onValueChange = onQueryChange,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(vertical = spacing.s14)
+                    .padding(vertical = spacing.s16)
                     .testTag(inputTestTag),
                 singleLine = true,
                 textStyle = style.typography.bodyLarge.copy(

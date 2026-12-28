@@ -259,23 +259,23 @@ private struct ProcessPlainSentenceRow: View {
     var isChevronExpanded: Bool = false
 
     var body: some View {
-        HStack(alignment: .center, spacing: 8) {
+        HStack(alignment: .center, spacing: PocketIonSpacing.s8) {
             Text(text)
-                .font(.system(size: 13, weight: .regular))
+                .pocketIonFont(.footnote)
                 .foregroundStyle(textColor)
                 .keepsTime(time, in: text)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
             if showsChevron {
-                Spacer(minLength: 4)
+                Spacer(minLength: PocketIonSpacing.s4)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .medium))
                     .foregroundStyle(AntigravityTheme.inkMuted)
                     .rotationEffect(.degrees(isChevronExpanded ? 90 : 0))
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, PocketIonSpacing.s4)
         .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
         .contentShape(Rectangle())
     }
@@ -345,16 +345,16 @@ internal struct SubagentStepCardView: View {
             .accessibilityIdentifier("row-subagent-step-\(subagent.subagentId)")
 
             if onOpenActivity == nil && isExpanded {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
                     let roleTitle = subagent.role.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !roleTitle.isEmpty {
                         Text("\(roleTitle) · \(subagent.typeName) · \(subagent.modelLabel)")
-                            .font(.system(size: 12, design: .monospaced))
+                            .pocketIonFont(.monoSmall)
                             .foregroundStyle(AntigravityTheme.inkMuted)
                             .fixedSize(horizontal: false, vertical: true)
                     } else {
                         Text("\(subagent.typeName) · \(subagent.modelLabel)")
-                            .font(.system(size: 12, design: .monospaced))
+                            .pocketIonFont(.monoSmall)
                             .foregroundStyle(AntigravityTheme.inkMuted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -362,7 +362,7 @@ internal struct SubagentStepCardView: View {
                     let trimmedSummary = subagent.summary.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmedSummary.isEmpty {
                         Text(trimmedSummary)
-                            .font(.system(size: 13))
+                            .pocketIonFont(.footnote)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -370,14 +370,14 @@ internal struct SubagentStepCardView: View {
                     if isRunning {
                         Button(action: onStop) {
                             Text(lang.t("Stop subagent", "停止子 Agent"))
-                                .font(.system(size: 12.5, weight: .medium))
+                                .pocketIonFont(.footnoteSemibold)
                                 .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.leading, 16)
-                .padding(.bottom, 6)
+                .padding(.leading, PocketIonSpacing.s16)
+                .padding(.bottom, PocketIonSpacing.s6)
                 .transition(.opacity)
             }
         }
@@ -440,22 +440,23 @@ internal struct DynamicWorkflowStepCardView: View {
             .accessibilityIdentifier("row-workflow-step-\(workflow.workflowId)")
 
             if onOpenActivity == nil && isExpanded {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
                     let desc = workflow.description.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !desc.isEmpty {
                         Text(desc)
-                            .font(.system(size: 13))
+                            .pocketIonFont(.footnote)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
                     ForEach(workflow.phases) { phase in
-                        HStack(spacing: 8) {
+                        HStack(spacing: PocketIonSpacing.s8) {
                             ZStack {
                                 Circle()
                                     .strokeBorder(AntigravityTheme.inkMuted, lineWidth: 1.3)
                                 if phase.isCompleted {
                                     Image(systemName: "checkmark")
+                                        // ui-standard-allow: ios-icon-size compact checkmark inside 14pt phase circle
                                         .font(.system(size: 8, weight: .bold))
                                         .foregroundStyle(AntigravityTheme.inkMuted)
                                 }
@@ -463,7 +464,7 @@ internal struct DynamicWorkflowStepCardView: View {
                             .frame(width: 14, height: 14)
 
                             Text(phase.name)
-                                .font(.system(size: 12.5))
+                                .pocketIonFont(.footnote)
                                 .foregroundStyle(
                                     phase.isCompleted
                                         ? AntigravityTheme.inkMuted
@@ -476,21 +477,22 @@ internal struct DynamicWorkflowStepCardView: View {
                     if !workflow.pythonScript.isEmpty {
                         ScrollView(.horizontal, showsIndicators: false) {
                             Text(workflow.pythonScript)
-                                .font(.system(size: 11, design: .monospaced))
+                                .pocketIonFont(.caption2)
+                                .monospaced()
                                 .foregroundStyle(AntigravityTheme.inkMuted)
                                 .textSelection(.enabled)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 7)
+                                .padding(.horizontal, PocketIonSpacing.s12)
+                                .padding(.vertical, PocketIonSpacing.s6)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
                             AntigravityTheme.surfaceCodeBlock,
-                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            in: RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
                         )
                     }
                 }
-                .padding(.leading, 16)
-                .padding(.bottom, 6)
+                .padding(.leading, PocketIonSpacing.s16)
+                .padding(.bottom, PocketIonSpacing.s6)
                 .transition(.opacity)
             }
         }
@@ -649,7 +651,7 @@ internal struct VoiceCallSummaryCardView: View {
                     .multilineTextAlignment(.leading)
             }
             .padding(.leading, PocketIonSpacing.s16)
-            .padding(.vertical, PocketIonSpacing.s10)
+            .padding(.vertical, PocketIonSpacing.s12)
         } expandedContent: {
             VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
                 PocketIonInsetDivider()
@@ -1094,7 +1096,7 @@ public struct StepInlineApprovalCardView: View {
             }
 
             // 1. Title row: question as title + optional muted right-aligned "1 of 3" queue counter
-            HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s10) {
+            HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s8) {
                 Text(info.title)
                     .pocketIonFont(.headline, maxPointSize: PocketIonRowText.title)
                     .foregroundStyle(AntigravityTheme.inkReading)
@@ -1116,9 +1118,9 @@ public struct StepInlineApprovalCardView: View {
             if submitting == nil, let failureMessage {
                 HStack(alignment: .top, spacing: PocketIonSpacing.s6) {
                     Image(systemName: "exclamationmark.circle.fill")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
                         .foregroundStyle(PocketIonAccentSlot.coral.swatchColor)
-                        .padding(.top, 1.5)
+                        .padding(.top, PocketIonSpacing.s2)
                         .accessibilityHidden(true)
                     Text(failureMessage)
                     .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
@@ -1145,9 +1147,9 @@ public struct StepInlineApprovalCardView: View {
 
             // 3. Subject / Code well: MCP tool well (mono tool + muted server) or wrapped code well
             if let mcpSubject = info.mcpSubject {
-                HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s10) {
+                HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s8) {
                     Text(ApprovalDisplayFormatter.wrappableCodeWellText(mcpSubject.tool))
-                        .pocketIonFont(.mono, maxPointSize: PocketIonRowText.subtitle)
+                        .pocketIonFont(.monoRegular, maxPointSize: PocketIonRowText.subtitle)
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1162,9 +1164,9 @@ public struct StepInlineApprovalCardView: View {
                     }
                 }
                 .padding(.horizontal, PocketIonSpacing.s12)
-                .padding(.vertical, PocketIonSpacing.s10)
+                .padding(.vertical, PocketIonSpacing.s12)
                 .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
                         .fill(AntigravityTheme.surfaceCodeBlock)
                 )
                 .accessibilityIdentifier("card-approval-mcp-subject-\(step.stepIndex)")
@@ -1174,7 +1176,7 @@ public struct StepInlineApprovalCardView: View {
                     isMonospaced: info.isMonospaced,
                     lineSpacing: 3.5,
                     horizontalPadding: PocketIonSpacing.s12,
-                    verticalPadding: PocketIonSpacing.s10,
+                    verticalPadding: PocketIonSpacing.s12,
                     maxCollapsedLines: lineMetrics.shouldCollapse ? ApprovalCodeWellMetrics.maxCollapsedLines : nil,
                     showsContainerChrome: true,
                     fadePillTitle: lineMetrics.shouldCollapse
@@ -1223,7 +1225,7 @@ public struct StepInlineApprovalCardView: View {
 
                 if info.supportsScopedAllow {
                     let allowAlways = (riskLine == nil)
-                    VStack(spacing: 4) {
+                    VStack(spacing: PocketIonSpacing.s4) {
                         ApprovalScopeRow(spacing: PocketIonSpacing.s8) {
                             scopedAllowButton(
                                 PocketIonWords.allowHere(lang),
@@ -1242,7 +1244,7 @@ public struct StepInlineApprovalCardView: View {
                         }
 
                         if let remembers = info.remembersPattern, !remembers.isEmpty {
-                            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s4) {
                                 Text(lang.t("Remembers", "将记住"))
                                     .pocketIonFont(.caption1, maxPointSize: PocketIonRowText.caption)
                                     .foregroundStyle(AntigravityTheme.inkMuted)
@@ -1396,7 +1398,7 @@ internal struct ApprovalScrollableCodeBox: View {
 
     @ViewBuilder
     private var styledCodeWell: some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
         if showsContainerChrome {
             interactiveCoreBox
                 .background(AntigravityTheme.surfaceCodeBlock, in: shape)
@@ -1418,10 +1420,10 @@ internal struct ApprovalScrollableCodeBox: View {
                         Text(toggleTitle)
                             .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
                         Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
                     }
                     .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .padding(.horizontal, 2)
+                    .padding(.horizontal, PocketIonSpacing.s2)
                     .frame(minHeight: 32, alignment: .leading)
                     .contentShape(Rectangle())
                 }
@@ -1460,7 +1462,7 @@ internal struct InlineGenericInteractionCardView: View {
                         ?? interaction.permission?.target
                         ?? lang.t("An action in the project", "项目中的操作")
                     Text(subtitle)
-                        .pocketIonFont(interaction.kind == .askQuestion ? .footnote : .mono, maxPointSize: 15)
+                        .pocketIonFont(interaction.kind == .askQuestion ? .footnote : .monoRegular, maxPointSize: 15)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1509,14 +1511,14 @@ internal struct ReferencedFilePillsRow: View {
                     Button {
                         onTap(rawPath)
                     } label: {
-                        HStack(spacing: 5) {
+                        HStack(spacing: PocketIonSpacing.s4) {
                             AntigravityFileIconView(path: rawPath, size: 15, style: .bare)
                             Text(MarkdownLinkFormatting.shortFileBadge(rawPath))
                                 .pocketIonFont(.monoSmall, maxPointSize: 14)
                                 .foregroundStyle(AntigravityTheme.inkReading)
                                 .lineLimit(1)
                         }
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, PocketIonSpacing.s12)
                         .frame(height: 28)
                         .background(AntigravityTheme.attachmentChipFill, in: Capsule())
                         .overlay(

@@ -77,7 +77,7 @@ private struct ModelQuotaTile: View {
 
     var body: some View {
         Button(action: onOpen) {
-            PocketIonGroupedCard(cornerRadius: PocketIonRadii.groupInSheet) {
+            PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                     HStack(spacing: PocketIonSpacing.s4) {
                         Text(title)

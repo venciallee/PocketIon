@@ -228,7 +228,7 @@ private fun ChatUnsentFailedMessageView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(style.spacing.s16),
-                verticalArrangement = Arrangement.spacedBy(style.spacing.s10),
+                verticalArrangement = Arrangement.spacedBy(style.spacing.s8),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -257,7 +257,7 @@ private fun ChatUnsentFailedMessageView(
                 if (activeFailedSend.message.isNotBlank()) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(style.radii.md12),
+                        shape = RoundedCornerShape(style.radii.codeBlock),
                         color = colors.surfaceElevated,
                     ) {
                         Text(
@@ -266,7 +266,7 @@ private fun ChatUnsentFailedMessageView(
                             color = colors.inkReading,
                             maxLines = 4,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(style.spacing.s10),
+                            modifier = Modifier.padding(style.spacing.s12),
                         )
                     }
                 }
@@ -279,7 +279,7 @@ private fun ChatUnsentFailedMessageView(
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(style.spacing.s10),
+                    horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
                 ) {
                     PocketIonSecondaryButton(
                         text = if (missingSkill != null) UeWords.edit(lang) else UeWords.retry(lang),
@@ -404,7 +404,7 @@ internal fun BoxScope.ChatFloatingStatusPillHost(
         visible = pillWait.isShowing,
         modifier = Modifier
             .align(Alignment.TopCenter)
-            .padding(top = style.spacing.s10),
+            .padding(top = style.spacing.s12),
         enter = fadeIn(animationSpec = tween(durationMillis = 180)) +
             slideInVertically(animationSpec = tween(durationMillis = 200)) { -it / 2 },
         exit = fadeOut(animationSpec = tween(durationMillis = 160)) +

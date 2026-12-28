@@ -5,11 +5,11 @@ import AntigravityData
 // MARK: - The one surface in a reply
 
 internal extension View {
-    /// Card fill, corner 16, no border and nothing framed inside: code, a diff, files, a plugin, a sound, a diagram.
+    /// Card fill, content corner (`12pt`), no border and nothing framed inside: code, a diff, files, a plugin, a sound, a diagram.
     func markdownSurface() -> some View {
         frame(maxWidth: .infinity, alignment: .leading)
             .background(AntigravityTheme.surfaceCard)
-            .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.contentSurface, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous))
     }
 }
 
@@ -52,9 +52,9 @@ internal struct MarkdownExpandCapsule: View {
         Button {
             action()
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: PocketIonSpacing.s6) {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 11 * word.scale, weight: .semibold))
+                    .font(.system(size: PocketIonMetrics.IconSize.inline * word.scale, weight: .semibold))
                     .frame(width: 13 * word.scale, height: 13 * word.scale)
                 Text(lang.t("Expand", "展开"))
                     .markdownText(.footnote, weight: .semibold)
@@ -62,7 +62,7 @@ internal struct MarkdownExpandCapsule: View {
                     .fixedSize()
             }
             .foregroundStyle(AntigravityTheme.inkReading)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, PocketIonSpacing.s12)
             .frame(height: height)
             .background(AntigravityTheme.surfaceTonalCapsule, in: Capsule())
             .frame(height: touchHeight)
@@ -146,7 +146,7 @@ internal struct MarkdownSurfaceHeader: View {
     @State private var copyCount = 0
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: PocketIonSpacing.s8) {
             Text(verbatim: name)
                 .markdownText(.footnote)
                 .foregroundStyle(AntigravityTheme.inkMuted)
@@ -158,7 +158,7 @@ internal struct MarkdownSurfaceHeader: View {
                 copyCount += 1
             } label: {
                 Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 14, weight: .regular))
+                    .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .regular))
                     .foregroundStyle(didCopy ? AntigravityTheme.inkReading : AntigravityTheme.inkMuted)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
@@ -167,8 +167,8 @@ internal struct MarkdownSurfaceHeader: View {
             .padding(.vertical, -2)
             .accessibilityLabel(copyLabel)
         }
-        .padding(.leading, 16)
-        .frame(minHeight: 40)
+        .padding(.leading, PocketIonSpacing.s16)
+        .frame(minHeight: PocketIonMetrics.GlassControl.iconButtonSize)
         .task(id: copyCount) {
             guard copyCount > 0 else { return }
             withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) { didCopy = true }
@@ -194,7 +194,7 @@ internal struct MarkdownSurfaceRow<Icon: View, Trailing: View>: View {
     @ViewBuilder let trailing: Trailing
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: PocketIonSpacing.s12) {
             icon
                 .frame(width: 24, height: 24)
                 .accessibilityHidden(true)
@@ -215,8 +215,8 @@ internal struct MarkdownSurfaceRow<Icon: View, Trailing: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             trailing
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(.horizontal, PocketIonSpacing.s16)
+        .padding(.vertical, PocketIonSpacing.s8)
         .frame(minHeight: 60)
         .contentShape(Rectangle())
     }
@@ -225,7 +225,7 @@ internal struct MarkdownSurfaceRow<Icon: View, Trailing: View>: View {
 internal struct MarkdownRowChevron: View {
     var body: some View {
         Image(systemName: "chevron.right")
-            .font(.system(size: 12, weight: .semibold))
+            .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
             .foregroundStyle(AntigravityTheme.inkMuted)
             .frame(width: 14, height: 14)
             .accessibilityHidden(true)
@@ -242,7 +242,7 @@ internal struct MarkdownLoadingSurface: View {
     @Environment(\.appLanguage) private var lang
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: PocketIonSpacing.s8) {
             PocketIonRingSpinner(size: PocketIonSpec.Ring.inline, tint: AntigravityTheme.inkSecondary)
             Text(verbatim: name)
                 .markdownText(.footnote)
@@ -250,7 +250,7 @@ internal struct MarkdownLoadingSurface: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, PocketIonSpacing.s16)
         .frame(maxWidth: .infinity)
         .frame(height: height)
         .markdownSurface()
@@ -269,7 +269,7 @@ internal struct MarkdownUnavailableRow: View {
     @Environment(\.appLanguage) private var lang
 
     var body: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: PocketIonSpacing.s16) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(verbatim: name)
                     .markdownText(.cell)
@@ -296,8 +296,8 @@ internal struct MarkdownUnavailableRow: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        .padding(.horizontal, PocketIonSpacing.s16)
+        .padding(.vertical, PocketIonSpacing.s16)
         .markdownSurface()
     }
 }

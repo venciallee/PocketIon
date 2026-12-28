@@ -334,7 +334,7 @@ private fun ChatRevertConversationDialog(
                             "To undo only the conversation, update Antigravity on your computer to 2.15 or later.",
                             "如需仅回退对话，请将电脑上的 Antigravity 更新到 2.15 或更高版本。",
                         ),
-                        style = style.typography.secondary,
+                        style = style.typography.bodyMedium,
                         color = colors.inkMuted,
                     )
                 }
@@ -365,7 +365,7 @@ private fun ChatRevertConversationDialog(
                     PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
                     Text(
                         text = tr("Checking affected files…", "正在检查受影响的文件…"),
-                        style = style.typography.secondary,
+                        style = style.typography.bodyMedium,
                         color = colors.inkMuted,
                     )
                 }
@@ -375,7 +375,7 @@ private fun ChatRevertConversationDialog(
                 if (problem != null) {
                     Text(
                         text = problem,
-                        style = style.typography.secondary,
+                        style = style.typography.bodyMedium,
                         color = colors.slotAmberText,
                     )
                 }
@@ -384,14 +384,14 @@ private fun ChatRevertConversationDialog(
                     if (problem == null) {
                         Text(
                             text = tr("No file changes to revert", "没有要还原的文件改动"),
-                            style = style.typography.secondary,
+                            style = style.typography.bodyMedium,
                             color = colors.inkMuted,
                         )
                     }
                 } else {
                     Text(
                         text = tr("Affected files (${files.size})", "受影响的文件（${files.size}）"),
-                        style = style.typography.secondary.copy(fontWeight = FontWeight.Medium),
+                        style = style.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                         color = colors.inkSecondary,
                     )
                     Column(
@@ -412,7 +412,7 @@ private fun ChatRevertConversationDialog(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(style.radii.md12))
                                     .background(colors.surfaceElevated)
-                                    .padding(horizontal = style.spacing.s10, vertical = style.spacing.s6),
+                                    .padding(horizontal = style.spacing.s12, vertical = style.spacing.s6),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
                             ) {
@@ -422,7 +422,7 @@ private fun ChatRevertConversationDialog(
                                 )
                                 Text(
                                     text = file.displayPath,
-                                    style = style.typography.mono.copy(fontWeight = FontWeight.Medium),
+                                    style = style.typography.mono14.copy(fontWeight = FontWeight.Medium),
                                     color = colors.inkReading,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,

@@ -78,7 +78,7 @@ fun PocketIonOutlinedField(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(vertical = spacing.s14),
+                            .padding(vertical = spacing.s16),
                     ) {
                         if (value.isEmpty() && placeholder != null) {
                             Text(

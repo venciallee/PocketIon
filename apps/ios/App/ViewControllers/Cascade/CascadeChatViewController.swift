@@ -2258,12 +2258,12 @@ public struct CascadeChatViewController: View {
             )
             .equatable()
         case .subagentBlockedHeader(let count):
-            HStack(spacing: 6) {
+            HStack(spacing: PocketIonSpacing.s6) {
                 Circle()
                     .fill(AntigravityTheme.statusWaiting)
                     .frame(width: 7, height: 7)
                 Text(PocketIonWords.subagentsNeedApproval(count, lang))
-                .font(.system(size: 12.5, weight: .semibold))
+                .pocketIonFont(.footnoteSemibold)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -2273,21 +2273,21 @@ public struct CascadeChatViewController: View {
             if subStep.effectiveRequestedInteraction != nil {
                 let roleTitle = subStep.subagentRole?.trimmingCharacters(in: .whitespacesAndNewlines)
                 let summaryText = subStep.displayToolSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                     Text(
                         (roleTitle?.isEmpty == false ? roleTitle! : nil)
                             ?? (summaryText?.isEmpty == false ? summaryText! : nil)
                             ?? lang.t("An action of a subagent", "子 Agent 的操作")
                     )
-                    .font(.system(size: 13.5, weight: .medium))
+                    .pocketIonFont(.footnoteSemibold)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .lineLimit(2)
                     Text(PocketIonConversationState.needsYou.word(lang) ?? "")
-                        .font(.system(size: 13))
+                        .pocketIonFont(.footnote)
                         .foregroundStyle(AntigravityTheme.inkMuted)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 4)
+                .padding(.vertical, PocketIonSpacing.s4)
                 .accessibilityIdentifier("row-subagent-waiting-status-\(subStep.stepIndex)")
             }
         case .backgroundSummary(let count, let topSpacing):
@@ -2689,7 +2689,7 @@ public struct CascadeChatViewController: View {
                         // Around the scroll view alone: the composer below keeps following the keyboard by itself.
                         GeometryReader { room in
                             ScrollView {
-                                VStack(alignment: .leading, spacing: 9) {
+                                VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                                     middleWithoutMessages(
                                         isWaiting: allDisplayItems.isEmpty && isShowingHistoryLoadPill && !isHeaderOffline,
                                         middleHeight: room.size.height - effectiveTopInset - TopBarPolicy.contentTop() - PocketIonSpacing.s8
@@ -2769,7 +2769,7 @@ public struct CascadeChatViewController: View {
                                 )
                             } else {
                                 ScrollView {
-                                    VStack(alignment: .leading, spacing: 9) {
+                                    VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                                         staticRateLimiterShowcaseBody
                                         // The anchor is the bottom clearance itself, so scrolling to it reaches
                                         // the true end and hides the scroll arrow (else it covers Deny / Allow).
@@ -2806,14 +2806,14 @@ public struct CascadeChatViewController: View {
                             }
                             #else
                             ScrollView {
-                                VStack(alignment: .leading, spacing: 9) {
+                                VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                                     staticRateLimiterShowcaseBody
                                     Color.clear
                                         .frame(height: 1)
                                         .id("chat-bottom-anchor")
                                 }
                                 .padding(.horizontal, PocketIonSpacing.pageMargin)
-                                .padding(.vertical, 8)
+                                .padding(.vertical, PocketIonSpacing.s8)
                                 .antigravityReadableContentWidth()
                             }
                             .id(isStaticESDDFixtureView ? "chat-scroll-esdd" : "chat-scroll-\(store.activeCascadeId)")
@@ -3066,24 +3066,24 @@ public struct CascadeChatViewController: View {
                             )
                         }
                     }()
-                    HStack(alignment: .center, spacing: 8) {
+                    HStack(alignment: .center, spacing: PocketIonSpacing.s8) {
                         PocketIonRingSpinner(size: PocketIonSpec.Ring.inline)
                         Text(progressText)
-                            .font(.system(size: 12.5, weight: .medium))
+                            .pocketIonFont(.footnoteSemibold)
                             .foregroundStyle(AntigravityTheme.inkReading)
                             .lineLimit(2)
-                        Spacer(minLength: 4)
+                        Spacer(minLength: PocketIonSpacing.s4)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .padding(.vertical, PocketIonSpacing.s8)
                     .background(AntigravityTheme.surfaceCard)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
                             .stroke(AntigravityTheme.glassHairline, lineWidth: 1)
                     )
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous))
                     .padding(.horizontal, PocketIonSpacing.pageMargin)
-                    .padding(.bottom, 6)
+                    .padding(.bottom, PocketIonSpacing.s6)
                     .accessibilityIdentifier("chat-fork-progress-banner")
                 }
 
@@ -3096,30 +3096,30 @@ public struct CascadeChatViewController: View {
                 }
 
                 if let forkWarning = store.forkWarningBannerText, !forkWarning.isEmpty {
-                    HStack(alignment: .center, spacing: 8) {
+                    HStack(alignment: .center, spacing: PocketIonSpacing.s8) {
                         Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
                             .foregroundStyle(AntigravityTheme.statusWaiting)
                         Text(forkWarning)
-                            .font(.system(size: 12.5, weight: .medium))
+                            .pocketIonFont(.footnoteSemibold)
                             .foregroundStyle(AntigravityTheme.inkReading)
                             .lineLimit(4)
                             .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 4)
+                        Spacer(minLength: PocketIonSpacing.s4)
                         PocketIonBannerCloseButton(language: lang, identifier: "chat-fork-warning-dismiss") {
                             store.dismissForkWarning()
                         }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .padding(.vertical, PocketIonSpacing.s8)
                     .background(AntigravityTheme.surfaceCard)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
                             .stroke(AntigravityTheme.statusWaiting.opacity(0.4), lineWidth: 1)
                     )
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous))
                     .padding(.horizontal, PocketIonSpacing.pageMargin)
-                    .padding(.bottom, 6)
+                    .padding(.bottom, PocketIonSpacing.s6)
                     .accessibilityIdentifier("chat-fork-warning-banner")
                 }
 
@@ -3133,7 +3133,7 @@ public struct CascadeChatViewController: View {
                 if !allDisplayItems.isEmpty, !hasInlineFailedBubble, !shouldHideDuplicateApprovalBanner,
                    !saysOnlyWhatTheOfflineLineSays, let errText = store.stepLoadErrorText {
                     let missingSkill = MissingSkill.name(in: store.activeFailedSend?.errorMessage)
-                    HStack(alignment: .center, spacing: 8) {
+                    HStack(alignment: .center, spacing: PocketIonSpacing.s8) {
                         Circle()
                             .fill(AntigravityTheme.statusError)
                             .frame(width: 7, height: 7)
@@ -3146,12 +3146,12 @@ public struct CascadeChatViewController: View {
                                     isCloudRelay: store.isOverRelay
                                 )
                         )
-                            .font(.system(size: 12.5, weight: .medium))
+                            .pocketIonFont(.footnoteSemibold)
                             .foregroundStyle(AntigravityTheme.statusError)
                             .lineLimit(4)
                             .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 4)
-                        HStack(spacing: 10) {
+                        Spacer(minLength: PocketIonSpacing.s4)
+                        HStack(spacing: PocketIonSpacing.s8) {
                             Button(missingSkill == nil ? PocketIonWords.retry(lang) : PocketIonWords.edit(lang)) {
                                 if missingSkill != nil {
                                     editFailedSend(for: store.activeCascadeId)
@@ -3167,7 +3167,7 @@ public struct CascadeChatViewController: View {
                                     )
                                 }
                             }
-                            .font(.system(size: 12, weight: .semibold))
+                            .pocketIonFont(.caption1Bold)
                             .foregroundStyle(AntigravityTheme.accentPeriwinkle)
                             .buttonStyle(.plain)
                             .accessibilityIdentifier(missingSkill == nil ? "chat-inline-error-retry" : "chat-inline-error-edit")
@@ -3182,16 +3182,16 @@ public struct CascadeChatViewController: View {
                         }
                         .fixedSize()
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .padding(.vertical, PocketIonSpacing.s8)
                     .background(AntigravityTheme.surfaceCard)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
                             .stroke(AntigravityTheme.statusError.opacity(0.35), lineWidth: 1)
                     )
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous))
                     .padding(.horizontal, PocketIonSpacing.pageMargin)
-                    .padding(.top, 4)
+                    .padding(.top, PocketIonSpacing.s4)
                 }
             }
                 } overlay: {
@@ -3221,7 +3221,7 @@ public struct CascadeChatViewController: View {
                                     pendingAskTotal: pendingAskTotal
                                 )
                                 .padding(.horizontal, PocketIonSpacing.pageMargin)
-                                .padding(.top, 4)
+                                .padding(.top, PocketIonSpacing.s4)
                                 .antigravityReadableContentWidth()
                                 .layoutPriority(1)
                                 .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -3232,7 +3232,7 @@ public struct CascadeChatViewController: View {
                                     queueCountLabel: pendingAskQueueCountLabel
                                 )
                                 .padding(.horizontal, PocketIonSpacing.pageMargin)
-                                .padding(.top, 4)
+                                .padding(.top, PocketIonSpacing.s4)
                                 .antigravityReadableContentWidth()
                                 .layoutPriority(1)
                                 .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -3788,7 +3788,7 @@ public struct CascadeChatViewController: View {
         CollapsibleThoughtRowView(durationSeconds: 14)
 
         Text("Plan approved with your 2 comments. Tests pass — next is a load test, which needs your OK.")
-            .font(.system(size: 15))
+            .pocketIonFont(.subhead)
             .foregroundStyle(AntigravityTheme.inkReading)
             .lineSpacing(2.5)
             .fixedSize(horizontal: false, vertical: true)
@@ -3945,36 +3945,36 @@ public struct CascadeChatViewController: View {
             let retrySuffix = failed.attemptCount > 0
                 ? lang.t(" (retried \(failed.attemptCount)×)", "（已重试 \(failed.attemptCount) 次）")
                 : ""
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+                HStack(spacing: PocketIonSpacing.s8) {
                     ZStack {
                         Circle()
                             .fill(AntigravityTheme.statusError)
                             .frame(width: 20, height: 20)
                         Image(systemName: "exclamationmark")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .bold))
                             .foregroundStyle(.white)
                     }
                     Text(PocketIonWords.couldntSend(lang) + retrySuffix)
-                        .font(.system(size: 14.5, weight: .semibold))
+                        .pocketIonFont(.subheadSemibold)
                         .foregroundStyle(AntigravityTheme.inkReading)
                 }
                 if !failed.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Text(failed.message)
-                        .font(.system(size: 13.5))
+                        .pocketIonFont(.footnote)
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .lineLimit(4)
-                        .padding(10)
+                        .padding(PocketIonSpacing.s12)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(AntigravityTheme.surfaceElevated)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous))
                 }
                 if let reason {
                     Text(reason)
-                        .font(.system(size: 12.5))
+                        .pocketIonFont(.footnote)
                         .foregroundStyle(AntigravityTheme.statusError)
                 }
-                HStack(spacing: 10) {
+                HStack(spacing: PocketIonSpacing.s8) {
                     PocketIonCapsuleButton(
                         missingSkill == nil ? PocketIonWords.retry(lang) : PocketIonWords.edit(lang),
                         systemImage: missingSkill == nil ? "arrow.clockwise" : "pencil",
@@ -3999,7 +3999,7 @@ public struct CascadeChatViewController: View {
                     }
                 }
             }
-            .padding(14)
+            .padding(PocketIonSpacing.s16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
@@ -4014,7 +4014,7 @@ public struct CascadeChatViewController: View {
                     .stroke(AntigravityTheme.borderErrorCard, lineWidth: 1)
             )
             .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
-            .padding(.top, 12)
+            .padding(.top, PocketIonSpacing.s12)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("chat-empty-failed-send-card")
         } else {
@@ -4328,7 +4328,7 @@ public struct CascadeChatViewController: View {
                             }
 
                             Image(systemName: "chevron.down")
-                                .font(.system(size: 9.5, weight: .semibold))
+                                .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
                                 .foregroundStyle(AntigravityTheme.inkMuted)
                                 .accessibilityHidden(true)
                         }
@@ -4545,35 +4545,35 @@ public struct CascadeChatViewController: View {
             store.syncActiveLiveQuestionFromSteps(stepIndex: waitingStep.stepIndex)
             store.presentedSheet = .askQuestion(stepIndex: waitingStep.stepIndex)
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: PocketIonSpacing.s12) {
                 Circle()
                     .fill(AntigravityTheme.accentPeriwinkle)
                     .frame(width: 8, height: 8)
                     .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                     Text(previewText)
-                        .font(.system(size: 13.5, weight: .semibold))
+                        .pocketIonFont(.footnoteSemibold)
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                     Text(subtitleText)
-                        .font(.system(size: 12, weight: .medium))
+                        .pocketIonFont(.caption1Bold)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .lineLimit(1)
                 }
 
-                Spacer(minLength: 6)
+                Spacer(minLength: PocketIonSpacing.s6)
 
                 Text(PocketIonWords.answer(lang))
-                    .font(.system(size: 13, weight: .semibold))
+                    .pocketIonFont(.footnoteSemibold)
                     .foregroundStyle(AntigravityTheme.inkOnPrimaryCTA)
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 34)
+                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .frame(minHeight: PocketIonMetrics.Button.compactHeight)
                     .background(AntigravityTheme.accentPeriwinkle, in: Capsule())
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .padding(.vertical, PocketIonSpacing.s12)
             .background(AntigravityTheme.surfaceCard, in: RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
@@ -7518,11 +7518,11 @@ private struct ChatOfflineReconnectingLiveLine: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
             HStack(spacing: PocketIonSpacing.s8) {
                 if isNoInternet {
                     Image(systemName: "wifi.slash")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .frame(width: 16, height: 16)
                         .accessibilityHidden(true)
@@ -7536,7 +7536,7 @@ private struct ChatOfflineReconnectingLiveLine: View {
                 }
 
                 Text(titleText)
-                    .font(.system(size: 13, weight: .medium))
+                    .pocketIonFont(.footnoteSemibold)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -7544,11 +7544,11 @@ private struct ChatOfflineReconnectingLiveLine: View {
             .frame(minHeight: 24, alignment: .leading)
 
             subtitle
-                .font(.system(size: 12, weight: .regular))
+                .pocketIonFont(.caption1)
                 .foregroundStyle(AntigravityTheme.inkMuted)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, 24)
+                .padding(.leading, PocketIonSpacing.s24)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, PocketIonSpacing.s4)

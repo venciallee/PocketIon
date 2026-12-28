@@ -220,10 +220,6 @@ class DesignSystemAndPlatformUnitTest {
             spacing.androidRowTextStartX,
             spacing.androidRowLeadingInset + spacing.androidRowLeadSlotWidth + spacing.androidRowLeadToTextGap,
         )
-        assertEquals(
-            spacing.compactRowDividerInset,
-            spacing.compactRowLeadingInset + spacing.compactRowLeadSlotWidth + spacing.compactRowLeadToTextGap,
-        )
 
         // Board 004 MIT file helpers & Board 001 Permission Risk Ramp slots
         assertTrue(AntigravityFileIconHelpers.isGoModuleFile("services/ledger/go.mod"))
@@ -247,9 +243,9 @@ class DesignSystemAndPlatformUnitTest {
         assertNotNull(AntigravityMotion.Springs.defaultSpatial<Float>(reducedMotion = false))
         assertNotNull(AntigravityMotion.Springs.defaultSpatial<Float>(reducedMotion = true))
         assertEquals(UeSpec.Button.FULL, AntigravityDesignTokens.Metrics.buttonMediumHeight.value.toInt())
+        assertEquals(UeSpec.Button.BAR, AntigravityDesignTokens.Metrics.minTouchTarget.value.toInt())
         assertEquals(UeSpec.Button.ROW, AntigravityDesignTokens.Metrics.buttonSmallHeight.value.toInt())
         assertEquals(UeSpec.Button.CHIP, AntigravityDesignTokens.Metrics.filterPillHeight.value.toInt())
-        assertEquals(36, AntigravityDesignTokens.Metrics.toolbarPillHeight.value.toInt())
         assertEquals(24, AntigravityDesignTokens.IconSizes.androidBar.value.toInt())
         assertEquals(UeSpec.Wait.SHOW, AntigravityMotion.Loading.SHOW_DELAY_MS.toLong())
         assertEquals(300, AntigravityMotion.Navigation.SHARED_AXIS_DURATION_MS)

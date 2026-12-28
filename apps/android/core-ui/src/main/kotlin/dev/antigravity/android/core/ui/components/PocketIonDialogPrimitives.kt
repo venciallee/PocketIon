@@ -94,7 +94,7 @@ fun PocketIonModalDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(style.spacing.s10),
+                    verticalArrangement = Arrangement.spacedBy(style.spacing.s8),
                     content = body,
                 )
             },

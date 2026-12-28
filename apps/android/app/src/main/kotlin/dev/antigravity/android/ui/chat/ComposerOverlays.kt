@@ -183,7 +183,11 @@ fun SlashMenuOverlayScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(start = 16.dp, end = 16.dp, bottom = 196.dp),
+                .padding(
+                    start = LocalPocketIonStyle.current.spacing.screenHorizontal,
+                    end = LocalPocketIonStyle.current.spacing.screenHorizontal,
+                    bottom = SlashMenuBottomClearance,
+                ),
         ) {
             itemsIndexed(actionItems) { index, (command, summary) ->
                 SlashSuggestionRow(
@@ -666,15 +670,16 @@ fun V3EditingQueuedMessageBar(
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
+    val spacing = style.spacing
     val cancelLabel = tr("Cancel editing", "取消编辑")
     Row(
         modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 40.dp)
-            .padding(start = 16.dp, end = 4.dp, top = 4.dp)
+            .padding(start = spacing.s16, end = spacing.s4, top = spacing.s4)
             .testTag("composer-editing-queued-bar"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(spacing.s8),
     ) {
         Icon(
             imageVector = LineGlyphs.Edit,
@@ -684,7 +689,7 @@ fun V3EditingQueuedMessageBar(
         )
         Text(
             text = tr("Editing queued message", "正在编辑排队消息"),
-            style = style.typography.secondary.copy(fontSize = 14.sp),
+            style = style.typography.bodyMedium,
             color = colors.inkSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -712,3 +717,5 @@ fun V3EditingQueuedMessageBar(
         }
     }
 }
+
+private val SlashMenuBottomClearance = 196.dp

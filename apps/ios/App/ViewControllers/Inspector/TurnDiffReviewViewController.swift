@@ -750,15 +750,15 @@ public struct TurnDiffReviewViewController: View {
         case .summaryHeader(let fileCount, let additions, let deletions):
             summaryHeaderStrip(fileCount: fileCount, additions: additions, deletions: deletions)
                 .padding(.horizontal, PocketIonSpec.Distance.edge)
-                .padding(.bottom, PocketIonSpacing.s10)
+                .padding(.bottom, PocketIonSpacing.s12)
         case .syncBanner:
             DiffSyncStrip(computer: computer, lang: lang)
                 .padding(.horizontal, PocketIonSpec.Distance.edge)
-                .padding(.bottom, PocketIonSpacing.s10)
+                .padding(.bottom, PocketIonSpacing.s12)
         case .failureBanner(let failure, let isWorking):
             failureBanner(failure, isWorking: isWorking)
                 .padding(.horizontal, PocketIonSpec.Distance.edge)
-                .padding(.bottom, PocketIonSpacing.s10)
+                .padding(.bottom, PocketIonSpacing.s12)
         case .fileHeader(let file, let index, let isExpanded):
             collapsibleFileHeaderCard(file, index: index, isExpanded: isExpanded)
                 .padding(.horizontal, PocketIonSpec.Distance.edge)
@@ -848,14 +848,14 @@ public struct TurnDiffReviewViewController: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     summaryHeaderStrip(fileCount: files.count, additions: totalAdd, deletions: totalDel)
-                        .padding(.bottom, PocketIonSpacing.s10)
+                        .padding(.bottom, PocketIonSpacing.s12)
 
                     if let failure = liveLoadFailure ?? retriedFailure {
                         failureBanner(failure, isWorking: retriedFailure != nil)
-                            .padding(.bottom, PocketIonSpacing.s10)
+                            .padding(.bottom, PocketIonSpacing.s12)
                     } else if isLoadingLiveDiffs {
                         DiffSyncStrip(computer: computer, lang: lang)
-                            .padding(.bottom, PocketIonSpacing.s10)
+                            .padding(.bottom, PocketIonSpacing.s12)
                     }
 
                     ForEach(Array(files.enumerated()), id: \.element.id) { index, file in
@@ -877,7 +877,7 @@ public struct TurnDiffReviewViewController: View {
                 }
                 .padding(.horizontal, PocketIonSpec.Distance.edge)
                 .padding(.top, TopBarPolicy.contentTop())
-                .padding(.bottom, PocketIonSpacing.s28)
+                .padding(.bottom, PocketIonSpacing.s32)
             }
             .onChange(of: scrollTargetFileId) { _, target in
                 guard let target else { return }
@@ -903,7 +903,7 @@ public struct TurnDiffReviewViewController: View {
             : lang.t("\(fileCount) files", "\(fileCount) 个文件")
         let scopeText = lang.t("since your first message", "自首条消息起")
 
-        return VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+        return VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
             HStack(spacing: PocketIonSpacing.s4) {
                 Text(countText)
                     .pocketIonFont(.footnote, maxPointSize: 16)
@@ -919,7 +919,7 @@ public struct TurnDiffReviewViewController: View {
                         Text("−\(deletions)")
                             .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                     }
-                    .font(.system(size: 13, design: .monospaced))
+                    .pocketIonFont(.monoRegular)
                 }
                 Text("· \(scopeText)")
                     .pocketIonFont(.footnote, maxPointSize: 16)
@@ -987,23 +987,24 @@ public struct TurnDiffReviewViewController: View {
     }
 
     private func fileCardHeader(_ file: DiffFileItem, index: Int, isExpanded: Bool) -> some View {
-        HStack(spacing: PocketIonSpacing.s10) {
+        HStack(spacing: PocketIonSpacing.s8) {
             Button {
                 toggleFileExpanded(file.id)
             } label: {
-                HStack(spacing: PocketIonSpacing.s10) {
+                HStack(spacing: PocketIonSpacing.s12) {
                     PocketIonFileIconCapsule(path: file.displayPath)
 
                     VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                         Text(file.fileName)
-                            .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                            .pocketIonFont(.subheadSemibold)
+                            .monospaced()
                             .foregroundStyle(AntigravityTheme.inkReading)
                             .lineLimit(1)
                             .truncationMode(.middle)
 
                         if !file.directory.isEmpty {
                             Text(file.directory)
-                                .font(.system(size: 12, design: .monospaced))
+                                .pocketIonFont(.monoSmall)
                                 .foregroundStyle(AntigravityTheme.inkSecondary)
                                 .lineLimit(1)
                                 .truncationMode(.head)
@@ -1978,7 +1979,7 @@ extension TurnDiffReviewViewController {
                 lineNumberLabel.widthAnchor.constraint(equalToConstant: 36),
                 lineNumberLabel.firstBaselineAnchor.constraint(equalTo: codeLabel.firstBaselineAnchor),
 
-                signLabel.leadingAnchor.constraint(equalTo: lineNumberLabel.trailingAnchor, constant: PocketIonSpacing.s10),
+                signLabel.leadingAnchor.constraint(equalTo: lineNumberLabel.trailingAnchor, constant: PocketIonSpacing.s8),
                 signLabel.widthAnchor.constraint(equalToConstant: 14),
                 signLabel.firstBaselineAnchor.constraint(equalTo: codeLabel.firstBaselineAnchor),
 

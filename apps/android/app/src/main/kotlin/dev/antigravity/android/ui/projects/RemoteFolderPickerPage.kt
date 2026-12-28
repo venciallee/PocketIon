@@ -300,7 +300,7 @@ private fun folderFieldColors() = LocalPocketIonStyle.current.colors.let { color
 @Composable
 private fun ChooseFolderBar(place: String, problem: String?, enabled: Boolean, isWorking: Boolean, onChoose: () -> Unit) {
     val style = LocalPocketIonStyle.current
-    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(style.spacing.s10)) {
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(style.spacing.s8)) {
         Text(
             text = place,
             style = style.typography.mono12,

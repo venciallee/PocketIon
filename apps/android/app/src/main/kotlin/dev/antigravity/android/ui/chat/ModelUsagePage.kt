@@ -95,7 +95,7 @@ private fun PlanRow(plan: String, isRefreshing: Boolean, onRefresh: (() -> Unit)
     ) {
         Text(
             text = tr("Plan: $plan", "套餐：$plan"),
-            style = style.typography.secondary,
+            style = style.typography.bodyMedium,
             color = style.colors.inkMuted,
             modifier = Modifier.weight(1f),
         )
@@ -179,7 +179,7 @@ private fun UsageLimitMetricRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = spacing.s16, vertical = spacing.s14)
+            .padding(horizontal = spacing.s16, vertical = spacing.s16)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(spacing.s12),
@@ -198,7 +198,7 @@ private fun UsageLimitMetricRow(
             if (!resetText.isNullOrBlank()) {
                 Text(
                     text = resetText,
-                    style = style.typography.secondary,
+                    style = style.typography.bodyMedium,
                     color = colors.inkMuted,
                     maxLines = lines,
                     overflow = TextOverflow.Ellipsis,
@@ -207,7 +207,7 @@ private fun UsageLimitMetricRow(
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.s10),
+            horizontalArrangement = Arrangement.spacedBy(spacing.s8),
         ) {
             Text(
                 text = tr("$clampedPct% left", "剩余 $clampedPct%"),

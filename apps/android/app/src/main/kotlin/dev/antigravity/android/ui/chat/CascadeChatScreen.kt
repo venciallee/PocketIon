@@ -2055,10 +2055,8 @@ internal fun OfflineReconnectingLiveLine(
                 } else {
                     ComputerWords.fill(UeWords.reconnectingTo("{name}", language), hostLabel, language)
                 },
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 14.sp,
+                style = style.typography.bodyMedium.copy(
                     fontWeight = FontWeight.Medium,
-                    lineHeight = 20.sp,
                 ),
                 color = colors.inkSecondary,
                 maxLines = 1,
@@ -2068,15 +2066,12 @@ internal fun OfflineReconnectingLiveLine(
         }
         Text(
             text = subtitle,
-            style = MaterialTheme.typography.bodySmall.copy(
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
-            ),
+            style = style.typography.bodySmall,
             color = colors.inkMuted,
             maxLines = if (LocalDensity.current.fontScale > 1f) Int.MAX_VALUE else 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
-                .padding(start = 21.dp, top = style.spacing.s2)
+                .padding(start = UeSpec.Ring.INLINE.dp + style.spacing.s8, top = style.spacing.s2)
                 .spokenAs(subtitle, if (saysWhen) lastSyncedText(UeTime.Style.VOICE) else null),
         )
     }

@@ -213,7 +213,7 @@ struct AutomationPickPill: View {
                 .foregroundStyle(AntigravityTheme.inkSecondary)
                 .accessibilityHidden(true)
         }
-        .padding(.leading, PocketIonSpacing.s14)
+        .padding(.leading, PocketIonSpacing.s16)
         .padding(.trailing, PocketIonSpacing.s12)
         .frame(minHeight: PocketIonMetrics.Button.compactHeight)
         .pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())

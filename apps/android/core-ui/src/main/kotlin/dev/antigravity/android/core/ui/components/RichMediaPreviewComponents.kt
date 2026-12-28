@@ -1033,9 +1033,9 @@ internal fun SandboxedAudioPreviewRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = ReplyContentMetrics.RowHeight)
-                .padding(start = 10.dp, end = ReplyContentMetrics.SurfacePadding),
+                .padding(start = style.spacing.s12, end = ReplyContentMetrics.SurfacePadding),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(style.spacing.s12),
         ) {
             Box(
                 modifier = Modifier
@@ -1171,12 +1171,12 @@ fun SandboxedPdfPreviewView(
         }
         renderedPages.isEmpty() -> {
             Box(
-                modifier = modifier.fillMaxWidth().padding(16.dp),
+                modifier = modifier.fillMaxWidth().padding(style.spacing.s16),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = UeWords.couldnt(tr("open the PDF", "打开 PDF"), LocalAppLanguage.current),
-                    style = style.typography.secondary,
+                    style = style.typography.bodyMedium,
                     color = colors.inkSecondary,
                 )
             }
@@ -1184,7 +1184,7 @@ fun SandboxedPdfPreviewView(
         else -> {
             Column(
                 modifier = modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(style.spacing.s8),
             ) {
                 if (totalPages > renderedPages.size) {
                     Text(
@@ -1194,7 +1194,7 @@ fun SandboxedPdfPreviewView(
                         ),
                         style = style.typography.bodySmall,
                         color = colors.inkMuted,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = style.spacing.s12, vertical = style.spacing.s4),
                     )
                 }
                 renderedPages.forEachIndexed { idx, bitmap ->
@@ -1204,7 +1204,7 @@ fun SandboxedPdfPreviewView(
                         contentScale = ContentScale.FillWidth,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(style.radii.sm8))
                             .background(Color.White),
                     )
                 }
@@ -1380,7 +1380,7 @@ internal fun ProgressiveCodePreviewBox(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(14.dp)
+                    .padding(style.spacing.s16)
                     .semantics { contentDescription = loading },
             ) {
                 PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
@@ -1396,7 +1396,7 @@ internal fun ProgressiveCodePreviewBox(
             ) {
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(12.dp),
+                    contentPadding = PaddingValues(style.spacing.s12),
                 ) {
                     itemsIndexed(
                         items = visibleBlocks,
@@ -1404,9 +1404,7 @@ internal fun ProgressiveCodePreviewBox(
                     ) { _, block ->
                         Text(
                             text = block,
-                            style = style.typography.mono.copy(
-                                fontSize = 12.sp,
-                            ),
+                            style = style.typography.mono12,
                             color = colors.inkReading,
                             softWrap = false,
                             modifier = Modifier
@@ -1424,13 +1422,13 @@ internal fun ProgressiveCodePreviewBox(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(colors.surfaceObsidian)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                    .padding(horizontal = style.spacing.s12, vertical = style.spacing.s8),
+                verticalArrangement = Arrangement.spacedBy(style.spacing.s6),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
                 ) {
                     Text(
                         text = if (hasMoreRemoteBytes) {
@@ -1444,7 +1442,7 @@ internal fun ProgressiveCodePreviewBox(
                                 "已显示 $displayedLineCount / $totalLines 行",
                             )
                         },
-                        style = style.typography.mono.copy(fontSize = 11.sp),
+                        style = style.typography.mono12,
                         color = colors.inkSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

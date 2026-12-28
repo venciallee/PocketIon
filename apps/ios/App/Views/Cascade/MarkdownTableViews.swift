@@ -498,7 +498,7 @@ private struct MarkdownTableGridView: View {
                 line { column in
                     MarkdownTableHead(inlines: table.header(column), alignment: layout.alignments[column])
                 }
-                .padding(.bottom, 8)
+                .padding(.bottom, PocketIonSpacing.s8)
                 .markdownTableRow("markdown-table-header")
                 MarkdownTableRule(isStrong: true)
             }
@@ -546,7 +546,7 @@ private struct MarkdownTableRecordsView: View {
                             .frame(width: layout.naturalWidths[side])
                     }
                 }
-                .padding(.bottom, 8)
+                .padding(.bottom, PocketIonSpacing.s8)
                 .markdownTableRow("markdown-table-header")
                 MarkdownTableRule(isStrong: true)
             }
@@ -559,7 +559,7 @@ private struct MarkdownTableRecordsView: View {
     }
 
     private func record(_ index: Int) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
             HStack(alignment: .top, spacing: tableColumnGap) {
                 MarkdownTableCell(
                     inlines: table.cell(row: index, column: 0),
@@ -694,7 +694,7 @@ private struct MarkdownTableSwipeView: View {
                 line { column in
                     MarkdownTableHead(inlines: table.header(column), alignment: layout.alignments[column])
                 }
-                .padding(.bottom, 8)
+                .padding(.bottom, PocketIonSpacing.s8)
                 .markdownTableRow("markdown-table-header")
                 MarkdownTableRule(isStrong: true)
             }
@@ -878,7 +878,7 @@ internal struct MarkdownTableFullScreenView: View {
                                 style: plan.style,
                                 alignment: plan.alignments[column]
                             )
-                            .padding(.bottom, 10)
+                            .padding(.bottom, PocketIonSpacing.s8)
                         }
                         MarkdownTableRule(isStrong: true)
                             .padding(.horizontal, Self.sideMargin)
@@ -922,7 +922,7 @@ internal struct MarkdownTableFullScreenView: View {
                     alignment: plan.alignments[column],
                     isNumeric: plan.isNumeric[column]
                 )
-                .padding(.vertical, 11)
+                .padding(.vertical, PocketIonSpec.Table.row)
             }
             if !shown.isGrouped || shown.hasLineBelow(row) {
                 MarkdownTableRule(isStrong: false)

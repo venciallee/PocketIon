@@ -81,7 +81,7 @@ internal fun SheetPageHeading(title: String, line: @Composable () -> Unit) {
             .padding(horizontal = style.spacing.s16)
             .semantics(mergeDescendants = true) {},
     ) {
-        Text(text = title, style = style.typography.headline, color = style.colors.inkReading)
+        Text(text = title, style = style.typography.titleMedium, color = style.colors.inkReading)
         line()
     }
 }
@@ -208,7 +208,7 @@ private fun SheetCode(text: String, isCommand: Boolean, isPlaceholder: Boolean, 
     SelectionContainer {
         Text(
             text = shown,
-            style = style.typography.mono,
+            style = style.typography.mono14,
             color = if (isPlaceholder) colors.inkSecondary else colors.inkReading,
             modifier = Modifier
                 .fillMaxWidth()

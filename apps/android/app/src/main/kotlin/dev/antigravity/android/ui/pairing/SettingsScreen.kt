@@ -869,7 +869,7 @@ fun SettingsAndCustomizationsScreen(
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
                                 .padding(horizontal = spacing.s16)
-                                .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s28),
+                                .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s24),
                             verticalArrangement = Arrangement.spacedBy(spacing.s8),
                         ) {
                             // The page keeps a title 8 from its box; between two sections this comes on top.
@@ -1297,8 +1297,8 @@ fun SettingsAndCustomizationsScreen(
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(spacing.s14),
-                                        verticalArrangement = Arrangement.spacedBy(spacing.s10),
+                                            .padding(spacing.s16),
+                                        verticalArrangement = Arrangement.spacedBy(spacing.s8),
                                     ) {
                                         Text(
                                             text = report.ifBlank { UeWords.noConnectionEvents(lang) },
@@ -1509,7 +1509,7 @@ private fun SettingsSectionHeader(
                 .padding(horizontal = style.spacing.s4, vertical = style.spacing.s2)
             Text(
                 text = trailingText,
-                style = style.typography.secondary,
+                style = style.typography.bodyMedium,
                 color = style.colors.inkSecondary,
                 modifier = trailingMod,
             )
@@ -1613,20 +1613,20 @@ private fun SettingsSubpageScaffold(
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = spacing.s16)
-                .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s28),
-            verticalArrangement = Arrangement.spacedBy(spacing.s14),
+                .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s24),
+            verticalArrangement = Arrangement.spacedBy(spacing.s12),
             content = content,
         )
     }
 }
 
-/** A titled section below another one: a subpage keeps its parts 14 apart, this adds what a section's gap has more. */
+/** A titled section below another one: a subpage keeps its parts 12 apart, this adds what a section's gap has more. */
 @Composable
 private fun SettingsSubpageSection(title: String, content: @Composable ColumnScope.() -> Unit) {
     val spacing = LocalPocketIonStyle.current.spacing
     PocketIonPageSection(
         title = title,
-        modifier = Modifier.padding(top = spacing.sectionGap - spacing.s14),
+        modifier = Modifier.padding(top = spacing.sectionGap - spacing.s12),
         content = content,
     )
 }
@@ -1660,7 +1660,7 @@ private fun SettingsAppearanceSubpage(
         // 3 Visual Theme Preview Cards (System | Light | Dark — Board 137 order)
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(spacing.s10),
+            horizontalArrangement = Arrangement.spacedBy(spacing.s8),
         ) {
             val modes = listOf(
                 AppAppearanceMode.SYSTEM,
@@ -1689,7 +1689,7 @@ private fun SettingsAppearanceSubpage(
                 "Follow system or lock Dark / Light mode. Obsidian (dark) and Ion Porcelain (light) share the same accent slots.",
                 "跟随系统或锁定深色 / 浅色模式。Obsidian 深色与 Ion Porcelain 瓷白浅色共享同一套强调色槽位。",
             ),
-            style = style.typography.secondary,
+            style = style.typography.bodyMedium,
             color = colors.inkSecondary,
         )
 
@@ -1851,27 +1851,27 @@ private fun AppearanceMiniSkeleton(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = spacing.s10, vertical = spacing.s12),
+            .padding(horizontal = spacing.s12, vertical = spacing.s12),
         verticalArrangement = Arrangement.spacedBy(spacing.s6),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth(0.6f)
-                .height(spacing.s10)
+                .height(spacing.s8)
                 .clip(RoundedCornerShape(style.radii.capsule))
                 .background(headerColor),
         )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(spacing.s28)
+                .height(spacing.s24)
                 .clip(RoundedCornerShape(style.radii.sm8))
                 .background(blockColor),
         )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(spacing.s28)
+                .height(spacing.s24)
                 .clip(RoundedCornerShape(style.radii.sm8))
                 .background(blockColor),
         )
@@ -1968,7 +1968,7 @@ private fun SettingsPermissionsSubpage(
         ) {
             Text(
                 text = permissionsSubtitle,
-                style = style.typography.secondary,
+                style = style.typography.bodyMedium,
                 color = if (isLivePaired && !isDesktopOnlineForSync) colors.slotAmberText else colors.inkSecondary,
                 modifier = Modifier.weight(1f),
             )
@@ -2081,7 +2081,7 @@ private fun SettingsPermissionsSubpage(
         }
         Text(
             text = permissionsFooterText,
-            style = style.typography.secondary,
+            style = style.typography.bodyMedium,
             color = colors.inkSecondary,
         )
     }
@@ -2318,7 +2318,7 @@ private fun SettingsMidTurnSubpage(
                 "Default when you send while the agent is running. Long-press Send to pick the other one for a single message.",
                 "Agent 运行时发送追问的默认方式；长按发送按钮可为单条消息切换另一种方式。",
             ),
-            style = style.typography.secondary,
+            style = style.typography.bodyMedium,
             color = colors.inkSecondary,
         )
 

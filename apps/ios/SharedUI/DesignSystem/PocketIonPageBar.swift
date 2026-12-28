@@ -369,7 +369,7 @@ public struct PocketIonHostLabel: View {
                 .truncationMode(.middle)
             if isMenu {
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .accessibilityHidden(true)
             }

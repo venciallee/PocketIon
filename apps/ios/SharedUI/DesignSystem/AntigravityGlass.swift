@@ -412,7 +412,7 @@ public struct AntigravityFloatingLoadingPill: View {
             PocketIonRingSpinner(isAnimated: isAnimated, size: PocketIonSpec.Ring.inline)
             if let title {
                 Text(title)
-                    .pocketIonFont(.chrome, maxPointSize: 16)
+                    .pocketIonFont(.subheadSemibold, maxPointSize: 16)
                     .foregroundStyle(AntigravityTheme.inkLabel)
                     .lineLimit(1)
                     // The name of a computer can be long. Its end tells two of them apart, and Retry keeps its place.
@@ -421,8 +421,7 @@ public struct AntigravityFloatingLoadingPill: View {
             if let onRetry {
                 Button(action: onRetry) {
                     Text(retryTitle)
-                        .pocketIonFont(.chrome, maxPointSize: 16)
-                        .fontWeight(.semibold)
+                        .pocketIonFont(.subheadSemibold, maxPointSize: 16)
                         .foregroundStyle(AntigravityTheme.accentPeriwinkle)
                         .lineLimit(1)
                         .frame(
@@ -437,7 +436,7 @@ public struct AntigravityFloatingLoadingPill: View {
             }
         }
         .padding(.horizontal, title == nil ? PocketIonSpacing.s8 : PocketIonMetrics.GlassControl.pillHorizontalPadding)
-        .frame(height: PocketIonMetrics.GlassControl.diffPillHeight)
+        .frame(minHeight: PocketIonMetrics.Button.compactHeight)
         .antigravityLiquidGlass(in: Capsule(), isInteractive: false)
         .accessibilityElement(children: onRetry == nil ? .combine : .contain)
     }

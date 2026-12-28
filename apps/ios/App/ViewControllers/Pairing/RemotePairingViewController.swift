@@ -365,7 +365,7 @@ public struct RemotePairingViewController: View {
             }
             .padding(.horizontal, PocketIonSpacing.s16)
             .padding(.top, TopBarPolicy.contentTop())
-            .padding(.bottom, PocketIonSpacing.s28)
+            .padding(.bottom, PocketIonSpacing.s32)
         }
         .antigravitySoftTopScrollEdge()
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -635,7 +635,7 @@ public struct RemotePairingViewController: View {
                 activeSubpage = .hosts
             }
         } label: {
-            HStack(spacing: PocketIonSpacing.s10) {
+            HStack(spacing: PocketIonSpacing.s8) {
                 Image(systemName: conn.isGoogleAuthExpired ? "exclamationmark.triangle.fill" : (conn.isUnpaired ? "qrcode" : "wifi.slash"))
                     .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
                     .foregroundStyle(slot.glyphColor)
@@ -661,7 +661,7 @@ public struct RemotePairingViewController: View {
                     .font(.system(size: PocketIonMetrics.IconSize.inline - 2, weight: .semibold))
                     .foregroundStyle(slot.glyphColor.opacity(0.8))
             }
-            .padding(.horizontal, PocketIonSpacing.s14)
+            .padding(.horizontal, PocketIonSpacing.s16)
             .padding(.vertical, PocketIonSpacing.s12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
@@ -746,7 +746,7 @@ public struct RemotePairingViewController: View {
         }()
 
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: subpage == .hosts ? PocketIonSpacing.s8 : PocketIonSpacing.s14) {
+            VStack(alignment: .leading, spacing: subpage == .hosts ? PocketIonSpacing.s8 : PocketIonSpacing.s12) {
                 switch subpage {
                 case .hosts:
                     hostsAndDiagnosticsContent
@@ -764,7 +764,7 @@ public struct RemotePairingViewController: View {
             }
             .padding(.horizontal, PocketIonSpacing.s16)
             .padding(.top, TopBarPolicy.contentTop())
-            .padding(.bottom, PocketIonSpacing.s28)
+            .padding(.bottom, PocketIonSpacing.s32)
             .antigravityPullToRefreshStyle(isEnabled: subpage == .hosts)
         }
         // Only a list can be pulled. The computers are the one list in Settings.
@@ -909,7 +909,7 @@ public struct RemotePairingViewController: View {
                             .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                             Image(systemName: showAllHosts ? "chevron.up" : "chevron.down")
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
                                 .foregroundStyle(AntigravityTheme.inkMuted)
                             Spacer(minLength: 0)
                         }
@@ -1029,7 +1029,7 @@ public struct RemotePairingViewController: View {
             .accessibilityIdentifier("btn-connection-diagnostics-toggle")
 
             if isDiagnosticsExpanded {
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                     let report = store.connectionDiagnosticsReport()
                     Text(report.isEmpty ? PocketIonWords.noConnectionEvents(lang) : report)
                         .pocketIonFont(.monoSmall, maxPointSize: 14)
@@ -1075,7 +1075,7 @@ public struct RemotePairingViewController: View {
                     }
                 }
                 .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.bottom, PocketIonSpacing.s14)
+                .padding(.bottom, PocketIonSpacing.s16)
                 .transition(.opacity)
             }
         }
@@ -1184,7 +1184,7 @@ public struct RemotePairingViewController: View {
                     pendingDeleteHost = inst
                 } label: {
                     Image(systemName: "trash")
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .medium))
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
@@ -1259,8 +1259,8 @@ public struct RemotePairingViewController: View {
             isGoogleAuthExpired: conn.isGoogleAuthExpired,
             isOfflinePaired: conn.isOfflinePaired
         )
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
-            HStack(spacing: PocketIonSpacing.s10) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+            HStack(spacing: PocketIonSpacing.s8) {
                 if store.isConnectingToBackend || store.isSwitchingHost {
                     PocketIonRingSpinner(
                         isLoading: true,
@@ -1324,7 +1324,7 @@ public struct RemotePairingViewController: View {
                 }
             }
         }
-        .padding(PocketIonSpacing.s14)
+        .padding(PocketIonSpacing.s16)
         .background(
             RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
                 .fill(slot.softCarrierFill)
@@ -1375,7 +1375,7 @@ public struct RemotePairingViewController: View {
             options: PermissionScopeTab.allCases,
             selected: isRemoteTab ? .cloud : .local,
             minItemHeight: 32,
-            cornerRadius: 19,
+            cornerRadius: PocketIonSpec.Sheet.tabs / 2,
             label: { tab in
                 tab == .local
                     ? PocketIonWords.thisComputer(lang)
@@ -1436,7 +1436,7 @@ public struct RemotePairingViewController: View {
                 }
             }
             .padding(.horizontal, PocketIonSpacing.s12)
-            .padding(.vertical, PocketIonSpacing.s10)
+            .padding(.vertical, PocketIonSpacing.s12)
             .background(
                 RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
                     .fill(PocketIonAccentSlot.amber.softCarrierFill)
@@ -1464,9 +1464,9 @@ public struct RemotePairingViewController: View {
         let currentMode = store.appearancePreferences.appearanceMode
         let orderedModes: [AppAppearanceMode] = [.system, .light, .dark]
 
-        return VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
+        return VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
             // 3 Tall Theme Preview Cards (`System | Light | Dark` per Board 126)
-            HStack(spacing: PocketIonSpacing.s10) {
+            HStack(spacing: PocketIonSpacing.s8) {
                 ForEach(orderedModes) { mode in
                     let isSelected = (currentMode == mode)
                     Button {
@@ -1518,7 +1518,7 @@ public struct RemotePairingViewController: View {
     }
 
     private func paletteColor(_ rgb: PocketIonPalette.RGB) -> Color {
-        Color(red: rgb.r, green: rgb.g, blue: rgb.b, opacity: rgb.a)
+        rgb.swiftUIColor
     }
 
     @ViewBuilder
@@ -1566,10 +1566,12 @@ public struct RemotePairingViewController: View {
                     .scaleEffect(x: 0.60, y: 1.0, anchor: .leading)
                     .frame(height: 10)
 
+                // ui-standard-allow: ios-radius miniature theme preview drawing
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .fill(blockFill)
                     .frame(height: 30)
 
+                // ui-standard-allow: ios-radius miniature theme preview drawing
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .fill(blockFill)
                     .frame(height: 30)
@@ -1580,7 +1582,7 @@ public struct RemotePairingViewController: View {
                     .fill(blockFill)
                     .frame(height: 22)
             }
-            .padding(.horizontal, PocketIonSpacing.s10)
+            .padding(.horizontal, PocketIonSpacing.s12)
             .padding(.vertical, PocketIonSpacing.s12)
         }
         .frame(height: 150)
@@ -1733,7 +1735,7 @@ public struct RemotePairingViewController: View {
             (.nextInvocation, "bolt.fill", .amber)
         ]
 
-        return VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
+        return VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
             Text(
                 lang.t(
                     "Default when you send while the agent is running. Long-press Send to pick the other one for a single message.",
@@ -1847,7 +1849,7 @@ public struct RemotePairingViewController: View {
                     PocketIonInsetDivider()
                     HStack(spacing: PocketIonSpacing.s12) {
                         AntigravityIconBadge(systemName: "person.crop.circle.badge.checkmark", slot: .emerald)
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                             Text(lang.t("GitHub account", "已连接 GitHub"))
                                 .pocketIonFont(.subhead, maxPointSize: 16)
                                 .fontWeight(.medium)
@@ -1867,7 +1869,7 @@ public struct RemotePairingViewController: View {
                         }
                     }
                     .padding(.horizontal, PocketIonSpacing.s16)
-                    .padding(.vertical, PocketIonSpacing.s10)
+                    .padding(.vertical, PocketIonSpacing.s12)
                 }
 
                 PocketIonInsetDivider()
@@ -1930,8 +1932,8 @@ public struct RemotePairingViewController: View {
 
     private var rateFallbackSheet: some View {
         PocketIonModalSheet(.short, header: .title(PocketIonWords.enjoying(lang))) {
-            VStack(spacing: PocketIonSpacing.s14) {
-                AntigravityBrandAppIconView(size: 56, cornerRadius: 14)
+            VStack(spacing: PocketIonSpacing.s12) {
+                AntigravityBrandAppIconView(size: 56, cornerRadius: PocketIonRadii.iconBadge)
                     .accessibilityHidden(true)
 
                 Text(lang.t(

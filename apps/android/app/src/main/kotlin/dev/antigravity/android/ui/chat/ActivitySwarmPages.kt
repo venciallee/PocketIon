@@ -133,7 +133,7 @@ private fun SwarmContext(text: String) {
     val style = LocalPocketIonStyle.current
     Text(
         text = text,
-        style = style.typography.secondary,
+        style = style.typography.bodyMedium,
         color = style.colors.inkSecondary,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -191,7 +191,7 @@ internal fun SwarmHierarchyTreeSection(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(spacing.s14),
+                    .padding(spacing.cardInnerPadding),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(spacing.s12),
             ) {
@@ -205,14 +205,14 @@ internal fun SwarmHierarchyTreeSection(
                 ) {
                     Text(
                         text = tr("Orchestrator", "编排器"),
-                        style = style.typography.bodyEmphasis,
+                        style = style.typography.titleMedium,
                         color = colors.inkReading,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = orchestratorSummary,
-                        style = style.typography.secondary,
+                        style = style.typography.bodyMedium,
                         color = colors.inkSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -336,7 +336,7 @@ private fun SwarmWorkerMiniCard(
             }
             Text(
                 text = summaryText,
-                style = style.typography.secondary,
+                style = style.typography.bodyMedium,
                 color = colors.inkSecondary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -513,7 +513,7 @@ private fun SwarmPostRow(post: SwarmBoardPost) {
             horizontalArrangement = Arrangement.spacedBy(spacing.s6),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(text = "@${post.author}", style = style.typography.monoEmphasis, color = colors.slotIonBlueText)
+            Text(text = "@${post.author}", style = style.typography.mono12.copy(fontWeight = FontWeight.SemiBold), color = colors.slotIonBlueText)
             Text(
                 text = if (mentions.isEmpty()) "" else "→ " + mentions.joinToString(" ") { "@$it" },
                 style = style.typography.mono12,

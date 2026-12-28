@@ -143,7 +143,7 @@ public struct AntigravityShareSheetView: View {
     }
 
     private var floatingGlassSheet: some View {
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
             // Centered grabber pill (`36×5pt r=3`)
             Capsule()
                 .fill(colorScheme == .dark ? Color.white.opacity(0.28) : PocketIonPalette.inkLight.swiftUIColor.opacity(0.20))
@@ -152,7 +152,7 @@ public struct AntigravityShareSheetView: View {
                 .accessibilityHidden(true)
 
             // Header (`28×28 r=8` PocketIon mark tile + `17pt` Semibold title)
-            HStack(spacing: PocketIonSpacing.s10) {
+            HStack(spacing: PocketIonSpacing.s8) {
                 ZStack {
                     RoundedRectangle(cornerRadius: PocketIonSpacing.s8, style: .continuous)
                         .fill(colorScheme == .dark ? PocketIonPalette.inkLight.swiftUIColor : PocketIonPalette.cardLight.swiftUIColor)
@@ -189,7 +189,7 @@ public struct AntigravityShareSheetView: View {
                                 isTargetPickerExpanded = false
                             }
                         } label: {
-                            HStack(spacing: PocketIonSpacing.s10) {
+                            HStack(spacing: PocketIonSpacing.s8) {
                                 VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                                     Text(option.workspaceName)
                                         .pocketIonFont(.subheadSemibold)
@@ -208,7 +208,7 @@ public struct AntigravityShareSheetView: View {
                                 }
                             }
                             .padding(.horizontal, PocketIonSpacing.s16)
-                            .padding(.vertical, PocketIonSpacing.s10)
+                            .padding(.vertical, PocketIonSpacing.s12)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -253,7 +253,7 @@ public struct AntigravityShareSheetView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(minHeight: 68, maxHeight: 140)
-                .padding(.horizontal, PocketIonSpacing.s14)
+                .padding(.horizontal, PocketIonSpacing.s16)
                 .padding(.vertical, PocketIonSpacing.s12)
                 .pocketIonGlassNestedSurface(
                     .sheetNestedGroup,
@@ -372,9 +372,9 @@ public struct AntigravityShareSheetView: View {
             .frame(minHeight: PocketIonSpacing.listRowHeightSingle)
             .pocketIonGlassNestedSurface(
                 .sheetNestedGroup,
-                in: RoundedRectangle(cornerRadius: PocketIonRadii.groupInSheet, style: .continuous)
+                in: RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
             )
-            .contentShape(RoundedRectangle(cornerRadius: PocketIonRadii.groupInSheet, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(!canPickTarget)

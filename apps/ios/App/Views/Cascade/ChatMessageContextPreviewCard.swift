@@ -29,7 +29,7 @@ internal struct ChatMessageContextPreviewCard: View {
                 .truncationMode(.tail)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.vertical, PocketIonSpacing.s14)
+                .padding(.vertical, PocketIonSpacing.s16)
                 .frame(width: 328, alignment: .leading)
                 .background(AntigravityTheme.surfaceCard)
                 .accessibilityIdentifier("chat-context-preview-assistant")
@@ -43,8 +43,8 @@ internal struct ChatMessageContextPreviewCard: View {
                 .lineLimit(ChatMessageContextPreviewFormatter.defaultUserMaxLines)
                 .truncationMode(.tail)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, PocketIonSpacing.s14)
-                .padding(.vertical, PocketIonSpacing.s10)
+                .padding(.horizontal, PocketIonSpacing.s16)
+                .padding(.vertical, PocketIonSpacing.s12)
                 .frame(maxWidth: 300, alignment: .leading)
                 .background(AntigravityTheme.surfaceBubble)
                 .accessibilityIdentifier("chat-context-preview-user")
@@ -92,7 +92,7 @@ internal struct CompactContextPreviewCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, PocketIonSpacing.s16)
-        .padding(.vertical, PocketIonSpacing.s14)
+        .padding(.vertical, PocketIonSpacing.s16)
         .frame(width: 312, alignment: .leading)
         .background(AntigravityTheme.surfaceCard)
         // A preview is outside its page and doesn't get the clock of it.

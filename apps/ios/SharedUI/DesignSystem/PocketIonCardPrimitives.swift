@@ -323,7 +323,7 @@ public struct PocketIonListRow<Trailing: View>: View {
     }
 
     private var verticalPadding: CGFloat {
-        if isSheetRow || isStacked { return PocketIonSpacing.s10 }
+        if isSheetRow || isStacked { return PocketIonSpacing.s12 }
         guard hasSubtitle else { return PocketIonSpacing.s6 }
         return subtitleLineLimit > 1 ? PocketIonSpacing.s12 : PocketIonSpacing.s8
     }
@@ -367,7 +367,7 @@ public struct PocketIonListRow<Trailing: View>: View {
                     texts
                 }
                 if hasTrailingGroup {
-                    HStack(spacing: showsChevron ? PocketIonSpacing.s14 : PocketIonSpacing.s6) {
+                    HStack(spacing: showsChevron ? PocketIonSpacing.s12 : PocketIonSpacing.s6) {
                         if !valueMayGoBelow { trailingValueText }
                         trailing
                         accessories
@@ -978,7 +978,7 @@ public struct PocketIonStatusChip: View {
                 .foregroundStyle(isOutlinedNeutral ? AntigravityTheme.inkSecondary : slot.textColor)
                 .lineLimit(1)
         }
-        .padding(.horizontal, 9)
+        .padding(.horizontal, PocketIonSpacing.s8)
         .frame(height: 24)
         .background {
             if isOutlinedNeutral {
@@ -1187,7 +1187,7 @@ public struct PocketIonCollapsedCodeFadePill: View {
                 Text(title)
                     .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
                 Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 10.5, weight: .bold))
+                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .bold))
             }
             .foregroundStyle(AntigravityTheme.inkReading)
             .padding(.horizontal, PocketIonSpacing.s12)

@@ -479,9 +479,9 @@ public enum AntigravityTheme {
             case .reading: return .subhead
             case .evidence: return .calloutSemibold
             case .process: return .footnote
-            case .metadata: return .mono
+            case .metadata: return .monoRegular
             case .eyebrow: return .footnoteSemibold
-            case .chrome: return .chrome
+            case .chrome: return .subheadSemibold
             }
         }
 

@@ -488,7 +488,7 @@ fun PocketIonWavyProgressStrip(
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(style.spacing.s10),
+            .height(style.spacing.s12),
     ) {
         val strokePx = 3.dp.toPx()
         val midY = size.height / 2f

@@ -279,7 +279,7 @@ public struct PocketIonGlassHostPillLabel: View {
 
             if showsChevron {
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .fixedSize()
                     .accessibilityHidden(true)
@@ -439,10 +439,10 @@ public struct PocketIonGlassDiffPill: View {
                 Text("−\(deletions)")
                     .foregroundStyle(PocketIonAccentSlot.coral.textColor)
             }
-            .pocketIonFont(.mono, maxPointSize: 16)
+            .pocketIonFont(.monoRegular, maxPointSize: 16)
             .fontWeight(.semibold)
             .padding(.horizontal, PocketIonMetrics.GlassControl.pillHorizontalPadding)
-            .frame(height: PocketIonMetrics.GlassControl.diffPillHeight)
+            .frame(minHeight: PocketIonMetrics.GlassControl.iconButtonSize)
             .antigravityLiquidGlass(in: Capsule(), isInteractive: true)
             .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
             .contentShape(Capsule())
@@ -493,11 +493,11 @@ public struct AntigravityLiquidGlassSearchField: View {
     }
 
     public var body: some View {
-        AntigravityGlassEffectGroup(spacing: 10) {
-            HStack(spacing: 10) {
-                HStack(spacing: PocketIonSpacing.s10) {
+        AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s8) {
+            HStack(spacing: PocketIonSpacing.s8) {
+                HStack(spacing: PocketIonSpacing.s8) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 15.5, weight: .medium))
+                        .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .medium))
                         .foregroundStyle(AntigravityTheme.inkSecondary)
 
                     TextField(
@@ -505,7 +505,7 @@ public struct AntigravityLiquidGlassSearchField: View {
                         text: $text,
                         prompt: Text(placeholder).foregroundStyle(AntigravityTheme.inkMuted)
                     )
-                    .font(.system(size: 16))
+                    .pocketIonFont(.callout)
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled(true)
@@ -519,7 +519,7 @@ public struct AntigravityLiquidGlassSearchField: View {
                             text = ""
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 16, weight: .medium))
+                                .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .medium))
                                 .foregroundStyle(AntigravityTheme.inkMuted)
                                 .frame(width: 28, height: 28)
                                 .contentShape(Rectangle())
@@ -683,7 +683,7 @@ public struct AntigravityFlatLiquidGlassModifier<GlassShape: InsettableShape>: V
         if #available(iOS 26.0, *), !reduceTransparency {
             let resolvedTint: Color? = tint ?? (
                 colorScheme == .dark
-                    ? Color(red: 0.10, green: 0.10, blue: 0.12, opacity: 0.52)
+                    ? AntigravityTheme.surfaceBubble.opacity(0.52)
                     : Color.white.opacity(0.35)
             )
             if let resolvedTint {

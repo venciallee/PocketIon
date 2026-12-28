@@ -225,7 +225,7 @@ private fun AutomationFilterChip(label: String, isSelected: Boolean, testTag: St
         Row(
             modifier = Modifier
                 .heightIn(min = FilterChipHeight)
-                .padding(start = if (isSelected) spacing.s8 else spacing.s16, end = if (isSelected) spacing.s14 else spacing.s16),
+                .padding(start = if (isSelected) spacing.s8 else spacing.s16, end = spacing.s16),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s6),
         ) {

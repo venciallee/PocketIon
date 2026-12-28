@@ -172,7 +172,7 @@ private struct ChosenModelCard: View, Equatable {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: PocketIonRadii.groupInSheet, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
 
         VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
             Button(action: onSelect) {
