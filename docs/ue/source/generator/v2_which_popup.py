@@ -32,7 +32,7 @@ ap = lambda body, k, s, sc=0.62: f'<div style="width: {round(AW * sc)}px; displa
 EIGHT = [('It stays true for a while', 'Banner', 'v2-ios-compat-banner-light', 'On the page, not over it. Gone when it is no longer true.'),
          ('Something is done', 'Toast', 'v2-ios-menu-pinned-light', 'What happened, in one line. Undo or Retry if there is one.'),
          ('You are typing @ or /', 'Suggestions', 'v2-ios-composer-mention-light', 'Over the composer. Goes when you go on typing.'),
-         ('A few actions on this thing', 'Menu', 'v2-ios-menu-chat-light', 'The system’s menu, next to what you tapped.'),
+         ('A few actions on this thing', 'Menu', 'v2-ios-chat-menu-light', 'The system’s menu, next to what you tapped.'),
          ('The agent needs an answer', 'Panel', 'v2-ios-chat-light', 'On the composer. You can still read the chat.'),
          ('Pick, look up or fill in', 'Sheet', None, 'Half the screen first. The page stays behind it.'),
          ('It can’t be undone', 'Alert', 'v2-ios-alert-light', 'The system’s alert, two buttons. Also for one short line, like a new name.'),
@@ -42,7 +42,7 @@ EIGHT = [('It stays true for a while', 'Banner', 'v2-ios-compat-banner-light', '
 def eight():
     out = ''
     for i, (q, name, b, s) in enumerate(EIGHT):
-        w, h = (W, H) if b in (None, 'v2-ios-alert-light', 'v2-ios-menu-chat-light') else (390, 844)
+        w, h = (W, H) if b in (None, 'v2-ios-alert-light', 'v2-ios-chat-menu-light') else (390, 844)
         sc = 190 / w
         body = U.search(L) if b is None else board(b)
         out += (f'<div style="width: 190px; display: flex; flex-direction: column; gap: 12px"><span style="display: flex; flex-direction: column; gap: 4px; min-height: 124px"><span style="font-size: 13px; line-height: 18px; color: {SEC}">{q}</span><span style="font-size: 17px; line-height: 22px; font-weight: 700">{name}</span>'

@@ -123,7 +123,7 @@
     {
       "id": "W08_APPROVAL_NOTIFICATION",
       "title": "Watch · 通知（待批准）",
-      "referencePng": "specs/watch/reference/W08_APPROVAL_NOTIFICATION.png",
+      "referencePng": "docs/ue/watch/v2-watch-approve.png",
       "swiftView": "WatchApprovalNotificationView",
       "requiredAccessibilityIds": [
         "watch.nav.back",

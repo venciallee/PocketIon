@@ -40,7 +40,8 @@ def nothing():
 def board():
     r, w, tm = UE['result'], UE['words'], UE['time']
     things = P.table(['Say', '说', 'It is', 'Not'], [(x['en'], f'<span style="font-size: 14px; font-weight: 600; color: {INK}">{x["zh"]}</span>', x['is'], f'<span style="color: {SEC}">{x["not"]}</span>') for x in w['things']], ['18%', '16%', '34%', '32%'])
-    fixed = P.table(['Button, state', '', 'When', 'Not'], [(a, f'<span style="font-size: 14px; font-weight: 600; color: {INK}">{b}</span>', c, f'<span style="color: {SEC}">{d}</span>') for a, b, c, d in list(w['fixed'].values()) + list(w['patterns'].values())], ['26%', '20%', '33%', '21%'])
+    fixed = P.table(['Button, state', '', 'When', 'Not'], [(a, f'<span style="font-size: 14px; font-weight: 600; color: {INK}">{b}</span>', c, f'<span style="color: {SEC}">{d}</span>') for a, b, c, d in list(w['fixed'].values())[:18]], ['26%', '20%', '33%', '21%'])
+    every = len(w['fixed']) + len(w['patterns']) + len(w['counts'])
     time = P.table(['Where', 'English', '中文'], [(a, f'<span style="color: {INK}">{b}</span>', f'<span style="color: {INK if c != "the same" else SEC}">{c}</span>') for a, b, c in tm['rules']], ['22%', '39%', '39%'])
     two = lambda rows, a='28%', b='72%': P.table(['', ''], [tuple(x) for x in rows], [a, b])
     return f"""
@@ -51,11 +52,11 @@ def board():
   {split(half("How it went", "The place itself says it first. A toast only if it can’t.", P.table(r["columns"], r["rows"], ["32%", "50%", "18%"])), half("Ask first, or undo", "Asking is the exception.", P.table(["When", "What", "For example"], UE["ask"], ["30%", "38%", "32%"])))}
   {split(half("Under the finger", UE["touch"]["note"], P.table(UE["touch"]["columns"], UE["touch"]["rows"], ["34%", "18%", "30%", "18%"])), half("Gestures", "The platform’s own, with their usual meaning.", two(UE["gesture"])))}
   <div>{h2("Nothing here, or it failed", "One line that says it, one that says what to do, one button.")}{nothing()}</div>
-  <div>{h2("Words", "One word for one thing. The first list is Antigravity’s own vocabulary.")}{split(f'<div style="width: 786px">{things}<div style="height: 28px"></div>{two(w["rules"], "18%", "82%")}</div>', f'<div style="width: 786px">{fixed}</div>')}</div>
+  <div>{h2("Words", "One word for one thing. The first list is Antigravity’s own vocabulary, the second the words used most. All " + str(every) + " are in STANDARD.md, under Words.")}{split(f'<div style="width: 786px">{things}<div style="height: 28px"></div>{two(w["rules"], "18%", "82%")}</div>', f'<div style="width: 786px">{fixed}</div>')}</div>
   {split(half("Time and numbers", tm["note"], time), half("For everyone", "Part of every design, not a step after it.", two(UE["access"], "20%", "80%")))}
 </div>"""
 
 
 if __name__ == '__main__':
-    page('v2-ds-interaction', 'PocketIon v8 · Behaviour and words', board(), 1720, 3178, 'dark', bg='#0B0C0E')
+    page('v2-ds-interaction', 'PocketIon v8 · Behaviour and words', board(), 1720, 3236, 'dark', bg='#0B0C0E')
     print('interaction ok')

@@ -187,8 +187,6 @@ def _and_home(state):
 
 
 # ------------------------------------------------------------------ full-size screens
-page('v2-ios-home-many', 'PocketIon v2 · Home · many approvals', ios_home('idle'), 390, 844, th)
-page('v2-and-home-many', 'PocketIon v2 · Android home · many approvals', and_home('idle'), 412, 915, th, family=A.ROBOTO, font_size=16)
 page('v2-ios-review-asks', 'PocketIon v2 · Approve all (approving)', ios_home('approving'), 390, 844, th)
 page('v2-and-review-asks', 'PocketIon v2 · Android Approve all (approving)', and_home('approving'), 412, 915, th, family=A.ROBOTO, font_size=16)
 OUT_NAMES += ['v2-ios-home-many', 'v2-and-home-many', 'v2-ios-review-asks', 'v2-and-review-asks']

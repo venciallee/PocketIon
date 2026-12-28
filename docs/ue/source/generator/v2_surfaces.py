@@ -38,8 +38,6 @@ body = f'''<div style="position: absolute; inset: 0; background: linear-gradient
     <span><b style="color: {t['ink']}">Status chip</b> — the mark in the one colour the system gives it, and the step.</span>
     <span><b style="color: {t['ink']}">ProgressStyle</b> — one segment per plan step; the current step is amber only while it waits for you.</span>
     <span><b style="color: {t['ink']}">Lock screen</b> shows the public version — no command text; Allow needs unlock (fingerprint / PIN) before it reaches the host.</span></div>'''
-page('v2-and-live-updates', 'PocketIon v2 · Android Live Updates', body, 412, 915, th, family="Roboto, Inter, system-ui, sans-serif", font_size=16)
-NAMES.append('v2-and-live-updates')
 
 
 # ---------------------------------------------------------------- Widgets

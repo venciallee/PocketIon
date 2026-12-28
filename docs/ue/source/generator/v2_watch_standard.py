@@ -15,9 +15,8 @@ FILES = lambda n=9: ''.join([product('doc', 'Walkthrough', 'Markdown', n == 0), 
 CAP = ''
 done = lambda n=9: chat('Fix flaky test', REPLY(), worked('Worked 2m 4s', ('run', 'Ran go test -race')), 'The clock race is gone. 200 runs pass.', after=CAP + FILES(n))
 plan = lambda: chat('Retry budget', REPLY(), status(dot(AMBER, 8), 'Plan to review', AMBER), 'A budget per client, then backoff.', after=CAP + product('doc', 'Plan', 'Markdown'))
-ask = lambda f=0.0: approve(hold(f))
-WIDE_DENY = f'<button style="flex: 1; height: 40px; border-radius: 20px; display: flex; align-items: center; justify-content: center; color: {INK}; {glass("dark")}; {F15}; {B}">Deny</button>'
-too_long = lambda: (frame('Upgrade Go', back(), pill('On iPhone', 'phone', True, '#'), words(f'<span style="{F17}; letter-spacing: -0.03em; {B}; white-space: nowrap">Run on Mac mini?</span>{well(LONG, 2)}{soft("6 more lines. Too long here.")}')) + dock(WIDE_DENY, deny=False))
+ask = lambda f=0.0: approve(answers(f))
+too_long = approve_long
 
 
 def old_home():
@@ -95,7 +94,7 @@ space = table(['', 'Points', 'Between', 'Where'], [
 fixed = table(['', 'Value', '', ' Value'], [
     ('Shapes start at', '10 from the edge: controls, rows, cards, buttons', '<b>Heights</b>', 'Control 32 · button 40 · row 54'),
     ('Words start at', '16 from the edge: page name, status, reply', '<b>Corners</b>', 'Rows and cards 18 · commands 12 · controls and buttons round'),
-    ('System clock', 'Digits at 20 to 31.5 from the top on 46 mm. Its icon sits left of it, so the page name stops at 112 wide', '<b>From the top</b>', 'Control row 40 · content 88')])
+    ('System clock', 'Digits at 20 to 31.5 from the top on 46 mm. Its icon sits left of it, so the page name stops at 112 wide', '<b>From the top</b>', 'Control row 40 · content 88. An ask: Close 9 · content 49')])
 b4 = [(172, 31.5, 12, 2.5, '2.5', 'r'), (0, 84, 8, 30, '8', 'b'), (0, 40, 14, 20, '14', 'b'), (90, 66, 12, 6, '6', 'r'), (90, 126, 12, 6, '6', 'r')]
 af = [(172, 31.5, 12, 8.5, '8', 'r'), (0, 46, 10, 20, '10', 'b'), (0, 98, 10, 34, '10', 'b'), (90, 72, 12, 16, '16', 'r'), (90, 142, 12, 8, '8', 'r'), (42, 50, 8, 12, '8', 'b')]
 cap2 = lambda t, s, bad=False: f'<div style="display: flex; flex-direction: column; gap: 4px; min-height: 76px; padding-bottom: 12px"><span style="font-size: 13px; font-weight: 700; color: {CORAL if bad else D["ink"]}">{t}</span><span style="font-size: 12px; line-height: 1.45; color: {D["sec"]}; max-width: 390px">{s}</span></div>'
@@ -107,18 +106,18 @@ compare = ('<div style="display: flex; gap: 40px; align-items: flex-start">'
                '<b>Space:</b> 14 different gaps and insets. Now 4, plus two edges.', '<b>Motion:</b> 35 timings and springs, 23 never used. Now 3 curves.', '<b>Parts:</b> 29 components, 4 never used, several pairs doing the same job. Now 8.',
                'All of it is in one file on this side, <b>v2_watch_kit.py</b>, and every Watch board is drawn from it.']) + '</div>')
 parts = table(['', 'What it is', 'Used by', 'Takes over from (Watch/Theme, Watch/Views)'], [
-    ('1 · Frame', 'Page name and clock, then one row that stays put while content scrolls under it: a circle (where you are, back, cancel) and a pill (the page’s main action)', 'Every page', 'WatchTopChromeBar, WatchNavigationHeader, WatchGlassCircleButton, WatchGlassPillButton, WatchCircleChromeButton, voiceReplyFab, replyByVoiceRow'),
+    ('1 · Frame', 'Page name and clock, then one row that stays put while content scrolls under it: a circle (where you are, back, cancel) and a pill (the page’s main action)', 'Every page but the ask', 'WatchTopChromeBar, WatchNavigationHeader, WatchGlassCircleButton, WatchGlassPillButton, WatchCircleChromeButton, voiceReplyFab, replyByVoiceRow'),
     ('2 · Row', 'Mark or tile, title, one second line', 'Home, Devices, files', 'sessionRowCard, deviceCard, compactFileRow, artifactCard, diffSummaryPill, WatchCollapsibleSection, WatchFileChangeBadge, WatchDiffStatsLabel'),
     ('3 · Card', 'Heading, one or two lines, at most one button', 'First sync, sign in, empty, no iPhone', 'emptyStateCard, emptyDevicesCard, diagnosticCard, WatchAppIconTile'),
     ('4 · Words', 'How long it worked and its last step, capped text laid out from Markdown, one quiet link', 'Conversation, voice', 'messageRow, headerRow, WatchStatusPill, bullets'),
     ('5 · Button', 'White, 40 pt. One per screen', 'Card', 'WatchPrimaryCTAButton, WatchSecondaryTextAction'),
-    ('6 · Ask', 'The question, the whole command, Deny and Hold to allow', 'Approve, notification', 'WatchCodeWell, WatchHoldToConfirmButton, WatchLockedApprovalDock, WatchBottomActionDock'),
+    ('6 · Ask', 'Close beside the clock, no control row. Whose and what, the whole command, one line of buttons at the bottom', 'Approve, notification', 'WatchCodeWell, WatchHoldToConfirmButton, WatchLockedApprovalDock, WatchBottomActionDock'),
     ('7 · Mark', 'Ring with prompt (a conversation), dot (a state), tile (a kind of file or device)', 'Rows, status', 'WatchPocketIonMark, WatchProgressRing, WatchRunningArcView, WatchIconBadge, WatchSymbolGlyph, WatchAmberHaloDot, WatchBrandGlyphView'),
     ('8 · Toast', 'One line at the bottom, only when nothing on the page can say it. “2 new ↓” is the one you can tap', 'Host is offline, not sent, new below', 'WatchToastBanner. Today 23 messages; most repeat what the page shows')])
 moves = table(['', 'When', 'What moves', 'Curve'], [
     ('Swap', 'A control changes its job: name ↔ circle, Hold to speak → waveform → back, Hold to speak ↔ Review', 'Widths move, old words fade in 0.12 s, new ones in the last 0.2 s. Icons stay pinned to the edges', 'Move'),
     ('Push', 'One level deeper or back: a conversation, Devices', 'Content slides with the system push. The control row stays and swaps', 'System'),
-    ('Rise', 'An ask opens, from Review or a notification. Nothing else comes from below', 'The page rises over the conversation; back or an answer sends it down', 'Move · Leave'),
+    ('Rise', 'An ask opens, from Review or a notification. Nothing else comes from below', 'The page rises over the conversation; Close or an answer sends it down', 'Move · Leave'),
     ('Settle', 'A row arrives, moves or leaves; sent words become a row; a card gives way to the list', 'Position and opacity, never size. Rows start 12 pt off', 'Move'),
     ('Hold', 'Hold to allow. The other hold, Hold to speak, is a Swap: it has no fill, because letting go is what counts', 'Emerald fills left to right in 0.85 s; let go early and it drains in 0.2 s', 'Linear')])
 curves = table(['Curve', 'Value', 'Loops and presses', ' Value'], [
@@ -177,13 +176,13 @@ r_text = line(mini('Conversation', 'Opens on the latest', 'Its work, then the re
               note('Files are handed over, not opened', ['The Watch says what was made and what kind of thing it is. Reading it is for a bigger screen.', 'The pill is the one thing to do: Hold to reply, or Review in white when it waits for you.',
                                                                   'When you tap, PocketIon on the iPhone goes to that page, so it is there when you pick the phone up. The Watch can’t light the phone up, so it doesn’t say “Opened”.',
                                                                   'On the Mac there is nothing to send: the conversation is already there.']))
-r_ask = line(mini('Ask', 'The whole command', 'Question, command, answer. The pill is On iPhone: a second tap on the same spot can’t allow or deny.', ask()),
+r_ask = line(mini('Ask', 'The whole command', 'Whose and what, the command, the answer. Where Review was there is only text: a second tap on the same spot can’t allow or deny.', ask()),
              mini('Hold', 'Holding', 'Emerald fills. Let go early and nothing happens.', ask(0.58)),
-             mini('Too long', 'Not on the Watch', 'If the whole command doesn’t fit above the buttons there is no Allow here, only Deny and On iPhone.', too_long(), True),
+             mini('Too long', 'Not on the Watch', 'If the whole command doesn’t fit above the buttons, On iPhone takes the place of Allow.', too_long(), True),
              mini('Live', 'Open, hand over, back', 'Plays on the canvas: v2-watch-flow-motion.', flow_motion()),
              note('Never allow what you can’t see', ['Today a command is cut to three lines with Hold to allow right under it; the rest is on a second page. The dangerous half can be the hidden half.',
                                                      'The same goes for Proceed on a plan and Accept all on changes: with the content on the iPhone, so are those two buttons.',
-                                                     'Saying no is always safe, so Deny stays, also for long commands. After Deny the pill is Hold to reply: tell it what to do instead.']))
+                                                     'Saying no is always safe, so Deny stays, also for long commands. After Deny you are in the conversation, with Hold to reply: tell it what to do instead.']))
 limits = table(['Text', 'Lines', 'When it’s longer'], [
     ('Page name, row title, second line, file name, toast', '1', '“…” at the end'),
     ('Any message, yours or its', '10', 'Its reply: the first 10, then the card “Full reply · 1,240 words”. A text of yours: a card from the start'),
@@ -196,7 +195,7 @@ kinds = table(['It made', 'Shown as', 'It made ', 'Shown as '], [
     ('Code file', 'batch.go · Go', '<b>Changed files</b>', '3 files changed · +40 −6'),
     ('Code, table, diagram inside a reply', 'Left out of the text; a row “Code block · Go, 24 lines”', '<b>Anything else</b>', 'data.parquet · PARQUET')])
 rl = rules([('Depth', 'Two levels: Home, then a conversation or Devices. Approve and voice sit on top and always return to where they came from.'),
-            ('Circle · pill', 'The circle is where you are or the way out: host, back, cancel. The pill is the main action. With a mic you hold it: Hold to speak, Hold to reply. Without one you tap it: Review, On iPhone. White when it is waiting for you.'),
+            ('Circle · pill', 'The circle is where you are or the way out: host, back, cancel. The pill is the main action. With a mic you hold it: Hold to speak, Hold to reply. Without one you tap it: Review. White when it is waiting for you. An ask has neither: its answers are at the bottom, Close is in the corner.'),
             ('Bottom', 'Only an ask has buttons at the bottom, away from the spot you just tapped.'),
             ('Gestures', 'Tap, scroll, swipe back, and two holds that both say so on the button: Hold to speak, Hold to allow. Double Tap does the pill, or Hold to allow on an ask. No hidden long press, no swipe actions.'),
             ('Files', 'At most three rows, newest first, then “2 more on iPhone”. No previews. Every kind is drawn in v2-ds-watch-render.'),

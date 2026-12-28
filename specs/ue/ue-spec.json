@@ -461,7 +461,7 @@
       "name": "Popup",
       "use": "Something on top of the page. Which one is for what: v2-ds-sheets",
       "holds": "Eight kinds, one frame each, every number in PocketIonPopupSpec",
-      "rules": ["The mildest kind that does the job", "A sheet never opens another sheet"],
+      "rules": ["The mildest kind that does the job", "A sheet never opens another sheet", "On the Watch an approval has no control row: Close in the corner beside the clock, whose and what, the command, one line of buttons. One set of distances: without room the name goes first, then lines of the command and with them Allow"],
       "ios": "PocketIonModalSheet and the seven others",
       "android": "The same names",
       "watch": "A full page"
