@@ -398,7 +398,12 @@ private fun ChatForkProgressBanner(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = style.spacing.screenHorizontal, vertical = style.spacing.s4)
+            .padding(
+                start = style.spacing.screenHorizontal,
+                end = style.spacing.screenHorizontal,
+                top = style.spacing.s4,
+                bottom = style.spacing.s8,
+            )
             .testTag("chat-fork-progress-banner"),
         shape = RoundedCornerShape(style.radii.md12),
         color = colors.surfaceCard,
@@ -465,7 +470,12 @@ private fun ChatVersionCompatBannerSlot(
             onDismiss = {
                 compatAssessment.dismissKey?.let(onDismissKey)
             },
-            modifier = Modifier.padding(horizontal = style.spacing.screenHorizontal, vertical = style.spacing.s4),
+            modifier = Modifier.padding(
+                start = style.spacing.screenHorizontal,
+                end = style.spacing.screenHorizontal,
+                top = style.spacing.s4,
+                bottom = style.spacing.s8,
+            ),
         )
     }
 }
@@ -480,7 +490,12 @@ private fun ChatForkWarningBanner(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = style.spacing.screenHorizontal, vertical = style.spacing.s4)
+            .padding(
+                start = style.spacing.screenHorizontal,
+                end = style.spacing.screenHorizontal,
+                top = style.spacing.s4,
+                bottom = style.spacing.s8,
+            )
             .testTag("chat-fork-warning-banner"),
         shape = RoundedCornerShape(style.radii.md12),
         color = colors.surfaceCard,
@@ -528,7 +543,12 @@ private fun ChatStepLoadErrorBanner(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = style.spacing.screenHorizontal, vertical = style.spacing.s4)
+            .padding(
+                start = style.spacing.screenHorizontal,
+                end = style.spacing.screenHorizontal,
+                top = style.spacing.s4,
+                bottom = style.spacing.s8,
+            )
             .testTag("chat-step-load-error-banner"),
         shape = RoundedCornerShape(style.radii.md12),
         color = colors.surfaceCard,

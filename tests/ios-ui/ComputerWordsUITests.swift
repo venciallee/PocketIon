@@ -138,6 +138,16 @@ extension AntigravityInteractiveUITests {
         let app = openWordState("chat-not-loaded")
         assertSays(["Couldn’t load the messages"], in: app)
         XCTAssertTrue(app.buttons["chat-inline-error-retry"].firstMatch.exists)
+        let banner = app.descendants(matching: .any)["chat-step-load-error-banner"].firstMatch
+        let composer = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.box].firstMatch
+        XCTAssertTrue(banner.exists && composer.exists)
+        // The 44pt Close hit target overhangs the 36pt card by 4pt top/bottom, so >=4pt container
+        // clearance proves the card sits 8pt (PocketIonSpacing.s8) above the composer with zero overlap.
+        XCTAssertGreaterThanOrEqual(
+            composer.frame.minY - banner.frame.maxY,
+            3.5,
+            "Chat error banner must stay separated from the composer below it"
+        )
         let close = app.buttons["chat-inline-error-dismiss"].firstMatch
         XCTAssertEqual(close.label, "Close")
         XCTAssertGreaterThanOrEqual(min(close.frame.width, close.frame.height), 43.5)
