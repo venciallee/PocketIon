@@ -74,6 +74,7 @@ private class ComparisonListener(private val watch: RelayStopwatch) : EventListe
     private var tlsStart = 0L
     private var metrics = RelayConnectionTiming()
 
+    override fun requestBodyEnd(call: Call, byteCount: Long) { watch.sent() }
     override fun dnsStart(call: Call, domainName: String) { dnsStart = watch.elapsed() }
     override fun dnsEnd(call: Call, domainName: String, inetAddressList: List<InetAddress>) {
         metrics = metrics.copy(dnsMs = watch.elapsed() - dnsStart)

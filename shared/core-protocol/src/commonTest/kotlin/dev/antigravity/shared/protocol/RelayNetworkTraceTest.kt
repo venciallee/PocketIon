@@ -8,6 +8,7 @@ import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.toByteArray
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.job
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
@@ -160,6 +161,32 @@ class RelayNetworkTraceTest {
             assertEquals(1, relay.arrivals.size)
             assertTrue(trace.formatReportLines(currentTimeMillis()).any { "headersAt=1100" in it })
         } finally { client.close() }
+    }
+
+    @Test
+    fun lateMetricsDoNotChangeTheOriginalDeadlineOrInventHeaders() = runTest {
+        var now = 10L
+        val watch = RelayStopwatch { now }
+        val pending = kotlinx.coroutines.CompletableDeferred<Unit>()
+        watch.pendingMetrics = pending
+        now += 100
+        watch.sent()
+        now += 5_900
+        val atDeadline = watch.snapshot("deadline")
+        val callback = launch {
+            delay(20)
+            now += 20
+            watch.connection = RelayConnectionTiming(connectMs = 80, tlsMs = 20, reused = false)
+            pending.complete(Unit)
+        }
+        val result = watch.withFinalMetrics(atDeadline)
+        callback.join()
+        assertEquals(6_000L, result.elapsedMs)
+        assertEquals(100L, result.sentAtMs)
+        assertEquals("awaiting-headers", result.phase)
+        assertNull(result.headersAtMs)
+        assertEquals(80L, result.connection?.connectMs)
+        assertTrue("waitHeadersMs=5900" in result.line())
     }
 
     private fun sample(

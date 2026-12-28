@@ -13461,12 +13461,13 @@ public class AntigravityKmpRpcClient(
                 return@async ProbeRead(watch.snapshot("setup"))
             } ?: return@async null
             if (managed.client === shared) return@async null
-            try {
+            val read = try {
                 workspace(managed.client, watch)
             } finally {
                 managed.client.close()
                 managed.evictIdleConnections()
             }
+            read.copy(timing = watch.withFinalMetrics(read.timing))
         }
         val control = controlRead.await()
         val pooled = pooledRead.await()

@@ -6,6 +6,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.darwin.Darwin
 import io.ktor.client.engine.darwin.ChallengeHandler
 import io.ktor.client.engine.darwin.KtorNSURLSessionDelegate
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.job
 import platform.Foundation.NSData
 import platform.Foundation.NSError
@@ -95,6 +96,15 @@ private class ComparisonDelegate(
     val ktor: KtorNSURLSessionDelegate,
     val watch: RelayStopwatch,
 ) : NSObject(), NSURLSessionDataDelegateProtocol {
+    private val metrics = CompletableDeferred<Unit>().also { watch.pendingMetrics = it }
+
+    override fun URLSession(
+        session: NSURLSession, task: NSURLSessionTask, didSendBodyData: Long,
+        totalBytesSent: Long, totalBytesExpectedToSend: Long,
+    ) {
+        if (totalBytesSent > 0 && totalBytesSent == totalBytesExpectedToSend) watch.sent()
+    }
+
     override fun URLSession(session: NSURLSession, dataTask: NSURLSessionDataTask, didReceiveData: NSData) =
         ktor.URLSession(session, dataTask, didReceiveData = didReceiveData)
 
@@ -107,8 +117,10 @@ private class ComparisonDelegate(
     }
 
     @kotlinx.cinterop.ObjCSignatureOverride
-    override fun URLSession(session: NSURLSession, task: NSURLSessionTask, didCompleteWithError: NSError?) =
+    override fun URLSession(session: NSURLSession, task: NSURLSessionTask, didCompleteWithError: NSError?) {
+        metrics.complete(Unit)
         ktor.URLSession(session, task, didCompleteWithError = didCompleteWithError)
+    }
 
     override fun URLSession(
         session: NSURLSession, task: NSURLSessionTask, willPerformHTTPRedirection: NSHTTPURLResponse,
@@ -131,6 +143,7 @@ private class ComparisonDelegate(
             tlsMs = interval(tx.secureConnectionStartDate, tx.secureConnectionEndDate),
             reused = tx.reusedConnection,
         )
+        metrics.complete(Unit)
     }
 }
 
