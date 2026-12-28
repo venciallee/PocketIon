@@ -798,7 +798,7 @@ def run_self_test() -> int:
 
     v9_ok = check_ios_source(
         "apps/ios/App/Shell.swift",
-        "struct AntigravityFloatingTabBar: View {\n    var body: some View {\n        Capsule()\n            .shadow(color: .black, radius: 18, x: 0, y: 8)\n    }\n}\n",
+        "struct FloatingPillView: View {\n    var body: some View {\n        Capsule()\n            .shadow(color: .black, radius: 18, x: 0, y: 8)\n    }\n}\n",
     )
     assert len(v9_ok) == 0, v9_ok
 

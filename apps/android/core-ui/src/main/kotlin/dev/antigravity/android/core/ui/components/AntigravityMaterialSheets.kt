@@ -64,29 +64,6 @@ fun AntigravityMaterialElevatedPopupSurface(
 }
 
 /**
- * Material Design 3 Tonal Section Card (`surfaceRowBox`, `20dp` Android radius, crisp hairline rim)
- * designed for grouped rows inside M3 bottom sheets.
- */
-@Composable
-fun AntigravityMaterialSheetGroupCard(
-    modifier: Modifier = Modifier,
-    cornerRadius: Dp = LocalPocketIonStyle.current.radii.card,
-    containerColor: Color = LocalAntigravityColors.current.surfaceRowBox,
-    borderColor: Color = LocalAntigravityColors.current.cardBorder,
-    content: @Composable () -> Unit,
-) {
-    val style = LocalPocketIonStyle.current
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(cornerRadius),
-        color = containerColor,
-        border = BorderStroke(style.metrics.dividerThickness, borderColor),
-        tonalElevation = 0.dp,
-        content = content,
-    )
-}
-
-/**
  * Authentic Material Design 3 `56dp` Pill Search Bar (`CircleShape`, `surfaceWell` / `surfacePopover`,
  * leading back/search affordance, clear icon button, `48dp` touch targets).
  */

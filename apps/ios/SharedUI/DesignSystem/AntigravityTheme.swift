@@ -86,7 +86,6 @@ public enum AntigravityTheme {
     // Backward-compatible surface aliases mapped 1:1 to v2 tiers
     public static let surfacePill = surfaceBubble
     public static let surfaceSubtleBox = surfaceBubble
-    public static let surfaceGlassTab = surfaceCard
     public static let surfaceElevated = surfaceWell
     public static let surfaceSheetGroup = surfaceCard
     public static let surfacePopover = dynamicColor(dark: PocketIonPalette.selectedModelCardDark, light: PocketIonPalette.cardLight)

@@ -65,20 +65,3 @@ public struct EditingQueuedBannerView: View, Equatable {
         .accessibilityIdentifier("composer-editing-queued-banner")
     }
 }
-
-// MARK: - Composer Draft Helpers for Re-edit & In-Place Save
-
-/// Pure text helpers for PocketIon v3 queued message editing and `Unsent · Re-edit` flows.
-public enum QueuedDraftTextHelper {
-    /// Appends re-edited unsent text *under* any existing composer draft, never overwriting it.
-    /// Matches `v2_queue.py`: "Re-edit puts the text back into the composer — added under a draft, never over it."
-    public static func appendingReeditedText(_ unsentText: String, to existingDraft: String) -> String {
-        let trimmedUnsent = unsentText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedUnsent.isEmpty else { return existingDraft }
-        let trimmedExisting = existingDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmedExisting.isEmpty {
-            return unsentText
-        }
-        return "\(existingDraft)\n\(unsentText)"
-    }
-}

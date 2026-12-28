@@ -508,61 +508,6 @@ fun QueuedUnsentSlotRow(
 }
 
 /**
- * Compact header rendered at the top of the composer while editing a queued message in place
- * (`Editing queued message` / `正在编辑排队消息` + `✕` cancel button).
- */
-@Composable
-fun EditingQueuedMessageHeader(
-    onCancel: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = style.spacing.s12, vertical = style.spacing.s4)
-            .testTag("composer-editing-queued-header"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
-    ) {
-        Icon(
-            imageVector = LineGlyphs.Edit,
-            contentDescription = null,
-            tint = colors.inkSecondary,
-            modifier = Modifier.size(14.dp),
-        )
-        Text(
-            text = tr("Editing queued message", "正在编辑排队消息"),
-            style = style.typography.bodyMedium,
-            color = colors.inkSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(CircleShape)
-                .clickable(
-                    role = Role.Button,
-                    onClick = onCancel,
-                )
-                .testTag("btn-cancel-editing-queued"),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Close,
-                contentDescription = tr("Cancel editing", "取消编辑"),
-                tint = colors.inkSecondary,
-                modifier = Modifier.size(16.dp),
-            )
-        }
-    }
-}
-
-/**
  * Legacy compatibility bridge for `CascadeChatScreen.kt` until wired directly into the chat timeline
  * via [QueuedInlineBubblesSection]. Renders the v3 inline dimmed bubbles with zero stack/panel chrome.
  */
@@ -590,30 +535,5 @@ fun QueuedMessagesTray(
             onUnsendItem = { item, _ -> onRemoveItem(item) },
             onSendAllNow = { items.firstOrNull()?.let(onSteerItem) },
         )
-    }
-}
-
-/**
- * Legacy compatibility stub kept only so existing call sites in `CascadeChatScreen.kt` compile
- * until the sheet state is removed during UE v3 Simple coordinator integration.
- */
-@Deprecated(
-    message = "Removed in UE v3 Simple; queued messages are edited and unsent inline via QueuedInlineBubblesSection.",
-)
-@Suppress("UNUSED_PARAMETER")
-@Composable
-fun QueuedMessagesBottomSheet(
-    items: List<QueuedMessageItem>,
-    isStreaming: Boolean,
-    onEditItem: (QueuedMessageItem) -> Unit,
-    onSteerItem: (QueuedMessageItem) -> Unit,
-    onRemoveItemWithUndo: (QueuedMessageItem, Int) -> Unit,
-    onMoveItem: (Int, Int) -> Unit,
-    onClearAll: () -> Unit,
-    onDismiss: () -> Unit,
-    undoGeneration: Int = 0,
-) {
-    LaunchedEffect(Unit) {
-        onDismiss()
     }
 }
