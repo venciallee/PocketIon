@@ -802,6 +802,7 @@ internal enum class AndroidChatFloatingPillKind {
     NONE,
     CONNECTING,
     SYNCING_LATEST,
+    DELAYED_READ,
     LOADING_INITIAL_CONVERSATION,
     AWAITING_HISTORICAL_PREFIX,
 }
@@ -828,6 +829,7 @@ internal fun resolveAndroidChatFloatingPillKind(
     hasPendingWaitingStep: Boolean,
     hasDisplayItems: Boolean,
     isAwaitingHistoricalPrefix: Boolean,
+    isReadDelayed: Boolean = false,
     isSendingActiveMessage: Boolean = false,
 ): AndroidChatFloatingPillKind {
     if (isPullRefreshing ||
@@ -843,6 +845,7 @@ internal fun resolveAndroidChatFloatingPillKind(
     if (isActivelyConnecting) {
         return AndroidChatFloatingPillKind.CONNECTING
     }
+    if (hasDisplayItems && isConnected && isReadDelayed) return AndroidChatFloatingPillKind.DELAYED_READ
     if (hasPairedOrConnectedBackend && isSyncingLatestSteps) {
         return AndroidChatFloatingPillKind.SYNCING_LATEST
     }

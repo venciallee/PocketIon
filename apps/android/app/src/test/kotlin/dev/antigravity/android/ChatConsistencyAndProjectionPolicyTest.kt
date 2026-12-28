@@ -828,6 +828,30 @@ class ChatConsistencyAndProjectionPolicyTest {
     // -------------------------------------------------------------------------
 
     @Test
+    fun delayedReadIsNotAnOfflineStateAndNeverCoversAnEmptyChatFailure() {
+        fun pill(online: Boolean, hasRows: Boolean) = resolveAndroidChatFloatingPillKind(
+            isPullRefreshing = false,
+            isOfflineReconnectingTopLevel = !online,
+            hasPendingDraft = false,
+            isVerificationMode = false,
+            isUnsentLocalDraft = false,
+            hasPairedOrConnectedBackend = true,
+            isConnected = online,
+            isConnecting = false,
+            isLoadingInitialChat = false,
+            isSyncingLatestSteps = false,
+            isCascadeStreaming = false,
+            hasPendingWaitingStep = false,
+            hasDisplayItems = hasRows,
+            isAwaitingHistoricalPrefix = false,
+            isReadDelayed = true,
+        )
+        assertEquals(AndroidChatFloatingPillKind.DELAYED_READ, pill(online = true, hasRows = true))
+        assertEquals(AndroidChatFloatingPillKind.NONE, pill(online = false, hasRows = true))
+        assertEquals(AndroidChatFloatingPillKind.NONE, pill(online = true, hasRows = false))
+    }
+
+    @Test
     fun initialLoadLatestSyncAndEarlierHistoryPaginationRemainStrictlyIndependent() {
         // 1. Initial chat open loading -> floating LOADING_INITIAL_CONVERSATION pill only;
         //    top earlier-pagination state stays IDLE (never masquerades as earlier paging!).

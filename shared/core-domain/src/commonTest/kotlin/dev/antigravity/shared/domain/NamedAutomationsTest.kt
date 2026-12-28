@@ -132,6 +132,21 @@ class NamedAutomationsRequestTest {
     }
 
     @Test
+    fun lateAutomationErrorDoesNotFollowTheUserToAnotherChat() = runTest {
+        withContext(Dispatchers.Default) {
+            val mac = DemoMac()
+            val coordinator = coordinatorFor(mac)
+            coordinator.say(CREATED)
+            coordinator.chatStore.setActiveCascade(CONVERSATION)
+            mac.refuses.value = "GetSidecars"
+            mac.beforeListAnswer = { coordinator.chatStore.setActiveCascade("other") }
+            coordinator.readAutomationsNamedInReplies(CONVERSATION)
+            assertEquals("other", coordinator.chatState.value.activeCascadeId)
+            assertNull(coordinator.currentActionFeedback.value)
+        }
+    }
+
+    @Test
     fun anAnswerThatFailsIsSaidOnceAndOnlyRetryAsksAgain() = runTest {
         withContext(Dispatchers.Default) {
             val mac = DemoMac()

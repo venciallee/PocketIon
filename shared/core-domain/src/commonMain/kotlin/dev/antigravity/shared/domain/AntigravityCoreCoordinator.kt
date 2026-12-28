@@ -483,6 +483,8 @@ public class AntigravityCoreCoordinator(
     public val approvalSyncCoordinator: ApprovalSyncCoordinator = ApprovalSyncCoordinator()
 
     private var boundedApprovalCatchUpJob: Job? = null
+    // Multiple triggers (foreground, stream and periodic sync) share the same admission limit.
+    private val catchUpConcurrency = Semaphore(1)
     @kotlin.concurrent.Volatile
     private var pendingCatchUpRerun: Pair<CatchUpReason, String?>? = null
 
@@ -1258,6 +1260,7 @@ public class AntigravityCoreCoordinator(
         conversationSyncStore.stopSummarySubscriptionStream()
     }
 
+    private val firstPageDeadline = FirstPageDeadline()
     private val chatOpenTimeline = ChatOpenTimeline()
 
     public fun recordChatOpenStage(cascadeId: String, stage: String) {
@@ -1736,7 +1739,12 @@ public class AntigravityCoreCoordinator(
         }
 
         hostSyncHealthTracker.recordSyncStarted(resolvedHostId, generation = generation)
-        val catchUpConcurrency = Semaphore(2)
+        val deferred = MutableStateFlow(false)
+        val arbiter = connectionStore.heartbeatArbiter
+        val connectionGeneration = arbiter.currentGeneration
+        suspend fun stillCurrent(): Boolean = connectionStore.activeClient() === client &&
+            connectionGeneration == arbiter.currentGeneration &&
+            generation == hostSyncHealthTracker.currentGeneration(resolvedHostId)
         val transientFailures = MutableStateFlow<Map<String, String>>(emptyMap())
         val verifiedCount = coroutineScope {
             plan.map { item ->
@@ -1747,6 +1755,17 @@ public class AntigravityCoreCoordinator(
                         }
                         if (summary?.isCloud == true) return@withPermit 0
                         val itemHost = summary?.originInstanceUuid?.takeIf { it.isNotBlank() } ?: item.hostId
+                        if (!stillCurrent() || connectionStore.state.value.isNetworkingSuspended) return@withPermit 0
+                        // Recheck after the permit. Keep debt queued for the next pass, without counting a failure.
+                        if (item.shouldDefer(
+                                foregroundBusy = activeForegroundSyncCount.value > 0 || activeInteractiveRequestCount.value > 0,
+                                stalled = arbiter.hasUnaryStall(itemHost),
+                                waiting = summary?.status == CortexStepStatus.WAITING || summary?.status == CortexStepStatus.BLOCKED,
+                            )
+                        ) {
+                            deferred.value = true
+                            return@withPermit 0
+                        }
                         if (isHostCircuitOpenForTarget(itemHost)) return@withPermit 0
                         val targetContext = TargetContext(
                             accountId = conn.activeAuthUser.takeIf { it.isNotBlank() } ?: "default",
@@ -1787,8 +1806,7 @@ public class AntigravityCoreCoordinator(
                             }
                             val elapsedMs = (currentTimeMillis() - attemptStartMs).coerceAtLeast(0L)
                             // Validate host generation before committing so stale responses never pollute another host.
-                            val liveGen = hostSyncHealthTracker.currentGeneration(itemHost)
-                            if (liveGen > generation) return@withPermit 0
+                            if (!stillCurrent()) return@withPermit 0
 
                             hostSyncHealthTracker.recordTargetRpcSuccess(targetContext)
                             approvalSyncCoordinator.onStepPageReceived(
@@ -1822,6 +1840,7 @@ public class AntigravityCoreCoordinator(
                         } catch (ce: CancellationException) {
                             throw ce
                         } catch (err: Throwable) {
+                            if (!stillCurrent()) return@withPermit 0
                             val isAuth = err is AntigravityRpcError.Unauthorized ||
                                 (err is AntigravityRpcError.HttpError && (err.statusCode == 401 || err.statusCode == 403))
                             val isTunnel = ProtocolCompatibilityEngine.isInstanceNotRegisteredError(err)
@@ -1855,11 +1874,18 @@ public class AntigravityCoreCoordinator(
             }.awaitAll().sum()
         }
 
+        if (!stillCurrent()) return verifiedCount
         val remaining = approvalSyncCoordinator.state.value.conversationsByKey.values.filter {
             it.hostId == resolvedHostId &&
                 (it.catchUpState == ConversationCatchUpState.QUEUED || it.catchUpState == ConversationCatchUpState.FAILED)
         }
         val remainingQueued = remaining.size
+        // An unsupported method or one unsuccessful batch is not evidence of a stalled path.
+        if (verifiedCount == 0 && remainingQueued > 0 && arbiter.hasUnaryStall(resolvedHostId)) {
+            hostSyncHealthTracker.updateConversationCounts(
+                resolvedHostId, remainingQueued, remainingQueued, hasRunningConversations = true,
+            )
+        }
         if (verifiedCount == 0) {
             // Several reads failing in one pass are one failed attempt, not proof that the host is down.
             transientFailures.value.forEach { (failedHost, failLabel) ->
@@ -1877,7 +1903,7 @@ public class AntigravityCoreCoordinator(
                 staleConversationCount = unverifiedCount,
                 generation = generation,
             )
-            if (remainingQueued > 0 && plan.size >= maxItems) {
+            if (!deferred.value && remainingQueued > 0 && plan.size >= maxItems) {
                 scope.launch(workDispatcher) {
                     runCatching {
                         runBoundedRunningApprovalCatchUp(
@@ -7967,17 +7993,28 @@ public class AntigravityCoreCoordinator(
         }
         client.isHostCircuitOpenCheck = { target -> isHostCircuitOpenForTarget(target) }
         val openCtx = chatOpenTimeline.currentOpenContext(cascadeId)
-        val firstOpenBudget = if (!allowFullHistory) {
-            OperationDeadlineBudget(
-                kind = OperationDeadlineKind.CHAT_FIRST_OPEN,
-                totalBudgetMs = firstOpenBudgetTotalMsOverrideForTesting
-                    ?: OperationDeadlineKind.CHAT_FIRST_OPEN.defaultTotalBudgetMs,
-                uxHintAfterMs = firstOpenUxHintAfterMsOverrideForTesting
-                    ?: OperationDeadlineKind.CHAT_FIRST_OPEN.defaultUxHintAfterMs,
-                clockMs = deadlineClockMs,
+        fun newBudget() = OperationDeadlineBudget(
+            kind = OperationDeadlineKind.CHAT_FIRST_OPEN,
+            totalBudgetMs = firstOpenBudgetTotalMsOverrideForTesting
+                ?: OperationDeadlineKind.CHAT_FIRST_OPEN.defaultTotalBudgetMs,
+            uxHintAfterMs = firstOpenUxHintAfterMsOverrideForTesting
+                ?: OperationDeadlineKind.CHAT_FIRST_OPEN.defaultUxHintAfterMs,
+            clockMs = deadlineClockMs,
+        )
+        val firstOpenBudget = when {
+            allowFullHistory -> null
+            openCtx == null || cachedStepsBeforeSync.isNotEmpty() -> newBudget()
+            else -> firstPageDeadline.acquire(
+                selection = openCtx.selectionGeneration,
+                host = resolvedTargetUuid,
+                generation = connectionStore.heartbeatArbiter.currentGeneration,
+                retry = showLatestSyncIndicator || (selectAsActive && forceRefresh),
+                create = ::newBudget,
             )
-        } else {
-            null
+        }
+        if (firstOpenBudget?.isExhausted() == true && !selectAsActive) {
+            // Do not erase the failed-read card or restart its spinner for a watchdog tick.
+            throw AntigravityRpcError.HttpError(504, "Client timeout: first page deadline exhausted")
         }
         val uxHintDelayMs = firstOpenBudget?.uxHintAfterMs
         val slowHintJob: Job? = if (uxHintDelayMs != null && uxHintDelayMs > 0L) {
@@ -8146,6 +8183,7 @@ public class AntigravityCoreCoordinator(
                 defaultProjectSlug = fallbackProjectSlug,
                 defaultWorkspaceUri = fallbackWorkspaceUri,
             )
+            if (steps.isNotEmpty() && firstOpenBudget != null) firstPageDeadline.complete(firstOpenBudget)
             recordChatOpenStage(cascadeId, "latestSynced")
             steps
         } catch (e: CancellationException) {
@@ -12766,28 +12804,39 @@ public class AntigravityCoreCoordinator(
         val steps = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
         // A question to the user is in the middle of a turn, not at its end.
         if (steps.any { it.isWaitingForUser }) return
-        // On its own: leaving the conversation doesn't take the question back.
-        scope.launch {
-            try {
-                namedAutomations.look(steps, computer)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                postFailedAutomations(computer)
-            }
-        }.join()
+        val generation = connectionStore.heartbeatArbiter.currentGeneration
+        val selection = chatOpenTimeline.currentOpenContext(cascadeId)?.selectionGeneration
+        val originalChat = chatStore.state.value.activeCascadeId
+        val stillViewing = {
+            connectionStore.heartbeatArbiter.currentGeneration == generation &&
+                chatStore.state.value.activeCascadeId == originalChat &&
+                (originalChat.isBlank() || originalChat == cascadeId) &&
+                chatOpenTimeline.currentOpenContext(cascadeId)?.selectionGeneration == selection &&
+                automationsComputerOf(cascadeId) == computer
+        }
+        if (!stillViewing()) return
+        try {
+            withContext(workDispatcher) { namedAutomations.look(steps, computer) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            postFailedAutomations(computer, stillViewing)
+        }
     }
 
     /** Said once. Only who taps Retry asks again. */
-    private fun postFailedAutomations(computer: String, isAgain: Boolean = false) {
+    private fun postFailedAutomations(computer: String, stillViewing: () -> Boolean, isAgain: Boolean = false) {
+        if (!stillViewing()) return
         postActionFeedback(ActionFeedback.failedAutomations(id = nextActionFeedbackId("automations")).copy(isAgain = isAgain)) {
             scope.launch {
                 try {
-                    if (!readAutomationsOf(computer, isUserWaiting = true)) postFailedAutomations(computer, isAgain = true)
+                    if (stillViewing() && !readAutomationsOf(computer, isUserWaiting = true)) {
+                        postFailedAutomations(computer, stillViewing, isAgain = true)
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
-                    postFailedAutomations(computer, isAgain = true)
+                    postFailedAutomations(computer, stillViewing, isAgain = true)
                 }
             }
         }
