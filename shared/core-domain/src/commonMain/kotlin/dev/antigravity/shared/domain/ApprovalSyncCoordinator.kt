@@ -1095,6 +1095,18 @@ public class ApprovalSyncCoordinator(
         reason: CatchUpReason = CatchUpReason.RUNNING_STALE_CHECK,
         nowMs: Long = clockMs(),
         maxItems: Int = 6,
+    ): List<ApprovalCatchUpPlanItem> = planCatchUpBatch(
+        hostId, activeCascadeId, summaries, reason, maxItems, emptySet(), nowMs,
+    )
+
+    internal fun planCatchUpBatch(
+        hostId: String,
+        activeCascadeId: String?,
+        summaries: List<CascadeSummary>,
+        reason: CatchUpReason,
+        maxItems: Int,
+        attempted: Set<String>,
+        nowMs: Long = clockMs(),
     ): List<ApprovalCatchUpPlanItem> {
         val cleanHost = normalizeHost(hostId)
         val snap = _state.value
@@ -1109,7 +1121,7 @@ public class ApprovalSyncCoordinator(
             itemReason: CatchUpReason,
             targetStep: Int? = null,
         ) {
-            if (!seenCids.add(cid)) return
+            if (cid in attempted || !seenCids.add(cid)) return
             val safeCount = count.coerceIn(1, maxBoundedCatchUpSteps)
             val safeStart = startIndex.coerceAtLeast(0)
             plan.add(
@@ -1216,7 +1228,8 @@ public class ApprovalSyncCoordinator(
             val ageSinceVerify = if (lastVerified != null) (nowMs - lastVerified).coerceAtLeast(0L) else Long.MAX_VALUE
             val isRecoveryTrigger = reason == CatchUpReason.FOREGROUND_RECOVERY ||
                 reason == CatchUpReason.STREAM_RECONNECT ||
-                cleanHost in snap.pendingDebtHostIds
+                // One failed sibling keeps host debt outstanding. It cannot invalidate a verified tail.
+                (cleanHost in snap.pendingDebtHostIds && conv?.catchUpState != ConversationCatchUpState.DONE)
             val shouldCheck = hasStepGap ||
                 summary.status == CortexStepStatus.WAITING ||
                 summary.status == CortexStepStatus.BLOCKED ||

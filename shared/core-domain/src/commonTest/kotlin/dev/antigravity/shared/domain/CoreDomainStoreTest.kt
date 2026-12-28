@@ -10441,7 +10441,10 @@ class CoreDomainStoreTest {
                         instanceId = hostId,
                         hostname = hostName,
                         isCloud = false,
-                        summaries = listOf(visibleKeep, olderVisibleKeep, staleWorkflowGact, staleWorkflowStream),
+                        summaries = listOf(
+                            visibleKeep, olderVisibleKeep, staleWorkflowGact, staleWorkflowStream,
+                            staleWorkflowStream.copy(cascadeId = "cas-terminal"),
+                        ),
                         projects = emptyList(),
                         updatedAtEpochMs = 1_740_000_900_000L,
                     ),
@@ -10480,7 +10483,7 @@ class CoreDomainStoreTest {
                 projectionStorage = storage,
             )
             store.hydrateFromCache()
-            assertEquals(4, store.state.value.summaries.size)
+            assertEquals(5, store.state.value.summaries.size)
 
             // 1. Even with includeJetboxSnapshot = false (non-authoritative), hiddenCascadeIds from GACT
             //    must evict stale cached workflow rows while preserving older visible chats.
@@ -10497,6 +10500,13 @@ class CoreDomainStoreTest {
             // Verify disk shard persisted the eviction so a cold restart won't resurrect it.
             val persistedAfterGact = storage.loadAllHostShards().flatMap { it.summaries }.map { it.cascadeId }.toSet()
             assertFalse("cas-stale-workflow-gact" in persistedAfterGact, "Evicted hidden workflow row must be removed from disk shard")
+
+            assertTrue("cas-terminal" in afterGactIds)
+            val cliFrame = kotlinx.serialization.json.Json.parseToJsonElement(
+                """{"updates":{"cas-terminal":{"summary":"Local task","stepCount":3,"source":"CORTEX_TRAJECTORY_SOURCE_CLI"}}}""",
+            ) as kotlinx.serialization.json.JsonObject
+            store.applyStreamEvent(JsonStepAndSummaryDecoder.decodeJetboxSummariesEvent(cliFrame))
+            assertFalse(store.state.value.summaries.any { it.cascadeId == "cas-terminal" })
 
             // 2. Receiving a Jetbox stream update for a previously cached workflow row that carries
             //    hideFromConversationList=true must evict it via removedCascadeIds.

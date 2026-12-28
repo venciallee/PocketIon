@@ -1580,7 +1580,9 @@ public final class ApprovalSyncCoordinator: @unchecked Sendable {
             let localExtent = (conv?.latestLocalStepIndex ?? -1) + 1
             let hasGap = summary.stepCount > localExtent
             let ageSinceVerify = conv?.lastStepVerifiedAt.map { max(0, ts.timeIntervalSince($0)) } ?? .infinity
-            let isRecoveryTrigger = reason == .foregroundRecovery || reason == .streamReconnect || pendingDebtHostIds.contains(cleanHost)
+            // Host debt from a failed sibling does not invalidate this conversation's verified tail.
+            let isRecoveryTrigger = reason == .foregroundRecovery || reason == .streamReconnect
+                || (pendingDebtHostIds.contains(cleanHost) && conv?.catchUpState != .done)
             let shouldCheck = hasGap
                 || summary.status == .waiting
                 || summary.status == .blocked

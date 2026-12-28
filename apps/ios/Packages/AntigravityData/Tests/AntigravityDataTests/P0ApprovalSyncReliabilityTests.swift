@@ -654,6 +654,24 @@ final class P0ApprovalSyncReliabilityTests: XCTestCase {
         XCTAssertFalse(store.hasFreshRunningTail(cid, summary: summary, now: at))
     }
 
+    func testHostDebtDoesNotRequeueFreshSiblingTail() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let coordinator = ApprovalSyncCoordinator(clock: { base })
+        var summary = makeSummary(cascadeId: "fresh", hostId: "host-a", status: .inProgress, stepCount: 40, updatedAt: base)
+        coordinator.onSummaryBatchReceived(hostId: "host-a", summaries: [summary])
+        coordinator.recordCatchUpOutcome(hostId: "host-a", cascadeId: "failed", succeeded: false)
+        coordinator.onStepPageReceived(hostId: "host-a", cascadeId: "fresh",
+            steps: [makeDoneStep(cascadeId: "fresh", stepIndex: 39)], coveredStartIndex: 39,
+            coveredEndExclusive: 40, totalStepCount: 40, now: base)
+        func plan() -> [String] {
+            coordinator.planBoundedCatchUp(hostId: "host-a", activeCascadeId: nil, summaries: [summary],
+                reason: .runningStepDelta, now: base.addingTimeInterval(1)).map(\.cascadeId)
+        }
+        XCTAssertEqual(plan(), [])
+        summary.stepCount += 1
+        XCTAssertEqual(plan(), ["fresh"])
+    }
+
     func testActiveChatSkipsFreshApprovalReadButRecovers() {
         let base = Date(timeIntervalSince1970: 1_700_000_000)
         let coordinator = ApprovalSyncCoordinator(clock: { base })

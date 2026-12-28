@@ -1026,6 +1026,11 @@ public object JsonStepAndSummaryDecoder {
         return detailed.summaries to detailed.childWaitingUpdates
     }
 
+    // Desktop Jetbox also publishes CLI summaries whose steps live in the separate CLI store.
+    // Use the source enum (CortexTrajectorySource.CLI = 17), never the title or project name.
+    private fun isCliSummary(entry: JsonObject): Boolean =
+        entry.int("source") == 17 || entry.str("source") == "CORTEX_TRAJECTORY_SOURCE_CLI"
+
     public fun decodeJetboxSummariesEvent(
         obj: JsonObject,
         nowEpochMs: Long = currentTimeMillis(),
@@ -1038,15 +1043,21 @@ public object JsonStepAndSummaryDecoder {
         val childUpdates = mutableListOf<ChildWaitingSummaryUpdate>()
         var rawEntryCount = 0
 
+        fun skipCli(cid: String, entry: JsonObject): Boolean {
+            if (forceCloud || !isCliSummary(entry)) return false
+            removedIds.add(cid) // Evict previously cached rows even on a partial snapshot.
+            return true
+        }
+
         // Format 1: Native Jetbox `{"updates": {"<id>": {...}}, "removedCascadeIds": [...]}` or `trajectorySummaries`
         val updatesMap = obj.obj("updates") ?: obj.obj("trajectorySummaries")
         if (updatesMap != null) {
             rawEntryCount += updatesMap.size
             for ((cid, entry) in updatesMap) {
+                val entryObj = entry as? JsonObject ?: continue
+                if (skipCli(cid, entryObj)) continue
                 decodeChildWaitingSummary(cid, entry, nowEpochMs)?.let { childUpdates.add(it) }
-                val entryObj = entry as? JsonObject
-                if (entryObj != null &&
-                    entryObj.bool("killed") == true &&
+                if (entryObj.bool("killed") == true &&
                     (entryObj.str("status") ?: "").contains("UNSPECIFIED")
                 ) {
                     removedIds.add(cid)
@@ -1075,6 +1086,7 @@ public object JsonStepAndSummaryDecoder {
             arrayEntries.forEach { item ->
                 val itemObj = item as? JsonObject ?: return@forEach
                 val cid = itemObj.str("cascadeId") ?: return@forEach
+                if (skipCli(cid, itemObj)) return@forEach
                 decodeChildWaitingSummary(cid, itemObj, nowEpochMs)?.let { childUpdates.add(it) }
                 if (isHiddenInternalSummaryElement(itemObj)) {
                     removedIds.add(cid)
@@ -1097,6 +1109,7 @@ public object JsonStepAndSummaryDecoder {
             val cid = deltaObj.str("cascadeId")
             if (!cid.isNullOrEmpty()) {
                 rawEntryCount += 1
+                if (skipCli(cid, deltaObj)) return@let
                 decodeChildWaitingSummary(cid, deltaObj, nowEpochMs)?.let { childUpdates.add(it) }
                 if (isHiddenInternalSummaryElement(deltaObj)) {
                     removedIds.add(cid)

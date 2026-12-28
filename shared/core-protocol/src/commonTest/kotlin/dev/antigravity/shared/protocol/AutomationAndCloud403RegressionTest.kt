@@ -371,6 +371,38 @@ class AutomationAndCloud403RegressionTest {
     }
 
     @Test
+    fun desktopJetboxEvictsCliRowsWithoutInferringSourceFromTitleOrInteractionMode() {
+        val updates = buildJsonObject {
+            val sources = mapOf(
+                "terminal" to JsonPrimitive("CORTEX_TRAJECTORY_SOURCE_CLI"),
+                "numeric" to JsonPrimitive(17),
+                "desktop" to JsonPrimitive(18),
+            )
+            for ((id, source) in sources) {
+                put(id, buildJsonObject {
+                    put("summary", "Review CLI command")
+                    put("stepCount", 3)
+                    put("trajectoryMetadata", buildJsonObject { put("interactionMode", "INTERACTION_MODE_INTERACTIVE") })
+                    put("source", source)
+                })
+            }
+        }
+        val payload = buildJsonObject { put("updates", updates) }
+        val local = JsonStepAndSummaryDecoder.decodeJetboxSummariesEvent(payload)
+        assertEquals(3, local.rawEntryCount)
+        assertEquals(listOf("desktop"), local.summaries.map { it.cascadeId })
+        assertEquals(setOf("terminal", "numeric"), local.removedCascadeIds.toSet())
+        assertEquals(3, JsonStepAndSummaryDecoder.decodeJetboxSummariesEvent(payload, forceCloud = true).summaries.size)
+        val delta = buildJsonObject {
+            put("delta", buildJsonObject {
+                put("cascadeId", "terminal")
+                put("source", "CORTEX_TRAJECTORY_SOURCE_CLI")
+            })
+        }
+        assertEquals(listOf("terminal"), JsonStepAndSummaryDecoder.decodeJetboxSummariesEvent(delta).removedCascadeIds)
+    }
+
+    @Test
     fun testCloudGetConversation403ThrowsHttpErrorNotUnauthorizedWhile401StillThrowsUnauthorized() = runTest {
         withContext(Dispatchers.Default) {
             var getConvStatus = HttpStatusCode.Forbidden

@@ -163,6 +163,31 @@ class P0ApprovalSyncReliabilityTest {
     }
 
     @Test
+    fun oneFailedConversationDoesNotRequeueSixFreshTails() {
+        val now = 1_700_000_000_000L
+        val coordinator = ApprovalSyncCoordinator(clockMs = { now })
+        val running = (1..7).map { makeSummary("task-$it", stepCount = 40) }
+        coordinator.onSummaryBatchReceived("host-a", running)
+        coordinator.markHostCatchUpDebt("host-a", "disconnect")
+        val first = coordinator.planBoundedCatchUp("host-a", null, running, CatchUpReason.STREAM_RECONNECT)
+        assertEquals(6, first.size)
+        coordinator.recordCatchUpOutcome("host-a", "task-7", succeeded = false)
+        first.forEach { item ->
+            val id = item.cascadeId
+            coordinator.onStepPageReceived("host-a", id, listOf(makeDoneStep(id, 39)), 16, 40, 40)
+            coordinator.recordCatchUpOutcome("host-a", id, succeeded = true)
+        }
+        fun plan(rows: List<CascadeSummary>, delay: Long = 500) =
+            coordinator.planBoundedCatchUp("host-a", null, rows, CatchUpReason.RUNNING_STEP_DELTA, nowMs = now + delay)
+                .map { it.cascadeId }
+        assertTrue(plan(running).isEmpty())
+        assertEquals(listOf("task-1"), plan(running.drop(1) + running.first().copy(stepCount = 41)))
+        assertEquals(listOf("task-2"), plan(running.drop(2) + running[1].copy(status = CortexStepStatus.WAITING)))
+        assertEquals(listOf("task-7"), plan(running.takeLast(1), 20_000))
+        assertEquals(6, plan(running, 31_000).size)
+    }
+
+    @Test
     fun t03_unchangedStepCountMutatingToWaitingIsScheduledAfter30s() {
         var nowMs = 1_700_000_000_000L
         val coordinator = ApprovalSyncCoordinator(clockMs = { nowMs })

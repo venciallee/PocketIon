@@ -1708,11 +1708,49 @@ public class AntigravityCoreCoordinator(
             ?: (conn.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id?.takeIf { it.isNotBlank() }
             ?: conn.activeHost?.instanceId?.takeIf { it.isNotBlank() && it != "unpaired" }
             ?: return 0
-        if (isHostCircuitOpenForTarget(resolvedHostId)) return 0
-
-        val summaries = conversationSyncStore.state.value.summaries
         val generation = hostSyncHealthTracker.currentGeneration(resolvedHostId)
-        val plan = approvalSyncCoordinator.planBoundedCatchUp(
+        // Drain one recovery in the owning job. A full batch plus an unrelated failed row must
+        // never launch a fresh recovery that starts again at the same first six conversations.
+        val pass = ApprovalCatchUpPass(connectionStore.heartbeatArbiter.currentGeneration)
+        val limit = maxItems.coerceAtLeast(1)
+        var verified = 0
+        do {
+            val previousSize = pass.attempted.size
+            val batchVerified = runApprovalCatchUpBatch(client, reason, resolvedHostId, limit, generation, pass)
+            verified += batchVerified
+            if (batchVerified == 0 || pass.deferred.value || pass.attempted.size - previousSize < limit) break
+        } while (
+            activeInteractiveRequestCount.value == 0 &&
+            pass.connectionGeneration == connectionStore.heartbeatArbiter.currentGeneration &&
+            connectionStore.activeClient() === client &&
+            hostSyncHealthTracker.currentGeneration(resolvedHostId) == generation &&
+            approvalSyncCoordinator.state.value.conversationsByKey.values.any {
+                it.hostId == resolvedHostId && it.catchUpState == ConversationCatchUpState.QUEUED &&
+                    it.cascadeId !in pass.attempted
+            }
+        )
+        return verified
+    }
+
+    private class ApprovalCatchUpPass(val connectionGeneration: Long) {
+        val attempted = mutableSetOf<String>()
+        val deferred = MutableStateFlow(false)
+    }
+
+    private suspend fun runApprovalCatchUpBatch(
+        client: AntigravityKmpRpcClient,
+        reason: CatchUpReason,
+        resolvedHostId: String,
+        maxItems: Int,
+        generation: Long,
+        pass: ApprovalCatchUpPass,
+    ): Int {
+        val conn = connectionStore.state.value
+        if (!conn.hasPairedBackend || !conn.isDeviceNetworkReachable || conn.isNetworkingSuspended) return 0
+        if (isHostCircuitOpenForTarget(resolvedHostId)) return 0
+        val summaries = conversationSyncStore.state.value.summaries
+        val plan = approvalSyncCoordinator.planCatchUpBatch(
+            attempted = pass.attempted,
             hostId = resolvedHostId,
             activeCascadeId = chatStore.state.value.activeCascadeId.takeIf { it.isNotBlank() },
             summaries = summaries,
@@ -1738,12 +1776,11 @@ public class AntigravityCoreCoordinator(
             return 0
         }
 
+        plan.mapTo(pass.attempted) { it.cascadeId }
         hostSyncHealthTracker.recordSyncStarted(resolvedHostId, generation = generation)
-        val deferred = MutableStateFlow(false)
         val arbiter = connectionStore.heartbeatArbiter
-        val connectionGeneration = arbiter.currentGeneration
         suspend fun stillCurrent(): Boolean = connectionStore.activeClient() === client &&
-            connectionGeneration == arbiter.currentGeneration &&
+            pass.connectionGeneration == arbiter.currentGeneration &&
             generation == hostSyncHealthTracker.currentGeneration(resolvedHostId)
         val transientFailures = MutableStateFlow<Map<String, String>>(emptyMap())
         val verifiedCount = coroutineScope {
@@ -1763,7 +1800,7 @@ public class AntigravityCoreCoordinator(
                                 waiting = summary?.status == CortexStepStatus.WAITING || summary?.status == CortexStepStatus.BLOCKED,
                             )
                         ) {
-                            deferred.value = true
+                            pass.deferred.value = true
                             return@withPermit 0
                         }
                         if (isHostCircuitOpenForTarget(itemHost)) return@withPermit 0
@@ -1903,17 +1940,6 @@ public class AntigravityCoreCoordinator(
                 staleConversationCount = unverifiedCount,
                 generation = generation,
             )
-            if (!deferred.value && remainingQueued > 0 && plan.size >= maxItems) {
-                scope.launch(workDispatcher) {
-                    runCatching {
-                        runBoundedRunningApprovalCatchUp(
-                            reason = reason,
-                            targetHostId = resolvedHostId,
-                            maxItems = maxItems,
-                        )
-                    }
-                }
-            }
         }
         return verifiedCount
     }

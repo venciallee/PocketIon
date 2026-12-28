@@ -685,6 +685,17 @@ class ApprovalLatencyAndSubmissionLockTest {
                     targetHostId = hostUuid,
                 )
                 assertEquals(5, verified, "Default bounded catch-up must drain all 5 running sessions in one pass")
+                val before = coordinator.approvalSyncCoordinator.state.value.catchUpScheduled
+                coordinator.approvalSyncCoordinator.onSummaryBatchReceived(
+                    hostUuid, runningSummaries.map { it.copy(stepCount = it.stepCount + 1) },
+                )
+                val drained = coordinator.runBoundedRunningApprovalCatchUp(
+                    reason = CatchUpReason.STREAM_RECONNECT,
+                    targetHostId = hostUuid,
+                    maxItems = 2,
+                )
+                assertEquals(5, drained)
+                assertEquals(5L, coordinator.approvalSyncCoordinator.state.value.catchUpScheduled - before)
                 val health = coordinator.hostSyncHealthTracker.snapshot(hostUuid)
                 assertEquals(0, health.pendingCatchUpCount)
                 assertEquals(HostBusinessSyncState.FRESH, health.syncState)
