@@ -2,6 +2,13 @@ package dev.antigravity.shared.protocol
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
+import okhttp3.Call
+import okhttp3.EventListener
+import okhttp3.Handshake
+import okhttp3.Protocol
+import java.net.InetSocketAddress
+import java.net.SocketTimeoutException
+import javax.net.ssl.SSLException
 import okhttp3.ConnectionPool
 import okhttp3.CookieJar
 import okhttp3.Dispatcher
@@ -46,6 +53,48 @@ public actual fun isPreConnectTransportError(error: Throwable): Boolean {
     return false
 }
 
+internal actual fun relayTransportFailure(error: Throwable): String {
+    for (cause in generateSequence(error) { it.cause }.take(6)) {
+        when (cause) {
+            is UnknownHostException, is UnresolvedAddressException -> return "dns"
+            is SSLException -> return "tls"
+            is ConnectException, is NoRouteToHostException -> return "connect"
+            is SocketTimeoutException -> return "socket-timeout"
+            is java.net.SocketException -> return "socket"
+            is java.io.EOFException -> return "eof"
+        }
+    }
+    return "transport"
+}
+
+/** Installed only on an isolated, single-request OkHttp pool. */
+private class ComparisonListener(private val watch: RelayStopwatch) : EventListener() {
+    private var dnsStart = 0L
+    private var connectStart = 0L
+    private var tlsStart = 0L
+    private var metrics = RelayConnectionTiming()
+
+    override fun dnsStart(call: Call, domainName: String) { dnsStart = watch.elapsed() }
+    override fun dnsEnd(call: Call, domainName: String, inetAddressList: List<InetAddress>) {
+        metrics = metrics.copy(dnsMs = watch.elapsed() - dnsStart)
+        watch.connection = metrics
+    }
+    override fun connectStart(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) {
+        connectStart = watch.elapsed()
+        metrics = metrics.copy(reused = false, connectMs = null, tlsMs = null)
+        watch.connection = metrics
+    }
+    override fun secureConnectStart(call: Call) { tlsStart = watch.elapsed() }
+    override fun secureConnectEnd(call: Call, handshake: Handshake?) {
+        metrics = metrics.copy(tlsMs = watch.elapsed() - tlsStart)
+        watch.connection = metrics
+    }
+    override fun connectEnd(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy, protocol: Protocol?) {
+        metrics = metrics.copy(connectMs = watch.elapsed() - connectStart)
+        watch.connection = metrics
+    }
+}
+
 internal actual fun logProtocolDiagnostic(message: String) {
     println("[CloudRelay] $message")
 }
@@ -53,6 +102,7 @@ internal actual fun logProtocolDiagnostic(message: String) {
 internal actual fun createManagedPlatformHttpClient(
     endpointHost: String,
     config: TlsEngineConfig,
+    comparison: RelayStopwatch?,
 ): ManagedPlatformHttpClient {
     val pinnedHex = config.normalizedPinnedHex
     val isLocalHost = LocalHostClassifier.isPrivateOrTailscaleHost(endpointHost)
@@ -61,8 +111,10 @@ internal actual fun createManagedPlatformHttpClient(
 
     val client = HttpClient(OkHttp) {
         expectSuccess = false
+        if (comparison != null) followRedirects = false
         engine {
             config {
+                if (comparison != null) eventListener(ComparisonListener(comparison))
                 connectionPool(pool)
                 dns(fallbackDns)
                 dispatcher(

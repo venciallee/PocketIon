@@ -4,6 +4,24 @@ package dev.antigravity.shared.protocol
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.darwin.Darwin
+import io.ktor.client.engine.darwin.ChallengeHandler
+import io.ktor.client.engine.darwin.KtorNSURLSessionDelegate
+import kotlinx.coroutines.job
+import platform.Foundation.NSData
+import platform.Foundation.NSError
+import platform.Foundation.NSHTTPURLResponse
+import platform.Foundation.NSURLAuthenticationChallenge
+import platform.Foundation.NSURLRequest
+import platform.Foundation.NSURLResponse
+import platform.Foundation.NSURLSession
+import platform.Foundation.NSURLSessionConfiguration
+import platform.Foundation.NSURLSessionDataDelegateProtocol
+import platform.Foundation.NSURLSessionDataTask
+import platform.Foundation.NSURLSessionResponseAllow
+import platform.Foundation.NSURLSessionTask
+import platform.Foundation.NSURLSessionTaskMetrics
+import platform.Foundation.NSURLSessionTaskTransactionMetrics
+import platform.darwin.NSObject
 import io.ktor.client.engine.darwin.DarwinHttpRequestException
 import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.reinterpret
@@ -59,6 +77,63 @@ public actual fun isPreConnectTransportError(error: Throwable): Boolean {
     return false
 }
 
+internal actual fun relayTransportFailure(error: Throwable): String {
+    for (cause in generateSequence(error) { it.cause }.take(6)) {
+        if (cause !is DarwinHttpRequestException || cause.origin.domain != NSURLErrorDomain) continue
+        return when (val code = cause.origin.code) {
+            NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed -> "dns"
+            NSURLErrorCannotConnectToHost -> "connect"
+            in -1206L..-1200L -> "tls"
+            else -> "url($code)"
+        }
+    }
+    return "transport"
+}
+
+/** Only the isolated comparison uses this session. Forward data, redirects and trust decisions to Ktor. */
+private class ComparisonDelegate(
+    val ktor: KtorNSURLSessionDelegate,
+    val watch: RelayStopwatch,
+) : NSObject(), NSURLSessionDataDelegateProtocol {
+    override fun URLSession(session: NSURLSession, dataTask: NSURLSessionDataTask, didReceiveData: NSData) =
+        ktor.URLSession(session, dataTask, didReceiveData = didReceiveData)
+
+    override fun URLSession(
+        session: NSURLSession, dataTask: NSURLSessionDataTask,
+        didReceiveResponse: NSURLResponse, completionHandler: (Long) -> Unit,
+    ) {
+        (didReceiveResponse as? NSHTTPURLResponse)?.let { watch.headers(it.statusCode.toInt()) }
+        completionHandler(NSURLSessionResponseAllow)
+    }
+
+    @kotlinx.cinterop.ObjCSignatureOverride
+    override fun URLSession(session: NSURLSession, task: NSURLSessionTask, didCompleteWithError: NSError?) =
+        ktor.URLSession(session, task, didCompleteWithError = didCompleteWithError)
+
+    override fun URLSession(
+        session: NSURLSession, task: NSURLSessionTask, willPerformHTTPRedirection: NSHTTPURLResponse,
+        newRequest: NSURLRequest, completionHandler: (NSURLRequest?) -> Unit,
+    ) = ktor.URLSession(session, task, willPerformHTTPRedirection, newRequest, completionHandler)
+
+    override fun URLSession(
+        session: NSURLSession, task: NSURLSessionTask, didReceiveChallenge: NSURLAuthenticationChallenge,
+        completionHandler: (Long, NSURLCredential?) -> Unit,
+    ) = ktor.URLSession(session, task, didReceiveChallenge, completionHandler)
+
+    @kotlinx.cinterop.ObjCSignatureOverride
+    override fun URLSession(session: NSURLSession, task: NSURLSessionTask, didFinishCollectingMetrics: NSURLSessionTaskMetrics) {
+        val tx = didFinishCollectingMetrics.transactionMetrics.lastOrNull() as? NSURLSessionTaskTransactionMetrics ?: return
+        fun interval(from: NSDate?, to: NSDate?): Long? = if (from == null || to == null) null else
+            ((to.timeIntervalSince1970 - from.timeIntervalSince1970) * 1000).toLong().coerceAtLeast(0)
+        watch.connection = RelayConnectionTiming(
+            dnsMs = interval(tx.domainLookupStartDate, tx.domainLookupEndDate),
+            connectMs = interval(tx.connectStartDate, tx.connectEndDate),
+            tlsMs = interval(tx.secureConnectionStartDate, tx.secureConnectionEndDate),
+            reused = tx.reusedConnection,
+        )
+    }
+}
+
 internal actual fun logProtocolDiagnostic(message: String) {
     // Use pure Kotlin/Native stdout println (captured directly in Xcode Console) instead of
     // C-variadic NSLog("%@", ...), which marshals Kotlin String varargs as `const char *`
@@ -69,14 +144,17 @@ internal actual fun logProtocolDiagnostic(message: String) {
 internal actual fun createManagedPlatformHttpClient(
     endpointHost: String,
     config: TlsEngineConfig,
+    comparison: RelayStopwatch?,
 ): ManagedPlatformHttpClient {
     val pinnedHex = config.normalizedPinnedHex
     val isLocalHost = LocalHostClassifier.isPrivateOrTailscaleHost(endpointHost)
 
+    var singleUseSession: NSURLSession? = null
     val client = HttpClient(Darwin) {
         expectSuccess = false
+        if (comparison != null) followRedirects = false
         engine {
-            configureSession {
+            val configure: NSURLSessionConfiguration.() -> Unit = {
                 if (config.isStreaming) {
                     // Long-lived server push streams (JetboxSubscribeToSummaries / StreamAgentStateUpdates):
                     // avoid spurious 60-120s idle aborts while bounding silent half-open VPN NAT zombies to
@@ -104,7 +182,7 @@ internal actual fun createManagedPlatformHttpClient(
                 setCachePolicy(NSURLRequestReloadIgnoringLocalCacheData)
                 setAssumesHTTP3Capable(false)
             }
-            handleChallenge { _, _, challenge, completionHandler ->
+            val challengeHandler: ChallengeHandler = handleChallenge@{ _, _, challenge, completionHandler ->
                 val space = challenge.protectionSpace
                 if (space.authenticationMethod != NSURLAuthenticationMethodServerTrust) {
                     completionHandler(NSURLSessionAuthChallengePerformDefaultHandling, null)
@@ -140,8 +218,20 @@ internal actual fun createManagedPlatformHttpClient(
 
                 completionHandler(NSURLSessionAuthChallengePerformDefaultHandling, null)
             }
+            if (comparison == null) {
+                configureSession(configure)
+                handleChallenge(challengeHandler)
+            } else {
+                val delegate = ComparisonDelegate(KtorNSURLSessionDelegate(challengeHandler), comparison)
+                val session = NSURLSession.sessionWithConfiguration(
+                    NSURLSessionConfiguration.ephemeralSessionConfiguration().apply(configure), delegate, null,
+                )
+                singleUseSession = session
+                usePreconfiguredSession(session, delegate.ktor)
+            }
         }
     }
+    singleUseSession?.let { session -> client.coroutineContext.job.invokeOnCompletion { session.invalidateAndCancel() } }
     return ManagedPlatformHttpClient(
         client = client,
         onEvictIdleConnections = null,

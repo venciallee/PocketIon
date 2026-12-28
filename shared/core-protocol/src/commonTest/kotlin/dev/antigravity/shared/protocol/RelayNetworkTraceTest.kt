@@ -4,6 +4,11 @@ import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockEngineConfig
+import io.ktor.client.engine.mock.toByteArray
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.job
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -22,6 +27,140 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class RelayNetworkTraceTest {
+
+    @Test
+    fun onlyComparableAnswersCanAttributeDelay() {
+        val ok = RelayExchange(552L, 200, 500L, 550L, 12, null)
+        val timeout = RelayExchange(6_000L, null, null, null, 0, "deadline")
+        fun compare(pooled: RelayExchange, fresh: RelayExchange?, control: RelayExchange = ok) =
+            RelayNetworkTrace.compare(control, RelayInstanceStatus.CONNECTED, pooled, fresh, false)
+        assertEquals(RelaySegmentVerdict.FRESH_ONLY, compare(timeout, ok))
+        assertEquals(RelaySegmentVerdict.POOLED_SLOW, compare(ok.copy(elapsedMs = 3500), ok))
+        assertEquals(RelaySegmentVerdict.INCONCLUSIVE, compare(timeout, ok.copy(connection = RelayConnectionTiming(reused = true))))
+        assertEquals(RelaySegmentVerdict.INCONCLUSIVE, compare(ok.copy(failure = "oversize"), ok))
+        assertEquals(RelaySegmentVerdict.BOTH_UNANSWERED, compare(timeout, timeout))
+        assertEquals(RelaySegmentVerdict.INCONCLUSIVE, compare(timeout, null))
+        assertEquals(RelaySegmentVerdict.INCONCLUSIVE, compare(ok, timeout))
+        assertEquals(RelaySegmentVerdict.INCONCLUSIVE, compare(timeout, timeout, timeout))
+        assertEquals(RelaySegmentVerdict.INCONCLUSIVE, compare(ok.copy(failure = "invalid-response"), ok))
+        for (status in listOf(401, 403, 429, 504)) {
+            val error = ok.copy(status = status, failure = "http")
+            assertEquals(RelaySegmentVerdict.INCONCLUSIVE, compare(error, ok))
+            assertEquals(RelaySegmentVerdict.INCONCLUSIVE, compare(timeout, error))
+            assertEquals(RelaySegmentVerdict.INCONCLUSIVE, compare(timeout, ok, error))
+        }
+        for (status in listOf(401, 403, 429)) assertFalse(RelayNetworkTrace.shouldProbe(serverError(status, 2_000)))
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun partialPooledReadAndFreshSuccessAreSeparateAndRedacted() = runTest {
+        val relay = WeakRelayFixture(this) { _, seq ->
+            if (seq == 0) RelayAnswer(firstByteMs = 1_200, bodyDelayMs = 40)
+            else RelayAnswer(firstByteMs = 30, chunks = 3, stallAfterChunks = 1, bodyDelayMs = 10)
+        }
+        val client = relay.client
+        val trace = client.relayNetworkTrace
+        val sent = mutableListOf<String>()
+        val fresh = HttpClient(MockEngine(MockEngineConfig().apply {
+            dispatcher = StandardTestDispatcher(testScheduler)
+            addHandler { request ->
+                sent.add(request.body.toByteArray().decodeToString())
+                delay(120)
+                respond("""["e30=",[]]""", HttpStatusCode.OK)
+            }
+        }))
+        client.comparisonClientForTesting = { fresh }
+        try {
+            client.getWorkspaceInfos()
+            val trigger = trace.samplesSnapshot().single()
+            assertEquals(1_200L, trigger.exchange?.headersAtMs)
+            assertEquals(1_240L, trigger.exchange?.firstBodyAtMs)
+            advanceTimeBy(7_000)
+            val probe = trace.probesSnapshot().single()
+            assertEquals(RelaySegmentVerdict.FRESH_ONLY, probe.verdict)
+            assertEquals(3L, trace.diagnosticProbeExtraRequests)
+            assertEquals(1, sent.size)
+            assertTrue(sent.single().contains(WeakRelayFixture.HOST_ID))
+            assertTrue(sent.single().contains("/GetWorkspaceInfos"))
+            assertEquals(200, probe.pooled?.status)
+            assertEquals("body", probe.pooled?.phase)
+            assertEquals("deadline", probe.pooled?.failure)
+            assertTrue(assertNotNull(probe.pooled).bytes > 0L)
+            assertEquals(120L, probe.isolated?.elapsedMs)
+            assertEquals(0, client.transportPoolResetCount)
+            assertFalse(fresh.coroutineContext.job.isActive)
+            val report = trace.formatReportLines(trigger.startedAtEpochMs + 10_000L).joinToString("\n")
+            for (label in listOf("fresh-only", "wire#", "queueMs=", "pool=", "h#", "headersAt=", "firstBodyAt=", "lastBodyAt=", "bodyMs=", "phase=body")) {
+                assertTrue(label in report, report)
+            }
+            for (secret in listOf("test_sapisid", "test_sid", WeakRelayFixture.HOST_ID, "/demo/project", "https://")) {
+                assertFalse(secret in report)
+            }
+        } finally {
+            client.close()
+            fresh.close()
+        }
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun switchingTargetDuringSettleCancelsAllDiagnosticTraffic() = runTest {
+        val relay = WeakRelayFixture(this) { _, _ -> RelayAnswer(1_200L) }
+        val client = relay.client
+        try {
+            client.getWorkspaceInfos()
+            client.seedRelayState(resolvedInstanceUuid = "different-host")
+            advanceTimeBy(1_000)
+            assertEquals(0L, client.relayNetworkTrace.diagnosticProbeExtraRequests)
+            assertTrue(client.relayNetworkTrace.probesSnapshot().isEmpty())
+        } finally { client.close() }
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun diagnosticForbiddenAndNoHeadersNeverCountAsDesktopOffline() = runTest {
+        val relay = WeakRelayFixture(this) { _, seq -> RelayAnswer(if (seq == 0) 1_100 else 10_000) }
+        val client = relay.client
+        val probeClient = HttpClient(MockEngine(MockEngineConfig().apply {
+            dispatcher = StandardTestDispatcher(testScheduler)
+            addHandler { respond("not for the report", HttpStatusCode.Forbidden) }
+        }))
+        client.comparisonClientForTesting = { probeClient }
+        try {
+            client.getWorkspaceInfos()
+            advanceTimeBy(7_000)
+            val result = client.relayNetworkTrace.probesSnapshot().single()
+            assertEquals("before-headers", result.pooled?.phase)
+            assertEquals("deadline", result.pooled?.failure)
+            assertTrue(result.isProbeRejected)
+            assertEquals(403, result.isolated?.status)
+            assertEquals(RelaySegmentVerdict.INCONCLUSIVE, result.verdict)
+            val report = client.relayNetworkTrace.formatReportLines(currentTimeMillis()).joinToString()
+            assertTrue("http=403" in report)
+            assertFalse("not for the report" in report)
+            assertEquals(0, client.transportPoolResetCount)
+        } finally {
+            client.close()
+            probeClient.close()
+        }
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun passiveModeStillExplainsSlowReadsWithoutExtraTraffic() = runTest {
+        val relay = WeakRelayFixture(this) { _, _ -> RelayAnswer(firstByteMs = 1_100) }
+        val client = relay.client
+        try {
+            val trace = client.relayNetworkTrace
+            trace.isSegmentProbeEnabled = false
+            client.getWorkspaceInfos()
+            advanceTimeBy(7_000)
+            assertEquals(0L, trace.diagnosticProbeExtraRequests)
+            assertEquals(1, relay.arrivals.size)
+            assertTrue(trace.formatReportLines(currentTimeMillis()).any { "headersAt=1100" in it })
+        } finally { client.close() }
+    }
 
     private fun sample(
         method: String = "GetCascadeTrajectorySteps",
@@ -117,7 +256,7 @@ class RelayNetworkTraceTest {
     @Test
     fun testClassifyAttributesTheSlowHop() {
         assertEquals(
-            RelaySegmentVerdict.PHONE_TO_RELAY_SLOW,
+            RelaySegmentVerdict.INCONCLUSIVE,
             RelayNetworkTrace.classify(
                 relayRttMs = null,
                 relayHostStatus = null,
@@ -138,7 +277,7 @@ class RelayNetworkTraceTest {
             RelayNetworkTrace.classify(210L, RelayInstanceStatus.DISCONNECTED, null, false),
         )
         assertEquals(
-            RelaySegmentVerdict.HOST_TUNNEL_SLOW,
+            RelaySegmentVerdict.INCONCLUSIVE,
             RelayNetworkTrace.classify(210L, RelayInstanceStatus.CONNECTED, null, false),
         )
         assertEquals(

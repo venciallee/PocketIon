@@ -2022,7 +2022,7 @@ public class AntigravityCoreCoordinator(
 
     /**
      * Turns on active hop probing for slow or failed Cloud Relay requests. Request timings are
-     * always recorded; probing sends two extra small requests, so host apps enable it only on
+     * always recorded; probing sends up to three extra small reads, so host apps enable it only on
      * non-store builds.
      */
     public fun setRelaySegmentProbeEnabled(enabled: Boolean) {
