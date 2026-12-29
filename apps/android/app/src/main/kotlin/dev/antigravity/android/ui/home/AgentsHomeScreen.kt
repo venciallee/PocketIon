@@ -5601,25 +5601,6 @@ private fun DrawerFailedSendDot(
     }
 }
 
-@Composable
-internal fun MiniProgressRing(
-    color: Color,
-    trackColor: Color,
-    size: Dp = 15.dp,
-) {
-    Canvas(modifier = Modifier.size(size)) {
-        val stroke = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
-        drawCircle(color = trackColor, style = stroke)
-        drawArc(
-            color = color,
-            startAngle = -90f,
-            sweepAngle = 120f,
-            useCenter = false,
-            style = stroke,
-        )
-    }
-}
-
 internal fun hostScopeMenuIconTint(
     colors: AntigravityExtendedColors,
     isSelected: Boolean,
