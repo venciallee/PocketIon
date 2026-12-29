@@ -796,8 +796,6 @@ public struct AgentsHomeViewController: View {
                   let syncErr = store.connectionErrorText,
                   syncErr.contains("Cloud state sync failed") {
             cloudSyncErrorBanner
-        } else if usesLiveStoreData, store.isSelectedConversationListMissing {
-            MissingConversationListNotice(store: store, lang: lang)
         }
     }
 
@@ -3533,10 +3531,6 @@ public struct AgentsSidebarDrawerPanelView: View {
                 }
                 return areDrawerBarsShowing ? sideEffectState.entriesWithoutRows : flatLayout.entries
             }()
-
-            if usesLiveData {
-                DrawerMissingConversationListNotice(store: store, lang: lang)
-            }
 
             // Single flat LazyVStack (zero nested LazyVStacks) to avoid SwiftUI iOS 18+/26 lazy virtualization
             // collapse / blank-viewport bugs while scrolling long lists. Sticky headers track per-row frames.

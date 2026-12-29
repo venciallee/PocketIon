@@ -1856,7 +1856,6 @@ extension AntigravitySessionStore {
         hostSwitchTask = nil
         kmpConnectionStateTask?.cancel()
         kmpConnectionStateTask = nil
-        stopKmpFailedListSubscription()
         kmpChatDeliveryStateTask?.cancel()
         kmpChatDeliveryStateTask = nil
         kmpTrackedFailedSendCascadeIds.removeAll()
@@ -2006,7 +2005,6 @@ extension AntigravitySessionStore {
         lastConfirmedOnlineAtByHostId.removeAll()
         summaryRevisionByHostKey.removeAll()
         confirmedSyncedAtByHostKey.removeAll()
-        failedListHostKeys = []
         deviceSwitchTelemetry.clear()
         isRefreshingRelayHosts = false
         if !isVerificationMode {
@@ -2289,7 +2287,6 @@ extension AntigravitySessionStore {
         verifyingTargetHostId = nil
         kmpConnectionStateTask?.cancel()
         kmpConnectionStateTask = nil
-        stopKmpFailedListSubscription()
         kmpChatDeliveryStateTask?.cancel()
         kmpChatDeliveryStateTask = nil
         outboxAutoReplayTask?.cancel()

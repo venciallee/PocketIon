@@ -33,51 +33,7 @@ final class ConversationListFailureTests: XCTestCase {
     }
 
     @MainActor
-    func testMissingListIsShownForTheSelectedComputerOnly() {
-        let store = makeStore()
-        store.failedListHostKeys = [Self.hostKey]
-        XCTAssertTrue(store.isSelectedConversationListMissing)
-
-        store.failedListHostKeys = ["host:demo-other"]
-        XCTAssertFalse(store.isSelectedConversationListMissing)
-    }
-
-    @MainActor
-    func testAllComputersIncludesTheOneConnectedDirectly() {
-        let store = makeStore(channel: .directHost)
-        store.selectedHostScope = .allHosts
-        XCTAssertFalse(store.isSelectedConversationListMissing)
-
-        store.failedListHostKeys = [Self.hostKey]
-        XCTAssertTrue(store.isSelectedConversationListMissing)
-    }
-
-    @MainActor
-    func testOfflineComputerHasItsOwnNotice() {
-        let store = makeStore()
-        store.failedListHostKeys = [Self.hostKey]
-        XCTAssertTrue(store.isSelectedConversationListMissing)
-
-        store.isDeviceNetworkReachable = false
-        XCTAssertFalse(store.isSelectedConversationListMissing)
-    }
-
-    @MainActor
-    func testReconnectingComputerHasItsOwnNotice() {
-        for scope in [AgentsHostFilterScope.localHost(id: Self.hostId, name: "demo-mac"), .allHosts] {
-            let store = makeStore(channel: .directHost)
-            store.selectedHostScope = scope
-            store.failedListHostKeys = [Self.hostKey]
-            store.kmpDisplayStatusByHost = [Self.hostId: .reconnecting]
-            XCTAssertFalse(store.isSelectedConversationListMissing, "\(scope)")
-
-            store.kmpDisplayStatusByHost = [Self.hostId: .stale]
-            XCTAssertTrue(store.isSelectedConversationListMissing, "Back online, the list is still missing: \(scope)")
-        }
-    }
-
-    @MainActor
-    func testRetryIsMarkedAsAskedForByTheUser() async {
+    func testUserInitiatedRefreshIsMarkedAsAskedForByTheUser() async {
         let store = makeStore()
         var flags: [Bool] = []
         store.hostRefreshExecutorOverrideForTesting = { _ in
@@ -86,7 +42,7 @@ final class ConversationListFailureTests: XCTestCase {
         }
 
         _ = await store.refreshConversationsForHostScope(store.selectedHostScope, forceFullSync: true)
-        await store.reloadMissingConversationList()
+        _ = await store.refreshConversationsForHostScope(store.selectedHostScope, forceFullSync: true, isUserInitiated: true)
 
         XCTAssertEqual(flags, [false, true])
     }
