@@ -100,6 +100,13 @@ public object JsonStepAndSummaryDecoder {
         public val summaries: List<CascadeSummary>,
         public val removedCascadeIds: List<String> = emptyList(),
         public val childWaitingUpdates: List<ChildWaitingSummaryUpdate> = emptyList(),
+        public val rawEntryCount: Int = summaries.size,
+    )
+
+    public data class DecodedTrajectorySummariesResult(
+        public val summaries: List<CascadeSummary>,
+        public val childWaitingUpdates: List<ChildWaitingSummaryUpdate> = emptyList(),
+        public val hiddenCascadeIds: Set<String> = emptySet(),
     )
 
     public fun normalizeProtoModelEnum(modelId: String): String {
@@ -209,6 +216,19 @@ public object JsonStepAndSummaryDecoder {
         }
         if (isSoftDeleted) return true
 
+        val isNonInteractive = containers.any { container ->
+            val intMode = container.int("interactionMode") ?: container.int("interaction_mode")
+            if (intMode == 2) {
+                true
+            } else {
+                val rawMode = (container.str("interactionMode") ?: container.str("interaction_mode"))
+                    ?.trim()
+                    ?.uppercase()
+                rawMode == "INTERACTION_MODE_NON_INTERACTIVE" || rawMode == "NON_INTERACTIVE"
+            }
+        }
+        if (isNonInteractive) return true
+
         val numericSource = obj.int("source") ?: trajMeta?.int("source")
         if (numericSource == 16) return true // CORTEX_TRAJECTORY_SOURCE_SUBAGENT
 
@@ -235,6 +255,14 @@ public object JsonStepAndSummaryDecoder {
         }
     }
 
+    private fun isHiddenInternalSummaryElement(value: JsonElement): Boolean {
+        val obj = value as? JsonObject ?: return false
+        val annotations = obj.obj("annotations") ?: obj.obj("conversationAnnotations")
+        val trajMeta = obj.obj("trajectoryMetadata") ?: obj.obj("trajectory_metadata")
+        val sourceMetadata = obj.obj("sourceMetadata") ?: obj.obj("source_metadata")
+        return isHiddenInternalConversationSummary(obj, annotations, trajMeta, sourceMetadata)
+    }
+
     public fun decodeTrajectorySummaryEntry(
         cascadeId: String,
         value: JsonElement,
@@ -247,7 +275,7 @@ public object JsonStepAndSummaryDecoder {
     ): CascadeSummary? {
         val obj = value as? JsonObject ?: return null
         val annotations = obj.obj("annotations") ?: obj.obj("conversationAnnotations")
-        val trajMeta = obj.obj("trajectoryMetadata")
+        val trajMeta = obj.obj("trajectoryMetadata") ?: obj.obj("trajectory_metadata")
         val sourceMetadata = obj.obj("sourceMetadata") ?: obj.obj("source_metadata")
 
         // Align 1:1 with Antigravity Web Remote Control (`Fo`): exclude subagent/child
@@ -918,21 +946,26 @@ public object JsonStepAndSummaryDecoder {
         }
     }
 
-    public fun decodeTrajectorySummariesResponse(
+    public fun decodeTrajectorySummariesResponseDetailed(
         responseObj: JsonObject,
         nowEpochMs: Long = currentTimeMillis(),
         forceCloud: Boolean = false,
         originInstanceUuid: String? = null,
         originHostName: String? = null,
         authoritativeAnnotations: Boolean = true,
-    ): Pair<List<CascadeSummary>, List<ChildWaitingSummaryUpdate>> {
+    ): DecodedTrajectorySummariesResult {
         val summaries = mutableListOf<CascadeSummary>()
         val childUpdates = mutableListOf<ChildWaitingSummaryUpdate>()
+        val hiddenIds = linkedSetOf<String>()
 
         val summaryMap = responseObj["trajectorySummaries"] as? JsonObject
         if (summaryMap != null) {
             for ((cid, value) in summaryMap.entries) {
                 decodeChildWaitingSummary(cid, value, nowEpochMs)?.let { childUpdates.add(it) }
+                if (isHiddenInternalSummaryElement(value)) {
+                    hiddenIds.add(cid)
+                    continue
+                }
                 decodeTrajectorySummaryEntry(
                     cascadeId = cid,
                     value = value,
@@ -949,6 +982,10 @@ public object JsonStepAndSummaryDecoder {
                 val obj = el as? JsonObject ?: return@forEach
                 val cid = (obj["cascadeId"] as? JsonPrimitive)?.contentOrNull ?: return@forEach
                 decodeChildWaitingSummary(cid, obj, nowEpochMs)?.let { childUpdates.add(it) }
+                if (isHiddenInternalSummaryElement(obj)) {
+                    hiddenIds.add(cid)
+                    return@forEach
+                }
                 decodeTrajectorySummaryEntry(
                     cascadeId = cid,
                     value = obj,
@@ -963,7 +1000,30 @@ public object JsonStepAndSummaryDecoder {
 
         val rolledUp = rollUpChildWaitingStepsOntoSummaries(summaries, childUpdates)
             .sortedWith(compareByDescending<CascadeSummary> { it.updatedAtEpochMs }.thenBy { it.cascadeId })
-        return rolledUp to childUpdates
+        return DecodedTrajectorySummariesResult(
+            summaries = rolledUp,
+            childWaitingUpdates = childUpdates,
+            hiddenCascadeIds = hiddenIds,
+        )
+    }
+
+    public fun decodeTrajectorySummariesResponse(
+        responseObj: JsonObject,
+        nowEpochMs: Long = currentTimeMillis(),
+        forceCloud: Boolean = false,
+        originInstanceUuid: String? = null,
+        originHostName: String? = null,
+        authoritativeAnnotations: Boolean = true,
+    ): Pair<List<CascadeSummary>, List<ChildWaitingSummaryUpdate>> {
+        val detailed = decodeTrajectorySummariesResponseDetailed(
+            responseObj = responseObj,
+            nowEpochMs = nowEpochMs,
+            forceCloud = forceCloud,
+            originInstanceUuid = originInstanceUuid,
+            originHostName = originHostName,
+            authoritativeAnnotations = authoritativeAnnotations,
+        )
+        return detailed.summaries to detailed.childWaitingUpdates
     }
 
     public fun decodeJetboxSummariesEvent(
@@ -974,12 +1034,14 @@ public object JsonStepAndSummaryDecoder {
         originHostName: String? = null,
     ): JetboxDecodedEvent {
         val summaries = mutableListOf<CascadeSummary>()
-        val removedIds = mutableListOf<String>()
+        val removedIds = linkedSetOf<String>()
         val childUpdates = mutableListOf<ChildWaitingSummaryUpdate>()
+        var rawEntryCount = 0
 
         // Format 1: Native Jetbox `{"updates": {"<id>": {...}}, "removedCascadeIds": [...]}` or `trajectorySummaries`
         val updatesMap = obj.obj("updates") ?: obj.obj("trajectorySummaries")
         if (updatesMap != null) {
+            rawEntryCount += updatesMap.size
             for ((cid, entry) in updatesMap) {
                 decodeChildWaitingSummary(cid, entry, nowEpochMs)?.let { childUpdates.add(it) }
                 val entryObj = entry as? JsonObject
@@ -987,6 +1049,11 @@ public object JsonStepAndSummaryDecoder {
                     entryObj.bool("killed") == true &&
                     (entryObj.str("status") ?: "").contains("UNSPECIFIED")
                 ) {
+                    removedIds.add(cid)
+                    continue
+                }
+                if (isHiddenInternalSummaryElement(entry)) {
+                    removedIds.add(cid)
                     continue
                 }
                 decodeTrajectorySummaryEntry(
@@ -1002,29 +1069,20 @@ public object JsonStepAndSummaryDecoder {
         }
 
         // Format 2: Companion / mock `{"summaries": [...]}` or `{"trajectories": [...]}`
-        (obj.arr("summaries") ?: obj.arr("trajectories"))?.forEach { item ->
-            val itemObj = item as? JsonObject ?: return@forEach
-            val cid = itemObj.str("cascadeId") ?: return@forEach
-            decodeChildWaitingSummary(cid, itemObj, nowEpochMs)?.let { childUpdates.add(it) }
-            decodeTrajectorySummaryEntry(
-                cascadeId = cid,
-                value = itemObj,
-                nowEpochMs = nowEpochMs,
-                forceCloud = forceCloud,
-                originInstanceUuid = originInstanceUuid,
-                originHostName = originHostName,
-                authoritativeActivityState = true,
-            )?.let { summaries.add(it) }
-        }
-
-        // Format 3: Companion / mock single delta `{"delta": {"cascadeId": ..., "status": ...}}`
-        obj.obj("delta")?.let { deltaObj ->
-            val cid = deltaObj.str("cascadeId")
-            if (!cid.isNullOrEmpty()) {
-                decodeChildWaitingSummary(cid, deltaObj, nowEpochMs)?.let { childUpdates.add(it) }
+        val arrayEntries = obj.arr("summaries") ?: obj.arr("trajectories")
+        if (arrayEntries != null) {
+            rawEntryCount += arrayEntries.size
+            arrayEntries.forEach { item ->
+                val itemObj = item as? JsonObject ?: return@forEach
+                val cid = itemObj.str("cascadeId") ?: return@forEach
+                decodeChildWaitingSummary(cid, itemObj, nowEpochMs)?.let { childUpdates.add(it) }
+                if (isHiddenInternalSummaryElement(itemObj)) {
+                    removedIds.add(cid)
+                    return@forEach
+                }
                 decodeTrajectorySummaryEntry(
                     cascadeId = cid,
-                    value = deltaObj,
+                    value = itemObj,
                     nowEpochMs = nowEpochMs,
                     forceCloud = forceCloud,
                     originInstanceUuid = originInstanceUuid,
@@ -1034,14 +1092,37 @@ public object JsonStepAndSummaryDecoder {
             }
         }
 
+        // Format 3: Companion / mock single delta `{"delta": {"cascadeId": ..., "status": ...}}`
+        obj.obj("delta")?.let { deltaObj ->
+            val cid = deltaObj.str("cascadeId")
+            if (!cid.isNullOrEmpty()) {
+                rawEntryCount += 1
+                decodeChildWaitingSummary(cid, deltaObj, nowEpochMs)?.let { childUpdates.add(it) }
+                if (isHiddenInternalSummaryElement(deltaObj)) {
+                    removedIds.add(cid)
+                } else {
+                    decodeTrajectorySummaryEntry(
+                        cascadeId = cid,
+                        value = deltaObj,
+                        nowEpochMs = nowEpochMs,
+                        forceCloud = forceCloud,
+                        originInstanceUuid = originInstanceUuid,
+                        originHostName = originHostName,
+                        authoritativeActivityState = true,
+                    )?.let { summaries.add(it) }
+                }
+            }
+        }
+
         (obj.arr("removedCascadeIds") ?: obj.arr("deletes"))?.forEach { el ->
             (el as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotEmpty() }?.let { removedIds.add(it) }
         }
         val rolledUp = rollUpChildWaitingStepsOntoSummaries(summaries, childUpdates)
         return JetboxDecodedEvent(
             summaries = rolledUp,
-            removedCascadeIds = removedIds,
+            removedCascadeIds = removedIds.toList(),
             childWaitingUpdates = childUpdates,
+            rawEntryCount = rawEntryCount,
         )
     }
 

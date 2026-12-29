@@ -12,6 +12,9 @@ extension View {
 
 private struct LaunchedPageModifier: ViewModifier {
     @Environment(LaunchMotion.self) private var launch: LaunchMotion?
+    @State private var scale: CGFloat = 1
+    @State private var anchor: UnitPoint = .center
+    @State private var pageSizeBox = LaunchedPageSizeBox()
 
     let page: LaunchPage
     let isDataReady: Bool
@@ -19,6 +22,7 @@ private struct LaunchedPageModifier: ViewModifier {
     nonisolated private struct Place: Equatable, Sendable {
         let screen: CGRect
         let origin: CGPoint
+        let size: CGSize
     }
 
     func body(content: Content) -> some View {
@@ -38,10 +42,12 @@ private struct LaunchedPageModifier: ViewModifier {
                         width: page.width + edges.leading + edges.trailing,
                         height: page.height + edges.top + edges.bottom
                     ),
-                    origin: page.origin
+                    origin: page.origin,
+                    size: page.size
                 )
             } action: { place in
                 guard let place else { return }
+                pageSizeBox.size = place.size
                 launch?.measured(
                     screen: place.screen,
                     origin: place.origin,
@@ -49,7 +55,8 @@ private struct LaunchedPageModifier: ViewModifier {
                     startLine: LaunchPicture.ringLine
                 )
             }
-            .launchAnimated(flight) { LaunchedPageScale(flight: flight, sinceGo: $0) }
+            .scaleEffect(scale, anchor: anchor)
+            .task(id: flight?.goAt) { await animateHomeScale(flight: flight) }
             .onChange(of: page) { _, page in launch?.pageChanged(to: page) }
             .onChange(of: isDataReady, initial: true) { _, isReady in
                 guard isReady, let launch, launch.isWaiting else { return }
@@ -57,21 +64,46 @@ private struct LaunchedPageModifier: ViewModifier {
                 LaunchFrame.next { launch.dataReady() }
             }
     }
+
+    /// Runs the Home scale-in via native Core Animation spring so the main thread does zero work per frame.
+    @MainActor
+    private func animateHomeScale(flight: LaunchFlight?) async {
+        guard let flight else {
+            if scale != 1 {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) { scale = 1 }
+            }
+            return
+        }
+        let size = pageSizeBox.size
+        let nextAnchor = size.width > 0 && size.height > 0
+            ? UnitPoint(x: flight.middle.x / size.width, y: flight.middle.y / size.height)
+            : .center
+        var snap = Transaction()
+        snap.disablesAnimations = true
+        withTransaction(snap) {
+            anchor = nextAnchor
+            scale = CGFloat(PocketIonSpec.Motion.Launch.homeScale)
+        }
+        await Task.yield()
+        guard !Task.isCancelled else { return }
+        let delay = max(0, (flight.goAt + PocketIonSpec.Motion.Launch.homeAfter) - ProcessInfo.processInfo.systemUptime)
+        withAnimation(
+            .spring(
+                response: PocketIonSpec.Motion.Spring.homeResponse,
+                dampingFraction: PocketIonSpec.Motion.Spring.homeDamping
+            )
+            .delay(delay)
+        ) {
+            scale = 1
+        }
+    }
 }
 
-nonisolated private struct LaunchedPageScale: GeometryEffect {
-    let flight: LaunchFlight?
-    var sinceGo: Double
-
-    var animatableData: Double {
-        get { sinceGo }
-        set { sinceGo = newValue }
-    }
-
-    func effectValue(size: CGSize) -> ProjectionTransform {
-        guard let flight else { return ProjectionTransform() }
-        return ProjectionTransform(LaunchPlan.scaling(by: LaunchPlan.homeScale(sinceGo), around: flight.middle))
-    }
+@MainActor
+private final class LaunchedPageSizeBox {
+    var size: CGSize = .zero
 }
 
 /// Calls once, with the next frame.

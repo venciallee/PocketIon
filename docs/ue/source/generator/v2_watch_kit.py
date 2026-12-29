@@ -1,11 +1,13 @@
 """Apple Watch kit: one frame, a few tokens, a few parts. Every Watch board is built from this file.
 
-  Frame    clock band (page name left, at most 112 pt: the system puts its own icon beside the clock) · control row (circle + pill) · content · dock (asks only)
+  Frame    clock band (page name left, at most 112 pt: the system puts its own icon beside the clock) · control row (circle + pill) · content
+  Ask      no control row: Close in the corner beside the clock · whose and what · the command · one line of buttons
   Colour   two inks, one platter, one white action, four signals
   Type     17 / 15 / 13 — the system's Body, Caption 2 and Footnote 2 at 46 mm, so Dynamic Type works
   Space    4 inside a pair · 8 between siblings · 12 padding · 16 between groups; shapes start at 10, words at 16
 All values are synthetic placeholders (AGENTS.md)."""
 from v2common import *
+from v2spec import UE
 import io, contextlib
 with contextlib.redirect_stdout(io.StringIO()):
     import v2_la_watch as WL
@@ -212,35 +214,87 @@ def ref(title, sort, told=False):
             f'<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="{F15}; {B}; {CUT}">{title}</span><span style="{F13}; color: {INK if told else SOFT}; {CUT}">{"On iPhone or Mac" if told else sort}</span></span></a>')
 
 
+W_ = {k: v[0] for k, v in UE['words']['fixed'].items()}
+
+
 def well(text, n=4):
-    """A command. Four lines are what fits above the dock on 46 mm: 86 + 19.5 + 8 + 12 + 4 x 15.5 = 187.5, dock at 196."""
-    return f'<div style="align-self: stretch; margin: 0 -6px; border-radius: 12px; background: {PLAT}; padding: 6px 10px"><span style="{MONO13}; color: {INK}; white-space: pre-wrap; word-break: break-word; {clamp(n)}">{text}</span></div>'
+    """A command, whole. Room for four lines on 46 mm, or three and what it can break."""
+    return f'<div style="align-self: stretch; margin: 0 -6px; border-radius: 12px; background: {PLAT}; padding: 8px 10px"><span style="{MONO13}; color: {INK}; white-space: pre-wrap; word-break: break-word; {clamp(n)}">{text}</span></div>'
 
 
-def hold(frac=0.0, label='Hold to allow'):
+def hold(frac=0.0, label=W_['holdToAllow']):
     fill = f'<span aria-hidden="true" style="position: absolute; left: 0; top: 0; bottom: 0; width: {frac * 100:.0f}%; background: {EMERALD}"></span>' if frac else ''
     return (f'<button aria-label="{label}" style="position: relative; overflow: hidden; flex: 1; height: 40px; border-radius: 20px; background: {WHITE}; color: {ON_WHITE}; display: flex; align-items: center; justify-content: center; {F15}; {B}; white-space: nowrap">'
             f'{fill}<span style="position: relative">{label}</span></button>')
 
 
-def dock(main, deny=True):
-    """Asks only, at the bottom: away from the spot the finger has just tapped."""
-    d = f'<button style="{_g()} height: 40px; border-radius: 20px; width: 60px; justify-content: center; flex: none; {F15}; {B}">Deny</button>' if deny else ''
-    return f'<div style="position: absolute; left: {EDGE}px; right: {EDGE}px; bottom: 12px; display: flex; gap: {SIB}px">{d}{main}</div>'
+# ---------------------------------------------------------------- the ask: Close and the clock · whose and what · the command · one line of buttons
+ASK_Y = 49                               # 8 under Close
 
 
-def locked(reason):
-    return (f'<div role="status" style="position: absolute; left: 0; right: 0; bottom: 60px; display: flex; justify-content: center">{reason}</div>'
-            + dock(f'<button disabled aria-disabled="true" style="flex: 1; height: 40px; border-radius: 20px; background: rgba(255,255,255,0.08); color: {SOFT}; display: flex; align-items: center; justify-content: center; gap: 7px; {F15}; {B}">{fi("lock", 13, SOFT)}Hold to allow</button>', deny=False))
+def corner(icon, label, href):
+    """In the corner, where the system puts a sheet's Close. The clock moves for it by itself."""
+    return f'<a href="{href}" aria-label="{label}" style="{_g()} position: absolute; left: {EDGE}px; top: 9px; width: {CTRL}px; justify-content: center">{icon}</a>'
+
+
+def buttons(*x, bottom=PAD):
+    return f'<div style="position: absolute; left: {EDGE}px; right: {EDGE}px; bottom: {bottom}px; display: flex; gap: {SIB}px">{"".join(x)}</div>'
+
+
+deny = lambda: f'<button style="{_g()} height: 40px; border-radius: 20px; width: 60px; padding: 0; justify-content: center; flex: none; {F15}; {B}">Deny</button>'
+on_phone = lambda: (f'<button style="flex: 1; height: 40px; border-radius: 20px; background: {WHITE}; color: {ON_WHITE}; display: flex; align-items: center; justify-content: center; gap: 6px; {F15}; {B}; white-space: nowrap">'
+                    f'{svg(GLYPH["phone"], 15, ON_WHITE, 2.2)}{W_["onIPhone"]}</button>')
+answers = lambda frac=0.0: buttons(deny(), hold(frac))
+hand_over = lambda: buttons(deny(), on_phone())
+
+
+def out_of_reach(icon, word):
+    """In place of the buttons while the way to the computer is broken: what is missing, as Home says it. Nothing to press."""
+    return buttons(f'<div role="status" style="flex: 1; height: 40px; border-radius: 20px; background: rgba(255,255,255,0.08); color: {SOFT}; display: flex; align-items: center; justify-content: center; gap: 7px; {F15}; {B}; white-space: nowrap">{icon}{word}</div>')
 
 
 CMD = 'vegeta attack \\\n  -rate=2000/s'
-LONG = 'cd ledger-svc &amp;&amp;\n  go test ./... -race\n  &amp;&amp; docker compose up'
+LONG = 'cd ledger-svc &amp;&amp;\n  go test ./... <span style="white-space: nowrap">-race</span>\n  &amp;&amp; docker compose up'
+rest = lambda n: f'<span style="color: {SOFT}">{n} more lines</span>'
+WARN = svg('<path d="M12 4 2.800 20h18.400zM12 10v4.500M12 17.300v.2"/>', 13, CORAL, 2.4)
+warn = lambda s: f'<span style="display: flex; align-items: center; gap: 5px; margin-top: {SIB}px; {F13}; {B}; color: {CORAL}">{WARN}{s}</span>'
 
 
-def approve(main=None, cmd=CMD, ask='Run on MacBook Pro?', name='Add rate limiter', extra='', bottom=None):
-    return (frame(name, back(), pill('On iPhone', 'phone', href='#'), words(f'<span style="{F17}; letter-spacing: -0.03em; {B}; white-space: nowrap">{ask}</span>{well(cmd)}{extra}'))
-            + (bottom or dock(main or hold())))
+def ask_page(question, what, dock_, name='Add rate limiter', extra='', q=17):
+    """`q`: the question gets a little smaller before it takes a second line. `name` goes first when there is too little room; the distances never do."""
+    who = f'<span style="{F13}; {B}; color: {SOFT}; max-width: 100%; margin-bottom: 2px; {CUT}">{name}</span>' if name else ''
+    return (corner(ic('close', 14, INK, 2.4), 'Close', 'v2-watch-chat-ask.dc.html')
+            + f'<span aria-hidden="true" style="position: absolute; right: 17px; top: 16px; font-size: 16px; line-height: 20px; font-weight: 500; color: {INK}">10:09</span>'
+            + f'<div style="position: absolute; left: {WORD}px; right: {WORD}px; top: {ASK_Y}px; display: flex; flex-direction: column; align-items: flex-start">{who}'
+            + f'<span style="font-size: {q}px; line-height: {q * 1.147:.1f}px; letter-spacing: -0.03em; {B}; margin-bottom: {SIB}px">{question}</span>{what}{extra}</div>{dock_}')
+
+
+def approve(dock_=None, cmd=CMD, ask='Run on MacBook Pro?', **k):
+    return ask_page(ask, well(cmd), dock_ or answers(), **k)
+
+
+approve_long = lambda name='Upgrade Go', lines=3, more=5, q=17: approve(hand_over(), '\n'.join(LONG.split('\n')[:lines]) + '\n' + rest(more), 'Run on Mac mini?', name=name, q=q)
+
+
+def larger(html, step):
+    """The same page with the wearer's text a few steps larger, or one smaller as on 40 and 41 mm. Sizes and distances stay."""
+    import re
+    return re.sub(r'font-size: (1[357])px; line-height: ([\d.]+)px', lambda m: f'font-size: {int(m[1]) + step}px; line-height: {round(float(m[2]) + step * 1.15)}px', html)
+
+
+GLASS = {46: (208, 248), 42: (187, 223), 41: (176, 215), 40: (162, 197)}
+
+
+def on_glass(mm, html):
+    """An ask on a smaller Watch: its text one size smaller, the system's bar a little lower, Deny as wide as its word."""
+    if mm < 42:
+        html = (larger(html, -1).replace(f'top: {ASK_Y}px', f'top: {ASK_Y - (5 if mm == 41 else 7)}px').replace('top: 9px; width: 32px', 'top: 6px; width: 32px').replace('right: 17px; top: 16px', 'right: 15px; top: 13px'))
+    html = html.replace('width: 60px; padding: 0', 'width: 50px; padding: 0')
+    if mm < 42:
+        html = html.replace(svg(GLYPH['phone'], 15, ON_WHITE, 2.2), '')      # the words need its room
+    if mm == 40:
+        html = html.replace('>Hold to allow</span>', '><span style="display: block; text-align: center; font-size: 13px; line-height: 14px">Hold to<br>allow</span></span>')
+    return html
 
 
 STEP_IC = {'run': 'M5 7l5 5-5 5M12.500 17H19', 'edit': 'M4 20h4L19.500 8.500a2.100 2.100 0 0 0-3-3L5 17z', 'read': 'M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 3v5h5',
@@ -360,10 +414,10 @@ def mini(n, title, see, body, bad=False, s=S_, head=92):
             f'<span style="font-size: 12px; line-height: 1.45; color: {D["sec"]}">{see}</span></div>{thumb(body, s)}</div>')
 
 
-def thumb(body, s=S_):
-    w, h = round(WW * s), round(WH * s)
-    return (f'<div style="width: {w}px; height: {h}px; border-radius: {round(40 * s)}px; overflow: hidden; border: 1px solid {D["hair2"]}; position: relative; background: {WBG}; color: {D["ink"]}">'
-            f'<div style="position: absolute; left: 0; top: 0; width: {WW}px; height: {WH}px; transform: scale({s}); transform-origin: 0 0; font-family: Inter, system-ui, -apple-system, sans-serif; font-size: 15px">{body}</div></div>')
+def thumb(body, s=S_, W=WW, H=WH):
+    w, h = round(W * s), round(H * s)
+    return (f'<div style="width: {w}px; height: {h}px; border-radius: {round(40 * W / WW * s)}px; overflow: hidden; border: 1px solid {D["hair2"]}; position: relative; background: {WBG}; color: {D["ink"]}">'
+            f'<div style="position: absolute; left: 0; top: 0; width: {W}px; height: {H}px; transform: scale({s}); transform-origin: 0 0; font-family: Inter, system-ui, -apple-system, sans-serif; font-size: 15px">{body}</div></div>')
 
 
 GAP = '<div style="width: 28px; flex: none"></div>'

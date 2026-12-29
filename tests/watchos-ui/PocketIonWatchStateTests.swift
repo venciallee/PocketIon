@@ -90,8 +90,10 @@ final class PocketIonWatchStateTests: PocketIonWatchTestCase {
             XCTAssertLessThanOrEqual(allow.frame.maxY, app.frame.height - 11, scene)
             XCTAssertEqual(app.scrollViews.count, 0, "\(scene): nothing of it is somewhere else")
 
+            let close = app.buttons["watch.nav.back"]
+            XCTAssertTrue(close.exists, scene)
             let command = app.staticTexts["watch.approval.command"]
-            XCTAssertGreaterThanOrEqual(command.frame.minY, app.buttons["watch.approval.openOnPhone"].frame.maxY - 6, scene)
+            XCTAssertGreaterThanOrEqual(command.frame.minY, close.frame.maxY, scene)
             XCTAssertLessThanOrEqual(command.frame.maxY, allow.frame.minY, scene)
             guard let danger else { continue }
             let line = app.staticTexts["watch.approval.danger"]
@@ -106,16 +108,17 @@ final class PocketIonWatchStateTests: PocketIonWatchTestCase {
         XCTAssertLessThanOrEqual(deny.frame.maxY, long.frame.height - 11)
         XCTAssertFalse(long.buttons["watch.approval.allow"].exists, "It can't be read whole")
         XCTAssertTrue(long.buttons["watch.approval.openOnPhone"].exists)
-        let reason = long.staticTexts["watch.approval.tooLongCaption"]
-        XCTAssertTrue(reason.label.contains("Too long here."), reason.label)
-        XCTAssertLessThanOrEqual(reason.frame.maxY, deny.frame.minY)
+        let command = long.staticTexts["watch.approval.command"]
+        XCTAssertTrue(command.label.contains("more lines"), command.label)
+        XCTAssertLessThanOrEqual(command.frame.maxY, deny.frame.minY)
         XCTAssertEqual(long.scrollViews.count, 0, "Why it can't be allowed is there without scrolling")
 
         let blocked = launchWatchApp(verifyScene: "W01_SESSIONS", extraArguments: ["--watch-scene", "approve-blocked"] + largest)
-        let locked = blocked.buttons["watch.approval.allow"]
-        XCTAssertTrue(locked.waitForExistence(timeout: 8))
-        XCTAssertFalse(locked.isEnabled)
-        XCTAssertLessThanOrEqual(locked.frame.maxY, blocked.frame.height - 11)
+        let reason = blocked.descendants(matching: .any)["watch.approval.blockedReason"].firstMatch
+        XCTAssertTrue(reason.waitForExistence(timeout: 8))
+        XCTAssertFalse(blocked.buttons["watch.approval.allow"].exists)
+        XCTAssertFalse(blocked.buttons["watch.approval.deny"].exists)
+        XCTAssertLessThanOrEqual(reason.frame.maxY, blocked.frame.height - 11)
     }
 
     /// Speaking news out loud is on until somebody turns it off, and its switch is the last thing on Computers.

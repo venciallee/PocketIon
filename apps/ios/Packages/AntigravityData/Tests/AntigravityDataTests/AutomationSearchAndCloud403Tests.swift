@@ -296,6 +296,144 @@ final class AutomationSearchAndCloud403Tests: XCTestCase {
                 ])
             )
         )
+        XCTAssertNil(
+            AntigravityRPCClient.decodeTrajectorySummaryEntry(
+                cascadeId: "json-snake-case-hide",
+                value: .object([
+                    "summary": .string("Hidden workflow"),
+                    "stepCount": .int(4),
+                    "trajectory_metadata": .object([
+                        "source_metadata": .object(["hide_from_conversation_list": .bool(true)])
+                    ])
+                ])
+            )
+        )
+        XCTAssertNil(
+            AntigravityRPCClient.decodeTrajectorySummaryEntry(
+                cascadeId: "json-non-interactive-str",
+                value: .object([
+                    "summary": .string("Non-interactive workflow"),
+                    "stepCount": .int(4),
+                    "trajectoryMetadata": .object([
+                        "interactionMode": .string("INTERACTION_MODE_NON_INTERACTIVE")
+                    ])
+                ])
+            )
+        )
+        XCTAssertNil(
+            AntigravityRPCClient.decodeTrajectorySummaryEntry(
+                cascadeId: "json-non-interactive-int",
+                value: .object([
+                    "summary": .string("Non-interactive workflow numeric"),
+                    "stepCount": .int(4),
+                    "trajectoryMetadata": .object([
+                        "interactionMode": .int(2)
+                    ])
+                ])
+            )
+        )
+
+        // DirectOnePlatformCodec protobuf field 17 -> field 25 == 2 (INTERACTION_MODE_NON_INTERACTIVE)
+        var nonInteractiveEntry = Data()
+        nonInteractiveEntry.append(pbStr(1, "Hidden workflow proto"))
+        nonInteractiveEntry.append(pbVarint(2, 4))
+        nonInteractiveEntry.append(pbStr(4, "projects/demo-proj/locations/global/conversations/cid-workflow-noninteractive"))
+        nonInteractiveEntry.append(pbVarint(5, 1))
+        nonInteractiveEntry.append(pbLen(17, pbVarint(25, 2)))
+
+        var interactiveEntry = Data()
+        interactiveEntry.append(pbStr(1, "Visible interactive chat"))
+        interactiveEntry.append(pbVarint(2, 4))
+        interactiveEntry.append(pbStr(4, "projects/demo-proj/locations/global/conversations/cid-interactive-visible"))
+        interactiveEntry.append(pbVarint(5, 1))
+        interactiveEntry.append(pbLen(17, pbVarint(25, 1)))
+
+        var nonInteractiveResp = Data()
+        nonInteractiveResp.append(pbLen(1, nonInteractiveEntry))
+        nonInteractiveResp.append(pbLen(1, interactiveEntry))
+        let nonInteractivePage = DirectOnePlatformCodec.decodeListConversationsResponse(nonInteractiveResp)
+        XCTAssertEqual(nonInteractivePage.summaries.count, 1)
+        XCTAssertEqual(
+            nonInteractivePage.summaries.first?.cascadeId,
+            "projects/demo-proj/locations/global/conversations/cid-interactive-visible"
+        )
+
+        // Jetbox event decoding: reports rawEntryCount before filtering and emits hidden IDs into deletes
+        var updatesObj: [String: JSONValue] = [
+            "cid-visible-1": .object([
+                "summary": .string("Visible Chat"),
+                "stepCount": .int(3),
+                "status": .string("CASCADE_RUN_STATUS_IDLE"),
+                "trajectoryMetadata": .object([
+                    "interactionMode": .string("INTERACTION_MODE_INTERACTIVE")
+                ])
+            ])
+        ]
+        for idx in 1...99 {
+            updatesObj["cid-workflow-\(idx)"] = .object([
+                "summary": .string("RedTeam Audit Template"),
+                "stepCount": .int(4),
+                "status": .string("CASCADE_RUN_STATUS_IDLE"),
+                "trajectoryMetadata": .object([
+                    "sourceMetadata": .object(["hideFromConversationList": .bool(true)]),
+                    "interactionMode": .string("INTERACTION_MODE_NON_INTERACTIVE")
+                ])
+            ])
+        }
+        let detailedEvent = AntigravityRPCClient.decodeJetboxSummariesEventDetailed([
+            "updates": .object(updatesObj)
+        ])
+        XCTAssertEqual(detailedEvent.rawEntryCount, 100)
+        XCTAssertEqual(detailedEvent.upserts.map(\.cascadeId), ["cid-visible-1"])
+        XCTAssertEqual(detailedEvent.deletes.count, 99)
+        XCTAssertTrue(detailedEvent.deletes.contains("cid-workflow-1"))
+        XCTAssertTrue(detailedEvent.deletes.contains("cid-workflow-99"))
+    }
+
+    func testJetboxSnapshotAccumulatorUsesRawEntryCountForFullFrameSettlement() async {
+        let accumulator = AntigravityRPCClient.JetboxSnapshotAccumulator()
+        let visibleItem = CascadeSummary(
+            cascadeId: "cid-visible-f0",
+            title: "Visible Chat",
+            projectSlug: "sample-repo",
+            workspaceUri: "file:///Users/dev/sample-repo",
+            branchName: "main",
+            status: .done,
+            stepCount: 4,
+            updatedAt: Date(timeIntervalSince1970: 1_740_000_500)
+        )
+        await accumulator.merge(
+            [visibleItem],
+            rawEntryCount: 100,
+            deletes: ["cid-hidden-1"],
+            cloudProjectsById: [:]
+        )
+        let afterFullFrame = await accumulator.status()
+        XCTAssertTrue(afterFullFrame.hasEntries)
+        XCTAssertEqual(afterFullFrame.lastFrameItemCount, 100)
+        XCTAssertNil(afterFullFrame.tailSettleDeadline, "A 100-raw-entry frame must not arm tailSettleDeadline after filtering")
+
+        // A 100%-hidden middle frame still advances frame state without arming tail settle.
+        await accumulator.merge(
+            [],
+            rawEntryCount: 100,
+            deletes: ["cid-hidden-2"],
+            cloudProjectsById: [:]
+        )
+        let afterHiddenFrame = await accumulator.status()
+        XCTAssertEqual(afterHiddenFrame.lastFrameItemCount, 100)
+        XCTAssertNil(afterHiddenFrame.tailSettleDeadline)
+
+        // Tail frame (<100 raw entries) arms tailSettleDeadline.
+        await accumulator.merge(
+            [],
+            rawEntryCount: 42,
+            deletes: ["cid-hidden-3"],
+            cloudProjectsById: [:]
+        )
+        let afterTailFrame = await accumulator.status()
+        XCTAssertEqual(afterTailFrame.lastFrameItemCount, 42)
+        XCTAssertNotNil(afterTailFrame.tailSettleDeadline)
     }
 
     // MARK: - 2. Poisoned Local Cache Self-Healing & Local Project Resolution

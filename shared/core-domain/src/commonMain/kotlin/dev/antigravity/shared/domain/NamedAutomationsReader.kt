@@ -47,7 +47,16 @@ internal class NamedAutomationsReader(
                 (AutomationMentions.speaksOfOne(text) || automations.any { AutomationMentions.isNamed(it, text) })
         }
         // Nobody was asked, so these replies may ask again once the computer is back.
-        if (namesOne && !ask(computer)) lookedAt.update { it + (computer to it[computer].orEmpty() - unseen.keys) }
+        if (!namesOne) return
+        var asked = true
+        try {
+            asked = ask(computer)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            asked = false
+            throw cancelled
+        } finally {
+            if (!asked) lookedAt.update { it + (computer to it[computer].orEmpty() - unseen.keys) }
+        }
     }
 
     private fun isListNewer(readAt: Long?, reply: CascadeStep): Boolean {

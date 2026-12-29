@@ -120,7 +120,7 @@ public struct CascadeChatViewController: View {
     @State private var isCheckingDraftComputer: Bool = false
     @State private var isTurnStopped: Bool = false
     @State private var earlierMessagesTimer = EarlierMessagesTimer()
-    @State private var reconnectingReadSince: Date?
+    @State private var delayedReadSince: Date?
 
     private var activeReadTimeout: Date? {
         store.stepReadTimeoutCascadeId == store.activeCascadeId ? store.stepReadTimeoutSince : nil
@@ -403,7 +403,7 @@ public struct CascadeChatViewController: View {
         return store.isLoadingInitialChat && (!store.isCascadeStreaming || isAwaitingHistoricalPrefix)
     }
 
-    private var floatingHistoryLoadingPillState: (title: String, accessibilityId: String)? {
+    private var floatingHistoryLoadingPillState: CascadeFloatingSyncPillModel? {
         if isPullRefreshing {
             return nil
         }
@@ -417,24 +417,28 @@ public struct CascadeChatViewController: View {
                 || store.activeHistoryPaginationTopState.shouldShowTopLoading) {
             return nil
         }
+        if let since = delayedReadSince, since == activeReadTimeout, !store.displayItems.isEmpty,
+           !isActivelyConnectingForChat, !store.isSendingActiveMessage, store.activeFailedSend == nil {
+            return .init(title: PocketIonWords.slowConnection(lang), accessibilityId: "chat-sync-delayed", canRetryNow: true)
+        }
         // Without a message the page itself waits, with grey bars.
         guard isShowingHistoryLoadPill, !store.displayItems.isEmpty else { return nil }
         if isActivelyConnectingForChat {
-            return (PocketIonComputerWords.connectingTo(activeHostDisplayName, lang), "chat-loading-steps")
+            return .init(title: PocketIonComputerWords.connectingTo(activeHostDisplayName, lang), accessibilityId: "chat-loading-steps")
         }
         if store.isSyncingLatestSteps {
-            return (PocketIonWords.syncing(lang), "chat-syncing-latest-pill")
+            return .init(title: PocketIonWords.syncing(lang), accessibilityId: "chat-syncing-latest-pill")
         }
         if isAwaitingHistoricalPrefix {
-            return (PocketIonWords.gettingEarlier(lang), "chat-loading-steps")
+            return .init(title: PocketIonWords.gettingEarlier(lang), accessibilityId: "chat-loading-steps")
         }
         if CascadeStep.hasUnansweredLatestUserTurn(in: store.activeSteps)
             && !store.isCascadeStreaming
             && !store.isSendingActiveMessage
             && store.isFirstOpenSlowHintVisible(for: store.activeCascadeId) {
-            return (PocketIonWords.slowConnection(lang), "chat-loading-steps")
+            return .init(title: PocketIonWords.slowConnection(lang), accessibilityId: "chat-loading-steps")
         }
-        return (PocketIonWords.syncing(lang), "chat-loading-steps")
+        return .init(title: PocketIonWords.syncing(lang), accessibilityId: "chat-loading-steps")
     }
 
     /// Resolves the unified `HistoryPaginationTopState` for the constant-height top status slot.
@@ -1351,7 +1355,7 @@ public struct CascadeChatViewController: View {
             hasBackgroundTasksLine: effectiveBackgroundCount > 0
         )
         let queuedInlineSlots = isStaticESDDFixtureView ? [] : mappedQueuedInlineSlots()
-        let showsOfflineLine = (isHeaderOffline || (reconnectingReadSince != nil && reconnectingReadSince == activeReadTimeout && store.activeFailedSend == nil))
+        let showsOfflineLine = isHeaderOffline
             && unsentPage == nil && !isStaticESDDFixtureView
         let endsWithMessages = subagentWaitings.isEmpty
             && trailingLiveEntry == nil
@@ -1848,6 +1852,7 @@ public struct CascadeChatViewController: View {
     }
     #endif
 
+    @ViewBuilder
     private func configuredTimelineCellView(
         for entry: ChatTimelineEntry,
         scrollProxy: ScrollViewProxy,
@@ -1855,7 +1860,7 @@ public struct CascadeChatViewController: View {
         hiddenPrefixCount: Int,
         firstRenderedItemId: String?
     ) -> some View {
-        timelineCellView(
+        let base = timelineCellView(
             for: entry,
             scrollProxy: scrollProxy,
             allItemIds: allItemIds,
@@ -1899,7 +1904,11 @@ public struct CascadeChatViewController: View {
         .environment(\.antigravityDuoLayoutProfile, duoLayout)
         .environment(\.appLanguage, lang)
         .environment(pageNow)
-        .knowsCommands(of: store)
+        if entry.needsKnownCommands {
+            base.knowsCommands(of: store)
+        } else {
+            base
+        }
     }
 
     @ViewBuilder
@@ -2663,10 +2672,9 @@ public struct CascadeChatViewController: View {
             hasUnloadedPrefixOnShortList: hasUnloadedServerHistoryPrefix
                 && (!hasReadableBodyInDisplayItems || !isTimelineContentScrollable)
         )
-        let floatingPill = floatingHistoryLoadingPillState
         let activeFloatingPillModel: CascadeFloatingSyncPillModel? =
             (!isStaticESDDFixtureView && !isHeaderOffline && activePendingDraft == nil && !isRetryingLoad)
-                ? floatingPill.map { CascadeFloatingSyncPillModel(title: $0.title, accessibilityId: $0.accessibilityId) }
+                ? floatingHistoryLoadingPillState
                 : nil
         let effectiveTopInset = max(PocketIonSpec.Bar.height, topFloatingChromeHeight)
         let isAskDocked = !isStaticESDDFixtureView && activePendingDraft == nil && isTurnWaitingForApproval
@@ -2686,7 +2694,8 @@ public struct CascadeChatViewController: View {
                             ScrollView {
                                 VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                                     middleWithoutMessages(
-                                        isWaiting: allDisplayItems.isEmpty && isShowingHistoryLoadPill && !isHeaderOffline,
+                                        isWaiting: allDisplayItems.isEmpty && isShowingHistoryLoadPill &&
+                                            !isHeaderOffline && store.stepLoadErrorText == nil,
                                         middleHeight: room.size.height - effectiveTopInset - TopBarPolicy.contentTop() - PocketIonSpacing.s8
                                     )
                                 }
@@ -3325,12 +3334,12 @@ public struct CascadeChatViewController: View {
     private func applyChatLifecycleModifiers<Content: View>(_ content: Content) -> some View {
         content
             .task(id: activeReadTimeout) {
-                reconnectingReadSince = nil
+                delayedReadSince = nil
                 guard let since = activeReadTimeout else { return }
                 do {
                     try await Task.sleep(for: .seconds(max(0, PocketIonSpec.Wait.wayOut + since.timeIntervalSinceNow)))
                     try Task.checkCancellation()
-                    reconnectingReadSince = since
+                    delayedReadSince = since
                 } catch { return }
             }
             .task(id: backgroundProbeKey) {
@@ -3915,7 +3924,9 @@ public struct CascadeChatViewController: View {
         } else if (isWaiting && !isRetryingLoad) || areMessageBarsShowing {
             PocketIonLoadingContent(
                 isLoading: isWaiting && !isRetryingLoad,
-                says: PocketIonComputerWords.connectingTo(store.openConversationComputerName(lang), lang),
+                says: isActivelyConnectingForChat
+                    ? PocketIonComputerWords.connectingTo(store.openConversationComputerName(lang), lang)
+                    : PocketIonWords.syncing(lang),
                 wayOut: (PocketIonWords.retry(lang), {
                     store.askAgainNow()
                     triggerRetryOrReconnect()
@@ -4658,6 +4669,7 @@ private struct CascadeScrollToBottomOverlayHost: ViewModifier {
 struct CascadeFloatingSyncPillModel: Equatable, Sendable {
     let title: String
     let accessibilityId: String
+    var canRetryNow = false
 }
 
 /// What the pill over the chat shows of a wait (`LoadingWait`): nothing, a ring, words, Retry. Its own view, so that a new
@@ -4681,7 +4693,8 @@ struct CascadeFloatingSyncPillHost: View {
 
     /// A picture has no time to wait: it shows the words.
     private var phase: LoadingPhase {
-        isAnimated ? wait.phase : (pill == nil ? .nothing : .says)
+        if pill?.canRetryNow == true { return .wayOut }
+        return isAnimated ? wait.phase : (pill == nil ? .nothing : .says)
     }
 
     var body: some View {
@@ -5467,6 +5480,17 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         captionState: QueuedInlineCaptionState,
         topSpacing: CGFloat
     )
+
+    var needsKnownCommands: Bool {
+        switch self {
+        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, _):
+            return step.type == .userInput
+        case .queuedInlineSection:
+            return true
+        default:
+            return false
+        }
+    }
 
     var id: String {
         switch self {
@@ -6713,7 +6737,6 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                     }
                 }
             } else if shouldSnapToBottomAfterApply {
-                collectionView.layoutIfNeeded()
                 if case .tailAppend = transitionMode, !isRefreshControlSettling {
                     // Defer offset glide to the smooth GPU transition block right after `CATransaction.commit()`.
                 } else if !isRefreshControlSettling || didRequestExplicitScroll {

@@ -28,6 +28,24 @@ public struct ChatDisplayItemsProjection: Sendable {
         self.foldedTimeline = FoldedTimeline(source: displayItems, input: foldInput, preparesEnd: true)
         self.harvestedEmbeds = harvestedEmbeds
     }
+
+    internal init(
+        cascadeId: String,
+        epoch: UInt64,
+        revision: UInt64,
+        canonicalSteps: [CascadeStep],
+        displayItems: [CascadeDisplayItem],
+        foldedTimeline: FoldedTimeline,
+        harvestedEmbeds: [ResolvedEmbedResource]
+    ) {
+        self.cascadeId = cascadeId
+        self.epoch = epoch
+        self.revision = revision
+        self.canonicalSteps = canonicalSteps
+        self.displayItems = displayItems
+        self.foldedTimeline = foldedTimeline
+        self.harvestedEmbeds = harvestedEmbeds
+    }
 }
 
 /// Immutable, precomputed conversation search projection produced off the main actor.
@@ -51,6 +69,7 @@ public actor SessionProjectionEngine {
     private var nextRevision: UInt64 = 0
     private var latestEpochByCascadeId: [String: UInt64] = [:]
     private var latestSearchEpoch: UInt64 = 0
+    private var lastProjection: ChatDisplayItemsProjection?
 
     public init() {}
 
@@ -81,6 +100,20 @@ public actor SessionProjectionEngine {
             resolvedEpoch = advanceEpoch(for: cascadeId)
         }
 
+        if !includeEmbedHarvest,
+           let fast = tryIncrementalTrailingReplyProjection(
+               cascadeId: cascadeId,
+               steps: steps,
+               epoch: resolvedEpoch,
+               foldInput: foldInput
+           ) {
+            if let current = latestEpochByCascadeId[cascadeId], resolvedEpoch < current {
+                return nil
+            }
+            lastProjection = fast
+            return fast
+        }
+
         let canonical = CascadeStep.canonicalizeSteps(steps)
         let displayItems = CascadeDisplayItem.buildDisplayItems(from: canonical)
         let embeds = includeEmbedHarvest ? Self.extractEmbedResources(from: canonical) : []
@@ -91,14 +124,16 @@ public actor SessionProjectionEngine {
 
         // Pre-warm thread-safe Markdown AST cache off-main so scrolling upward through long
         // conversations hits warm AST blocks without cold-parsing on the Main Thread.
-        AntigravityMarkdownParser.prewarmCache(for: canonical)
+        // Live streaming updates (`includeEmbedHarvest == false`) only warm the recent tail so
+        // older already-warmed steps do not contend on the parser cache lock on every chunk.
+        AntigravityMarkdownParser.prewarmCache(for: canonical, maxSteps: includeEmbedHarvest ? 128 : 4)
 
         if let current = latestEpochByCascadeId[cascadeId], resolvedEpoch < current {
             return nil
         }
 
         nextRevision &+= 1
-        return ChatDisplayItemsProjection(
+        let projection = ChatDisplayItemsProjection(
             cascadeId: cascadeId,
             epoch: resolvedEpoch,
             revision: nextRevision,
@@ -106,6 +141,61 @@ public actor SessionProjectionEngine {
             displayItems: displayItems,
             foldInput: foldInput,
             harvestedEmbeds: embeds
+        )
+        lastProjection = projection
+        return projection
+    }
+
+    /// Incremental fast path for live streaming deltas where only the trailing standalone reply grew
+    /// in prose/thinking text. Skips full `canonicalizeSteps`, `buildDisplayItems`, double `TurnFoldPolicy.fold`,
+    /// and 128-step Markdown prewarming, keeping projection latency sub-millisecond so chunks settle
+    /// without piling up back-to-back UI commits.
+    private func tryIncrementalTrailingReplyProjection(
+        cascadeId: String,
+        steps: [CascadeStep],
+        epoch: UInt64,
+        foldInput: TurnFoldInput
+    ) -> ChatDisplayItemsProjection? {
+        guard let previous = lastProjection,
+              previous.cascadeId == cascadeId,
+              !steps.isEmpty,
+              steps.count == previous.canonicalSteps.count,
+              let oldLast = previous.canonicalSteps.last,
+              let newLast = steps.last,
+              (newLast.type == .plannerResponse || newLast.type == .notifyUser),
+              oldLast.stepIndex == newLast.stepIndex,
+              oldLast.type == newLast.type,
+              oldLast.status == newLast.status,
+              oldLast.plannerResponse?.thinkingDurationSeconds == newLast.plannerResponse?.thinkingDurationSeconds,
+              !(oldLast.plannerResponse?.response.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
+              newLast.onlyAddsText(to: oldLast) else {
+            return nil
+        }
+        if steps.count >= 2, previous.canonicalSteps[steps.count - 2].stepIndex >= newLast.stepIndex {
+            return nil
+        }
+        guard steps.dropLast().elementsEqual(previous.canonicalSteps.dropLast()),
+              let updatedFolded = previous.foldedTimeline.updatingTrailingSingleStep(
+                  newLast,
+                  previousSource: previous.displayItems,
+                  input: foldInput
+              ) else {
+            return nil
+        }
+        if let prose = newLast.plannerResponse?.response, !prose.isEmpty {
+            _ = AntigravityMarkdownParser.parse(prose)
+        }
+        var updatedCanonical = previous.canonicalSteps
+        updatedCanonical[updatedCanonical.count - 1] = newLast
+        nextRevision &+= 1
+        return ChatDisplayItemsProjection(
+            cascadeId: cascadeId,
+            epoch: epoch,
+            revision: nextRevision,
+            canonicalSteps: updatedCanonical,
+            displayItems: updatedFolded.source,
+            foldedTimeline: updatedFolded,
+            harvestedEmbeds: []
         )
     }
 
@@ -195,6 +285,7 @@ public actor SessionProjectionEngine {
     /// Clears cached epochs (e.g. on sign-out / disconnect).
     public func reset() {
         latestEpochByCascadeId.removeAll()
+        lastProjection = nil
         latestSearchEpoch &+= 1
     }
 }

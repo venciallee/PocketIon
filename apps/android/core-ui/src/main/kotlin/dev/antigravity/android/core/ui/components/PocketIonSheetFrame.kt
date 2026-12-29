@@ -44,6 +44,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -51,6 +52,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -161,6 +163,7 @@ internal class SheetPlace(
         val prevFull = fullHeightPx
         fullHeightPx = constraints.maxHeight
         if (prevFull > 0 && prevFull != constraints.maxHeight) {
+            // ui-perf-allow: android-sheet-modal-window-or-layout-state (draw-only post-open resize bump; never fires on Frame 0)
             layerGeometryVersion += 1
         }
         val placeable = measurable.measure(constraints)
@@ -173,6 +176,7 @@ internal class SheetPlace(
         val prevSheet = sheetHeightPx
         sheetHeightPx = placeable.height
         if (prevSheet > 0 && prevSheet != placeable.height) {
+            // ui-perf-allow: android-sheet-modal-window-or-layout-state (draw-only post-open resize bump; never fires on Frame 0)
             layerGeometryVersion += 1
         }
         layout(placeable.width, placeable.height) { placeable.place(0, 0) }
@@ -404,6 +408,7 @@ internal fun PocketIonSheetFrame(
         scope.launch { place.dragBy(delta, latestClosesByTouch, latestReducedMotion) }
     }
     val sheetShape = remember(radius) { RoundedCornerShape(topStart = radius, topEnd = radius) }
+    val closeSheetLabel = LocalAppLanguage.current.t("Close sheet", "关闭面板")
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Scrim: always absorbs touches behind the sheet; dismisses only when touches may close it.
@@ -415,10 +420,20 @@ internal fun PocketIonSheetFrame(
                 .clickable(
                     interactionSource = scrimInteractions,
                     indication = null,
+                    onClickLabel = if (closesByTouch) closeSheetLabel else null,
                     onClick = {
                         if (latestClosesByTouch) {
                             scope.launch { place.dismiss(latestReducedMotion, latestOnDismiss) }
                         }
+                    },
+                )
+                .then(
+                    if (closesByTouch) {
+                        Modifier.semantics(mergeDescendants = true) {
+                            contentDescription = closeSheetLabel
+                        }
+                    } else {
+                        Modifier
                     },
                 ),
         )

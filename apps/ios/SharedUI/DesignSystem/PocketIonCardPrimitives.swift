@@ -1162,45 +1162,6 @@ public struct PocketIonDisclosureCard<Header: View, ExpandedContent: View>: View
     }
 }
 
-/// Reusable bottom-gradient fade pill for collapsed multi-line code/command blocks (Board 038 & Board 157:
-/// 3 lines + bottom fade + `"Show all N lines"` pill).
-public struct PocketIonCollapsedCodeFadePill: View {
-    public var title: String
-    public var isExpanded: Bool
-    public var action: () -> Void
-
-    public init(
-        title: String,
-        isExpanded: Bool = false,
-        action: @escaping () -> Void
-    ) {
-        self.title = title
-        self.isExpanded = isExpanded
-        self.action = action
-    }
-
-    public var body: some View {
-        Button {
-            action()
-        } label: {
-            HStack(spacing: PocketIonSpacing.s4) {
-                Text(title)
-                    .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
-                Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .bold))
-            }
-            .foregroundStyle(AntigravityTheme.inkReading)
-            .padding(.horizontal, PocketIonSpacing.s12)
-            .frame(height: 28)
-            .background(Capsule().fill(AntigravityTheme.surfaceWell))
-            .overlay(Capsule().strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1))
-        }
-        .buttonStyle(AntigravityTactileButtonStyle())
-        .accessibilityLabel(title)
-        .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
-    }
-}
-
 // MARK: - 6. State Cards (Board 109)
 
 /// Where a `PocketIonStateCard` stands.

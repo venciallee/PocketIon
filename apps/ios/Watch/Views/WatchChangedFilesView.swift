@@ -147,11 +147,7 @@ private struct WatchChangedFilesContentView: View {
             bottomDock: {
                 if showsCompactReviewBar {
                     if link.isBlockedForApproval {
-                        WatchLockedApprovalDock(
-                            linkState: link,
-                            buttonTitle: "Mark reviewed",
-                            accessibilityId: "watch.changes.acceptAll"
-                        )
+                        WatchLockedApprovalDock(linkState: link)
                     } else {
                         WatchButton(
                             isReviewed ? "Reviewed" : "Mark reviewed",

@@ -3771,6 +3771,7 @@ extension AntigravityRPCClient {
 
     internal actor JetboxSnapshotAccumulator {
         private var byId: [String: CascadeSummary] = [:]
+        private var receivedAnyFrame: Bool = false
         private var finished: Bool = false
         private var recordedError: Error? = nil
         private var lastFrameItemCount: Int = 0
@@ -3779,21 +3780,28 @@ extension AntigravityRPCClient {
 
         func merge(
             _ items: [CascadeSummary],
+            rawEntryCount: Int? = nil,
+            deletes: [String] = [],
             cloudProjectsById: [String: ProjectWorkspace],
             tailSettleWindow: TimeInterval = 0.35
         ) {
-            guard !items.isEmpty else { return }
+            let effectiveRawCount = rawEntryCount ?? items.count
+            guard effectiveRawCount > 0 || !items.isEmpty || !deletes.isEmpty else { return }
             for item in items {
                 AntigravityRPCClient.mergeSummaryEntry(item, into: &byId, cloudProjectsById: cloudProjectsById)
             }
+            for delId in deletes where !delId.isEmpty {
+                byId.removeValue(forKey: delId)
+            }
             let now = Date()
-            lastFrameItemCount = items.count
+            receivedAnyFrame = true
+            lastFrameItemCount = effectiveRawCount
             lastFrameAt = now
-            if items.count >= 100 {
+            if effectiveRawCount >= 100 {
                 tailSettleDeadline = nil
             } else {
-                // Slide the tail settle window on every <100 frame so multi-frame
-                // snapshots with smaller chunk sizes or Relay jitter never truncate early.
+                // Slide the tail settle window on every <100 raw-entry frame so multi-frame
+                // snapshots with hidden/filtered entries or Relay jitter never truncate early.
                 tailSettleDeadline = now.addingTimeInterval(tailSettleWindow)
             }
         }
@@ -3813,7 +3821,7 @@ extension AntigravityRPCClient {
             lastFrameAt: Date?,
             tailSettleDeadline: Date?
         ) {
-            (!byId.isEmpty, finished, recordedError, lastFrameItemCount, lastFrameAt, tailSettleDeadline)
+            (receivedAnyFrame || !byId.isEmpty, finished, recordedError, lastFrameItemCount, lastFrameAt, tailSettleDeadline)
         }
 
         func values() -> [CascadeSummary] {
@@ -3905,15 +3913,20 @@ extension AntigravityRPCClient {
         let readerTask = Task {
             do {
                 for try await event in stream {
-                    let parsed = Self.decodeJetboxSummariesEvent(
+                    let parsed = Self.decodeJetboxSummariesEventDetailed(
                         event,
                         forceCloud: cloud,
                         originInstanceUuid: instanceUuidOverride,
                         originHostName: originHostName,
                         cloudProjectsById: cloudProjectsSnapshot
                     )
-                    if !parsed.upserts.isEmpty {
-                        await accumulator.merge(parsed.upserts, cloudProjectsById: cloudProjectsSnapshot)
+                    if parsed.rawEntryCount > 0 || !parsed.upserts.isEmpty || !parsed.deletes.isEmpty {
+                        await accumulator.merge(
+                            parsed.upserts,
+                            rawEntryCount: parsed.rawEntryCount,
+                            deletes: parsed.deletes,
+                            cloudProjectsById: cloudProjectsSnapshot
+                        )
                     }
                 }
                 await accumulator.markFinished()
@@ -3924,9 +3937,18 @@ extension AntigravityRPCClient {
         defer { readerTask.cancel() }
 
         let fullChunkSettle: TimeInterval = 0.80
-        let deadline = Date().addingTimeInterval(max(0.5, snapshotTimeout))
-        while Date() < deadline {
+        let startedAt = Date()
+        let initialDeadline = startedAt.addingTimeInterval(max(0.5, snapshotTimeout))
+        let streamingCeiling = startedAt.addingTimeInterval(
+            max(max(0.5, snapshotTimeout), channel == .cloudRelay ? 12.0 : 8.0)
+        )
+        while true {
             let st = await accumulator.status()
+            let now = Date()
+            let activeDeadline = st.hasEntries ? streamingCeiling : initialDeadline
+            if now >= activeDeadline {
+                break
+            }
             if st.isFinished {
                 if let err = st.error {
                     if st.hasEntries {
@@ -3937,7 +3959,6 @@ extension AntigravityRPCClient {
                 return JetboxSnapshotOutcome(summaries: await accumulator.values(), status: .complete)
             }
             if st.hasEntries {
-                let now = Date()
                 if let tailDeadline = st.tailSettleDeadline, now >= tailDeadline {
                     return JetboxSnapshotOutcome(summaries: await accumulator.values(), status: .complete)
                 }
@@ -4029,8 +4050,36 @@ extension AntigravityRPCClient {
         cloudProjectsById: [String: ProjectWorkspace] = [:],
         authoritativeAnnotations: Bool = false
     ) -> (upserts: [CascadeSummary], deletes: [String]) {
+        let detailed = decodeJetboxSummariesEventDetailed(
+            event,
+            forceCloud: forceCloud,
+            originInstanceUuid: originInstanceUuid,
+            originHostName: originHostName,
+            cloudProjectsById: cloudProjectsById,
+            authoritativeAnnotations: authoritativeAnnotations
+        )
+        return (detailed.upserts, detailed.deletes)
+    }
+
+    internal static func decodeJetboxSummariesEventDetailed(
+        _ event: [String: JSONValue],
+        forceCloud: Bool = false,
+        originInstanceUuid: String? = nil,
+        originHostName: String? = nil,
+        cloudProjectsById: [String: ProjectWorkspace] = [:],
+        authoritativeAnnotations: Bool = false
+    ) -> (upserts: [CascadeSummary], deletes: [String], rawEntryCount: Int) {
         var upserts: [CascadeSummary] = []
-        let deletes = event["deletes"]?.arrayValue?.compactMap(\.stringValue) ?? []
+        var deletes: [String] = []
+        var seenDeletes = Set<String>()
+        func appendDelete(_ id: String) {
+            guard !id.isEmpty, seenDeletes.insert(id).inserted else { return }
+            deletes.append(id)
+        }
+        for id in (event["removedCascadeIds"]?.arrayValue ?? event["deletes"]?.arrayValue ?? []).compactMap(\.stringValue) {
+            appendDelete(id)
+        }
+        var rawEntryCount = 0
         let allCloudProjects = Array(cloudProjectsById.values)
 
         func finalizeDecodedSummary(_ rawSummary: CascadeSummary) -> CascadeSummary? {
@@ -4061,10 +4110,16 @@ extension AntigravityRPCClient {
         }
 
         if let updatesMap = event["updates"]?.objectValue ?? event["trajectorySummaries"]?.objectValue {
+            rawEntryCount += updatesMap.count
             for (cid, val) in updatesMap {
                 if let obj = val.objectValue,
                    obj["killed"]?.boolValue == true,
                    (obj["status"]?.stringValue ?? "").contains("UNSPECIFIED") {
+                    appendDelete(cid)
+                    continue
+                }
+                if Self.isHiddenInternalSummaryValue(val) {
+                    appendDelete(cid)
                     continue
                 }
                 if let decoded = Self.decodeTrajectorySummaryEntry(
@@ -4078,8 +4133,13 @@ extension AntigravityRPCClient {
                 }
             }
         } else if let summariesArr = event["summaries"]?.arrayValue ?? event["trajectories"]?.arrayValue {
+            rawEntryCount += summariesArr.count
             for val in summariesArr {
                 guard let cid = val.objectValue?["cascadeId"]?.stringValue else { continue }
+                if Self.isHiddenInternalSummaryValue(val) {
+                    appendDelete(cid)
+                    continue
+                }
                 if let decoded = Self.decodeTrajectorySummaryEntry(
                     cascadeId: cid,
                     value: val,
@@ -4091,7 +4151,7 @@ extension AntigravityRPCClient {
                 }
             }
         }
-        return (upserts, deletes)
+        return (upserts, deletes, rawEntryCount)
     }
 
     internal static func extractUnknownProtoFieldName(from message: String) -> String? {

@@ -212,7 +212,7 @@ object AppGraph {
                 }
                 init(ctx)
                 val coordinator = coordinatorInstance ?: return@launch
-                // Hop probing sends two extra small requests after a slow request, so it stays off on Play builds.
+                // Segment diagnostics send up to three extra read-only requests after a slow request, so it stays off on Play builds.
                 coordinator.setRelaySegmentProbeEnabled(
                     detectAndroidDistributionChannel(ctx) != AppDistributionChannel.ANDROID_GOOGLE_PLAY,
                 )

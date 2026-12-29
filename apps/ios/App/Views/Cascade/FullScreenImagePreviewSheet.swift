@@ -4,6 +4,9 @@ import AntigravityData
 import UIKit
 import ImageIO
 #endif
+#if canImport(Photos)
+import Photos
+#endif
 
 // MARK: - Unified Image Preview Model & Cache
 
@@ -1290,11 +1293,13 @@ public struct FullScreenImagePreviewSheet: View {
 
     @Environment(\.appLanguage) private var lang
     @Environment(\.pocketIonToastStore) private var toastStore
+    @Environment(\.openURL) private var openURL
 
     @State private var currentIndex: Int
     #if canImport(UIKit)
     @State private var resolvedImages: [String: UIImage] = [:]
     @State private var shareActivityItems: [Any]? = nil
+    @State private var isSavingImage = false
     #endif
 
     public init(
@@ -1422,6 +1427,13 @@ public struct FullScreenImagePreviewSheet: View {
             #if canImport(UIKit)
             if let image = activeImage {
                 Button {
+                    saveImage(image)
+                } label: {
+                    Label(lang.t("Save image", "保存图片"), systemImage: "square.and.arrow.down")
+                }
+                .disabled(isSavingImage)
+                .accessibilityIdentifier("image-preview-save")
+                Button {
                     UIPasteboard.general.image = image
                     confirmCopy("Image", "图片")
                 } label: {
@@ -1457,6 +1469,54 @@ public struct FullScreenImagePreviewSheet: View {
     private func confirmCopy(_ en: String, _ zh: String) {
         (toastStore ?? store)?.postActionFeedback(.copied(what: en, zh))
     }
+
+    #if canImport(UIKit)
+    private func saveImage(_ image: UIImage) {
+        guard !isSavingImage else { return }
+        isSavingImage = true
+        let feedbackStore = toastStore ?? store
+        Task { @MainActor in
+            defer { isSavingImage = false }
+            #if canImport(Photos)
+            let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+            guard status == .authorized || status == .limited else {
+                feedbackStore?.postActionFeedback(ActionFeedback(
+                    kind: .general,
+                    textEn: "Couldn’t save image · Allow Photos access in Settings",
+                    textZh: "无法保存图片 · 请在“设置”中允许访问照片",
+                    action: ActionFeedbackAction(id: "open_photos_settings", labelEn: "Settings", labelZh: "前往设置"),
+                    tone: .error,
+                    autoDismissMilliseconds: ActionFeedback.autoDismissNoticeMilliseconds
+                )) {
+                    guard let settings = URL(string: UIApplication.openSettingsURLString) else { return }
+                    openURL(settings)
+                }
+                return
+            }
+            do {
+                try await PHPhotoLibrary.shared().performChanges {
+                    PHAssetChangeRequest.creationRequestForAsset(from: image)
+                }
+                feedbackStore?.postActionFeedback(ActionFeedback(
+                    kind: .general,
+                    textEn: "Saved to Photos",
+                    textZh: "已保存到相册",
+                    tone: .success
+                ))
+            } catch {
+                feedbackStore?.postActionFeedback(.failed(
+                    en: PocketIonWords.couldnt("save this picture", .english),
+                    zh: PocketIonWords.couldnt("保存这张图片", .zhHans),
+                    needs: .nothing,
+                    retryActionId: "retry_save_image"
+                )) {
+                    saveImage(image)
+                }
+            }
+            #endif
+        }
+    }
+    #endif
 
     /// The name, then its size, where it is from and how to close it, then a dot for every picture.
     private var caption: some View {
@@ -1679,6 +1739,9 @@ private struct ZoomableImagePageView: View {
         if fullImage == nil, thumbnailImage == nil,
            let cachedThumb = Self.resolveCachedThumbnailImage(item: item) {
             thumbnailImage = cachedThumb
+        }
+        if fullImage == nil, !hasFetchableSource, let thumb = thumbnailImage {
+            onImageResolved(thumb)
         }
         #endif
     }

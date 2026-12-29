@@ -118,7 +118,6 @@ def ctx_menu(plat):
                                             (('ln', 'stop_o', 'amber'), 'Stop', None, None), (('ln', 'archive'), 'Archive', None, None),
                                             (('ln', 'trash', 'coral'), f'<span style="color: {red}">Delete</span>', None, None)])]})
 
-B({'id': 'context-menu', 'name': 'Conversation menu', 'custom': ctx_menu})
 
 B({'id': 'create-project', 'name': 'Create project', 'kind': 'sheet', 'title_text': 'New project', 'plats': ('ios',),
    'sheet': {'top': 150, 'left': 'txt:Cancel', 'right': ''},

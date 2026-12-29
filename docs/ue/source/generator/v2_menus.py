@@ -187,11 +187,12 @@ def and_home_menu():
 
 
 AND = dict(family="Roboto, Inter, system-ui, sans-serif", font_size=16)
-page('v2-ios-menu-chat-light', 'PocketIon v4 · ••• menu grows from the button (light)', ios_chat_menu('light'), W, H, 'light')
-page('v2-ios-menu-chat', 'PocketIon v4 · ••• menu grows from the button', ios_chat_menu('dark'), W, H, 'dark')
-page('v2-ios-menu-home-light', 'PocketIon v4 · Long-press a row → the same menu (light)', ios_home_menu('light'), W, H, 'light')
-page('v2-and-menu-chat', 'PocketIon v4 · Android · ⋮ menu', and_chat_menu(), AW, AH, 'dark', **AND)
-page('v2-and-menu-home', 'PocketIon v4 · Android · Long-press a row → the same menu', and_home_menu(), AW, AH, 'dark', **AND)
+page('v2-ios-chat-menu-light', 'PocketIon v4 · ••• menu grows from the button (light)', ios_chat_menu('light'), W, H, 'light')
+page('v2-ios-chat-menu', 'PocketIon v4 · ••• menu grows from the button', ios_chat_menu('dark'), W, H, 'dark')
+page('v2-ios-context-menu-light', 'PocketIon · Long-press a row → the same menu (light)', ios_home_menu('light'), W, H, 'light')
+page('v2-ios-context-menu', 'PocketIon · Long-press a row → the same menu', ios_home_menu('dark'), W, H, 'dark')
+page('v2-and-chat-menu', 'PocketIon v4 · Android · ⋮ menu', and_chat_menu(), AW, AH, 'dark', **AND)
+page('v2-and-context-menu', 'PocketIon v4 · Android · Long-press a row → the same menu', and_home_menu(), AW, AH, 'dark', **AND)
 
 
 # ---------------------------------------------------------------- spec board

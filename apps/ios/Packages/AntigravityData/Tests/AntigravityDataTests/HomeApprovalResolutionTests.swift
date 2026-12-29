@@ -303,4 +303,190 @@ final class HomeApprovalResolutionTests: XCTestCase {
             "The row then says only that it failed"
         )
     }
+
+    func testHomeBatchApprovalDecisionUsesConversationScopeOnlyForNonHighRiskScopedKinds() {
+        let fileStep = CascadeStep(
+            cascadeId: "cas-scope",
+            stepIndex: 1,
+            type: .codeAction,
+            status: .waiting,
+            requestedInteraction: RequestedInteraction(
+                kind: .filePermission,
+                filePermission: FilePermissionInteractionSpec(absolutePathUri: "file:///Users/dev/app/Main.swift"),
+                rawMemberKey: "filePermission"
+            )
+        )
+        XCTAssertEqual(homeBatchApprovalDecision(for: fileStep, riskLevel: .standard), .allowInConversation)
+        XCTAssertEqual(homeBatchApprovalDecision(for: fileStep, riskLevel: .high), .allowOnce)
+
+        let scopedPerm = CascadeStep(
+            cascadeId: "cas-scope",
+            stepIndex: 2,
+            type: .generic,
+            status: .waiting,
+            requestedInteraction: RequestedInteraction(
+                kind: .permission,
+                permission: PermissionInteractionSpec(
+                    action: "read",
+                    target: "/Users/dev/app",
+                    suggestedPersistPattern: "/Users/dev/app/**",
+                    persistSuggestionType: .suggested
+                ),
+                rawMemberKey: "permission"
+            )
+        )
+        XCTAssertEqual(homeBatchApprovalDecision(for: scopedPerm, riskLevel: .low), .allowInConversation)
+
+        let blockedPerm = CascadeStep(
+            cascadeId: "cas-scope",
+            stepIndex: 3,
+            type: .generic,
+            status: .waiting,
+            requestedInteraction: RequestedInteraction(
+                kind: .permission,
+                permission: PermissionInteractionSpec(
+                    action: "read",
+                    target: "/Users/dev/app",
+                    suggestedPersistPattern: "/Users/dev/app/**",
+                    persistSuggestionType: .blocked
+                ),
+                rawMemberKey: "permission"
+            )
+        )
+        XCTAssertEqual(homeBatchApprovalDecision(for: blockedPerm, riskLevel: .low), .allowOnce)
+
+        let cmdStep = CascadeStep(
+            cascadeId: "cas-scope",
+            stepIndex: 4,
+            type: .runCommand,
+            status: .waiting,
+            requestedInteraction: RequestedInteraction(
+                kind: .runCommand,
+                runCommand: RunCommandInteractionSpec(proposedCommandLine: "git status", cwd: "/Users/dev/app"),
+                rawMemberKey: "runCommand"
+            )
+        )
+        XCTAssertEqual(homeBatchApprovalDecision(for: cmdStep, riskLevel: .low), .allowOnce)
+    }
+
+    func testBatchApproveResolvesAllParallelFilePermissionsInOneTapWithoutFalseNeedsYouZero() async {
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        let cid = "cas-parallel-edits-ios"
+        let parallelSteps: [CascadeStep] = (230...233).map { idx in
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: idx,
+                type: .codeAction,
+                status: .waiting,
+                requestedInteraction: RequestedInteraction(
+                    kind: .filePermission,
+                    filePermission: FilePermissionInteractionSpec(absolutePathUri: "file:///Users/dev/repo/File\(idx).swift"),
+                    rawMemberKey: "filePermission"
+                )
+            )
+        }
+        let summary = CascadeSummary(
+            cascadeId: cid,
+            title: "Parallel edits",
+            projectSlug: "PocketIon",
+            workspaceUri: "file:///Users/dev/repo",
+            branchName: "main",
+            status: .waiting,
+            stepCount: 234,
+            currentStepIndex: 233,
+            totalSteps: 234,
+            updatedAt: Date(),
+            statusSubtitle: "Waiting for approval",
+            isPinned: false,
+            isArchived: false,
+            isUnread: true,
+            modelLabel: "Gemini",
+            pendingWaitingSteps: parallelSteps
+        )
+        store.summaries.append(summary)
+        store.stepsByCascadeId[cid] = parallelSteps
+
+        // Resolving only step 230 must preserve steps 231...233 in WAITING (never falsely clear pendingWaitingSteps).
+        let singleApproved = await store.resolveWaitingApprovalForConversation(cid, allow: true, preferredStepIndex: 230)
+        XCTAssertTrue(singleApproved)
+        let afterSingle = store.summaries.first(where: { $0.cascadeId == cid })
+        XCTAssertEqual(afterSingle?.status, .waiting)
+        XCTAssertEqual(afterSingle?.pendingWaitingSteps.map(\.stepIndex), [231, 232, 233])
+
+        // One tap of Home batch Approve resolves all 3 remaining parallel steps together.
+        guard let remainingSummary = afterSingle else {
+            XCTFail("Expected summary after single approval")
+            return
+        }
+        let items = store.buildBatchApprovalItems(for: [remainingSummary])
+        XCTAssertEqual(items.count, 1)
+        XCTAssertEqual(items[0].pendingSteps.map(\.stepIndex), [231, 232, 233])
+
+        let outcomes = await store.resolveBatchApprovals(items.map { $0.toTarget() }, maxConcurrency: 4)
+        XCTAssertEqual(outcomes[cid], .approved)
+
+        let afterBatch = store.summaries.first(where: { $0.cascadeId == cid })
+        XCTAssertEqual(afterBatch?.status, .inProgress)
+        XCTAssertTrue(afterBatch?.pendingWaitingSteps.isEmpty == true)
+        XCTAssertTrue(store.waitingSteps(forCascadeId: cid).isEmpty)
+    }
+
+    func testBatchApproveSkipsConcurrentQuestionWhileApprovingSiblingFilePermission() async {
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        let cid = "cas-mixed-question-ios"
+        let editStep = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 20,
+            type: .codeAction,
+            status: .waiting,
+            requestedInteraction: RequestedInteraction(
+                kind: .filePermission,
+                filePermission: FilePermissionInteractionSpec(absolutePathUri: "file:///Users/dev/repo/Fix.swift"),
+                rawMemberKey: "filePermission"
+            )
+        )
+        let questionStep = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 21,
+            type: .generic,
+            status: .waiting,
+            requestedInteraction: RequestedInteraction(
+                kind: .askQuestion,
+                askQuestion: AskQuestionInteractionSpec(question: "Choose strategy?", options: ["A", "B"]),
+                rawMemberKey: "askQuestion"
+            )
+        )
+        let summary = CascadeSummary(
+            cascadeId: cid,
+            title: "Mixed parallel",
+            projectSlug: "PocketIon",
+            workspaceUri: "file:///Users/dev/repo",
+            branchName: "main",
+            status: .waiting,
+            stepCount: 22,
+            currentStepIndex: 21,
+            totalSteps: 22,
+            updatedAt: Date(),
+            statusSubtitle: "Waiting for approval",
+            isPinned: false,
+            isArchived: false,
+            isUnread: true,
+            modelLabel: "Gemini",
+            pendingWaitingSteps: [editStep, questionStep]
+        )
+        store.summaries.append(summary)
+        store.stepsByCascadeId[cid] = [editStep, questionStep]
+
+        XCTAssertFalse(store.isWaitingConversationQuestionOnly(summary))
+        let items = store.buildBatchApprovalItems(for: [summary])
+        XCTAssertEqual(items[0].pendingSteps.map(\.stepIndex), [20])
+
+        let outcomes = await store.resolveBatchApprovals(items.map { $0.toTarget() })
+        XCTAssertEqual(outcomes[cid], .skippedQuestion)
+
+        let updated = store.summaries.first(where: { $0.cascadeId == cid })
+        XCTAssertEqual(updated?.status, .waiting)
+        XCTAssertEqual(updated?.pendingWaitingSteps.map(\.stepIndex), [21])
+        XCTAssertTrue(updated.map { store.isWaitingConversationQuestionOnly($0) } == true)
+    }
 }

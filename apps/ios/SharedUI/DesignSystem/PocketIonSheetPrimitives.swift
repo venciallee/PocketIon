@@ -298,55 +298,6 @@ public extension PocketIonSheetHeaderBar where Leading == EmptyView, Trailing ==
     }
 }
 
-/// A sheet as tall as what it shows, up to the full height. While `expandedDetents` is set the sheet uses those
-/// instead, for a state that needs the room (typing, browsing files).
-/// The system insets a sheet below full height and draws it smaller. With `fullHeight` known, content that
-/// almost fills the screen gets the whole page instead.
-/// Let the scrolling content ignore the bottom container inset: its own margin already clears the home indicator.
-public struct PocketIonFittedSheetPresentation: ViewModifier {
-    public var contentHeight: CGFloat
-    public var expandedDetents: Set<PresentationDetent>?
-    public var fullHeight: CGFloat?
-
-    /// The system adds the home indicator's strip to a sheet's height.
-    @State private var homeIndicatorInset: CGFloat = 0
-
-    public init(
-        contentHeight: CGFloat,
-        expandedDetents: Set<PresentationDetent>? = nil,
-        fullHeight: CGFloat? = nil
-    ) {
-        self.contentHeight = contentHeight
-        self.expandedDetents = expandedDetents
-        self.fullHeight = fullHeight
-    }
-
-    private var detents: Set<PresentationDetent> {
-        if let expandedDetents { return expandedDetents }
-        return [
-            Self.detent(contentHeight: contentHeight, homeIndicatorInset: homeIndicatorInset, fullHeight: fullHeight),
-            .large
-        ]
-    }
-
-    /// The height for content as tall as this, down to the screen's edge.
-    static func detent(contentHeight: CGFloat, homeIndicatorInset: CGFloat, fullHeight: CGFloat?) -> PresentationDetent {
-        PocketIonSheetRest.short(content: contentHeight, homeIndicatorInset: homeIndicatorInset, room: fullHeight).detent
-    }
-
-    private static let maxHomeIndicatorInset: CGFloat = 40
-
-    public func body(content: Content) -> some View {
-        content
-            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { inset in
-                // A keyboard counts as an inset too; only the home indicator's strip belongs here.
-                guard expandedDetents == nil, inset <= Self.maxHomeIndicatorInset else { return }
-                homeIndicatorInset = inset
-            }
-            .pocketIonModalSheetPresentation(preset: .custom(detents))
-    }
-}
-
 /// The page colour for a sheet that is a page (Search, New Automation, Edit Automation), glass for every other sheet.
 /// At full height the system draws no glass in light mode but plain white, on which the white groups are lost: there the
 /// sheet has its own colour.

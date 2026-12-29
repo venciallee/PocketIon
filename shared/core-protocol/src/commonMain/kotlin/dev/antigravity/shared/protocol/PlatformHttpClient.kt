@@ -87,6 +87,7 @@ internal class ManagedPlatformHttpClient(
 internal expect fun createManagedPlatformHttpClient(
     endpointHost: String,
     config: TlsEngineConfig,
+    comparison: RelayStopwatch? = null,
 ): ManagedPlatformHttpClient
 
 internal fun createPlatformHttpClient(

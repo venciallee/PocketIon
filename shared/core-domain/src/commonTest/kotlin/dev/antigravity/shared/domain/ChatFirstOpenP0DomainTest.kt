@@ -54,6 +54,66 @@ import kotlin.time.TestTimeSource
  */
 class ChatFirstOpenP0DomainTest {
 
+    @Test
+    fun automaticFollowUpCannotRestartTheFirstPageDeadline() {
+        var now = 0L
+        val owner = FirstPageDeadline()
+        fun read(visit: Long = 1L, retry: Boolean = false, host: String = "a", gen: Long = 1L) =
+            owner.acquire(visit, host, gen, retry) {
+                OperationDeadlineBudget(OperationDeadlineKind.CHAT_FIRST_OPEN, clockMs = { now })
+            }
+        val first = read()
+        now += 5_000
+        assertEquals(2_500L, read().remainingMs())
+        now += 2_500
+        assertTrue(read().isExhausted())
+        val retry = read(retry = true)
+        now += 30_000L
+        assertFalse(read().isExhausted())
+        val manual = read(retry = true)
+        owner.complete(first)
+        assertTrue(manual === read())
+        assertFalse(manual.isExhausted())
+        assertTrue(retry.isExhausted())
+        assertFalse(manual === read(host = "b"))
+        val next = read(visit = 2L)
+        assertFalse(next === read(gen = 2L, visit = 2L))
+    }
+
+    @Test
+    fun emptyChatAutomaticReadCannotStartAnotherWireBudgetButRetryCan() = runTest {
+        withContext(Dispatchers.Default) {
+            val mac = DemoMac()
+            val coordinator = coordinatorFor(mac)
+            try {
+                val id = "demo-first-page"
+                coordinator.recordChatOpenStage(id, "select")
+                coordinator.firstOpenBudgetTotalMsOverrideForTesting = 0
+                val before = mac.stepReads
+                assertTrue(runCatching { coordinator.syncSteps(id, 24, false, DEMO_MAC) }.isFailure)
+                coordinator.firstOpenBudgetTotalMsOverrideForTesting = null
+                assertTrue(runCatching { coordinator.syncSteps(id, 24, false, DEMO_MAC) }.isFailure)
+                assertEquals(before, mac.stepReads)
+                assertNotNull(coordinator.chatState.value.stepLoadErrorText)
+                assertFalse(coordinator.chatState.value.isLoadingSteps)
+                runCatching { coordinator.refreshLatestSteps(id, 24, false, DEMO_MAC) }
+                assertTrue(mac.stepReads > before)
+            } finally {
+                coordinator.close()
+            }
+        }
+    }
+
+    @Test
+    fun reconnectBackfillYieldsButAnApprovalIsStillVerified() {
+        val item = ApprovalCatchUpPlanItem("c", "h", 3, 4, 2, CatchUpReason.STREAM_RECONNECT)
+        assertTrue(item.shouldDefer(foregroundBusy = true, stalled = false, waiting = false))
+        assertTrue(item.shouldDefer(foregroundBusy = false, stalled = true, waiting = false))
+        assertFalse(item.shouldDefer(foregroundBusy = false, stalled = false, waiting = false))
+        assertFalse(item.shouldDefer(foregroundBusy = true, stalled = true, waiting = true))
+        assertFalse(item.copy(priority = 0).shouldDefer(foregroundBusy = true, stalled = true, waiting = false))
+    }
+
     private val json = Json { ignoreUnknownKeys = true }
 
     private fun encodeVarint(value: Int): ByteArray {

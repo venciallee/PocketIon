@@ -1,6 +1,6 @@
 ---
 name: pocketion-reliability-perf
-description: Domain invariants for PocketIon networking, host/session state scoping, retries, message/approval delivery, bounded history paging, and cross-scroll caching.
+description: Domain invariants for PocketIon networking, host/session state scoping, retries, message/approval delivery, bounded history paging, cross-scroll caching, sheets, app shells, launch motion, and streaming UI.
 ---
 
 # PocketIon Reliability & Runtime Performance Invariants
@@ -20,3 +20,10 @@ description: Domain invariants for PocketIon networking, host/session state scop
 - **Cross-Scroll Bounded Caches**: Bound caches by both entry count and total bytes, key by `(scope, contentVersion, theme, fontScale)`, skip oversized multi-MB entries, and wire into memory-pressure trim hooks evicting `preload` entries before `active`/`running`/`unread` entries. On Android/KMP, prefer synchronized `LinkedHashMap(accessOrder = true)` over `android.util.LruCache` so pure JVM/common tests work without Android stubs.
 - **Zero Per-Row Linear Scans & Warm WebView Pools**: Precompute `O(1)` lookup maps outside list item builders; pool inline WebViews with a bounded warm cache (`maxIdle = 4–6`) and defer cold loads while flinging.
 - **Flake-Free Async Tests**: Serialize concurrent per-key writes with monotonic generation checks, guard shared test recorders with `Mutex` / `actor`, and await explicit completion handles rather than fixed sleeps.
+
+## 4. Sheets, Shells, Motion & Release Budgets
+- **No Layout/Geometry State-Write Cascades**: Store layout-measured dimensions in plain fields rather than writing snapshot/`@State` state inside `Modifier.layout` or per-frame geometry callbacks; read streaming step snapshots untracked inside timeline cells instead of broad `@Observable` array subscriptions.
+- **Keep Static/Short Fast Paths on Unified Components**: Render Android modal sheets in-window (never a `ModalBottomSheet` Dialog window), skip `Lazy*`, `Crossfade`, and pull-to-refresh UIKit bridges (`if isEnabled`) on short or non-refreshable sheets.
+- **GPU-Offloaded Large-Surface & Launch Motion**: Drive launch reveals, home scale-ins, and sheet translations via CoreAnimation springs/curves or Compose `graphicsLayer { translationY }`, never main-thread 60/120Hz `CustomAnimation` / `GeometryEffect` or layout `.offset`.
+- **Android Release DEX UI Budget**: Keep every Release `dev.antigravity.android.ui.*` and `dev.antigravity.android.core.ui.*` method `< 8,500` code units (strictly below ART's `10,000` cu JIT/AOT compiler ceiling).
+- **Multi-Round Release Profiling**: Verify perf, sheet, shell, and launch-motion PRs with multi-round Release build profiles (real device or Release APK/iOS build) rather than single-sample Debug runs.

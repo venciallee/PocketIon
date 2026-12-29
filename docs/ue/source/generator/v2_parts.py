@@ -106,5 +106,5 @@ def board():
 
 
 if __name__ == '__main__':
-    page('v2-ds-parts', 'PocketIon v8 · Parts', board(), 1720, 4550, 'dark', bg='#0B0C0E')
+    page('v2-ds-parts', 'PocketIon v8 · Parts', board(), 1720, 5180, 'dark', bg='#0B0C0E')
     print('parts ok')

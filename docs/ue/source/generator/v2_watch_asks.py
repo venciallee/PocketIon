@@ -7,17 +7,28 @@ from v2_watch_kit import *
 
 NAME = 'Add rate limiter'
 ON = lambda: pill('On iPhone', 'phone', True, '#')
-SEE = lambda: pill('On iPhone', 'phone', href='#')
 ANSWER = lambda: pill('Hold to answer', href='v2-watch-voice.dc.html', aria='Answer by voice').replace('padding: 0 8px 0 14px', 'padding: 0 8px 0 12px; letter-spacing: -0.03em')
-WIDE = lambda t='Deny': f'<button style="flex: 1; height: 40px; border-radius: 20px; display: flex; align-items: center; justify-content: center; color: {INK}; {glass("dark")}; {F15}; {B}">{t}</button>'
 head_ = lambda s: f'<span style="{F17}; letter-spacing: -0.025em; {B}">{s}</span>'
 why = lambda s: f'<span style="{F15}; color: {SOFT}; {clamp(3)}">{s}</span>'
-ask = lambda f=0.0: approve(hold(f))
-too_long = lambda: (frame('Upgrade Go', back(), pill('On iPhone', 'phone', True, '#'), words(f'<span style="{F17}; letter-spacing: -0.03em; {B}; white-space: nowrap">Run on Mac mini?</span>{well(LONG, 2)}{soft("6 more lines. Too long here.")}')) + dock(WIDE(), deny=False))
+ask = lambda f=0.0: approve(answers(f))
+too_long = approve_long
 amber = lambda s: status(dot(AMBER, 8), s, AMBER)
-warn = lambda s: f'<span style="display: flex; align-items: center; gap: 5px; {F13}; {B}; color: {CORAL}">{svg("<path d=&quot;M12 4 2.800 20h18.400zM12 10v4.500M12 17.300v.2&quot;/>".replace("&quot;", chr(34)), 13, CORAL, 2.4)}{s}</span>'
-seen = lambda q, w, n=2, extra='': frame(NAME, back(), SEE(), words(head_(q) + well(w, n) + extra)) + dock(hold())
-phone = lambda q, w, deny=True: frame(NAME, back(), ON(), words(head_(q) + why(w))) + (dock(WIDE(), deny=False) if deny else '')
+seen = lambda ask_, w, extra='', **k: ask_page(ask_, well(w), answers(), extra=extra, **k)
+phone = lambda q, w: ask_page(q, why(w), hand_over())
+
+
+def sizes():
+    """The same two asks for every text size and every glass. What goes when room runs out: the name, then lines of the command."""
+    def shot(title, sub, body, mm=46):
+        w, h = GLASS[mm]
+        return (f'<div style="width: {WW}px; flex: none; display: flex; flex-direction: column; gap: 8px"><div style="min-height: 34px; display: flex; flex-direction: column; gap: 1px"><span style="font-size: 13px; font-weight: 700">{title}</span>'
+                f'<span style="font-size: 11.5px; line-height: 1.35; color: {D["sec"]}">{sub}</span></div>{thumb(on_glass(mm, body) if mm < 46 else body, 1, w, h)}</div>')
+    one = [shot('46 mm', 'The usual text', risky()), shot('Text one step up', 'The question stays on one line', larger(risky(q=17.5), 1)), shot('Text two steps up', 'Nothing goes', larger(risky(q=17.5), 2)),
+           shot('42 mm', 'Nothing goes', risky(q=15.4), 42), shot('41 mm', 'Nothing goes', risky(q=14.3), 41), shot('40 mm', 'The name goes', risky(name='', q=12.9), 40)]
+    two = [shot('46 mm', 'Three lines, and how many more', approve_long()), shot('Text one step up', 'Two lines', larger(approve_long(lines=2, more=6), 1)), shot('Text two steps up', 'The name goes', larger(approve_long(lines=2, more=6, name=''), 2)),
+           shot('42 mm', '', approve_long(lines=2, more=6, name=''), 42), shot('41 mm', '', approve_long(lines=2, more=6, name='', q=16), 41), shot('40 mm', 'One line', approve_long(lines=1, more=7, q=15.5), 40)]
+    row_ = lambda x: f'<div style="display: flex; gap: 28px">{"".join(x)}</div>'
+    return f'<div style="display: flex; flex-direction: column; gap: 24px">{row_(one)}{row_(two)}</div>'
 
 
 def opt(t, sub='', on=False, off=False):
@@ -39,7 +50,7 @@ more_q = lambda: frame(NAME, back(), ON(), words(amber('3 questions · 1m') + he
 no_phone = lambda: frame(NAME, back(), circle(iphone_slash(16), 'No iPhone'), words(status(iphone_slash(13), 'Needs iPhone to answer') + head_(Q) + opts(opt('1,000 a second', off=True), opt('200 a second', off=True))))
 
 waiting = lambda: chat(NAME, REVIEW(), amber('Needs approval · 3m'), 'Tests pass. The load test needs your OK.')
-risky = lambda: seen('Run on MacBook Pro?', 'rm -rf build/cache', 3, warn('Deletes files'))
+risky = lambda **k: seen('Run on MacBook Pro?', 'rm -rf build/cache', warn('Deletes files'), **k)
 agent = lambda: chat(NAME, REVIEW(), amber('1 subagent blocked · 2m'), 'The reviewer wants to run the load test.')
 computer = lambda: frame(NAME, back(), REPLY(), words(amber('Needs you · 2m') + say('This one can only be answered on your computer.')))
 past = lambda: frame(NAME, back(), REPLY(), words(step('run', 'You allowed go test · 5m') + say('48 tests pass.') + step('run', 'You denied git push · 2m') + say('I will keep the branch local.')))
@@ -47,9 +58,9 @@ past = lambda: frame(NAME, back(), REPLY(), words(step('run', 'You allowed go te
 if __name__ == '__main__':
     import v2_watch_offline as WO
     from v2_watch_render import shot_, grid
-    IN = [shot_('Waiting', waiting(), 'Review opens the ask'), shot_('The ask', ask(), 'All of it is on the screen'),
-          shot_('It can do damage', risky(), 'One line in coral says how'), shot_('Too long to see', too_long(), 'No Allow here'),
-          shot_('No iPhone', WO.approve_blocked('no_iphone'), 'Locked, and says why'),
+    IN = [shot_('Waiting', waiting(), 'Review opens the ask'), shot_('The ask', ask(), 'Whose, what, the answer'),
+          shot_('It can do damage', risky(), 'One line in coral says how'), shot_('Too long to see', too_long(), 'The way on is the iPhone'),
+          shot_('No iPhone', WO.approve_blocked('no_iphone'), 'Says what is missing, nothing to press'),
           shot_('A subagent waits', agent(), 'Same button, its ask'), shot_('Computer only', computer(), 'Nothing to tap')]
     CAN = [shot_('File', seen('Allow access to this path?', '~/.config/app.yaml')), shot_('Folder', seen('Allow access to this folder?', '~/code/shared-lib')),
            shot_('Web page', seen('Allow fetching this URL?', 'docs.github.com/rest')), shot_('Terminal input', seen('Allow sending terminal input?', 'yes')),
@@ -60,15 +71,18 @@ if __name__ == '__main__':
             shot_('Other permission', phone('Grant permission', 'Use the network'))]
     ASKQ = [shot_('One answer', question(), 'Tap it: sent'), shot_('Tapped', answered(), 'Tick, and the work goes on'), shot_('In your own words', spoken(), 'Hold to answer, let go to send'),
             shot_('No choices', free(), 'Only by voice'), shot_('Pick several', several(), 'On iPhone'), shot_('Several questions', more_q(), 'On iPhone'), shot_('No iPhone', no_phone(), 'Readable, not tappable')]
-    rl = rules([('Allow', 'Only when everything you would be allowing is on the screen, without scrolling. Commands, terminal input, a file or folder, a page to fetch, a download.'),
-                ('On iPhone', 'When part of it is hidden: arguments, a script, a file’s content, what a click will do. Deny is always here.'),
+    rl = rules([('Three things', 'Whose and what, the command, one line of buttons. No control row: Close stands in the corner beside the clock, where the system puts it. It answers nothing, the ask goes on waiting.'),
+                ('One look', 'One set of distances, no tighter one. The question gets a little smaller before it takes a second line, never under 12. When large text or a small Watch leaves too little room, the name goes first. Then lines of the command go, and with them Allow. What it can break never goes.'),
+                ('Buttons', 'Always one line at the bottom, one of them white: Deny and Hold to allow, or Deny and On iPhone. While the way to the computer is broken they give way to one grey line, in Home’s words: No iPhone, No Network, MacBook Pro offline. It turns back by itself.'),
+                ('Allow', 'Only when everything you would be allowing is on the screen, without scrolling. Commands, terminal input, a file or folder, a page to fetch, a download.'),
+                ('On iPhone', 'When part of it is hidden: the end of a command, arguments, a script, a file’s content, what a click will do. The command’s last line says how much: “5 more lines”.'),
                 ('Damage', 'A coral line under the command, in the iPhone’s words: Deletes files, Elevated privileges, Destructive Git action. The hold stays 0.85 s.'),
                 ('Questions', 'One question, one answer, up to four choices: a tap sends it. Taps count 300 ms after the page opens, so a late tap can’t answer. Or hold and say it.'),
                 ('Several', 'More than one answer or more than one question goes to the iPhone. The Watch shows the first one, so you know what it is about.'),
                 ('Old asks', 'Answered elsewhere while you look: the page goes back and the line says so. Nothing late is ever sent.'),
                 ('Afterwards', '“You allowed go test · 5m”, “You denied git push · 2m”: the iPhone’s words, one line, where it happened.')])
-    spec('v2-ds-watch-asks', 'PocketIon v4 · Watch, when it needs you', 'Watch · when it needs you', 'What you can see whole, you can allow. One question, one tap.', 1870,
-         sec('In the conversation', grid(IN)), sec('You can allow it here', grid(CAN)), sec('On iPhone', grid(CANT)), sec('Questions', grid(ASKQ)), sec('Rules', rl))
+    spec('v2-ds-watch-asks', 'PocketIon v4 · Watch, when it needs you', 'Watch · when it needs you', 'What you can see whole, you can allow. One question, one tap.', 2640,
+         sec('In the conversation', grid(IN)), sec('Every text size, every Watch', sizes()), sec('You can allow it here', grid(CAN)), sec('On iPhone', grid(CANT)), sec('Questions', grid(ASKQ)), sec('Rules', rl))
     wpage('v2-watch-question', 'Watch v2 · Question, one answer', question())
     wpage('v2-watch-question-answered', 'Watch v2 · Question, answered', answered())
     wpage('v2-watch-approve-risk', 'Watch v2 · Approve · can do damage', risky())
