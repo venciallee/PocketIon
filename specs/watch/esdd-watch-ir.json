@@ -123,7 +123,7 @@
     {
       "id": "W08_APPROVAL_NOTIFICATION",
       "title": "Watch · 通知（待批准）",
-      "referencePng": "specs/watch/reference/W08_APPROVAL_NOTIFICATION.png",
+      "referencePng": "docs/ue/watch/v2-watch-approve.png",
       "swiftView": "WatchApprovalNotificationView",
       "requiredAccessibilityIds": [
         "watch.nav.back",
@@ -157,7 +157,7 @@
     { "id": "WCLAIM-05", "state": "W05_CHANGED_FILES_COMPACT", "assertion": "Compact changes (<= 5 files AND zero risk items) displays no source code, only A/M/D file rows with one-line summaries and wrist-unlocked Accept all." },
     { "id": "WCLAIM-06", "state": "W06_CHANGED_FILES_GROUPED", "assertion": "Changes with > 5 files OR any risk item display WORTH A LOOK first, fold mechanical edits into GROUPED clusters, hide Accept all, and hand off to iPhone." },
     { "id": "WCLAIM-07", "state": "W07_VOICE_INPUT", "assertion": "Speaking starts where the mic is, so it says whom you speak to: a new task on Home, a reply in a conversation. Letting go sends, sliding off throws it away, and a tap goes on without the finger." },
-    { "id": "WCLAIM-08", "state": "W08_APPROVAL_NOTIFICATION", "assertion": "Approval screen offers Hold to allow gated by watchOS wrist-detection unlock ONLY when isWholeCommand is true and the entire command fits above the bottom dock via ViewThatFits; otherwise omits Hold to allow and promotes On iPhone to white, with Deny navigating to the conversation and Allow returning." }
+    { "id": "WCLAIM-08", "state": "W08_APPROVAL_NOTIFICATION", "assertion": "Approval screen offers Hold to allow gated by watchOS wrist-detection unlock ONLY when isWholeCommand is true and the entire command fits above the bottom dock via ViewThatFits; otherwise On iPhone takes its place, white, with Deny navigating to the conversation and Allow returning." }
   ],
   "testCases": [
     "WTC-01", "WTC-02", "WTC-03", "WTC-04", "WTC-05", "WTC-06",

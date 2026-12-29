@@ -255,17 +255,17 @@ class PickSheetsTest {
     @Test
     fun `New project and its folders are pages of the Project sheet`() {
         showScene(AndroidShowcaseScene.PICK_PROJECT)
-        assertEquals(2, composeRule.windowCount())
+        assertEquals(1, composeRule.windowCount())
 
         composeRule.onNodeWithTag("btn-new-project").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("btn-create-project-submit").assertIsDisplayed()
-        assertEquals("the form is another window", 2, composeRule.windowCount())
+        assertEquals("the form is another window", 1, composeRule.windowCount())
 
         composeRule.onNodeWithTag("btn-browse-folder").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("remote-folder-picker-dialog").assertIsDisplayed()
-        assertEquals("the folders are another window", 2, composeRule.windowCount())
+        assertEquals("the folders are another window", 1, composeRule.windowCount())
 
         Espresso.pressBack()
         composeRule.waitForIdle()
@@ -275,7 +275,7 @@ class PickSheetsTest {
         Espresso.pressBack()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("btn-new-project").assertIsDisplayed()
-        assertEquals(2, composeRule.windowCount())
+        assertEquals(1, composeRule.windowCount())
     }
 
     @Test
@@ -287,7 +287,7 @@ class PickSheetsTest {
         composeRule.onNodeWithTag(row).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("third-party-subscription-sheet").assertIsDisplayed()
-        assertEquals("the explanation is another window", 2, composeRule.windowCount())
+        assertEquals("the explanation is another window", 1, composeRule.windowCount())
 
         composeRule.onNodeWithTag("btn-sheet-back").performClick()
         composeRule.waitForIdle()
@@ -297,7 +297,7 @@ class PickSheetsTest {
         composeRule.onNodeWithTag("btn-view-usage").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("model-usage-page").assertIsDisplayed()
-        assertEquals("Usage is another window", 2, composeRule.windowCount())
+        assertEquals("Usage is another window", 1, composeRule.windowCount())
 
         Espresso.pressBack()
         composeRule.waitForIdle()

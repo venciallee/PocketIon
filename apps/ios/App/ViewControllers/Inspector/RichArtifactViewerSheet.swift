@@ -177,11 +177,17 @@ public struct RichArtifactViewerSheet: View {
         }
     }
 
+    private var isWebArtifact: Bool {
+        guard let kind = artifact?.kind else { return false }
+        return kind == .generativeUIHTML || kind == .urlBookmark
+    }
+
     public var body: some View {
         PocketIonFullScreenFrame(
             title: headerTitle,
             subtitle: headerSubtitle,
             isPushed: isEmbeddedInNavigationStack,
+            standsBelowBar: isWebArtifact,
             // It is opened in a sheet, which closes by a swipe itself.
             swipeToClose: .never,
             closeIdentifier: "btn-artifact-viewer-close",
@@ -364,7 +370,7 @@ public struct RichArtifactViewerSheet: View {
                 .foregroundStyle(AntigravityTheme.inkReading)
             #endif
 
-            HStack(spacing: PocketIonSpacing.s10) {
+            HStack(spacing: PocketIonSpacing.s8) {
                 ArtifactCommentField(example: lang.t("Comment or quote PDF passage…", "评论或引用 PDF 段落…"), text: $commentDraft)
 
                 PocketIonCapsuleButton(
@@ -409,7 +415,7 @@ public struct RichArtifactViewerSheet: View {
             if showRawNotebook {
                 ScrollView {
                     Text(art.content)
-                        .font(.system(size: 12, design: .monospaced))
+                        .pocketIonFont(.monoSmall)
                         .foregroundStyle(AntigravityTheme.inkLabel)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, PocketIonSpacing.s16)
@@ -432,7 +438,8 @@ public struct RichArtifactViewerSheet: View {
                                 VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                                     HStack {
                                         Text(cell.cellType == .code ? "In [\(cell.executionCount.map(String.init) ?? " ")]:" : "Markdown #\(idx + 1)")
-                                            .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                                            .pocketIonFont(.monoSmall)
+                                            .fontWeight(.bold)
                                             .foregroundStyle(AntigravityTheme.inkSecondary)
                                         Spacer()
                                         Button(lang.t("Comment", "评论")) {
@@ -450,10 +457,10 @@ public struct RichArtifactViewerSheet: View {
                                         .foregroundStyle(PocketIonAccentSlot.ionBlue.textColor)
                                     }
                                     Text(cell.source)
-                                        .font(cell.cellType == .code ? .system(size: 12, design: .monospaced) : .system(size: 14))
+                                        .pocketIonFont(cell.cellType == .code ? .monoSmall : .subhead)
                                         .foregroundStyle(AntigravityTheme.inkReading)
                                         .frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(PocketIonSpacing.s10)
+                                        .padding(PocketIonSpacing.s12)
                                         .background(
                                             AntigravityTheme.surfaceCode,
                                             in: RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
@@ -461,11 +468,11 @@ public struct RichArtifactViewerSheet: View {
                                     ForEach(cell.outputs) { out in
                                         if let errVal = out.errorValue {
                                             Text("\(out.errorName ?? lang.t("Error", "错误")): \(errVal)")
-                                                .font(.system(size: 12, design: .monospaced))
+                                                .pocketIonFont(.monoSmall)
                                                 .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                                         } else if let txt = out.text, !txt.isEmpty {
                                             Text(txt)
-                                                .font(.system(size: 12, design: .monospaced))
+                                                .pocketIonFont(.monoSmall)
                                                 .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
                                         }
                                     }
@@ -497,8 +504,8 @@ public struct RichArtifactViewerSheet: View {
             Text(title)
                 .pocketIonFont(.footnoteSemibold, maxPointSize: 16)
                 .foregroundStyle(isSelected ? AntigravityTheme.pillActiveForeground : AntigravityTheme.inkSecondary)
-                .padding(.horizontal, PocketIonSpacing.s14)
-                .frame(height: 30)
+                .padding(.horizontal, PocketIonSpacing.s16)
+                .frame(minHeight: PocketIonSpec.Button.chip)
                 .background(
                     Capsule()
                         .fill(isSelected ? AntigravityTheme.pillActiveBackground : Color.clear)
@@ -612,7 +619,7 @@ public struct RichArtifactViewerSheet: View {
                     }
             )
 
-            HStack(spacing: PocketIonSpacing.s10) {
+            HStack(spacing: PocketIonSpacing.s8) {
                 ArtifactCommentField(example: lang.t("Comment on selected region…", "评论所选区域…"), text: $commentDraft)
 
                 PocketIonCapsuleButton(
@@ -703,18 +710,45 @@ public struct RichArtifactViewerSheet: View {
         let effectiveContent = !art.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? art.content
             : (resolvedResource?.textContent ?? "")
+        let trimmed = effectiveContent.trimmingCharacters(in: .whitespacesAndNewlines)
+        let remoteURL: URL? = {
+            guard let url = URL(string: trimmed),
+                  let scheme = url.scheme?.lowercased(),
+                  (scheme == "https" || scheme == "http"),
+                  url.host?.isEmpty == false else {
+                return nil
+            }
+            return url
+        }()
         return Group {
             if effectiveContent.isEmpty {
                 waitForResource
             } else {
                 #if canImport(WebKit) && canImport(UIKit)
-                SandboxedArtifactWebView(htmlOrUrl: effectiveContent, isDarkMode: colorScheme == .dark)
-                    .padding(.top, TopBarPolicy.contentTop())
-                    .ignoresSafeArea(edges: .bottom)
+                VStack(spacing: 0) {
+                    Rectangle()
+                        .fill(AntigravityTheme.glassHairline)
+                        .frame(height: 1)
+                    SandboxedHTMLWidgetWebView(
+                        htmlContent: remoteURL == nil
+                            ? WrappedEmbedHTMLCache.wrappedDocument(
+                                rawContent: effectiveContent,
+                                isSVG: false,
+                                isDarkMode: colorScheme == .dark,
+                                scaleToFitWidth: false
+                            )
+                            : nil,
+                        remoteURL: remoteURL,
+                        allowInternalScroll: true,
+                        isDarkMode: colorScheme == .dark,
+                        measuredHeight: .constant(0)
+                    )
+                }
+                .ignoresSafeArea(edges: .bottom)
                 #else
                 ScrollView {
                     Text(effectiveContent)
-                        .font(.system(size: 13, design: .monospaced))
+                        .pocketIonFont(.monoRegular)
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .padding(.horizontal, PocketIonSpacing.s16)
                         .padding(.top, TopBarPolicy.contentTop())
@@ -750,7 +784,7 @@ public struct RichArtifactViewerSheet: View {
                     Text(art.artifactPath)
                         .pocketIonFont(.monoSmall, maxPointSize: 14)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .padding(PocketIonSpacing.s10)
+                        .padding(PocketIonSpacing.s12)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
                             AntigravityTheme.surfaceCode,
@@ -809,7 +843,7 @@ private struct ArtifactCommentField: View {
             .pocketIonFont(.subhead, maxPointSize: 17)
             .foregroundStyle(AntigravityTheme.inkReading)
             .tint(AntigravityTheme.accentPeriwinkle)
-            .padding(.horizontal, PocketIonSpacing.s14)
+            .padding(.horizontal, PocketIonSpacing.s16)
             .frame(minHeight: PocketIonMetrics.Button.regularHeight)
             .background(AntigravityTheme.surfaceCard, in: Capsule())
             .overlay(Capsule().strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1))
@@ -834,111 +868,5 @@ private struct PDFKitDocumentContainer: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: PDFView, context: Context) {}
-}
-#endif
-
-#if canImport(WebKit) && canImport(UIKit)
-private struct SandboxedArtifactWebView: UIViewRepresentable {
-    let htmlOrUrl: String
-    let isDarkMode: Bool
-    @Environment(\.openURL) private var openURL
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(onExternalLink: { url in
-            openURL(url)
-        })
-    }
-
-    func makeUIView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
-        let webView = WKWebView(frame: .zero, configuration: config)
-        webView.navigationDelegate = context.coordinator
-        webView.uiDelegate = context.coordinator
-        webView.isOpaque = false
-        webView.backgroundColor = AntigravityTheme.canvasObsidianUIColor
-        webView.scrollView.backgroundColor = .clear
-        loadContent(into: webView, coordinator: context.coordinator)
-        return webView
-    }
-
-    func updateUIView(_ uiView: WKWebView, context: Context) {
-        context.coordinator.onExternalLink = { url in
-            openURL(url)
-        }
-        loadContent(into: uiView, coordinator: context.coordinator)
-    }
-
-    private func loadContent(into webView: WKWebView, coordinator: Coordinator) {
-        let signature = "\(isDarkMode)|\(htmlOrUrl)"
-        guard coordinator.lastLoadedSignature != signature else { return }
-        coordinator.lastLoadedSignature = signature
-        let trimmed = htmlOrUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let url = URL(string: trimmed),
-           let scheme = url.scheme?.lowercased(),
-           (scheme == "https" || scheme == "http"),
-           url.host?.isEmpty == false {
-            coordinator.allowedRemoteURL = url
-            webView.load(URLRequest(url: url))
-        } else {
-            coordinator.allowedRemoteURL = nil
-            let wrapped = AntigravityEmbedHTMLWrapper.wrapHTML(htmlOrUrl, isDarkMode: isDarkMode)
-            webView.loadHTMLString(wrapped, baseURL: URL(string: "https://antigravity.local/"))
-        }
-    }
-
-    @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
-        var lastLoadedSignature: String = ""
-        var allowedRemoteURL: URL? = nil
-        var onExternalLink: @MainActor (URL) -> Void
-
-        init(onExternalLink: @escaping @MainActor (URL) -> Void) {
-            self.onExternalLink = onExternalLink
-        }
-
-        func webView(
-            _ webView: WKWebView,
-            decidePolicyFor navigationAction: WKNavigationAction
-        ) async -> WKNavigationActionPolicy {
-            let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
-            let decision = CloudRelaySignInUXPolicy.decideSandboxedEmbedNavigation(
-                url: navigationAction.request.url,
-                isMainFrame: isMainFrame,
-                isUserLinkTap: navigationAction.navigationType == .linkActivated,
-                allowedRemoteURL: allowedRemoteURL
-            )
-            switch decision {
-            case .allowInWebView:
-                return .allow
-            case .openExternally:
-                if let url = navigationAction.request.url {
-                    onExternalLink(url)
-                }
-                return .cancel
-            case .block:
-                return .cancel
-            }
-        }
-
-        func webView(
-            _ webView: WKWebView,
-            createWebViewWith configuration: WKWebViewConfiguration,
-            for navigationAction: WKNavigationAction,
-            windowFeatures: WKWindowFeatures
-        ) -> WKWebView? {
-            if navigationAction.navigationType == .linkActivated,
-               let url = navigationAction.request.url,
-               CloudRelaySignInUXPolicy.decideSandboxedEmbedNavigation(
-                   url: url,
-                   isMainFrame: true,
-                   isUserLinkTap: true,
-                   allowedRemoteURL: allowedRemoteURL
-               ) == .openExternally {
-                onExternalLink(url)
-            }
-            return nil
-        }
-    }
 }
 #endif

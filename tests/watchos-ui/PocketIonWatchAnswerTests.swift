@@ -155,7 +155,7 @@ final class PocketIonWatchAnswerTests: PocketIonWatchTestCase {
         let reason = element("watch.approval.blockedReason", in: app)
         XCTAssertTrue(reason.waitForExistence(timeout: 8))
         XCTAssertEqual(reason.label, "Sign in on iPhone")
-        XCTAssertFalse(app.buttons["watch.approval.allow"].isEnabled)
+        XCTAssertFalse(app.buttons["watch.approval.allow"].exists)
     }
 
     // MARK: - Without an iPhone

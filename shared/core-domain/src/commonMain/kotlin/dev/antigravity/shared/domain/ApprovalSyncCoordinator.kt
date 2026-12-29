@@ -130,6 +130,10 @@ public data class ApprovalCatchUpPlanItem(
     public val targetApprovalStepIndex: Int? = null,
 )
 
+/** Known approvals and uncertain submissions must still be verified under pressure. */
+internal fun ApprovalCatchUpPlanItem.shouldDefer(foregroundBusy: Boolean, stalled: Boolean, waiting: Boolean): Boolean =
+    priority >= 2 && !waiting && (foregroundBusy || stalled)
+
 /** Per-conversation sync coverage & staleness record for diagnostics and bounded planning. */
 public data class ConversationSyncRecord(
     public val cascadeId: String,

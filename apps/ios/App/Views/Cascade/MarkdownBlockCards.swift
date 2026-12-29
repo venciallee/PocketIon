@@ -217,12 +217,12 @@ internal struct MarkdownDetailsCardView: View {
                             .fixedSize()
                     }
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .bold))
                         .foregroundStyle(AntigravityTheme.inkMuted)
                         .frame(width: 12)
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
                         .animation(AntigravityMotion.chevronRotate(reduceMotion: reduceMotion), value: isExpanded)
-                        .padding(.leading, 6)
+                        .padding(.leading, PocketIonSpacing.s6)
                         .accessibilityHidden(true)
                 }
                 .frame(minHeight: 44)
@@ -235,7 +235,7 @@ internal struct MarkdownDetailsCardView: View {
 
             if isExpanded && !innerBlocks.isEmpty {
                 AnyView(AntigravityMarkdownBlocksView(blocks: innerBlocks, variant: variant, store: store))
-                    .padding(.top, 8)
+                    .padding(.top, PocketIonSpacing.s8)
                     .transition(.opacity)
             }
         }
@@ -251,12 +251,12 @@ private struct MarkdownTonalPill: View {
 
     var body: some View {
         Text(verbatim: title)
-            .font(.system(size: 15, weight: .semibold))
+            .pocketIonFont(.subheadSemibold)
             .foregroundStyle(AntigravityTheme.inkReading)
             .lineLimit(1)
             .fixedSize()
-            .padding(.horizontal, 14)
-            .frame(height: 32)
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .frame(minHeight: PocketIonSpec.Button.chip)
             .background(AntigravityTheme.surfaceTonalButton, in: Capsule())
             .frame(minHeight: 44)
             .contentShape(Rectangle())
@@ -359,7 +359,7 @@ internal struct MarkdownCredentialCardView: View {
                 subtitle: place + " · " + lang.t("Read-only", "只读"),
                 icon: {
                     Image(systemName: "shield.fill")
-                        .font(.system(size: 19))
+                        .font(.system(size: PocketIonMetrics.IconSize.row))
                         .foregroundStyle(PocketIonAccentSlot.amber.glyphColor)
                 },
                 trailing: {}
@@ -373,9 +373,9 @@ internal struct MarkdownCredentialCardView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .padding(.leading, 52)
-                .padding(.trailing, 16)
-                .padding(.bottom, 14)
+                .padding(.leading, MarkdownSurfaceMetrics.separatorInset)
+                .padding(.trailing, PocketIonSpacing.s16)
+                .padding(.bottom, PocketIonSpacing.s16)
             }
         }
         .markdownSurface()
@@ -495,7 +495,7 @@ internal struct MarkdownImageBlockView: View {
     /// Whole and at most as wide as it really is, or filling its place among several.
     @ViewBuilder
     private func picture(_ image: Image, pixelWidth: CGFloat?) -> some View {
-        let shape = RoundedRectangle(cornerRadius: PocketIonRadii.contentSurface, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
         Button {
             openPreview()
         } label: {
@@ -816,7 +816,7 @@ internal struct MarkdownCodeBlockCardView: View {
                     let part = diff.parts[index]
                     selectableText(Text(part.text).lineSpacing(metrics.lineSpacing))
                         .padding(.vertical, metrics.halfLeading)
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, PocketIonSpacing.s16)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(part.kind.tint)
                 }
@@ -846,7 +846,7 @@ internal struct MarkdownCodeBlockCardView: View {
                 }
             }
             .padding(.vertical, metrics.halfLeading)
-            .padding(.horizontal, 16)
+            .padding(.horizontal, PocketIonSpacing.s16)
         }
     }
 
@@ -1224,9 +1224,9 @@ internal struct MarkdownBlockquoteCardView: View {
         VStack(alignment: .leading, spacing: 0) {
             if let alert {
                 let color = Self.slot(for: alert).textColor
-                HStack(spacing: 6) {
+                HStack(spacing: PocketIonSpacing.s6) {
                     Image(systemName: Self.symbol(for: alert))
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
                         .frame(width: 15, height: 15)
                         .accessibilityHidden(true)
                     Text(verbatim: alert.displayTitle)
@@ -1310,14 +1310,14 @@ internal struct MarkdownFootnoteSectionView: View {
     let items: [MarkdownFootnoteItem]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
             Rectangle()
                 .fill(AntigravityTheme.hairlineStrong)
                 .frame(width: 48, height: 1)
-                .padding(.bottom, 8)
+                .padding(.bottom, PocketIonSpacing.s8)
                 .accessibilityHidden(true)
             ForEach(items) { item in
-                HStack(alignment: .top, spacing: 8) {
+                HStack(alignment: .top, spacing: PocketIonSpacing.s8) {
                     Text(verbatim: item.label)
                         .markdownText(.footnote)
                         .monospacedDigit()

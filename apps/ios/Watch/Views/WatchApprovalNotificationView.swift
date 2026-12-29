@@ -9,35 +9,13 @@ import WatchConnectivity
 #endif
 #endif
 
-/// Screen `W08_APPROVAL_NOTIFICATION`: one question, and the way to answer it.
+/// Screen `W08_APPROVAL_NOTIFICATION`: whose and what, the command, and one line of buttons.
 /// `Hold to allow` (`watch.approval.allow`) exists ONLY when BOTH:
 /// (a) the iPhone says that the text is everything that would be allowed (`approval.canAllowOnWatch`), AND
 /// (b) the question, all of the text and what it can break fit above the buttons without scrolling, measured with
 ///     `ViewThatFits(in: .vertical)`.
 public struct WatchApprovalNotificationView: View {
     private enum Decision { case allow, deny }
-
-    /// Where the parts stand. `tight` is for the smallest Watches, and for a command that only then fits whole.
-    private struct Spacing {
-        let top: CGFloat
-        let gap: CGFloat
-        let well: CGFloat
-        let bottom: CGFloat
-        var isTight = false
-
-        /// Any lower, and the round glass cuts the corners of a button.
-        private static let lowest: CGFloat = 11
-
-        /// Pages of words begin a little higher than rows.
-        static let roomy = Spacing(
-            top: WatchVoiceMetrics.wordsY - highest, gap: WatchMetrics.sibling, well: 6, bottom: WatchMetrics.padding
-        )
-        static let tight = Spacing(
-            top: 0, gap: WatchMetrics.pair, well: WatchMetrics.pair, bottom: lowest, isTight: true
-        )
-        /// Right below the control row.
-        static let highest = WatchMetrics.controlRowY + WatchMetrics.control + WatchMetrics.pair
-    }
 
     public let approval: WatchPendingApproval
     public var linkState: WatchLinkState
@@ -51,8 +29,6 @@ public struct WatchApprovalNotificationView: View {
 
     @Environment(\.watchOpenOnPhone) private var environmentOpenOnPhone
     @Environment(\.watchLanguage) private var language
-    /// Only for the look of On iPhone. Whether there is an Allow is up to what fits.
-    @State private var isTooLong = false
     @State private var sending: Decision?
 
     public init(
@@ -99,129 +75,115 @@ public struct WatchApprovalNotificationView: View {
         return nil
     }
 
-    /// White when the only way on is the iPhone: too long, or not a command.
-    private var isPhoneTheWayOn: Bool {
-        !linkState.isBlockedForApproval && (!approval.canAllowOnWatch || isTooLong)
+    private var commandLines: [String] {
+        var lines = approval.commandLine.components(separatedBy: .newlines)
+        while lines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true {
+            lines.removeLast()
+        }
+        return lines
     }
 
-    /// How a command is shown that can't be allowed here. The reason is worth more than another line of it.
-    private enum Cut {
-        case twoLines, oneLine
-
-        var lines: Int { self == .twoLines ? 2 : 1 }
+    private static var closeTop: CGFloat {
+        WatchTypography.isCompactWatch ? 6 : 9
     }
 
-    private func tooLongCaption(_ cut: Cut) -> String {
-        let lines = approval.commandLine
-            .components(separatedBy: .newlines)
-            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-            .count
-        let hidden = lines - cut.lines
-        let tooLong = PocketIonWords.tooLongHere(language)
-        guard hidden > 0, cut == .twoLines else { return tooLong }
-        return PocketIonWords.moreLines(hidden, language) + (language == .english ? " " : "") + tooLong
+    private static var askTop: CGFloat {
+        guard WatchTypography.isCompactWatch else { return 49 }
+        return WatchTypography.screenWidth < 170 ? 42 : 44
     }
 
     public var body: some View {
-        WatchFrame(
-            title: approval.cascadeTitle,
-            scrollable: false,
-            leftControl: {
+        ZStack(alignment: .topLeading) {
+            content
+                .padding(.top, onDismiss == nil ? WatchMetrics.sibling : Self.askTop)
+                // The 0 keeps the page from growing past the glass for a version that isn't shown.
+                .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+                .clipped()
+            if let onDismiss {
                 WatchGlassCircleButton(
-                    systemName: "chevron.left",
-                    accessibilityLabel: PocketIonWords.back(language),
+                    systemName: "xmark",
+                    iconSize: 13,
+                    iconWeight: .semibold,
+                    accessibilityLabel: PocketIonWords.close(language),
                     accessibilityId: "watch.nav.back",
-                    action: { onDismiss?() }
+                    action: onDismiss
                 )
-            },
-            rightControl: {
-                WatchPill(
-                    PocketIonWords.onIPhone(language),
-                    shortTitle: PocketIonWords.onIPhoneShort(language),
-                    systemName: "iphone",
-                    isPrimary: isPhoneTheWayOn,
-                    accessibilityId: "watch.approval.openOnPhone",
-                    action: { (onOpenOnPhone ?? environmentOpenOnPhone)?() }
-                )
-            },
-            bodyContent: {
-                content
-                    // The 0 keeps the page from growing past the glass for a version that isn't shown.
-                    .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
-                    .clipped()
-                    .padding(.top, Spacing.highest - WatchMetrics.contentStartY)
+                .padding(.leading, WatchMetrics.shapeEdge)
+                .padding(.top, Self.closeTop)
             }
-        )
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .watchBackdrop()
+        .ignoresSafeArea(.container, edges: .all)
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.hidden, for: .automatic)
     }
 
     @ViewBuilder
     private var content: some View {
         if linkState.isBlockedForApproval {
-            pages { WatchLockedApprovalDock(linkState: linkState, isTight: $0.isTight) }
+            fittingPages(
+                wholeDock: { WatchLockedApprovalDock(linkState: linkState) },
+                trimmedDock: { WatchLockedApprovalDock(linkState: linkState) }
+            )
         } else if !approval.canAllowOnWatch {
-            pages { _ in denyButton(isFullWidth: true) }
+            fittingPages(
+                wholeDock: { denyAndOnPhone },
+                trimmedDock: { denyAndOnPhone }
+            )
         } else {
             // Everything that would be allowed and what it can break, or no Allow. A page that scrolls never has one.
-            ViewThatFits(in: .vertical) {
-                page(.roomy) { _ in denyAndAllow }
-                    .onAppear { isTooLong = false }
-                page(.tight) { _ in denyAndAllow }
-                    .onAppear { isTooLong = false }
-                page(.roomy, .twoLines) { _ in denyButton(isFullWidth: true) }
-                    .onAppear { isTooLong = true }
-                page(.tight, .twoLines) { _ in denyButton(isFullWidth: true) }
-                    .onAppear { isTooLong = true }
-                page(.tight, .oneLine) { _ in denyButton(isFullWidth: true) }
-                    .onAppear { isTooLong = true }
-                scrollingPage(.twoLines) { _ in denyButton(isFullWidth: true) }
-                    .onAppear { isTooLong = true }
-            }
+            fittingPages(
+                wholeDock: { denyAndAllow },
+                trimmedDock: { denyAndOnPhone }
+            )
         }
     }
 
-    /// All of it is there to read, by scrolling if it must be.
-    private func pages<Dock: View>(@ViewBuilder dock: @escaping (Spacing) -> Dock) -> some View {
+    private func fittingPages<WholeDock: View, TrimmedDock: View>(
+        @ViewBuilder wholeDock: @escaping () -> WholeDock,
+        @ViewBuilder trimmedDock: @escaping () -> TrimmedDock
+    ) -> some View {
         ViewThatFits(in: .vertical) {
-            page(.roomy, dock: dock)
-            page(.tight, dock: dock)
-            scrollingPage(dock: dock)
+            page(showsName: true, shownLines: nil, dock: wholeDock)
+            page(showsName: false, shownLines: nil, dock: wholeDock)
+            page(showsName: true, shownLines: 3, dock: trimmedDock)
+            page(showsName: true, shownLines: 2, dock: trimmedDock)
+            page(showsName: false, shownLines: 2, dock: trimmedDock)
+            page(showsName: true, shownLines: 1, dock: trimmedDock)
+            page(showsName: false, shownLines: 1, dock: trimmedDock)
+            scrollingPage(dock: trimmedDock)
         }
     }
 
     private func page<Dock: View>(
-        _ spacing: Spacing,
-        _ cut: Cut? = nil,
-        @ViewBuilder dock: (Spacing) -> Dock
+        showsName: Bool,
+        shownLines: Int?,
+        @ViewBuilder dock: () -> Dock
     ) -> some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: spacing.gap) {
-                words(spacing, cut)
+            VStack(alignment: .leading, spacing: WatchMetrics.sibling) {
+                words(showsName: showsName, shownLines: shownLines)
                 danger
-                if let cut { tooLongLine(cut) }
             }
-            .padding(.top, spacing.top)
             // Counts when it is measured whether all of it fits above the buttons.
-            Spacer(minLength: WatchMetrics.pair)
-            pinned(spacing) { dock(spacing) }
+            Spacer(minLength: WatchMetrics.sibling)
+            pinned(dock)
         }
     }
 
-    /// For large text: the words move. What it can break stays in sight, above the buttons.
-    private func scrollingPage<Dock: View>(
-        _ cut: Cut? = nil,
-        @ViewBuilder dock: (Spacing) -> Dock
-    ) -> some View {
-        VStack(spacing: WatchMetrics.pair) {
+    /// For very large text: the words move. What it can break and the buttons stay.
+    private func scrollingPage<Dock: View>(@ViewBuilder dock: () -> Dock) -> some View {
+        VStack(spacing: WatchMetrics.sibling) {
             ScrollView {
-                VStack(alignment: .leading, spacing: Spacing.tight.gap) {
-                    words(.tight, cut)
-                    if let cut { tooLongLine(cut) }
+                VStack(alignment: .leading, spacing: WatchMetrics.sibling) {
+                    words(showsName: true, shownLines: nil)
                 }
             }
             .contentMargins(.vertical, 0, for: .scrollContent)
-            VStack(spacing: WatchMetrics.pair) {
+            VStack(spacing: WatchMetrics.sibling) {
                 danger
-                pinned(.tight) { dock(.tight) }
+                pinned(dock)
             }
             // Larger, and nothing would be left of what it is about.
             .dynamicTypeSize(...Self.largestPinnedText)
@@ -230,26 +192,64 @@ public struct WatchApprovalNotificationView: View {
 
     private static let largestPinnedText = DynamicTypeSize.accessibility1
 
-    private func pinned<Dock: View>(_ spacing: Spacing, _ dock: () -> Dock) -> some View {
+    private func pinned<Dock: View>(_ dock: () -> Dock) -> some View {
         dock()
             .frame(maxWidth: .infinity)
             .padding(.horizontal, WatchMetrics.shapeEdge)
-            .padding(.bottom, spacing.bottom)
+            .padding(.bottom, WatchMetrics.padding)
     }
 
     @ViewBuilder
-    private func words(_ spacing: Spacing, _ cut: Cut?) -> some View {
-        WatchAskQuestion(question: approval.question(language), isTight: spacing.isTight)
-            .padding(.horizontal, WatchMetrics.wordEdge)
+    private func words(showsName: Bool, shownLines: Int?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if showsName, !approval.cascadeTitle.isEmpty {
+                Text(approval.cascadeTitle)
+                    .watchFont(.glance, weight: .semibold)
+                    .foregroundStyle(WatchTheme.soft)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("watch.approval.name")
+            }
+            WatchAskQuestion(question: approval.question(language))
+        }
+        .padding(.horizontal, WatchMetrics.wordEdge)
 
-        WatchCodeWell(
-            approval.commandLine,
-            lineLimit: cut?.lines,
-            verticalPadding: spacing.well,
+        commandWell(shownLines: shownLines)
+            .padding(.horizontal, WatchMetrics.shapeEdge)
+    }
+
+    private func commandWell(shownLines: Int?) -> some View {
+        let text: String
+        let lineLimit: Int?
+        let moreLines: String?
+        if let keep = shownLines {
+            let lines = commandLines
+            if lines.count > keep {
+                // A line is a line of the command, not of the glass: a wrapped one counts once and is shown whole.
+                text = lines.prefix(keep).joined(separator: "\n")
+                lineLimit = nil
+                moreLines = PocketIonWords.moreLines(lines.count - keep, language)
+            } else {
+                // One endless line ends in "…" and has no count.
+                text = approval.commandLine
+                lineLimit = keep
+                moreLines = nil
+            }
+        } else {
+            text = approval.commandLine
+            lineLimit = nil
+            moreLines = nil
+        }
+
+        return WatchCodeWell(
+            text,
+            moreLines: moreLines,
+            lineLimit: lineLimit,
+            verticalPadding: WatchMetrics.sibling,
             lineSpacing: 0,
             accessibilityId: "watch.approval.command"
         )
-        .padding(.horizontal, WatchMetrics.shapeEdge)
     }
 
     @ViewBuilder
@@ -270,19 +270,9 @@ public struct WatchApprovalNotificationView: View {
         }
     }
 
-    private func tooLongLine(_ cut: Cut) -> some View {
-        Text(tooLongCaption(cut))
-            .watchFont(.glance)
-            .foregroundStyle(WatchTheme.soft)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, WatchMetrics.wordEdge)
-            .accessibilityIdentifier("watch.approval.tooLongCaption")
-    }
-
     private var denyAndAllow: some View {
         HStack(spacing: WatchMetrics.sibling) {
-            denyButton(isFullWidth: false)
+            denyButton
             WatchHoldToConfirmButton(
                 PocketIonWords.holdToAllow(language),
                 holdDuration: WatchMotion.holdToAllowDuration,
@@ -295,8 +285,17 @@ public struct WatchApprovalNotificationView: View {
         }
     }
 
-    private func denyButton(isFullWidth: Bool) -> some View {
-        WatchDenyButton(isFullWidth: isFullWidth, isSending: sending == .deny, isEnabled: sending != .allow) {
+    private var denyAndOnPhone: some View {
+        HStack(spacing: WatchMetrics.sibling) {
+            denyButton
+            WatchOnIPhoneButton(isEnabled: sending == nil, accessibilityId: "watch.approval.openOnPhone") {
+                (onOpenOnPhone ?? environmentOpenOnPhone)?()
+            }
+        }
+    }
+
+    private var denyButton: some View {
+        WatchDenyButton(isSending: sending == .deny, isEnabled: sending != .allow) {
             Task { await decide(.deny, onDeny) }
         }
     }
@@ -316,25 +315,25 @@ public struct WatchApprovalNotificationView: View {
 /// line, and that line counts when it is measured whether everything fits.
 private struct WatchAskQuestion: View {
     /// 12 pt is the smallest on the smallest Watch.
-    private static let scales: [CGFloat] = [1, WatchTypography.shrink, 0.75]
+    private static let floor: CGFloat = 12
+    @ScaledMetric(relativeTo: .body) private var scaledRead: CGFloat = WatchTypeStyle.read.baseSize(compact: WatchTypography.isCompactWatch)
 
     let question: String
-    /// The first size gives way to what has to be read under it.
-    var isTight = false
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            if !isTight { line(scale: Self.scales[0]).lineLimit(1) }
-            line(scale: Self.scales[1]).lineLimit(1)
-            line(scale: Self.scales[2]).lineLimit(1)
-            line(scale: Self.scales[isTight ? 2 : 0]).fixedSize(horizontal: false, vertical: true)
+            line(size: scaledRead).lineLimit(1)
+            line(size: max(Self.floor, scaledRead * WatchTypography.shrink)).lineLimit(1)
+            line(size: max(Self.floor, scaledRead * 0.75)).lineLimit(1)
+            line(size: Self.floor).lineLimit(1)
+            line(size: scaledRead).fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func line(scale: CGFloat) -> some View {
+    private func line(size: CGFloat) -> some View {
         Text(question)
-            .watchFont(.read, weight: .semibold, scale: scale)
+            .font(.system(size: size, weight: .semibold))
             .foregroundStyle(WatchTheme.ink)
             .accessibilityIdentifier("watch.approval.title")
     }
@@ -412,7 +411,6 @@ public struct WatchApprovalNotificationSceneView: View {
                 WatchApprovalNotificationView(
                     approval: approval,
                     linkState: state.linkState,
-                    onDismiss: onDismiss,
                     onAllow: { await onAllow(approval) },
                     onDeny: { await onDeny(approval) },
                     onOpenOnPhone: onOpenOnPhone

@@ -43,10 +43,9 @@ internal class ReplyType(scale: PocketIonTypographyScale) {
     val fold = body.copy(fontWeight = FontWeight.Medium)
 
     /** A formula on its own line. */
-    val formula = scale.bodyLarge.copy(
+    val formula = scale.titleLarge.copy(
         fontFamily = FontFamily.Serif,
         fontStyle = FontStyle.Italic,
-        fontSize = 20.sp,
         lineHeight = 32.sp,
     ).wholeLines()
 

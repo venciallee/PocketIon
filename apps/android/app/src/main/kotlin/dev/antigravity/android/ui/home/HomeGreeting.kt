@@ -349,9 +349,7 @@ private fun HomeGreetingHeadline(text: String, isShown: Boolean) {
     val style = LocalPocketIonStyle.current
     Text(
         text = text,
-        style = style.typography.headlineMedium.copy(
-            fontSize = 32.sp,
-            lineHeight = 40.sp,
+        style = style.typography.headlineLarge.copy(
             letterSpacing = (-0.01).em,
             fontWeight = FontWeight.Medium,
             lineHeightStyle = WholeLines,

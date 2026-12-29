@@ -323,7 +323,7 @@ public struct PocketIonListRow<Trailing: View>: View {
     }
 
     private var verticalPadding: CGFloat {
-        if isSheetRow || isStacked { return PocketIonSpacing.s10 }
+        if isSheetRow || isStacked { return PocketIonSpacing.s12 }
         guard hasSubtitle else { return PocketIonSpacing.s6 }
         return subtitleLineLimit > 1 ? PocketIonSpacing.s12 : PocketIonSpacing.s8
     }
@@ -367,7 +367,7 @@ public struct PocketIonListRow<Trailing: View>: View {
                     texts
                 }
                 if hasTrailingGroup {
-                    HStack(spacing: showsChevron ? PocketIonSpacing.s14 : PocketIonSpacing.s6) {
+                    HStack(spacing: showsChevron ? PocketIonSpacing.s12 : PocketIonSpacing.s6) {
                         if !valueMayGoBelow { trailingValueText }
                         trailing
                         accessories
@@ -978,7 +978,7 @@ public struct PocketIonStatusChip: View {
                 .foregroundStyle(isOutlinedNeutral ? AntigravityTheme.inkSecondary : slot.textColor)
                 .lineLimit(1)
         }
-        .padding(.horizontal, 9)
+        .padding(.horizontal, PocketIonSpacing.s8)
         .frame(height: 24)
         .background {
             if isOutlinedNeutral {
@@ -1159,45 +1159,6 @@ public struct PocketIonDisclosureCard<Header: View, ExpandedContent: View>: View
             usesSheetNesting ? .sheetNestedGroup : .solidContentCard,
             in: shape
         )
-    }
-}
-
-/// Reusable bottom-gradient fade pill for collapsed multi-line code/command blocks (Board 038 & Board 157:
-/// 3 lines + bottom fade + `"Show all N lines"` pill).
-public struct PocketIonCollapsedCodeFadePill: View {
-    public var title: String
-    public var isExpanded: Bool
-    public var action: () -> Void
-
-    public init(
-        title: String,
-        isExpanded: Bool = false,
-        action: @escaping () -> Void
-    ) {
-        self.title = title
-        self.isExpanded = isExpanded
-        self.action = action
-    }
-
-    public var body: some View {
-        Button {
-            action()
-        } label: {
-            HStack(spacing: PocketIonSpacing.s4) {
-                Text(title)
-                    .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
-                Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 10.5, weight: .bold))
-            }
-            .foregroundStyle(AntigravityTheme.inkReading)
-            .padding(.horizontal, PocketIonSpacing.s12)
-            .frame(height: 28)
-            .background(Capsule().fill(AntigravityTheme.surfaceWell))
-            .overlay(Capsule().strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1))
-        }
-        .buttonStyle(AntigravityTactileButtonStyle())
-        .accessibilityLabel(title)
-        .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
     }
 }
 

@@ -96,6 +96,7 @@ import dev.antigravity.android.core.ui.icons.ReplyGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.shared.markdown.EmbedHtmlWrapper
 import dev.antigravity.shared.markdown.InlineEmbedSizingPolicy
 import dev.antigravity.shared.model.CloudRelayWebNavigationPolicy
 import dev.antigravity.shared.model.UeSpec
@@ -163,216 +164,34 @@ object AndroidInlineEmbedHeightCache {
 
 /**
  * Injects adaptive Light/Dark Antigravity theme CSS variables, responsive viewport meta, and
- * `ResizeObserver` height + fit-to-width layout bridge into agent-generated HTML/SVG widgets
- * (1:1 parity with iOS `AntigravityEmbedHTMLWrapper`).
+ * inline height or full-screen mobile scroll bridges into agent-generated HTML/SVG widgets
+ * (1:1 parity with iOS `AntigravityEmbedHTMLWrapper`, backed by KMP `EmbedHtmlWrapper`).
  */
 object AndroidEmbedHtmlWrapper {
-    private const val BRIDGE_MARKER = "data-agy-theme-bridge"
-
-    fun layoutBridgeScript(scaleToFitWidth: Boolean): String {
-        val fitFlag = if (scaleToFitWidth) "true" else "false"
-        return """
-            (function() {
-              if (window.__agyLayoutBridgeInstalled) return;
-              window.__agyLayoutBridgeInstalled = true;
-              var fitToWidth = $fitFlag;
-              var lastPosted = -1;
-              var lastAppliedScale = 1;
-              var measuring = false;
-              function measureContentSize(root, body, vw) {
-                var cw = Math.max(root.scrollWidth || 0, body.scrollWidth || 0);
-                if (fitToWidth && vw > 0) {
-                  var minLeft = 0;
-                  var maxRight = cw;
-                  var queue = [body];
-                  var visited = 0;
-                  while (queue.length > 0 && visited < 400) {
-                    var el = queue.shift();
-                    visited++;
-                    var cs = window.getComputedStyle(el);
-                    if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
-                    var ox = cs.overflowX;
-                    if (el !== body && (ox === 'auto' || ox === 'scroll' || cs.position === 'fixed')) continue;
-                    if (el !== body) {
-                      var r = el.getBoundingClientRect();
-                      if (r.width > 2 && r.height > 2 && r.left >= -vw && r.right <= vw * 4) {
-                        if (r.left < minLeft) minLeft = r.left;
-                        if (r.right > maxRight) maxRight = r.right;
-                      }
-                    }
-                    var kids = el.children;
-                    if (kids) {
-                      for (var i = 0; i < kids.length; i++) queue.push(kids[i]);
-                    }
-                  }
-                  cw = Math.max(cw, Math.ceil(maxRight - Math.min(0, minLeft)));
-                }
-                var bodyRect = body.getBoundingClientRect();
-                var bodyStyle = window.getComputedStyle(body);
-                var mt = parseFloat(bodyStyle.marginTop) || 0;
-                var mb = parseFloat(bodyStyle.marginBottom) || 0;
-                var pb = parseFloat(bodyStyle.paddingBottom) || 0;
-                var sy = window.scrollY || 0;
-                var ch = Math.max(bodyRect.height + mt + mb, body.offsetHeight + mt + mb);
-                var bKids = body.children;
-                for (var j = 0; j < bKids.length; j++) {
-                  var kr = bKids[j].getBoundingClientRect();
-                  if (kr.height > 0) {
-                    var kcs = window.getComputedStyle(bKids[j]);
-                    var kb = kr.bottom + sy + (parseFloat(kcs.marginBottom) || 0) + pb;
-                    if (kb > ch) ch = kb;
-                  }
-                }
-                if (ch <= 0) {
-                  ch = Math.max(root.scrollHeight || 0, body.scrollHeight || 0);
-                }
-                return { cw: cw, ch: ch };
-              }
-              function postHeight(force) {
-                if (measuring) return;
-                measuring = true;
-                try {
-                  var root = document.documentElement;
-                  var body = document.body;
-                  if (!root || !body) return;
-                  if (fitToWidth && lastAppliedScale !== 1) {
-                    body.style.zoom = '';
-                    lastAppliedScale = 1;
-                  }
-                  var vw = root.clientWidth || window.innerWidth || 0;
-                  var size = measureContentSize(root, body, vw);
-                  var scale = 1;
-                  if (fitToWidth && vw > 0 && size.cw > vw + 2) {
-                    scale = Math.max(0.35, Math.min(1, vw / size.cw));
-                    if (scale < 0.99) {
-                      body.style.zoom = String(scale);
-                      lastAppliedScale = scale;
-                    }
-                  }
-                  var h = Math.ceil(size.ch * scale);
-                  if (h > 0 && (force || Math.abs(h - lastPosted) > 2) && window.__agyEmbedBridge && typeof window.__agyEmbedBridge.postHeight === 'function') {
-                    lastPosted = h;
-                    window.__agyEmbedBridge.postHeight(h);
-                    if (typeof window.__agyEmbedBridge.postPageColor === 'function') {
-                      var none = /^(transparent|rgba\(.*, 0\))$/;
-                      var paint = window.getComputedStyle(body).backgroundColor;
-                      if (!paint || none.test(paint)) paint = window.getComputedStyle(root).backgroundColor;
-                      if (paint && !none.test(paint)) window.__agyEmbedBridge.postPageColor(paint);
-                    }
-                  }
-                } catch (e) {} finally {
-                  measuring = false;
-                }
-              }
-              window.__agyPostHeight = function() { postHeight(true); };
-              window.addEventListener('load', function() { postHeight(false); });
-              window.addEventListener('resize', function() { postHeight(false); });
-              window.addEventListener('orientationchange', function() { postHeight(false); });
-              if (typeof ResizeObserver !== 'undefined') {
-                var ro = new ResizeObserver(function() { postHeight(false); });
-                if (document.body) {
-                  ro.observe(document.body);
-                  postHeight(false);
-                } else {
-                  document.addEventListener('DOMContentLoaded', function() {
-                    if (document.body) ro.observe(document.body);
-                    postHeight(false);
-                  });
-                }
-              } else if (document.readyState !== 'loading') {
-                postHeight(false);
-              }
-              setTimeout(function() { postHeight(false); }, 120);
-              setTimeout(function() { postHeight(false); }, 450);
-            })();
-        """.trimIndent()
+    fun layoutBridgeScript(scaleToFitWidth: Boolean): String = if (scaleToFitWidth) {
+        EmbedHtmlWrapper.inlineLayoutBridgeScript(
+            scaleToFitWidth = true,
+            platform = EmbedHtmlWrapper.Platform.ANDROID,
+        )
+    } else {
+        EmbedHtmlWrapper.fullScreenMobileAdaptScript()
     }
 
-    private fun themeBridgeInjection(isDarkMode: Boolean, scaleToFitWidth: Boolean): String {
-        val background = if (isDarkMode) "#08090A" else "#F4F5F8"
-        val card = if (isDarkMode) "#1B1C1E" else "#FFFFFF"
-        val popover = if (isDarkMode) "#222326" else "#FFFFFF"
-        val foreground = if (isDarkMode) "#F0F1F4" else "#111318"
-        val primary = if (isDarkMode) "#6EA4FF" else "#2F66E8"
-        val primaryForeground = if (isDarkMode) "#08090A" else "#FFFFFF"
-        val secondary = if (isDarkMode) "#1D1E20" else "#E6E9F2"
-        val secondaryForeground = if (isDarkMode) "#E0E2E8" else "#1E46A8"
-        val muted = if (isDarkMode) "#1D1E20" else "#EEF0F6"
-        val mutedForeground = if (isDarkMode) "#969CA8" else "#5B6170"
-        val destructive = if (isDarkMode) "#F87171" else "#CF372E"
-        val border = if (isDarkMode) "rgba(255,255,255,0.08)" else "rgba(0,0,0,0.08)"
-        val input = if (isDarkMode) "rgba(255,255,255,0.12)" else "rgba(0,0,0,0.12)"
-        val colorSchemeCss = if (isDarkMode) "dark" else "light"
-        val overflowXRule = if (scaleToFitWidth) "hidden" else "auto"
-        val layoutBridge = layoutBridgeScript(scaleToFitWidth)
+    fun wrapHtml(rawHtml: String, isDarkMode: Boolean, scaleToFitWidth: Boolean = false): String =
+        EmbedHtmlWrapper.wrapHtml(
+            rawHtml = rawHtml,
+            isDarkMode = isDarkMode,
+            scaleToFitWidth = scaleToFitWidth,
+            platform = EmbedHtmlWrapper.Platform.ANDROID,
+        )
 
-        return """
-            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=3.0">
-            <style $BRIDGE_MARKER="$colorSchemeCss">
-              :root {
-                --background: $background;
-                --card: $card;
-                --card-foreground: $foreground;
-                --popover: $popover;
-                --popover-foreground: $foreground;
-                --foreground: $foreground;
-                --primary: $primary;
-                --primary-foreground: $primaryForeground;
-                --secondary: $secondary;
-                --secondary-foreground: $secondaryForeground;
-                --muted: $muted;
-                --muted-foreground: $mutedForeground;
-                --accent: $secondary;
-                --accent-foreground: $foreground;
-                --destructive: $destructive;
-                --border: $border;
-                --input: $input;
-                --ring: $primary;
-                color-scheme: $colorSchemeCss;
-              }
-              html, body {
-                margin: 0;
-                padding: 0;
-                background: var(--background);
-                color: var(--foreground);
-                font-family: -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
-                max-width: 100%;
-                overflow-x: $overflowXRule;
-              }
-              svg, img, canvas { max-width: 100%; height: auto; }
-            </style>
-            <script>
-              $layoutBridge
-            </script>
-        """.trimIndent()
-    }
-
-    fun wrapHtml(rawHtml: String, isDarkMode: Boolean, scaleToFitWidth: Boolean = false): String {
-        if (rawHtml.contains(BRIDGE_MARKER)) return rawHtml
-        val injection = themeBridgeInjection(isDarkMode, scaleToFitWidth)
-        val headIdx = rawHtml.indexOf("<head>", ignoreCase = true)
-        if (headIdx >= 0) {
-            val insertAt = headIdx + "<head>".length
-            return rawHtml.substring(0, insertAt) + "\n" + injection + "\n" + rawHtml.substring(insertAt)
-        }
-        if (rawHtml.contains("<html", ignoreCase = true)) {
-            return "$injection\n$rawHtml"
-        }
-        return "<!doctype html><html><head><meta charset=\"utf-8\">$injection</head><body>$rawHtml</body></html>"
-    }
-
-    fun wrapSvg(rawSvg: String, isDarkMode: Boolean, scaleToFitWidth: Boolean = false): String {
-        val injection = themeBridgeInjection(isDarkMode, scaleToFitWidth)
-        return """
-            <!doctype html>
-            <html>
-            <head><meta charset="utf-8">$injection</head>
-            <body style="display:flex;justify-content:center;align-items:center;padding:12px;box-sizing:border-box;">
-              $rawSvg
-            </body>
-            </html>
-        """.trimIndent()
-    }
+    fun wrapSvg(rawSvg: String, isDarkMode: Boolean, scaleToFitWidth: Boolean = false): String =
+        EmbedHtmlWrapper.wrapSvg(
+            rawSvg = rawSvg,
+            isDarkMode = isDarkMode,
+            scaleToFitWidth = scaleToFitWidth,
+            platform = EmbedHtmlWrapper.Platform.ANDROID,
+        )
 }
 
 private val opaqueRgb = Regex("rgba?\\((\\d{1,3}), ?(\\d{1,3}), ?(\\d{1,3})(?:, ?1(?:\\.0)?)?\\)")
@@ -629,7 +448,7 @@ fun SandboxedHtmlWidgetWebView(
     var pooledEntryRef by remember { mutableStateOf<AndroidInlineWebViewPool.PooledEntry?>(null) }
     var standaloneWebViewRef by remember { mutableStateOf<WebView?>(null) }
     val signature = remember(htmlContent, remoteUrl, isDarkMode) {
-        "$isDarkMode|${htmlContent.orEmpty().length}|${htmlContent.orEmpty().hashCode()}|${remoteUrl.orEmpty()}"
+        "$isDarkMode|${EmbedHtmlWrapper.contentFingerprint(htmlContent)}|${remoteUrl.orEmpty()}"
     }
     val surfaceBgColor = style.colors.canvasObsidian.toArgb()
     var lastLoadedSignature by remember { mutableStateOf("") }
@@ -698,7 +517,7 @@ fun SandboxedHtmlWidgetWebView(
                     // A page as high as the window (100vh) would be 0 high if the height wrapped its content.
                     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                     setBackgroundColor(surfaceBgColor)
-                    overScrollMode = View.OVER_SCROLL_NEVER
+                    overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
                     isVerticalScrollBarEnabled = true
                     isHorizontalScrollBarEnabled = true
                     isNestedScrollingEnabled = true
@@ -719,6 +538,13 @@ fun SandboxedHtmlWidgetWebView(
                     }
                     runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(this, false) }
                     webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            super.onPageFinished(view, url)
+                            if (view != null && url != "about:blank") {
+                                view.evaluateJavascript(EmbedHtmlWrapper.fullScreenMobileAdaptScript(), null)
+                            }
+                        }
+
                         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                             val url = request?.url?.toString()
                             return when (
@@ -1033,9 +859,9 @@ internal fun SandboxedAudioPreviewRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = ReplyContentMetrics.RowHeight)
-                .padding(start = 10.dp, end = ReplyContentMetrics.SurfacePadding),
+                .padding(start = style.spacing.s12, end = ReplyContentMetrics.SurfacePadding),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(style.spacing.s12),
         ) {
             Box(
                 modifier = Modifier
@@ -1171,12 +997,12 @@ fun SandboxedPdfPreviewView(
         }
         renderedPages.isEmpty() -> {
             Box(
-                modifier = modifier.fillMaxWidth().padding(16.dp),
+                modifier = modifier.fillMaxWidth().padding(style.spacing.s16),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = UeWords.couldnt(tr("open the PDF", "打开 PDF"), LocalAppLanguage.current),
-                    style = style.typography.secondary,
+                    style = style.typography.bodyMedium,
                     color = colors.inkSecondary,
                 )
             }
@@ -1184,7 +1010,7 @@ fun SandboxedPdfPreviewView(
         else -> {
             Column(
                 modifier = modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(style.spacing.s8),
             ) {
                 if (totalPages > renderedPages.size) {
                     Text(
@@ -1194,7 +1020,7 @@ fun SandboxedPdfPreviewView(
                         ),
                         style = style.typography.bodySmall,
                         color = colors.inkMuted,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = style.spacing.s12, vertical = style.spacing.s4),
                     )
                 }
                 renderedPages.forEachIndexed { idx, bitmap ->
@@ -1204,7 +1030,7 @@ fun SandboxedPdfPreviewView(
                         contentScale = ContentScale.FillWidth,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(style.radii.sm8))
                             .background(Color.White),
                     )
                 }
@@ -1380,7 +1206,7 @@ internal fun ProgressiveCodePreviewBox(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(14.dp)
+                    .padding(style.spacing.s16)
                     .semantics { contentDescription = loading },
             ) {
                 PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
@@ -1396,7 +1222,7 @@ internal fun ProgressiveCodePreviewBox(
             ) {
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(12.dp),
+                    contentPadding = PaddingValues(style.spacing.s12),
                 ) {
                     itemsIndexed(
                         items = visibleBlocks,
@@ -1404,9 +1230,7 @@ internal fun ProgressiveCodePreviewBox(
                     ) { _, block ->
                         Text(
                             text = block,
-                            style = style.typography.mono.copy(
-                                fontSize = 12.sp,
-                            ),
+                            style = style.typography.mono12,
                             color = colors.inkReading,
                             softWrap = false,
                             modifier = Modifier
@@ -1424,13 +1248,13 @@ internal fun ProgressiveCodePreviewBox(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(colors.surfaceObsidian)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                    .padding(horizontal = style.spacing.s12, vertical = style.spacing.s8),
+                verticalArrangement = Arrangement.spacedBy(style.spacing.s6),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
                 ) {
                     Text(
                         text = if (hasMoreRemoteBytes) {
@@ -1444,7 +1268,7 @@ internal fun ProgressiveCodePreviewBox(
                                 "已显示 $displayedLineCount / $totalLines 行",
                             )
                         },
-                        style = style.typography.mono.copy(fontSize = 11.sp),
+                        style = style.typography.mono12,
                         color = colors.inkSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

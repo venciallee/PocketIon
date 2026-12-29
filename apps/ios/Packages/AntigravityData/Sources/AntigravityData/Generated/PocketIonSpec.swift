@@ -755,7 +755,7 @@ public enum PocketIonWords {
     public static func online(_ language: AppLanguage) -> String { language.t("Online", "在线") }
     /// It can’t. Not: Disconnected, Unavailable
     public static func offline(_ language: AppLanguage) -> String { language.t("Offline", "离线") }
-    /// Reached, getting what is new, for more than 2 s. Not: Loading, Refreshing
+    /// Reached, getting what is new, including the first messages, for more than 2 s. Not: Loading, Refreshing
     public static func syncing(_ language: AppLanguage) -> String { language.t("Syncing", "正在同步") }
     /// Behind for 10 s, and the last check failed. Not: Sync delayed, Degraded, Stale
     public static func delayed(_ language: AppLanguage) -> String { language.t("Delayed", "同步延迟") }
@@ -859,7 +859,7 @@ public enum PocketIonWords {
     public static func earlierMessages(_ language: AppLanguage) -> String { language.t("Earlier messages", "更早消息") }
     /// On top of a conversation, while they come, for more than 2 s. Not: Loading earlier messages
     public static func gettingEarlier(_ language: AppLanguage) -> String { language.t("Getting earlier messages", "正在获取更早消息") }
-    /// On top of a conversation, while they come, for more than 10 s. Not: Slow network
+    /// On top of a conversation after 10 s with stored messages and a delayed read. Keep Retry available while online. Not: Slow network
     public static func slowConnection(_ language: AppLanguage) -> String { language.t("Slow connection", "网络较慢") }
     /// On top of a conversation, when they didn’t come. With Retry. Not: Retry loading earlier messages
     public static func couldntLoadEarlier(_ language: AppLanguage) -> String { language.t("Couldn’t load earlier messages", "无法加载更早消息") }
@@ -1037,8 +1037,6 @@ public enum PocketIonWords {
     public static func codeBlock(_ language: AppLanguage) -> String { language.t("Code block", "代码块") }
     /// A question the iPhone can’t answer either. Not: Unsupported
     public static func onlyOnComputer(_ language: AppLanguage) -> String { language.t("This one can only be answered on your computer.", "这个只能在电脑上回答。") }
-    /// A command that doesn’t fit whole, so the Watch doesn’t allow it. Not: Truncated
-    public static func tooLongHere(_ language: AppLanguage) -> String { language.t("Too long here.", "在这里放不下。") }
     /// Over the system’s dictation, without an iPhone. Not: Dictate a prompt
     public static func sayWhat(_ language: AppLanguage) -> String { language.t("Say what the agent should do.", "说说要让 Agent 做什么。") }
     /// PocketIon may not record. Not: Permission denied
@@ -1260,7 +1258,7 @@ public enum PocketIonWords {
     public static func subagentsNeedApproval(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) subagent needs approval" : "\(count) subagents need approval", "\(count) 个子 Agent 需要确认") }
     public static func addToMessage(_ count: Int, _ language: AppLanguage) -> String { language.t("Add \(count) to message", "添加 \(count) 项到消息") }
     public static func finishedCount(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) done", "\(count) 项已完成") }
-    public static func moreLines(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) more line." : "\(count) more lines.", "还有 \(count) 行。") }
+    public static func moreLines(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) more line" : "\(count) more lines", "还有 \(count) 行") }
     public static func words(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) word" : "\(count) words", "\(count) 字") }
     public static func moreOnIPhone(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) more on iPhone", "iPhone 上还有 \(count) 条") }
     public static func moreWaiting(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) more waiting", "还有 \(count) 个等待确认") }
@@ -1288,7 +1286,7 @@ public enum PocketIonWords {
     public static func isOffline(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) is offline", "\(what) 已离线") }
     /// A search without results. Not: No results
     public static func noMatches(_ what: String, _ language: AppLanguage) -> String { language.t("No matches for “\(what)”", "没有找到“\(what)”") }
-    /// The second line when it is there but nothing came back. what: its name. Not: Host didn’t answer, Request timed out
+    /// The second line when it is there but nothing came back. In an empty chat show the failed read with Retry. what: its name. Not: Host didn’t answer, Request timed out
     public static func didntAnswer(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) didn’t answer.", "\(what) 没有回应。") }
     /// The second line when something came back that the app can’t use. what: its name. Not: HTTP 500, what the computer wrote
     public static func answeredWithError(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) answered with an error.", "\(what) 返回了错误。") }
@@ -1304,7 +1302,7 @@ public enum PocketIonWords {
     public static func lastSeen(_ what: String, _ language: AppLanguage) -> String { language.t("Last seen \(what)", "\(spaced(what, before: false, after: true))在线") }
     /// The toast after a tap that copies. what: Path · 路径. Not: Copied to clipboard
     public static func copied(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) copied", "已复制\(spaced(what, before: true, after: false))") }
-    /// Under grey bars or a ring, after 2 s. what: the computer’s name. Not: Loading, Please wait
+    /// Under grey bars or a ring, after 2 s. In chat only while connecting. what: the computer’s name. Not: Loading, Please wait
     public static func connectingTo(_ what: String, _ language: AppLanguage) -> String { language.t("Connecting to \(what)", "正在连接 \(what)") }
     /// The question before a pairing link that was opened outside the app connects. what: the real address in the link, never the name it gives itself. Not: Pair with this host?
     public static func connectToAddress(_ what: String, _ language: AppLanguage) -> String { language.t("Connect to \(what)?", "连接 \(what)？") }

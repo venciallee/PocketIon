@@ -10360,8 +10360,156 @@ class CoreDomainStoreTest {
             coordinator.syncState.value.hasIncompleteSummarySync,
             "Healthy-stream Jetbox-skipped refresh must not stick hasIncompleteSummarySync=true",
         )
+
+        // 5. Explicit user-initiated Retry/pull-to-refresh (`userInitiated = true`, `includeJetboxSnapshot = null`)
+        //    must still fetch an authoritative Jetbox snapshot even when the summary push stream is healthy.
+        val userRetryResult = coordinator.refreshWorkspacesAndSummaries(
+            hostScope = AgentsHostFilterScope.LocalHost(id = instanceUuid, name = hostName),
+            skipRelayListRefresh = true,
+            includeJetboxSnapshot = null,
+            userInitiated = true,
+        )
+        assertTrue(
+            userRetryResult.effectiveAuthoritativeSummaryInstanceUuids().contains(instanceUuid),
+            "User-initiated Retry must fetch authoritative Jetbox snapshot even with healthy stream",
+        )
+
         coordinator.conversationSyncStore.healthySummaryStreamTargetsOverrideForTesting = null
         coordinator.close()
+        }
+    }
+
+    @Test
+    fun testStaleCachedHiddenWorkflowRowsEvictedByNonAuthoritativeSyncAndStream() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostId = "mac-wf-evict-01"
+            val hostName = "dev-workstation-evict"
+            val storage = InMemoryProjectionStorage()
+            val workspaceUri = "file:///Users/dev/sample-repo"
+            val visibleKeep = CascadeSummary(
+                cascadeId = "cas-visible-keep",
+                title = "Real Feature Chat",
+                projectSlug = "sample-repo",
+                workspaceUri = workspaceUri,
+                branchName = "main",
+                status = CortexStepStatus.DONE,
+                stepCount = 8,
+                updatedAtEpochMs = 1_740_000_900_000L,
+                originInstanceUuid = hostId,
+                originHostName = hostName,
+            )
+            val olderVisibleKeep = CascadeSummary(
+                cascadeId = "cas-older-visible-keep",
+                title = "Older Real Chat",
+                projectSlug = "sample-repo",
+                workspaceUri = workspaceUri,
+                branchName = "main",
+                status = CortexStepStatus.DONE,
+                stepCount = 6,
+                updatedAtEpochMs = 1_740_000_100_000L,
+                originInstanceUuid = hostId,
+                originHostName = hostName,
+            )
+            val staleWorkflowGact = CascadeSummary(
+                cascadeId = "cas-stale-workflow-gact",
+                title = "RedTeam Audit Template",
+                projectSlug = "sample-repo",
+                workspaceUri = workspaceUri,
+                branchName = "main",
+                status = CortexStepStatus.DONE,
+                stepCount = 4,
+                updatedAtEpochMs = 1_740_000_800_000L,
+                originInstanceUuid = hostId,
+                originHostName = hostName,
+            )
+            val staleWorkflowStream = CascadeSummary(
+                cascadeId = "cas-stale-workflow-stream",
+                title = "Judge Benchmark Template",
+                projectSlug = "sample-repo",
+                workspaceUri = workspaceUri,
+                branchName = "main",
+                status = CortexStepStatus.DONE,
+                stepCount = 4,
+                updatedAtEpochMs = 1_740_000_700_000L,
+                originInstanceUuid = hostId,
+                originHostName = hostName,
+            )
+            storage.saveHostShards(
+                listOf(
+                    HostProjectionShard(
+                        hostKey = "host:$hostId",
+                        instanceId = hostId,
+                        hostname = hostName,
+                        isCloud = false,
+                        summaries = listOf(visibleKeep, olderVisibleKeep, staleWorkflowGact, staleWorkflowStream),
+                        projects = emptyList(),
+                        updatedAtEpochMs = 1_740_000_900_000L,
+                    ),
+                ),
+            )
+
+            val mockEngine = MockEngine { request ->
+                val path = request.url.encodedPath
+                when {
+                    path.endsWith("/GetWorkspaceInfos") -> respond(
+                        content = """{"workspaceInfos":[{"workspaceUri":"$workspaceUri","gitBranch":"main"}]}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.endsWith("/GetAllCascadeTrajectories") -> respond(
+                        content = """{"trajectorySummaries":{"cas-visible-keep":{"summary":"Real Feature Chat","stepCount":8,"status":"CASCADE_RUN_STATUS_IDLE","workspaces":[{"workspaceFolderAbsoluteUri":"$workspaceUri"}]},"cas-stale-workflow-gact":{"summary":"RedTeam Audit Template","stepCount":4,"status":"CASCADE_RUN_STATUS_IDLE","trajectoryMetadata":{"sourceMetadata":{"hideFromConversationList":true},"interactionMode":"INTERACTION_MODE_NON_INTERACTIVE"}}}}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    else -> respond("{}", HttpStatusCode.NotFound)
+                }
+            }
+            val host = RemoteHostInstance(
+                instanceId = hostId,
+                hostname = hostName,
+                channel = RemoteConnectionChannel.DIRECT_HOST,
+                endpointUrl = "http://127.0.0.1:41997",
+            )
+            val client = AntigravityKmpRpcClient(
+                host = host,
+                csrfToken = "test-csrf",
+                httpClientOverride = HttpClient(mockEngine),
+            )
+            val store = ConversationSyncStore(
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+                projectionStorage = storage,
+            )
+            store.hydrateFromCache()
+            assertEquals(4, store.state.value.summaries.size)
+
+            // 1. Even with includeJetboxSnapshot = false (non-authoritative), hiddenCascadeIds from GACT
+            //    must evict stale cached workflow rows while preserving older visible chats.
+            store.refreshWorkspacesAndSummaries(
+                client = client,
+                host = host,
+                includeJetboxSnapshot = false,
+            )
+            val afterGactIds = store.state.value.summaries.map { it.cascadeId }.toSet()
+            assertTrue("cas-visible-keep" in afterGactIds)
+            assertTrue("cas-older-visible-keep" in afterGactIds, "Older visible chat must not be wiped by non-authoritative GACT sync")
+            assertFalse("cas-stale-workflow-gact" in afterGactIds, "Hidden workflow ID from GACT must be evicted immediately")
+
+            // Verify disk shard persisted the eviction so a cold restart won't resurrect it.
+            val persistedAfterGact = storage.loadAllHostShards().flatMap { it.summaries }.map { it.cascadeId }.toSet()
+            assertFalse("cas-stale-workflow-gact" in persistedAfterGact, "Evicted hidden workflow row must be removed from disk shard")
+
+            // 2. Receiving a Jetbox stream update for a previously cached workflow row that carries
+            //    hideFromConversationList=true must evict it via removedCascadeIds.
+            val streamJson = kotlinx.serialization.json.Json.parseToJsonElement(
+                """{"updates":{"cas-stale-workflow-stream":{"summary":"Judge Benchmark Template","stepCount":4,"status":"CASCADE_RUN_STATUS_IDLE","trajectoryMetadata":{"sourceMetadata":{"hideFromConversationList":true},"interactionMode":"INTERACTION_MODE_NON_INTERACTIVE"}}}}""",
+            ) as kotlinx.serialization.json.JsonObject
+            val streamEvent = JsonStepAndSummaryDecoder.decodeJetboxSummariesEvent(streamJson)
+            store.applyStreamEvent(streamEvent)
+            val afterStreamIds = store.state.value.summaries.map { it.cascadeId }.toSet()
+            assertFalse("cas-stale-workflow-stream" in afterStreamIds, "Hidden workflow update on Jetbox stream must evict stale cached row")
+            assertTrue("cas-visible-keep" in afterStreamIds)
+            assertTrue("cas-older-visible-keep" in afterStreamIds)
+            client.close()
         }
     }
 

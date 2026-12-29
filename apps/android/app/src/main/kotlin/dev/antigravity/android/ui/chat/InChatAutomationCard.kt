@@ -98,49 +98,50 @@ fun InChatAutomationCard(
     val scheduleLine = item.rowText(lang)
     val promptPreview = item.prompt.trim().ifEmpty { item.descriptionText.trim() }
 
+    val style = LocalPocketIonStyle.current
+    val spacing = style.spacing
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .testTag("card-inchat-automation-${item.id}"),
-        shape = RoundedCornerShape(LocalPocketIonStyle.current.radii.card),
+        shape = RoundedCornerShape(style.radii.card),
         color = colors.surfaceElevated,
         border = BorderStroke(1.dp, colors.cardBorder),
     ) {
         Column(
-            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(start = spacing.s16, end = spacing.s16, top = spacing.s16, bottom = spacing.s12),
+            verticalArrangement = Arrangement.spacedBy(spacing.s8),
         ) {
             Row(verticalAlignment = Alignment.Top) {
                 PocketIonLeadingIconBox(icon = SolidGlyphs.Clock, slot = PocketIonAccentSlot.VIOLET)
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(spacing.s12))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = item.title,
+                        style = style.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = colors.inkReading,
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.SemiBold,
                         maxLines = if (isLargeText()) Int.MAX_VALUE else 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (scheduleLine.isNotEmpty()) {
                         Text(
                             text = scheduleLine,
+                            style = style.typography.bodyMedium,
                             color = colors.inkSecondary,
-                            fontSize = 13.sp,
                             maxLines = if (isLargeText()) Int.MAX_VALUE else 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(spacing.s8))
                 AutoCardStatePill(state = state, lang = lang)
             }
 
             if (promptPreview.isNotEmpty()) {
                 Text(
                     text = promptPreview,
+                    style = style.typography.bodyMedium,
                     color = colors.inkReading.copy(alpha = 0.88f),
-                    fontSize = 13.5.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -149,28 +150,28 @@ fun InChatAutomationCard(
             when (state) {
                 AutoCardState.OFF -> Text(
                     text = tr("Created by the agent · not scheduled yet", "由 Agent 创建 · 尚未启用定时运行"),
+                    style = style.typography.bodyMedium,
                     color = colors.inkSecondary,
-                    fontSize = 13.sp,
                 )
                 AutoCardState.ON -> Text(
                     text = automationNextRun(item, LocalPageNow.current.nowMs, lang) ?: tr("Scheduled", "已启用定时运行"),
+                    style = style.typography.bodyMedium,
                     color = colors.inkSecondary,
-                    fontSize = 13.sp,
                 )
                 AutoCardState.STARTING -> Text(
                     text = ComputerWords.fill(tr("Starting on {name}…", "正在 {name} 上启动…"), hostName, lang),
+                    style = style.typography.bodyMedium,
                     color = colors.inkSecondary,
-                    fontSize = 13.sp,
                 )
                 AutoCardState.RUNNING -> Text(
                     text = ComputerWords.fill(tr("Running on {name}…", "正在 {name} 上运行…"), hostName, lang),
+                    style = style.typography.bodyMedium,
                     color = colors.inkSecondary,
-                    fontSize = 13.sp,
                 )
                 AutoCardState.FAILED -> Text(
                     text = item.lastError ?: tr("Last run failed", "上次运行失败"),
+                    style = style.typography.bodyMedium,
                     color = colors.slotCoralText,
-                    fontSize = 13.sp,
                 )
             }
 
@@ -182,7 +183,7 @@ fun InChatAutomationCard(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                 ) {
                     when (state) {
                         AutoCardState.OFF -> {
@@ -239,7 +240,9 @@ private fun AutoCardTonalButton(text: String, onClick: () -> Unit, icon: ImageVe
 
 @Composable
 private fun AutoCardStatePill(state: AutoCardState, lang: AppLanguage) {
-    val colors = LocalPocketIonStyle.current.colors
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
     val isZh = lang == AppLanguage.ZH_HANS
     fun tr(en: String, zh: String): String = if (isZh) zh else en
     val (bg, fg, label) = when (state) {
@@ -250,13 +253,13 @@ private fun AutoCardStatePill(state: AutoCardState, lang: AppLanguage) {
         AutoCardState.FAILED -> Triple(colors.slotCoral.copy(alpha = 0.14f), colors.slotCoralText, AutomationRunStatus.FAILED.localizedTitle(lang))
     }
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(style.radii.codeBlock),
         color = bg,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = spacing.s8, vertical = spacing.s4),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(spacing.s4),
         ) {
             when (state) {
                 AutoCardState.ON -> Box(
@@ -271,7 +274,11 @@ private fun AutoCardStatePill(state: AutoCardState, lang: AppLanguage) {
                 )
                 else -> Unit
             }
-            Text(text = label, color = fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = label,
+                style = style.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = fg,
+            )
         }
     }
 }

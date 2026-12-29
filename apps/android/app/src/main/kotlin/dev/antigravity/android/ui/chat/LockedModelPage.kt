@@ -39,7 +39,7 @@ internal fun LockedModelPage(model: CascadeModelConfig, onRefresh: () -> Unit, o
             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(spacing.s12)) {
                 Text(
                     text = model.resolvedDisabledBadge(lang),
-                    style = style.typography.eyebrow,
+                    style = style.typography.labelLarge,
                     color = style.colors.inkSecondary,
                 )
                 Text(

@@ -386,9 +386,19 @@ def run_static_perf_audit(budgets: dict[str, Any], *, strict: bool) -> SectionRe
         / "core"
         / "ui"
         / "components"
-        / "AntigravityMaterialSheets.kt"
+        / "PocketIonSheetFrame.kt"
     )
-    sheet_layout_offset = 1 if (android_sheets_file.is_file() and ".offset {" in android_sheets_file.read_text(encoding="utf-8")) else 0
+    sheet_layout_offset = 0
+    if not android_sheets_file.is_file():
+        sheet_layout_offset += 1
+    else:
+        sheet_src = android_sheets_file.read_text(encoding="utf-8")
+        if ".offset {" in sheet_src:
+            sheet_layout_offset += 1
+        if "ModalBottomSheet(" in sheet_src:
+            sheet_layout_offset += 1
+        if not re.search(r"\.graphicsLayer\s*\{[^}]*\btranslationY\s*=", sheet_src, re.DOTALL):
+            sheet_layout_offset += 1
     metrics.append(
         MetricEvaluation(
             suite="static",
@@ -398,7 +408,7 @@ def run_static_perf_audit(budgets: dict[str, Any], *, strict: bool) -> SectionRe
             unit="count",
             target=0.0,
             status="PASS" if sheet_layout_offset == 0 else "FAIL",
-            detail="A sheet is moved by Material's ModalBottomSheet, or by graphicsLayer { translationY }, never by a layout-phase .offset",
+            detail="PocketIonSheetFrame.kt must exist, move in-window via graphicsLayer { translationY = ... }, and never use layout-phase .offset { or ModalBottomSheet(",
         )
     )
 

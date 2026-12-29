@@ -45,7 +45,7 @@ public extension View {
 
 // MARK: - 2. Inner-Sheet Nested Controls (Board 045 & Board 091 — Never Double-Glass)
 
-/// Circular `40×40pt` (or `36×36pt`) glass-nested icon button sitting inside a Liquid Glass sheet
+/// Circular `44×44pt` glass-nested icon button sitting inside a Liquid Glass sheet
 /// (`xmark`, `checkmark`, `chevron.left`, `pencil`, `trash`). Uses lightweight nested fill with
 /// zero double `.glassEffect()` and guaranteed `44pt` minimum touch target.
 /// While it works (`isLoading`) a ring takes the place of its glyph; `workingLabel` is read aloud.
@@ -67,8 +67,8 @@ public struct PocketIonSheetNestedIconButton: View {
 
     public init(
         systemImage: String,
-        diameter: CGFloat = 40,
-        iconSize: CGFloat = 15,
+        diameter: CGFloat = PocketIonMetrics.GlassControl.iconButtonSize,
+        iconSize: CGFloat = PocketIonMetrics.IconSize.badge,
         iconWeight: Font.Weight = .semibold,
         iconTint: Color = AntigravityTheme.inkReading,
         isLoading: Bool = false,
@@ -221,10 +221,14 @@ public struct PocketIonSheetHeaderBar<Leading: View, Trailing: View>: View {
     private let leading: Leading
     private let trailing: Trailing
 
+    private static var titleHorizontalClearance: CGFloat {
+        PocketIonMetrics.GlassControl.iconButtonSize + PocketIonSpacing.s8
+    }
+
     public init(
         title: String,
         subtitle: String? = nil,
-        horizontalPadding: CGFloat = PocketIonSpacing.s14,
+        horizontalPadding: CGFloat = PocketIonSpacing.s16,
         @ViewBuilder leading: () -> Leading,
         @ViewBuilder trailing: () -> Trailing
     ) {
@@ -250,7 +254,7 @@ public struct PocketIonSheetHeaderBar<Leading: View, Trailing: View>: View {
                         .lineLimit(1)
                 }
             }
-            .padding(.horizontal, 52)
+            .padding(.horizontal, Self.titleHorizontalClearance)
             .accessibilityAddTraits(.isHeader)
 
             HStack(spacing: PocketIonSpacing.s8) {
@@ -265,13 +269,13 @@ public struct PocketIonSheetHeaderBar<Leading: View, Trailing: View>: View {
 }
 
 public extension PocketIonSheetHeaderBar where Leading == EmptyView, Trailing == PocketIonSheetNestedIconButton {
-    /// Standard sheet header with centered title and trailing circular `40×40pt` Close (`xmark`) button.
+    /// Standard sheet header with centered title and trailing circular `44×44pt` Close (`xmark`) button.
     init(
         title: String,
         subtitle: String? = nil,
         closeAccessibilityLabel: String = "Close",
         closeAccessibilityIdentifier: String = "btn-sheet-close",
-        horizontalPadding: CGFloat = PocketIonSpacing.s14,
+        horizontalPadding: CGFloat = PocketIonSpacing.s16,
         onClose: @escaping () -> Void
     ) {
         self.init(
@@ -282,8 +286,8 @@ public extension PocketIonSheetHeaderBar where Leading == EmptyView, Trailing ==
             trailing: {
                 PocketIonSheetNestedIconButton(
                     systemImage: "xmark",
-                    diameter: 40,
-                    iconSize: 15,
+                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                    iconSize: PocketIonMetrics.IconSize.badge,
                     iconWeight: .bold,
                     accessibilityLabel: closeAccessibilityLabel,
                     accessibilityIdentifier: closeAccessibilityIdentifier,
@@ -291,53 +295,6 @@ public extension PocketIonSheetHeaderBar where Leading == EmptyView, Trailing ==
                 )
             }
         )
-    }
-}
-
-/// A sheet as tall as what it shows, up to the full height. While `expandedDetents` is set the sheet uses those
-/// instead, for a state that needs the room (typing, browsing files).
-/// The system insets a sheet below full height and draws it smaller. With `fullHeight` known, content that
-/// almost fills the screen gets the whole page instead.
-/// Let the scrolling content ignore the bottom container inset: its own margin already clears the home indicator.
-public struct PocketIonFittedSheetPresentation: ViewModifier {
-    public var contentHeight: CGFloat
-    public var expandedDetents: Set<PresentationDetent>?
-    public var fullHeight: CGFloat?
-
-    /// The system adds the home indicator's strip to a sheet's height.
-    @State private var homeIndicatorInset: CGFloat = 0
-
-    public init(
-        contentHeight: CGFloat,
-        expandedDetents: Set<PresentationDetent>? = nil,
-        fullHeight: CGFloat? = nil
-    ) {
-        self.contentHeight = contentHeight
-        self.expandedDetents = expandedDetents
-        self.fullHeight = fullHeight
-    }
-
-    private var detents: Set<PresentationDetent> {
-        if let expandedDetents { return expandedDetents }
-        return [
-            Self.detent(contentHeight: contentHeight, homeIndicatorInset: homeIndicatorInset, fullHeight: fullHeight),
-            .large
-        ]
-    }
-
-    /// The height for content as tall as this, down to the screen's edge.
-    static func detent(contentHeight: CGFloat, homeIndicatorInset: CGFloat, fullHeight: CGFloat?) -> PresentationDetent {
-        PocketIonSheetRest.short(content: contentHeight, homeIndicatorInset: homeIndicatorInset, room: fullHeight).detent
-    }
-
-    public func body(content: Content) -> some View {
-        content
-            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { inset in
-                // A keyboard counts as an inset too; only the home indicator's strip belongs here.
-                guard expandedDetents == nil, inset <= PocketIonSpacing.s40 else { return }
-                homeIndicatorInset = inset
-            }
-            .pocketIonModalSheetPresentation(preset: .custom(detents))
     }
 }
 
@@ -385,7 +342,7 @@ public struct PocketIonSheetNestedCard<Content: View>: View {
     private let content: Content
 
     public init(
-        cornerRadius: CGFloat = PocketIonRadii.groupInSheet,
+        cornerRadius: CGFloat = PocketIonRadii.card,
         isHighlighted: Bool = false,
         @ViewBuilder content: () -> Content
     ) {
@@ -428,7 +385,7 @@ public struct PocketIonSheetActionTile: View {
     }
 
     public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: PocketIonRadii.groupInSheet, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
         Button {
             action()
         } label: {

@@ -68,7 +68,7 @@ struct SignInShowcaseScene: View {
         .padding(PocketIonSpacing.s24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .overlay {
-            RoundedRectangle(cornerRadius: PocketIonRadii.groupInSheet, style: .continuous)
+            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
                 .strokeBorder(Color(white: 0.74), style: StrokeStyle(lineWidth: 1.5, dash: [5, 5]))
         }
         .padding([.top, .horizontal], PocketIonSpacing.s16)

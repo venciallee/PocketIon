@@ -28,7 +28,7 @@ struct HomeGreetingStack<Lists: View>: View {
             : .identity
 
         HomeGreetingLayout(progress: progress, isCompact: isCompact) {
-            LaunchedBadge(size: HomeGreetingGeometry.largeBadge, cornerRadius: 12)
+            LaunchedBadge(size: HomeGreetingGeometry.largeBadge, cornerRadius: PocketIonRadii.codeBlock)
                 .scaleEffect(
                     isCompact ? HomeGreetingGeometry.smallBadge / HomeGreetingGeometry.largeBadge : 1,
                     anchor: .topLeading
@@ -47,7 +47,7 @@ struct HomeGreetingStack<Lists: View>: View {
                 .transition(fade)
 
             Text(title)
-                .font(.system(size: 27, weight: .bold))
+                .pocketIonFont(.title1)
                 .tracking(-0.54)
                 .lineSpacing(3)
                 .multilineTextAlignment(.center)

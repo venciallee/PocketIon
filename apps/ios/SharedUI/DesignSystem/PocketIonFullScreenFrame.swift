@@ -309,8 +309,8 @@ public struct PocketIonFullScreenTextActions: View {
     ) -> some View {
         PocketIonSheetNestedIconButton(
             systemImage: systemImage,
-            diameter: 40,
-            iconSize: 16,
+            diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+            iconSize: PocketIonMetrics.IconSize.badge,
             iconWeight: .medium,
             iconTint: tint,
             accessibilityLabel: label,

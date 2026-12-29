@@ -17,7 +17,7 @@ struct ModelOrchestratorBox: View {
         let chosen = store.effectiveModelConfig(for: conversationCascadeId)
         let isChosen = chosen.isOrchestrator
         if let shown = orchestrators.first(where: { $0.containsModelId(chosen.modelId) }) ?? orchestrators.first {
-            PocketIonSheetSection {
+            PocketIonSheetSection(isLazy: false) {
                 Button {
                     withAnimation(AntigravityMotion.modelCardMove(reduceMotion: reduceMotion)) { onSelect(shown) }
                 } label: {
@@ -103,7 +103,7 @@ struct ModelListSection: View {
                     )
                     .equatable()
                 case .others(let models, let endsWithMore):
-                    PocketIonSheetSection {
+                    PocketIonSheetSection(isLazy: false) {
                         ForEach(models, id: \.modelId) { model in
                             OtherModelRow(model: model, language: lang) { select(model) }
                                 .equatable()
@@ -172,7 +172,7 @@ private struct ChosenModelCard: View, Equatable {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: PocketIonRadii.groupInSheet, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
 
         VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
             Button(action: onSelect) {

@@ -82,7 +82,7 @@ private fun ReportText(text: String, isTitle: Boolean) {
     SelectionContainer {
         Text(
             text = text,
-            style = if (isTitle) style.typography.bodyEmphasis else style.typography.mono,
+            style = if (isTitle) style.typography.titleMedium else style.typography.mono14,
             color = if (isTitle) style.colors.inkReading else style.colors.inkSecondary,
             modifier = Modifier.fillMaxWidth().padding(style.spacing.s16),
         )
@@ -133,7 +133,7 @@ private fun CodeRow(code: FeedbackDeviceFlowCode, onCopy: () -> Unit) {
     ) {
         Text(
             text = code.userCode,
-            style = style.typography.headline.copy(fontFamily = style.typography.mono.fontFamily),
+            style = style.typography.titleMedium.copy(fontFamily = style.typography.mono14.fontFamily),
             color = style.colors.inkReading,
             modifier = Modifier.weight(1f),
         )

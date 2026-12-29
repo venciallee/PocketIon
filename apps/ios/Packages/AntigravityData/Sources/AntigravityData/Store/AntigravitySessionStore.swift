@@ -424,20 +424,36 @@ public final class AntigravitySessionStore {
         }
     }
 
+    /// Copy-on-Write mirror of `stepsByCascadeId` that does not participate in `@Observable`
+    /// tracking. Allows historical rendered cells to inspect earlier steps without subscribing
+    /// to every future streaming chunk mutation.
+    @ObservationIgnored internal var untrackedStepsByCascadeId: [String: [CascadeStep]] = [:]
+    /// Set around `stepsByCascadeId[cid] = ...` when a live stream delta only grew the trailing
+    /// `plannerResponse` text (same step count, same status, no tool/approval/swarm changes).
+    @ObservationIgnored private var isTrailingReplyTextOnlyStepUpdate: Bool = false
+
+    public func untrackedStepsSnapshot(for cascadeId: String) -> [CascadeStep] {
+        let cid = cascadeId.isEmpty ? activeCascadeId : cascadeId
+        return untrackedStepsByCascadeId[cid] ?? []
+    }
+
     public var stepsByCascadeId: [String: [CascadeStep]] = [:] {
         didSet {
+            untrackedStepsByCascadeId = stepsByCascadeId
             // Invalidate O(1) streaming digest cache on every mutation (including precomputed step applies).
             stepsStreamingDigestCacheByCascadeId.removeAll(keepingCapacity: true)
             if lastObservedRawStreamingCascadeId == activeCascadeId || streamingIdleGraceCascadeId != nil {
                 reconcileStreamingIdleHysteresis()
             }
-            noteReplacedRequest(before: oldValue[activeCascadeId], after: stepsByCascadeId[activeCascadeId])
-            let before = oldValue[activeCascadeId] ?? []
-            if let after = stepsByCascadeId[activeCascadeId], !Self.sameStepArrayBuffer(before, after) {
-                feelNewRequest(before: before, after: after, isFirstRead: before.isEmpty)
-            }
-            if !Self.sameStepArrayBuffer(oldValue[activeCascadeId], stepsByCascadeId[activeCascadeId]) {
-                refreshChatActivityButton()
+            if !isTrailingReplyTextOnlyStepUpdate {
+                noteReplacedRequest(before: oldValue[activeCascadeId], after: stepsByCascadeId[activeCascadeId])
+                let before = oldValue[activeCascadeId] ?? []
+                if let after = stepsByCascadeId[activeCascadeId], !Self.sameStepArrayBuffer(before, after) {
+                    feelNewRequest(before: before, after: after, isFirstRead: before.isEmpty)
+                }
+                if !Self.sameStepArrayBuffer(oldValue[activeCascadeId], stepsByCascadeId[activeCascadeId]) {
+                    refreshChatActivityButton()
+                }
             }
             guard !isApplyingPrecomputedSteps else { return }
             // O(1) Copy-on-Write buffer-identity diff across stored conversations:
@@ -3869,9 +3885,39 @@ public final class AntigravitySessionStore {
 
             let normalizedMergedSteps = CascadeStep.keepingKnownTimes(of: existing, in: mergedSteps)
 
-            if existing != normalizedMergedSteps {
-                self.stepsByCascadeId[cid] = normalizedMergedSteps
-                self.harvestEmbedResources(from: normalizedMergedSteps)
+            let isTrailingReplyTextOnly: Bool = {
+                guard mergeOutcome.changedIndices.count == 1,
+                      !hadPendingOptimistic,
+                      !isFailedSendSettled,
+                      !hasPendingOptimisticUserTurn(for: cid),
+                      existing.count == normalizedMergedSteps.count,
+                      existing.count == confirmedMerged.count,
+                      existing.count == confirmedBase.count,
+                      let oldLast = existing.last,
+                      let newLast = normalizedMergedSteps.last,
+                      let onlyChangedIdx = mergeOutcome.changedIndices.first,
+                      oldLast.stepIndex == onlyChangedIdx,
+                      newLast.stepIndex == onlyChangedIdx,
+                      newLast.type == .plannerResponse || newLast.type == .notifyUser,
+                      newLast.onlyAddsText(to: oldLast) else {
+                    return false
+                }
+                return true
+            }()
+
+            let stepsDidChange = isTrailingReplyTextOnly
+                ? (existing.last != normalizedMergedSteps.last)
+                : (existing != normalizedMergedSteps)
+
+            if stepsDidChange {
+                if isTrailingReplyTextOnly {
+                    isTrailingReplyTextOnlyStepUpdate = true
+                    self.stepsByCascadeId[cid] = normalizedMergedSteps
+                    isTrailingReplyTextOnlyStepUpdate = false
+                } else {
+                    self.stepsByCascadeId[cid] = normalizedMergedSteps
+                    self.harvestEmbedResources(from: normalizedMergedSteps)
+                }
                 let rawRunUpper = update.runStatus?.uppercased() ?? ""
                 let runStatusIndicatesActive = rawRunUpper.contains("RUNNING")
                     || rawRunUpper.contains("IN_PROGRESS")
@@ -4071,15 +4117,28 @@ public final class AntigravitySessionStore {
                 self.summaries[sumIdx].status = effectiveNextStatus
                 summaryDidMutate = true
             }
-            if !activeExtraWaitings.isEmpty {
-                let preview = activeExtraWaitings.last.flatMap { WaitingInteractionPreviewFormatter.formatPreview(step: $0) }
+            let activeMainWaitings: [CascadeStep] = (reconciled.status == .error || reconciled.status == .cancelled)
+                ? []
+                : CascadeStep.activeMainWaitingSteps(in: currentSteps, ignoringStepIndices: ignoredOptimistic)
+            var mergedWaitingOrder: [String] = []
+            var mergedWaitingByKey: [String: CascadeStep] = [:]
+            for ws in activeMainWaitings + activeExtraWaitings where ws.isWaitingForUser {
+                let key = ws.waitingInteractionKey
+                if mergedWaitingByKey[key] == nil {
+                    mergedWaitingOrder.append(key)
+                }
+                mergedWaitingByKey[key] = ws
+            }
+            let combinedActiveWaitings = mergedWaitingOrder.compactMap { mergedWaitingByKey[$0] }
+            if !combinedActiveWaitings.isEmpty {
+                let preview = combinedActiveWaitings.last.flatMap { WaitingInteractionPreviewFormatter.formatPreview(step: $0) }
                 if let preview, self.summaries[sumIdx].pendingInteractionTitle != preview {
                     self.summaries[sumIdx].pendingInteractionTitle = preview
                     summaryDidMutate = true
                 }
-                if self.summaries[sumIdx].pendingWaitingSteps != activeExtraWaitings {
-                    self.summaries[sumIdx].pendingWaitingSteps = activeExtraWaitings
-                    self.summaries[sumIdx].blockedSubagentCount = activeExtraWaitings.filter(\.isSubagentWaitingStep).count
+                if self.summaries[sumIdx].pendingWaitingSteps != combinedActiveWaitings {
+                    self.summaries[sumIdx].pendingWaitingSteps = combinedActiveWaitings
+                    self.summaries[sumIdx].blockedSubagentCount = combinedActiveWaitings.filter(\.isSubagentWaitingStep).count
                     summaryDidMutate = true
                 }
             } else if !self.summaries[sumIdx].pendingWaitingSteps.isEmpty {

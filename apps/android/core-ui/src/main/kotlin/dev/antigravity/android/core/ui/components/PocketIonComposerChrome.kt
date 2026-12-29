@@ -142,7 +142,7 @@ fun PocketIonComposerTextLine(
     val metrics = style.metrics
     val besideButton = metrics.composerInset + metrics.composerButton + metrics.composerGap
     val top by animateDpAsState(
-        targetValue = if (isUnderChips) UeSpec.Distance.INLINE.dp else style.spacing.s14,
+        targetValue = if (isUnderChips) UeSpec.Distance.INLINE.dp else 14.dp,
         animationSpec = AntigravityMotion.Composer.textPlaceSpec(style.reducedMotion),
         label = "composer-text-top",
     )
@@ -187,7 +187,8 @@ fun PocketIonComposerLeadingButton(
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(top = spacing.s10, end = spacing.s10)
+                            // ui-standard-allow: android-space composer geometry (UE 02)
+                            .padding(top = 10.dp, end = 10.dp)
                             .size(spacing.s6)
                             .clip(CircleShape)
                             .background(dotColor),

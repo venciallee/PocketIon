@@ -264,12 +264,18 @@ def _composer(html, plat):
     return out + html[at:]
 
 
-# Boards that no longer count, and the ones that do instead. v2common.page() draws a note in their place, so that a link or a name in the code still leads somewhere.
+# Names that are gone, and the board that shows it now. Nothing is drawn for them; git has what they looked like.
 RETIRED = {
-    'v2-ds-tokens': ('Tokens', 'v2-ds-standard'), 'v2-ds-row-spec': ('Row spacing', 'v2-ds-standard'), 'v2-ds-margins': ('One margin', 'v2-ds-standard'),
-    'v2-ds-components': ('Components', 'v2-ds-parts and v2-ds-standard'), 'v2-ds-simple': ('Simple', 'v2-ds-interaction and v2-ds-parts'),
-    'v2-ds-turn-states': ('Turn states', 'v2-ds-chat-type and v2-ds-steps-rail'), 'v2-ds-turn-expanded': ('Worked for, opened', 'v2-ds-steps-rail'), 'v2-ds-process-weight': ('Process layer', 'v2-ds-chat-type and v2-ds-steps-rail'),
-    'v2-brand-icon-ion': ('App icon in the status colours', 'v2-brand-icon'), 'v2-ios-chat-info': ('Where this runs, as a popover', 'v2-ios-chat-location'), 'v2-and-chat-info': ('Where this runs, as a popover', 'v2-and-chat-location'),
+    'v2-ds-tokens': 'v2-ds-standard', 'v2-ds-row-spec': 'v2-ds-standard', 'v2-ds-margins': 'v2-ds-standard', 'v2-ds-components': 'v2-ds-parts',
+    'v2-ds-simple': 'v2-ds-interaction', 'v2-ds-turn-states': 'v2-ds-chat-type', 'v2-ds-turn-expanded': 'v2-ds-steps-rail', 'v2-ds-process-weight': 'v2-ds-chat-type',
+    'v2-ds-steps-levels': 'v2-ds-steps-rail', 'v2-ds-steps-running': 'v2-ds-steps-rail', 'v2-brand-icon-ion': 'v2-brand-icon',
+    'v2-ios-composer-slash': 'v2-ios-slash', 'v2-ios-steps-finished': 'v2-ios-steps-rail-open-light', 'v2-ios-steps-nested': 'v2-ios-steps-rail-open-light',
+    'v2-and-live-updates': 'v2-and-live-needs', 'v2-and-steps-finished': 'v2-and-chat-type-open', 'v2-and-steps-nested': 'v2-and-chat-type-open',
+    'v2-motion-navigation': 'v2-ds-launch-motion', 'v2-motion-island': 'v2-ds-island-update', 'v2-motion-composer': 'v2-ds-composer-model', 'v2-motion-voice': 'v2-ds-composer-model',
+    **{f'v2-motion-{x}': 'v2-ds-standard' for x in ('sheet', 'loading', 'expand', 'model')},
+    **{f'v2-{p}-{a}': f'v2-{p}-{b}' for p in ('ios', 'and') for a, b in (
+        ('chat-info', 'chat-location'), ('mention', 'composer-mention'), ('menu-chat', 'chat-menu'), ('menu-home', 'context-menu'), ('chat-running', 'chat-type-running'),
+        ('home-many', 'home-running'), ('steps-running', 'steps-rail-running'), ('steps-earlier', 'steps-rail-running'), ('steps-tools', 'steps-rail-running'))},
 }
 
 

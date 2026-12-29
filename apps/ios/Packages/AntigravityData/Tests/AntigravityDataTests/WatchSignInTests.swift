@@ -33,6 +33,20 @@ struct WatchSignInTests {
         #expect(resolve().queuedReason(.english) == "Sign in needed")
     }
 
+    @Test("dockWords names what is missing for all five link states, in both languages")
+    func dockWordsAllStates() {
+        #expect(WatchLinkState.ok.dockWords(.english) == nil)
+        #expect(WatchLinkState.ok.dockWords(.zhHans) == nil)
+        #expect(WatchLinkState.phoneUnreachable.dockWords(.english) == "No iPhone")
+        #expect(WatchLinkState.phoneUnreachable.dockWords(.zhHans) == "无 iPhone")
+        #expect(WatchLinkState.phoneNoNetwork.dockWords(.english) == "No Network")
+        #expect(WatchLinkState.phoneNoNetwork.dockWords(.zhHans) == "无网络")
+        #expect(WatchLinkState.hostOffline(hostName: "MacBook Pro").dockWords(.english) == "MacBook Pro offline")
+        #expect(WatchLinkState.hostOffline(hostName: "MacBook Pro").dockWords(.zhHans) == "MacBook Pro 离线")
+        #expect(WatchLinkState.signInNeeded.dockWords(.english) == "Sign in on iPhone")
+        #expect(WatchLinkState.signInNeeded.dockWords(.zhHans) == "在 iPhone 上登录")
+    }
+
     @Test("The iPhone tells which computer it is, and refuses an approval with that reason")
     func snapshot() async throws {
         let fixture = await refusedFixture()

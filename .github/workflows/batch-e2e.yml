@@ -402,6 +402,11 @@ jobs:
           python3 scripts/verify-android-16kb.py \
             apps/android/app/build/outputs/bundle/release/app-release.aab \
             apps/android/app/build/outputs/apk/release/app-release*.apk
+          APK_RELEASE=$(ls apps/android/app/build/outputs/apk/release/app-release*.apk | head -n 1)
+          python3 verification/verify_android_dex_limits.py \
+            --apk "${APK_RELEASE}" \
+            --mapping apps/android/app/build/outputs/mapping/release/mapping.txt \
+            --ui-limit 8500
 
       - name: Generate Android UE vs Compose Side-by-Side Visual Comparisons
         run: |
@@ -434,6 +439,32 @@ jobs:
             ./gradlew :apps:android:app:connectedDebugAndroidTest --no-daemon || { adb logcat -b crash -d -t 200; exit 1; }
             python3 verification/android-emulator-screenshots.py --self-test
             python3 verification/android-emulator-screenshots.py --apk apps/android/app/build/outputs/apk/debug/app-debug.apk --out-dir verification/output/android-emulator
+            mkdir -p verification/output/android-emulator
+            adb logcat -d | grep "Method exceeds compiler instruction limit" > verification/output/android-emulator/art-jit-limits.log || true
+            UI_ART_HITS=$(grep -E "dev\.antigravity\.android\.(core\.)?ui\." verification/output/android-emulator/art-jit-limits.log || true)
+            adb shell dumpsys gfxinfo com.thousandtimes.pocketion > verification/output/android-emulator/gfxinfo.txt || true
+            GFX_SUMMARY=$(grep -E "Total frames rendered:|Janky frames:|50th percentile:|90th percentile:|95th percentile:|99th percentile:|Number Missed Vsync:|Number High input latency:" verification/output/android-emulator/gfxinfo.txt || true)
+            echo "=== Android Emulator gfxinfo summary ==="
+            printf '%s\n' "${GFX_SUMMARY:-No gfxinfo frame stats recorded}"
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              {
+                echo "### Android Emulator ART JIT & gfxinfo Summary"
+                echo '```text'
+                printf '%s\n' "${GFX_SUMMARY:-No gfxinfo frame stats recorded}"
+                echo '```'
+                if [ -n "${UI_ART_HITS}" ]; then
+                  echo "#### ART Compiler Instruction Limit Warnings (Debug UI)"
+                  echo '```text'
+                  printf '%s\n' "${UI_ART_HITS}"
+                  echo '```'
+                else
+                  echo "ART JIT compiler instruction limit hits on \`dev.antigravity.android.ui\`: **0**"
+                fi
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+            if [ -n "${UI_ART_HITS}" ]; then
+              echo "::warning::ART logcat reported UI method(s) exceeding compiler instruction limit during emulator run (see art-jit-limits.log; Release DEX gate enforces <8500 cu)."
+            fi
 
       - name: Upload Batch Android Visual & Emulator Artifacts
         if: always()

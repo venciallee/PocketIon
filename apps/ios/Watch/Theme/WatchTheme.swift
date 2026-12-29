@@ -202,7 +202,13 @@ public struct WatchFontModifier: ViewModifier {
     }
 
     public func body(content: Content) -> some View {
-        content.font(.system(size: scaledSize, weight: weight, design: design))
+        if design == .monospaced {
+            content
+                .font(.system(size: scaledSize, weight: weight, design: design))
+                .tracking(-0.04 * scaledSize)
+        } else {
+            content.font(.system(size: scaledSize, weight: weight, design: design))
+        }
     }
 }
 

@@ -4,6 +4,9 @@ import AntigravityData
 import UIKit
 import ImageIO
 #endif
+#if canImport(Photos)
+import Photos
+#endif
 
 // MARK: - Unified Image Preview Model & Cache
 
@@ -1267,16 +1270,16 @@ internal struct StepMediaThumbnailView: View {
     #endif
 
     private var fallbackPlaceholder: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: PocketIonSpacing.s4) {
             Image(systemName: "photo")
-                .font(.system(size: 18, weight: .medium))
+                .font(.system(size: PocketIonMetrics.IconSize.row, weight: .medium))
                 .foregroundStyle(AntigravityTheme.accentPeriwinkle)
             Text(media.label)
-                .font(.system(size: 10.5, weight: .medium))
+                .pocketIonFont(.caption2Bold)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, PocketIonSpacing.s6)
         }
     }
 }
@@ -1290,11 +1293,13 @@ public struct FullScreenImagePreviewSheet: View {
 
     @Environment(\.appLanguage) private var lang
     @Environment(\.pocketIonToastStore) private var toastStore
+    @Environment(\.openURL) private var openURL
 
     @State private var currentIndex: Int
     #if canImport(UIKit)
     @State private var resolvedImages: [String: UIImage] = [:]
     @State private var shareActivityItems: [Any]? = nil
+    @State private var isSavingImage = false
     #endif
 
     public init(
@@ -1422,6 +1427,13 @@ public struct FullScreenImagePreviewSheet: View {
             #if canImport(UIKit)
             if let image = activeImage {
                 Button {
+                    saveImage(image)
+                } label: {
+                    Label(lang.t("Save image", "保存图片"), systemImage: "square.and.arrow.down")
+                }
+                .disabled(isSavingImage)
+                .accessibilityIdentifier("image-preview-save")
+                Button {
                     UIPasteboard.general.image = image
                     confirmCopy("Image", "图片")
                 } label: {
@@ -1458,6 +1470,54 @@ public struct FullScreenImagePreviewSheet: View {
         (toastStore ?? store)?.postActionFeedback(.copied(what: en, zh))
     }
 
+    #if canImport(UIKit)
+    private func saveImage(_ image: UIImage) {
+        guard !isSavingImage else { return }
+        isSavingImage = true
+        let feedbackStore = toastStore ?? store
+        Task { @MainActor in
+            defer { isSavingImage = false }
+            #if canImport(Photos)
+            let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+            guard status == .authorized || status == .limited else {
+                feedbackStore?.postActionFeedback(ActionFeedback(
+                    kind: .general,
+                    textEn: "Couldn’t save image · Allow Photos access in Settings",
+                    textZh: "无法保存图片 · 请在“设置”中允许访问照片",
+                    action: ActionFeedbackAction(id: "open_photos_settings", labelEn: "Settings", labelZh: "前往设置"),
+                    tone: .error,
+                    autoDismissMilliseconds: ActionFeedback.autoDismissNoticeMilliseconds
+                )) {
+                    guard let settings = URL(string: UIApplication.openSettingsURLString) else { return }
+                    openURL(settings)
+                }
+                return
+            }
+            do {
+                try await PHPhotoLibrary.shared().performChanges {
+                    PHAssetChangeRequest.creationRequestForAsset(from: image)
+                }
+                feedbackStore?.postActionFeedback(ActionFeedback(
+                    kind: .general,
+                    textEn: "Saved to Photos",
+                    textZh: "已保存到相册",
+                    tone: .success
+                ))
+            } catch {
+                feedbackStore?.postActionFeedback(.failed(
+                    en: PocketIonWords.couldnt("save this picture", .english),
+                    zh: PocketIonWords.couldnt("保存这张图片", .zhHans),
+                    needs: .nothing,
+                    retryActionId: "retry_save_image"
+                )) {
+                    saveImage(image)
+                }
+            }
+            #endif
+        }
+    }
+    #endif
+
     /// The name, then its size, where it is from and how to close it, then a dot for every picture.
     private var caption: some View {
         VStack(spacing: PocketIonSpacing.s6) {
@@ -1491,7 +1551,7 @@ public struct FullScreenImagePreviewSheet: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, PocketIonSpacing.s20)
-        .padding(.bottom, 36)
+        .padding(.bottom, PocketIonSpacing.s32)
         .allowsHitTesting(false)
     }
 }
@@ -1680,6 +1740,9 @@ private struct ZoomableImagePageView: View {
            let cachedThumb = Self.resolveCachedThumbnailImage(item: item) {
             thumbnailImage = cachedThumb
         }
+        if fullImage == nil, !hasFetchableSource, let thumb = thumbnailImage {
+            onImageResolved(thumb)
+        }
         #endif
     }
 
@@ -1838,26 +1901,26 @@ private struct ZoomableImagePageView: View {
                 if isShowingThumbnailOnly && loadPhase == .loading {
                     PocketIonRingSpinner(tint: .white, label: PocketIonWords.loading(lang.t("the full image", "原图"), lang))
                         .accessibilityIdentifier("image-preview-loading")
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
+                        .padding(.horizontal, PocketIonSpacing.s16)
+                        .padding(.vertical, PocketIonSpacing.s8)
                         .background(.ultraThinMaterial, in: Capsule())
                         .overlay(
                             Capsule()
                                 .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
                         )
                         .environment(\.colorScheme, .dark)
-                        .padding(.bottom, 54)
+                        .padding(.bottom, PocketIonMetrics.GlassControl.iconButtonSize + PocketIonSpacing.s12)
                 } else if isShowingThumbnailOnly && loadPhase == .failed && hasFetchableSource {
-                    HStack(spacing: 10) {
+                    HStack(spacing: PocketIonSpacing.s8) {
                         Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(Color.orange)
+                            .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                            .foregroundStyle(PocketIonAccentSlot.amber.glyphColor)
                         Text(refusalText ?? PocketIonWords.couldnt(lang.t("load the full image", "加载原图"), lang))
-                            .font(.system(size: 12.5, weight: .medium))
+                            .pocketIonFont(.footnoteSemibold)
                             .foregroundStyle(Color.white.opacity(0.9))
                         retryButton
                     }
-                    .padding(.leading, PocketIonSpacing.s14)
+                    .padding(.leading, PocketIonSpacing.s16)
                     .padding(.trailing, PocketIonSpacing.s4)
                     .padding(.vertical, PocketIonSpacing.s4)
                     .background(.ultraThinMaterial, in: Capsule())
@@ -1866,7 +1929,7 @@ private struct ZoomableImagePageView: View {
                             .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
                     )
                     .environment(\.colorScheme, .dark)
-                    .padding(.bottom, 54)
+                    .padding(.bottom, PocketIonMetrics.GlassControl.iconButtonSize + PocketIonSpacing.s12)
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("image-preview-error")
                 }

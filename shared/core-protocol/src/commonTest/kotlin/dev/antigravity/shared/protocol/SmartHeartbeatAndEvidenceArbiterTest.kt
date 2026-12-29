@@ -25,6 +25,38 @@ class SmartHeartbeatAndEvidenceArbiterTest {
         }
     }
 
+    @Test
+    fun repeatedUnaryTimeoutsRequestOneExactProbeDespiteFreshFrames() = runTest {
+        val clock = VirtualClock()
+        val arbiter = SmartHeartbeatCoordinator(clockMs = { clock.nowMs })
+        val generation = arbiter.currentGeneration
+        fun due() = arbiter.evaluateNextSchedule(
+            "a", RemoteConnectionChannel.CLOUD_RELAY, HeartbeatNetworkProfile.NORMAL_WIFI,
+            isMeteredOrConstrained = false, isLowPowerMode = false, isStreamHealthy = true,
+        ).shouldProbeTargetLiveness
+        fun miss() = arbiter.recordUnaryTimeout("a", generation, clock.nowMs)
+        arbiter.recordTargetBusinessEvidence("a")
+        clock.advanceSec(1)
+        miss()
+        assertFalse(due())
+        miss()
+        arbiter.recordTargetBusinessEvidence("a", kind = ConnectionEvidenceKind.TARGET_STREAM_FRAME)
+        arbiter.recordTargetBusinessEvidence("b")
+        assertTrue(due())
+        assertFalse(arbiter.shouldBypassFreshEvidenceReuse("b"))
+        assertEquals(DeviceHealthState.ONLINE, arbiter.hostSnapshot("a").healthState)
+        arbiter.coalesceProbe("a", ProbeStrength.STRONG_E2E) { true }
+        assertFalse(due())
+        clock.advanceSec(1)
+        arbiter.recordTargetBusinessEvidence("a")
+        assertFalse(arbiter.hasUnaryStall("a"))
+        arbiter.advanceGeneration("switched")
+        miss()
+        miss()
+        assertFalse(arbiter.hasUnaryStall("a"))
+        arbiter.close()
+    }
+
     // -------------------------------------------------------------------------
     // Scenario 1: Same Desktop emits valid messages every 3s for 5 minutes ->
     // 0 extra target liveness probes, Relay list updates on its own clock,

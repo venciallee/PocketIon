@@ -151,10 +151,10 @@ public struct AntigravitySegmentedPill<Option: Hashable>: View {
                         .frame(maxWidth: .infinity, minHeight: minItemHeight)
                         .background {
                             if isSelected {
-                                RoundedRectangle(cornerRadius: max(8, cornerRadius - 3), style: .continuous)
+                                RoundedRectangle(cornerRadius: max(8, cornerRadius - PocketIonSpacing.s2), style: .continuous)
                                     .fill(AntigravityTheme.surfaceActiveTabSlot)
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: max(8, cornerRadius - 3), style: .continuous)
+                                        RoundedRectangle(cornerRadius: max(8, cornerRadius - PocketIonSpacing.s2), style: .continuous)
                                             .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
                                     )
                                     .matchedGeometryEffect(id: "activeSegmentPill", in: pillNamespace)
@@ -167,7 +167,7 @@ public struct AntigravitySegmentedPill<Option: Hashable>: View {
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
-        .padding(3)
+        .padding(PocketIonSpacing.s2)
         .background(
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .fill(trackBackground)

@@ -1,4 +1,4 @@
-"""Steps v4: one rail, one line, names not paths.
+"""Steps: one rail, one line, names not paths.
 
 A step timeline: a thin rail with small dots, one plain sentence per row, the chevron right after
 the text, the older steps as the first item on the rail, and a fold line that counts what was done by kind.
@@ -248,7 +248,7 @@ ref_rows = [('Fold line', '“Created 4 files, updated an artifact, and 81 more�
             ('Parallel', '—', 'Parallel subagent launches collapse into one row (2.35.0)', 'Same: “Ran 3 subagents ›”')]
 th_ = lambda s: f'<th style="text-align: left; padding: 8px 12px; font-size: 12px; font-weight: 600; color: {D["sec"]}; border-bottom: 1px solid {D["hair2"]}">{s}</th>'
 td_ = lambda s, b=False: f'<td style="padding: 8px 12px; font-size: 13px; line-height: 1.4; vertical-align: top; border-bottom: 1px solid {D["hair"]}; {"font-weight: 600;" if b else "color: " + D["body"] + ";"}">{s}</td>'
-ref = (f'<table style="border-collapse: collapse; width: 100%"><tr>{th_("")}{th_("A plain timeline")}{th_("Antigravity")}{th_("PocketIon v4")}</tr>'
+ref = (f'<table style="border-collapse: collapse; width: 100%"><tr>{th_("")}{th_("A plain timeline")}{th_("Antigravity")}{th_("PocketIon")}</tr>'
        + ''.join(f'<tr>{td_(a, True)}{td_(b)}{td_(c)}{td_(d, True)}</tr>' for a, b, c, d in ref_rows) + '</table>')
 
 words = [('Read a file', 'Reading bucket.go', 'Read bucket.go'), ('Open a folder', 'Exploring ratelimit/', 'Explored ratelimit/'),
@@ -330,14 +330,17 @@ rules = [('One line', 'Every row is one line (lineLimit 1). Long objects truncat
          ('Rail', '22pt gutter, 1px line, 4pt gap around each mark. Marks: dot done · spinner now · coral dot failed · amber dot waiting on you · dashed ring skipped · hollow ring = the fold of earlier steps. No per-row icons.'),
          ('Chevron', 'Right after the text, 11pt muted. Points right when it opens something, down when its detail is open in place. Never pinned to the screen edge.'),
          ('Fold line', 'A finished turn folds to one line, “Worked for 1h 30m · 6 edits, 12 commands”: the two biggest kinds (files edited and commands run before files read), regular weight, grey; zh “工作了 1 小时 30 分 · 编辑 6 个文件，运行 12 条命令”. Notes the agent wrote on the way fold with it, failed steps keep their coral mark inside, the reply sits outside: v2-ds-chat-type.'),
-         ('Kept from v3', 'Newest 8 steps in view while running; older ones are the rail’s first item (“76 earlier steps ›”, 30 more per tap). Host notices are not steps. Process rows are never blue.'),
+         ('Newest in view', 'The newest 8 steps while it runs. Older ones are the rail’s first item, “76 earlier steps ›”, 30 more per tap, without moving what you are reading. Never “Show more” at the bottom.'),
+         ('Levels', 'The turn’s line, then its steps, then one step’s detail, then full screen. One tap each, opened in place. A task with several steps is one row in the agent’s words, “Ran 4 commands, edited 1 file ›”; never a level that only repeats its child.'),
+         ('Background tasks', 'Not rows on the rail. “2 tasks running ›” at the end of the turn opens Background tasks, and a task there opens its output. Done, it is a step like any other: “Watched the iOS CI run ›”.'),
+         ('Not steps', 'Lines the computer adds (“[quota] …”, “[board] …”) are not shown. A read that fails tries again by itself; after 10 s the live line says “Reconnecting to MacBook Pro…”. Process rows are never blue.'),
          ('Not added', 'No output cards in the stream (Overview already gathers changes, artifacts and PRs, like Antigravity’s panel). No icons per row, no per-row timestamps.')]
 lst = ''.join(f'<div style="display: flex; gap: 14px; padding: 8px 0; border-top: 1px solid {D["hair"]}; font-size: 13px; line-height: 1.45"><span style="width: 170px; flex: none; font-weight: 600">{a}</span><span style="color: {D["body"]}">{b}</span></div>' for a, b in rules)
 
 body = f'''
 <div style="position: absolute; inset: 0; padding: 44px 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 28px; color: {D["ink"]}">
-  <div style="display: flex; flex-direction: column; gap: 6px"><h1 style="margin: 0; font-size: 30px; font-weight: 700; letter-spacing: -0.02em">Steps v4 · one rail, one line, names not paths</h1>
-  <span style="font-size: 15px; color: {D["sec"]}">A plain timeline and Antigravity’s “Worked for” and plain-language progress, drawn in PocketIon’s quiet monochrome. Replaces the row look of v2-ds-steps-running / -levels / -process-weight.</span></div>
+  <div style="display: flex; flex-direction: column; gap: 6px"><h1 style="margin: 0; font-size: 30px; font-weight: 700; letter-spacing: -0.02em">One rail, one line, names not paths</h1>
+  <span style="font-size: 15px; color: {D["sec"]}">A plain timeline and Antigravity’s “Worked for” and plain-language progress, drawn in PocketIon’s quiet monochrome.</span></div>
   <div style="display: flex; align-items: flex-start">{row1}</div>
   <div style="display: flex; gap: 40px; align-items: flex-start">
     <div style="flex: 1.25; min-width: 0"><div style="font-size: 13px; font-weight: 700; padding-bottom: 6px">What we take from each</div>{ref}</div>
@@ -350,5 +353,5 @@ body = f'''
   </div>
   <div><div style="font-size: 13px; font-weight: 700; padding-bottom: 6px">Rules</div>{lst}</div>
 </div>'''
-page('v2-ds-steps-rail', 'PocketIon v4 · Steps on a rail', body, 1720, 2280, 'dark', bg='#0B0C0E')
+page('v2-ds-steps-rail', 'PocketIon v4 · Steps on a rail', body, 1720, 2390, 'dark', bg='#0B0C0E')
 print('steps rail ok')
