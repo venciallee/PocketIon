@@ -2830,7 +2830,7 @@ internal fun EvidenceStepVirtualizedRow(
                                 ) {
                                     Text(
                                         text = presentation.headline ?: sentence.text,
-                                        style = style.typography.secondary,
+                                        style = style.typography.bodyMedium,
                                         color = colors.inkReading,
                                     )
                                     val shortReason = presentation.shortReason
