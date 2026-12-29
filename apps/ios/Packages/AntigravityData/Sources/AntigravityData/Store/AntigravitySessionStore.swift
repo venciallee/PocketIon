@@ -4374,6 +4374,12 @@ public final class AntigravitySessionStore {
             self.summaries.insert(synth, at: 0)
             self.scheduleDebouncedHostProjectionPersist(for: synth)
         }
+        if let oldestNow = currentSteps.first?.stepIndex {
+            self.clearStaleEarlierHistoryFailureIfAdvanced(
+                for: cid,
+                currentOldestStepIndex: oldestNow
+            )
+        }
         if cid == self.activeCascadeId,
            StepWindowMetrics.needsProcessOnlyInitialBackfill(currentSteps) {
             self.scheduleInitialWindowBackfillIfNeeded(

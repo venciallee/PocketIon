@@ -1270,6 +1270,41 @@ class ChatContinuousHistoryScrollEngineTest {
         assertEquals(HistoryPaginationPhase.OFFLINE_CACHED_ONLY, phase(isNetworkReachable = false, isHostOnline = true))
         assertEquals(HistoryPaginationPhase.OFFLINE_CACHED_ONLY, phase(isNetworkReachable = true, isHostOnline = false))
         assertEquals(HistoryPaginationPhase.RETRYABLE_ERROR, phase(isNetworkReachable = true, isHostOnline = true))
+
+        // Stale failure boundary (180) is dropped once a wider tail advances oldestLoadedStepIndex to 159.
+        val advanced = resolveHistoryPaginationTopState(
+            hiddenPrefixCount = 0,
+            hasUnloadedServerHistoryPrefix = true,
+            isAtTopBoundary = true,
+            failedBeforeStepIndex = 180,
+            errorMessage = "Request timed out",
+            isNetworkReachable = true,
+            isHostOnline = true,
+            oldestLoadedStepIndex = 159,
+            knownTotalStepCount = 209,
+            loadedStepsNotEmpty = true,
+            totalDisplayItemCount = 50,
+            hasExploredHistory = true,
+        )
+        assertEquals(HistoryPaginationPhase.IDLE, advanced.phase)
+
+        // When step 0 is passed while a failure boundary is still active, EXHAUSTED_EARLIEST stays forbidden.
+        val stillBlockedAtZero = resolveHistoryPaginationTopState(
+            hiddenPrefixCount = 0,
+            hasUnloadedServerHistoryPrefix = false,
+            isAtTopBoundary = true,
+            failedBeforeStepIndex = 180,
+            errorMessage = "Request timed out",
+            isNetworkReachable = true,
+            isHostOnline = true,
+            oldestLoadedStepIndex = 0,
+            knownTotalStepCount = 209,
+            hasConfirmedBeginningOfHistory = true,
+            loadedStepsNotEmpty = true,
+            totalDisplayItemCount = 80,
+            hasExploredHistory = true,
+        )
+        assertEquals(HistoryPaginationPhase.RETRYABLE_ERROR, stillBlockedAtZero.phase)
     }
 
     @Test

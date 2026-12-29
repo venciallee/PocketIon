@@ -78,6 +78,15 @@ public actual fun isPreConnectTransportError(error: Throwable): Boolean {
     return false
 }
 
+public actual fun platformUrlErrorCode(error: Throwable): Long? {
+    for (cause in generateSequence(error) { it.cause }.take(6)) {
+        if (cause is DarwinHttpRequestException && cause.origin.domain == NSURLErrorDomain) {
+            return cause.origin.code
+        }
+    }
+    return null
+}
+
 internal actual fun relayTransportFailure(error: Throwable): String {
     for (cause in generateSequence(error) { it.cause }.take(6)) {
         if (cause !is DarwinHttpRequestException || cause.origin.domain != NSURLErrorDomain) continue

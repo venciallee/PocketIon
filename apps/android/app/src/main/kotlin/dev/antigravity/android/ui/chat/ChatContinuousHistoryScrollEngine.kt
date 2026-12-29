@@ -1034,21 +1034,30 @@ internal fun resolveHistoryPaginationTopState(
     }
 
     // Paging error at top boundary: local retry capsule (NEVER falsely falls through to exhausted).
+    // Ignore stale failures whose boundary was already surpassed by a wider tail / stream update.
     // Offline comes before it: another try could only fail again.
     val isOffline = !isNetworkReachable || !isHostOnline
-    if (!isOffline && !errorMessage.isNullOrBlank()) {
+    val activeFailedBeforeStepIndex = failedBeforeStepIndex?.takeIf {
+        !loadedStepsNotEmpty || oldestLoadedStepIndex == 0 || oldestLoadedStepIndex >= it
+    }
+    val activeErrorMessage = if (failedBeforeStepIndex != null && activeFailedBeforeStepIndex == null) {
+        null
+    } else {
+        errorMessage
+    }
+    if (!isOffline && !activeErrorMessage.isNullOrBlank()) {
         return HistoryPaginationTopState(
             phase = HistoryPaginationPhase.RETRYABLE_ERROR,
             isAtTopBoundary = true,
-            failedBeforeStepIndex = failedBeforeStepIndex,
-            errorMessage = errorMessage,
+            failedBeforeStepIndex = activeFailedBeforeStepIndex,
+            errorMessage = activeErrorMessage,
         )
     }
 
-    val failedBoundary = if (failedBeforeStepIndex != null) {
+    val failedBoundary = if (activeFailedBeforeStepIndex != null) {
         ChatPagingFailureBoundary(
-            beforeStepIndex = failedBeforeStepIndex,
-            errorMessage = errorMessage.orEmpty(),
+            beforeStepIndex = activeFailedBeforeStepIndex,
+            errorMessage = activeErrorMessage.orEmpty(),
             connectionGeneration = 0L,
             dataVersion = 0L,
             failedAtMonotonicMs = nowMonotonicMs,
@@ -1081,14 +1090,14 @@ internal fun resolveHistoryPaginationTopState(
             return HistoryPaginationTopState(
                 phase = HistoryPaginationPhase.OFFLINE_CACHED_ONLY,
                 isAtTopBoundary = true,
-                failedBeforeStepIndex = failedBeforeStepIndex,
+                failedBeforeStepIndex = activeFailedBeforeStepIndex,
             )
         }
-        if (failedBeforeStepIndex != null) {
+        if (activeFailedBeforeStepIndex != null) {
             return HistoryPaginationTopState(
                 phase = HistoryPaginationPhase.RETRYABLE_ERROR,
                 isAtTopBoundary = true,
-                failedBeforeStepIndex = failedBeforeStepIndex,
+                failedBeforeStepIndex = activeFailedBeforeStepIndex,
                 errorMessage = "Failed to load earlier messages",
             )
         }

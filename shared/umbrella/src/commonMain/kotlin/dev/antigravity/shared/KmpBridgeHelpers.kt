@@ -56,6 +56,7 @@ import dev.antigravity.shared.protocol.AntigravityRpcError
 import dev.antigravity.shared.protocol.NetworkQualityTier
 import dev.antigravity.shared.protocol.RelayInstanceInfo
 import dev.antigravity.shared.protocol.RelayInstanceStatus
+import dev.antigravity.shared.protocol.platformUrlErrorCode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -489,7 +490,7 @@ public object KmpBridgeHelpers {
         is AntigravityRpcError.HttpError -> "http:${throwable.statusCode}"
         is AntigravityRpcError.DecodingError -> "decoding"
         is AntigravityRpcError.InteractionRejected -> "interactionRejected"
-        else -> "other"
+        else -> platformUrlErrorCode(throwable)?.let { "url:$it" } ?: "other"
     }
 
     /**

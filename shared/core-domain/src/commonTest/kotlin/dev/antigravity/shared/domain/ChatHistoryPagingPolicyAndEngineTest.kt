@@ -1401,4 +1401,86 @@ class ChatHistoryPagingPolicyAndEngineTest {
         assertEquals(RemotePagingAction.PREFETCH_TO_CACHE, scroll2.remotePlan.action)
         assertEquals(StepInterval(3551, 3601), scroll2.remotePlan.targetRange)
     }
+
+    @Test
+    fun staleFailedBoundaryClearsWhenVisibleFloorAdvancesPastIt() {
+        val policy = ChatHistoryPagingPolicy()
+        val scope = ChatPagingScopeKey(
+            accountKey = "acct",
+            channel = "cloud_relay",
+            hostId = "host-1",
+            cascadeId = "cas-stale-boundary",
+            connectionGeneration = 1L,
+            dataVersion = 0L,
+        )
+        val env = ChatPagingEnvironmentState(
+            networkTier = NetworkQualityTier.CELLULAR_5G,
+            isNetworkReachable = true,
+            isAppInForeground = true,
+            recommendedRemotePageSteps = 60,
+            adjacentPagePrefetchDepth = 1,
+        )
+        val local = LocalDisplayWindowMetrics(
+            totalLocalDisplayItemCount = 50,
+            hiddenLocalPrefixItemCount = 0,
+            estimatedHiddenPrefixHeightPts = 0.0,
+        )
+        val topViewport = ViewportScrollSignals(
+            viewportHeightPts = 800.0,
+            distanceToLocalTopPts = 0.0,
+            upwardVelocityPtsPerSec = 0.0,
+            hasSettledInitialScroll = true,
+        )
+        val failedRange = StepInterval(120, 180)
+        policy.onRemoteRequestStarted(scope, failedRange, ChatHistoryTriggerSource.EXPLICIT_TOP_OR_RETRY)
+        policy.onRemotePageFailed(scope, failedRange, NetworkQualityTier.CELLULAR_5G, "Timed out")
+
+        val atFailedBoundary = policy.evaluate(
+            scope = scope,
+            viewport = topViewport,
+            steps = StepWindowMetrics(
+                oldestLoadedStepIndex = 180,
+                oldestContiguousCachedStepIndex = 180,
+                knownTotalStepCount = 209,
+                hasUnloadedServerHistoryPrefix = true,
+                loadedStepsNotEmpty = true,
+            ),
+            localWindow = local,
+            env = env,
+        )
+        assertEquals(HistoryPaginationPhase.RETRYABLE_ERROR, atFailedBoundary.topState.phase)
+
+        val afterStreamWidened = policy.evaluate(
+            scope = scope,
+            viewport = topViewport,
+            steps = StepWindowMetrics(
+                oldestLoadedStepIndex = 159,
+                oldestContiguousCachedStepIndex = 159,
+                knownTotalStepCount = 209,
+                hasUnloadedServerHistoryPrefix = true,
+                loadedStepsNotEmpty = true,
+            ),
+            localWindow = local,
+            env = env,
+        )
+        assertEquals(HistoryPaginationPhase.IDLE, afterStreamWidened.topState.phase)
+
+        // Clearing the stale boundary when step 0 actually lands allows EXHAUSTED_EARLIEST.
+        policy.clearFailureBoundary(scope.cascadeId)
+        val afterReachedZero = policy.evaluate(
+            scope = scope,
+            viewport = topViewport,
+            steps = StepWindowMetrics(
+                oldestLoadedStepIndex = 0,
+                oldestContiguousCachedStepIndex = 0,
+                knownTotalStepCount = 209,
+                hasUnloadedServerHistoryPrefix = false,
+                hasConfirmedBeginningOfHistory = true,
+                loadedStepsNotEmpty = true,
+            ),
+            localWindow = local,
+            env = env,
+        )
+        assertEquals(HistoryPaginationPhase.EXHAUSTED_EARLIEST, afterReachedZero.topState.phase)
+    }
 }

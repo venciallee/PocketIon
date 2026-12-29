@@ -1010,10 +1010,9 @@ internal fun computeChatPagingDerivedSnapshot(
         (hasServerHydratedPrefix || contiguousLocalPrefix.hasRemoteGapBeforeContiguousLocal)
     val activeFirstStepIndex = contiguousLocalPrefix.nextRemoteGapEndExclusive.takeIf { it > 0 }
         ?: (activeStepsSnapshot.firstOrNull()?.stepIndex ?: 0)
-    val activeEarlierServerHistoryError = if (
-        activeFirstStepIndex > 0 &&
-        pagingState.failedEarlierServerHistoryBeforeStepIndex == activeFirstStepIndex
-    ) {
+    val activeFailedBeforeStepIndex = pagingState.failedEarlierServerHistoryBeforeStepIndex
+        ?.takeIf { activeFirstStepIndex > 0 && it == activeFirstStepIndex }
+    val activeEarlierServerHistoryError = if (activeFailedBeforeStepIndex != null) {
         pagingState.earlierServerHistoryErrorMessage
     } else {
         null
@@ -1044,6 +1043,20 @@ internal fun computeChatPagingDerivedSnapshot(
             pendingOptimisticStepIndices = pendingOptimisticStepIndices,
         )
     }
+    LaunchedEffect(
+        activeCascadeId,
+        activeFirstStepIndex,
+        pagingState.failedEarlierServerHistoryBeforeStepIndex,
+    ) {
+        val failedBefore = pagingState.failedEarlierServerHistoryBeforeStepIndex ?: return@LaunchedEffect
+        if (activeCascadeId.isNotBlank() && activeFirstStepIndex < failedBefore) {
+            pagingState.remoteRelayTracker.clearFailureBoundary()
+            coordinator.clearHistoryPagingFailureBoundary(activeCascadeId)
+            pagingState.failedEarlierServerHistoryBeforeStepIndex = null
+            pagingState.earlierServerHistoryErrorMessage = null
+            pagingState.processOnlyInitialBackfillAttemptedScopes.remove(pagingState.latestPagingScopeKey)
+        }
+    }
     val isAtTopBoundaryNow = !isAutoScrollPinnedToBottom &&
         !pagingState.isPullRefreshing &&
         (pagingState.latestQuantizedSignal?.isAtTopBoundary == true)
@@ -1052,8 +1065,8 @@ internal fun computeChatPagingDerivedSnapshot(
         !hasUnloadedServerHistoryPrefix &&
         !isAwaitingHistoricalPrefix &&
         bodyCompleteness.missingGaps.isEmpty() &&
-        pagingState.failedEarlierServerHistoryBeforeStepIndex == null &&
-        pagingState.earlierServerHistoryErrorMessage == null &&
+        activeFailedBeforeStepIndex == null &&
+        activeEarlierServerHistoryError == null &&
         (knownHistoryStepCount > 0 ||
             pagingState.hasConfirmedReachedEarliestInSession ||
             (!isHydratedTailSlice && bodyCompleteness.isRemoteCaughtUp && !connectionState.hasPairedBackend))
@@ -1069,7 +1082,7 @@ internal fun computeChatPagingDerivedSnapshot(
         isExplicitRemoteLoadInFlight = pagingState.isLoadingEarlierServerHistory || pagingState.remoteRelayTracker.isExplicitRemoteLoadInFlight,
         wasPromotedFromSilentPrefetch = pagingState.wasPromotedFromSilentPrefetch || pagingState.remoteRelayTracker.wasPromotedFromSilentPrefetch,
         activeRequestRange = pagingState.activeRemoteRequestRange ?: pagingState.remoteRelayTracker.inFlightRange,
-        failedBeforeStepIndex = pagingState.failedEarlierServerHistoryBeforeStepIndex,
+        failedBeforeStepIndex = activeFailedBeforeStepIndex,
         errorMessage = activeEarlierServerHistoryError,
         isNetworkReachable = connectionState.isDeviceNetworkReachable && !connectionState.isNetworkingSuspended,
         isHostOnline = !connectionState.hasPairedBackend || isActiveSessionHostOnline,

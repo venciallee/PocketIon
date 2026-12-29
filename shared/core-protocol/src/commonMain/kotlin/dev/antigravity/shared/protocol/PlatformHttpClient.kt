@@ -68,6 +68,12 @@ public expect fun platformTransportEngineName(): String
  */
 public expect fun isPreConnectTransportError(error: Throwable): Boolean
 
+/**
+ * Returns the Apple `NSURLErrorDomain` integer error code when [error] (or one of its causes)
+ * originated from Ktor's Darwin URLSession engine, or `null` on non-Darwin targets / other errors.
+ */
+public expect fun platformUrlErrorCode(error: Throwable): Long?
+
 internal expect fun logProtocolDiagnostic(message: String)
 
 internal class ManagedPlatformHttpClient(

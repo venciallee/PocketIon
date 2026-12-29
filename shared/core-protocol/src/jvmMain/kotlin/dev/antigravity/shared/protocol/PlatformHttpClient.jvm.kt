@@ -53,6 +53,8 @@ public actual fun isPreConnectTransportError(error: Throwable): Boolean {
     return false
 }
 
+public actual fun platformUrlErrorCode(error: Throwable): Long? = null
+
 internal actual fun relayTransportFailure(error: Throwable): String {
     for (cause in generateSequence(error) { it.cause }.take(6)) {
         when (cause) {

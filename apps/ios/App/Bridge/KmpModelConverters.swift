@@ -42,6 +42,9 @@ enum KmpModelConverters {
         if let throwable = nsErr.userInfo["KotlinException"] as? KotlinThrowable {
             return toSwiftError(throwable) ?? error
         }
+        if nsErr.domain == NSURLErrorDomain {
+            return URLError(URLError.Code(rawValue: nsErr.code), userInfo: nsErr.userInfo)
+        }
         return error
     }
 
@@ -75,6 +78,10 @@ enum KmpModelConverters {
             return trimmed.isEmpty
                 ? AntigravityData.AntigravityRPCError.interactionRejected
                 : AntigravityData.AntigravityRPCError.interactionRejectedDetail(trimmed)
+        }
+        if tag.hasPrefix("url:"), let code = Int(tag.dropFirst("url:".count)) {
+            let userInfo: [String: Any] = msg.isEmpty ? [:] : [NSLocalizedDescriptionKey: msg]
+            return URLError(URLError.Code(rawValue: code), userInfo: userInfo)
         }
         return nil
     }

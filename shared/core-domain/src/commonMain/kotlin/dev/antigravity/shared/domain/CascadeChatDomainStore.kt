@@ -7561,6 +7561,18 @@ public class CascadeChatDomainStore(
                 } else {
                     prev.pendingSubagentWaitingStepsByCascadeId
                 }
+                val existingTopState = prev.historyPaginationTopStateByCascadeId[cascadeId]
+                val mergedFirstIdx = merged.firstOrNull()?.stepIndex
+                val nextTopStateMap = if (
+                    existingTopState?.phase == HistoryPaginationPhase.RETRYABLE_ERROR &&
+                    mergedFirstIdx != null &&
+                    existingTopState.failedBeforeStepIndex != null &&
+                    mergedFirstIdx < existingTopState.failedBeforeStepIndex
+                ) {
+                    prev.historyPaginationTopStateByCascadeId - cascadeId
+                } else {
+                    prev.historyPaginationTopStateByCascadeId
+                }
                 prev.copy(
                     stepsByCascadeId = prev.stepsByCascadeId + (cascadeId to merged),
                     displayItemsByCascadeId = prev.displayItemsByCascadeId + (cascadeId to displayItems),
@@ -7569,6 +7581,7 @@ public class CascadeChatDomainStore(
                     lastChangedIntervalByCascadeId = nextChangedMap,
                     pendingOptimisticStepIndicesByCascadeId = nextPendingMap,
                     pendingSubagentWaitingStepsByCascadeId = nextSubagentWaitingsMap,
+                    historyPaginationTopStateByCascadeId = nextTopStateMap,
                 )
             }
             if (!racedWithNewOptimisticTurn) break

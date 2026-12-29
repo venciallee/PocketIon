@@ -25,6 +25,13 @@ class DarwinRelayProbeTest {
         assertEquals("connect", failure(-1004))
         assertEquals("url(-1005)", failure(-1005))
         assertEquals("tls", failure(-1200))
+        assertEquals(
+            -1004L,
+            platformUrlErrorCode(
+                DarwinHttpRequestException(NSError.errorWithDomain(NSURLErrorDomain, -1004, null)),
+            ),
+        )
+        assertEquals(null, platformUrlErrorCode(IllegalStateException("plain error")))
     }
 
     /** Optional loopback fixture: an HTTPS keep-alive server returning the peer port for each GET. */
