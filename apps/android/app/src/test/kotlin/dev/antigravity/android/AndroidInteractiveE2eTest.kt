@@ -8320,17 +8320,24 @@ class AndroidInteractiveE2eTest {
                     composeRule.onAllNodesWithText("steer auth dir", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }
             assertEquals(0, composeRule.onAllNodesWithTag("composer-queued-messages-strip").fetchSemanticsNodes().size)
-            assertEquals("Mid-turn Send with default WHEN_IDLE must enqueue rather than dispatch immediately", sendsBeforeQueue, sentPayloads.size)
+            val payloadsAfterQueue = sentPayloads.drop(sendsBeforeQueue)
+            assertTrue(
+                "Mid-turn Send with default WHEN_IDLE must never interrupt with NEXT_INVOCATION before clicking Send now",
+                payloadsAfterQueue.all { "MESSAGE_DELIVERY_STRATEGY_WHEN_IDLE" in it && "MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION" !in it },
+            )
             val queuedFollowUp = coordinator.orchestrationStore.state.value.queuedMessages.first()
             assertTrue(
                 queuedFollowUp.attachments.any {
                     it.kind == dev.antigravity.shared.model.ComposerAttachmentChip.Kind.FOLDER && it.label == "@auth/"
                 },
             )
+            val sendsBeforeSteer = sentPayloads.size
             // UE v3 Simple: "Send now" lives in the caption under the last queued bubble
             composeRule.onNodeWithText("Send now", substring = true, useUnmergedTree = true).performClick()
-            composeRule.waitUntil(timeoutMillis = 5_000L) { sentPayloads.size > sendsBeforeQueue }
-            val steeredPayload = sentPayloads.last()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                sentPayloads.drop(sendsBeforeSteer).any { "MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION" in it }
+            }
+            val steeredPayload = sentPayloads.drop(sendsBeforeSteer).last { "MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION" in it }
             assertTrue("steer auth dir" in steeredPayload)
             assertTrue("internal/auth/" in steeredPayload)
             assertTrue("MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION" in steeredPayload)

@@ -5,6 +5,7 @@ import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.ConversationOverviewSnapshot
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.GitHubPullRequestInfo
+import dev.antigravity.shared.model.PendingAgentMessage
 import dev.antigravity.shared.model.QueuedMessageEditOutcome
 import dev.antigravity.shared.model.QueuedMessageItem
 import dev.antigravity.shared.model.QueuedMessageSlot
@@ -531,6 +532,9 @@ public class OrchestrationAndSideChannelStore(
         text: String,
         attachments: List<ComposerAttachmentChip> = emptyList(),
         cascadeId: String = "",
+        clientMessageId: String? = null,
+        serverMessageId: String? = null,
+        dispatchedToServer: Boolean = false,
     ): QueuedMessageItem? {
         val trimmed = text.trim()
         if (trimmed.isEmpty() && attachments.isEmpty()) return null
@@ -547,17 +551,218 @@ public class OrchestrationAndSideChannelStore(
                 id = if (attempt < 32) "queued-$createdAt-$suffix" else "queued-$createdAt-$suffix-$attempt"
                 attempt++
             } while (id in takenIds)
+            val resolvedClientId = clientMessageId?.trim()?.takeIf { it.isNotEmpty() } ?: "msg-queued-$id"
             val built = QueuedMessageItem(
                 id = id,
                 text = trimmed,
                 attachments = attachments,
                 createdAtEpochMs = createdAt,
                 cascadeId = cascadeId,
+                serverMessageId = serverMessageId?.trim()?.takeIf { it.isNotEmpty() },
+                clientMessageId = resolvedClientId,
+                dispatchedToServer = dispatchedToServer || !serverMessageId.isNullOrBlank(),
             )
             item = built
             prev.copy(queuedMessages = prev.queuedMessages + built)
         }
         return item
+    }
+
+    public fun restorePersistedQueuedMessages(items: List<QueuedMessageItem>) {
+        if (items.isEmpty()) return
+        _state.update { prev ->
+            val existingIds = prev.queuedMessages.mapTo(HashSet()) { it.id }
+            val existingServerIds = prev.queuedMessages.mapNotNullTo(HashSet()) { it.serverMessageId?.takeIf(String::isNotBlank) }
+            val existingClientIds = prev.queuedMessages.mapNotNullTo(HashSet()) { it.clientMessageId?.takeIf(String::isNotBlank) }
+            val toAdd = items.filter { candidate ->
+                candidate.id !in existingIds &&
+                    (candidate.serverMessageId.isNullOrBlank() || candidate.serverMessageId !in existingServerIds) &&
+                    (candidate.clientMessageId.isNullOrBlank() || candidate.clientMessageId !in existingClientIds)
+            }
+            if (toAdd.isEmpty()) prev else prev.copy(queuedMessages = toAdd + prev.queuedMessages)
+        }
+    }
+
+    public fun markQueuedMessageDispatchedToServer(
+        localId: String,
+        serverMessageId: String? = null,
+    ) {
+        if (localId.isBlank()) return
+        val cleanServerId = serverMessageId?.trim()?.takeIf { it.isNotEmpty() }
+        _state.update { prev ->
+            var changed = false
+            val updated = prev.queuedMessages.map { item ->
+                if (item.id == localId) {
+                    val nextServerId = cleanServerId ?: item.serverMessageId
+                    if (!item.dispatchedToServer || item.serverMessageId != nextServerId) {
+                        changed = true
+                        item.copy(
+                            serverMessageId = nextServerId,
+                            dispatchedToServer = true,
+                        )
+                    } else {
+                        item
+                    }
+                } else {
+                    item
+                }
+            }
+            if (changed) prev.copy(queuedMessages = updated) else prev
+        }
+    }
+
+    public fun markQueuedMessageLocalFallback(localId: String) {
+        if (localId.isBlank()) return
+        _state.update { prev ->
+            var changed = false
+            val updated = prev.queuedMessages.map { item ->
+                if (item.id == localId && (item.dispatchedToServer || item.serverMessageId != null)) {
+                    changed = true
+                    item.copy(serverMessageId = null, dispatchedToServer = false)
+                } else {
+                    item
+                }
+            }
+            if (changed) prev.copy(queuedMessages = updated) else prev
+        }
+    }
+
+    public fun replaceQueuedMessageIdentity(
+        localId: String,
+        newClientMessageId: String,
+        newServerMessageId: String? = null,
+        dispatchedToServer: Boolean = true,
+    ) {
+        if (localId.isBlank()) return
+        _state.update { prev ->
+            var changed = false
+            val updated = prev.queuedMessages.map { item ->
+                if (item.id == localId) {
+                    changed = true
+                    item.copy(
+                        clientMessageId = newClientMessageId,
+                        serverMessageId = newServerMessageId?.trim()?.takeIf { it.isNotEmpty() },
+                        dispatchedToServer = dispatchedToServer || !newServerMessageId.isNullOrBlank(),
+                    )
+                } else {
+                    item
+                }
+            }
+            if (changed) prev.copy(queuedMessages = updated) else prev
+        }
+    }
+
+    /**
+     * Reconciles server-authoritative `WHEN_IDLE` entries from `pending_agent_messages_update`
+     * into [OrchestrationState.queuedMessages] for [cascadeId]:
+     * - Promotes matching optimistic/in-flight local items to carry their real `serverMessageId`.
+     * - Imports items queued from PC Desktop / Antigravity Browser (and recovers items after restart).
+     * - Prunes previously server-backed items no longer present on the server (consumed or deleted on PC),
+     *   except items currently in-flight (`inFlightLocalIds`) or actively being edited in place.
+     * - Preserves purely local-only/offline items (`!item.isServerBacked`) untouched.
+     */
+    public fun reconcileServerPendingQueuedMessages(
+        cascadeId: String,
+        serverMessages: List<PendingAgentMessage>,
+        inFlightLocalIds: Set<String> = emptySet(),
+        suppressedServerIds: Set<String> = emptySet(),
+        suppressedClientIds: Set<String> = emptySet(),
+    ): Boolean {
+        if (cascadeId.isBlank()) return false
+        val filteredServer = serverMessages.filter { msg ->
+            msg.isQueuedWhenIdle &&
+                (msg.id.isBlank() || msg.id !in suppressedServerIds) &&
+                (msg.clientMessageId.isNullOrBlank() || msg.clientMessageId !in suppressedClientIds)
+        }
+        var didChange = false
+        _state.update { prev ->
+            val otherCascadeItems = prev.queuedMessages.filter { it.cascadeId.isNotEmpty() && it.cascadeId != cascadeId }
+            val existingForCascade = prev.queuedMessages.filter { it.cascadeId.isEmpty() || it.cascadeId == cascadeId }
+            val editingId = prev.editingQueuedMessageId
+
+            val availableLocal = existingForCascade.toMutableList()
+            val reconciledServerItems = ArrayList<QueuedMessageItem>(filteredServer.size)
+            val matchedLocalIds = hashSetOf<String>()
+
+            fun takeMatchingLocal(srv: PendingAgentMessage): QueuedMessageItem? {
+                val srvId = srv.id.trim().takeIf { it.isNotEmpty() }
+                val srvClientId = srv.clientMessageId?.trim()?.takeIf { it.isNotEmpty() }
+                if (srvId != null) {
+                    val byServerId = availableLocal.indexOfFirst { it.serverMessageId == srvId }
+                    if (byServerId >= 0) return availableLocal.removeAt(byServerId)
+                }
+                if (srvClientId != null) {
+                    val byClientId = availableLocal.indexOfFirst { it.clientMessageId == srvClientId }
+                    if (byClientId >= 0) return availableLocal.removeAt(byClientId)
+                }
+                val normalizedSrvText = srv.text.trim()
+                val byDispatchedText = availableLocal.indexOfFirst { local ->
+                    (local.dispatchedToServer || local.id in inFlightLocalIds) &&
+                        local.serverMessageId.isNullOrBlank() &&
+                        local.text.trim() == normalizedSrvText
+                }
+                if (byDispatchedText >= 0) return availableLocal.removeAt(byDispatchedText)
+                return null
+            }
+
+            for (srv in filteredServer) {
+                val srvId = srv.id.trim().takeIf { it.isNotEmpty() }
+                val matched = takeMatchingLocal(srv)
+                if (matched != null) {
+                    matchedLocalIds.add(matched.id)
+                    val preserveEditedDraft = matched.id == editingId
+                    reconciledServerItems.add(
+                        matched.copy(
+                            cascadeId = cascadeId,
+                            text = if (preserveEditedDraft) matched.text else srv.text.ifBlank { matched.text },
+                            attachments = if (preserveEditedDraft || matched.attachments.isNotEmpty()) {
+                                matched.attachments
+                            } else {
+                                srv.attachments
+                            },
+                            createdAtEpochMs = if (matched.createdAtEpochMs > 0L) matched.createdAtEpochMs else srv.createdAtEpochMs,
+                            serverMessageId = srvId ?: matched.serverMessageId,
+                            clientMessageId = srv.clientMessageId ?: matched.clientMessageId,
+                            dispatchedToServer = true,
+                        )
+                    )
+                } else {
+                    val stableId = if (srvId != null) "srv-queued-$srvId" else "srv-queued-${srv.clientMessageId ?: srv.hashCode()}"
+                    reconciledServerItems.add(
+                        QueuedMessageItem(
+                            id = stableId,
+                            text = srv.text,
+                            attachments = srv.attachments,
+                            createdAtEpochMs = srv.createdAtEpochMs.takeIf { it > 0L } ?: currentTimeMillis(),
+                            cascadeId = cascadeId,
+                            serverMessageId = srvId,
+                            clientMessageId = srv.clientMessageId,
+                            dispatchedToServer = true,
+                        )
+                    )
+                }
+            }
+
+            val retainedLocal = availableLocal.filter { local ->
+                local.id == editingId ||
+                    local.id in inFlightLocalIds ||
+                    !local.isServerBacked
+            }
+
+            val mergedForCascade = reconciledServerItems + retainedLocal
+            val nextAll = otherCascadeItems + mergedForCascade
+            if (nextAll == prev.queuedMessages) {
+                prev
+            } else {
+                didChange = true
+                val nextEditing = if (editingId != null && nextAll.none { it.id == editingId }) null else editingId
+                prev.copy(
+                    queuedMessages = nextAll,
+                    editingQueuedMessageId = nextEditing,
+                )
+            }
+        }
+        return didChange
     }
 
     public fun queuedMessagesFor(cascadeId: String): List<QueuedMessageItem> =
@@ -765,6 +970,46 @@ public class OrchestrationAndSideChannelStore(
             }
             val idx = prev.queuedMessages.indexOfFirst {
                 it.cascadeId.isEmpty() || it.cascadeId == cascadeId
+            }
+            if (idx < 0) {
+                prev
+            } else {
+                val item = prev.queuedMessages[idx]
+                val effectiveCid = item.cascadeId.ifEmpty { cascadeId }
+                val localIdx = localIndexInCascade(prev.queuedMessages, idx, effectiveCid)
+                popped = item
+                prev.copy(
+                    queuedMessages = prev.queuedMessages.filterIndexed { i, _ -> i != idx },
+                    editingQueuedMessageId = if (prev.editingQueuedMessageId == item.id) null else prev.editingQueuedMessageId,
+                    unsentQueuedTombstones = adjustTombstonesAfterRemoval(
+                        tombstones = prev.unsentQueuedTombstones,
+                        cascadeId = effectiveCid,
+                        removedLocalIdx = localIdx,
+                    ),
+                )
+            }
+        }
+        return popped
+    }
+
+    /**
+     * Dequeues the next **local-only** queued item for [cascadeId] (skipping server-backed
+     * `WHEN_IDLE` items that the PC/Cloud host automatically delivers when the turn finishes,
+     * as well as any in-flight server dispatch IDs).
+     */
+    public fun dequeueNextLocalFollowUp(
+        cascadeId: String,
+        excludedIds: Set<String> = emptySet(),
+    ): QueuedMessageItem? {
+        var popped: QueuedMessageItem? = null
+        _state.update { prev ->
+            if (prev.isEditingQueuedMessageFor(cascadeId)) {
+                return@update prev
+            }
+            val idx = prev.queuedMessages.indexOfFirst {
+                (it.cascadeId.isEmpty() || it.cascadeId == cascadeId) &&
+                    !it.isServerBacked &&
+                    it.id !in excludedIds
             }
             if (idx < 0) {
                 prev

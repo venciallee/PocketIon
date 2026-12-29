@@ -1977,6 +1977,23 @@ public object DirectOnePlatformCodec {
         }.toByteArray()
 
     /**
+     * Encodes `google.gca.aicode.v1alpha.JetskiRemoteAgentProxyService/DeleteAgentMessage` request
+     * (verified from live `boq-jetski` descriptor `_.wv` / `_.ua(984)` & `_.ua(462)`):
+     * - field 1 (`string`): `conversation_id`
+     * - field 2 (`string`): `message_id`
+     *
+     * Note: Desktop `exa.language_server_pb.DeleteAgentMessageRequest` uses swapped fields
+     * (`1: message_id`, `2: recipient`) over JSON Connect-RPC.
+     */
+    public fun encodeDeleteAgentMessageRequest(
+        conversationId: String,
+        messageId: String,
+    ): ByteArray = ProtoWriter().apply {
+        writeStringField(1, conversationId)
+        writeStringField(2, messageId)
+    }.toByteArray()
+
+    /**
      * Encodes `google.gca.aicode.v1alpha.RevertCascadeToStepRequest`:
      * - field 1 (`string`): `conversation_id`
      * - field 2 (`int32`): `step_index` (signed two's-complement varint; `-1` reverts step 0)
