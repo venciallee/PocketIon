@@ -70,7 +70,7 @@ ALL_XCUITESTS: list[str] = [
     "testStepsV4RailRunningDoneOpenAndWaiting",
     "testTopHostSwitcherMenuHorizontalStability",
     "testCapsuleStaysCalmForAMinuteWhileAConversationRuns",
-    "testDelayedComputerOffersRetryInItsMenu",
+    "testDelayedComputerHidesRetryInMenuAndRecoversOnPull",
     "testCapsuleKeepsItsHeightAndIsAsWideForSyncingAsForDelayed",
     "testHomeHostMenuHidesSyncNowAndPullToRefreshSyncsHome",
     "testLongRunningTurnKeepsStatusAtTheTopAndToDoUnderTheSteps",
@@ -300,7 +300,7 @@ STORE_EXTRA_XCUITESTS: list[tuple[str, list[str]]] = [
     ("Host", [
         "testTopHostSwitcherMenuHorizontalStability",
         "testCapsuleStaysCalmForAMinuteWhileAConversationRuns",
-        "testDelayedComputerOffersRetryInItsMenu",
+        "testDelayedComputerHidesRetryInMenuAndRecoversOnPull",
         "testSidebarCollapsedProjectShowsStatusSignalsWithoutSummaryBar",
     ]),
     ("Device", ["testTopHostSwitcherMenuHorizontalStability"]),
