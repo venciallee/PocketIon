@@ -4093,9 +4093,18 @@ extension AntigravitySessionStore {
         locallyViewedAtByCascadeId[cascadeId] = viewedNow
         var shouldSyncViewedAnnotation = false
         var originUuidForViewSync: String? = nil
+        var canonicalCascadeIdForViewSync = cascadeId
+        var viewedSummaryUpdatedAt: Date? = nil
         if let idx = resolvedIdx {
+            canonicalCascadeIdForViewSync = summaries[idx].cascadeId
+            viewedSummaryUpdatedAt = summaries[idx].updatedAt
             shouldSyncViewedAnnotation = summaries[idx].isUnread
             originUuidForViewSync = summaries[idx].originInstanceUuid
+            locallyViewedAtByCascadeId[canonicalCascadeIdForViewSync] = viewedNow
+            if shouldSyncViewedAnnotation {
+                recordPendingUnreadOverride(cascadeId: canonicalCascadeIdForViewSync, isUnread: false)
+                onMarkReadNotificationClear?(canonicalCascadeIdForViewSync)
+            }
             summaries[idx].isUnread = false
             summaries[idx].lastUserViewTime = viewedNow
             if hasPairedBackend || isLiveBackendConnected {
@@ -4104,6 +4113,13 @@ extension AntigravitySessionStore {
                     stepCount: summaries[idx].stepCount,
                     isUnread: false
                 )
+            }
+            if shouldSyncViewedAnnotation && !isVerificationMode {
+                let snapshot = summaries
+                let storeRef = projectionStore
+                Task {
+                    await storeRef.saveProjectedSummaries(snapshot)
+                }
             }
         }
         if let cachedSteps = stepsByCascadeId[cascadeId], !cachedSteps.isEmpty {
@@ -4152,17 +4168,27 @@ extension AntigravitySessionStore {
             if shouldSyncViewedAnnotation,
                !isVerificationMode,
                isSummaryHostOnline(selectedSummary),
-               !cascadeId.hasPrefix("cas-") || Self.esddFixtureCascadeIds.contains(cascadeId),
-               activeHost.channel == .cloudRelay,
-               let clientRef = rpcClient {
+               !canonicalCascadeIdForViewSync.hasPrefix("cas-") || Self.esddFixtureCascadeIds.contains(canonicalCascadeIdForViewSync) {
                 let targetUuid = selectedSummary?.originInstanceUuid ?? originUuidForViewSync
+                let clientRef = rpcClient
+                let engineRef = kmpEngine
+                let updatedAtForSync = selectedSummary?.updatedAt ?? viewedSummaryUpdatedAt
                 Task { [weak self] in
                     do {
-                        try await clientRef.markCascadeViewed(
-                            cascadeId: cascadeId,
-                            viewedAt: viewedNow,
-                            instanceUuidOverride: targetUuid
-                        )
+                        if let activeClient = self?.rpcClient ?? clientRef {
+                            try await activeClient.setCascadeUnread(
+                                cascadeId: canonicalCascadeIdForViewSync,
+                                isUnread: false,
+                                updatedAt: updatedAtForSync,
+                                instanceUuidOverride: targetUuid
+                            )
+                        } else if let engineRef, engineRef.supportsNativePinSync {
+                            try await engineRef.setConversationUnread(
+                                cascadeId: canonicalCascadeIdForViewSync,
+                                isUnread: false,
+                                instanceUuidOverride: targetUuid
+                            )
+                        }
                     } catch {
                         await self?.refreshHostCapabilitiesFromClient()
                     }

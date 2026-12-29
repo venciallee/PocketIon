@@ -1009,24 +1009,6 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         Set(coordinator.syncState.value.failedListStartedAtByHostKey.keys)
     }
 
-    public func failedConversationListUpdatesStream() -> AsyncStream<Set<String>> {
-        AsyncStream { continuation in
-            let task = Task.detached(priority: .userInitiated) { [self] in
-                var lastYielded: Set<String>?
-                for await syncState in self.coordinator.syncState {
-                    if Task.isCancelled { break }
-                    let hostKeys = Set(syncState.failedListStartedAtByHostKey.keys)
-                    if hostKeys != lastYielded {
-                        lastYielded = hostKeys
-                        continuation.yield(hostKeys)
-                    }
-                }
-                continuation.finish()
-            }
-            continuation.onTermination = { _ in task.cancel() }
-        }
-    }
-
     private static func connectionSnapshotsSemanticallyEqual(
         _ lhs: AntigravityData.KmpConnectionStateSnapshot,
         _ rhs: AntigravityData.KmpConnectionStateSnapshot?

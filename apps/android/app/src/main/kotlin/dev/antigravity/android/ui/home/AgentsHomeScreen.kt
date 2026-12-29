@@ -239,8 +239,6 @@ import dev.antigravity.shared.domain.PulledList
 import dev.antigravity.shared.domain.WorkspaceAndAutomationStore
 import dev.antigravity.shared.domain.defaultProject
 import dev.antigravity.shared.domain.homeRunningRowState
-import dev.antigravity.shared.domain.isListMissing
-import dev.antigravity.shared.domain.isReloadingLists
 import dev.antigravity.shared.domain.notLiveConversationIds
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AntigravityCloudDetector
@@ -541,9 +539,6 @@ fun AgentsHomeScreen(
             }
         }
     }
-
-    val isConversationListMissing = !coordinator.isVerificationMode &&
-        syncState.isListMissing(scope = hostScope, scopeState = activeTargetSyncState, connection = connectionState)
 
     val shownHostStatus = rememberShownHostStatus(coordinator)
     val shownStatus = shownHostStatus(hostScope)
@@ -1995,12 +1990,6 @@ fun AgentsHomeScreen(
                                                     )
                                                 }
                                             }
-                                        } else if (isConversationListMissing) {
-                                            MissingConversationListNotice(
-                                                isReloading = syncState.isReloadingLists(hostScope),
-                                                onRetry = { scope.launch { coordinator.reloadMissingConversationList(hostScope) } },
-                                                modifier = Modifier.padding(bottom = spacing.s6),
-                                            )
                                         }
 
                                     }
@@ -4036,21 +4025,6 @@ fun AgentsSidebarDrawerContent(
                     }
                 }
             }
-        }
-
-        // Outside the list, whose item indexes drive the sticky headers.
-        if (!coordinator.isVerificationMode &&
-            syncState.isListMissing(
-                scope = hostScope,
-                scopeState = connectionState.displaySyncState(hostScope, drawerHealth, coordinator.isVerificationMode),
-                connection = connectionState,
-            )
-        ) {
-            MissingConversationListNotice(
-                isReloading = syncState.isReloadingLists(hostScope),
-                onRetry = { scope.launch { coordinator.reloadMissingConversationList(hostScope) } },
-                modifier = Modifier.padding(horizontal = spacing.s16, vertical = spacing.s6),
-            )
         }
 
         PullToRefreshBox(

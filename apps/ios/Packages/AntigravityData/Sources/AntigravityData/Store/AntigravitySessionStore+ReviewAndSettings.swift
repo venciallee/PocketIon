@@ -343,6 +343,7 @@ extension AntigravitySessionStore {
         }
         // A refreshed list can name a cloud conversation by its full id where the tap still had the short one.
         let bareTargetIds = Set(targetIds.filter { $0.contains("/") }.map(AntigravityCloudDetector.bareCascadeIdentifier))
+        var clearedNotificationIds = Set<String>()
         for idx in summaries.indices {
             let cid = summaries[idx].cascadeId
             let isTarget = targetIds.contains(cid) || (cid.contains("/")
@@ -359,6 +360,9 @@ extension AntigravitySessionStore {
             } else {
                 viewedAt = max(now, summaries[idx].updatedAt)
                 locallyViewedAtByCascadeId[cid] = viewedAt
+                if clearedNotificationIds.insert(cid).inserted {
+                    onMarkReadNotificationClear?(cid)
+                }
             }
             summaries[idx].isUnread = isUnread
             summaries[idx].lastUserViewTime = viewedAt
@@ -372,6 +376,16 @@ extension AntigravitySessionStore {
                     backgroundTaskCount: summaries[idx].backgroundTaskCount,
                     hasRunningSubagents: summaries[idx].hasRunningSubagents
                 )
+            }
+        }
+        if !isUnread {
+            for cid in targetIds where !clearedNotificationIds.contains(cid) {
+                let matchedAlready = clearedNotificationIds.contains {
+                    AntigravityCloudDetector.matchesCascadeIdentifier($0, cid)
+                }
+                if !matchedAlready, clearedNotificationIds.insert(cid).inserted {
+                    onMarkReadNotificationClear?(cid)
+                }
             }
         }
         let snapshot = summaries

@@ -1525,8 +1525,6 @@ public final class AntigravitySessionStore {
     public var isHydratingSelectedHostMetadata: Bool = false
     public var targetVerificationState: HostTargetVerificationState? = nil
     public var refreshingHostScopeKeys: Set<String> = []
-    /// Keys of the computers whose conversation list is old or missing.
-    public internal(set) var failedListHostKeys: Set<String> = []
     @ObservationIgnored public let deviceSwitchTelemetry = DeviceSwitchTelemetryRecorder()
     public var hostCapabilitiesByKey: [String: HostCapabilityProfile] = [:]
     public var compatibilityNoticeText: String? = nil {
@@ -1949,7 +1947,6 @@ public final class AntigravitySessionStore {
     internal var kmpWorkspaceStreamTask: Task<Void, Never>? = nil
     internal var kmpLiveChatStreamTask: Task<Void, Never>? = nil
     internal var kmpConnectionStateTask: Task<Void, Never>? = nil
-    @ObservationIgnored internal var kmpFailedListTask: Task<Void, Never>? = nil
     internal var kmpChatDeliveryStateTask: Task<Void, Never>? = nil
     internal var kmpTrackedFailedSendCascadeIds: Set<String> = []
     internal var kmpPendingOutboxCount: Int = 0
@@ -3267,7 +3264,6 @@ public final class AntigravitySessionStore {
 
     internal func startKmpConnectionStateSubscriptionIfNeeded() {
         startKmpChatDeliveryStateSubscriptionIfNeeded()
-        startKmpFailedListSubscriptionIfNeeded()
         guard let engine = kmpEngine, !isVerificationMode, !isNetworkingSuspended else { return }
         if kmpConnectionStateTask != nil { return }
         let stream = engine.connectionStateUpdatesStream()

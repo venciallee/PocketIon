@@ -29,6 +29,7 @@ private final class MockKmpMarkReadEngine: AntigravityKmpEnginePort, @unchecked 
 
     let lock = NSLock()
     var markReadCalls: [String] = []
+    var unreadCalls: [(cascadeId: String, isUnread: Bool)] = []
     var nextError: Error? = nil
     var nextOutcome: KmpMarkReadOutcome = .confirmed
 
@@ -39,6 +40,14 @@ private final class MockKmpMarkReadEngine: AntigravityKmpEnginePort, @unchecked 
         }
         if let err { throw err }
         return ret
+    }
+
+    func setConversationUnread(cascadeId: String, isUnread: Bool, instanceUuidOverride: String?) async throws {
+        let err: Error? = lock.withLock {
+            unreadCalls.append((cascadeId: cascadeId, isUnread: isUnread))
+            return nextError
+        }
+        if let err { throw err }
     }
 
     func connectDirectLan(endpointURLString: String, csrfToken: String, certSHA256: String?, hostName: String, isRestoringSavedSession: Bool) async throws -> BackendHandshakeResult {
@@ -68,6 +77,66 @@ private final class MockKmpMarkReadEngine: AntigravityKmpEnginePort, @unchecked 
     func onBackground() {}
     func onForeground() async {}
     func disconnectAndClearCredentials() async {}
+}
+
+private final class DirectLanReadStubBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var annotationBodies: [String] = []
+    private var nextAnnotationStatus: Int = 200
+
+    func setNextStatus(_ status: Int) {
+        lock.withLock { nextAnnotationStatus = status }
+    }
+
+    func recordAnnotation(body: String) -> Int {
+        lock.withLock {
+            annotationBodies.append(body)
+            return nextAnnotationStatus
+        }
+    }
+
+    func snapshotBodies() -> [String] {
+        lock.withLock { annotationBodies }
+    }
+}
+
+private final class DirectLanReadStubProtocol: URLProtocol {
+    nonisolated(unsafe) static var handler: (@Sendable (URLRequest) -> (Int, Data))?
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let (code, data) = Self.handler?(request) ?? (200, Data("{}".utf8))
+        let resp = HTTPURLResponse(
+            url: request.url!,
+            statusCode: code,
+            httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "application/json"]
+        )!
+        client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+
+    static func bodyString(of request: URLRequest) -> String {
+        if let body = request.httpBody {
+            return String(data: body, encoding: .utf8) ?? ""
+        }
+        guard let stream = request.httpBodyStream else { return "" }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count <= 0 { break }
+            data.append(buffer, count: count)
+        }
+        return String(data: data, encoding: .utf8) ?? ""
+    }
 }
 
 @Suite("LiveQueue, Late-Tap Guard & MarkRead Parity")
@@ -627,5 +696,156 @@ struct LiveQueueAndMarkReadParityTests {
         await coldStore.hydratePersistedHostProjectionsIfNeeded()
         #expect(coldStore.summaries.first(where: { $0.cascadeId == "cid-shard" })?.isUnread == false)
         #expect(coldStore.pendingMarkReadSnapshot().count == 1)
+    }
+
+    @MainActor
+    @Test("selectCascade on Direct LAN syncs viewed read state, clears notification, persists, and survives 404")
+    func selectCascadeOnDirectLanSyncsReadStateAndClearsNotification() async throws {
+        let box = DirectLanReadStubBox()
+        DirectLanReadStubProtocol.handler = { @Sendable req in
+            let path = req.url?.path ?? ""
+            if path.hasSuffix("/UpdateConversationAnnotations") {
+                let bodyText = DirectLanReadStubProtocol.bodyString(of: req)
+                let status = box.recordAnnotation(body: bodyText)
+                if status == 404 {
+                    return (404, Data("{\"code\":\"unimplemented\",\"message\":\"unknown method\"}".utf8))
+                }
+                return (status, Data("{}".utf8))
+            }
+            return (200, Data("{\"steps\":[]}".utf8))
+        }
+        defer { DirectLanReadStubProtocol.handler = nil }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [DirectLanReadStubProtocol.self]
+        let session = URLSession(configuration: config)
+
+        let host = RemoteHostInstance(
+            instanceId: "lan-host-1",
+            hostname: "studio-lan",
+            version: "2.4.0",
+            channel: .directHost,
+            endpointURL: URL(string: "http://127.0.0.1:18799")!,
+            isOnline: true,
+            latencyMs: 5
+        )
+        let client = AntigravityRPCClient(host: host, csrfToken: "test-csrf", urlSession: session)
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("direct-lan-open-read-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let projectionStore = LocalProjectionStore(storageDirectory: tempDir)
+
+        var unreadLan = makeSummary(id: "cid-lan-open", status: .done, isUnread: true, updatedAtOffset: -20)
+        unreadLan.originInstanceUuid = host.instanceId
+        unreadLan.originHostName = host.hostname
+
+        var legacyLan = makeSummary(id: "cid-legacy-open", status: .done, isUnread: true, updatedAtOffset: -15)
+        legacyLan.originInstanceUuid = host.instanceId
+        legacyLan.originHostName = host.hostname
+
+        let store = AntigravitySessionStore(
+            activeHost: host,
+            summaries: [unreadLan, legacyLan],
+            projectionStore: projectionStore,
+            preferencesStore: InMemoryPrefsForMarkReadTests(),
+            createInitialRPCClient: false
+        )
+        store.rpcClient = client
+        store.hosts = [host]
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+
+        var clearedNotifications: [String] = []
+        store.onMarkReadNotificationClear = { cid in clearedNotifications.append(cid) }
+
+        // 1. Opening an unread Direct LAN conversation clears unread locally, clears notification, persists, and calls UpdateConversationAnnotations
+        store.selectCascade("cid-lan-open")
+        #expect(store.summaries.first(where: { $0.cascadeId == "cid-lan-open" })?.isUnread == false)
+        #expect(clearedNotifications == ["cid-lan-open"])
+
+        for _ in 0..<40 {
+            if !box.snapshotBodies().isEmpty { break }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        let sentBodies = box.snapshotBodies()
+        #expect(sentBodies.count == 1)
+        #expect(sentBodies[0].contains("cid-lan-open"))
+        #expect(sentBodies[0].contains("lastUserViewTime"))
+
+        var persistedUnread: Bool? = true
+        for _ in 0..<40 {
+            let loaded = await projectionStore.loadProjectedSummaries()
+            if let match = loaded.first(where: { $0.cascadeId == "cid-lan-open" }) {
+                persistedUnread = match.isUnread
+                if persistedUnread == false { break }
+            }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(persistedUnread == false)
+
+        // 2. Legacy Direct LAN host returning 404 on UpdateConversationAnnotations must NOT revert local read state
+        box.setNextStatus(404)
+        store.selectCascade("cid-legacy-open")
+        #expect(store.summaries.first(where: { $0.cascadeId == "cid-legacy-open" })?.isUnread == false)
+        for _ in 0..<40 {
+            if box.snapshotBodies().count >= 2 { break }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(box.snapshotBodies().count >= 2)
+        #expect(store.summaries.first(where: { $0.cascadeId == "cid-legacy-open" })?.isUnread == false)
+    }
+
+    @MainActor
+    @Test("In-app manual mark-read actions clear delivered notifications without firing on mark-unread")
+    func inAppMarkReadActionsClearDeliveredNotifications() async {
+        let host = RemoteHostInstance(
+            instanceId: "host-notif",
+            hostname: "studio-box",
+            version: "2.4.0",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https" + "://localhost:42100")!,
+            isOnline: true,
+            latencyMs: 12,
+            certificateFingerprintSHA256: "SHA256:TEST"
+        )
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("in-app-mark-read-notif-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let s1 = makeSummary(id: "cid-toggle", status: .done, isUnread: true, updatedAtOffset: -10)
+        let s2 = makeSummary(id: "cid-home-1", status: .done, isUnread: true, updatedAtOffset: -20)
+        let s3 = makeSummary(id: "cid-home-2", status: .done, isUnread: true, updatedAtOffset: -30)
+        let s4 = makeSummary(id: "cid-all", status: .done, isUnread: true, updatedAtOffset: -40)
+
+        let store = AntigravitySessionStore(
+            activeHost: host,
+            summaries: [s1, s2, s3, s4],
+            projectionStore: LocalProjectionStore(storageDirectory: tempDir),
+            preferencesStore: InMemoryPrefsForMarkReadTests(),
+            kmpEngine: MockKmpMarkReadEngine(),
+            createInitialRPCClient: false
+        )
+        store.isLiveBackendConnected = false
+
+        var clearedNotifications: [String] = []
+        store.onMarkReadNotificationClear = { cid in clearedNotifications.append(cid) }
+
+        // 1. Toggle unread -> read clears notification; toggling back to unread does NOT clear
+        store.toggleUnreadCascade("cid-toggle")
+        #expect(clearedNotifications == ["cid-toggle"])
+        store.toggleUnreadCascade("cid-toggle")
+        #expect(clearedNotifications == ["cid-toggle"])
+
+        // 2. Home Unread batch mark-read clears all targeted items
+        store.markHomeUnreadAsReadWithUndo([s2, s3])
+        #expect(Set(clearedNotifications.dropFirst()) == Set(["cid-home-1", "cid-home-2"]))
+
+        // 3. Mark all conversations read clears all remaining unread conversations
+        let beforeAllCount = clearedNotifications.count
+        store.markAllConversationsAsRead()
+        let clearedByAll = Set(clearedNotifications.dropFirst(beforeAllCount))
+        #expect(clearedByAll == Set(["cid-toggle", "cid-all"]))
     }
 }

@@ -796,8 +796,6 @@ public struct AgentsHomeViewController: View {
                   let syncErr = store.connectionErrorText,
                   syncErr.contains("Cloud state sync failed") {
             cloudSyncErrorBanner
-        } else if usesLiveStoreData, store.isSelectedConversationListMissing {
-            MissingConversationListNotice(store: store, lang: lang)
         }
     }
 
@@ -3611,10 +3609,6 @@ public struct AgentsSidebarDrawerPanelView: View {
                 }
                 return areDrawerBarsShowing ? sideEffectState.entriesWithoutRows : flatLayout.entries
             }()
-
-            if usesLiveData {
-                DrawerMissingConversationListNotice(store: store, lang: lang)
-            }
 
             let trimmedDrawerSearchQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
             #if canImport(UIKit)
