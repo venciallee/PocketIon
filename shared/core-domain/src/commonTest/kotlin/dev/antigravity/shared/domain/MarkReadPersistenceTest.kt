@@ -359,4 +359,125 @@ class MarkReadPersistenceTest {
         assertFalse(refusalCoordinator.isExplicitHostRefusalForMarkRead(AntigravityRpcError.HttpError(503, "offline")))
         assertFalse(refusalCoordinator.isExplicitHostRefusalForMarkRead(AntigravityRpcError.HttpError(504, "gateway timeout")))
     }
+
+    @Test
+    fun markConversationViewedOnDirectLanClearsUnreadNotificationAndSyncsToHost() = runTest {
+        val annotationsCalls = mutableListOf<String>()
+        val synced = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val coordinator = makeCoordinator(
+            mockResponder = { path ->
+                if (path.contains("UpdateConversationAnnotations")) {
+                    annotationsCalls += path
+                    synced.complete(Unit)
+                }
+                HttpStatusCode.OK to "{}"
+            },
+        )
+        try {
+            val cleared = mutableListOf<String>()
+            coordinator.onMarkReadNotificationClear = { cid -> cleared += cid }
+            coordinator.connectDirectLan(
+                endpointUrlString = localTestEndpoint,
+                csrfToken = "test-csrf",
+                hostName = "studio-box",
+                startSummaryStream = false,
+            )
+            val hostId = coordinator.connectionState.value.activeHost?.instanceId ?: "host-1"
+            coordinator.conversationSyncStore.upsertSummary(
+                makeUnreadSummary("cid-lan-open").copy(originInstanceUuid = hostId),
+            )
+
+            coordinator.markConversationViewed("cid-lan-open")
+
+            assertFalse(coordinator.syncState.value.summaries.first { it.cascadeId == "cid-lan-open" }.isUnread)
+            assertEquals(listOf("cid-lan-open"), cleared)
+
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                kotlinx.coroutines.withTimeout(5_000L) { synced.await() }
+            }
+            assertTrue(annotationsCalls.isNotEmpty(), "Opening an unread Direct LAN conversation must sync read state to host")
+        } finally {
+            coordinator.close()
+        }
+    }
+
+    @Test
+    fun markConversationViewedKeepsLocalReadStateWhenLegacyDirectLanReturns404() = runTest {
+        var annotationsAttempts = 0
+        val attempted = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val coordinator = makeCoordinator(
+            mockResponder = { path ->
+                if (path.contains("UpdateConversationAnnotations")) {
+                    annotationsAttempts += 1
+                    attempted.complete(Unit)
+                    HttpStatusCode.NotFound to """{"code":"unimplemented","message":"unknown method"}"""
+                } else {
+                    HttpStatusCode.OK to "{}"
+                }
+            },
+        )
+        try {
+            coordinator.connectDirectLan(
+                endpointUrlString = localTestEndpoint,
+                csrfToken = "test-csrf",
+                hostName = "studio-box",
+                startSummaryStream = false,
+            )
+            val hostId = coordinator.connectionState.value.activeHost?.instanceId ?: "host-1"
+            coordinator.conversationSyncStore.upsertSummary(
+                makeUnreadSummary("cid-legacy-open").copy(originInstanceUuid = hostId),
+            )
+
+            coordinator.markConversationViewed("cid-legacy-open")
+
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                kotlinx.coroutines.withTimeout(5_000L) { attempted.await() }
+            }
+            assertTrue(annotationsAttempts >= 1)
+            assertFalse(
+                coordinator.syncState.value.summaries.first { it.cascadeId == "cid-legacy-open" }.isUnread,
+                "Opening a conversation must keep local read state even if a legacy host returns 404",
+            )
+        } finally {
+            coordinator.close()
+        }
+    }
+
+    @Test
+    fun inAppManualMarkReadPathsClearDeliveredNotifications() = runTest {
+        val coordinator = makeCoordinator()
+        try {
+            val cleared = mutableListOf<String>()
+            coordinator.onMarkReadNotificationClear = { cid -> cleared += cid }
+            coordinator.actionFeedbackAutoDismissEnabled = false
+
+            val s1 = makeUnreadSummary("cid-toggle", updatedAtMs = baseNowMs - 1_000L)
+            val s2 = makeUnreadSummary("cid-home-1", updatedAtMs = baseNowMs - 2_000L)
+            val s3 = makeUnreadSummary("cid-home-2", updatedAtMs = baseNowMs - 3_000L)
+            val s4 = makeUnreadSummary("cid-all", updatedAtMs = baseNowMs - 4_000L)
+            val s5 = makeUnreadSummary("cid-direct-api", updatedAtMs = baseNowMs - 5_000L)
+            coordinator.conversationSyncStore.updateSummaries { listOf(s1, s2, s3, s4, s5) }
+
+            // 1. Toggle to read clears notification; toggling back to unread must NOT clear
+            coordinator.toggleConversationUnread("cid-toggle")
+            assertEquals(listOf("cid-toggle"), cleared)
+            coordinator.toggleConversationUnread("cid-toggle")
+            assertEquals(listOf("cid-toggle"), cleared)
+
+            // 2. Home Unread batch mark-read clears all targeted conversations
+            coordinator.markHomeUnreadReadWithUndo(listOf(s2, s3))
+            assertEquals(listOf("cid-toggle", "cid-home-1", "cid-home-2"), cleared)
+
+            // 3. Direct setConversationUnread(false) clears notification
+            coordinator.setConversationUnread("cid-direct-api", isUnread = false)
+            assertEquals(listOf("cid-toggle", "cid-home-1", "cid-home-2", "cid-direct-api"), cleared)
+
+            // 4. Mark all conversations read clears all remaining unread conversations
+            coordinator.markAllConversationsRead()
+            assertTrue("cid-toggle" in cleared.drop(4))
+            assertTrue("cid-all" in cleared.drop(4))
+        } finally {
+            coordinator.close()
+        }
+    }
 }

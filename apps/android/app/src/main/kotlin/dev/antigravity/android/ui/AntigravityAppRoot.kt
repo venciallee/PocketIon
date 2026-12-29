@@ -500,6 +500,7 @@ private fun AntigravityAppShell(
         previewFileDiffTarget = null
         previewArtifactSnapshot = null
         coordinator.chatStore.setActiveCascade(cascadeId, markLoadingIfEmpty = shouldPreMarkLoading)
+        coordinator.markConversationViewed(cascadeId)
         if (coordinator.isVerificationMode && cascadeId == "cas-audit-log-admin") {
             navigateTo(AppRoute.StructuredQuestion)
         } else {
