@@ -143,7 +143,7 @@ public enum PocketIonSpec {
     }
 
     public enum Chip {
-        /// Before the glyph of what you add to a message. The chip is as high as Button.chip
+        /// Before the glyph of a file above the text. It is as high as Button.chip
         public static let before: CGFloat = 10
         /// Between glyph, name and ✕, and after the ✕
         public static let between: CGFloat = 6
@@ -153,10 +153,16 @@ public enum PocketIonSpec {
         public static let remove: CGFloat = 13
         /// The room the ✕ stands in the middle of
         public static let removeRoom: CGFloat = 20
-        /// The glyph in a sent message, in the line of the text. It grows with it
+        /// The glyph of a name in the line of the text, in the composer and in a sent message. It grows with it
         public static let inMessage: CGFloat = 15
         /// From that glyph to the name
         public static let inMessageGap: CGFloat = 3
+        /// The grey behind a name in the composer, how high. The line stays as high as the others
+        public static let inBox: CGFloat = 20
+        /// From its edge to what is in it
+        public static let inBoxSide: CGFloat = 6
+        /// Its corner
+        public static let inBoxCorner: CGFloat = 10
     }
 
     public enum Top {

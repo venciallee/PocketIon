@@ -110,19 +110,20 @@ Saying something to the agent, on Home and in a conversation. Text, + and the mo
 - Send, stop and speak are one button in one place, always inside the box
 - The + and that button never move: the text goes up a line, the model’s capsule takes its place
 - The microphone is as big, as heavy and as dark as the +
-- What you add, a command, a skill, a file, is a grey chip without a border. In a sent message it is part of the sentence: its glyph and its name, no box. The colour is only in the glyph
+- What you name, a command, a skill, a file on the computer, is a word of the sentence, where the cursor was. What you hand over, a picture, pasted text, a quote, a file from this phone, lies above the text with its ✕
 - What you typed is never lost: not when sending fails, not when you leave
 
 iPhone `PocketIonComposerChromeContainer` · Android `PocketIonComposerChrome` · Watch Hold to speak
 
 ### Chip
 
-What you add to a message: a command, a skill, a plugin, a file. Glyph, name, ✕. In a sent message only glyph and name, in the line of the text.
+A name in a message: a command, a skill, a plugin, a file, a rule, a conversation. Glyph and name, in the line of the text. In the composer on light grey, in a sent message without it.
 
 - Only the glyph has a colour. The name is ink, there is no border
-- Only the ✕ takes it away, and it says what it takes away
-- Chips go on to the next line, they never scroll sideways. More lines than fit above the text scroll up and down. A long name is shortened in the middle
-- While / or @ is typed the text is blue, without a box
+- It stands where the cursor was, and it is sent in that place: in a message, in the queue, in a draft that comes back
+- It is like one letter. The cursor is never inside, one Backspace takes it, a tap selects it. It is never broken over two lines, a long name is shortened in the middle
+- Blue is only what is being typed after / or @. A known name and a space make the same as picking it, an unknown one stays text
+- A file from this phone has no place in the sentence: 32 high, above the text, with a ✕ that says what it takes away
 
 iPhone `PromptCapsulePillView` · Android `PromptCapsuleChip` · Watch none
 
@@ -286,13 +287,16 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 
 | Chip | iPhone | Android | Name |
 |---|---|---|---|
-| Before the glyph of what you add to a message. The chip is as high as Button.chip | 10 | 10 | `Chip.before` |
+| Before the glyph of a file above the text. It is as high as Button.chip | 10 | 10 | `Chip.before` |
 | Between glyph, name and ✕, and after the ✕ | 6 | 6 | `Chip.between` |
 | Its glyph, the only thing with a colour | 16 | 16 | `Chip.glyph` |
 | Its ✕. The touch is 44, 48 on Android | 13 | 13 | `Chip.remove` |
 | The room the ✕ stands in the middle of | 20 | 20 | `Chip.removeRoom` |
-| The glyph in a sent message, in the line of the text. It grows with it | 15 | 15 | `Chip.inMessage` |
+| The glyph of a name in the line of the text, in the composer and in a sent message. It grows with it | 15 | 15 | `Chip.inMessage` |
 | From that glyph to the name | 3 | 3 | `Chip.inMessageGap` |
+| The grey behind a name in the composer, how high. The line stays as high as the others | 20 | 20 | `Chip.inBox` |
+| From its edge to what is in it | 6 | 6 | `Chip.inBoxSide` |
+| Its corner | 10 | 6 | `Chip.inBoxCorner` |
 
 | Top | iPhone | Android | Name |
 |---|---|---|---|

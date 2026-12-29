@@ -135,10 +135,7 @@ def typing(th='dark'):
   </div>
 
   <div style="position: absolute; left: 12px; right: 12px; bottom: 28px; border-radius: 29px; padding: 12px 10px 10px; display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; z-index: 3; {glass(th)}; border-color: {rgba('#FFFFFF',0.22) if th=='dark' else rgba('#0C0D10',0.18)}">
-    <div style="display: flex; gap: 6px; padding: 0 6px">
-      {chip(th, f'{lang("go", 15, th)}<span style="{MONO}; font-size: 12.5px">ratelimit.go</span>', 'close', 'Remove ratelimit.go')}
-    </div>
-    <textarea aria-label="Message" rows="2" style="background: none; border: 0; outline: none; resize: none; padding: 0 8px; font-size: 16px; line-height: 1.4; color: {t['ink']}">Use 1000/s instead — staging is smaller than prod.</textarea>
+    <div role="textbox" aria-label="Message" style="padding: 0 8px; font-size: 16px; line-height: 1.4; color: {t['ink']}">Use 1000/s in {named(th, 'file', 'ratelimit.go')} instead, staging is smaller than prod.</div>
     <div style="display: flex; align-items: center; gap: 6px">
       <a href="v2-ios-sheet-context.dc.html" aria-label="Add context and permissions" style="width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; color: {t['ink']}">{ic('plus', 21, sw=2)}</a>
       {model_chip(th, h=36, fs=14, href='v2-ios-sheet-model.dc.html')}

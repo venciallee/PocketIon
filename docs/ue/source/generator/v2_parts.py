@@ -54,6 +54,9 @@ def demo(key):
         one = (f'<div style="width: 370px; height: 50px; border-radius: 25px; display: flex; align-items: center; gap: 8px; padding: 0 6px; box-sizing: border-box; {glass("dark")}"><span style="width: 36px; display: flex; justify-content: center">{ic("plus", 24, sw=2)}</span>'
                f'<span style="flex: 1; font-size: 16px; color: {t["muted"]}">Ask anything…</span><span style="width: 36px; display: flex; justify-content: center">{ic("mic", 24, sw=2)}</span></div>')
         return col(one + f'<div style="width: 370px">{composer_idle("dark", text="Now add a retry budget")}</div>', 12)
+    if key == 'chip':
+        line = lambda f: f'<span style="font-size: 16px; line-height: 22.4px; color: {T["dark"]["ink"]}">{f("dark", "plan")} Compare {f("dark", "file", "bucket.go")} with {f("dark", "skill", "api-review")}</span>'
+        return f'<div style="display: flex; flex-direction: column; align-items: flex-start; gap: 14px; width: 368px">{line(named)}{line(said)}</div>'
     if key == 'row':
         return card(line('Fix flaky CI retry', 'New reply · ledger-svc', '5m', dot(tone('dark', 'emerald'), 8)) + f'<div style="height: 1px; background: {HAIR}; margin-left: 62px"></div>' + line('Dark mode for settings', 'Running the tests', '6:12', arc('dark', 16)), 'width: 370px; overflow: hidden')
     if key == 'button':
@@ -97,14 +100,14 @@ def board():
     return f"""
 <div style="position: absolute; inset: 0; padding: 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 56px; color: {INK}">
   <div style="display: flex; flex-direction: column; gap: 8px"><h1 style="margin: 0; font-size: 30px; font-weight: 700; letter-spacing: -0.02em">Parts</h1>
-  <span style="font-size: 15px; color: {SEC}">A page is made of ten parts. Each has one component on each platform. Sizes and colours: v2-ds-standard. How it behaves and what it says: v2-ds-interaction.</span></div>
+  <span style="font-size: 15px; color: {SEC}">A page is made of these parts. Each has one component on each platform. Sizes and colours: v2-ds-standard. How it behaves and what it says: v2-ds-interaction.</span></div>
   <div>{h2("What wins", "In this order, when two rules disagree.")}{split(f'<div style="width: 700px; display: flex; flex-direction: column; gap: 24px">{order}<span style="font-size: 14px; line-height: 21px; color: {SEC}; padding-left: 48px">{UE["sameness"]}</span></div>', f'<div style="width: 860px">{P.table(pl["columns"], pl["rows"], ["19%", "28%", "31%", "22%"])}<div style="padding-top: 14px; font-size: 12px; line-height: 20px; color: {BODY}">{links}</div></div>')}</div>
   <div>{h2("A page")}{anatomy()}</div>
-  <div>{h2("The ten parts")}{parts()}</div>
+  <div>{h2("The parts")}{parts()}</div>
   <div>{h2("When the design changes", "Change it in one place, everything that uses it follows.")}{flow()}<div style="height: 24px"></div>{split(f'<div style="width: 1080px">{P.table(ch["columns"], ch["rows"], ["27%", "24%", "27%", "22%"])}</div>', f'<div style="width: 480px"><span style="font-size: 12px; font-weight: 600; color: {SEC}">Before a design goes out</span><ul style="margin: 10px 0 0; padding: 0 0 0 16px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 19px; color: {BODY}">{"".join(f"<li>{x}</li>" for x in UE["check"])}</ul></div>')}</div>
 </div>"""
 
 
 if __name__ == '__main__':
-    page('v2-ds-parts', 'PocketIon v8 · Parts', board(), 1720, 5180, 'dark', bg='#0B0C0E')
+    page('v2-ds-parts', 'PocketIon v8 · Parts', board(), 1720, 5270, 'dark', bg='#0B0C0E')
     print('parts ok')

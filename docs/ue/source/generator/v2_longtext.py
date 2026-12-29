@@ -78,17 +78,18 @@ mine = lambda *x: f'<div style="display: flex; flex-direction: column; align-ite
 # ---------------------------------------------------------------- composers with the card
 def ios_composer(th, bottom, text=ASK, cards=None, cls=''):
     t = T[th]
-    strip = ''.join(cards or [in_composer(th)])
+    strip = ''.join([in_composer(th)] if cards is None else cards)
+    strip = f'<div style="display: flex; gap: 12px; margin: -6px -2px 0; padding: 6px 11px 0; overflow: hidden">{strip}</div>' if strip else ''
     return (f'<div class="{cls}" style="position: absolute; left: 12px; right: 12px; bottom: {bottom}px; z-index: 4; border-radius: 29px; padding: 14px 10px 10px; display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; {glass(th)}">'
-            f'<div style="display: flex; gap: 12px; margin: -6px -2px 0; padding: 6px 11px 0; overflow: hidden">{strip}</div>'
+            f'{strip}'
             f'<div style="padding: 0 8px; min-height: 26px; font-size: 16px; line-height: 1.4; color: {t["ink"]}">{text}{CB.caret(th)}</div>'
             f'<div style="display: flex; align-items: center; gap: 8px"><a href="v2-ios-sheet-context.dc.html" aria-label="Add context and permissions" style="width: 36px; height: 36px; border-radius: 18px; display: flex; align-items: center; justify-content: center; color: {t["ink"]}">{ic("plus", 24, sw=2)}</a>'
             f'{model_chip(th, h=36, fs=14, href="v2-ios-sheet-model.dc.html")}<span style="flex: 1"></span>'
             f'<button aria-label="Send" style="width: 36px; height: 36px; border-radius: 18px; {glass_prominent(th)}; display: flex; align-items: center; justify-content: center; box-sizing: border-box">{ic("up", 20, sw=2.4)}</button></div></div>')
 
 
-def and_composer(bottom, text=ASK):
-    return A.input_bar_idle(text=text + CB.caret('dark'), top=f'<div style="display: flex; gap: 12px; padding: 0 12px; margin-bottom: 4px">{in_composer("dark")}</div>', bottom=bottom)
+def and_composer(bottom, text=ASK, card=True):
+    return A.input_bar_idle(text=text + CB.caret('dark'), top=f'<div style="display: flex; gap: 12px; padding: 0 12px; margin-bottom: 4px">{in_composer("dark")}</div>' if card else '', bottom=bottom)
 
 
 def and_keyboard(h=296):
@@ -203,14 +204,14 @@ def and_sent():
             f'{mine(sent(th, plat="and"), bub(th, ASK, "and"))}{answer(th, 16)}</div>' + A.input_bar('Ask anything, @ files, / actions', running=False))
 
 
-# ---------------------------------------------------------------- commands and skills: the same chip before and after sending
+# ---------------------------------------------------------------- commands, skills and files: words of the sentence, before and after sending
+compare = lambda th, plat='ios': f'{named(th, "plan", plat=plat)} {named(th, "skill", "api-review", plat)} Compare {named(th, "file", "bucket.go", plat)} with {named(th, "file", "store.go", plat)}, then fix the slower one'
 with_skill = lambda th: f'Good. Let {said(th, "skill", "api-review")} check the transfers endpoint before we ship'
 
 
 def ios_chips(th):
     before = mine(bub(th, with_skill(th))) + para(th, 'Two things to fix first: the limit isn’t in the docs, and 429 has no Retry-After.') + para(th, 'Shall I do both?')
-    strip = f'<span style="display: flex; padding-top: 0">{added(th, "automation")}</span>'
-    return mist(th, 150) + I.nav_chat(th) + ios_stream(th, before, CB.KB + 8 + 136 + 16) + ios_composer(th, CB.KB + 8, 'Every weekday at 9, list the failed builds', [strip]) + CB.keyboard(th)
+    return mist(th, 150) + I.nav_chat(th) + ios_stream(th, before, CB.KB + 8 + 136 + 16) + ios_composer(th, CB.KB + 8, compare(th), []) + CB.keyboard(th)
 
 
 def draft_state(th, plat, glyph, title, line, action=''):
@@ -236,14 +237,14 @@ def ios_prompt(th, off=False):
     state = draft_state(th, 'ios', fi('laptop', 28, t['sec']), *GONE) if off else draft_state(th, 'ios', CLOCK(th), *SETUP)
     return (f'<div style="position: absolute; left: 16px; right: 16px; top: 56px; height: 44px; display: flex; align-items: center; gap: 12px">{gbtn(th, ic("back", 20, sw=2.2), "Back")}<span role="heading" aria-level="1" style="font-size: 17px; font-weight: 600">New automation</span></div>'
             f'<div style="position: absolute; left: 16px; right: 16px; top: 116px; bottom: {28 + 136 + 8 + 32 + 16}px; display: flex; align-items: center; justify-content: center">{state}</div>'
-            f'<div style="position: absolute; left: 16px; right: 16px; bottom: {28 + 136 + 8}px; display: flex; gap: 8px">{pills}</div>' + ios_composer(th, 28, WHAT, [f'<span style="display: flex">{added(th, "automation")}</span>']).replace(CB.caret(th), '').replace('<button aria-label="Send" style="', '<button aria-label="Send" style="' + ('opacity: .42; ' if off else '')))
+            f'<div style="position: absolute; left: 16px; right: 16px; bottom: {28 + 136 + 8}px; display: flex; gap: 8px">{pills}</div>' + ios_composer(th, 28, f'{named(th, "automation")} {WHAT}', []).replace(CB.caret(th), '').replace('<button aria-label="Send" style="', '<button aria-label="Send" style="' + ('opacity: .42; ' if off else '')))
 
 
 def and_prompt(off=False):
     th, t = 'dark', D
     state = draft_state(th, 'and', fi('laptop', 28, t['sec']), *GONE) if off else draft_state(th, 'and', CLOCK(th), *SETUP)
     pills = A.m3chip(ic('folder', 18, t['sec']) + 'No project' + ic('chev_d', 16, t['sec'], 2.2), label='Project') + A.m3chip(dot(t['muted'] if off else tone(th, 'emerald'), 8) + 'MacBook Pro' + ic('chev_d', 16, t['sec'], 2.2), label='Computer')
-    comp = and_composer(24, WHAT.replace('the ', '')).replace(in_composer(th), added(th, 'automation', plat='and')).replace(CB.caret(th), '')
+    comp = and_composer(24, f'{named(th, "automation", plat="and")} {WHAT}', card=False).replace(CB.caret(th), '')
     if off:
         comp = re.sub(r'(<[ab][^>]*aria-label="Send"[^>]*style=")', r'\1opacity: .42; ', comp)
     return (f'<div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px">{A.icon_btn(ic("arrow_back", 24, sw=2), "Back")}<span role="heading" aria-level="1" style="font-size: 22px">New automation</span></div>'
@@ -254,7 +255,7 @@ def and_prompt(off=False):
 def and_chips():
     th = 'dark'
     before = mine(bub(th, with_skill(th), 'and')) + para(th, 'Two things to fix first: the limit isn’t in the docs, and 429 has no Retry-After.', 16) + para(th, 'Shall I do both?', 16)
-    comp = and_composer(296 + 8, 'Every weekday at 9, list failed builds').replace(in_composer(th), added(th, 'automation', plat='and'))
+    comp = and_composer(296 + 8, compare(th, 'and'), card=False)
     return and_top() + f'<div style="position: absolute; left: 16px; right: 16px; top: 112px; bottom: {296 + 8 + 150 + 16}px; display: flex; flex-direction: column; justify-content: flex-end; gap: 14px; overflow: hidden">{before}</div>' + comp + and_keyboard()
 
 

@@ -36,7 +36,7 @@ PAGES = [
         ('改动', '', 'diff-review|这次会话的改动;file-diff|一个文件;diff-revert|撤销;diff-states|加载、失败、没有'),
         ('Artifacts 和计划', '', 'artifacts|半屏;artifacts-full|展开;artifacts-loading|加载中;artifacts-empty|还没有;artifacts-error|加载失败;artifact-viewer|打开一个;plan-review|审计划')]),
     ('composer', '输入框和审批', [
-        ('输入框', 'composer-model|一行不动', 'composer-idle|键盘弹起，还没输入;typing|输入中;voice|说话;composer-chips|命令和 skill 的胶囊'),
+        ('输入框', 'composer-model|一行不动', 'composer-idle|键盘弹起，还没输入;typing|输入中;voice|说话;composer-chips|命令、skill、文件是句子里的词'),
         ('@ 和 /', 'composer-budget|列表占多高', 'composer-mention|@;composer-offline|@，电脑离线;slash|/'),
         ('排队的消息', 'queue|排队', 'queued|排着;queued-menu|长按;queued-edit|改;queued-unsent|撤回以后'),
         ('审批', 'approve-scopes|批准一次、这个会话、一直', 'chat|等你批准;approve-scopes|三种范围;approve-scoped|选了“这个会话”;approval-long|长命令;approval-long-open|长命令，展开'),
