@@ -283,6 +283,7 @@ public enum class HostCapability(
             "CreateAutomation",
             "CreateProject",
             "CreateProjectWorkspace",
+            "DeleteAgentMessage",
             "GetAllCascadeTrajectories",
             "GetArtifactSnapshots",
             "GetAvailableModels",

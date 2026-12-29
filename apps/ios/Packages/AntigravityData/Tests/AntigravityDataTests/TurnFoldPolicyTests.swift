@@ -268,11 +268,112 @@ struct TurnFoldPolicyTests {
     }
 
     @Test
-    func approvalsQuestionsErrorsPicturesAndCardsStayAndEndTheRun() {
-        for kind in "dEit" {
+    func approvalsQuestionsPicturesAndCardsStayAndEndTheRun() {
+        for kind in "dit" {
             #expect(folded("ucnc\(kind)cnca") == "u{c n c}\(kind){c n c}a")
         }
         #expect(folded("ucncqcnca") == "u{c n c}q{c n c}a")
+    }
+
+    @Test
+    func inTurnAutoRetriedErrorsFoldIntoWorkWithoutSplittingOrFailingTheTurn() throws {
+        let midRetry = TurnFoldPolicy.fold(items("ucncEcnca"), isTrailingTurnActive: false)
+        #expect(shape(midRetry, "ucncEcnca") == "u{c n cEc n c}a")
+        let midGroup = try group(midRetry[1])
+        #expect(midGroup.meta.outcome == .completed)
+        #expect(midGroup.title().hasPrefix("Worked for "))
+        #expect(midGroup.meta.failedStepsCount == 1)
+
+        let liveRetries = TurnFoldPolicy.fold(items("ucEEc"), isTrailingTurnActive: true)
+        #expect(shape(liveRetries, "ucEEc") == "u(cEEc)")
+        let liveGroup = try group(liveRetries[1])
+        #expect(liveGroup.meta.outcome == .completed)
+        #expect(liveGroup.meta.failedStepsCount == 2)
+
+        let recovered = TurnFoldPolicy.fold(items("ucncEa"), isTrailingTurnActive: false)
+        #expect(shape(recovered, "ucncEa") == "u{c n cE}a")
+        let recoveredGroup = try group(recovered[1])
+        #expect(recoveredGroup.meta.outcome == .completed)
+        #expect(recoveredGroup.title().hasPrefix("Worked for "))
+
+        // Transient API retry error followed by live focus update folds into one Completed group,
+        // keeps currentStep on the real tool step, and renders a meaningful rail sentence.
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let focusSteps: [CascadeStep] = [
+            CascadeStep(cascadeId: cid, stepIndex: 0, type: .userInput, status: .done, createdAt: now, userInput: "Clone repos"),
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 1,
+                type: .runCommand,
+                status: .done,
+                createdAt: now.addingTimeInterval(1),
+                runCommand: RunCommandPayload(commandId: "cmd-clone", commandLine: "git clone demo", cwd: "/demo", exitCode: 0)
+            ),
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 2,
+                type: .errorMessage,
+                status: .error,
+                createdAt: now.addingTimeInterval(15),
+                errorMessage: ErrorMessagePayload(message: "API error (attempt 1): request failed: EOF", errorCode: "EOF")
+            ),
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 3,
+                type: .ephemeralMessage,
+                status: .done,
+                createdAt: now.addingTimeInterval(16),
+                focusUpdate: "Cloning repositories into workspace"
+            ),
+        ]
+        let focusDisplay = CascadeDisplayItem.buildDisplayItems(from: focusSteps)
+        #expect(focusDisplay.count == 2)
+        let focusGroup = try group(focusDisplay[1])
+        #expect(focusGroup.meta.outcome == .completed)
+        #expect(focusGroup.meta.latestFocus == "Cloning repositories into workspace")
+        #expect(focusGroup.meta.failedStepsCount == 1)
+        #expect(focusGroup.steps[1].stepSentence().text == "API error (attempt 1): request failed: EOF")
+
+        // Error-only retry followed by active thinking keeps currentStep nil (shows Thinking…),
+        // keeps stepCount > 0 so the user can expand it, and emits the error row when expanded.
+        let retryThinkingSteps: [CascadeStep] = [
+            CascadeStep(cascadeId: cid, stepIndex: 0, type: .userInput, status: .done, createdAt: now, userInput: "Hi"),
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 1,
+                type: .errorMessage,
+                status: .error,
+                createdAt: now.addingTimeInterval(1),
+                errorMessage: ErrorMessagePayload(message: "API error (attempt 1): broken pipe")
+            ),
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 2,
+                type: .plannerResponse,
+                status: .inProgress,
+                createdAt: now.addingTimeInterval(2),
+                plannerResponse: PlannerResponsePayload(response: "", thinking: "Retrying request...")
+            ),
+        ]
+        let retryDisplay = CascadeDisplayItem.buildDisplayItems(from: retryThinkingSteps)
+        #expect(retryDisplay.count == 2)
+        let retryGroup = try group(retryDisplay[1])
+        #expect(retryGroup.meta.outcome == .completed)
+        #expect(retryGroup.meta.hasActiveWork)
+        let collapsedRows = CascadeTimelineRow.flatten(items: retryDisplay, expandedEvidenceGroupIds: [])
+        if case .evidenceGroupHeader(_, let stepCount, let hasActiveStep, _, let currentStep, let isExpanded, _) = collapsedRows[1] {
+            #expect(stepCount == 1)
+            #expect(hasActiveStep)
+            #expect(currentStep == nil)
+            #expect(!isExpanded)
+        } else {
+            Issue.record("Expected evidenceGroupHeader row")
+        }
+        let expandedRows = CascadeTimelineRow.flatten(items: retryDisplay, expandedEvidenceGroupIds: [retryDisplay[1].id])
+        #expect(expandedRows.contains { row in
+            if case .evidenceStepRow(_, let step, _, _) = row { return step.stepIndex == 1 && step.isErrorMessageStep }
+            return false
+        })
     }
 
     @Test
@@ -297,12 +398,17 @@ struct TurnFoldPolicyTests {
         #expect(shape(stopped, "ucncnX") == "u{c n c}n(X)")
         #expect(try group(stopped.last).meta.outcome == .stopped)
 
-        // The error came inside the run's last group's turn and the agent still answered: the line carries that outcome.
-        let recovered = TurnFoldPolicy.fold(items("ucncEa"), isTrailingTurnActive: false)
-        #expect(shape(recovered, "ucncEa") == "u{c n c}Ea")
-        let line = try group(recovered[1])
-        #expect(line.meta.outcome == .failed)
-        #expect(line.title().hasPrefix("Failed after "))
+        // Consecutive errors with no recovery at turn end keep the turn FAILED and leave errors visible.
+        let doubleFailed = TurnFoldPolicy.fold(items("ucEE"), isTrailingTurnActive: false)
+        #expect(shape(doubleFailed, "ucEE") == "u(c)EE")
+        #expect(try group(doubleFailed[1]).meta.outcome == .failed)
+
+        // A historical failed turn followed by a new user turn still keeps its FAILED outcome and error visible.
+        let failedThenNextTurn = TurnFoldPolicy.fold(items("ucncncEua"), isTrailingTurnActive: false)
+        #expect(shape(failedThenNextTurn, "ucncncEua") == "u{c n c}n(c)Eua")
+        let failedLine = try group(failedThenNextTurn[3])
+        #expect(failedLine.meta.outcome == .failed)
+        #expect(failedLine.title().hasPrefix("Failed after "))
     }
 
     @Test

@@ -766,6 +766,26 @@ enum KmpModelConverters {
         )
     }
 
+    static func toSwiftPendingAgentMessage(
+        _ kmp: AntigravityShared.PendingAgentMessage
+    ) -> AntigravityData.PendingAgentMessage {
+        let createdDate = kmp.createdAtEpochMs > 0
+            ? Date(timeIntervalSince1970: Double(kmp.createdAtEpochMs) / 1000.0)
+            : Date(timeIntervalSince1970: 0)
+        return AntigravityData.PendingAgentMessage(
+            id: native(kmp.id),
+            cascadeId: native(kmp.cascadeId),
+            text: native(kmp.text),
+            attachments: kmp.attachments.map(toSwiftAttachment),
+            deliveryStrategy: AntigravityData.MessageDeliveryStrategy.fromRawOrWire(
+                native(kmp.deliveryStrategy.protoWireName)
+            ),
+            clientMessageId: native(kmp.clientMessageId),
+            createdAt: createdDate,
+            step: kmp.step.map(toSwiftStep)
+        )
+    }
+
     static func toSwiftFailedSend(_ req: AntigravityShared.FailedSendRequest) -> AntigravityData.PersistedFailedSendRecord {
         AntigravityData.PersistedFailedSendRecord(
             cascadeId: req.cascadeId,

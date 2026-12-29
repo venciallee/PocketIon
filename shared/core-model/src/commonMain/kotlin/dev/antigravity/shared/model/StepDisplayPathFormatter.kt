@@ -359,6 +359,25 @@ public object StepDisplayPathFormatter {
         workspacePath: String? = null,
         isChinese: Boolean = false,
     ): StepSentence {
+        if (step.isErrorMessageStep) {
+            val presentation = step.resolveErrorPresentation()
+            val singleLine = (presentation.headline ?: presentation.shortReason ?: presentation.detail)
+                ?.replace("\r\n", " ")
+                ?.replace("\n", " ")
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+            val code = presentation.errorCode?.trim()?.takeIf { it.isNotEmpty() }
+            val summary = when {
+                code != null && singleLine != null ->
+                    if (singleLine.contains(code, ignoreCase = true)) singleLine else "$code · $singleLine"
+                singleLine != null -> singleLine
+                code != null ->
+                    if (isChinese) "$code · 已重试的瞬时错误" else "$code · Transient error (retried)"
+                else ->
+                    if (isChinese) "已重试的瞬时错误" else "Transient error (retried)"
+            }
+            return StepSentence(text = summary)
+        }
         val isLive = step.status == CortexStepStatus.IN_PROGRESS || step.status == CortexStepStatus.PENDING
         val cmd = step.runCommand
         if (cmd != null) {

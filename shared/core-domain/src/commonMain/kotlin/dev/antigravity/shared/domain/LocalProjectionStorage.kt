@@ -7,6 +7,7 @@ import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.MessageDeliveryStrategy
 import dev.antigravity.shared.model.ProjectWorkspace
+import dev.antigravity.shared.model.QueuedMessageItem
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.ThinkingEffortLevel
 import dev.antigravity.shared.protocol.SkillInventory
@@ -129,6 +130,10 @@ public interface ProjectionStoragePort {
     /** The short skill lists behind `/` and the plugins page, so that they are there at the next app start. */
     public suspend fun loadSkillInventories(): List<SkillInventory> = emptyList()
     public suspend fun saveSkillInventories(inventories: List<SkillInventory>) {}
+
+    /** Persisted queued follow-up messages so local/offline queues and warm caches survive app restart. */
+    public suspend fun loadQueuedMessages(): List<QueuedMessageItem> = emptyList()
+    public suspend fun saveQueuedMessages(items: List<QueuedMessageItem>) {}
     public suspend fun clearAll()
 
     /**
@@ -157,11 +162,18 @@ public class InMemoryProjectionStorage : ProjectionStoragePort {
     private val outbox = mutableListOf<DurableOutboxEntry>()
     private val failedSendsByCascade = linkedMapOf<String, FailedSendRequest>()
     private var skillInventories: List<SkillInventory> = emptyList()
+    private var queuedMessages: List<QueuedMessageItem> = emptyList()
 
     override suspend fun loadSkillInventories(): List<SkillInventory> = mutex.withLock { skillInventories }
 
     override suspend fun saveSkillInventories(inventories: List<SkillInventory>) {
         mutex.withLock { skillInventories = inventories }
+    }
+
+    override suspend fun loadQueuedMessages(): List<QueuedMessageItem> = mutex.withLock { queuedMessages }
+
+    override suspend fun saveQueuedMessages(items: List<QueuedMessageItem>) {
+        mutex.withLock { queuedMessages = items }
     }
 
     override suspend fun loadAllHostShards(): List<HostProjectionShard> = mutex.withLock {
@@ -273,6 +285,7 @@ public class InMemoryProjectionStorage : ProjectionStoragePort {
             outbox.clear()
             failedSendsByCascade.clear()
             skillInventories = emptyList()
+            queuedMessages = emptyList()
         }
     }
 }
@@ -318,6 +331,8 @@ public class FileBackedProjectionStorage(
     private val outbox = mutableListOf<DurableOutboxEntry>()
     private var failedLoaded: Boolean = false
     private val failedSendsByCascade = linkedMapOf<String, FailedSendRequest>()
+    private var queuedMessagesLoaded: Boolean = false
+    private var queuedMessagesCache: List<QueuedMessageItem> = emptyList()
 
     @Serializable
     private data class PersistedStepFileMeta(
@@ -660,6 +675,37 @@ public class FileBackedProjectionStorage(
         }
     }
 
+    override suspend fun loadQueuedMessages(): List<QueuedMessageItem> = withContext(ioDispatcher) {
+        mutex.withLock {
+            if (!queuedMessagesLoaded) {
+                queuedMessagesLoaded = true
+                val raw = runCatching { blobStore.readTextSync(FILE_QUEUED_MESSAGES) }.getOrNull()
+                queuedMessagesCache = if (!raw.isNullOrBlank()) {
+                    runCatching { json.decodeFromString<List<QueuedMessageItem>>(raw) }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+            }
+            queuedMessagesCache
+        }
+    }
+
+    override suspend fun saveQueuedMessages(items: List<QueuedMessageItem>) {
+        withContext(ioDispatcher) {
+            mutex.withLock {
+                queuedMessagesLoaded = true
+                queuedMessagesCache = items
+                runCatching {
+                    if (items.isEmpty()) {
+                        blobStore.deleteSync(FILE_QUEUED_MESSAGES)
+                    } else {
+                        blobStore.writeTextSync(FILE_QUEUED_MESSAGES, json.encodeToString(items))
+                    }
+                }
+            }
+        }
+    }
+
     override suspend fun clearAll() {
         withContext(ioDispatcher) {
             mutex.withLock {
@@ -672,6 +718,8 @@ public class FileBackedProjectionStorage(
                 outboxLoaded = true
                 failedSendsByCascade.clear()
                 failedLoaded = true
+                queuedMessagesCache = emptyList()
+                queuedMessagesLoaded = true
                 runCatching { blobStore.clearAllSync() }
             }
         }
@@ -681,6 +729,7 @@ public class FileBackedProjectionStorage(
         private const val FILE_PENDING_OUTBOX = "kmp_pending_outbox.json"
         private const val FILE_FAILED_SENDS = "kmp_failed_sends.json"
         private const val FILE_SKILL_LISTS = "kmp_skill_lists.json"
+        private const val FILE_QUEUED_MESSAGES = "kmp_queued_messages.json"
         private const val FILE_STEP_CACHE_INDEX = "kmp_step_index.json"
         public const val DEFAULT_MAX_IN_MEMORY_STEP_CASCADES: Int = 48
         public const val DEFAULT_MAX_PERSISTED_STEP_FILES: Int = 80
