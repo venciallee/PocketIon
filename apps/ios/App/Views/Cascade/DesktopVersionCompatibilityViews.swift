@@ -345,7 +345,7 @@ struct ChatDesktopCompatBannerSection: View {
                     }
                 )
                 .padding(.horizontal, PocketIonSpacing.pageMargin)
-                .padding(.bottom, PocketIonSpacing.s6)
+                .padding(.bottom, PocketIonSpacing.s8)
                 .transition(PocketIonRise.transition(reduceMotion: reduceMotion))
             }
         }

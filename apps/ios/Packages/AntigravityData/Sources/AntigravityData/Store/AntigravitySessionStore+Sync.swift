@@ -1942,9 +1942,37 @@ extension AntigravitySessionStore {
     }
 
     internal func applyRelayProbeMetadata(
-        _ probe: HostReachabilityProbeResult,
+        _ rawProbe: HostReachabilityProbeResult,
         allowCrossHostFallback: Bool
     ) {
+        let wasOnline = isLiveBackendConnected && activeHost.isOnline
+        let isVerifiedRecovery = rawProbe.targetVerified && rawProbe.targetVerificationSource != "fresh_evidence"
+        let probe: HostReachabilityProbeResult
+        if rawProbe.isSelectedHostOnline && !wasOnline && activeHost.channel == .cloudRelay && !isVerifiedRecovery {
+            let targetId = rawProbe.activeRelayInstance?.uuid ?? activeHost.instanceId
+            let downgradedInstances = rawProbe.availableRelayInstances.map { inst in
+                inst.uuid == targetId ? inst.withStatus(.disconnected) : inst
+            }
+            let downgradedActive = rawProbe.activeRelayInstance.map { inst in
+                inst.uuid == targetId ? inst.withStatus(.disconnected) : inst
+            }
+            probe = HostReachabilityProbeResult(
+                latencyMs: rawProbe.latencyMs,
+                availableRelayInstances: downgradedInstances,
+                activeRelayInstance: downgradedActive,
+                relayTopologyChanged: rawProbe.relayTopologyChanged,
+                relayMetadataChanged: rawProbe.relayMetadataChanged,
+                isSelectedHostOnline: false,
+                isCloudReachable: rawProbe.isCloudReachable,
+                controlPlaneRttMs: rawProbe.controlPlaneRttMs,
+                targetLatencyMs: rawProbe.targetLatencyMs,
+                targetVerified: false,
+                targetVerificationSource: rawProbe.targetVerificationSource,
+                targetEvidenceAgeMs: rawProbe.targetEvidenceAgeMs
+            )
+        } else {
+            probe = rawProbe
+        }
         if probe.isSelectedHostOnline || (activeHost.channel == .cloudRelay && probe.isCloudReachable) {
             lastPingLatencyMs = probe.latencyMs
         } else if lastPingLatencyMs != nil {

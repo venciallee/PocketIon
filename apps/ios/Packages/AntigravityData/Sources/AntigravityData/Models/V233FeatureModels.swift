@@ -2254,6 +2254,47 @@ public struct AppAppearancePreferences: Codable, Sendable, Equatable {
     }
 }
 
+/// Server-authoritative pending follow-up message delivered via
+/// `AgentStateUpdate.pending_agent_messages_update` (`exa.cortex_pb.AgentMessage`, field 20).
+public struct PendingAgentMessage: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var cascadeId: String
+    public var text: String
+    public var attachments: [ComposerAttachmentChip]
+    public var deliveryStrategy: MessageDeliveryStrategy
+    public var clientMessageId: String?
+    public var createdAt: Date
+    public var step: CascadeStep?
+
+    public var isQueuedWhenIdle: Bool {
+        deliveryStrategy == .whenIdle
+    }
+
+    public var isSteerNextInvocation: Bool {
+        !isQueuedWhenIdle
+    }
+
+    public init(
+        id: String,
+        cascadeId: String,
+        text: String,
+        attachments: [ComposerAttachmentChip] = [],
+        deliveryStrategy: MessageDeliveryStrategy = .nextInvocation,
+        clientMessageId: String? = nil,
+        createdAt: Date = Date(timeIntervalSince1970: 0),
+        step: CascadeStep? = nil
+    ) {
+        self.id = id
+        self.cascadeId = cascadeId
+        self.text = text
+        self.attachments = attachments
+        self.deliveryStrategy = deliveryStrategy
+        self.clientMessageId = clientMessageId
+        self.createdAt = createdAt
+        self.step = step
+    }
+}
+
 public struct QueuedMessageItem: Codable, Sendable, Equatable, Identifiable {
     public var id: String
     public var cascadeId: String
@@ -2262,6 +2303,16 @@ public struct QueuedMessageItem: Codable, Sendable, Equatable, Identifiable {
     public var createdAt: Date
     /// Monotonic ordering token preserving exact in-place slot order across edits and unsent tombstones.
     public var slotOrder: Int
+    /// Server-assigned `exa.cortex_pb.AgentMessage.id` once echoed via `pending_agent_messages_update`.
+    public var serverMessageId: String?
+    /// Stable client send-intent ID used to reconcile optimistic local items with server echoes.
+    public var clientMessageId: String?
+    /// True once `SendUserCascadeMessage(WHEN_IDLE)` has been accepted by the host.
+    public var dispatchedToServer: Bool
+
+    public var isServerBacked: Bool {
+        !(serverMessageId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) || dispatchedToServer
+    }
 
     public init(
         id: String = UUID().uuidString,
@@ -2269,7 +2320,10 @@ public struct QueuedMessageItem: Codable, Sendable, Equatable, Identifiable {
         text: String,
         attachments: [ComposerAttachmentChip] = [],
         createdAt: Date = Date(),
-        slotOrder: Int = 0
+        slotOrder: Int = 0,
+        serverMessageId: String? = nil,
+        clientMessageId: String? = nil,
+        dispatchedToServer: Bool = false
     ) {
         self.id = id
         self.cascadeId = cascadeId
@@ -2277,10 +2331,13 @@ public struct QueuedMessageItem: Codable, Sendable, Equatable, Identifiable {
         self.attachments = attachments
         self.createdAt = createdAt
         self.slotOrder = slotOrder
+        self.serverMessageId = serverMessageId
+        self.clientMessageId = clientMessageId
+        self.dispatchedToServer = dispatchedToServer || !(serverMessageId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, cascadeId, text, attachments, createdAt, slotOrder
+        case id, cascadeId, text, attachments, createdAt, slotOrder, serverMessageId, clientMessageId, dispatchedToServer
     }
 
     public init(from decoder: Decoder) throws {
@@ -2291,6 +2348,10 @@ public struct QueuedMessageItem: Codable, Sendable, Equatable, Identifiable {
         self.attachments = try c.decodeIfPresent([ComposerAttachmentChip].self, forKey: .attachments) ?? []
         self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         self.slotOrder = try c.decodeIfPresent(Int.self, forKey: .slotOrder) ?? 0
+        self.serverMessageId = try c.decodeIfPresent(String.self, forKey: .serverMessageId)
+        self.clientMessageId = try c.decodeIfPresent(String.self, forKey: .clientMessageId)
+        self.dispatchedToServer = try c.decodeIfPresent(Bool.self, forKey: .dispatchedToServer)
+            ?? !(self.serverMessageId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
     }
 }
 

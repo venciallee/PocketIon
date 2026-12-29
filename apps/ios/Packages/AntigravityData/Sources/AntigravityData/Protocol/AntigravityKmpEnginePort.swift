@@ -325,6 +325,8 @@ public struct KmpLiveChatUpdate: Sendable, Equatable {
     public let isSnapshotComplete: Bool
     public let pendingWaitingSteps: [CascadeStep]
     public let hasWaitingStepsUpdate: Bool
+    public let pendingAgentMessages: [PendingAgentMessage]
+    public let hasPendingAgentMessagesUpdate: Bool
 
     public init(
         cascadeId: String,
@@ -333,7 +335,9 @@ public struct KmpLiveChatUpdate: Sendable, Equatable {
         runStatus: String? = nil,
         isSnapshotComplete: Bool = false,
         pendingWaitingSteps: [CascadeStep] = [],
-        hasWaitingStepsUpdate: Bool = false
+        hasWaitingStepsUpdate: Bool = false,
+        pendingAgentMessages: [PendingAgentMessage] = [],
+        hasPendingAgentMessagesUpdate: Bool = false
     ) {
         self.cascadeId = cascadeId
         self.steps = steps
@@ -342,6 +346,8 @@ public struct KmpLiveChatUpdate: Sendable, Equatable {
         self.isSnapshotComplete = isSnapshotComplete
         self.pendingWaitingSteps = pendingWaitingSteps
         self.hasWaitingStepsUpdate = hasWaitingStepsUpdate
+        self.pendingAgentMessages = pendingAgentMessages
+        self.hasPendingAgentMessagesUpdate = hasPendingAgentMessagesUpdate
     }
 }
 
@@ -628,6 +634,28 @@ public protocol AntigravityKmpEnginePort: Sendable {
     func listCloudTriggerOptions() async throws -> CloudTriggerAuthState?
 
     func renewCloudTriggerCredentials(triggerIds: [String]) async throws -> CloudTriggerRenewCredentialsResult?
+
+    func sendQueuedFollowUpToServer(
+        cascadeId: String,
+        text: String,
+        attachments: [ComposerAttachmentChip],
+        clientMessageId: String?,
+        modelId: String,
+        effort: ThinkingEffortLevel,
+        mode: CascadeExecutionMode,
+        agentPersona: String,
+        isCloud: Bool,
+        cloudProjectId: String?,
+        permissionPreset: AgentPermissionPreset?,
+        instanceUuidOverride: String?
+    ) async throws -> Bool
+
+    func deleteServerAgentMessage(
+        cascadeId: String,
+        messageId: String,
+        isCloud: Bool,
+        instanceUuidOverride: String?
+    ) async throws -> Bool
 
     func switchToRelayInstance(_ instance: RelayInstanceInfo) async throws
 
@@ -1732,5 +1760,31 @@ public extension AntigravityKmpEnginePort {
 
     func renewCloudTriggerCredentials(triggerIds: [String]) async throws -> CloudTriggerRenewCredentialsResult? {
         nil
+    }
+
+    func sendQueuedFollowUpToServer(
+        cascadeId: String,
+        text: String,
+        attachments: [ComposerAttachmentChip],
+        clientMessageId: String?,
+        modelId: String,
+        effort: ThinkingEffortLevel,
+        mode: CascadeExecutionMode,
+        agentPersona: String,
+        isCloud: Bool,
+        cloudProjectId: String?,
+        permissionPreset: AgentPermissionPreset?,
+        instanceUuidOverride: String?
+    ) async throws -> Bool {
+        false
+    }
+
+    func deleteServerAgentMessage(
+        cascadeId: String,
+        messageId: String,
+        isCloud: Bool,
+        instanceUuidOverride: String?
+    ) async throws -> Bool {
+        false
     }
 }

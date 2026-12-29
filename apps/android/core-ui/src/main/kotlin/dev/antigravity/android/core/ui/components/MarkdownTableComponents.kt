@@ -826,7 +826,7 @@ internal fun fullScreenColumnWidths(natural: List<Float>, viewport: Float, air: 
     return widths.mapIndexed { column, width -> if (column == 0) width else width + share }
 }
 
-/** Both ways to scroll; the head and the first column hold still. Only the rows in view exist. */
+/** Both ways to scroll; all columns swipe together, while the head and group names hold still. Only the rows in view exist. */
 @Composable
 internal fun ReplyTableFullScreen(
     model: ReplyTable,
@@ -886,35 +886,32 @@ private fun WideTable(model: ReplyTable, viewport: Dp, onLinkClick: (String, Str
         )
     }
     // One offset for the head and every row in view, read while drawing their layers.
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val farthest = with(density) { (widths.sum().dp + WIDE_MARGIN * 2 - viewport).toPx().coerceAtLeast(0f) }
     var offset by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(farthest) {
+        if (offset > farthest) offset = farthest
+    }
+    val clampedOffset = { offset.coerceIn(0f, farthest) }
     val sideways = rememberScrollableState { delta ->
         val before = offset
-        offset = (before - delta).coerceIn(0f, farthest)
-        before - offset
+        val signedDelta = if (isRtl) -delta else delta
+        offset = (before - signedDelta).coerceIn(0f, farthest)
+        val moved = before - offset
+        if (isRtl) -moved else moved
     }
-    val fade = colors.canvasObsidian
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .scrollable(sideways, Orientation.Horizontal, enabled = farthest > 0f)
-            .drawWithCache {
-                // Rows end at the margin of the page, so they have to be gone there and not only at the edge of the screen.
-                val end = size.width - WIDE_MARGIN.toPx()
-                val start = end - FADE_MORE.toPx()
-                val brush = Brush.horizontalGradient(listOf(fade.copy(alpha = 0f), fade), startX = start, endX = end)
-                val hasMore = derivedStateOf { offset < farthest - 0.5f }
-                onDrawWithContent {
-                    drawContent()
-                    if (hasMore.value) drawRect(brush, Offset(start, 0f), Size(size.width - start, size.height))
-                }
-            },
+            .scrollable(sideways, Orientation.Horizontal, enabled = farthest > 0f),
     ) {
         WideRow(
             widths = widths,
-            offset = { offset.coerceAtMost(farthest) },
+            offset = clampedOffset,
+            farthest = farthest,
             line = colors.hairlineStrong,
             tag = "markdown-table-full-header",
+            cellTagPrefix = "markdown-table-full-header-cell",
             top = 0.dp,
             bottom = 10.dp,
         ) { column, modifier ->
@@ -947,9 +944,11 @@ private fun WideTable(model: ReplyTable, viewport: Dp, onLinkClick: (String, Str
                     if (model.hasCells(row)) {
                         WideRow(
                             widths = widths,
-                            offset = { offset.coerceAtMost(farthest) },
+                            offset = clampedOffset,
+                            farthest = farthest,
                             line = colors.cardBorder.takeIf { !model.isGrouped || model.hasLineBelow(row) },
                             tag = "markdown-table-full-row-$row",
+                            cellTagPrefix = "markdown-table-full-cell-$row",
                             top = WIDE_ROW_AIR,
                             bottom = WIDE_ROW_AIR,
                         ) { column, modifier ->
@@ -973,36 +972,74 @@ private fun WideTable(model: ReplyTable, viewport: Dp, onLinkClick: (String, Str
 
 private fun wideCellWidth(widths: List<Float>, column: Int): Dp = widths[column].dp - if (column == 0) 0.dp else WIDE_AIR
 
+/**
+ * Rows end at the margins of the page, so both the right fade (34 dp while more exists) and the left fade (14 dp once
+ * scrolled) finish at the margin. Drawn on each row so fixed group names never fade.
+ */
+private fun Modifier.wideRowEdgeFades(
+    offset: () -> Float,
+    farthest: Float,
+    fade: Color,
+): Modifier = drawWithCache {
+    val margin = WIDE_MARGIN.toPx()
+    val room = max(0f, size.width - margin * 2)
+    val more = min(FADE_MORE.toPx(), room)
+    val before = min(FADE_BEFORE.toPx(), room)
+    val isRtl = layoutDirection == LayoutDirection.Rtl
+    val rightStart = size.width - margin - if (isRtl) before else more
+    val rightEnd = size.width - margin
+    val rightBrush = Brush.horizontalGradient(listOf(fade.copy(alpha = 0f), fade), startX = rightStart, endX = rightEnd)
+    val leftStart = margin
+    val leftEnd = margin + if (isRtl) more else before
+    val leftBrush = Brush.horizontalGradient(listOf(fade, fade.copy(alpha = 0f)), startX = leftStart, endX = leftEnd)
+    val hasMore = derivedStateOf { offset() < farthest - 0.5f }
+    val hasBefore = derivedStateOf { offset() > 0.5f }
+    onDrawWithContent {
+        drawContent()
+        val fadeRight = if (isRtl) hasBefore.value else hasMore.value
+        val fadeLeft = if (isRtl) hasMore.value else hasBefore.value
+        if (fadeRight) drawRect(rightBrush, Offset(rightStart, 0f), Size(size.width - rightStart, size.height))
+        if (fadeLeft) drawRect(leftBrush, Offset(0f, 0f), Size(leftEnd, size.height))
+    }
+}
+
 @Composable
 private fun WideRow(
     widths: List<Float>,
     offset: () -> Float,
+    farthest: Float,
     line: Color?,
     tag: String,
+    cellTagPrefix: String,
     top: Dp,
     bottom: Dp,
     cell: @Composable (column: Int, modifier: Modifier) -> Unit,
 ) {
-    Row(
+    val fade = LocalPocketIonStyle.current.colors.canvasObsidian
+    val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 1f else -1f
+    Box(
         modifier = Modifier
             .fillMaxWidth()
+            .wideRowEdgeFades(offset = offset, farthest = farthest, fade = fade)
             .padding(horizontal = WIDE_MARGIN)
             .testTag(tag)
             .then(if (line != null) Modifier.lineBelow(line) else Modifier)
-            .padding(top = top, bottom = bottom),
+            .padding(top = top, bottom = bottom)
+            .clipToBounds(),
     ) {
-        cell(0, Modifier.width(widths[0].dp))
-        if (widths.size > 1) {
-            Box(modifier = Modifier.weight(1f).clipToBounds()) {
-                Row(
-                    modifier = Modifier
-                        .wrapContentWidth(Alignment.Start, unbounded = true)
-                        .graphicsLayer { translationX = -offset().roundToInt().toFloat() },
-                ) {
-                    for (column in 1 until widths.size) {
-                        cell(column, Modifier.width(widths[column].dp).padding(start = WIDE_AIR))
-                    }
-                }
+        Row(
+            modifier = Modifier
+                .wrapContentWidth(Alignment.Start, unbounded = true)
+                .graphicsLayer { translationX = offset().roundToInt().toFloat() * direction },
+        ) {
+            for (column in widths.indices) {
+                cell(
+                    column,
+                    Modifier
+                        .width(widths[column].dp)
+                        .padding(start = if (column == 0) 0.dp else WIDE_AIR)
+                        .testTag("$cellTagPrefix-$column"),
+                )
             }
         }
     }

@@ -269,6 +269,7 @@ enum PocketIonSheetPlace {
 
 extension EnvironmentValues {
     @Entry var pocketIonSheetPlace: PocketIonSheetPlace = .alone
+    @Entry var pocketIonSheetPop: (() -> Void)? = nil
 }
 
 /// The one place that sets a sheet's height, grabber, background and corner.

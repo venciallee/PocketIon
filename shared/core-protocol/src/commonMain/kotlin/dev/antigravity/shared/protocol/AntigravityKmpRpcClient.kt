@@ -42,6 +42,7 @@ import dev.antigravity.shared.model.MessageDeliveryStrategy
 import dev.antigravity.shared.model.MessageFeedbackKind
 import dev.antigravity.shared.model.ModelUsageQuota
 import dev.antigravity.shared.model.NewProjectDraft
+import dev.antigravity.shared.model.PendingAgentMessage
 import dev.antigravity.shared.model.PlanInlineComment
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectSourceKind
@@ -243,6 +244,8 @@ public data class AgentStateLiveUpdate(
     public val isSnapshotComplete: Boolean = false,
     public val pendingWaitingSteps: List<CascadeStep> = emptyList(),
     public val hasWaitingStepsUpdate: Boolean = false,
+    public val pendingAgentMessages: List<PendingAgentMessage> = emptyList(),
+    public val hasPendingAgentMessagesUpdate: Boolean = false,
 )
 
 /**
@@ -5491,6 +5494,7 @@ public class AntigravityKmpRpcClient(
         deadlineBudget: OperationDeadlineBudget? = null,
         prioritizeSelectedTargetOnly: Boolean = false,
         keepsCurrentTarget: Boolean = false,
+        requireVerifiedRecovery: Boolean = false,
     ): HostReachabilityProbeResult {
         val startMs = currentTimeMillis()
         val effectiveDeadline = deadline
@@ -5630,7 +5634,8 @@ public class AntigravityKmpRpcClient(
                 scopedCandidates
             } else {
                 scopedCandidates.filter { inst ->
-                    inst.uuid in prevDisconnectedUuids ||
+                    (requireVerifiedRecovery && inst.uuid == selectedInst.uuid) ||
+                        inst.uuid in prevDisconnectedUuids ||
                         inst.uuid !in recentlyVerifiedIds ||
                         heartbeatArbiter?.shouldBypassFreshEvidenceReuse(inst.uuid) == true
                 }
@@ -5868,14 +5873,18 @@ public class AntigravityKmpRpcClient(
                                     targetVerified = false
                                     targetVerificationSource = "unverified"
                                 }
-                                if (uuid in prevDisconnectedUuids) failedUuids.add(uuid)
+                                val mustVerifyToRecover = uuid in prevDisconnectedUuids ||
+                                    (requireVerifiedRecovery && uuid == selectedInst.uuid)
+                                if (mustVerifyToRecover) failedUuids.add(uuid)
                             }
                             RelayLivenessOutcome.TRANSIENT_FAILURE -> {
                                 if (uuid == selectedInst.uuid) {
                                     targetVerified = false
                                     targetVerificationSource = "unverified"
                                 }
-                                if (uuid in prevDisconnectedUuids) {
+                                val mustVerifyToRecover = uuid in prevDisconnectedUuids ||
+                                    (requireVerifiedRecovery && uuid == selectedInst.uuid)
+                                if (mustVerifyToRecover) {
                                     failedUuids.add(uuid)
                                 } else if (verifyEndToEnd && uuid !in knownLiveIds) {
                                     // Explicit end-to-end verification of a never-verified host failed both initial probe and retry.
@@ -12479,6 +12488,7 @@ public class AntigravityKmpRpcClient(
                     val readBuf = ByteArray(16 * 1024)
                     val subtrajWaitingByKey = linkedMapOf<String, List<CascadeStep>>()
                     var latestMainWaiting: List<CascadeStep> = emptyList()
+                    val pendingAgentMessagesByIndex = linkedMapOf<Int, PendingAgentMessage>()
 
                     fun buildMergedPendingWaiting(sortedSteps: List<CascadeStep>): List<CascadeStep> {
                         val existingMainKeys = sortedSteps
@@ -12571,7 +12581,18 @@ public class AntigravityKmpRpcClient(
                                     }
                                     val mainWaitingChanged = latestMainWaiting.map { it.waitingInteractionKey } != prevMainWaitingKeys
                                     val waitingUpdated = upd.hasSubtrajectoryUpdates || upd.mainWaitingSteps.isNotEmpty() || mainWaitingChanged
-                                    if (upd.steps.isNotEmpty() || upd.sawMainTrajectory || upd.runStatus != null || waitingUpdated) {
+                                    if (upd.hasPendingAgentMessagesUpdate) {
+                                        mergeSparsePendingAgentMessages(
+                                            target = pendingAgentMessagesByIndex,
+                                            indices = upd.pendingAgentMessagesIndices,
+                                            incoming = upd.pendingAgentMessages,
+                                            totalLength = upd.pendingAgentMessagesTotalLength,
+                                        )
+                                    }
+                                    val pendingMessagesSnapshot = pendingAgentMessagesByIndex.entries
+                                        .sortedBy { it.key }
+                                        .map { it.value }
+                                    if (upd.steps.isNotEmpty() || upd.sawMainTrajectory || upd.runStatus != null || waitingUpdated || upd.hasPendingAgentMessagesUpdate) {
                                         if (!emittedAnyFrame) {
                                             emittedAnyFrame = true
                                             recordDirectCloudConversationMatch(cascadeId, candidate)
@@ -12593,6 +12614,8 @@ public class AntigravityKmpRpcClient(
                                                 isSnapshotComplete = complete,
                                                 pendingWaitingSteps = pendingWaiting,
                                                 hasWaitingStepsUpdate = waitingUpdated || upd.sawMainTrajectory,
+                                                pendingAgentMessages = pendingMessagesSnapshot,
+                                                hasPendingAgentMessagesUpdate = upd.hasPendingAgentMessagesUpdate,
                                             )
                                         )
                                     }
@@ -12628,7 +12651,15 @@ public class AntigravityKmpRpcClient(
                                     val upd = resp.update ?: continue
                                     if (upd.totalLength != null) reportedTotalLength = upd.totalLength
                                     for (s in upd.steps) stepsByIndex[s.stepIndex] = s
-                                    if (upd.steps.isNotEmpty() || upd.sawMainTrajectory || upd.runStatus != null) {
+                                    if (upd.hasPendingAgentMessagesUpdate) {
+                                        mergeSparsePendingAgentMessages(
+                                            target = pendingAgentMessagesByIndex,
+                                            indices = upd.pendingAgentMessagesIndices,
+                                            incoming = upd.pendingAgentMessages,
+                                            totalLength = upd.pendingAgentMessagesTotalLength,
+                                        )
+                                    }
+                                    if (upd.steps.isNotEmpty() || upd.sawMainTrajectory || upd.runStatus != null || upd.hasPendingAgentMessagesUpdate) {
                                         if (!emittedAnyFrame) {
                                             emittedAnyFrame = true
                                             recordDirectCloudConversationMatch(cascadeId, candidate)
@@ -12642,6 +12673,8 @@ public class AntigravityKmpRpcClient(
                                                 runStatus = wireRunStatus(upd.runStatus, upd.fullyIdle),
                                                 isSnapshotComplete = (reportedTotalLength != null && sorted.size >= (reportedTotalLength ?: 0)) ||
                                                     (upd.sawMainTrajectory && (reportedTotalLength == 0 || (reportedTotalLength == null && sorted.isEmpty()))),
+                                                pendingAgentMessages = pendingAgentMessagesByIndex.entries.sortedBy { it.key }.map { it.value },
+                                                hasPendingAgentMessagesUpdate = upd.hasPendingAgentMessagesUpdate,
                                             )
                                         )
                                     }
@@ -15857,6 +15890,7 @@ public class AntigravityKmpRpcClient(
                 var emittedAnyFrame = false
                 val subtrajWaitingByKey = linkedMapOf<String, List<CascadeStep>>()
                 var latestMainWaiting: List<CascadeStep> = emptyList()
+                val pendingAgentMessagesByIndex = linkedMapOf<Int, PendingAgentMessage>()
                 try {
                     subscribeEnvelopeStream(
                         method = "StreamAgentStateUpdates",
@@ -15972,7 +16006,18 @@ public class AntigravityKmpRpcClient(
                         }
                         val mainWaitingChanged = latestMainWaiting.map { it.waitingInteractionKey } != prevMainWaitingKeys
                         val waitingUpdated = decoded.hasSubtrajectoryUpdates || decoded.hasMainWaitingStepsField || mainWaitingChanged
-                        if (decoded.steps.isNotEmpty() || decoded.hasMainTrajectoryUpdate || decoded.runStatus != null || waitingUpdated) {
+                        if (decoded.hasPendingAgentMessagesUpdate) {
+                            mergeSparsePendingAgentMessages(
+                                target = pendingAgentMessagesByIndex,
+                                indices = decoded.pendingAgentMessagesIndices,
+                                incoming = decoded.pendingAgentMessages,
+                                totalLength = decoded.pendingAgentMessagesTotalLength,
+                            )
+                        }
+                        val pendingMessagesSnapshot = pendingAgentMessagesByIndex.entries
+                            .sortedBy { it.key }
+                            .map { it.value }
+                        if (decoded.steps.isNotEmpty() || decoded.hasMainTrajectoryUpdate || decoded.runStatus != null || waitingUpdated || decoded.hasPendingAgentMessagesUpdate) {
                             if (!emittedAnyFrame) {
                                 emittedAnyFrame = true
                                 mutateCapabilityProfile(targetUuid) { it.recordMethodSupported("StreamAgentStateUpdates") }
@@ -16013,6 +16058,8 @@ public class AntigravityKmpRpcClient(
                                     isSnapshotComplete = complete,
                                     pendingWaitingSteps = pendingWaiting,
                                     hasWaitingStepsUpdate = waitingUpdated,
+                                    pendingAgentMessages = pendingMessagesSnapshot,
+                                    hasPendingAgentMessagesUpdate = decoded.hasPendingAgentMessagesUpdate,
                                 )
                             )
                         }
@@ -18236,6 +18283,143 @@ public class AntigravityKmpRpcClient(
             body = buildJsonObject { put("cascadeId", cascadeId) },
             instanceUuidOverride = effectiveInstanceUuid,
         )
+    }
+
+    private fun mergeSparsePendingAgentMessages(
+        target: MutableMap<Int, PendingAgentMessage>,
+        indices: List<Int>,
+        incoming: List<PendingAgentMessage>,
+        totalLength: Int?,
+    ) {
+        if (indices.isNotEmpty() && indices.size == incoming.size) {
+            for (i in incoming.indices) {
+                target[indices[i]] = incoming[i]
+            }
+        } else if (incoming.isEmpty()) {
+            if (totalLength == null || totalLength <= 0) {
+                target.clear()
+            }
+        } else {
+            target.clear()
+            incoming.forEachIndexed { idx, msg ->
+                target[idx] = msg
+            }
+        }
+        if (totalLength != null && totalLength >= 0) {
+            target.keys.removeAll { it >= totalLength }
+        }
+    }
+
+    /**
+     * Deletes a server-queued or pending Steer message from the host's `pending_agent_messages` buffer:
+     * - Cloud (`google.gca.aicode.v1alpha.JetskiRemoteAgentProxyService/DeleteAgentMessage`):
+     *   binary Protobuf with `1: conversation_id`, `2: message_id`.
+     * - Desktop (`exa.language_server_pb.LanguageServerService/DeleteAgentMessage`):
+     *   JSON Connect-RPC with `messageId` (field 1) and `recipient` (field 2 = `cascadeId`).
+     */
+    @Throws(Throwable::class)
+    public suspend fun deleteAgentMessage(
+        cascadeId: String,
+        messageId: String,
+        isCloud: Boolean = false,
+        instanceUuidOverride: String? = null,
+    ) {
+        val cleanCid = cascadeId.trim()
+        val cleanMsgId = messageId.trim()
+        if (cleanCid.isEmpty() || cleanMsgId.isEmpty()) return
+        val isRemoteCloud = isKnownCloudCascade(cleanCid, isCloud = isCloud)
+        val allowDesktopFallback = shouldFallbackCloudToDesktopRelay()
+        if (channel == RemoteConnectionChannel.CLOUD_RELAY && isRemoteCloud) {
+            val directDisabled = stateMutex.withLock {
+                directOnePlatformCloudUnsupported || "DeleteAgentMessage" in unsupportedDirectOnePlatformMethods
+            }
+            if (directDisabled) {
+                if (!allowDesktopFallback) {
+                    throw toDirectCloudRpcError("delete queued message", "disabled")
+                }
+            } else {
+                val candidates = buildDirectCloudConversationCandidates(cleanCid)
+                if (candidates.isEmpty() && !allowDesktopFallback) {
+                    throw toDirectCloudRpcError("delete queued message", "http-404:conversation-not-found")
+                }
+                var lastReason = "not-found"
+                for (candidate in candidates) {
+                    val reqBytes = DirectOnePlatformCodec.encodeDeleteAgentMessageRequest(
+                        conversationId = candidate,
+                        messageId = cleanMsgId,
+                    )
+                    try {
+                        when (
+                            val res = callDirectOnePlatformUnary(
+                                rpcMethod = "DeleteAgentMessage",
+                                requestBody = reqBytes,
+                                perCallTimeoutMs = 10_000L,
+                                allowNotFoundOn400 = true,
+                            )
+                        ) {
+                            is DirectOnePlatformUnaryResult.Ok -> {
+                                recordDirectCloudConversationMatch(cleanCid, candidate)
+                                return
+                            }
+                            is DirectOnePlatformUnaryResult.NotFound -> {
+                                lastReason = res.detail
+                            }
+                            is DirectOnePlatformUnaryResult.Unavailable -> {
+                                lastReason = res.reason
+                                if (res.reason.contains("unimplemented", ignoreCase = true) ||
+                                    res.reason.contains("http-501", ignoreCase = true)
+                                ) {
+                                    stateMutex.withLock { unsupportedDirectOnePlatformMethods.add("DeleteAgentMessage") }
+                                }
+                                break
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        lastReason = if (isTransportTimeoutError(e)) "timeout" else (e.message ?: e::class.simpleName ?: "error").take(80)
+                        break
+                    }
+                    if (stateMutex.withLock { directOnePlatformCloudUnsupported }) break
+                }
+                if (!allowDesktopFallback) {
+                    throw toDirectCloudRpcError("delete queued message", lastReason, timedOut = lastReason == "timeout")
+                }
+                val (allKnownDesktopsOffline, directNowDisabled) = stateMutex.withLock {
+                    (cachedRelayInstances.isNotEmpty() && cachedRelayInstances.none { it.status.isReachable }) to
+                        directOnePlatformCloudUnsupported
+                }
+                if (allKnownDesktopsOffline && !directNowDisabled) {
+                    throw AntigravityRpcError.HttpError(
+                        502,
+                        "Antigravity Cloud could not delete queued message ($lastReason).",
+                    )
+                }
+            }
+        }
+
+        val effectiveInstanceUuid = if (channel == RemoteConnectionChannel.CLOUD_RELAY) {
+            pinnedInstanceForCascade(cleanCid) ?: instanceUuidOverride
+        } else {
+            instanceUuidOverride
+        }
+        try {
+            callUnaryJson(
+                method = "DeleteAgentMessage",
+                body = buildJsonObject {
+                    put("messageId", cleanMsgId)
+                    put("recipient", cleanCid)
+                },
+                instanceUuidOverride = effectiveInstanceUuid,
+                perCallTimeoutMs = 15_000L,
+            )
+            mutateCapabilityProfile(effectiveInstanceUuid) { it.recordMethodSupported("DeleteAgentMessage") }
+        } catch (e: Throwable) {
+            if (ProtocolCompatibilityEngine.isMethodUnimplementedError(e)) {
+                mutateCapabilityProfile(effectiveInstanceUuid) { it.recordMethodUnsupported("DeleteAgentMessage") }
+            }
+            throw e
+        }
     }
 
     @Throws(Throwable::class)

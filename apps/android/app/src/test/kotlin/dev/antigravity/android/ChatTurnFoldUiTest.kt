@@ -30,6 +30,7 @@ import dev.antigravity.shared.model.StepPlanItem
 import dev.antigravity.shared.model.StepPlanPayload
 import dev.antigravity.shared.model.StepPlanStatus
 import dev.antigravity.shared.model.TopBarPolicy
+import dev.antigravity.shared.protocol.DesktopCompatibilityRange
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -93,6 +94,14 @@ class ChatTurnFoldUiTest {
     private fun open(steps: List<CascadeStep>, isRunning: Boolean, tasks: Int = 0): AntigravityCoreCoordinator {
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
         coordinator.isVerificationMode = false
+        coordinator.connectionState.value.activeHost?.let { host ->
+            val compatibleHost = host.copy(version = DesktopCompatibilityRange.CURRENT.minSupportedDesktopVersion)
+            coordinator.connectionStore.seedVerificationConnection(
+                activeHost = compatibleHost,
+                knownHosts = listOf(compatibleHost),
+                statusText = coordinator.connectionState.value.statusText,
+            )
+        }
         coordinator.chatStore.setActiveCascade(cid)
         coordinator.show(steps, isRunning, tasks)
         composeRule.setContent {
