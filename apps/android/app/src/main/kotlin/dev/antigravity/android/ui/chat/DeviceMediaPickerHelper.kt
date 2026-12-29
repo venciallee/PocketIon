@@ -113,8 +113,6 @@ private val MODEL_EFFORT_SUFFIX_LABELS = listOf(
     " (Minimal)" to "Minimal",
 )
 
-private val MODEL_EFFORT_SUFFIXES = MODEL_EFFORT_SUFFIX_LABELS.map { it.first } + listOf(" (Thinking)")
-
 internal data class ComposerModelPillParts(
     val name: String,
     val effort: String?,
@@ -362,20 +360,6 @@ private fun ComposerModelWrappingChip(
 }
 
 private const val NO_BREAK_SPACE = '\u00A0'
-
-/**
- * Normalizes a model display name for the single-line Home composer pill (`Gemini 4 Neon ⌄`),
- * stripping any inline effort or `(Thinking)` suffixes (effort is shown inside the Model sheet).
- */
-internal fun formatComposerModelPillName(rawName: String?): String {
-    var name = rawName?.trim().orEmpty().ifEmpty { "Gemini 4 Neon" }
-    for (suffix in MODEL_EFFORT_SUFFIXES) {
-        if (name.endsWith(suffix, ignoreCase = true)) {
-            name = name.dropLast(suffix.length).trim()
-        }
-    }
-    return name.ifEmpty { "Gemini 4 Neon" }
-}
 
 /**
  * Reads an image or document from an Android `content://` URI on [Dispatchers.IO],

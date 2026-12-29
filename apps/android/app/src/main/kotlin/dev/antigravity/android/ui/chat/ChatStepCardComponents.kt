@@ -2780,6 +2780,110 @@ internal fun EvidenceStepVirtualizedRow(
                 }
             }
 
+            ev.isErrorMessageStep -> {
+                val context = LocalContext.current
+                val scope = rememberCoroutineScope()
+                val presentation = remember(ev.id, ev.errorMessage, ev.fallbackSummary, ev.plannerResponse?.response) {
+                    ev.resolveErrorPresentation()
+                }
+                var errorExpanded by remember(ev.id) { mutableStateOf(false) }
+                var detailExpanded by remember(ev.id) { mutableStateOf(false) }
+                var didCopyDebugInfo by remember(ev.id) { mutableStateOf(false) }
+                val expandSizeSpec = remember(style.reducedMotion) {
+                    AntigravityMotion.Springs.fastSpatial<IntSize>(reducedMotion = style.reducedMotion)
+                }
+                val onCopyDebugInfo: () -> Unit = {
+                    val payload = ev.formatErrorDebugInfo()
+                    if (payload.isNotEmpty()) {
+                        val mgr = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                        mgr?.setPrimaryClip(android.content.ClipData.newPlainText("Error Debug Info", payload))
+                        didCopyDebugInfo = true
+                        scope.launch {
+                            delay(1_500L)
+                            didCopyDebugInfo = false
+                        }
+                    }
+                }
+                StepsRailRowContainer(
+                    mark = railMark,
+                    position = position,
+                    animated = animated,
+                    modifier = Modifier.testTag("step-error-${ev.stepIndex}"),
+                    detail = {
+                        AnimatedVisibility(
+                            visible = errorExpanded,
+                            enter = expandVertically(animationSpec = expandSizeSpec, expandFrom = Alignment.Top) +
+                                fadeIn(animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 150)),
+                            exit = shrinkVertically(animationSpec = expandSizeSpec, shrinkTowards = Alignment.Top) +
+                                fadeOut(animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 120)),
+                        ) {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = StepsRailTextLeadingFromGutter, bottom = style.spacing.s8),
+                                shape = RoundedCornerShape(style.radii.card),
+                                color = colors.surfaceElevated,
+                                border = BorderStroke(1.dp, colors.cardBorder),
+                                shadowElevation = 0.dp,
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(style.spacing.s12),
+                                    verticalArrangement = Arrangement.spacedBy(style.spacing.s8),
+                                ) {
+                                    Text(
+                                        text = presentation.headline ?: sentence.text,
+                                        style = style.typography.bodyMedium,
+                                        color = colors.inkReading,
+                                    )
+                                    val shortReason = presentation.shortReason
+                                    if (shortReason != null) {
+                                        Text(
+                                            text = shortReason,
+                                            style = style.typography.bodySmall,
+                                            color = colors.inkSecondary,
+                                        )
+                                    }
+                                    if (presentation.detail != null || !presentation.errorId.isNullOrBlank()) {
+                                        ErrorDetailDisclosureSection(
+                                            stepIndex = ev.stepIndex,
+                                            detailText = presentation.detail,
+                                            errorIdLabel = presentation.errorId,
+                                            isExpanded = detailExpanded,
+                                            onToggle = { detailExpanded = !detailExpanded },
+                                        )
+                                    }
+                                    ErrorCopyDebugInfoPill(
+                                        stepIndex = ev.stepIndex,
+                                        didCopy = didCopyDebugInfo,
+                                        onClick = onCopyDebugInfo,
+                                    )
+                                }
+                            }
+                        }
+                    },
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = StepsRailRowHeight)
+                            .clickable(role = Role.Button) { errorExpanded = !errorExpanded }
+                            .testTag("row-step-error-collapsed-${ev.stepIndex}"),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        StepsRailSentenceLine(
+                            sentence = sentence,
+                            isLive = false,
+                            isFailed = isFailed,
+                            isSkipped = isSkipped,
+                            failedText = "",
+                            chevron = if (errorExpanded) StepsRailChevronDirection.DOWN else StepsRailChevronDirection.RIGHT,
+                            turnStartedAtEpochMs = null,
+                            animated = animated,
+                        )
+                    }
+                }
+            }
+
             else -> {
                 StepsRailRowContainer(
                     mark = railMark,

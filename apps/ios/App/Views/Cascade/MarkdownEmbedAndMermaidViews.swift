@@ -51,7 +51,7 @@ internal enum InlineEmbedHeightCache {
 @MainActor
 internal enum WrappedEmbedHTMLCache {
     private struct Entry {
-        let rawContent: String
+        let fingerprint: String
         let variant: Int
         let wrappedHTML: String
     }
@@ -65,19 +65,18 @@ internal enum WrappedEmbedHTMLCache {
         isDarkMode: Bool,
         scaleToFitWidth: Bool
     ) -> String {
-        // Runs on every card render, so match by size first: hashing or counting the characters of a
-        // large document here costs a visible part of a frame.
+        // Bounded O(1) fingerprint avoids full multi-MB string comparisons on SwiftUI re-renders.
         let variant = (isSVG ? 1 : 0) | (isDarkMode ? 2 : 0) | (scaleToFitWidth ? 4 : 0)
-        let byteCount = rawContent.utf8.count
+        let fingerprint = EmbedHtmlWrapper.contentFingerprint(rawContent)
         if let entry = entries.last(where: {
-            $0.variant == variant && $0.rawContent.utf8.count == byteCount && $0.rawContent == rawContent
+            $0.variant == variant && $0.fingerprint == fingerprint
         }) {
             return entry.wrappedHTML
         }
         let rendered = isSVG
             ? AntigravityEmbedHTMLWrapper.wrapSVG(rawContent, isDarkMode: isDarkMode, scaleToFitWidth: scaleToFitWidth)
             : AntigravityEmbedHTMLWrapper.wrapHTML(rawContent, isDarkMode: isDarkMode, scaleToFitWidth: scaleToFitWidth)
-        let newEntry = Entry(rawContent: rawContent, variant: variant, wrappedHTML: rendered)
+        let newEntry = Entry(fingerprint: fingerprint, variant: variant, wrappedHTML: rendered)
         entries = Array((entries + [newEntry]).suffix(maxEntries))
         return rendered
     }
@@ -299,7 +298,6 @@ internal struct EmbedFullScreenModalView: View {
     /// Set if the sign-in was the reason why there is nothing.
     @State private var refusal: EmbedSignInRefusal?
     @State private var showsSource = false
-    @State private var unusedHeight: CGFloat = 600
     @State private var shared: SharedFile?
 
     private struct SharedFile: Identifiable {
@@ -362,6 +360,7 @@ internal struct EmbedFullScreenModalView: View {
             PocketIonFullScreenFrame(
                 title: title,
                 subtitle: subtitle,
+                standsBelowBar: isWebPageShown,
                 swipeToClose: isWebPageShown ? .bar : .everywhere,
                 closeIdentifier: "embed-fullscreen-done",
                 shareIdentifier: "embed-fullscreen-share",
@@ -451,19 +450,23 @@ internal struct EmbedFullScreenModalView: View {
         if showsSource, let text = resource.textContent, !text.isEmpty {
             source(text, of: resource)
         } else if isPage, let html = resource.textContent {
-            SandboxedHTMLWidgetWebView(
-                htmlContent: WrappedEmbedHTMLCache.wrappedDocument(
-                    rawContent: html,
-                    isSVG: resource.isSVG,
+            VStack(spacing: 0) {
+                Rectangle()
+                    .fill(AntigravityTheme.glassHairline)
+                    .frame(height: 1)
+                SandboxedHTMLWidgetWebView(
+                    htmlContent: WrappedEmbedHTMLCache.wrappedDocument(
+                        rawContent: html,
+                        isSVG: resource.isSVG,
+                        isDarkMode: colorScheme == .dark,
+                        scaleToFitWidth: false
+                    ),
+                    remoteURL: nil,
+                    allowInternalScroll: true,
                     isDarkMode: colorScheme == .dark,
-                    scaleToFitWidth: false
-                ),
-                remoteURL: nil,
-                allowInternalScroll: true,
-                isDarkMode: colorScheme == .dark,
-                measuredHeight: $unusedHeight
-            )
-            .padding(.top, TopBarPolicy.contentTop())
+                    measuredHeight: .constant(0)
+                )
+            }
             .ignoresSafeArea(edges: .bottom)
         } else if resource.isVideo, resource.binaryData != nil || remoteURL != nil {
             SandboxedVideoPlayerView(
@@ -476,14 +479,18 @@ internal struct EmbedFullScreenModalView: View {
         } else if resource.isAudio, resource.binaryData != nil || remoteURL != nil {
             notice(InlineAudioPlayerCardView(title: title, binaryData: resource.binaryData, remoteURL: remoteURL))
         } else if let remoteURL {
-            SandboxedHTMLWidgetWebView(
-                htmlContent: nil,
-                remoteURL: remoteURL,
-                allowInternalScroll: true,
-                isDarkMode: colorScheme == .dark,
-                measuredHeight: $unusedHeight
-            )
-            .padding(.top, TopBarPolicy.contentTop())
+            VStack(spacing: 0) {
+                Rectangle()
+                    .fill(AntigravityTheme.glassHairline)
+                    .frame(height: 1)
+                SandboxedHTMLWidgetWebView(
+                    htmlContent: nil,
+                    remoteURL: remoteURL,
+                    allowInternalScroll: true,
+                    isDarkMode: colorScheme == .dark,
+                    measuredHeight: .constant(0)
+                )
+            }
             .ignoresSafeArea(edges: .bottom)
         } else if resource.isPDF, let data = resource.binaryData {
             SandboxedPDFPreviewView(data: data)
@@ -643,148 +650,15 @@ private struct RemoteArtifactView: View {
 }
 
 /// Injects adaptive Light/Dark Antigravity theme CSS variables, responsive mobile viewport meta,
-/// and `ResizeObserver` height bridge into agent-generated HTML/SVG widgets.
+/// and inline height or full-screen mobile scroll bridges into agent-generated HTML/SVG widgets.
 internal enum AntigravityEmbedHTMLWrapper {
-    private static let bridgeMarker = "data-agy-theme-bridge"
-
-    /// Shared JS measurement + optional proportional fit-to-width scaling bridge.
-    /// When `scaleToFitWidth` is enabled, wide content (`scrollWidth > clientWidth`) is scaled
-    /// proportionally down to fit the card width (floored at 0.35x) and the scaled height is reported.
     static func layoutBridgeScript(scaleToFitWidth: Bool) -> String {
-        let fitFlag = scaleToFitWidth ? "true" : "false"
-        return """
-        (function() {
-          if (window.__agyLayoutBridgeInstalled) return;
-          window.__agyLayoutBridgeInstalled = true;
-          var fitToWidth = \(fitFlag);
-          var lastPosted = -1;
-          var lastAppliedScale = 1;
-          var measuring = false;
-          function measureContentSize(root, body, vw) {
-            var cw = Math.max(root.scrollWidth || 0, body.scrollWidth || 0);
-            if (fitToWidth && vw > 0) {
-              var minLeft = 0;
-              var maxRight = cw;
-              var queue = [body];
-              var visited = 0;
-              while (queue.length > 0 && visited < 400) {
-                var el = queue.shift();
-                visited++;
-                var cs = window.getComputedStyle(el);
-                if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
-                var ox = cs.overflowX;
-                if (el !== body && (ox === 'auto' || ox === 'scroll' || cs.position === 'fixed')) continue;
-                if (el !== body) {
-                  var r = el.getBoundingClientRect();
-                  if (r.width > 2 && r.height > 2 && r.left >= -vw && r.right <= vw * 4) {
-                    if (r.left < minLeft) minLeft = r.left;
-                    if (r.right > maxRight) maxRight = r.right;
-                  }
-                }
-                var kids = el.children;
-                if (kids) {
-                  for (var i = 0; i < kids.length; i++) queue.push(kids[i]);
-                }
-              }
-              cw = Math.max(cw, Math.ceil(maxRight - Math.min(0, minLeft)));
-            }
-            var bodyRect = body.getBoundingClientRect();
-            var bodyStyle = window.getComputedStyle(body);
-            var mt = parseFloat(bodyStyle.marginTop) || 0;
-            var mb = parseFloat(bodyStyle.marginBottom) || 0;
-            var pb = parseFloat(bodyStyle.paddingBottom) || 0;
-            var sy = window.scrollY || 0;
-            var ch = Math.max(bodyRect.height + mt + mb, body.offsetHeight + mt + mb);
-            var bKids = body.children;
-            for (var j = 0; j < bKids.length; j++) {
-              var kr = bKids[j].getBoundingClientRect();
-              if (kr.height > 0) {
-                var kcs = window.getComputedStyle(bKids[j]);
-                var kb = kr.bottom + sy + (parseFloat(kcs.marginBottom) || 0) + pb;
-                if (kb > ch) ch = kb;
-              }
-            }
-            if (ch <= 0) {
-              ch = Math.max(root.scrollHeight || 0, body.scrollHeight || 0);
-            }
-            return { cw: cw, ch: ch };
-          }
-          function postHeight(force) {
-            if (measuring) return;
-            measuring = true;
-            try {
-              var root = document.documentElement;
-              var body = document.body;
-              if (!root || !body) return;
-              if (fitToWidth && lastAppliedScale !== 1) {
-                body.style.zoom = '';
-                lastAppliedScale = 1;
-              }
-              var vw = root.clientWidth || window.innerWidth || 0;
-              var size = measureContentSize(root, body, vw);
-              var scale = 1;
-              if (fitToWidth && vw > 0 && size.cw > vw + 2) {
-                scale = Math.max(0.35, Math.min(1, vw / size.cw));
-                if (scale < 0.99) {
-                  body.style.zoom = String(scale);
-                  lastAppliedScale = scale;
-                }
-              }
-              var h = Math.ceil(size.ch * scale);
-              if (h > 0 && (force || Math.abs(h - lastPosted) > 2) && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.embedHeight) {
-                lastPosted = h;
-                window.webkit.messageHandlers.embedHeight.postMessage(h);
-              }
-            } catch (e) {} finally {
-              measuring = false;
-            }
-          }
-          window.__agyPostHeight = function() { postHeight(true); };
-          window.addEventListener('load', function() { postHeight(false); });
-          window.addEventListener('resize', function() { postHeight(false); });
-          window.addEventListener('orientationchange', function() { postHeight(false); });
-          if (typeof ResizeObserver !== 'undefined') {
-            var ro = new ResizeObserver(function() { postHeight(false); });
-            if (document.body) {
-              ro.observe(document.body);
-              postHeight(false);
-            } else {
-              document.addEventListener('DOMContentLoaded', function() {
-                if (document.body) ro.observe(document.body);
-                postHeight(false);
-              });
-            }
-          } else if (document.readyState !== 'loading') {
-            postHeight(false);
-          }
-          setTimeout(function() { postHeight(false); }, 120);
-          setTimeout(function() { postHeight(false); }, 450);
-        })();
-        """
+        scaleToFitWidth
+            ? EmbedHtmlWrapper.inlineLayoutBridgeScript(scaleToFitWidth: true)
+            : EmbedHtmlWrapper.fullScreenMobileAdaptScript()
     }
 
-    /// Tells the app the colour of the page, for the fade at its end. A page that has its colour on `html` keeps it: ours
-    /// on the body would lie on top.
-    static let pageColorScript = """
-    window.__agyPostPageColor = function() {
-      try {
-        var root = getComputedStyle(document.documentElement);
-        var isBare = function(s) { return s.backgroundImage === 'none' && /^(transparent|rgba\\(.*, 0\\))$/.test(s.backgroundColor); };
-        if (!isBare(root)) {
-          var probe = document.createElement('div');
-          probe.style.background = 'var(--background)';
-          document.body.appendChild(probe);
-          if (getComputedStyle(document.body).backgroundColor === getComputedStyle(probe).backgroundColor) {
-            document.body.style.background = 'transparent';
-          }
-          probe.remove();
-        }
-        var shown = isBare(root) ? getComputedStyle(document.body) : root;
-        window.webkit.messageHandlers.embedHeight.postMessage(shown.backgroundColor);
-      } catch (e) {}
-    };
-    document.addEventListener('DOMContentLoaded', window.__agyPostPageColor);
-    """
+    static let pageColorScript = EmbedHtmlWrapper.pageColorScript
 
     /// The `rgb()` or `rgba()` the page answers with. `nil` for a page that shows through, and for anything else.
     static func pageColor(fromCSS css: String) -> Color? {
@@ -794,104 +668,12 @@ internal enum AntigravityEmbedHTMLWrapper {
         return Color(red: parts[0] / 255, green: parts[1] / 255, blue: parts[2] / 255)
     }
 
-    private static func themeBridgeInjection(isDarkMode: Bool, scaleToFitWidth: Bool) -> String {
-        let background = isDarkMode ? "#0E0F11" : "#F9FAFB"
-        let card = isDarkMode ? "#131416" : "#FFFFFF"
-        let popover = isDarkMode ? "#1D1E20" : "#FFFFFF"
-        let foreground = isDarkMode ? "#F4F5F6" : "#0C0D10"
-        let primary = isDarkMode ? "#8EB4FF" : "#2563EB"
-        let primaryForeground = isDarkMode ? "#08090A" : "#FFFFFF"
-        let secondary = isDarkMode ? "#1D1E20" : "#EEF0F3"
-        let secondaryForeground = isDarkMode ? "#D4D6DA" : "#2A2C31"
-        let muted = isDarkMode ? "#1D1E20" : "#EEF0F3"
-        let mutedForeground = isDarkMode ? "#8B8D93" : "#55585F"
-        let destructive = isDarkMode ? "#F07167" : "#DC2626"
-        let border = isDarkMode ? "rgba(255,255,255,0.09)" : "rgba(12,13,16,0.10)"
-        let input = isDarkMode ? "rgba(255,255,255,0.12)" : "rgba(12,13,16,0.12)"
-        let colorSchemeCSS = isDarkMode ? "dark" : "light"
-        let mermaidTheme = isDarkMode ? "dark" : "default"
-        let overflowXRule = scaleToFitWidth ? "hidden" : "auto"
-        let layoutBridge = layoutBridgeScript(scaleToFitWidth: scaleToFitWidth)
-
-        return """
-        <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=3.0">
-        <style \(bridgeMarker)="\(colorSchemeCSS)">
-          :root {
-            --background: \(background);
-            --card: \(card);
-            --card-foreground: \(foreground);
-            --popover: \(popover);
-            --popover-foreground: \(foreground);
-            --foreground: \(foreground);
-            --primary: \(primary);
-            --primary-foreground: \(primaryForeground);
-            --secondary: \(secondary);
-            --secondary-foreground: \(secondaryForeground);
-            --muted: \(muted);
-            --muted-foreground: \(mutedForeground);
-            --accent: \(secondary);
-            --accent-foreground: \(foreground);
-            --destructive: \(destructive);
-            --border: \(border);
-            --input: \(input);
-            --ring: \(primary);
-            color-scheme: \(colorSchemeCSS);
-          }
-          /* Only on the body, which gives it to the whole page: on html it would frame a page with a colour of its own. */
-          body { background: var(--background); }
-          html, body {
-            margin: 0;
-            padding: 0;
-            color: var(--foreground);
-            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-            max-width: 100%;
-            overflow-x: \(overflowXRule);
-            -webkit-text-size-adjust: 100%;
-          }
-          svg, img, canvas { max-width: 100%; height: auto; }
-        </style>
-        <script>
-          window.__antigravityColorScheme = '\(colorSchemeCSS)';
-          window.__antigravityMermaidTheme = '\(mermaidTheme)';
-          \(pageColorScript)
-          \(layoutBridge)
-        </script>
-        """
-    }
-
     static func wrapHTML(_ rawHTML: String, isDarkMode: Bool = true, scaleToFitWidth: Bool = false) -> String {
-        if rawHTML.contains(bridgeMarker) {
-            return rawHTML
-        }
-        let injection = themeBridgeInjection(isDarkMode: isDarkMode, scaleToFitWidth: scaleToFitWidth)
-        if let headRange = rawHTML.range(of: "<head>", options: .caseInsensitive) {
-            var out = rawHTML
-            out.insert(contentsOf: "\n" + injection + "\n", at: headRange.upperBound)
-            return out
-        }
-        if rawHTML.lowercased().contains("<html") {
-            return injection + "\n" + rawHTML
-        }
-        return """
-        <!doctype html>
-        <html>
-        <head><meta charset="utf-8">\(injection)</head>
-        <body>\(rawHTML)</body>
-        </html>
-        """
+        EmbedHtmlWrapper.wrapHTML(rawHTML, isDarkMode: isDarkMode, scaleToFitWidth: scaleToFitWidth)
     }
 
     static func wrapSVG(_ rawSVG: String, isDarkMode: Bool = true, scaleToFitWidth: Bool = false) -> String {
-        let injection = themeBridgeInjection(isDarkMode: isDarkMode, scaleToFitWidth: scaleToFitWidth)
-        return """
-        <!doctype html>
-        <html>
-        <head><meta charset="utf-8">\(injection)</head>
-        <body style="display:flex;justify-content:center;align-items:center;padding:12px;box-sizing:border-box;">
-          \(rawSVG)
-        </body>
-        </html>
-        """
+        EmbedHtmlWrapper.wrapSVG(rawSVG, isDarkMode: isDarkMode, scaleToFitWidth: scaleToFitWidth)
     }
 }
 
@@ -1066,6 +848,43 @@ private final class WeakEmbedScriptMessageHandler: NSObject, WKScriptMessageHand
     }
 }
 
+/// `WKWebView` subclass that preserves bottom Home Indicator scroll clearance when SwiftUI's
+/// `.ignoresSafeArea(edges: .bottom)` lets the page background run edge-to-edge under the indicator.
+@MainActor
+private final class PocketIonEmbedWKWebView: WKWebView {
+    var preservesBottomSafeAreaScrollInset: Bool = false {
+        didSet { updateBottomScrollInset() }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updateBottomScrollInset()
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        updateBottomScrollInset()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        updateBottomScrollInset()
+    }
+
+    private func updateBottomScrollInset() {
+        let targetBottom: CGFloat
+        if preservesBottomSafeAreaScrollInset, safeAreaInsets.bottom < 1, let windowBottom = window?.safeAreaInsets.bottom, windowBottom > 0 {
+            targetBottom = windowBottom
+        } else {
+            targetBottom = 0
+        }
+        if abs(scrollView.contentInset.bottom - targetBottom) > 0.5 {
+            scrollView.contentInset.bottom = targetBottom
+            scrollView.verticalScrollIndicatorInsets.bottom = targetBottom
+        }
+    }
+}
+
 /// Shared warm pool of configured `WKWebView` instances backed by a single `WKProcessPool` and
 /// single ephemeral `WKWebsiteDataStore`, eliminating synchronous `WebProcessPool::create`
 /// (~21 ms Mach IPC/sandbox extension) and `WKWebView`/`WKContentView` `dealloc` (~25 ms) hitches
@@ -1075,7 +894,7 @@ private final class InlineWKWebViewPool {
     static let shared = InlineWKWebViewPool()
 
     private struct PooledEntry {
-        let webView: WKWebView
+        let webView: PocketIonEmbedWKWebView
         let messageProxy: WeakEmbedScriptMessageHandler
         let scaleToFitWidth: Bool
         var lastSignature: SandboxedHTMLWidgetWebView.ContentSignature?
@@ -1197,12 +1016,12 @@ private final class InlineWKWebViewPool {
         webView.navigationDelegate = idleGuardDelegate
         webView.uiDelegate = idleGuardDelegate
 
-        if let proxy {
+        if let proxy, let embedWebView = webView as? PocketIonEmbedWKWebView {
             let maxCount = scaleToFitWidth ? maxScaledIdle : maxUnscaledIdle
             // Preserve the rendered DOM & IOSurface for warm re-attach across up/down flings;
             // only blank/tear down when evicting overflow or handling memory pressure.
             let entry = PooledEntry(
-                webView: webView,
+                webView: embedWebView,
                 messageProxy: proxy,
                 scaleToFitWidth: scaleToFitWidth,
                 lastSignature: loadedSignature
@@ -1254,14 +1073,16 @@ private final class InlineWKWebViewPool {
         config.websiteDataStore = sharedNonPersistentDataStore
         config.allowsInlineMediaPlayback = true
         let proxy = WeakEmbedScriptMessageHandler()
-        config.userContentController.add(proxy, name: "embedHeight")
+        if scaleToFitWidth {
+            config.userContentController.add(proxy, name: "embedHeight")
+        }
         let bridgeScript = WKUserScript(
             source: AntigravityEmbedHTMLWrapper.layoutBridgeScript(scaleToFitWidth: scaleToFitWidth),
             injectionTime: .atDocumentEnd,
             forMainFrameOnly: true
         )
         config.userContentController.addUserScript(bridgeScript)
-        let webView = WKWebView(frame: .zero, configuration: config)
+        let webView = PocketIonEmbedWKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = idleGuardDelegate
         webView.uiDelegate = idleGuardDelegate
         return PooledEntry(webView: webView, messageProxy: proxy, scaleToFitWidth: scaleToFitWidth, lastSignature: nil)
@@ -1318,7 +1139,7 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
     fileprivate struct ContentSignature: Equatable {
         let isDarkMode: Bool
         let scaleToFitWidth: Bool
-        let htmlContent: String?
+        let htmlFingerprint: String
         let remoteURL: URL?
     }
 
@@ -1338,7 +1159,7 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
         ContentSignature(
             isDarkMode: isDarkMode,
             scaleToFitWidth: scaleToFitWidth,
-            htmlContent: htmlContent,
+            htmlFingerprint: EmbedHtmlWrapper.contentFingerprint(htmlContent),
             remoteURL: remoteURL
         )
     }
@@ -1366,6 +1187,7 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
             scaleToFitWidth: scaleToFitWidth,
             allowedRemoteURL: remoteURL,
             onHeightChange: { newHeight in
+                guard !allowInternalScroll else { return }
                 if abs(measuredHeight - newHeight) > 2.0 {
                     measuredHeight = newHeight
                 }
@@ -1386,14 +1208,7 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
         let webView = acquired.webView
         context.coordinator.onSettled = onSettled
         context.coordinator.onPageColor = onPageColor
-        // Solid opaque surface eliminates per-frame offscreen alpha compositing during chat scroll.
-        webView.isOpaque = true
-        webView.backgroundColor = AntigravityTheme.canvasObsidianUIColor
-        webView.scrollView.backgroundColor = AntigravityTheme.canvasObsidianUIColor
-        webView.scrollView.isScrollEnabled = allowInternalScroll
-        webView.scrollView.bounces = allowInternalScroll
-        webView.scrollView.panGestureRecognizer.isEnabled = allowInternalScroll
-        webView.scrollView.pinchGestureRecognizer?.isEnabled = allowInternalScroll
+        configureWebView(webView)
         if acquired.matchedWarmSignature {
             // Re-attached already-rendered DOM & IOSurface with zero re-parse or white flash.
             context.coordinator.lastLoadedSignature = sig
@@ -1403,7 +1218,7 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
             if let onSettled {
                 Task { @MainActor in onSettled(true) }
             }
-            if measuredHeight < 40 {
+            if !allowInternalScroll && measuredHeight < 40 {
                 webView.evaluateJavaScript("window.__agyPostHeight && window.__agyPostHeight()", completionHandler: nil)
             }
         } else {
@@ -1415,6 +1230,7 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
     func updateUIView(_ uiView: WKWebView, context: Context) {
         context.coordinator.allowedRemoteURL = remoteURL
         context.coordinator.onHeightChange = { newHeight in
+            guard !allowInternalScroll else { return }
             if abs(measuredHeight - newHeight) > 2.0 {
                 measuredHeight = newHeight
             }
@@ -1424,14 +1240,26 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
         }
         context.coordinator.onSettled = onSettled
         context.coordinator.onPageColor = onPageColor
-        uiView.isOpaque = true
-        uiView.backgroundColor = AntigravityTheme.canvasObsidianUIColor
-        uiView.scrollView.backgroundColor = AntigravityTheme.canvasObsidianUIColor
-        uiView.scrollView.isScrollEnabled = allowInternalScroll
-        uiView.scrollView.bounces = allowInternalScroll
-        uiView.scrollView.panGestureRecognizer.isEnabled = allowInternalScroll
-        uiView.scrollView.pinchGestureRecognizer?.isEnabled = allowInternalScroll
+        configureWebView(uiView)
         loadContent(into: uiView, coordinator: context.coordinator)
+    }
+
+    private func configureWebView(_ webView: WKWebView) {
+        // Solid opaque surface eliminates per-frame offscreen alpha compositing during scroll.
+        webView.isOpaque = true
+        webView.backgroundColor = AntigravityTheme.canvasObsidianUIColor
+        webView.scrollView.backgroundColor = AntigravityTheme.canvasObsidianUIColor
+        webView.scrollView.isScrollEnabled = allowInternalScroll
+        webView.scrollView.bounces = allowInternalScroll
+        webView.scrollView.alwaysBounceVertical = allowInternalScroll
+        webView.scrollView.decelerationRate = .normal
+        webView.scrollView.showsVerticalScrollIndicator = allowInternalScroll
+        webView.scrollView.showsHorizontalScrollIndicator = allowInternalScroll
+        webView.scrollView.panGestureRecognizer.isEnabled = allowInternalScroll
+        webView.scrollView.pinchGestureRecognizer?.isEnabled = allowInternalScroll
+        if let embedWebView = webView as? PocketIonEmbedWKWebView {
+            embedWebView.preservesBottomSafeAreaScrollInset = allowInternalScroll
+        }
     }
 
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {

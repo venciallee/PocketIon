@@ -860,8 +860,8 @@ private struct MarkdownTableSwipeView: View {
 
 // MARK: - Table on its own screen
 
-/// Every column as wide as its longest cell, small text, and both ways to scroll. The head, the first column and the names
-/// above their rows hold still. Only the rows in view exist.
+/// Every column as wide as its longest cell, small text, and both ways to scroll. All columns swipe together; the head and
+/// the names above their rows hold still. Only the rows in view exist.
 internal struct MarkdownTableFullScreenView: View {
     let written: MarkdownTableData
     let shown: MarkdownTableShown
@@ -869,10 +869,16 @@ internal struct MarkdownTableFullScreenView: View {
 
     @Environment(\.appLanguage) private var lang
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var width: CGFloat = 0
-    @State private var hasMoreAtRight = false
+    @State private var edges = ScrollEdges()
     @State private var sharedText: String?
+
+    private struct ScrollEdges: Equatable {
+        var hasMoreAtLeft = false
+        var hasMoreAtRight = false
+    }
 
     private struct Plan {
         let style: MarkdownTextStyle
@@ -891,7 +897,8 @@ internal struct MarkdownTableFullScreenView: View {
     }
 
     private static let sideMargin: CGFloat = 16
-    private static let fade: CGFloat = 34
+    private static let fadeLeft: CGFloat = 14
+    private static let fadeRight: CGFloat = 34
     nonisolated private static let space = "markdown-table-screen"
 
     /// Turned to landscape, or an iPad: room for the size of the reply.
@@ -980,7 +987,7 @@ internal struct MarkdownTableFullScreenView: View {
                         VStack(alignment: .leading, spacing: 0) {
                             if shown.name(row) != nil {
                                 MarkdownTableName(shown: shown, row: row, style: plan.style, identifier: "markdown-table-full-name-\(row)")
-                                    .frame(width: max(0, width - Self.sideMargin * 2 - Self.fade), alignment: .leading)
+                                    .frame(width: max(0, width - Self.sideMargin * 2 - Self.fadeRight), alignment: .leading)
                                     .padding(.leading, Self.sideMargin)
                                     .holdsStillSideways(in: Self.space)
                             }
@@ -1000,33 +1007,65 @@ internal struct MarkdownTableFullScreenView: View {
                         MarkdownTableRule(isStrong: true)
                             .padding(.horizontal, Self.sideMargin)
                     }
+                    .markdownTableRow("markdown-table-full-header")
                     .background(AntigravityTheme.canvasObsidian)
+                    .overlay(alignment: .leading) { viewportEdgeFades }
                 }
             }
-            .frame(width: plan.widths.reduce(0, +) + Self.sideMargin * 2, alignment: .leading)
+            .frame(width: max(width, plan.widths.reduce(0, +) + Self.sideMargin * 2), alignment: .leading)
         }
         .defaultScrollAnchor(.topLeading)
-        .onScrollGeometryChange(for: Bool.self) { geometry in
-            geometry.contentOffset.x + geometry.containerSize.width < geometry.contentSize.width - 0.5
-        } action: { _, more in
-            hasMoreAtRight = more
+        .scrollIndicatorsFlash(onAppear: true)
+        .onScrollGeometryChange(for: ScrollEdges.self) { geometry in
+            ScrollEdges(
+                hasMoreAtLeft: geometry.contentOffset.x > 0.5,
+                hasMoreAtRight: geometry.contentOffset.x + geometry.containerSize.width < geometry.contentSize.width - 0.5
+            )
+        } action: { _, newEdges in
+            edges = newEdges
         }
         .coordinateSpace(.named(Self.space))
-        .overlay(alignment: .trailing) {
-            // Gone before the edge of the screen, where the page has its margin.
+        .clipped()
+    }
+
+    /// Gone before each edge of the screen, where the page has its margin. Placed on the header and data rows so fixed group
+    /// names never fade.
+    private var viewportEdgeFades: some View {
+        let isRTL = layoutDirection == .rightToLeft
+        let viewportWidth = width
+        return HStack(spacing: 0) {
+            HStack(spacing: 0) {
+                AntigravityTheme.canvasObsidian.frame(width: Self.sideMargin)
+                LinearGradient(
+                    colors: [AntigravityTheme.canvasObsidian, AntigravityTheme.canvasObsidian.opacity(0)],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(width: Self.fadeLeft)
+            }
+            .opacity(edges.hasMoreAtLeft ? 1 : 0)
+
+            Spacer(minLength: 0)
+
             HStack(spacing: 0) {
                 LinearGradient(
                     colors: [AntigravityTheme.canvasObsidian.opacity(0), AntigravityTheme.canvasObsidian],
                     startPoint: .leading,
                     endPoint: .trailing
                 )
-                .frame(width: Self.fade)
+                .frame(width: Self.fadeRight)
                 AntigravityTheme.canvasObsidian.frame(width: Self.sideMargin)
             }
-            .opacity(hasMoreAtRight ? 1 : 0)
-            .allowsHitTesting(false)
+            .opacity(edges.hasMoreAtRight ? 1 : 0)
         }
-        .clipped()
+        .frame(width: viewportWidth)
+        .visualEffect { content, proxy in
+            let frame = proxy.frame(in: .named(Self.space))
+            let shift = isRTL ? frame.maxX - viewportWidth : -frame.minX
+            return content.offset(x: shift)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private func cells(_ plan: Plan, row: Int) -> some View {
@@ -1047,28 +1086,17 @@ internal struct MarkdownTableFullScreenView: View {
             }
         }
         .markdownTableRow("markdown-table-full-row-\(row)")
+        .overlay(alignment: .leading) { viewportEdgeFades }
     }
 
     private func line<Cell: View>(_ plan: Plan, @ViewBuilder cell: @escaping (Int) -> Cell) -> some View {
         HStack(alignment: .top, spacing: 0) {
             ForEach(plan.widths.indices, id: \.self) { column in
-                if column == 0 {
-                    cell(0)
-                        .frame(width: plan.widths[0])
-                        .padding(.leading, Self.sideMargin)
-                        // As tall as the row, or a long cell would show under it.
-                        .frame(maxHeight: .infinity, alignment: .top)
-                        .background(AntigravityTheme.canvasObsidian)
-                        .holdsStillSideways(in: Self.space)
-                        .zIndex(1)
-                } else {
-                    cell(column)
-                        .padding(.leading, plan.gap)
-                        .frame(width: plan.widths[column])
-                }
+                cell(column)
+                    .padding(.leading, column == 0 ? 0 : plan.gap)
+                    .frame(width: plan.widths[column])
             }
         }
-        .padding(.trailing, Self.sideMargin)
-        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, Self.sideMargin)
     }
 }

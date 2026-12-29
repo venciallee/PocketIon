@@ -359,7 +359,7 @@
       "name": "Page",
       "use": "Everything that fills the screen",
       "holds": "Top bar, content 16 from the edges, one thing pinned at the bottom",
-      "rules": ["The content runs under the bars, never under a control", "On open it shows what the phone has stored, then what is new", "One solid button per page"],
+      "rules": ["The content runs under the bars, never under a control", "On open it shows what the phone has stored, then what is new", "A conversation opens with a full screen. If the phone has too little for that, it gets earlier messages by itself", "One solid button per page"],
       "ios": "NavigationStack with PocketIonPageBar",
       "android": "Scaffold with PocketIonTopAppBar",
       "watch": "NavigationStack"

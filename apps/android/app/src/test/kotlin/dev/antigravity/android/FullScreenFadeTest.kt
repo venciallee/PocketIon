@@ -11,6 +11,8 @@ import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.components.PocketIonMarkdownContentView
@@ -126,6 +128,23 @@ class FullScreenFadeTest {
         }
         assertTrue("there before the fade: ${line(60.dp)}", line(60.dp) > 4)
         assertTrue("gone at the margin: ${line(17.dp)} of ${line(60.dp)}", line(17.dp) * 4 <= line(60.dp))
+
+        /** How much the line under the row differs from the page, that far from the left edge. */
+        fun leftLine(fromLeft: Dp, bitmap: Bitmap): Int = with(composeRule.density) {
+            val x = fromLeft.roundToPx()
+            val greens = (row.bottom.toInt() - 4.dp.roundToPx() until row.bottom.toInt()).map { bitmap.getPixel(x, it) shr 8 and 0xFF }
+            greens.max() - greens.min()
+        }
+        assertTrue("no left fade at start: ${leftLine(17.dp, page)}", leftLine(17.dp, page) > 4)
+
+        composeRule.onNodeWithTag("markdown-table-full-row-0").performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+        val scrolled = drawing(composeRule, FULL_SCREEN)
+        assertTrue("there past the left fade: ${leftLine(60.dp, scrolled)}", leftLine(60.dp, scrolled) > 4)
+        assertTrue(
+            "left fade gone at the margin: ${leftLine(17.dp, scrolled)} of ${leftLine(60.dp, scrolled)}",
+            leftLine(17.dp, scrolled) * 4 <= leftLine(60.dp, scrolled),
+        )
     }
 
     private companion object {

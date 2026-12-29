@@ -430,6 +430,19 @@ extension AntigravityInteractiveUITests {
         XCTAssertTrue(app.staticTexts["5–8 of 8 columns"].waitForExistence(timeout: 4), "The end must count four columns")
         attachScreenshot(named: "Table_Wide_End")
         XCTAssertFalse(name.exists && name.isHittable, "The names must move away with their table")
+
+        // Full screen scrolls the whole table together too: column 0 is no longer frozen.
+        expand.tap()
+        let fullRow = app.descendants(matching: .any)["markdown-table-full-row-0"].firstMatch
+        try require(fullRow.waitForExistence(timeout: 6), "Full screen table must open")
+        let fullFirst = app.staticTexts["acme"].firstMatch
+        try require(fullFirst.waitForExistence(timeout: 4), "The first column must appear full screen")
+        let fullFirstBefore = fullFirst.frame.minX
+        swipeToTheEnd(ofTableAt: fullFirst, in: app)
+        XCTAssertLessThan(fullFirst.frame.minX, fullFirstBefore - 20, "The first column must scroll with the rest full screen")
+        attachScreenshot(named: "Table_Wide_Full_End")
+        app.buttons["markdown-table-close"].firstMatch.tap()
+        XCTAssertTrue(waitForNonExistence(fullRow, timeout: 6))
     }
 
     @MainActor
@@ -464,6 +477,13 @@ extension AntigravityInteractiveUITests {
         try require(wide.waitForExistence(timeout: 6), "The names must stand above their rows full screen too")
         XCTAssertEqual(wide.label, "Tenant: globex")
         XCTAssertTrue(waitForTextContaining("7 columns", in: app, timeout: 4))
+        let widePlace = wide.frame
+        let firstFullCell = app.staticTexts["Monday"].firstMatch
+        try require(firstFullCell.waitForExistence(timeout: 4), "The first column must be visible full screen")
+        swipeToTheEnd(ofTableAt: firstFullCell, in: app)
+        XCTAssertEqual(wide.frame.minX, widePlace.minX, accuracy: 1, "Group names must still hold still full screen")
+        let wideLeft = try XCTUnwrap(leftmostInk(of: wide, in: app), "The full-screen group name must be drawn")
+        XCTAssertLessThanOrEqual(wideLeft, 18, "The left edge fade full screen must not fade its names")
         attachScreenshot(named: "Table_Names_Full_Screen")
         app.buttons["markdown-table-close"].firstMatch.tap()
         XCTAssertTrue(waitForNonExistence(wide, timeout: 6))

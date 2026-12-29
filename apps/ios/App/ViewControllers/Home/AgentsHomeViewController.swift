@@ -1095,7 +1095,7 @@ public struct AgentsHomeViewController: View {
             order: presentation.displayedWaiting(summaries).map(\.cascadeId)
         )
         let start = ContinuousClock.now
-        presentation.runBatch {
+        presentation.runBatch(batch: batch) {
             var approvedCount = 0
             var failedCount = 0
             _ = await store.resolveBatchApprovals(targets, maxConcurrency: 4) { cid, outcome in
@@ -1106,8 +1106,9 @@ public struct AgentsHomeViewController: View {
                 }
                 settleApproval(cid, outcome: outcome, batch: batch, countsInBatch: true)
             }
-            guard !Task.isCancelled else { return }
-            presentation.endRequests(allApproved: approvedCount == targets.count)
+            guard !Task.isCancelled, presentation.endRequests(batch: batch, allApproved: approvedCount == targets.count) else {
+                return
+            }
             if failedCount == 0 ? approvedCount > 0 : isCurrentHostOnline {
                 AntigravityHaptics.ended(worked: failedCount == 0, since: start)
             }
@@ -1128,6 +1129,7 @@ public struct AgentsHomeViewController: View {
         let start = ContinuousClock.now
         Task { @MainActor in
             let outcome = await store.resolveBatchApprovalItem(target)
+            guard presentation.isCurrentBatch(batch) else { return }
             settleApproval(cid, outcome: outcome, batch: batch, countsInBatch: false)
             switch outcome {
             case .approved:

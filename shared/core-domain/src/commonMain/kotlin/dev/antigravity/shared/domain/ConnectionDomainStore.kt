@@ -1997,17 +1997,16 @@ public class ConnectionDomainStore(
         val probeStrength = if (verifyEndToEnd) ProbeStrength.STRONG_E2E else ProbeStrength.WEAK_LIST
         val probedHostMatchesActive = probeStartedHostId == null ||
             stateAtStart.activeHost?.instanceId == probeStartedHostId
+        val targetWasOnlineAtStart = if (probedHostMatchesActive) {
+            stateAtStart.isConnected && stateAtStart.activeHost?.isOnline == true
+        } else {
+            stateAtStart.knownHosts.firstOrNull { it.instanceId == probeStartedHostId }?.isOnline == true
+        }
         val shouldPreserveLiveCache = deferOfflineTransition &&
             stateAtStart.isConnected &&
             stateAtStart.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY &&
             stateAtStart.isDeviceNetworkReachable &&
-            (
-                if (probedHostMatchesActive) {
-                    stateAtStart.activeHost.isOnline
-                } else {
-                    stateAtStart.knownHosts.firstOrNull { it.instanceId == probeStartedHostId }?.isOnline == true
-                }
-            )
+            targetWasOnlineAtStart
         val probeOutcome = try {
             heartbeatArbiter.coalesceProbeDetailed(
                 hostId = probeHostKey,
@@ -2048,6 +2047,7 @@ public class ConnectionDomainStore(
                     prioritizeSelectedTargetOnly = prioritizeSelectedTargetOnly,
                     // Asking about another host must not send the next message or approval there.
                     keepsCurrentTarget = probeStartedHostId != (selectedLocalTargetId ?: stateAtStart.activeHost?.instanceId),
+                    requireVerifiedRecovery = !targetWasOnlineAtStart,
                 )
             }
         } catch (e: CancellationException) {
@@ -2138,20 +2138,45 @@ public class ConnectionDomainStore(
         val wasOnline = targetWasOnlineBefore
         val probeResolvedAtMs = currentTimeMillis()
         val probeTargetId = result.activeRelayInstance?.uuid ?: probeStartedHostId
-        result.controlPlaneRttMs?.takeIf { it > 0 }?.let { ctrlRtt ->
+        val isVerifiedRecovery = result.targetVerified && result.targetVerificationSource != "fresh_evidence"
+        val isUnverifiedRecoveryAttempt = result.isSelectedHostOnline &&
+            !wasOnline &&
+            stateAtStart.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY &&
+            !isVerifiedRecovery
+        val effectiveResult = if (isUnverifiedRecoveryAttempt) {
+            val targetId = probeTargetId
+            val downgradedInstances = if (targetId != null) {
+                result.availableRelayInstances.map { inst ->
+                    if (inst.uuid == targetId) inst.copy(status = RelayInstanceStatus.DISCONNECTED) else inst
+                }
+            } else {
+                result.availableRelayInstances
+            }
+            val downgradedActive = result.activeRelayInstance?.let { inst ->
+                if (targetId == null || inst.uuid == targetId) inst.copy(status = RelayInstanceStatus.DISCONNECTED) else inst
+            }
+            result.copy(
+                availableRelayInstances = downgradedInstances,
+                activeRelayInstance = downgradedActive,
+                isSelectedHostOnline = false,
+            )
+        } else {
+            result
+        }
+        effectiveResult.controlPlaneRttMs?.takeIf { it > 0 }?.let { ctrlRtt ->
             client.networkQualityTracker.recordControlRttSample(
                 rttMs = ctrlRtt.toLong(),
                 targetId = probeTargetId,
             )
             launchResumeTimeline.recordRelayListed(
                 source = "wire",
-                registrationStatus = if (result.isSelectedHostOnline) "connected" else "disconnected",
+                registrationStatus = if (effectiveResult.isSelectedHostOnline) "connected" else "disconnected",
                 controlRttMs = ctrlRtt.toLong(),
                 targetHostId = probeTargetId,
                 connectGeneration = connectGeneration,
             )
         }
-        if (result.isSelectedHostOnline) {
+        if (effectiveResult.isSelectedHostOnline) {
             if (probedHostMatchesActive) {
                 reconnectAttempt = 0
             }
@@ -2167,20 +2192,20 @@ public class ConnectionDomainStore(
             if (verifyEndToEnd) {
                 // Only strong end-to-end verification stamps confirmed-online E2E timestamps;
                 // weak Relay ListInstances never poisons peer E2E timestamps.
-                recordConfirmedHostOnline(result.activeRelayInstance?.uuid ?: probeStartedHostId, probeResolvedAtMs)
+                recordConfirmedHostOnline(effectiveResult.activeRelayInstance?.uuid ?: probeStartedHostId, probeResolvedAtMs)
             }
-            if (result.targetVerified && probeTargetId != null) {
-                val targetRtt = result.targetLatencyMs?.takeIf { it > 0 }?.toLong()
+            if (effectiveResult.targetVerified && probeTargetId != null) {
+                val targetRtt = effectiveResult.targetLatencyMs?.takeIf { it > 0 }?.toLong()
                 val latSource = when {
                     targetRtt != null -> "target_rpc_rtt"
-                    result.targetVerificationSource == "fresh_evidence" -> "fresh_evidence"
+                    effectiveResult.targetVerificationSource == "fresh_evidence" -> "fresh_evidence"
                     else -> "control_rtt"
                 }
                 launchResumeTimeline.recordTargetVerified(
-                    source = result.targetVerificationSource ?: "probe",
+                    source = effectiveResult.targetVerificationSource ?: "probe",
                     targetHostId = probeTargetId,
                     targetRpcLatencyMs = targetRtt,
-                    evidenceAgeMs = result.targetEvidenceAgeMs,
+                    evidenceAgeMs = effectiveResult.targetEvidenceAgeMs,
                     connectedLatencySource = latSource,
                     connectGeneration = connectGeneration,
                 )
@@ -2191,10 +2216,10 @@ public class ConnectionDomainStore(
                 )
             }
             if (!wasOnline) {
-                recordDiagnosticEvent("probe-recovered", "Host reachable (${result.latencyMs}ms)")
+                recordDiagnosticEvent("probe-recovered", "Host reachable (${effectiveResult.latencyMs}ms)")
             }
-        } else {
-            val targetHostIdResolved = result.activeRelayInstance?.uuid ?: probeStartedHostId
+        } else if (!isUnverifiedRecoveryAttempt) {
+            val targetHostIdResolved = effectiveResult.activeRelayInstance?.uuid ?: probeStartedHostId
             val effectiveTargetKey = targetHostIdResolved?.takeIf { it.isNotBlank() } ?: probeHostKey
             if (isOfflineTransitionStale(targetHostIdResolved, probeStartedAtMs) ||
                 !heartbeatArbiter.isEvidenceFailureCurrent(effectiveTargetKey, probeGen, probeStartedSeq, probeStartedAtMs)
@@ -2203,7 +2228,7 @@ public class ConnectionDomainStore(
                     "stale-offline-rejected",
                     "Ignored stale probe-offline started before newer confirmed online state",
                 )
-                return result
+                return effectiveResult
             }
             if (!probeOutcome.joinedExisting) {
                 heartbeatArbiter.recordTargetFailure(
@@ -2227,7 +2252,7 @@ public class ConnectionDomainStore(
         var rotatedHostToPersist: Pair<RelayInstanceInfo, String>? = null
         var rotatedScopeToPersist: AgentsHostFilterScope.LocalHost? = null
         _state.update { prev ->
-            val listedInstances = withoutRemovedHosts(result.availableRelayInstances)
+            val listedInstances = withoutRemovedHosts(effectiveResult.availableRelayInstances)
             val hasFreshRelaySnapshot = listedInstances.isNotEmpty()
             val nextRelayInstances = if (hasFreshRelaySnapshot) {
                 listedInstances
@@ -2247,7 +2272,7 @@ public class ConnectionDomainStore(
 
             val prevHost = prev.activeHost
             val localScope = prev.selectedHostScope as? AgentsHostFilterScope.LocalHost
-            val incomingActive = result.activeRelayInstance
+            val incomingActive = effectiveResult.activeRelayInstance
             val isSameHostRotation = !activeHostSwitched &&
                 prevHost != null &&
                 incomingActive != null &&
@@ -2281,8 +2306,8 @@ public class ConnectionDomainStore(
                         hostname = inst.name.ifBlank { base.hostname },
                         version = inst.version.ifBlank { base.version },
                         endpointUrl = "${originPrefix.trimEnd('/')}/r/${inst.uuid}",
-                        isOnline = result.isSelectedHostOnline,
-                        latencyMs = if (result.isSelectedHostOnline) result.latencyMs else base.latencyMs,
+                        isOnline = effectiveResult.isSelectedHostOnline,
+                        latencyMs = if (effectiveResult.isSelectedHostOnline) effectiveResult.latencyMs else base.latencyMs,
                     )
                 } else {
                     RemoteHostInstance(
@@ -2291,8 +2316,8 @@ public class ConnectionDomainStore(
                         version = inst.version,
                         channel = RemoteConnectionChannel.CLOUD_RELAY,
                         endpointUrl = "${originPrefix.trimEnd('/')}/r/${inst.uuid}",
-                        isOnline = result.isSelectedHostOnline,
-                        latencyMs = if (result.isSelectedHostOnline) result.latencyMs else 0,
+                        isOnline = effectiveResult.isSelectedHostOnline,
+                        latencyMs = if (effectiveResult.isSelectedHostOnline) effectiveResult.latencyMs else 0,
                     )
                 }
             } ?: prevHost?.let { active ->
@@ -2311,10 +2336,10 @@ public class ConnectionDomainStore(
                     val activeStillPresent = !hasFreshRelaySnapshot ||
                         active.channel != RemoteConnectionChannel.CLOUD_RELAY ||
                         nextRelayInstances.any { it.uuid == active.instanceId && it.status.isReachable }
-                    val activeOnline = result.isSelectedHostOnline && activeStillPresent
+                    val activeOnline = effectiveResult.isSelectedHostOnline && activeStillPresent
                     active.copy(
                         isOnline = activeOnline,
-                        latencyMs = if (activeOnline) result.latencyMs else active.latencyMs,
+                        latencyMs = if (activeOnline) effectiveResult.latencyMs else active.latencyMs,
                     )
                 }
             }
@@ -2329,7 +2354,7 @@ public class ConnectionDomainStore(
                         channel = RemoteConnectionChannel.CLOUD_RELAY,
                         endpointUrl = "${originPrefix.trimEnd('/')}/r/${inst.uuid}",
                         isOnline = inst.status.isReachable,
-                        latencyMs = if (inst.status.isReachable) result.latencyMs else (existingLatencyById[inst.uuid] ?: 0),
+                        latencyMs = if (inst.status.isReachable) effectiveResult.latencyMs else (existingLatencyById[inst.uuid] ?: 0),
                     )
                 }
                 val merged = mergeHostList(
@@ -2352,12 +2377,12 @@ public class ConnectionDomainStore(
             val isOnlineNow = if (activeHostSwitched) {
                 nextActiveHost?.isOnline == true
             } else {
-                result.isSelectedHostOnline && (nextActiveHost?.isOnline != false)
+                effectiveResult.isSelectedHostOnline && (nextActiveHost?.isOnline != false)
             }
             val cloudOnlineNow = if (!prev.isDeviceNetworkReachable) {
                 false
             } else if (nextActiveHost?.channel == RemoteConnectionChannel.CLOUD_RELAY) {
-                result.isCloudReachable || prev.isCloudOnline
+                effectiveResult.isCloudReachable || prev.isCloudOnline
             } else {
                 isOnlineNow
             }
@@ -2379,7 +2404,7 @@ public class ConnectionDomainStore(
                 isCloudOnline = cloudOnlineNow,
                 requiresCloudSignIn = if (cloudOnlineNow || isOnlineNow) false else prev.requiresCloudSignIn,
                 lastPingLatencyMs = if (isOnlineNow || cloudOnlineNow) {
-                    if (activeHostSwitched) prev.lastPingLatencyMs else result.latencyMs
+                    if (activeHostSwitched) prev.lastPingLatencyMs else effectiveResult.latencyMs
                 } else {
                     null
                 },
@@ -2389,7 +2414,7 @@ public class ConnectionDomainStore(
                 selectedHostScope = nextScope,
                 errorText = if (isOnlineNow || cloudOnlineNow) null else prev.errorText,
                 statusText = when {
-                    isOnlineNow -> if (activeHostSwitched) "Connected · $displayHostName" else "Connected · $displayHostName · ${result.latencyMs}ms"
+                    isOnlineNow -> if (activeHostSwitched) "Connected · $displayHostName" else "Connected · $displayHostName · ${effectiveResult.latencyMs}ms"
                     cloudOnlineNow -> "Cloud Online · Local hosts offline"
                     else -> "Offline · $displayHostName"
                 },
@@ -2398,7 +2423,7 @@ public class ConnectionDomainStore(
             )
         }
         // Ends "reconnecting", so it comes after the state above: that one may still call the host offline.
-        if (result.isSelectedHostOnline && result.targetVerified && result.targetVerificationSource != "fresh_evidence") {
+        if (effectiveResult.isSelectedHostOnline && effectiveResult.targetVerified && effectiveResult.targetVerificationSource != "fresh_evidence") {
             probeTargetId?.let { hostSyncHealthTracker.recordHeartbeatProbeSuccess(it, nowMs = probeResolvedAtMs) }
         }
         rotatedScopeToPersist?.let { persistSelectedHostScopePreference(it) }
@@ -2431,7 +2456,7 @@ public class ConnectionDomainStore(
                 // Best-effort knownHosts cache persistence.
             }
         }
-        return result
+        return effectiveResult
     }
 
     /**

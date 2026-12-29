@@ -278,7 +278,7 @@ internal fun ChatTimelineListContent(
     onFork: (Int, ForkConversationTarget) -> Unit,
     onDispatchWaitingDecision: (CascadeStep, InteractionDecision) -> Unit,
     onBeginEditingQueued: (QueuedMessageItem) -> Unit,
-    onCancelEditingQueued: () -> Unit,
+    onRestoreBoxFromBeforeEditing: () -> Unit,
     onSendAllQueuedNow: () -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
@@ -855,10 +855,11 @@ internal fun ChatTimelineListContent(
                             unsentSlots = activeUnsentSlots,
                             onEditItem = onBeginEditingQueued,
                             onUnsendItem = { queued, _ ->
-                                if (activeEditingQueuedId == queued.id) {
-                                    onCancelEditingQueued()
-                                }
+                                val wasEditingThis = activeEditingQueuedId == queued.id
                                 coordinator.unsendQueuedMessage(queued.id)
+                                if (wasEditingThis) {
+                                    onRestoreBoxFromBeforeEditing()
+                                }
                             },
                             onSendAllNow = onSendAllQueuedNow,
                             onReEditUnsent = { slot ->

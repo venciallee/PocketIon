@@ -62,7 +62,9 @@ class InlineHtmlEmbedHeightUnitTest {
             isDarkMode = true,
             scaleToFitWidth = false,
         )
-        assertTrue(fullscreenWrapped.contains("overflow-x: auto"))
-        assertTrue(fullscreenWrapped.contains("var fitToWidth = false;"))
+        assertTrue(fullscreenWrapped.contains("__agyFullScreenAdaptInstalled"))
+        assertTrue(fullscreenWrapped.contains("viewport-fit=cover"))
+        assertTrue(!fullscreenWrapped.contains("overflow-x: auto"))
+        assertTrue(!fullscreenWrapped.contains("ResizeObserver"))
     }
 }

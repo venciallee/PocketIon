@@ -246,6 +246,95 @@ class NetworkRecoveryDomainTest {
         }
     }
 
+    @Test
+    fun `an unverified probe does not flash an offline host online or reset backoff`() = runTest {
+        withContext(Dispatchers.Default) {
+            var proxyShouldRespond = true
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                when {
+                    path.endsWith("/ListInstances") ->
+                        json("""[[["$hostId",["Demo-Mac","2.42.0",true],1,[1740000000,0]]],5]""")
+                    path.endsWith("/ProxyCommand") -> {
+                        if (proxyShouldRespond) {
+                            json(proxyOk("""{"workspaceInfos":[],"trajectorySummaries":{}}"""))
+                        } else {
+                            respond("timeout", HttpStatusCode.GatewayTimeout)
+                        }
+                    }
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            }
+            val coordinator = AntigravityCoreCoordinator(
+                autoPreloadConversations = false,
+                enableForegroundHeartbeatLoop = false,
+                enablePostConnectHydration = false,
+                clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                    AntigravityKmpRpcClient(
+                        host = host,
+                        csrfToken = csrf,
+                        sessionCookie = cookie,
+                        authUser = authUser,
+                        resolvedInstanceUuid = resolvedUuid,
+                        relayApiKey = relayApiKey,
+                        tlsConfig = tlsConfig,
+                        httpClientOverride = HttpClient(engine),
+                    )
+                },
+            )
+            try {
+                coordinator.connectCloudRelay(
+                    relayUrlString = "https://antigravity.google.com/r/$hostId",
+                    sessionCookie = "SAPISID=test_sapisid; SID=test_sid",
+                    relayApiKey = relayKey,
+                    strictTargetMatch = false,
+                )
+                coordinator.connectionStore.markInstanceOffline(instanceUuid = hostId, errorMessage = "tunnel not found")
+                coordinator.connectionStore.heartbeatArbiter.recordTargetFailure(
+                    hostId = hostId,
+                    isStrongAnomaly = true,
+                    isConfirmedUnregistered = true,
+                    isConfirmedTunnelFailure = true,
+                )
+                coordinator.connectionStore.incrementReconnectAttempt()
+                coordinator.connectionStore.incrementReconnectAttempt()
+                assertEquals(2, coordinator.connectionStore.currentReconnectAttempt())
+
+                // Stale ListInstances still reports CONNECTED while E2E ProxyCommand fails with 504.
+                proxyShouldRespond = false
+                val unverified = coordinator.connectionStore.probeHostReachabilityInternal(
+                    allowCrossHostFallback = false,
+                    verifyEndToEnd = false,
+                    targetHostId = hostId,
+                )
+                assertFalse(unverified.isSelectedHostOnline, "Unverified probe must not recover offline host")
+                assertFalse(coordinator.connectionStore.state.value.isConnected)
+                assertFalse(coordinator.connectionStore.state.value.activeHost?.isOnline == true)
+                assertEquals(2, coordinator.connectionStore.currentReconnectAttempt(), "Reconnect backoff must not reset to 0")
+                assertTrue(
+                    coordinator.connectionStore.state.value.recentDiagnosticEvents.none { it.code == "probe-recovered" },
+                    "Unverified probe must not log probe-recovered",
+                )
+
+                // Once E2E ProxyCommand genuinely answers, both ConnectionState and SmartHeartbeat recover together.
+                proxyShouldRespond = true
+                val recovered = coordinator.connectionStore.probeHostReachabilityInternal(
+                    allowCrossHostFallback = false,
+                    verifyEndToEnd = true,
+                    targetHostId = hostId,
+                )
+                assertTrue(recovered.isSelectedHostOnline)
+                assertTrue(recovered.targetVerified)
+                assertTrue(coordinator.connectionStore.state.value.isConnected)
+                assertTrue(coordinator.connectionStore.state.value.activeHost?.isOnline == true)
+                assertEquals(0, coordinator.connectionStore.currentReconnectAttempt())
+                assertFalse(coordinator.connectionStore.heartbeatArbiter.isHostOfflineOrCircuitOpen(hostId))
+            } finally {
+                coordinator.close()
+            }
+        }
+    }
+
     // endregion
 
     // region Push stream

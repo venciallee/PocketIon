@@ -967,36 +967,6 @@ class DesignSystemAndPlatformUnitTest {
                 thresholdPx = thresholdPx,
             ),
         )
-
-        // ScrollState: unmeasured (Int.MAX_VALUE), non-scrollable (0), at bottom, and scrolled up
-        assertFalse(
-            dev.antigravity.android.core.ui.components.AntigravityScrollOcclusionMetrics.isScrollStateContentOccludedBelow(
-                scrollValuePx = 0,
-                maxValuePx = Int.MAX_VALUE,
-                thresholdPx = thresholdPx,
-            ),
-        )
-        assertFalse(
-            dev.antigravity.android.core.ui.components.AntigravityScrollOcclusionMetrics.isScrollStateContentOccludedBelow(
-                scrollValuePx = 0,
-                maxValuePx = 0,
-                thresholdPx = thresholdPx,
-            ),
-        )
-        assertFalse(
-            dev.antigravity.android.core.ui.components.AntigravityScrollOcclusionMetrics.isScrollStateContentOccludedBelow(
-                scrollValuePx = 800,
-                maxValuePx = 800,
-                thresholdPx = thresholdPx,
-            ),
-        )
-        assertTrue(
-            dev.antigravity.android.core.ui.components.AntigravityScrollOcclusionMetrics.isScrollStateContentOccludedBelow(
-                scrollValuePx = 700,
-                maxValuePx = 800,
-                thresholdPx = thresholdPx,
-            ),
-        )
     }
 
     @Test

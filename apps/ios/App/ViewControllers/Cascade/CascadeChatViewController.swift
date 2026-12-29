@@ -1911,6 +1911,11 @@ public struct CascadeChatViewController: View {
         hasher.combine(store.timelineFoldGeneration)
         hasher.combine(store.timelineInteractionRevision)
         hasher.combine(store.queuedMessages.count)
+        for queued in store.queuedMessages where queued.cascadeId == store.activeCascadeId {
+            hasher.combine(queued.id)
+            hasher.combine(queued.text)
+            hasher.combine(queued.serverMessageId)
+        }
         hasher.combine(store.editingQueuedMessageId)
         hasher.combine(store.unsentQueuedMessages.count)
         for tombstone in store.unsentQueuedMessages {
@@ -3354,7 +3359,7 @@ public struct CascadeChatViewController: View {
                     )
                     .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous))
                     .padding(.horizontal, PocketIonSpacing.pageMargin)
-                    .padding(.bottom, PocketIonSpacing.s6)
+                    .padding(.bottom, PocketIonSpacing.s8)
                     .accessibilityIdentifier("chat-fork-progress-banner")
                 }
 
@@ -3390,7 +3395,7 @@ public struct CascadeChatViewController: View {
                     )
                     .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous))
                     .padding(.horizontal, PocketIonSpacing.pageMargin)
-                    .padding(.bottom, PocketIonSpacing.s6)
+                    .padding(.bottom, PocketIonSpacing.s8)
                     .accessibilityIdentifier("chat-fork-warning-banner")
                 }
 
@@ -3461,8 +3466,11 @@ public struct CascadeChatViewController: View {
                             .stroke(AntigravityTheme.statusError.opacity(0.35), lineWidth: 1)
                     )
                     .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous))
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("chat-step-load-error-banner")
                     .padding(.horizontal, PocketIonSpacing.pageMargin)
                     .padding(.top, PocketIonSpacing.s4)
+                    .padding(.bottom, PocketIonSpacing.s8)
                 }
             }
                 } overlay: {

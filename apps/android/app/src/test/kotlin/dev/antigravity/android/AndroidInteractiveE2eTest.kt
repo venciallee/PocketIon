@@ -2805,17 +2805,28 @@ class AndroidInteractiveE2eTest {
         }
 
         val listExists = composeRule.onAllNodesWithTag("chat-steps-list").fetchSemanticsNodes().isNotEmpty()
+        // Transient retried error (201) recovered by active retry thinking (202) folds into the work group
+        // so it does not clutter the collapsed timeline or show a Retry CTA.
+        val workGroupTag = "row-worked-for-cas-rate-limiter-group-201"
         if (listExists) {
-            composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("step-error-201"))
+            composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag(workGroupTag))
         }
-        // Transient retried error collapses into a single-line gray disclosure row (no red card, no Copy/Retry visible until tapped)
-        composeRule.onNodeWithTag("row-step-error-collapsed-201", useUnmergedTree = true).assertIsDisplayed()
-        assertEquals(0, composeRule.onAllNodesWithTag("btn-step-error-copy-201", useUnmergedTree = true).fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag(workGroupTag, useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("row-step-error-collapsed-201", useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("btn-step-error-retry-201", useUnmergedTree = true).fetchSemanticsNodes().size)
 
-        // Active thinking-only step (0 tool steps, no plan, no focus) produces zero standalone Thought row
-        // and never renders a duplicate empty inline WorkGroup card beneath the top status strip.
-        assertEquals(0, composeRule.onAllNodesWithTag("row-worked-for-cas-rate-limiter-group-202", useUnmergedTree = true).fetchSemanticsNodes().size)
+        // Expanding the work group reveals the retried error row on the rail, expandable for details + Copy debug info.
+        composeRule.onNodeWithTag(workGroupTag, useUnmergedTree = true).performClick()
+        if (listExists) {
+            composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("row-step-error-collapsed-201"))
+        }
+        composeRule.onNodeWithTag("row-step-error-collapsed-201", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("btn-step-error-copy-201", useUnmergedTree = true).fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("row-step-error-collapsed-201", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithTag("btn-step-error-copy-201", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("btn-step-error-retry-201", useUnmergedTree = true).fetchSemanticsNodes().size)
+
+        // Active thinking-only step produces zero standalone Thought row.
         assertEquals(0, composeRule.onAllNodesWithTag("row-thought-202", useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("thought-body-202", useUnmergedTree = true).fetchSemanticsNodes().size)
     }
@@ -3356,6 +3367,12 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("chat-step-load-error-banner").assertIsDisplayed()
         composeRule.onNodeWithTag("chat-inline-error-retry").assertIsDisplayed()
         composeRule.onNodeWithTag("chat-inline-error-dismiss").assertIsDisplayed()
+        val bannerBounds = composeRule.onNodeWithTag("chat-step-load-error-banner").getUnclippedBoundsInRoot()
+        val composerBounds = composeRule.onNodeWithTag("chat-composer-shell").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Chat error banner must sit at least 8dp above the composer, got ${composerBounds.top - bannerBounds.bottom}",
+            composerBounds.top - bannerBounds.bottom >= 7.5.dp,
+        )
         composeRule.onNodeWithText("doesn’t have this conversation any more", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
         composeRule.onNodeWithTag("chat-inline-error-retry").performClick()
@@ -8303,17 +8320,24 @@ class AndroidInteractiveE2eTest {
                     composeRule.onAllNodesWithText("steer auth dir", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }
             assertEquals(0, composeRule.onAllNodesWithTag("composer-queued-messages-strip").fetchSemanticsNodes().size)
-            assertEquals("Mid-turn Send with default WHEN_IDLE must enqueue rather than dispatch immediately", sendsBeforeQueue, sentPayloads.size)
+            val payloadsAfterQueue = sentPayloads.drop(sendsBeforeQueue)
+            assertTrue(
+                "Mid-turn Send with default WHEN_IDLE must never interrupt with NEXT_INVOCATION before clicking Send now",
+                payloadsAfterQueue.all { "MESSAGE_DELIVERY_STRATEGY_WHEN_IDLE" in it && "MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION" !in it },
+            )
             val queuedFollowUp = coordinator.orchestrationStore.state.value.queuedMessages.first()
             assertTrue(
                 queuedFollowUp.attachments.any {
                     it.kind == dev.antigravity.shared.model.ComposerAttachmentChip.Kind.FOLDER && it.label == "@auth/"
                 },
             )
+            val sendsBeforeSteer = sentPayloads.size
             // UE v3 Simple: "Send now" lives in the caption under the last queued bubble
             composeRule.onNodeWithText("Send now", substring = true, useUnmergedTree = true).performClick()
-            composeRule.waitUntil(timeoutMillis = 5_000L) { sentPayloads.size > sendsBeforeQueue }
-            val steeredPayload = sentPayloads.last()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                sentPayloads.drop(sendsBeforeSteer).any { "MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION" in it }
+            }
+            val steeredPayload = sentPayloads.drop(sendsBeforeSteer).last { "MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION" in it }
             assertTrue("steer auth dir" in steeredPayload)
             assertTrue("internal/auth/" in steeredPayload)
             assertTrue("MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION" in steeredPayload)

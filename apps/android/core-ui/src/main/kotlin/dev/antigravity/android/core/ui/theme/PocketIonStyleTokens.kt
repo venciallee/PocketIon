@@ -385,7 +385,6 @@ data class PocketIonComponentMetrics(
     /** Filter pill ("All 8" / "Docs 3", `v2-ds-standard`). */
     val filterPillHeight: Dp = UeSpec.Button.CHIP.dp,
     val filterPillHorizontalPadding: Dp = 12.dp,
-    val glassPillHorizontalPadding: Dp = 16.dp,
     val glassBorderWidth: Dp = 1.dp,
 
     // Approval & CTA padding metrics
@@ -422,8 +421,6 @@ data class PocketIonComponentMetrics(
     val progressRingStrokeWidth: Dp = 1.8.dp,
     val progressSegmentHeight: Dp = 4.dp,
     val progressSegmentGap: Dp = 3.dp,
-    val wavyProgressAmplitude: Dp = 2.dp,
-    val wavyProgressWavelength: Dp = 20.dp,
 
     // Switch, Sheet Handle & Misc
     val switchWidth: Dp = 51.dp,
@@ -452,8 +449,6 @@ data class PocketIonGlassTokens(
     val controlBottomFill: Color,
     /** 1dp crystal rim border around floating controls. */
     val controlBorder: Color,
-    /** Subtle top inner specular highlight. */
-    val controlSpecularTop: Color,
     /** Glass-on-glass nested chip fill (e.g. attachment chips inside the composer). */
     val nestedChipFill: Color,
     /** Glass-on-glass nested chip 1dp border. */
@@ -472,7 +467,6 @@ data class PocketIonGlassTokens(
                 controlTopFill = Color.White.copy(alpha = 0.10f),
                 controlBottomFill = Color.White.copy(alpha = 0.04f),
                 controlBorder = Color.White.copy(alpha = 0.13f),
-                controlSpecularTop = Color.White.copy(alpha = 0.20f),
                 nestedChipFill = Color(UeSpec.Palette.INK_DARK).copy(alpha = 0.10f),
                 nestedChipBorder = Color.White.copy(alpha = 0.14f),
                 sheetScrimColor = Color.Black.copy(alpha = 0.35f),
@@ -485,7 +479,6 @@ data class PocketIonGlassTokens(
                 controlTopFill = Color.White.copy(alpha = 0.92f),
                 controlBottomFill = Color.White.copy(alpha = 0.72f),
                 controlBorder = Color(UeSpec.Palette.INK_LIGHT).copy(alpha = 0.11f),
-                controlSpecularTop = Color.White.copy(alpha = 0.95f),
                 nestedChipFill = Color(UeSpec.Palette.INK_LIGHT).copy(alpha = 0.06f),
                 nestedChipBorder = Color(UeSpec.Palette.INK_LIGHT).copy(alpha = 0.10f),
                 sheetScrimColor = Color.Black.copy(alpha = 0.18f),
