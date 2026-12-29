@@ -1110,4 +1110,48 @@ class ChatConsistencyAndProjectionPolicyTest {
             internalOnlyStreamingLoadedPill,
         )
     }
+
+    @Test
+    fun openScreenFillKeepsBottomAnchoredAndShortCompleteConversationHidesBeginning() {
+        assertTrue(
+            shouldSnapListToBottomOnTailFollow(
+                isVerificationMode = false,
+                hasRenderedRows = true,
+                isInitialAnchor = false,
+                didBackfillHistoryPrepend = false,
+                isAutoScrollPinnedToBottom = true,
+                isPreparingLocalBatch = false,
+                isLoadingEarlierServerHistory = true,
+                isExplicitRemoteRevealPending = true,
+                isOpenScreenFillActive = true,
+            ),
+        )
+        assertFalse(
+            shouldSnapListToBottomOnTailFollow(
+                isVerificationMode = false,
+                hasRenderedRows = true,
+                isInitialAnchor = false,
+                didBackfillHistoryPrepend = false,
+                isAutoScrollPinnedToBottom = true,
+                isPreparingLocalBatch = false,
+                isLoadingEarlierServerHistory = true,
+                isExplicitRemoteRevealPending = true,
+                isOpenScreenFillActive = false,
+            ),
+        )
+        val shortComplete = resolveHistoryPaginationTopState(
+            hiddenPrefixCount = 0,
+            hasUnloadedServerHistoryPrefix = false,
+            isAtTopBoundary = true,
+            oldestLoadedStepIndex = 0,
+            knownTotalStepCount = 4,
+            hasConfirmedBeginningOfHistory = true,
+            loadedStepsNotEmpty = true,
+            totalDisplayItemCount = 4,
+            hasExploredHistory = true,
+            isContentScrollable = false,
+        )
+        assertEquals(HistoryPaginationPhase.IDLE, shortComplete.phase)
+        assertFalse(shortComplete.shouldShowExhaustedEarliest)
+    }
 }

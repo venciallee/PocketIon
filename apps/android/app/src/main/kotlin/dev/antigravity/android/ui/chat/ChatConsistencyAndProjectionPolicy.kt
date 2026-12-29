@@ -184,10 +184,12 @@ internal fun shouldSnapListToBottomOnTailFollow(
     isPreparingLocalBatch: Boolean,
     isLoadingEarlierServerHistory: Boolean,
     isExplicitRemoteRevealPending: Boolean,
+    isOpenScreenFillActive: Boolean = false,
 ): Boolean {
     if (isVerificationMode || !hasRenderedRows) return false
     if (!isAutoScrollPinnedToBottom) return false
-    if (isPreparingLocalBatch || isLoadingEarlierServerHistory || isExplicitRemoteRevealPending) return false
+    if (isPreparingLocalBatch) return false
+    if (!isOpenScreenFillActive && (isLoadingEarlierServerHistory || isExplicitRemoteRevealPending)) return false
     return isInitialAnchor || didBackfillHistoryPrepend || isAutoScrollPinnedToBottom
 }
 

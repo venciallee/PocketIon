@@ -1483,4 +1483,106 @@ class ChatHistoryPagingPolicyAndEngineTest {
         )
         assertEquals(HistoryPaginationPhase.EXHAUSTED_EARLIEST, afterReachedZero.topState.phase)
     }
+
+    @Test
+    fun openScreenFillFillsUpToThreePagesStopsWhenScrollableAndNeverRestartsWhileOpen() {
+        fun input(
+            hasMeasuredScrollability: Boolean = true,
+            isContentScrollable: Boolean = false,
+            isPinnedToBottom: Boolean = true,
+            isUserDragging: Boolean = false,
+            hiddenLocalPrefixCount: Int = 0,
+            bufferedCachedSteps: Int = 0,
+            hasUnloadedServerHistoryPrefix: Boolean = true,
+            oldestLoadedStepIndex: Int = 300,
+            isConnecting: Boolean = false,
+            isRemoteLoadInFlight: Boolean = false,
+            hasFailedBoundary: Boolean = false,
+            canFetchFromServer: Boolean = true,
+        ) = ChatOpenScreenFillInput(
+            hasRenderedItems = true,
+            hasSettledInitialScroll = true,
+            hasMeasuredScrollability = hasMeasuredScrollability,
+            isContentScrollable = isContentScrollable,
+            isPinnedToBottom = isPinnedToBottom,
+            isUserDragging = isUserDragging,
+            hiddenLocalPrefixCount = hiddenLocalPrefixCount,
+            bufferedCachedSteps = bufferedCachedSteps,
+            hasUnloadedServerHistoryPrefix = hasUnloadedServerHistoryPrefix,
+            oldestLoadedStepIndex = oldestLoadedStepIndex,
+            isInitialStepsLoading = false,
+            isAwaitingHistoricalPrefix = false,
+            isConnecting = isConnecting,
+            isRemoteLoadInFlight = isRemoteLoadInFlight,
+            isLocalExpandInFlight = false,
+            isPullRefreshing = false,
+            hasFailedBoundary = hasFailedBoundary,
+            canFetchFromServer = canFetchFromServer,
+            isVerificationMode = false,
+        )
+
+        var state = ChatOpenScreenFillState()
+        val waitMeasure = ChatOpenScreenFillPolicy.step(state, input(hasMeasuredScrollability = false))
+        assertEquals(ChatOpenScreenFillAction.WAIT, waitMeasure.action)
+        assertFalse(waitMeasure.nextState.isSettled)
+
+        val revealLocal = ChatOpenScreenFillPolicy.step(state, input(hiddenLocalPrefixCount = 5))
+        assertEquals(ChatOpenScreenFillAction.REVEAL_LOCAL, revealLocal.action)
+        assertEquals(0, revealLocal.nextState.remotePagesFetched)
+        state = revealLocal.nextState
+
+        val revealCached = ChatOpenScreenFillPolicy.step(state, input(bufferedCachedSteps = 30))
+        assertEquals(ChatOpenScreenFillAction.REVEAL_CACHED, revealCached.action)
+        assertEquals(0, revealCached.nextState.remotePagesFetched)
+        state = revealCached.nextState
+
+        val page1 = ChatOpenScreenFillPolicy.step(state, input(oldestLoadedStepIndex = 300))
+        assertEquals(ChatOpenScreenFillAction.FETCH_REMOTE_PAGE, page1.action)
+        assertEquals(1, page1.nextState.remotePagesFetched)
+        state = page1.nextState
+
+        val waitInFlight = ChatOpenScreenFillPolicy.step(state, input(oldestLoadedStepIndex = 300, isRemoteLoadInFlight = true))
+        assertEquals(ChatOpenScreenFillAction.WAIT, waitInFlight.action)
+
+        val page2 = ChatOpenScreenFillPolicy.step(state, input(oldestLoadedStepIndex = 220))
+        assertEquals(ChatOpenScreenFillAction.FETCH_REMOTE_PAGE, page2.action)
+        assertEquals(2, page2.nextState.remotePagesFetched)
+        state = page2.nextState
+
+        val page3 = ChatOpenScreenFillPolicy.step(state, input(oldestLoadedStepIndex = 140))
+        assertEquals(ChatOpenScreenFillAction.FETCH_REMOTE_PAGE, page3.action)
+        assertEquals(3, page3.nextState.remotePagesFetched)
+        state = page3.nextState
+
+        val capped = ChatOpenScreenFillPolicy.step(state, input(oldestLoadedStepIndex = 60))
+        assertEquals(ChatOpenScreenFillAction.SETTLE, capped.action)
+        assertTrue(capped.nextState.isSettled)
+        state = capped.nextState
+
+        val afterLiveUpdate = ChatOpenScreenFillPolicy.step(state, input(oldestLoadedStepIndex = 60, isContentScrollable = false))
+        assertEquals(ChatOpenScreenFillAction.SETTLE, afterLiveUpdate.action)
+        assertTrue(afterLiveUpdate.nextState.isSettled)
+
+        var earlyState = ChatOpenScreenFillState()
+        earlyState = ChatOpenScreenFillPolicy.step(earlyState, input(oldestLoadedStepIndex = 200)).nextState
+        val filled = ChatOpenScreenFillPolicy.step(earlyState, input(oldestLoadedStepIndex = 120, isContentScrollable = true))
+        assertEquals(ChatOpenScreenFillAction.SETTLE, filled.action)
+        assertEquals(1, filled.nextState.remotePagesFetched)
+        assertTrue(filled.nextState.isSettled)
+
+        val connecting = ChatOpenScreenFillPolicy.step(ChatOpenScreenFillState(), input(isConnecting = true, canFetchFromServer = false))
+        assertEquals(ChatOpenScreenFillAction.WAIT, connecting.action)
+
+        val offline = ChatOpenScreenFillPolicy.step(ChatOpenScreenFillState(), input(isConnecting = false, canFetchFromServer = false))
+        assertEquals(ChatOpenScreenFillAction.SETTLE, offline.action)
+        assertEquals(0, offline.nextState.remotePagesFetched)
+
+        val noProgressState = ChatOpenScreenFillPolicy.step(ChatOpenScreenFillState(), input(oldestLoadedStepIndex = 200)).nextState
+        val stalled = ChatOpenScreenFillPolicy.step(noProgressState, input(oldestLoadedStepIndex = 200))
+        assertEquals(ChatOpenScreenFillAction.SETTLE, stalled.action)
+        assertTrue(stalled.nextState.isSettled)
+
+        val dragging = ChatOpenScreenFillPolicy.step(ChatOpenScreenFillState(), input(isUserDragging = true))
+        assertEquals(ChatOpenScreenFillAction.SETTLE, dragging.action)
+    }
 }

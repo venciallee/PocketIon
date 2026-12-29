@@ -44,6 +44,11 @@ public enum ChatHistoryPagingConstants {
     public static let processSpanSearchBudgetSteps: Int = 600
     /// Maximum bounded follow-up pages per explicit user demand when bridging process-only steps.
     public static let maxProcessSpanFollowUpPages: Int = 3
+    /// Maximum bounded remote pages automatically fetched on conversation open to fill an underfilled
+    /// viewport until it scrolls (`v2-ds-top-of-list`: "for three pages at most, once each time it is opened").
+    public static let maxOpenFillPages: Int = 3
+    /// Safety cap on local/cache reveal iterations during a single conversation open-fill pass.
+    public static let maxOpenFillLocalReveals: Int = 6
 }
 
 /// Unified trigger source across all 3 history paging paths (post-entry idle, scroll progress,
@@ -52,6 +57,220 @@ public enum ChatHistoryTriggerSource: String, Sendable, Equatable {
     case postEntryIdle = "POST_ENTRY_IDLE"
     case scrollProgress = "SCROLL_PROGRESS"
     case explicitTopOrRetry = "EXPLICIT_TOP_OR_RETRY"
+}
+
+/// Deterministic action emitted by `ChatOpenScreenFillPolicy` for filling an underfilled viewport
+/// on conversation open (`v2-ds-top-of-list` — "A full screen").
+/// Kotlin twin: `ChatOpenScreenFillAction`.
+public enum ChatOpenScreenFillAction: Sendable, Equatable {
+    case wait
+    case revealLocal
+    case revealCached
+    case fetchRemotePage
+    case settle
+}
+
+public struct ChatOpenScreenFillInput: Sendable, Equatable {
+    public let hasRenderedItems: Bool
+    public let hasSettledInitialScroll: Bool
+    public let hasMeasuredScrollability: Bool
+    public let isContentScrollable: Bool
+    public let isPinnedToBottom: Bool
+    public let isUserDragging: Bool
+    public let hiddenLocalPrefixCount: Int
+    public let bufferedCachedSteps: Int
+    public let hasUnloadedServerHistoryPrefix: Bool
+    public let oldestLoadedStepIndex: Int
+    public let isInitialStepsLoading: Bool
+    public let isAwaitingHistoricalPrefix: Bool
+    public let isConnecting: Bool
+    public let isRemoteLoadInFlight: Bool
+    public let isLocalExpandInFlight: Bool
+    public let isPullRefreshing: Bool
+    public let hasFailedBoundary: Bool
+    public let canFetchFromServer: Bool
+    public let isVerificationMode: Bool
+
+    public init(
+        hasRenderedItems: Bool,
+        hasSettledInitialScroll: Bool,
+        hasMeasuredScrollability: Bool,
+        isContentScrollable: Bool,
+        isPinnedToBottom: Bool,
+        isUserDragging: Bool,
+        hiddenLocalPrefixCount: Int,
+        bufferedCachedSteps: Int,
+        hasUnloadedServerHistoryPrefix: Bool,
+        oldestLoadedStepIndex: Int,
+        isInitialStepsLoading: Bool,
+        isAwaitingHistoricalPrefix: Bool,
+        isConnecting: Bool,
+        isRemoteLoadInFlight: Bool,
+        isLocalExpandInFlight: Bool,
+        isPullRefreshing: Bool,
+        hasFailedBoundary: Bool,
+        canFetchFromServer: Bool,
+        isVerificationMode: Bool
+    ) {
+        self.hasRenderedItems = hasRenderedItems
+        self.hasSettledInitialScroll = hasSettledInitialScroll
+        self.hasMeasuredScrollability = hasMeasuredScrollability
+        self.isContentScrollable = isContentScrollable
+        self.isPinnedToBottom = isPinnedToBottom
+        self.isUserDragging = isUserDragging
+        self.hiddenLocalPrefixCount = hiddenLocalPrefixCount
+        self.bufferedCachedSteps = bufferedCachedSteps
+        self.hasUnloadedServerHistoryPrefix = hasUnloadedServerHistoryPrefix
+        self.oldestLoadedStepIndex = oldestLoadedStepIndex
+        self.isInitialStepsLoading = isInitialStepsLoading
+        self.isAwaitingHistoricalPrefix = isAwaitingHistoricalPrefix
+        self.isConnecting = isConnecting
+        self.isRemoteLoadInFlight = isRemoteLoadInFlight
+        self.isLocalExpandInFlight = isLocalExpandInFlight
+        self.isPullRefreshing = isPullRefreshing
+        self.hasFailedBoundary = hasFailedBoundary
+        self.canFetchFromServer = canFetchFromServer
+        self.isVerificationMode = isVerificationMode
+    }
+}
+
+public struct ChatOpenScreenFillState: Sendable, Equatable {
+    public let remotePagesFetched: Int
+    public let localRevealsUsed: Int
+    public let isSettled: Bool
+    public let activeRemotePageBeforeStepIndex: Int?
+
+    public init(
+        remotePagesFetched: Int = 0,
+        localRevealsUsed: Int = 0,
+        isSettled: Bool = false,
+        activeRemotePageBeforeStepIndex: Int? = nil
+    ) {
+        self.remotePagesFetched = remotePagesFetched
+        self.localRevealsUsed = localRevealsUsed
+        self.isSettled = isSettled
+        self.activeRemotePageBeforeStepIndex = activeRemotePageBeforeStepIndex
+    }
+
+    public var isActive: Bool { !isSettled }
+}
+
+public struct ChatOpenScreenFillDecision: Sendable, Equatable {
+    public let action: ChatOpenScreenFillAction
+    public let nextState: ChatOpenScreenFillState
+
+    public init(action: ChatOpenScreenFillAction, nextState: ChatOpenScreenFillState) {
+        self.action = action
+        self.nextState = nextState
+    }
+}
+
+/// Pure, deterministic state machine implementing the UE "A full screen" rule.
+/// Kotlin twin: `ChatOpenScreenFillPolicy`.
+public enum ChatOpenScreenFillPolicy {
+    public static func step(
+        state: ChatOpenScreenFillState,
+        input: ChatOpenScreenFillInput
+    ) -> ChatOpenScreenFillDecision {
+        if state.isSettled {
+            return ChatOpenScreenFillDecision(action: .settle, nextState: state)
+        }
+        if input.isVerificationMode {
+            return settle(state)
+        }
+        if input.isUserDragging || !input.isPinnedToBottom {
+            return settle(state)
+        }
+        if !input.hasRenderedItems
+            || !input.hasSettledInitialScroll
+            || !input.hasMeasuredScrollability
+            || input.isInitialStepsLoading
+            || input.isAwaitingHistoricalPrefix
+            || input.isPullRefreshing {
+            return ChatOpenScreenFillDecision(action: .wait, nextState: state)
+        }
+        if input.isContentScrollable {
+            return settle(state)
+        }
+        if input.isLocalExpandInFlight || input.isRemoteLoadInFlight {
+            return ChatOpenScreenFillDecision(action: .wait, nextState: state)
+        }
+
+        let workingState: ChatOpenScreenFillState
+        if let activeBefore = state.activeRemotePageBeforeStepIndex {
+            if input.hasFailedBoundary || input.oldestLoadedStepIndex >= activeBefore {
+                return settle(state)
+            }
+            workingState = ChatOpenScreenFillState(
+                remotePagesFetched: state.remotePagesFetched,
+                localRevealsUsed: state.localRevealsUsed,
+                isSettled: false,
+                activeRemotePageBeforeStepIndex: nil
+            )
+        } else {
+            workingState = state
+        }
+
+        if input.hiddenLocalPrefixCount > 0
+            && workingState.localRevealsUsed < ChatHistoryPagingConstants.maxOpenFillLocalReveals {
+            return ChatOpenScreenFillDecision(
+                action: .revealLocal,
+                nextState: ChatOpenScreenFillState(
+                    remotePagesFetched: workingState.remotePagesFetched,
+                    localRevealsUsed: workingState.localRevealsUsed + 1,
+                    isSettled: false,
+                    activeRemotePageBeforeStepIndex: nil
+                )
+            )
+        }
+        if input.bufferedCachedSteps > 0
+            && workingState.localRevealsUsed < ChatHistoryPagingConstants.maxOpenFillLocalReveals {
+            return ChatOpenScreenFillDecision(
+                action: .revealCached,
+                nextState: ChatOpenScreenFillState(
+                    remotePagesFetched: workingState.remotePagesFetched,
+                    localRevealsUsed: workingState.localRevealsUsed + 1,
+                    isSettled: false,
+                    activeRemotePageBeforeStepIndex: nil
+                )
+            )
+        }
+
+        if !input.hasUnloadedServerHistoryPrefix || input.oldestLoadedStepIndex <= 0 {
+            return settle(workingState)
+        }
+        if input.isConnecting && !input.canFetchFromServer {
+            return ChatOpenScreenFillDecision(action: .wait, nextState: workingState)
+        }
+        if input.hasFailedBoundary || !input.canFetchFromServer {
+            return settle(workingState)
+        }
+        if workingState.remotePagesFetched >= ChatHistoryPagingConstants.maxOpenFillPages {
+            return settle(workingState)
+        }
+
+        return ChatOpenScreenFillDecision(
+            action: .fetchRemotePage,
+            nextState: ChatOpenScreenFillState(
+                remotePagesFetched: workingState.remotePagesFetched + 1,
+                localRevealsUsed: workingState.localRevealsUsed,
+                isSettled: false,
+                activeRemotePageBeforeStepIndex: input.oldestLoadedStepIndex
+            )
+        )
+    }
+
+    private static func settle(_ state: ChatOpenScreenFillState) -> ChatOpenScreenFillDecision {
+        ChatOpenScreenFillDecision(
+            action: .settle,
+            nextState: ChatOpenScreenFillState(
+                remotePagesFetched: state.remotePagesFetched,
+                localRevealsUsed: state.localRevealsUsed,
+                isSettled: true,
+                activeRemotePageBeforeStepIndex: nil
+            )
+        )
+    }
 }
 
 /// Unit 1: Server absolute step indices. Never conflate with local display items or layout rows.

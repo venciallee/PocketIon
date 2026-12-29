@@ -23,6 +23,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -64,6 +65,9 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.CascadeChatState
 import dev.antigravity.shared.domain.ChatHistoryPagingConstants
+import dev.antigravity.shared.domain.ChatOpenScreenFillAction
+import dev.antigravity.shared.domain.ChatOpenScreenFillInput
+import dev.antigravity.shared.domain.ChatOpenScreenFillPolicy
 import dev.antigravity.shared.domain.ChatViewportHistory
 import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.domain.HistoryPaginationPhase
@@ -667,11 +671,11 @@ internal fun ChatTimelineListContent(
                     top = TopBarPolicy.contentTop().dp,
                     bottom = RoomBelowMessages,
                 ),
-                verticalArrangement = if (renderedRows.isEmpty()) Arrangement.Bottom else ChatShortListArrangement,
+                verticalArrangement = Arrangement.Bottom,
             ) {
                 if (renderedRows.isNotEmpty()) {
                     item(key = CHAT_TOP_STATUS_SLOT_KEY) {
-                        val requestRemote = {
+                        val requestRemote: () -> Unit = {
                             isAutoScrollPinnedToBottomState.value = false
                             pagingState.remoteRelayTracker.clearFailureBoundary()
                             pagingState.failedEarlierServerHistoryBeforeStepIndex = null
@@ -1135,11 +1139,27 @@ private fun ChatTimelineScrollFollowEffects(
                 pagingState.chatScrollGate.setScrolling(scrolling)
             }
     }
+    val latestOldestStepIndexState = rememberUpdatedState(chatState.activeSteps.firstOrNull()?.stepIndex ?: 0)
     LaunchedEffect(activeCascadeId, listState) {
-        snapshotFlow { listState.canScrollBackward || listState.canScrollForward }
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val hasMeasured = info.viewportSize.height > 0 && info.visibleItemsInfo.isNotEmpty()
+            val scrollable = listState.canScrollBackward || listState.canScrollForward
+            ChatMeasuredScrollability(
+                totalItemsCount = info.totalItemsCount,
+                hasMeasured = hasMeasured,
+                isScrollable = scrollable,
+                oldestStepIndex = latestOldestStepIndexState.value,
+            )
+        }
             .distinctUntilChanged()
-            .collect { scrollable ->
-                pagingState.isTimelineContentScrollable = scrollable
+            .collect { measured ->
+                pagingState.isTimelineContentScrollable = measured.isScrollable
+                if (measured.hasMeasured) {
+                    pagingState.measuredScrollabilityCascadeId = activeCascadeId
+                    pagingState.measuredScrollabilityTotalItems = measured.totalItemsCount
+                    pagingState.measuredScrollabilityOldestStep = measured.oldestStepIndex
+                }
             }
     }
     DisposableEffect(activeCascadeId, listState) {
@@ -1467,10 +1487,12 @@ private fun ChatTimelineScrollFollowEffects(
                     isPreparingLocalBatch = pagingState.isPreparingLocalBatch,
                     isLoadingEarlierServerHistory = pagingState.isLoadingEarlierServerHistory,
                     isExplicitRemoteRevealPending = pagingState.isExplicitRemoteRevealPending,
+                    isOpenScreenFillActive = pagingState.openScreenFillState.isActive,
                 )
             ) {
                 val shouldGlideSmoothly = !isInitialAnchor &&
                     !didBackfillHistoryPrepend &&
+                    !pagingState.openScreenFillState.isActive &&
                     pagingState.hasSettledInitialScroll &&
                     !isCascadeStreaming &&
                     !style.reducedMotion &&
@@ -1563,6 +1585,7 @@ private fun ChatTimelinePagingEffects(
     fun triggerLocalHistoryExpansion(
         triggerTopDistanceDp: Float,
         isManualTap: Boolean,
+        preserveBottomPin: Boolean = false,
     ) {
         if (pagingState.isPullRefreshing) return
         val currentHidden = latestHiddenPrefixCount
@@ -1582,7 +1605,9 @@ private fun ChatTimelinePagingEffects(
         val trailingIdSnapshot = latestTrailingDisplayItemId
         pagingState.isPreparingLocalBatch = true
         inFlightPrepTargetHidden = targetHidden
-        pagingState.hasExploredHistoryInSession = true
+        if (!preserveBottomPin) {
+            pagingState.hasExploredHistoryInSession = true
+        }
         val localExpandStartMs = SystemClock.elapsedRealtime()
         pagingState.localExpandStartedAtMs = localExpandStartMs
         pagingState.isLocalExpandDelayElapsed = false
@@ -1633,10 +1658,12 @@ private fun ChatTimelinePagingEffects(
                     renderedRowIdSet = latestRenderedRowIdSet,
                     monotonicNowMs = SystemClock.elapsedRealtime(),
                 )
-                pagingState.pendingCommitAnchor = commitAnchor
-                pagingState.pendingCommitTriggerTopDistanceDp = triggerTopDistanceDp
-                pagingState.pendingCommitPrepLatencyMs = (SystemClock.elapsedRealtimeNanos() - prepStartNs) / 1_000_000.0
-                isAutoScrollPinnedToBottomState.value = false
+                if (!preserveBottomPin) {
+                    pagingState.pendingCommitAnchor = commitAnchor
+                    pagingState.pendingCommitTriggerTopDistanceDp = triggerTopDistanceDp
+                    pagingState.pendingCommitPrepLatencyMs = (SystemClock.elapsedRealtimeNanos() - prepStartNs) / 1_000_000.0
+                    isAutoScrollPinnedToBottomState.value = false
+                }
                 pagingState.anchoredTopItemId = targetAnchorId
                 pagingState.anchoredHiddenPrefixCount = targetHidden
                 pagingState.lastTotalDisplayItemCount = latestDisplayItems.size
@@ -1968,44 +1995,42 @@ private fun ChatTimelinePagingEffects(
         )
     }
 
-    LaunchedEffect(
-        pagingSnapshot.currentPagingScopeKey,
-        pagingSnapshot.activeFirstStepIndex,
-        pagingSnapshot.bodyCompleteness.hasReadableBody,
-        pagingSnapshot.hasUnloadedServerHistoryPrefix,
-        pagingState.hasSettledInitialScroll,
-        pagingSnapshot.isAwaitingHistoricalPrefix,
-        chatState.isLoadingSteps,
-        pagingState.isLoadingEarlierServerHistory,
-        pagingState.isPullRefreshing,
-        pagingState.isAppInForeground,
-    ) {
-        if (coordinator.isVerificationMode ||
-            activeCascadeId.isBlank() ||
-            !pagingState.isAppInForeground ||
-            !pagingState.hasSettledInitialScroll ||
-            !pagingSnapshot.hasUnloadedServerHistoryPrefix ||
-            pagingSnapshot.bodyCompleteness.hasReadableBody ||
-            pagingSnapshot.isAwaitingHistoricalPrefix ||
-            chatState.isLoadingSteps ||
-            pagingState.isLoadingEarlierServerHistory ||
-            pagingState.isPullRefreshing ||
-            pagingState.failedEarlierServerHistoryBeforeStepIndex != null ||
-            !ChatViewportHistory.needsProcessOnlyInitialBackfill(chatState.activeSteps)
+    val previousPinnedRowIdsBox = remember(activeCascadeId) { arrayOf<List<String>>(emptyList()) }
+    SideEffect {
+        val prevIds = previousPinnedRowIdsBox[0]
+        previousPinnedRowIdsBox[0] = renderedRowIds
+        if (prevIds.isNotEmpty() &&
+            isAutoScrollPinnedToBottomState.value &&
+            !isUserDragging &&
+            !coordinator.isPictureMode &&
+            renderedRowIds.size > prevIds.size &&
+            renderedRowIds.lastOrNull() == prevIds.lastOrNull() &&
+            renderedRowIds.firstOrNull() != prevIds.firstOrNull()
         ) {
-            return@LaunchedEffect
+            val targetIdx = maxOf(renderedRowIds.size, listState.layoutInfo.totalItemsCount - 1)
+            listState.requestScrollToItem(index = targetIdx, scrollOffset = 0)
         }
-        if (!pagingState.processOnlyInitialBackfillAttemptedScopes.add(pagingSnapshot.currentPagingScopeKey)) {
-            return@LaunchedEffect
-        }
-        if (pagingState.processOnlyInitialBackfillAttemptedScopes.size > 64) {
-            pagingState.processOnlyInitialBackfillAttemptedScopes.clear()
-            pagingState.processOnlyInitialBackfillAttemptedScopes.add(pagingSnapshot.currentPagingScopeKey)
-        }
-        pagingState.requestRemoteHistoryPaging(
-            triggerSource = ChatHistoryPagingTriggerSource.EXPLICIT_TOP_OR_RETRY,
-        )
     }
+
+    ChatOpenScreenFillEffect(
+        coordinator = coordinator,
+        connectionState = connectionState,
+        chatState = chatState,
+        activeCascadeId = activeCascadeId,
+        renderedRowCount = renderedRows.size,
+        pagingState = pagingState,
+        pagingSnapshot = pagingSnapshot,
+        isAutoScrollPinnedToBottom = isAutoScrollPinnedToBottomState.value,
+        isUserDragging = isUserDragging,
+        listState = listState,
+        onRevealLocal = {
+            triggerLocalHistoryExpansion(
+                triggerTopDistanceDp = 0f,
+                isManualTap = false,
+                preserveBottomPin = true,
+            )
+        },
+    )
 
     LaunchedEffect(activeCascadeId, pagingSnapshot.hiddenPrefixCount, pagingState.hasSettledInitialScroll) {
         if (pagingSnapshot.hiddenPrefixCount <= 0 || !pagingState.hasSettledInitialScroll || coordinator.isVerificationMode) {
@@ -2102,6 +2127,126 @@ private fun ChatTimelinePagingEffects(
         pagingState.requestRemoteHistoryPaging(
             triggerSource = ChatHistoryPagingTriggerSource.POST_ENTRY_IDLE,
         )
+    }
+}
+
+private data class ChatMeasuredScrollability(
+    val totalItemsCount: Int,
+    val hasMeasured: Boolean,
+    val isScrollable: Boolean,
+    val oldestStepIndex: Int,
+)
+
+@Composable
+private fun ChatOpenScreenFillEffect(
+    coordinator: AntigravityCoreCoordinator,
+    connectionState: ConnectionState,
+    chatState: CascadeChatState,
+    activeCascadeId: String,
+    renderedRowCount: Int,
+    pagingState: ChatHistoryPagingState,
+    pagingSnapshot: ChatPagingDerivedSnapshot,
+    isAutoScrollPinnedToBottom: Boolean,
+    isUserDragging: Boolean,
+    listState: LazyListState,
+    onRevealLocal: () -> Unit,
+) {
+    val oldestLoadedStepIndex = chatState.activeSteps.firstOrNull()?.stepIndex ?: 0
+    val bufferedCachedSteps = if (activeCascadeId.isNotBlank() && oldestLoadedStepIndex > 0) {
+        (oldestLoadedStepIndex - coordinator.cachedContiguousFloorBefore(activeCascadeId, oldestLoadedStepIndex))
+            .coerceAtLeast(0)
+    } else {
+        0
+    }
+    val isCloudNow = coordinator.isSummaryCloudRuntime(activeCascadeId, pagingState.latestActiveSummary)
+    val isConnecting = !connectionState.isConnected && connectionState.isConnecting
+    val canFetchFromServer = pagingState.isAppInForeground &&
+        connectionState.isDeviceNetworkReachable &&
+        !connectionState.isNetworkingSuspended &&
+        (!connectionState.hasPairedBackend || pagingState.latestIsHostOnline) &&
+        !isCloudNow &&
+        !coordinator.isVerificationMode
+
+    LaunchedEffect(
+        activeCascadeId,
+        pagingState.openScreenFillState,
+        renderedRowCount,
+        pagingState.hasSettledInitialScroll,
+        pagingState.measuredScrollabilityCascadeId,
+        pagingState.measuredScrollabilityTotalItems,
+        pagingState.measuredScrollabilityOldestStep,
+        pagingState.isTimelineContentScrollable,
+        isAutoScrollPinnedToBottom,
+        isUserDragging,
+        pagingSnapshot.hiddenPrefixCount,
+        bufferedCachedSteps,
+        pagingSnapshot.hasUnloadedServerHistoryPrefix,
+        oldestLoadedStepIndex,
+        chatState.isLoadingSteps,
+        pagingSnapshot.isAwaitingHistoricalPrefix,
+        isConnecting,
+        pagingState.isLoadingEarlierServerHistory,
+        pagingState.isPreparingLocalBatch,
+        pagingState.isPullRefreshing,
+        pagingState.failedEarlierServerHistoryBeforeStepIndex,
+        canFetchFromServer,
+    ) {
+        if (activeCascadeId.isBlank() || pagingState.openScreenFillState.isSettled) return@LaunchedEffect
+        withFrameNanos { }
+        val info = listState.layoutInfo
+        val hasMeasuredCurrentLayout = pagingState.measuredScrollabilityCascadeId == activeCascadeId &&
+            pagingState.measuredScrollabilityOldestStep == oldestLoadedStepIndex &&
+            info.viewportSize.height > 0 &&
+            info.visibleItemsInfo.isNotEmpty() &&
+            info.totalItemsCount >= renderedRowCount + 1
+        val isScrollableNow = listState.canScrollBackward || listState.canScrollForward
+        val input = ChatOpenScreenFillInput(
+            hasRenderedItems = renderedRowCount > 0,
+            hasSettledInitialScroll = pagingState.hasSettledInitialScroll,
+            hasMeasuredScrollability = hasMeasuredCurrentLayout,
+            isContentScrollable = isScrollableNow,
+            isPinnedToBottom = isAutoScrollPinnedToBottom,
+            isUserDragging = isUserDragging,
+            hiddenLocalPrefixCount = pagingSnapshot.hiddenPrefixCount,
+            bufferedCachedSteps = bufferedCachedSteps,
+            hasUnloadedServerHistoryPrefix = pagingSnapshot.hasUnloadedServerHistoryPrefix,
+            oldestLoadedStepIndex = oldestLoadedStepIndex,
+            isInitialStepsLoading = chatState.isLoadingSteps,
+            isAwaitingHistoricalPrefix = pagingSnapshot.isAwaitingHistoricalPrefix,
+            isConnecting = isConnecting,
+            isRemoteLoadInFlight = pagingState.isLoadingEarlierServerHistory,
+            isLocalExpandInFlight = pagingState.isPreparingLocalBatch,
+            isPullRefreshing = pagingState.isPullRefreshing,
+            hasFailedBoundary = pagingState.failedEarlierServerHistoryBeforeStepIndex != null,
+            canFetchFromServer = canFetchFromServer,
+            isVerificationMode = coordinator.isVerificationMode,
+        )
+        val decision = ChatOpenScreenFillPolicy.step(pagingState.openScreenFillState, input)
+        if (pagingState.openScreenFillState != decision.nextState) {
+            pagingState.openScreenFillState = decision.nextState
+        }
+        when (decision.action) {
+            ChatOpenScreenFillAction.WAIT,
+            ChatOpenScreenFillAction.SETTLE,
+            -> Unit
+            ChatOpenScreenFillAction.REVEAL_LOCAL -> onRevealLocal()
+            ChatOpenScreenFillAction.REVEAL_CACHED -> pagingState.revealCachedEarlierHistoryForOpenFill(
+                beforeStepIndex = oldestLoadedStepIndex,
+                maxSteps = bufferedCachedSteps,
+            )
+            ChatOpenScreenFillAction.FETCH_REMOTE_PAGE -> {
+                val started = pagingState.requestRemoteHistoryPaging(
+                    triggerSource = ChatHistoryPagingTriggerSource.EXPLICIT_TOP_OR_RETRY,
+                    preserveBottomPin = true,
+                )
+                if (!started) {
+                    pagingState.openScreenFillState = decision.nextState.copy(
+                        isSettled = true,
+                        activeRemotePageBeforeStepIndex = null,
+                    )
+                }
+            }
+        }
     }
 }
 

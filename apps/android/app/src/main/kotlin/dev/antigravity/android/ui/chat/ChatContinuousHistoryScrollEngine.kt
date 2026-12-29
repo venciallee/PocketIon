@@ -78,22 +78,6 @@ internal object AndroidChatHistoryPagingConstants {
 
 internal const val CHAT_TOP_STATUS_SLOT_KEY: String = "chat-history-top-status-slot"
 
-/**
- * Places a conversation that is shorter than the screen. The messages sit above the input box, so the answer stays where
- * it is when the work folds. The status about earlier messages, always the first item, stays at the top of the list
- * instead of coming down with them.
- */
-internal object ChatShortListArrangement : Arrangement.Vertical {
-    override fun Density.arrange(totalSize: Int, sizes: IntArray, outPositions: IntArray) {
-        var bottom = totalSize
-        for (index in sizes.indices.reversed()) {
-            bottom -= sizes[index]
-            outPositions[index] = bottom
-        }
-        if (sizes.size > 1) outPositions[0] = 0
-    }
-}
-
 internal const val CHAT_TOP_LOADING_TAG: String = "chat-history-top-loading"
 internal const val CHAT_TOP_SENTINEL_KEY: String = "chat-load-earlier-sentinel"
 internal const val CHAT_TOP_SERVER_HISTORY_KEY: String = "chat-load-earlier-server-history"
@@ -959,6 +943,7 @@ internal fun resolveHistoryPaginationTopState(
     isVerificationMode: Boolean = false,
     isAwaitingHistoricalPrefix: Boolean = false,
     isUnsentLocalDraft: Boolean = false,
+    isContentScrollable: Boolean = true,
 ): HistoryPaginationTopState {
     if (isUnsentLocalDraft || isAwaitingHistoricalPrefix) {
         return HistoryPaginationTopState(
@@ -1108,6 +1093,7 @@ internal fun resolveHistoryPaginationTopState(
     }
 
     val showExhausted = !isVerificationMode &&
+        isContentScrollable &&
         totalDisplayItemCount > 1 &&
         (hasExploredHistory || totalDisplayItemCount > AndroidChatHistoryPagingConstants.DEFAULT_LOCAL_PAGE_ITEMS)
     return HistoryPaginationTopState(
@@ -1359,7 +1345,8 @@ internal fun evaluateUnifiedRemoteHistoryPaging(
             AndroidChatHistoryPagingConstants.FAST_DOWNWARD_REVERSAL_CANCEL_DP_PER_SEC
         val backgrounded = !input.isAppInForeground
         val becamePinnedToBottom = input.isAutoScrollPinnedToBottom &&
-            input.triggerSource != ChatHistoryPagingTriggerSource.POST_ENTRY_IDLE
+            input.triggerSource != ChatHistoryPagingTriggerSource.POST_ENTRY_IDLE &&
+            input.triggerSource != ChatHistoryPagingTriggerSource.EXPLICIT_TOP_OR_RETRY
         if (scopeChanged || fastDownwardReversal || backgrounded || becamePinnedToBottom) {
             return ChatRemotePagingDecision(
                 action = ChatRemotePagingActionKind.CANCEL_SPECULATIVE,
