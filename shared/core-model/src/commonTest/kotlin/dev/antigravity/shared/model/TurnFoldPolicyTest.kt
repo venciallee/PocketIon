@@ -222,11 +222,36 @@ class TurnFoldPolicyTest {
     }
 
     @Test
-    fun approvalsQuestionsErrorsPicturesAndCardsStayAndEndTheRun() {
-        for (kind in listOf('d', 'E', 'i', 't')) {
+    fun approvalsQuestionsPicturesAndCardsStayAndEndTheRun() {
+        for (kind in listOf('d', 'i', 't')) {
             assertEquals("u{c n c}$kind{c n c}a", folded("ucnc${kind}cnca"), kind.toString())
         }
         assertEquals("u{c n c}q{c n c}a", folded("ucncqcnca"))
+    }
+
+    @Test
+    fun inTurnAutoRetriedErrorsFoldIntoWorkWithoutSplittingOrFailingTheTurn() {
+        // Mid-turn transient error recovered by further work + answer folds cleanly into ONE Completed turn.
+        val midRetry = TurnFoldPolicy.fold(items("ucncEcnca"), isTrailingTurnActive = false)
+        assertEquals("u{c n cEc n c}a", shape(midRetry, "ucncEcnca"))
+        val midGroup = midRetry[1] as CascadeDisplayItem.EvidenceGroup
+        assertEquals(CascadeDisplayItem.EvidenceGroupOutcome.COMPLETED, midGroup.outcome)
+        assertTrue(midGroup.formatFoldTitle().startsWith("Worked for "))
+        assertEquals(1, midGroup.failedStepsCount)
+
+        // Consecutive transient retries recovered inside an active turn stay one continuous Completed group.
+        val liveRetries = TurnFoldPolicy.fold(items("ucEEc"), isTrailingTurnActive = true)
+        assertEquals("u(cEEc)", shape(liveRetries, "ucEEc"))
+        val liveGroup = liveRetries[1] as CascadeDisplayItem.EvidenceGroup
+        assertEquals(CascadeDisplayItem.EvidenceGroupOutcome.COMPLETED, liveGroup.outcome)
+        assertEquals(2, liveGroup.failedStepsCount)
+
+        // Transient error right before final answer stays Completed ("Worked for"), not "Failed after".
+        val recovered = TurnFoldPolicy.fold(items("ucncEa"), isTrailingTurnActive = false)
+        assertEquals("u{c n cE}a", shape(recovered, "ucncEa"))
+        val recoveredGroup = recovered[1] as CascadeDisplayItem.EvidenceGroup
+        assertEquals(CascadeDisplayItem.EvidenceGroupOutcome.COMPLETED, recoveredGroup.outcome)
+        assertTrue(recoveredGroup.formatFoldTitle().startsWith("Worked for "))
     }
 
     @Test
@@ -251,12 +276,16 @@ class TurnFoldPolicyTest {
         assertEquals("u{c n c}n(X)", shape(stopped, "ucncnX"))
         assertEquals(CascadeDisplayItem.EvidenceGroupOutcome.STOPPED, (stopped.last() as CascadeDisplayItem.EvidenceGroup).outcome)
 
-        // The error came inside the run's last group's turn and the agent still answered: the line carries that outcome.
-        val recovered = TurnFoldPolicy.fold(items("ucncEa"), isTrailingTurnActive = false)
-        assertEquals("u{c n c}Ea", shape(recovered, "ucncEa"))
-        val group = recovered[1] as CascadeDisplayItem.EvidenceGroup
-        assertEquals(CascadeDisplayItem.EvidenceGroupOutcome.FAILED, group.outcome)
-        assertTrue(group.formatFoldTitle().startsWith("Failed after "))
+        // Consecutive errors with no recovery at turn end keep the turn FAILED and leave errors visible.
+        val doubleFailed = TurnFoldPolicy.fold(items("ucEE"), isTrailingTurnActive = false)
+        assertEquals("u(c)EE", shape(doubleFailed, "ucEE"))
+        assertEquals(CascadeDisplayItem.EvidenceGroupOutcome.FAILED, (doubleFailed[1] as CascadeDisplayItem.EvidenceGroup).outcome)
+
+        // A historical failed turn followed by a new user turn still keeps its FAILED outcome and error visible.
+        val failedThenNextTurn = TurnFoldPolicy.fold(items("ucncncEua"), isTrailingTurnActive = false)
+        assertEquals("u{c n c}n(c)Eua", shape(failedThenNextTurn, "ucncncEua"))
+        assertEquals(CascadeDisplayItem.EvidenceGroupOutcome.FAILED, (failedThenNextTurn[3] as CascadeDisplayItem.EvidenceGroup).outcome)
+        assertTrue((failedThenNextTurn[3] as CascadeDisplayItem.EvidenceGroup).formatFoldTitle().startsWith("Failed after "))
     }
 
     @Test

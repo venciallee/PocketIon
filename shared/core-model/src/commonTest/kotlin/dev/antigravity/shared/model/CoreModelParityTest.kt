@@ -1571,6 +1571,80 @@ class CoreModelParityTest {
         assertEquals(CascadeDisplayItem.EvidenceGroupOutcome.COMPLETED, recoveredGroup.outcome)
         assertEquals(1, recoveredGroup.failedCommandCount)
 
+        // Transient API retry error followed by live focus update folds into one Completed EvidenceGroup
+        // without marking preceding work FAILED or letting currentStep pick the error step.
+        val retriedFocusItems = CascadeDisplayItem.buildDisplayItems(
+            listOf(
+                steps[0],
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 1,
+                    type = CortexStepType.RUN_COMMAND,
+                    status = CortexStepStatus.DONE,
+                    createdAtEpochMs = hostStartMs,
+                    runCommand = RunCommandPayload(commandId = "cmd-clone", commandLine = "git clone demo", cwd = "/Users/dev/demo-repo", exitCode = 0),
+                ),
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 2,
+                    type = CortexStepType.ERROR_MESSAGE,
+                    status = CortexStepStatus.ERROR,
+                    createdAtEpochMs = hostStartMs + 15_000L,
+                    errorMessage = ErrorMessagePayload(
+                        message = "API error (attempt 1): request failed: EOF",
+                        errorCode = "EOF",
+                    ),
+                ),
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 3,
+                    type = CortexStepType.EPHEMERAL_MESSAGE,
+                    status = CortexStepStatus.DONE,
+                    createdAtEpochMs = hostStartMs + 16_000L,
+                    focusUpdate = "Cloning repositories into workspace",
+                ),
+            ),
+        )
+        assertEquals(2, retriedFocusItems.size)
+        val retriedGroup = retriedFocusItems[1] as CascadeDisplayItem.EvidenceGroup
+        assertEquals(CascadeDisplayItem.EvidenceGroupOutcome.COMPLETED, retriedGroup.outcome)
+        assertEquals("Cloning repositories into workspace", retriedGroup.latestFocus)
+        assertEquals(1, retriedGroup.currentStep?.stepIndex)
+        assertEquals(1, retriedGroup.failedStepsCount)
+        assertEquals(
+            "API error (attempt 1): request failed: EOF",
+            retriedGroup.steps[1].stepSentence().text,
+        )
+
+        // Error-only retry followed by active thinking keeps currentStep null (shows Thinking…) and stays expandable.
+        val errorThenThinkingItems = CascadeDisplayItem.buildDisplayItems(
+            listOf(
+                steps[0],
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 1,
+                    type = CortexStepType.ERROR_MESSAGE,
+                    status = CortexStepStatus.ERROR,
+                    createdAtEpochMs = hostStartMs,
+                    errorMessage = ErrorMessagePayload(message = "API error (attempt 1): broken pipe"),
+                ),
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 2,
+                    type = CortexStepType.PLANNER_RESPONSE,
+                    status = CortexStepStatus.IN_PROGRESS,
+                    createdAtEpochMs = hostStartMs + 1_000L,
+                    plannerResponse = PlannerResponsePayload(response = "", thinking = "Retrying request..."),
+                ),
+            ),
+        )
+        assertEquals(2, errorThenThinkingItems.size)
+        val retryThinkingGroup = errorThenThinkingItems[1] as CascadeDisplayItem.EvidenceGroup
+        assertEquals(CascadeDisplayItem.EvidenceGroupOutcome.COMPLETED, retryThinkingGroup.outcome)
+        assertTrue(retryThinkingGroup.hasActiveWork)
+        assertTrue(retryThinkingGroup.hasExpandableRows)
+        assertEquals(null, retryThinkingGroup.currentStep)
+
         // Turn-scoped stepPlan carries forward across split evidence groups in the same turn
         val splitPlan = StepPlanPayload(
             steps = listOf(

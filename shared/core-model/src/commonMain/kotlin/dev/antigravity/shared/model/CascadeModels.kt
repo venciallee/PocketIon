@@ -991,7 +991,7 @@ public data class CascadeStep(
 ) {
     public val showsStepError: Boolean get() = status == CortexStepStatus.ERROR && !errorIsBenign
     public val isRailFailed: Boolean
-        get() = showsStepError || runCommand?.isFailedExit == true || mcpToolCall?.isError == true
+        get() = showsStepError || (isErrorMessageStep && !errorIsBenign) || runCommand?.isFailedExit == true || mcpToolCall?.isError == true
     public val isSkippedStep: Boolean
         get() = status == CortexStepStatus.CANCELLED &&
             !showsStepError &&
@@ -3155,8 +3155,9 @@ public sealed interface CascadeDisplayItem {
 
         public val currentStep: CascadeStep?
             get() = steps.lastOrNull {
-                it.status == CortexStepStatus.IN_PROGRESS || it.status == CortexStepStatus.PENDING
-            } ?: steps.lastOrNull()
+                !it.isErrorMessageStep &&
+                    (it.status == CortexStepStatus.IN_PROGRESS || it.status == CortexStepStatus.PENDING)
+            } ?: steps.lastOrNull { !it.isErrorMessageStep }
 
         public fun resolveWorkedDurationSeconds(): Int {
             cachedWorkedDurationSeconds?.takeIf { it > 0 }?.let { return it }
@@ -3353,6 +3354,38 @@ public sealed interface CascadeDisplayItem {
         }
 
         public fun buildDisplayItems(steps: List<CascadeStep>): List<CascadeDisplayItem> {
+            // Precompute per-turn recovery: an ERROR_MESSAGE step followed later in the SAME turn
+            // (before the next confirmed non-queued USER_INPUT) by non-error agent progress
+            // (any non-error renderable agent step, or an EPHEMERAL_MESSAGE carrying focus/plan)
+            // was auto-retried and recovered in-turn, so it folds into the turn's work group
+            // instead of splitting the timeline or marking preceding work `Failed after`.
+            val recoveredTransientErrorIndices = BooleanArray(steps.size)
+            var hasAgentProgressAhead = false
+            for (idx in steps.lastIndex downTo 0) {
+                val rawStep = steps[idx]
+                if (rawStep.type == CortexStepType.USER_INPUT && !rawStep.isQueuedInOutbox) {
+                    hasAgentProgressAhead = false
+                    continue
+                }
+                if (rawStep.isErrorMessageStep) {
+                    if (hasAgentProgressAhead) {
+                        recoveredTransientErrorIndices[idx] = true
+                    }
+                    continue
+                }
+                if (!rawStep.focusUpdate.isNullOrBlank() || rawStep.stepPlan?.steps?.isNotEmpty() == true) {
+                    hasAgentProgressAhead = true
+                    continue
+                }
+                val sanitized = rawStep.sanitizingLegacyCorruptedMcpStep()
+                if (sanitized.hasRenderableChatContent &&
+                    sanitized.type != CortexStepType.USER_INPUT &&
+                    !sanitized.isErrorMessageStep
+                ) {
+                    hasAgentProgressAhead = true
+                }
+            }
+
             val result = mutableListOf<CascadeDisplayItem>()
             val bufferSteps = mutableListOf<CascadeStep>()
             var bufferFirstIdx: Int? = null
@@ -3450,7 +3483,7 @@ public sealed interface CascadeDisplayItem {
                         EvidenceGroupOutcome.COMPLETED
                     bufferHasActiveWork ->
                         EvidenceGroupOutcome.COMPLETED
-                    snapshotSteps.lastOrNull()?.showsStepError == true ->
+                    snapshotSteps.lastOrNull()?.let { it.showsStepError && !it.isErrorMessageStep } == true ->
                         EvidenceGroupOutcome.FAILED
                     snapshotSteps.lastOrNull()?.status == CortexStepStatus.CANCELLED ->
                         EvidenceGroupOutcome.STOPPED
@@ -3483,7 +3516,8 @@ public sealed interface CascadeDisplayItem {
                 resetBuffer()
             }
 
-            for (rawStep in steps) {
+            for (idx in steps.indices) {
+                val rawStep = steps[idx]
                 val step = rawStep.sanitizingLegacyCorruptedMcpStep()
 
                 // Harvest Antigravity UI-control payloads (`update_focus`, `update_steps`) even though
@@ -3519,6 +3553,9 @@ public sealed interface CascadeDisplayItem {
                 } else if (step.type == CortexStepType.TASK_BOUNDARY) {
                     flushBuffer(followingStandaloneStep = step)
                     result.add(Single(step))
+                } else if (recoveredTransientErrorIndices[idx]) {
+                    recordMeta(step, markActiveWork = false)
+                    bufferSteps.add(step)
                 } else if ((step.type.isGroupableEvidenceStep ||
                         step.isGenericToolStep ||
                         step.isUnrecognizedForwardStep) &&
@@ -4028,7 +4065,7 @@ public sealed interface CascadeTimelineRow {
                     is EvidenceSegment.Note -> out.add(EvidenceNoteRow(groupId = group.id, step = segment.step))
                     is EvidenceSegment.Work -> {
                         val steps = segment.steps
-                        if (steps.size < 2) {
+                        if (steps.size < 2 || steps.all { it.isErrorMessageStep }) {
                             steps.mapTo(out) { EvidenceStepRow(group.id, it, EvidenceRowPosition.MIDDLE) }
                             continue
                         }
@@ -4089,7 +4126,10 @@ public sealed interface CascadeTimelineRow {
                     is EvidenceSegment.Note -> if (segment.step.stepIndex == stepIndex) {
                         return EvidenceNoteRow(item.id, segment.step).id
                     }
-                    is EvidenceSegment.Work -> if (segment.steps.size > 1 && segment.steps.any { it.stepIndex == stepIndex }) {
+                    is EvidenceSegment.Work -> if (segment.steps.size > 1 &&
+                        !segment.steps.all { it.isErrorMessageStep } &&
+                        segment.steps.any { it.stepIndex == stepIndex }
+                    ) {
                         val key = workRowKey(segment)
                         if (key !in expandedEvidenceGroupIds) return key
                     }
@@ -4155,7 +4195,7 @@ public sealed interface CascadeTimelineRow {
                                     open = true
                                     val first = item.steps[idx]
                                     val isSubagentRun = first.type == CortexStepType.SUBAGENT_INVOCATION || first.subagent != null
-                                    val webGroup = first.executionId != null
+                                    val webGroup = first.executionId != null && !first.isErrorMessageStep
                                     val isCurrentLiveTail = isTrailing &&
                                         trailingWaitingStep == null &&
                                         idx == total - 1 &&
@@ -4192,7 +4232,7 @@ public sealed interface CascadeTimelineRow {
                                                 end == total - 1 &&
                                                 (next.status == CortexStepStatus.IN_PROGRESS || next.status == CortexStepStatus.PENDING)
                                             if (isNextLiveTail) break
-                                            if (next.executionId != first.executionId || (!webGroup && !next.isExploration)) break
+                                            if (next.isErrorMessageStep || next.executionId != first.executionId || (!webGroup && !next.isExploration)) break
                                             end++
                                         }
                                         if (end - idx > 1 && (webGroup || end - idx < total - start)) {
