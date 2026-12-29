@@ -4840,9 +4840,13 @@ public final class AntigravitySessionStore {
                         let existingLoadedSteps = self.stepsByCascadeId[preferredCid] ?? self.stepsByCascadeId[matchedKey] ?? []
                         let existingLoadedExtent = CascadeStep.coveredStepExtent(in: existingLoadedSteps)
                         let hasUnfetchedSteps = merged.stepCount > existingLoadedExtent
+                        let isShowingFailedEmptyLoad = existingLoadedSteps.isEmpty
+                            && self.stepLoadErrorText != nil
+                            && self.lastFailedSendByCascadeId[preferredCid] == nil
                         let needsTimestampRead = timestampAdvanced && isActivelyRunningOrWaiting
                             && !self.hasFreshRunningTail(preferredCid, summary: merged)
-                        if isViewingThisChat && (hasUnfetchedSteps || meaningfulStatusChanged || needsTimestampRead) {
+                        let activeChatSummaryProgressed = stepCountAdvanced || meaningfulStatusChanged || needsTimestampRead
+                        if isViewingThisChat && (isShowingFailedEmptyLoad ? activeChatSummaryProgressed : (hasUnfetchedSteps || meaningfulStatusChanged || needsTimestampRead)) {
                             shouldSyncActiveChat = true
                         } else if !isViewingThisChat && isActivelyRunningOrWaiting && (stepCountAdvanced || hasUnfetchedSteps) {
                             self.scheduleBoundedRunningApprovalCatchUp(
@@ -4887,7 +4891,10 @@ public final class AntigravitySessionStore {
                                 || fresh.status == .pending
                                 || fresh.status == .waiting
                                 || fresh.status == .blocked
-                            if loadedSteps.isEmpty || fresh.stepCount > loadedExtent || freshIsActive {
+                            let isShowingFailedEmptyLoad = loadedSteps.isEmpty
+                                && self.stepLoadErrorText != nil
+                                && self.lastFailedSendByCascadeId[cid] == nil
+                            if isShowingFailedEmptyLoad ? freshIsActive : (loadedSteps.isEmpty || fresh.stepCount > loadedExtent || freshIsActive) {
                                 shouldSyncActiveChat = true
                             }
                         }
@@ -4988,7 +4995,8 @@ public final class AntigravitySessionStore {
                         self.activeCascadeId,
                         pollUntilIdle: true,
                         forceRefresh: false,
-                        cancelInFlight: false
+                        cancelInFlight: false,
+                        preserveEmptyLoadError: true
                     )
                 }
                 if !newlyUnreadCascadeIds.isEmpty {

@@ -4321,6 +4321,7 @@ public class CascadeChatDomainStore(
         preferTailOnly: Boolean = true,
         allowFullHistory: Boolean = false,
         showLatestSyncIndicator: Boolean = false,
+        preserveEmptyLoadError: Boolean = false,
         isWithinOptimisticSendWindow: Boolean = false,
         hasIncompleteSummarySync: Boolean = false,
         suppressTransientTimeoutBanner: Boolean = false,
@@ -4373,6 +4374,7 @@ public class CascadeChatDomainStore(
                 preferTailOnly = preferTailOnly,
                 allowFullHistory = allowFullHistory,
                 showLatestSyncIndicator = showLatestSyncIndicator,
+                preserveEmptyLoadError = preserveEmptyLoadError,
                 isWithinOptimisticSendWindow = isWithinOptimisticSendWindow,
                 hasIncompleteSummarySync = hasIncompleteSummarySync,
                 deadlineBudget = deadlineBudget,
@@ -4417,6 +4419,7 @@ public class CascadeChatDomainStore(
         preferTailOnly: Boolean,
         allowFullHistory: Boolean,
         showLatestSyncIndicator: Boolean,
+        preserveEmptyLoadError: Boolean,
         isWithinOptimisticSendWindow: Boolean,
         hasIncompleteSummarySync: Boolean,
         deadlineBudget: OperationDeadlineBudget?,
@@ -4454,11 +4457,20 @@ public class CascadeChatDomainStore(
             } else if (existingSteps.isEmpty()) {
                 _state.update {
                     if (it.activeCascadeId == cascadeId && !stepReads(cascadeId).isSuperseded(generation)) {
-                        val keepFailedSendError = it.lastFailedSendByCascadeId.containsKey(cascadeId)
-                        it.copy(
-                            isLoadingSteps = true,
-                            stepLoadErrorText = if (keepFailedSendError) it.stepLoadErrorText else null,
-                        )
+                        val keepFailedReadCard = preserveEmptyLoadError &&
+                            !forceRefresh &&
+                            !showLatestSyncIndicator &&
+                            !it.stepLoadErrorText.isNullOrBlank() &&
+                            !it.lastFailedSendByCascadeId.containsKey(cascadeId)
+                        if (keepFailedReadCard) {
+                            it
+                        } else {
+                            val keepFailedSendError = it.lastFailedSendByCascadeId.containsKey(cascadeId)
+                            it.copy(
+                                isLoadingSteps = true,
+                                stepLoadErrorText = if (keepFailedSendError) it.stepLoadErrorText else null,
+                            )
+                        }
                     } else {
                         it
                     }
@@ -4579,14 +4591,24 @@ public class CascadeChatDomainStore(
             _state.update {
                 // A newer read may have answered while this one was at the disk. Nothing would take the marks back.
                 if (it.activeCascadeId == cascadeId && !stepReads(cascadeId).isSuperseded(generation)) {
-                    val keepFailedSendError = it.lastFailedSendByCascadeId.containsKey(cascadeId)
-                    val keepFailedApprovalError = it.stepLoadErrorText?.startsWith("Approval failed:") == true &&
-                        existingSteps.any { s -> s.isWaitingForUser }
-                    it.copy(
-                        isLoadingSteps = if (needsHistoryBackfillIndicator) true else it.isLoadingSteps,
-                        isSyncingLatestSteps = if (shouldShowStaleRevalidationPill) true else it.isSyncingLatestSteps,
-                        stepLoadErrorText = if (keepFailedSendError || keepFailedApprovalError) it.stepLoadErrorText else null,
-                    )
+                    val keepFailedReadCard = preserveEmptyLoadError &&
+                        !forceRefresh &&
+                        !showLatestSyncIndicator &&
+                        existingSteps.isEmpty() &&
+                        !it.stepLoadErrorText.isNullOrBlank() &&
+                        !it.lastFailedSendByCascadeId.containsKey(cascadeId)
+                    if (keepFailedReadCard) {
+                        it
+                    } else {
+                        val keepFailedSendError = it.lastFailedSendByCascadeId.containsKey(cascadeId)
+                        val keepFailedApprovalError = it.stepLoadErrorText?.startsWith("Approval failed:") == true &&
+                            existingSteps.any { s -> s.isWaitingForUser }
+                        it.copy(
+                            isLoadingSteps = if (needsHistoryBackfillIndicator) true else it.isLoadingSteps,
+                            isSyncingLatestSteps = if (shouldShowStaleRevalidationPill) true else it.isSyncingLatestSteps,
+                            stepLoadErrorText = if (keepFailedSendError || keepFailedApprovalError) it.stepLoadErrorText else null,
+                        )
+                    }
                 } else {
                     it
                 }
@@ -4824,15 +4846,23 @@ public class CascadeChatDomainStore(
                         val hasRenderableNow = storedNow.any { s -> s.hasRenderableChatContent }
                         val stillWaitingForFirstVisibleStep = !hasRenderableNow &&
                             (isActiveSummary || hasActiveOrPendingSteps(storedNow))
+                        val keepExistingFailedReadCard = preserveEmptyLoadError &&
+                            !forceRefresh &&
+                            !showLatestSyncIndicator &&
+                            storedNow.isEmpty() &&
+                            mergedSteps.isEmpty() &&
+                            !it.stepLoadErrorText.isNullOrBlank() &&
+                            !keepFailedSendError
                         val fallbackError = when {
-                            keepFailedSendError || keepFailedApprovalError -> it.stepLoadErrorText
+                            keepFailedSendError || keepFailedApprovalError || keepExistingFailedReadCard -> it.stepLoadErrorText
                             mergedSteps.isEmpty() && knownStepCount > 0 && storedNow.isEmpty() && !isActiveSummary ->
                                 NO_STEPS_ERROR_TEXT
                             else -> null
                         }
                         it.copy(
-                            lastStepReadFailure = if (fallbackError == NO_STEPS_ERROR_TEXT) {
-                                StepReadFailure(
+                            lastStepReadFailure = when {
+                                keepExistingFailedReadCard -> it.lastStepReadFailure
+                                fallbackError == NO_STEPS_ERROR_TEXT -> StepReadFailure(
                                     cascadeId = cascadeId,
                                     errorText = fallbackError,
                                     failure = SheetListFailure(
@@ -4840,10 +4870,9 @@ public class CascadeChatDomainStore(
                                         "0 of $knownStepCount steps",
                                     ),
                                 )
-                            } else {
-                                null
+                                else -> null
                             },
-                            isLoadingSteps = stillWaitingForFirstVisibleStep,
+                            isLoadingSteps = if (keepExistingFailedReadCard) false else stillWaitingForFirstVisibleStep,
                             isSyncingLatestSteps = false,
                             stepLoadErrorText = fallbackError,
                             stepReadTimeoutSinceMs = null,
@@ -4883,8 +4912,15 @@ public class CascadeChatDomainStore(
                             summaryExpectsUpdates ||
                             stepsExpectUpdates
                         )
+                    val keepExistingFailedReadCard = preserveEmptyLoadError &&
+                        !forceRefresh &&
+                        !showLatestSyncIndicator &&
+                        existingForChat.isEmpty() &&
+                        !it.stepLoadErrorText.isNullOrBlank() &&
+                        !keepFailedSendError
                     val nextErrorText = when {
-                        keepFailedSendError || it.stepLoadErrorText?.startsWith("Approval failed:") == true -> it.stepLoadErrorText
+                        keepFailedSendError || keepExistingFailedReadCard || it.stepLoadErrorText?.startsWith("Approval failed:") == true ->
+                            it.stepLoadErrorText
                         suppressPassiveTimeout -> it.stepLoadErrorText
                         hasServerSteps && isLocalHostOfflineError -> null
                         shouldSurfaceLoadError -> formatted
@@ -4894,7 +4930,7 @@ public class CascadeChatDomainStore(
                         isLoadingSteps = false,
                         isSyncingLatestSteps = false,
                         stepLoadErrorText = nextErrorText,
-                        lastStepReadFailure = readFailure ?: it.lastStepReadFailure,
+                        lastStepReadFailure = if (keepExistingFailedReadCard) it.lastStepReadFailure else (readFailure ?: it.lastStepReadFailure),
                         stepReadTimeoutSinceMs = if (suppressPassiveTimeout) it.stepReadTimeoutSinceMs ?: currentTimeMillis() else null,
                     )
                 } else {

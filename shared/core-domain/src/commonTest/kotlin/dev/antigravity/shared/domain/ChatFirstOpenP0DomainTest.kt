@@ -657,4 +657,86 @@ class ChatFirstOpenP0DomainTest {
         assertTrue(report.contains("visible@777 readable@802 latestSynced@922"), report)
         assertFalse(report.contains("demo-chat-1"), "Raw cascadeId must never leak into diagnostics")
     }
+
+    @Test
+    fun backgroundSyncPreservesFailedReadCardWithoutFlashingAndClearsOnRecovery() = runTest {
+        withContext(Dispatchers.Default) {
+            val cid = "cas-failed-no-flash"
+            val enteredSecondRead = CompletableDeferred<Unit>()
+            val releaseSecondRead = CompletableDeferred<Unit>()
+            val callCountMutex = Mutex()
+            var readAttempts = 0
+
+            val client = createRelayClient("inst-no-flash") { method, ct, _, _ ->
+                if (method == "GetCascadeTrajectorySteps" && ct == "application/proto") {
+                    val attempt = callCountMutex.withLock { readAttempts += 1; readAttempts }
+                    when (attempt) {
+                        1 -> HttpStatusCode.GatewayTimeout to """[4,"first open timed out"]"""
+                        2 -> {
+                            enteredSecondRead.complete(Unit)
+                            releaseSecondRead.await()
+                            HttpStatusCode.GatewayTimeout to """[4,"background retry timed out"]"""
+                        }
+                        else -> {
+                            val b64 = buildBinaryPlannerSteps(0 until 2, prefix = "Recovered").toByteString().base64()
+                            HttpStatusCode.OK to """["$b64",[["content-type","application/proto"]]]"""
+                        }
+                    }
+                } else {
+                    HttpStatusCode.OK to """["e30=",[["content-type","application/json"]]]"""
+                }
+            }
+            client.resolveCloudRelayInstance()
+
+            val chatStore = CascadeChatDomainStore(
+                projectionStorage = InMemoryProjectionStorage(),
+                workDispatcher = Dispatchers.Default,
+            )
+            chatStore.setActiveCascade(cid)
+
+            // 1. Initial open fails and surfaces the failed-read card.
+            runCatching {
+                chatStore.syncSteps(client = client, cascadeId = cid, knownStepCount = 2)
+            }
+            val initialError = chatStore.state.value.stepLoadErrorText
+            val initialFailure = chatStore.state.value.stepLoadFailure
+            assertNotNull(initialError)
+            assertNotNull(initialFailure)
+            assertFalse(chatStore.state.value.isLoadingSteps)
+
+            // 2. A background retry (preserveEmptyLoadError = true) must NOT erase the error card
+            //    or toggle isLoadingSteps while in flight, nor mutate the card if it fails again.
+            val bgJob = async {
+                runCatching {
+                    chatStore.syncSteps(
+                        client = client,
+                        cascadeId = cid,
+                        knownStepCount = 2,
+                        preserveEmptyLoadError = true,
+                    )
+                }
+            }
+            enteredSecondRead.await()
+            assertFalse(chatStore.state.value.isLoadingSteps, "Background retry must not flash loading state")
+            assertEquals(initialError, chatStore.state.value.stepLoadErrorText)
+            assertEquals(initialFailure, chatStore.state.value.stepLoadFailure)
+            releaseSecondRead.complete(Unit)
+            bgJob.await()
+            assertFalse(chatStore.state.value.isLoadingSteps)
+            assertEquals(initialError, chatStore.state.value.stepLoadErrorText)
+            assertEquals(initialFailure, chatStore.state.value.stepLoadFailure)
+
+            // 3. Once a subsequent background retry delivers steps, the error card clears cleanly.
+            val recovered = chatStore.syncSteps(
+                client = client,
+                cascadeId = cid,
+                knownStepCount = 2,
+                preserveEmptyLoadError = true,
+            )
+            assertEquals(2, recovered.size)
+            assertEquals(null, chatStore.state.value.stepLoadErrorText)
+            assertEquals(null, chatStore.state.value.stepLoadFailure)
+            assertFalse(chatStore.state.value.isLoadingSteps)
+        }
+    }
 }
