@@ -471,6 +471,8 @@ internal struct EmbedFullScreenModalView: View {
                         scaleToFitWidth: false
                     ),
                     remoteURL: nil,
+                    entrySourceURI: resource.uri,
+                    store: store,
                     allowInternalScroll: true,
                     isDarkMode: colorScheme == .dark,
                     measuredHeight: .constant(0)
@@ -693,6 +695,19 @@ internal enum AntigravityEmbedHTMLWrapper {
     static func wrapSVG(_ rawSVG: String, isDarkMode: Bool = true, scaleToFitWidth: Bool = false) -> String {
         EmbedHtmlWrapper.wrapSVG(rawSVG, isDarkMode: isDarkMode, scaleToFitWidth: scaleToFitWidth)
     }
+
+    /// Prepends a strict `<meta http-equiv="Content-Security-Policy">` tag right inside `<head>`
+    /// when a host-backed subresource proxy session is active.
+    static func injectSandboxCSP(_ csp: String, into html: String) -> String {
+        let escaped = csp.replacingOccurrences(of: "\"", with: "&quot;")
+        let meta = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(escaped)\">"
+        if let headRange = html.range(of: "<head>", options: .caseInsensitive) {
+            var out = html
+            out.insert(contentsOf: "\n" + meta + "\n", at: headRange.upperBound)
+            return out
+        }
+        return meta + "\n" + html
+    }
 }
 
 #if canImport(PDFKit) && canImport(UIKit)
@@ -856,6 +871,324 @@ internal struct QuickLookDocumentLauncher<Label: View>: View {
 #endif
 
 #if canImport(WebKit) && canImport(UIKit)
+/// In-process `WKURLSchemeHandler` router for PocketIon's same-origin HTML subresource proxy.
+///
+/// Serves both the entry HTML document and validated relative subresources (`styles.css`, `app.js`,
+/// local images/fonts/audio) over `pocketion-embed://<random-token>/...` by routing cache-missed
+/// assets through the frozen preview session's `AntigravitySessionStore.loadEmbedResource`.
+@MainActor
+internal final class EmbedSubresourceSchemeRouter: NSObject, WKURLSchemeHandler {
+    static let shared = EmbedSubresourceSchemeRouter()
+
+    private struct CachedResponse {
+        let statusCode: Int
+        let mimeType: String
+        let data: Data
+    }
+
+    @MainActor
+    private final class PreviewSession {
+        let token: String
+        let jail: EmbedSubresourceProxyPolicy.SubresourceJail
+        let entryPath: String
+        let entryHTMLData: Data
+        let virtualOrigin: String
+        let cspHeader: String
+        let fetchResource: @MainActor (String) async -> ResolvedEmbedResource?
+
+        var cache: [String: CachedResponse] = [:]
+        var inFlightByPath: [String: Task<CachedResponse, Never>] = [:]
+        var uniqueFetchedPaths: Set<String> = []
+        var totalBytesServed: Int64 = 0
+        var activeRpcCount: Int = 0
+        var waitingContinuations: [CheckedContinuation<Void, Never>] = []
+        var isRevoked: Bool = false
+
+        init(
+            token: String,
+            jail: EmbedSubresourceProxyPolicy.SubresourceJail,
+            entryPath: String,
+            entryHTMLData: Data,
+            virtualOrigin: String,
+            cspHeader: String,
+            fetchResource: @escaping @MainActor (String) async -> ResolvedEmbedResource?
+        ) {
+            self.token = token
+            self.jail = jail
+            self.entryPath = entryPath
+            self.entryHTMLData = entryHTMLData
+            self.virtualOrigin = virtualOrigin
+            self.cspHeader = cspHeader
+            self.fetchResource = fetchResource
+        }
+
+        func acquireRpcSlot() async {
+            while activeRpcCount >= EmbedSubresourceProxyPolicy.maxConcurrentRequestsPerSession && !isRevoked {
+                await withCheckedContinuation { continuation in
+                    waitingContinuations.append(continuation)
+                }
+            }
+            activeRpcCount += 1
+        }
+
+        func releaseRpcSlot() {
+            activeRpcCount = max(0, activeRpcCount - 1)
+            if !waitingContinuations.isEmpty {
+                let next = waitingContinuations.removeFirst()
+                next.resume()
+            }
+        }
+
+        func revoke() {
+            isRevoked = true
+            let pending = inFlightByPath.values
+            inFlightByPath.removeAll()
+            for task in pending { task.cancel() }
+            let waiters = waitingContinuations
+            waitingContinuations.removeAll()
+            for waiter in waiters { waiter.resume() }
+        }
+    }
+
+    private var sessions: [String: PreviewSession] = [:]
+    private var activeTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
+
+    private override init() {
+        super.init()
+    }
+
+    /// Registers a new isolated preview session and returns its `(token, entryURL)`.
+    func registerSession(
+        wrappedHTML: String,
+        jail: EmbedSubresourceProxyPolicy.SubresourceJail,
+        store: AntigravitySessionStore
+    ) -> (token: String, entryURL: URL)? {
+        let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        guard let entryURL = EmbedSubresourceProxyPolicy.buildIOSEntryURL(token: token, jail: jail) else {
+            return nil
+        }
+        let virtualOrigin = "\(EmbedSubresourceProxyPolicy.iosScheme)://\(token)"
+        let csp = EmbedSubresourceProxyPolicy.buildSandboxCSP(virtualOrigin: virtualOrigin)
+        let securedHTML = AntigravityEmbedHTMLWrapper.injectSandboxCSP(csp, into: wrappedHTML)
+        let entryPath = EmbedSubresourceProxyPolicy.buildEntryPath(jail: jail)
+        // Freeze host & conversation scope at registration so switching hosts never leaks across boundaries.
+        let boundHostID = store.activeHost.id
+        let boundCascadeID = store.activeCascadeId
+        let fetcher: @MainActor (String) async -> ResolvedEmbedResource? = { [weak store] hostURI in
+            guard let store, store.activeHost.id == boundHostID else { return nil }
+            return try? await store.loadEmbedResource(uri: hostURI, cascadeId: boundCascadeID)
+        }
+        let session = PreviewSession(
+            token: token,
+            jail: jail,
+            entryPath: entryPath,
+            entryHTMLData: Data(securedHTML.utf8),
+            virtualOrigin: virtualOrigin,
+            cspHeader: csp,
+            fetchResource: fetcher
+        )
+        sessions[token] = session
+        return (token, entryURL)
+    }
+
+    /// Immediately revokes a preview session and cancels all in-flight RPC tasks.
+    func unregisterSession(token: String) {
+        if let session = sessions.removeValue(forKey: token) {
+            session.revoke()
+        }
+    }
+
+    /// Extracts the raw, undecoded path segment from a `pocketion-embed://<host><rawPath>` URL string
+    /// so `EmbedSubresourceProxyPolicy.resolveRequest` sees double-encoding (`%25`) and `..` verbatim.
+    private static func extractRawPath(from url: URL) -> String {
+        let abs = url.absoluteString
+        let noFrag = abs.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? abs
+        let noQuery = noFrag.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? noFrag
+        guard let schemeSep = noQuery.range(of: "://") else { return url.path }
+        let afterScheme = noQuery[schemeSep.upperBound...]
+        guard let slashIdx = afterScheme.firstIndex(of: "/") else { return "/" }
+        return String(afterScheme[slashIdx...])
+    }
+
+    func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
+        guard let requestURL = urlSchemeTask.request.url,
+              (requestURL.scheme ?? "").lowercased() == EmbedSubresourceProxyPolicy.iosScheme,
+              let token = requestURL.host?.lowercased(),
+              let session = sessions[token],
+              !session.isRevoked else {
+            finishImmediately(
+                task: urlSchemeTask,
+                url: urlSchemeTask.request.url ?? URL(string: "\(EmbedSubresourceProxyPolicy.iosScheme)://invalid/")!,
+                statusCode: 403,
+                mimeType: "text/plain; charset=utf-8",
+                data: Data(),
+                extraHeaders: [:]
+            )
+            return
+        }
+
+        let rawPath = Self.extractRawPath(from: requestURL)
+        // Serve the main entry HTML document directly from memory with strict CSP headers.
+        if rawPath == session.entryPath {
+            finishImmediately(
+                task: urlSchemeTask,
+                url: requestURL,
+                statusCode: 200,
+                mimeType: "text/html; charset=utf-8",
+                data: session.entryHTMLData,
+                extraHeaders: [
+                    "Content-Security-Policy": session.cspHeader,
+                    "Cache-Control": "no-store",
+                ]
+            )
+            return
+        }
+
+        let resolution = EmbedSubresourceProxyPolicy.resolveRequest(jail: session.jail, rawRequestPath: rawPath)
+        switch resolution {
+        case .blocked(_, let statusCode):
+            finishImmediately(
+                task: urlSchemeTask,
+                url: requestURL,
+                statusCode: statusCode,
+                mimeType: "text/plain; charset=utf-8",
+                data: Data(),
+                extraHeaders: [:]
+            )
+            return
+
+        case .allowed(let hostURI, _, let relativePath, let mimeType, _):
+            if let cached = session.cache[relativePath] {
+                finishImmediately(
+                    task: urlSchemeTask,
+                    url: requestURL,
+                    statusCode: cached.statusCode,
+                    mimeType: cached.mimeType,
+                    data: cached.data,
+                    extraHeaders: [
+                        "Access-Control-Allow-Origin": session.virtualOrigin,
+                        "Cache-Control": "private, max-age=300",
+                    ]
+                )
+                return
+            }
+
+            let taskID = ObjectIdentifier(urlSchemeTask)
+            let runner = Task { @MainActor [weak self, weak session] in
+                guard let self, let session, !session.isRevoked else { return }
+                let result = await self.fetchSubresource(
+                    session: session,
+                    hostURI: hostURI,
+                    relativePath: relativePath,
+                    mimeType: mimeType
+                )
+                guard !Task.isCancelled, self.activeTasks.removeValue(forKey: taskID) != nil else { return }
+                self.finishImmediately(
+                    task: urlSchemeTask,
+                    url: requestURL,
+                    statusCode: result.statusCode,
+                    mimeType: result.mimeType,
+                    data: result.data,
+                    extraHeaders: [
+                        "Access-Control-Allow-Origin": session.virtualOrigin,
+                        "Cache-Control": result.statusCode == 200 ? "private, max-age=300" : "no-store",
+                    ]
+                )
+            }
+            activeTasks[taskID] = runner
+        }
+    }
+
+    func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {
+        let taskID = ObjectIdentifier(urlSchemeTask)
+        if let running = activeTasks.removeValue(forKey: taskID) {
+            running.cancel()
+        }
+    }
+
+    private func fetchSubresource(
+        session: PreviewSession,
+        hostURI: String,
+        relativePath: String,
+        mimeType: String
+    ) async -> CachedResponse {
+        if let cached = session.cache[relativePath] {
+            return cached
+        }
+        if let existing = session.inFlightByPath[relativePath] {
+            return await existing.value
+        }
+        if session.uniqueFetchedPaths.count >= EmbedSubresourceProxyPolicy.maxSubresourcesPerSession {
+            return CachedResponse(statusCode: 429, mimeType: "text/plain; charset=utf-8", data: Data())
+        }
+        session.uniqueFetchedPaths.insert(relativePath)
+
+        let fetchTask = Task<CachedResponse, Never> { @MainActor in
+            await session.acquireRpcSlot()
+            defer { session.releaseRpcSlot() }
+            guard !Task.isCancelled, !session.isRevoked else {
+                return CachedResponse(statusCode: 403, mimeType: "text/plain; charset=utf-8", data: Data())
+            }
+            guard let resolved = await session.fetchResource(hostURI) else {
+                return CachedResponse(statusCode: 404, mimeType: "text/plain; charset=utf-8", data: Data())
+            }
+            let payload: Data
+            if let binary = resolved.binaryData {
+                payload = binary
+            } else if let text = resolved.textContent {
+                payload = Data(text.utf8)
+            } else {
+                return CachedResponse(statusCode: 404, mimeType: "text/plain; charset=utf-8", data: Data())
+            }
+            if resolved.isTruncated || payload.count > EmbedSubresourceProxyPolicy.maxSingleSubresourceBytes {
+                return CachedResponse(statusCode: 413, mimeType: "text/plain; charset=utf-8", data: Data())
+            }
+            if session.totalBytesServed + Int64(payload.count) > EmbedSubresourceProxyPolicy.maxTotalSessionBytes {
+                return CachedResponse(statusCode: 413, mimeType: "text/plain; charset=utf-8", data: Data())
+            }
+            session.totalBytesServed += Int64(payload.count)
+            let response = CachedResponse(statusCode: 200, mimeType: mimeType, data: payload)
+            session.cache[relativePath] = response
+            return response
+        }
+
+        session.inFlightByPath[relativePath] = fetchTask
+        let response = await fetchTask.value
+        session.inFlightByPath.removeValue(forKey: relativePath)
+        return response
+    }
+
+    private func finishImmediately(
+        task: any WKURLSchemeTask,
+        url: URL,
+        statusCode: Int,
+        mimeType: String,
+        data: Data,
+        extraHeaders: [String: String]
+    ) {
+        var headers = extraHeaders
+        headers["Content-Type"] = mimeType
+        headers["Content-Length"] = String(data.count)
+        headers["X-Content-Type-Options"] = "nosniff"
+        let response = HTTPURLResponse(
+            url: url,
+            statusCode: statusCode,
+            httpVersion: "HTTP/1.1",
+            headerFields: headers
+        ) ?? URLResponse(
+            url: url,
+            mimeType: mimeType,
+            expectedContentLength: data.count,
+            textEncodingName: "utf-8"
+        )
+        task.didReceive(response)
+        if !data.isEmpty {
+            task.didReceive(data)
+        }
+        task.didFinish()
+    }
+}
+
 /// Weak forwarding proxy so pooled `WKWebView` instances keep their `WKUserContentController`
 /// handler registered once without retaining any `SandboxedHTMLWidgetWebView.Coordinator`.
 @MainActor
@@ -1091,6 +1424,7 @@ private final class InlineWKWebViewPool {
         config.processPool = sharedProcessPool
         config.websiteDataStore = sharedNonPersistentDataStore
         config.allowsInlineMediaPlayback = true
+        config.setURLSchemeHandler(EmbedSubresourceSchemeRouter.shared, forURLScheme: EmbedSubresourceProxyPolicy.iosScheme)
         let proxy = WeakEmbedScriptMessageHandler()
         if scaleToFitWidth {
             config.userContentController.add(proxy, name: "embedHeight")
@@ -1160,10 +1494,14 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
         let scaleToFitWidth: Bool
         let htmlFingerprint: String
         let remoteURL: URL?
+        let entrySourceURI: String?
+        let boundHostID: String?
     }
 
     let htmlContent: String?
     let remoteURL: URL?
+    var entrySourceURI: String? = nil
+    var store: AntigravitySessionStore? = nil
     let allowInternalScroll: Bool
     var scaleToFitWidth: Bool = false
     let isDarkMode: Bool
@@ -1179,7 +1517,9 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
             isDarkMode: isDarkMode,
             scaleToFitWidth: scaleToFitWidth,
             htmlFingerprint: EmbedHtmlWrapper.contentFingerprint(htmlContent),
-            remoteURL: remoteURL
+            remoteURL: remoteURL,
+            entrySourceURI: entrySourceURI,
+            boundHostID: store?.activeHost.id
         )
     }
 
@@ -1187,6 +1527,8 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
     static func hasWarmEntry(
         htmlContent: String?,
         remoteURL: URL?,
+        entrySourceURI: String? = nil,
+        boundHostID: String? = nil,
         scaleToFitWidth: Bool,
         isDarkMode: Bool
     ) -> Bool {
@@ -1196,7 +1538,9 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
                 isDarkMode: isDarkMode,
                 scaleToFitWidth: scaleToFitWidth,
                 htmlFingerprint: EmbedHtmlWrapper.contentFingerprint(htmlContent),
-                remoteURL: remoteURL
+                remoteURL: remoteURL,
+                entrySourceURI: entrySourceURI,
+                boundHostID: boundHostID
             )
         )
     }
@@ -1284,6 +1628,10 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
         coordinator.pendingLoadTask?.cancel()
         coordinator.pendingLoadTask = nil
+        if let token = coordinator.activeProxyToken {
+            coordinator.activeProxyToken = nil
+            EmbedSubresourceSchemeRouter.shared.unregisterSession(token: token)
+        }
         let loadedSig = coordinator.lastLoadedSignature
         coordinator.lastLoadedSignature = nil
         InlineWKWebViewPool.shared.release(
@@ -1300,9 +1648,24 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
         coordinator.pendingLoadTask = nil
 
         let performLoad: @MainActor () -> Void = {
+            if let oldToken = coordinator.activeProxyToken {
+                coordinator.activeProxyToken = nil
+                EmbedSubresourceSchemeRouter.shared.unregisterSession(token: oldToken)
+            }
             coordinator.lastLoadedSignature = signature
             if let htmlContent {
-                webView.loadHTMLString(htmlContent, baseURL: URL(string: "https://antigravity.local/"))
+                if let store,
+                   let jail = EmbedSubresourceProxyPolicy.deriveJail(entrySourceURI: entrySourceURI),
+                   let registered = EmbedSubresourceSchemeRouter.shared.registerSession(
+                       wrappedHTML: htmlContent,
+                       jail: jail,
+                       store: store
+                   ) {
+                    coordinator.activeProxyToken = registered.token
+                    webView.load(URLRequest(url: registered.entryURL))
+                } else {
+                    webView.loadHTMLString(htmlContent, baseURL: URL(string: "https://antigravity.local/"))
+                }
             } else if let remoteURL {
                 webView.load(URLRequest(url: remoteURL))
             }
@@ -1335,6 +1698,7 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
         var onPageColor: (@MainActor (Color) -> Void)?
         fileprivate var lastLoadedSignature: ContentSignature? = nil
         fileprivate var pendingLoadTask: Task<Void, Never>? = nil
+        fileprivate var activeProxyToken: String? = nil
 
         init(
             scaleToFitWidth: Bool,
