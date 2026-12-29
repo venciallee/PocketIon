@@ -72,7 +72,8 @@ final class AntigravityShowcaseUITests: XCTestCase {
         outDir: String?,
         isVisible: (CGImage) throws -> (Bool, String)
     ) throws {
-        let deadline = Date().addingTimeInterval(8)
+        // Cold-starting PocketIonLiveActivity + archiving/decoding IslandNoticeMark on CI VMs can exceed 8s.
+        let deadline = Date().addingTimeInterval(30)
         var result: (visible: Bool, detail: String)
         var shot: XCUIScreenshot
         repeat {

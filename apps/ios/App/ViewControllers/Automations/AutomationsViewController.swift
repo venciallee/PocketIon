@@ -213,7 +213,7 @@ public struct AutomationsViewController: View {
             }
             .padding(.horizontal, PocketIonSpacing.s16)
             .padding(.top, TopBarPolicy.contentTop())
-            .padding(.bottom, PocketIonSpacing.s28)
+            .padding(.bottom, PocketIonSpacing.s32)
             .antigravityPullToRefreshStyle()
         }
         .scrollBounceBehavior(.always, axes: .vertical)

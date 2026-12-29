@@ -326,7 +326,7 @@ fun AboutPocketIonScreen(
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(spacing.s14),
+                            verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
                         ) {
                             // 1. Centered Brand Hero (Board 140: 72×72 r16 icon tile + 22sp bold wordmark + version)
                             Column(
@@ -334,7 +334,7 @@ fun AboutPocketIonScreen(
                                     .fillMaxWidth()
                                     .padding(top = spacing.s8, bottom = spacing.s6),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(spacing.s10),
+                                verticalArrangement = Arrangement.spacedBy(spacing.s8),
                             ) {
                                 PocketIonBrandTile(size = UeSpec.Tile.ABOUT.dp, cornerRadius = radii.lg16)
                                 Text(
@@ -357,7 +357,7 @@ fun AboutPocketIonScreen(
                                                 kind = ActionFeedbackKind.COPY_ID,
                                             )
                                         }
-                                        .padding(horizontal = spacing.s10, vertical = spacing.s4)
+                                        .padding(horizontal = spacing.s12, vertical = spacing.s4)
                                         .testTag("btn-about-copy-version"),
                                 )
                             }
@@ -460,7 +460,7 @@ fun AboutPocketIonScreen(
                                                     PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
                                                     Text(
                                                         text = tr("Checking…", "检查中…"),
-                                                        style = style.typography.secondary,
+                                                        style = style.typography.bodyMedium,
                                                         color = colors.inkSecondary,
                                                     )
                                                 }
@@ -488,7 +488,7 @@ fun AboutPocketIonScreen(
                                             didPerformManualCheck && latestUpdate?.status == AppUpdateStatus.UP_TO_DATE -> {
                                                 Text(
                                                     text = tr("Up to date", "已是最新版本"),
-                                                    style = style.typography.secondary,
+                                                    style = style.typography.bodyMedium,
                                                     color = colors.inkSecondary,
                                                 )
                                             }
@@ -528,7 +528,7 @@ fun AboutPocketIonScreen(
                                     "PocketIon is an independent, unofficial third-party companion client and is not affiliated with, endorsed by, or sponsored by Google LLC. \"Google\" and \"Antigravity\" are trademarks of Google LLC.",
                                     "PocketIon 为独立第三方 Antigravity 伴侣客户端，与 Google LLC 无隶属、背书或赞助关系。“Google” 与 “Antigravity” 为 Google LLC 的商标。",
                                 ),
-                                style = style.typography.secondary,
+                                style = style.typography.bodyMedium,
                                 color = colors.inkSecondary,
                                 textAlign = TextAlign.Center,
                             )
@@ -600,7 +600,7 @@ fun AboutFeaturesScreen(
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = spacing.s16)
-                .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s28),
+                .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s24),
             verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
         ) {
             // 1. Current Release Highlights
@@ -612,7 +612,7 @@ fun AboutFeaturesScreen(
                 ) {
                     Column(
                         modifier = Modifier.padding(spacing.s16),
-                        verticalArrangement = Arrangement.spacedBy(spacing.s10),
+                        verticalArrangement = Arrangement.spacedBy(spacing.s8),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -672,7 +672,7 @@ fun AboutFeaturesScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = spacing.s16, vertical = spacing.s14),
+                                    .padding(horizontal = spacing.s16, vertical = spacing.s16),
                                 horizontalArrangement = Arrangement.spacedBy(spacing.s16),
                                 verticalAlignment = Alignment.Top,
                             ) {
@@ -788,7 +788,7 @@ fun OpenSourceLicensesScreen(
                     .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = spacing.s16)
-                    .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s28),
+                    .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s24),
                 verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
             ) {
                 Text(
@@ -796,7 +796,7 @@ fun OpenSourceLicensesScreen(
                         "PocketIon is built with the open-source projects below. Tap any item to view its copyright notice and full license text.",
                         "PocketIon 基于以下开源项目构建。点击任意条目可查看版权声明与完整许可证文本。",
                     ),
-                    style = style.typography.secondary,
+                    style = style.typography.bodyMedium,
                     color = colors.inkSecondary,
                 )
 

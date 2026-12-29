@@ -50,8 +50,8 @@ public struct PocketIonToast: View {
                 inOneRow
             }
         }
-        .padding(.leading, PocketIonSpacing.s14)
-        .padding(.trailing, showsClose ? 0 : PocketIonSpacing.s14)
+        .padding(.leading, PocketIonSpacing.s16)
+        .padding(.trailing, showsClose ? 0 : PocketIonSpacing.s16)
         .frame(minHeight: Self.height)
         .background { surface }
         .overlay { shape.strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1) }
@@ -87,7 +87,7 @@ public struct PocketIonToast: View {
                 sign
                 words.frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.trailing, showsClose ? PocketIonSpacing.s14 : 0)
+            .padding(.trailing, showsClose ? PocketIonSpacing.s16 : 0)
             HStack(spacing: PocketIonSpec.Distance.inline) {
                 if let action = feedback.action { button(action) }
                 if showsClose { closeButton }
@@ -98,12 +98,12 @@ public struct PocketIonToast: View {
 
     private var words: some View {
         Text(feedback.localizedText(isChinese: isChinese))
-            .pocketIonFont(.chrome, maxPointSize: Self.largestText)
+            .pocketIonFont(.subheadSemibold, maxPointSize: Self.largestText)
             .foregroundStyle(AntigravityTheme.inkReading)
             .lineLimit(lineLimit)
             .truncationMode(.tail)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.vertical, PocketIonSpacing.s10)
+            .padding(.vertical, PocketIonSpacing.s12)
     }
 
     /// One line is this high, and the corner of a box is a little more than half of it.
@@ -131,7 +131,7 @@ public struct PocketIonToast: View {
     private func button(_ action: ActionFeedbackAction) -> some View {
         Button(action: onAction) {
             Text(action.localizedLabel(isChinese: isChinese))
-                .pocketIonFont(.chrome, maxPointSize: Self.largestText)
+                .pocketIonFont(.subheadSemibold, maxPointSize: Self.largestText)
                 .foregroundStyle(AntigravityTheme.accentPeriwinkle)
                 .lineLimit(1)
                 .fixedSize()

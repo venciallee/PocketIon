@@ -187,7 +187,7 @@ public struct CustomizationsSettingsView: View {
             }
             .padding(.horizontal, PocketIonSpacing.s16)
             .padding(.top, TopBarPolicy.contentTop())
-            .padding(.bottom, PocketIonSpacing.s28)
+            .padding(.bottom, PocketIonSpacing.s32)
         }
         .antigravitySoftTopScrollEdge()
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -380,8 +380,8 @@ public struct CustomizationsSettingsView: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, PocketIonSpacing.s14)
-        .padding(.vertical, PocketIonSpacing.s10)
+        .padding(.horizontal, PocketIonSpacing.s16)
+        .padding(.vertical, PocketIonSpacing.s12)
         .background(
             Capsule()
                 .fill(AntigravityTheme.surfaceCard)
@@ -577,7 +577,7 @@ public struct CustomizationsSettingsView: View {
                 .frame(height: 6)
                 .clipShape(Capsule())
 
-                HStack(spacing: PocketIonSpacing.s14) {
+                HStack(spacing: PocketIonSpacing.s12) {
                     legendItem(label: lang.t("Rules", "规则"), slot: .violet)
                     legendItem(label: lang.t("Skills", "技能"), slot: .cyan)
                     legendItem(label: lang.t("Plugins", "插件"), slot: .ionBlue)
@@ -606,7 +606,7 @@ public struct CustomizationsSettingsView: View {
             options: CustomizationTab.allCases,
             selected: selectedTab,
             minItemHeight: 32,
-            cornerRadius: 19,
+            cornerRadius: PocketIonSpec.Sheet.tabs / 2,
             label: { tab in
                 switch tab {
                 case .skills: return lang.t("Skills \(catalog.skills.count)", "技能 \(catalog.skills.count)")
@@ -860,8 +860,8 @@ public struct CustomizationsSettingsView: View {
             .pocketIonFont(.caption1, maxPointSize: 14)
             .fontWeight(.semibold)
             .foregroundStyle(AntigravityTheme.inkSecondary)
-            .padding(.horizontal, PocketIonSpacing.s10)
-            .frame(height: 24)
+            .padding(.horizontal, PocketIonSpacing.s12)
+            .frame(minHeight: 24)
             .background(
                 Capsule()
                     .fill(AntigravityTheme.surfaceWell)

@@ -340,7 +340,7 @@ internal fun ContextCandidateSubtitle(item: ContextCandidateItem) {
     if (spoken == null) {
         Text(
             text = shown,
-            style = style.typography.secondary,
+            style = style.typography.bodyMedium,
             color = style.colors.inkSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -349,7 +349,7 @@ internal fun ContextCandidateSubtitle(item: ContextCandidateItem) {
         TimedLine(
             text = shown,
             spoken = spoken,
-            style = style.typography.secondary,
+            style = style.typography.bodyMedium,
             color = style.colors.inkSecondary,
         )
     }

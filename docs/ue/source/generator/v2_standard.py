@@ -174,6 +174,4 @@ def board():
 
 if __name__ == '__main__':
     page('v2-ds-standard', 'PocketIon v5 · The standard', board(), 1720, 4212, 'dark', bg='#0B0C0E')
-    page('v2-ds-tokens', 'PocketIon · Tokens (retired)', '', 1440, 180, 'dark', bg='#0B0C0E')
-    page('v2-ds-row-spec', 'PocketIon · Row spacing (retired)', '', 1440, 180, 'dark', bg='#0B0C0E')
     print('standard ok')

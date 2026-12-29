@@ -118,20 +118,6 @@ object AntigravityScrollOcclusionMetrics {
             thresholdPx = thresholdPx,
         )
     }
-
-    /**
-     * Pure numeric predicate checking whether a [ScrollState] (`verticalScroll`) has content
-     * occluded below the bottom edge by more than [thresholdPx].
-     */
-    fun isScrollStateContentOccludedBelow(
-        scrollValuePx: Int,
-        maxValuePx: Int,
-        thresholdPx: Int,
-    ): Boolean {
-        if (maxValuePx <= 0 || maxValuePx == Int.MAX_VALUE) return false
-        val distanceFromBottomPx = (maxValuePx - scrollValuePx).coerceAtLeast(0)
-        return distanceFromBottomPx > thresholdPx
-    }
 }
 
 /**
@@ -192,27 +178,6 @@ fun rememberIsLazyListContentOccludedBelow(
         derivedStateOf {
             AntigravityScrollOcclusionMetrics.isLazyListContentOccludedBelow(
                 layoutInfo = listState.layoutInfo,
-                thresholdPx = thresholdPx,
-            )
-        }
-    }
-}
-
-/**
- * Remembers a [derivedStateOf]-backed boolean indicating whether [scrollState] has content
- * occluded below the bottom viewport edge (covered by a bottom composer / input box).
- */
-@Composable
-fun rememberIsScrollStateContentOccludedBelow(
-    scrollState: ScrollState,
-    threshold: Dp = AntigravityScrollOcclusionMetrics.DefaultOcclusionThreshold,
-): State<Boolean> {
-    val thresholdPx = with(LocalDensity.current) { threshold.roundToPx() }
-    return remember(scrollState, thresholdPx) {
-        derivedStateOf {
-            AntigravityScrollOcclusionMetrics.isScrollStateContentOccludedBelow(
-                scrollValuePx = scrollState.value,
-                maxValuePx = scrollState.maxValue,
                 thresholdPx = thresholdPx,
             )
         }
@@ -308,9 +273,9 @@ fun AntigravityScrollToBottomButton(
                 },
             ) {
                 Row(
-                    modifier = Modifier.padding(end = 6.dp),
+                    modifier = Modifier.padding(end = style.spacing.s6),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(style.spacing.s4),
                 ) {
                     Box(
                         modifier = Modifier
@@ -328,7 +293,7 @@ fun AntigravityScrollToBottomButton(
                     ) { labelText ->
                         Text(
                             text = labelText,
-                            style = style.typography.secondary.copy(fontWeight = FontWeight.SemiBold),
+                            style = style.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                             color = colors.accentPeriwinkle,
                             maxLines = 1,
                             softWrap = false,

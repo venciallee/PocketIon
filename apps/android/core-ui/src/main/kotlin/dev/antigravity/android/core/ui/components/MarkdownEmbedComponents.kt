@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -850,7 +851,7 @@ private fun EmbedVideo(src: String, name: String, bytes: ByteArray?, onPlay: () 
                 contentDescription = null,
                 tint = Color.White,
                 modifier = Modifier
-                    .padding(start = 3.dp)
+                    .padding(start = style.spacing.s2)
                     .size(22.dp),
             )
         }
@@ -861,7 +862,7 @@ private fun EmbedVideo(src: String, name: String, bytes: ByteArray?, onPlay: () 
                 color = Color.White.copy(alpha = 0.85f),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 12.dp, bottom = 10.dp),
+                    .padding(end = style.spacing.s12, bottom = style.spacing.s12),
             )
         }
     }
@@ -1026,8 +1027,8 @@ private fun EmbedFullScreen(load: EmbedLoad, uri: String, explicitTitle: String?
                     actionLabel = if (LocalEmbedResourceResolver.current != null) UeWords.retry(LocalAppLanguage.current) else null,
                     onAction = load::retry,
                     modifier = Modifier
-                        .padding(horizontal = 16.dp)
-                        .padding(top = TopBarPolicy.contentTop().dp, bottom = 16.dp),
+                        .padding(horizontal = LocalPocketIonStyle.current.spacing.screenHorizontal)
+                        .padding(top = TopBarPolicy.contentTop().dp, bottom = LocalPocketIonStyle.current.spacing.s16),
                 )
             }
         }
@@ -1057,16 +1058,22 @@ private fun EmbedFullScreenContent(
                     else -> AndroidEmbedHtmlWrapper.wrapHtml(text, colors.isDark)
                 }
             }
-            SandboxedHtmlWidgetWebView(
-                htmlContent = html,
-                remoteUrl = if (html == null) resource.uri else null,
-                isDarkMode = colors.isDark,
-                allowInternalScroll = true,
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = TopBarPolicy.contentTop().dp)
                     .testTag("embed-full-page"),
-            )
+            ) {
+                HorizontalDivider(thickness = 0.5.dp, color = colors.subtleDivider)
+                SandboxedHtmlWidgetWebView(
+                    htmlContent = html,
+                    remoteUrl = if (html == null) resource.uri else null,
+                    isDarkMode = colors.isDark,
+                    allowInternalScroll = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                )
+            }
         }
 
         resource.isVideo && (bytes != null || isOnWeb) -> SandboxedVideoPreviewPlayer(
@@ -1097,8 +1104,8 @@ private fun EmbedFullScreenContent(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(top = TopBarPolicy.contentTop().dp, bottom = 16.dp),
+                .padding(horizontal = LocalPocketIonStyle.current.spacing.screenHorizontal)
+                .padding(top = TopBarPolicy.contentTop().dp, bottom = LocalPocketIonStyle.current.spacing.s16),
         ) {
             when {
                 resource.isImage && bytes != null -> MarkdownInlineImageCard(

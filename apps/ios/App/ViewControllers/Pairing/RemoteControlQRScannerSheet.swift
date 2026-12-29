@@ -309,7 +309,7 @@ public struct RemoteControlQRScannerSheet: View {
                     text: Binding(get: { linkDraft }, set: editLink),
                     prompt: Text(verbatim: placeholder).foregroundStyle(AntigravityTheme.inkMuted)
                 )
-                    .pocketIonFont(.mono, maxPointSize: 15)
+                    .pocketIonFont(.monoRegular, maxPointSize: 15)
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()

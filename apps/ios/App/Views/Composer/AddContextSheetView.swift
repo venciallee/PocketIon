@@ -59,7 +59,7 @@ public struct AddContextSheetView: View {
     private var lang: AppLanguage { store.appearancePreferences.language }
 
     public var body: some View {
-        PocketIonSheetStack(path: $path) {
+        PocketIonSheetStack(.short, path: $path) {
             root
         } destination: { page in
             switch page {
@@ -74,6 +74,7 @@ public struct AddContextSheetView: View {
                     picks: $picks,
                     onAdd: addPicks
                 )
+                .pageNow()
             case .actions:
                 SlashCommandsSheet(
                     store: store,
@@ -96,7 +97,6 @@ public struct AddContextSheetView: View {
                 )
             }
         }
-        .pageNow()
         .task(id: prewarmKey) { await prewarm() }
     }
 
@@ -111,6 +111,7 @@ public struct AddContextSheetView: View {
             picks: $picks,
             onAdd: addPicks
         )
+        .pageNow()
     }
 
     // MARK: - First page
@@ -155,7 +156,7 @@ public struct AddContextSheetView: View {
     }
 
     private var tools: some View {
-        PocketIonSheetSection(isCloudSession ? nil : lang.t("Project & tools", "项目与工具")) {
+        PocketIonSheetSection(isCloudSession ? nil : lang.t("Project & tools", "项目与工具"), isLazy: false) {
             if !isCloudSession {
                 row(
                     "doc.text.fill", .violet, lang.t("Files", "文件"), lang.t("Browse project files", "浏览项目文件"),
@@ -200,7 +201,8 @@ public struct AddContextSheetView: View {
             ? store.permissionPreset(isRemote: isCloudSession)
             : store.effectivePermissionPreset(for: store.activeCascadeId, isRemoteOverride: isCloudSession)
         return PocketIonSheetSection(
-            isNewConversationContext ? lang.t("New conversations", "新对话") : lang.t("This conversation", "当前对话")
+            isNewConversationContext ? lang.t("New conversations", "新对话") : lang.t("This conversation", "当前对话"),
+            isLazy: false
         ) {
             Button {
                 path.append(.permission)

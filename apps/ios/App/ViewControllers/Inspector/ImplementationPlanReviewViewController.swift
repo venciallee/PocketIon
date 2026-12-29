@@ -233,7 +233,7 @@ public struct ImplementationPlanReviewViewController: View {
             ) {
                 if let plan {
                     versionLine(for: plan)
-                        .padding(.bottom, PocketIonSpacing.s14)
+                        .padding(.bottom, PocketIonSpacing.s12)
                 }
             }
         } else {
@@ -266,7 +266,7 @@ public struct ImplementationPlanReviewViewController: View {
     /// What is known of the plan stays readable around the card that says why its words aren't here.
     private func planWithoutText(_ livePlan: ArtifactSnapshot, _ content: PageContent) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
                 versionLine(for: livePlan)
                     .padding(.horizontal, PocketIonSpacing.s20)
                 stateCard(content)
@@ -297,19 +297,19 @@ public struct ImplementationPlanReviewViewController: View {
             headerFooterFingerprint: fingerprint,
             header: {
                 versionLine(for: livePlan)
-                    .padding(.bottom, PocketIonSpacing.s14)
+                    .padding(.bottom, PocketIonSpacing.s12)
             },
             footer: {
                 if hasComments {
                     planCommentsSection
-                        .padding(.top, PocketIonSpacing.s14)
+                        .padding(.top, PocketIonSpacing.s12)
                 }
             }
         )
     }
 
     private var planCommentsSection: some View {
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
             PocketIonSectionEyebrow(
                 lang.t("Comments · \(store.planComments.count)", "评论 · \(store.planComments.count)")
             )

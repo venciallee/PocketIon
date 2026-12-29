@@ -224,76 +224,6 @@ fun StatusDot(
 }
 
 /**
- * Monospace `+additions -deletions` diff counter badge rendered in locked v2 Emerald & Coral hues.
- */
-@Composable
-fun DiffCounterBadge(
-    additions: Int,
-    deletions: Int,
-    modifier: Modifier = Modifier,
-    showBackground: Boolean = true,
-    onClick: (() -> Unit)? = null,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-    val content: @Composable () -> Unit = {
-        Row(
-            modifier = Modifier.padding(
-                horizontal = if (showBackground) spacing.s10 else 0.dp,
-                vertical = if (showBackground) spacing.s6 else 0.dp,
-            ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.s6),
-        ) {
-            Text(
-                text = "+${additions.coerceAtLeast(0)}",
-                style = style.typography.monoEmphasis,
-                color = colors.diffAdditionText,
-                maxLines = 1,
-                softWrap = false,
-            )
-            Text(
-                text = "-${deletions.coerceAtLeast(0)}",
-                style = style.typography.monoEmphasis,
-                color = colors.diffDeletionText,
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
-    }
-
-    if (!showBackground && onClick == null) {
-        Box(modifier = modifier) { content() }
-        return
-    }
-
-    val shape = RoundedCornerShape(style.radii.capsule)
-    val bg = if (showBackground) colors.surfacePill else Color.Transparent
-    val border = if (showBackground) BorderStroke(style.metrics.dividerThickness, colors.cardBorder) else null
-    if (onClick != null) {
-        Surface(
-            onClick = onClick,
-            modifier = modifier,
-            shape = shape,
-            color = bg,
-            border = border,
-        ) {
-            content()
-        }
-    } else {
-        Surface(
-            modifier = modifier,
-            shape = shape,
-            color = bg,
-            border = border,
-        ) {
-            content()
-        }
-    }
-}
-
-/**
  * Segmented step progress bar aligned with Board 002, Board 051, Board 154, and Android 16 Live Updates.
  * Pulses the active running segment (`60% ↔ 100%` over `1600ms` ease-in-out) unless Reduce Motion is active.
  */
@@ -347,202 +277,6 @@ fun SevenSegmentProgressBar(
                     .height(segmentHeight)
                     .clip(RoundedCornerShape(style.radii.full))
                     .background(segmentColor),
-            )
-        }
-    }
-}
-
-/**
- * Tracked section header label (`PINNED`, `PROJECTS`, `SCHEDULED`, `THIS PROJECT`).
- */
-@Composable
-fun SectionHeaderLabel(
-    title: String,
-    modifier: Modifier = Modifier,
-    count: Int? = null,
-    trailingContent: (@Composable RowScope.() -> Unit)? = null,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
-    ) {
-        Text(
-            text = title.uppercase(),
-            style = style.typography.sectionCaption,
-            color = colors.inkMuted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (count != null) {
-            Text(
-                text = count.toString(),
-                style = style.typography.monoCompact,
-                color = colors.inkMuted,
-                maxLines = 1,
-            )
-        }
-        Spacer(modifier = Modifier.weight(1f))
-        if (trailingContent != null) {
-            trailingContent()
-        }
-    }
-}
-
-/**
- * Rounded Antigravity filter/metadata/action pill chip honoring 48dp interactive target rules.
- */
-@Composable
-fun AntigravityChip(
-    label: String,
-    modifier: Modifier = Modifier,
-    selected: Boolean = false,
-    leadingIcon: ImageVector? = null,
-    leadingDotColor: Color? = null,
-    badgeCount: Int? = null,
-    containerColor: Color? = null,
-    contentColor: Color? = null,
-    borderColor: Color? = null,
-    onClick: (() -> Unit)? = null,
-) {
-    val colors = LocalAntigravityColors.current
-    val resolvedContainer = containerColor ?: if (selected) colors.pillActiveBackground else colors.surfacePill
-    val resolvedContent = contentColor ?: if (selected) colors.pillActiveForeground else colors.inkLabel
-    val resolvedBorder = borderColor ?: if (selected) Color.Transparent else colors.cardBorder
-    val shape = RoundedCornerShape(AntigravityDesignTokens.PillCornerRadius)
-
-    val inner: @Composable () -> Unit = {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (leadingDotColor != null) {
-                StatusDot(color = leadingDotColor, size = 7.dp)
-            }
-            if (leadingIcon != null) {
-                Icon(
-                    imageVector = leadingIcon,
-                    contentDescription = null,
-                    tint = resolvedContent,
-                    modifier = Modifier.size(15.dp),
-                )
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = resolvedContent,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (badgeCount != null && badgeCount > 0) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(100.dp))
-                        .background(
-                            if (selected) resolvedContent.copy(alpha = 0.16f) else colors.surfaceElevated,
-                        )
-                        .padding(horizontal = 6.dp, vertical = 1.dp),
-                ) {
-                    Text(
-                        text = badgeCount.toString(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = resolvedContent,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
-    }
-
-    if (onClick != null) {
-        Surface(
-            onClick = onClick,
-            modifier = modifier,
-            shape = shape,
-            color = resolvedContainer,
-            border = if (resolvedBorder != Color.Transparent) BorderStroke(1.dp, resolvedBorder) else null,
-        ) {
-            inner()
-        }
-    } else {
-        Surface(
-            modifier = modifier,
-            shape = shape,
-            color = resolvedContainer,
-            border = if (resolvedBorder != Color.Transparent) BorderStroke(1.dp, resolvedBorder) else null,
-        ) {
-            inner()
-        }
-    }
-}
-
-/**
- * TopAppBar Host Switcher Pill (`UE01`) displaying active Mac/Cloud host name, live reachability dot,
- * and dropdown chevron with guaranteed >= 48dp minimum touch target.
- */
-@Composable
-fun HostSwitcherPill(
-    hostName: String,
-    isOnline: Boolean,
-    modifier: Modifier = Modifier,
-    isCloud: Boolean = false,
-    subtitle: String? = null,
-    onClick: () -> Unit = {},
-) {
-    val colors = LocalAntigravityColors.current
-    Surface(
-        onClick = onClick,
-        modifier = modifier.defaultMinSize(minHeight = AntigravityDesignTokens.MinTouchTarget),
-        shape = RoundedCornerShape(AntigravityDesignTokens.PillCornerRadius),
-        color = colors.surfacePill,
-        border = BorderStroke(1.dp, colors.cardBorder),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            StatusDot(
-                color = if (isOnline) colors.statusDone else colors.statusWaiting,
-                size = 8.dp,
-                glow = isOnline,
-            )
-            Icon(
-                imageVector = if (isCloud) SolidGlyphs.Cloud else SolidGlyphs.Laptop,
-                contentDescription = null,
-                tint = colors.inkSecondary,
-                modifier = Modifier.size(16.dp),
-            )
-            Column(
-                modifier = Modifier.widthIn(max = 176.dp),
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Text(
-                    text = hostName,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = colors.inkReading,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (!subtitle.isNullOrBlank()) {
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.inkMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            Icon(
-                imageVector = LineGlyphs.ChevronDown,
-                contentDescription = UeWords.switchComputer(LocalAppLanguage.current),
-                tint = colors.inkSecondary,
-                modifier = Modifier.size(18.dp),
             )
         }
     }
@@ -664,11 +398,14 @@ private fun MarkdownBlockItem(
     onLinkClick: (String, String?) -> Unit,
     isBlockquote: Boolean = false,
 ) {
-    val colors = LocalAntigravityColors.current
+    val pocketIon = LocalPocketIonStyle.current
+    val colors = pocketIon.colors
+    val spacing = pocketIon.spacing
+    val radii = pocketIon.radii
     val bodyStyle = if (isBlockquote) {
-        MaterialTheme.typography.bodyLarge.copy(fontSize = 14.5.sp, lineHeight = 22.sp)
+        pocketIon.typography.bodyMedium
     } else {
-        MaterialTheme.typography.bodyLarge
+        pocketIon.typography.bodyLarge
     }
     val bodyColor = if (isBlockquote) colors.inkLabel else colors.inkReading
     val inlineCodeSize = scaledInlineCodeFontSize(bodyStyle)
@@ -676,18 +413,18 @@ private fun MarkdownBlockItem(
         is MarkdownBlock.Frontmatter -> {
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(spacing.s6),
+                verticalArrangement = Arrangement.spacedBy(spacing.s6),
             ) {
                 block.entries.forEach { entry ->
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(radii.sm8),
                         color = colors.surfacePill,
                         border = BorderStroke(1.dp, colors.cardBorder),
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = spacing.s8, vertical = spacing.s4),
+                            horizontalArrangement = Arrangement.spacedBy(spacing.s4),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
@@ -751,7 +488,7 @@ private fun MarkdownBlockItem(
                     .fillMaxWidth()
                     .padding(start = indentDp),
                 verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(spacing.s8),
             ) {
                 when (val marker = block.marker) {
                     MarkdownListMarker.Bullet -> {
@@ -793,7 +530,7 @@ private fun MarkdownBlockItem(
                                 else -> colors.inkSecondary
                             },
                             modifier = Modifier
-                                .padding(top = 3.dp)
+                                .padding(top = spacing.s2)
                                 .size(18.dp),
                         )
                     }
@@ -820,7 +557,7 @@ private fun MarkdownBlockItem(
                 }
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(radii.codeBlock),
                     color = accent.copy(alpha = if (colors.isDark) 0.11f else 0.08f),
                     border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
                 ) {
@@ -835,12 +572,12 @@ private fun MarkdownBlockItem(
                                     cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
                                 )
                             }
-                            .padding(start = 14.dp, top = 10.dp, end = 12.dp, bottom = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                            .padding(start = spacing.s16, top = spacing.s12, end = spacing.s12, bottom = spacing.s12),
+                        verticalArrangement = Arrangement.spacedBy(spacing.s6),
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(spacing.s6),
                         ) {
                             Icon(
                                 imageVector = alert.semanticIcon.toMaterialIcon(),
@@ -875,7 +612,7 @@ private fun MarkdownBlockItem(
                                 cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx()),
                             )
                         }
-                        .padding(start = 13.dp, top = 2.dp, bottom = 2.dp),
+                        .padding(start = spacing.s12, top = spacing.s2, bottom = spacing.s2),
                 ) {
                     MarkdownBlockList(
                         blocks = block.blocks,
@@ -895,7 +632,7 @@ private fun MarkdownBlockItem(
 
         is MarkdownBlock.ThematicBreak -> {
             HorizontalDivider(
-                modifier = Modifier.padding(vertical = 4.dp),
+                modifier = Modifier.padding(vertical = spacing.s4),
                 thickness = 1.dp,
                 color = colors.subtleDivider,
             )
@@ -904,7 +641,7 @@ private fun MarkdownBlockItem(
         is MarkdownBlock.MathBlock -> {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(radii.codeBlock),
                 color = colors.surfaceCodeBlock,
                 border = BorderStroke(1.dp, colors.cardBorder),
             ) {
@@ -912,7 +649,7 @@ private fun MarkdownBlockItem(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        .padding(horizontal = spacing.s16, vertical = spacing.s12),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -949,13 +686,13 @@ private fun MarkdownBlockItem(
         is MarkdownBlock.PluginCard -> {
             AntigravitySurfaceCard(
                 containerColor = colors.surfaceCard,
-                cornerRadius = 14.dp,
-                contentPadding = PaddingValues(12.dp),
+                cornerRadius = radii.codeBlock,
+                contentPadding = PaddingValues(spacing.s12),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                 ) {
                     Icon(
                         imageVector = SolidGlyphs.Puzzle,
@@ -1000,7 +737,7 @@ private fun MarkdownBlockItem(
             val summaryText = buildInlineAnnotatedString(block.summary, colors, onLinkClick)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(radii.codeBlock),
                 color = colors.surfaceSubtleBox,
                 border = BorderStroke(1.dp, colors.cardBorder),
             ) {
@@ -1010,9 +747,9 @@ private fun MarkdownBlockItem(
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = AntigravityDesignTokens.MinTouchTarget)
                             .clickable { expanded = !expanded }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(horizontal = spacing.s12, vertical = spacing.s12),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                     ) {
                         Icon(
                             imageVector = if (expanded) LineGlyphs.ChevronUp else LineGlyphs.ChevronDown,
@@ -1029,7 +766,7 @@ private fun MarkdownBlockItem(
                     }
                     if (expanded && block.blocks.isNotEmpty()) {
                         HorizontalDivider(color = colors.subtleDivider)
-                        Box(modifier = Modifier.padding(12.dp)) {
+                        Box(modifier = Modifier.padding(spacing.s12)) {
                             MarkdownBlockList(
                                 blocks = block.blocks,
                                 onLinkClick = onLinkClick,
@@ -1045,14 +782,14 @@ private fun MarkdownBlockItem(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(spacing.s8),
             ) {
                 block.slides.forEach { slideBlocks ->
                     AntigravitySurfaceCard(
                         modifier = Modifier.widthIn(min = 240.dp, max = 320.dp),
                         containerColor = colors.surfaceSubtleBox,
-                        cornerRadius = 14.dp,
-                        contentPadding = PaddingValues(12.dp),
+                        cornerRadius = radii.codeBlock,
+                        contentPadding = PaddingValues(spacing.s12),
                     ) {
                         MarkdownBlockList(
                             blocks = slideBlocks,
@@ -1070,13 +807,13 @@ private fun MarkdownBlockItem(
         is MarkdownBlock.FootnoteSection -> {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(spacing.s6),
             ) {
                 HorizontalDivider(color = colors.subtleDivider)
                 block.items.forEach { item ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(spacing.s6),
                         verticalAlignment = Alignment.Top,
                     ) {
                         Text(
@@ -1102,10 +839,12 @@ private fun CodeBlockCard(
     language: String?,
     code: String,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(style.radii.codeBlock),
         color = colors.surfaceCodeBlock,
         border = BorderStroke(1.dp, colors.cardBorder),
     ) {
@@ -1114,9 +853,9 @@ private fun CodeBlockCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(colors.surfaceElevated.copy(alpha = 0.55f))
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                    .padding(horizontal = spacing.s12, vertical = spacing.s6),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(spacing.s6),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Code,
@@ -1135,7 +874,7 @@ private fun CodeBlockCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(12.dp),
+                    .padding(spacing.s12),
             ) {
                 Text(
                     text = code.trimEnd('\n'),
@@ -1160,7 +899,9 @@ private fun MarkdownTableCard(
     table: MarkdownBlock.Table,
     onLinkClick: (String, String?) -> Unit,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
     val density = LocalDensity.current
     val textMeasurer = rememberTextMeasurer()
     val columnCount = maxOf(
@@ -1168,17 +909,12 @@ private fun MarkdownTableCard(
         table.rows.maxOfOrNull { it.size } ?: 0,
     ).coerceAtLeast(1)
 
-    val headerStyle = MaterialTheme.typography.titleSmall.copy(
-        fontSize = 13.5.sp,
-        lineHeight = 19.sp,
+    val headerStyle = style.typography.titleSmall.copy(
         fontWeight = FontWeight.SemiBold,
     )
-    val cellStyle = MaterialTheme.typography.bodyMedium.copy(
-        fontSize = 13.5.sp,
-        lineHeight = 20.sp,
-    )
+    val cellStyle = style.typography.bodyMedium
     val tableCodeFontSize = 11.8.sp
-    val cellHorizontalPadding = 12.dp
+    val cellHorizontalPadding = spacing.s12
     val minColContentWidth = 36.dp
     val maxColContentWidth = 260.dp
 
@@ -1209,7 +945,7 @@ private fun MarkdownTableCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("markdown-table-card"),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(style.radii.codeBlock),
         color = colors.surfaceCard,
         border = BorderStroke(1.dp, colors.cardBorder),
     ) {
@@ -1288,7 +1024,7 @@ private fun MarkdownTableCard(
                             modifier = Modifier
                                 .width(totalTableWidth)
                                 .background(colors.surfaceElevated)
-                                .padding(vertical = 9.dp)
+                                .padding(vertical = spacing.s8)
                                 .testTag("markdown-table-header"),
                             verticalAlignment = Alignment.Top,
                         ) {
@@ -1324,7 +1060,7 @@ private fun MarkdownTableCard(
                             modifier = Modifier
                                 .width(totalTableWidth)
                                 .background(rowBg)
-                                .padding(vertical = 8.dp)
+                                .padding(vertical = spacing.s8)
                                 .testTag("markdown-table-row-$rowIndex"),
                             verticalAlignment = Alignment.Top,
                         ) {
@@ -1767,7 +1503,7 @@ private fun AnnotatedString.Builder.appendMarkdownInlines(
                 withStyle(
                     SpanStyle(
                         baselineShift = BaselineShift.Superscript,
-                        fontSize = 11.sp,
+                        fontSize = AntigravityDesignTokens.TypographyScale.labelSmall.fontSize,
                     ),
                 ) {
                     append(inline.value)
@@ -1778,7 +1514,7 @@ private fun AnnotatedString.Builder.appendMarkdownInlines(
                 withStyle(
                     SpanStyle(
                         baselineShift = BaselineShift.Subscript,
-                        fontSize = 11.sp,
+                        fontSize = AntigravityDesignTokens.TypographyScale.labelSmall.fontSize,
                     ),
                 ) {
                     append(inline.value)
@@ -1791,7 +1527,7 @@ private fun AnnotatedString.Builder.appendMarkdownInlines(
                     withStyle(
                         SpanStyle(
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
+                            fontSize = AntigravityDesignTokens.TypographyScale.mono12.fontSize,
                             fontWeight = FontWeight.Medium,
                             color = colors.inkKbd,
                         ),
@@ -1862,7 +1598,7 @@ private fun AnnotatedString.Builder.appendMarkdownInlines(
                 withStyle(
                     SpanStyle(
                         baselineShift = BaselineShift.Superscript,
-                        fontSize = 11.sp,
+                        fontSize = AntigravityDesignTokens.TypographyScale.labelSmall.fontSize,
                         color = colors.accentPeriwinkle,
                         fontWeight = FontWeight.SemiBold,
                     ),
@@ -1915,7 +1651,7 @@ fun AntigravityFloatingLoadingPill(
         shadowElevation = if (style.profile.supportsSurfaceBlur) spacing.s6 else spacing.s4,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = if (showsTitle) spacing.s14 else spacing.s8),
+            modifier = Modifier.padding(horizontal = if (showsTitle) spacing.s16 else spacing.s8),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s8),
         ) {
@@ -1928,7 +1664,7 @@ fun AntigravityFloatingLoadingPill(
             if (showsTitle) {
                 Text(
                     text = title,
-                    style = style.typography.secondary.copy(fontWeight = FontWeight.Medium),
+                    style = style.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                     color = colors.inkBody,
                     maxLines = 1,
                     softWrap = false,
@@ -1949,7 +1685,7 @@ fun AntigravityFloatingLoadingPill(
                 ) {
                     Text(
                         text = UeWords.retry(LocalAppLanguage.current),
-                        style = style.typography.secondary.copy(fontWeight = FontWeight.SemiBold),
+                        style = style.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         color = colors.slotIonBlueText,
                         maxLines = 1,
                     )

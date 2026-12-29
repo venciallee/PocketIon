@@ -218,7 +218,7 @@ class PartsButtonsTest {
             }
         }
         composeRule.onNodeWithTag("drawn-MEDIUM_56").assertHeightIsEqualTo(height.buttonMediumHeight)
-        composeRule.onNodeWithTag("drawn-REGULAR_48").assertHeightIsEqualTo(height.ctaHeight)
+        composeRule.onNodeWithTag("drawn-REGULAR_48").assertHeightIsEqualTo(height.minTouchTarget)
         composeRule.onNodeWithTag("drawn-SMALL_40").assertHeightIsEqualTo(height.buttonSmallHeight)
             .assertTouchHeightIsEqualTo(height.minTouchTarget)
         button.assertTouchHeightIsEqualTo(height.minTouchTarget)
@@ -256,7 +256,7 @@ class PartsButtonsTest {
         val fill = AntigravityDesignTokens.extendedColors(darkTheme = false).monochromeCtaBackground.toArgb()
         for ((size, height) in listOf(
             PocketIonButtonSize.MEDIUM_56 to AntigravityDesignTokens.Metrics.buttonMediumHeight,
-            PocketIonButtonSize.REGULAR_48 to AntigravityDesignTokens.Metrics.ctaHeight,
+            PocketIonButtonSize.REGULAR_48 to AntigravityDesignTokens.Metrics.minTouchTarget,
             PocketIonButtonSize.SMALL_40 to AntigravityDesignTokens.Metrics.buttonSmallHeight,
         )) {
             val place = composeRule.onNodeWithTag("two-lines-$size").fetchSemanticsNode().boundsInRoot

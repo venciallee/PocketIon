@@ -444,7 +444,7 @@ fun ProjectRulesAndSkillsScreen(
                             }
 
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(spacing.s14),
+                                horizontalArrangement = Arrangement.spacedBy(spacing.s12),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 TokenLegendItem(color = colors.slotViolet, label = tr("Rules", "规则"))

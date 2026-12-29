@@ -213,7 +213,7 @@
     {
       "id": "UE13_LIVE_ACTIVITY_SPEC",
       "title": "Android 16 Live Update Notification Shade (ProgressStyle, Biometric Approval & Multi-Agent)",
-      "androidReferencePng": "docs/ue/android/v2-and-live-updates.png",
+      "androidReferencePng": "docs/ue/android/v2-and-live-needs.png",
       "iosReferencePng": "docs/ue/system/v2-live-activity.png",
       "composeScreen": "AndroidLiveUpdatesSpecGallery",
       "requiredTestTags": [

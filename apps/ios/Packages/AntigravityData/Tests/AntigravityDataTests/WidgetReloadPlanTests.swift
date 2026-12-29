@@ -85,4 +85,81 @@ struct WidgetReloadPlanTests {
         #expect(isDue(one, after: one, at: now.addingTimeInterval(60)))
         #expect(isDue(one, after: one, at: now.addingTimeInterval(-3600)), "The clock was set back")
     }
+
+    @Test("Off-main writer never runs on the main thread, collapses bursts to latest, and preserves reload flags")
+    func latestWinsAsyncWriterCoalescesAndPreservesFlags() async {
+        final class Recorder: @unchecked Sendable {
+            private let lock = NSLock()
+            var entries: [(value: Int, flag: Bool, isMainThread: Bool)] = []
+            private var firstStartedContinuation: CheckedContinuation<Void, Never>?
+            private var firstDidStart = false
+            let allowFirstToFinish = DispatchSemaphore(value: 0)
+
+            func waitForFirstStart() async {
+                await withCheckedContinuation { continuation in
+                    lock.lock()
+                    if firstDidStart {
+                        lock.unlock()
+                        continuation.resume()
+                        return
+                    }
+                    firstStartedContinuation = continuation
+                    lock.unlock()
+                }
+            }
+
+            func record(value: Int, flag: Bool) {
+                let onMain = Thread.isMainThread
+                lock.lock()
+                let isFirst = entries.isEmpty
+                entries.append((value, flag, onMain))
+                let waiter: CheckedContinuation<Void, Never>?
+                if isFirst {
+                    firstDidStart = true
+                    waiter = firstStartedContinuation
+                    firstStartedContinuation = nil
+                } else {
+                    waiter = nil
+                }
+                lock.unlock()
+                waiter?.resume()
+                if isFirst {
+                    allowFirstToFinish.wait()
+                }
+            }
+
+            func snapshot() -> [(value: Int, flag: Bool, isMainThread: Bool)] {
+                lock.lock()
+                defer { lock.unlock() }
+                return entries
+            }
+        }
+
+        let recorder = Recorder()
+        let writer = LatestWinsAsyncWriter<Int>(label: "test.latest-wins.writer") { value, flag in
+            recorder.record(value: value, flag: flag)
+        }
+
+        // First write begins on background queue and blocks inside `record`.
+        writer.enqueue(1, flag: false)
+        await recorder.waitForFirstStart()
+
+        // Rapid burst while write #1 is blocked: value 2 carries flag=true, values 3 and 4 carry flag=false.
+        // Only latest value (4) should be written next, and flag=true from value 2 must be preserved.
+        writer.enqueue(2, flag: true)
+        writer.enqueue(3, flag: false)
+        writer.enqueue(4, flag: false)
+
+        recorder.allowFirstToFinish.signal()
+        await writer.drainAll()
+
+        let entries = recorder.snapshot()
+        #expect(entries.count == 2)
+        #expect(entries[0].value == 1)
+        #expect(entries[0].flag == false)
+        #expect(entries[0].isMainThread == false)
+        #expect(entries[1].value == 4)
+        #expect(entries[1].flag == true)
+        #expect(entries[1].isMainThread == false)
+    }
 }

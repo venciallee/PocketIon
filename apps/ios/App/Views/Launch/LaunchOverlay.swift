@@ -148,11 +148,17 @@ final class LaunchPictureView: UIView {
         }
     }
 
+    private static let waitingRingBox = ceil(LaunchPicture.markSize + LaunchPicture.ringLine * 4)
+
     override func layoutSubviews() {
         super.layoutSubviews()
         guard bounds.width > 0, !isOpening else { return }
         withoutAnimation {
-            for layer in [hole, cover, ring] { layer.frame = bounds }
+            for layer in [hole, cover] { layer.frame = bounds }
+            let box = Self.waitingRingBox
+            ring.transform = CATransform3DIdentity
+            ring.bounds = CGRect(x: 0, y: 0, width: box, height: box)
+            ring.position = middle
             arc.frame = ring.bounds
             let size = LaunchPicture.wordsSize
             let safeBottom = window?.safeAreaInsets.bottom ?? safeAreaInsets.bottom
@@ -167,11 +173,22 @@ final class LaunchPictureView: UIView {
             prompt.position = middle
             prompt.path = AntigravityBrandPrompt().path(in: markBounds).cgPath
             let still = still
-            arc.path = path(still, 0)
+            arc.path = waitingPath(center: CGPoint(x: box / 2, y: box / 2))
             arc.lineWidth = still.line(0)
-            (ring.startPoint, ring.endPoint) = still.axis(0, size: bounds.size)
+            (ring.startPoint, ring.endPoint) = still.axis(0, size: ring.bounds.size)
         }
         if isTurning { turn() }
+    }
+
+    private func waitingPath(center: CGPoint) -> CGPath {
+        let path = CGMutablePath()
+        path.addRelativeArc(
+            center: center,
+            radius: LaunchPicture.ringRadius,
+            startAngle: LaunchPlan.ringStart * .pi / 180,
+            delta: LaunchPlan.ringSweep * .pi / 180
+        )
+        return path
     }
 
     private var still: LaunchRing {
@@ -292,11 +309,14 @@ final class LaunchPictureView: UIView {
     }
 
     /// The ring turns and its mark is pressed until it goes, the computer's ion in its gap.
+    /// Uses GPU layer transform (`rotation.z` + `scale`) on a compact bounding box instead of re-rasterizing
+    /// a full-screen `CAShapeLayer` mask path every frame.
     private func turn() {
         let still = still
         let middle = middle
         play(from: 0, to: Self.waitingLength) { move in
-            drawRing(still, move)
+            move(ring, "transform.rotation.z") { still.turn($0) * .pi / 180 }
+            move(ring, "transform.scale") { LaunchPlan.press($0, startsAfter: still.startsAfter) }
             move(ions[0], "position") { time in
                 let ion = still.waitingIon(time)
                 return CGPoint(x: middle.x + ion.x, y: middle.y + ion.y)
@@ -316,6 +336,11 @@ final class LaunchPictureView: UIView {
         // The app's own appearance reaches the window only after the first picture.
         let clear = LaunchPlan.holeClear(sameAppearance: phone.userInterfaceStyle == traitCollection.userInterfaceStyle)
         withoutAnimation {
+            ring.removeAnimation(forKey: "transform.rotation.z")
+            ring.removeAnimation(forKey: "transform.scale")
+            ring.transform = CATransform3DIdentity
+            ring.frame = bounds
+            arc.frame = ring.bounds
             hole.locations = [0, NSNumber(value: clear), NSNumber(value: Self.holeOpaque), 1]
             hole.isHidden = false
             for (number, layer) in ions.enumerated() {

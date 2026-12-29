@@ -86,7 +86,7 @@ TOKENS: dict[str, dict[str, tuple[str, ...]]] = {
         + ("amberDark", "amberLightSwatch", "amberLightText", "emeraldDark", "emeraldLightSwatch", "emeraldLightText")
         + ("coralDarkSwatch", "coralDarkGlyph", "coralLightSwatch", "coralLightText"),
         "PocketIonSpacing": ("screenHorizontalPadding", "rowLeadingInset", "rowTrailingInset", "rowLeadToTextGap", "sectionGap", "rowLeadSlotWidth", "listRowHeightSingle", "listRowHeightSubtitle", "streamCardMinHeight"),
-        "PocketIonRadii": ("card", "groupInSheet", "codeBlock", "inlineChip", "sheet"),
+        "PocketIonRadii": ("card", "codeBlock", "inlineChip", "sheet"),
         "IconSize": ("inline", "badge", "row", "toolbar"),
         "Button": ("fullWidthHeight", "regularHeight", "compactHeight"),
         "Composer": ("pillHeight", "pillCornerRadius", "button", "inset", "gap", "textInset"),

@@ -2927,6 +2927,63 @@ class CloudRelayAuthAndSyncRegressionTest {
             assertEquals(24, directSync.summaries.count { it.isPinned }, "Direct host must recover all 24 pinned items")
             assertEquals(listOf("direct-mac-01"), directSync.effectiveAuthoritativeSummaryInstanceUuids())
             directClient.close()
+
+            // 6. Multi-frame Jetbox snapshot where full 100-entry frames contain mostly/all hidden run_workflow rows
+            //    must NOT falsely trigger <100 tail settlement or drop hidden-only frames.
+            fun hiddenWorkflowEntryJson(id: String): String =
+                """"$id":{"summary":"Workflow prompt","stepCount":4,"status":"CASCADE_RUN_STATUS_IDLE","lastModifiedTime":"2026-12-27T15:45:00Z","trajectoryMetadata":{"sourceMetadata":{"hideFromConversationList":true},"interactionMode":"INTERACTION_MODE_NON_INTERACTIVE"}}"""
+            fun visibleChatEntryJson(id: String, title: String): String =
+                """"$id":{"summary":"$title","stepCount":5,"status":"CASCADE_RUN_STATUS_IDLE","lastModifiedTime":"2026-12-27T16:00:00Z","workspaces":[{"workspaceFolderAbsoluteUri":"file:///Users/dev/sample-svc"}]}"""
+
+            val wfFrame0Entries = (1..5).map { visibleChatEntryJson("vis-f0-$it", "Visible F0 $it") } +
+                (1..95).map { hiddenWorkflowEntryJson("wf-f0-$it") }
+            val wfFrame1Entries = (1..100).map { hiddenWorkflowEntryJson("wf-f1-$it") }
+            val wfFrame2Entries = (1..4).map { visibleChatEntryJson("vis-f2-$it", "Visible F2 $it") }
+            val wfStreamBytes = ConnectEnvelope.encode("""{"updates":{${wfFrame0Entries.joinToString(",")}}}""".encodeToByteArray()) +
+                ConnectEnvelope.encode("""{"updates":{${wfFrame1Entries.joinToString(",")}}}""".encodeToByteArray()) +
+                ConnectEnvelope.encode("""{"updates":{${wfFrame2Entries.joinToString(",")}}}""".encodeToByteArray()) +
+                endFrame
+
+            val wfDirectEngine = MockEngine { request ->
+                val path = request.url.encodedPath
+                when {
+                    path.endsWith("/GetWorkspaceInfos") -> respond(
+                        content = """{"workspaceInfos":[{"workspaceUri":"file:///Users/dev/sample-svc"}]}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.endsWith("/GetAllCascadeTrajectories") -> respond(
+                        content = """{"trajectorySummaries":{${visibleChatEntryJson("vis-f0-1", "Visible F0 1")},${hiddenWorkflowEntryJson("wf-f0-1")}}}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.endsWith("/JetboxSubscribeToSummaries") -> respond(
+                        content = wfStreamBytes,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/connect+json"),
+                    )
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            }
+            val wfDirectClient = AntigravityKmpRpcClient(
+                host = RemoteHostInstance(
+                    instanceId = "direct-mac-wf",
+                    hostname = "dev-workstation-wf",
+                    channel = RemoteConnectionChannel.DIRECT_HOST,
+                    endpointUrl = "http://127.0.0.1:41998",
+                ),
+                csrfToken = "test-csrf",
+                httpClientOverride = HttpClient(wfDirectEngine),
+            )
+            val wfSync = wfDirectClient.fetchFederatedWorkspacesAndSummaries(
+                includeLocal = true,
+                includeCloud = false,
+                includeJetboxSnapshot = true,
+            )
+            assertEquals(9, wfSync.summaries.size, "Must collect visible summaries across frames even past 100%-hidden middle frames")
+            assertEquals(195, wfSync.hiddenCascadeIds.size, "Must propagate all 195 hidden workflow IDs for stale cache eviction")
+            assertEquals(listOf("direct-mac-wf"), wfSync.effectiveAuthoritativeSummaryInstanceUuids())
+            wfDirectClient.close()
         }
     }
 

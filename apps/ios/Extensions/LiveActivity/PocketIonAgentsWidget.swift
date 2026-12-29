@@ -396,7 +396,7 @@ struct PocketIonAgentsWidgetView: View {
                 .lineLimit(1)
             }
         }
-        .padding(PocketIonSpacing.s14)
+        .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
@@ -457,7 +457,7 @@ struct PocketIonAgentsWidgetView: View {
 
             if topItems.isEmpty {
                 Spacer(minLength: 0)
-                HStack(spacing: PocketIonSpacing.s10) {
+                HStack(spacing: 10) {
                     PocketIonLiveStatusMark(
                         phase: .running,
                         size: 22,
@@ -478,7 +478,7 @@ struct PocketIonAgentsWidgetView: View {
                         let destination = URL(string: "pocketion://cascade/\(item.id)") ?? URL(string: "pocketion://home")!
                         let rowOffline = isOffline && !item.isCloud
                         Link(destination: destination) {
-                            HStack(spacing: PocketIonSpacing.s10) {
+                            HStack(spacing: 10) {
                                 PocketIonLiveStatusMark(
                                     phase: item.phase,
                                     size: 20,
@@ -506,7 +506,7 @@ struct PocketIonAgentsWidgetView: View {
                 }
             }
         }
-        .padding(PocketIonSpacing.s14)
+        .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 

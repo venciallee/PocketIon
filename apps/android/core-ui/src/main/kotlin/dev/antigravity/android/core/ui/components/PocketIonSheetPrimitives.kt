@@ -68,7 +68,7 @@ fun PocketIonFloatingMenuRow(
             )
             .padding(horizontal = spacing.s16, vertical = spacing.s8),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(spacing.s14),
+        horizontalArrangement = Arrangement.spacedBy(spacing.androidRowLeadToTextGap),
     ) {
         if (leadingIcon != null) {
             Icon(
@@ -94,7 +94,7 @@ fun PocketIonFloatingMenuRow(
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
-                    style = style.typography.secondary,
+                    style = style.typography.rowSubtitle,
                     color = colors.inkSecondary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,

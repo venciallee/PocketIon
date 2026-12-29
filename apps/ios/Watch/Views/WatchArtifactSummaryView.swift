@@ -129,11 +129,7 @@ private struct WatchArtifactSummaryContentView: View {
             bottomDock: {
                 if artifact.primaryAction == .proceed {
                     if link.isBlockedForApproval {
-                        WatchLockedApprovalDock(
-                            linkState: link,
-                            buttonTitle: "Proceed",
-                            accessibilityId: "watch.artifact.proceed"
-                        )
+                        WatchLockedApprovalDock(linkState: link)
                     } else {
                         WatchButton(
                             isProceeded ? "Proceeding" : "Proceed",

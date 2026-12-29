@@ -33,9 +33,9 @@ struct InChatAutomationCardView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
             // Header: violet clock badge · title + schedule · state pill
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .top, spacing: PocketIonSpacing.s12) {
                 AntigravityIconBadge(systemName: "clock.fill", slot: .violet)
 
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
@@ -74,11 +74,11 @@ struct InChatAutomationCardView: View {
                 .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
 
             actionRow
-                .padding(.top, 2)
+                .padding(.top, PocketIonSpacing.s2)
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 14)
-        .padding(.bottom, 12)
+        .padding(.horizontal, PocketIonSpacing.s16)
+        .padding(.top, PocketIonSpacing.s16)
+        .padding(.bottom, PocketIonSpacing.s12)
         .background(AntigravityTheme.surfaceCard)
         .overlay(
             RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
@@ -108,12 +108,12 @@ struct InChatAutomationCardView: View {
             Text(lang.t("Off", "已关闭"))
                 .pocketIonFont(.footnoteSemibold, maxPointSize: PocketIonRowText.subtitle)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
-                .padding(.horizontal, 9)
+                .padding(.horizontal, PocketIonSpacing.s8)
                 .frame(minHeight: 24)
                 .background(AntigravityTheme.surfaceElevated)
                 .clipShape(Capsule())
         case .on:
-            HStack(spacing: 5) {
+            HStack(spacing: PocketIonSpacing.s4) {
                 Circle()
                     .fill(PocketIonAccentSlot.emerald.swatchColor)
                     .frame(width: 6, height: 6)
@@ -121,18 +121,18 @@ struct InChatAutomationCardView: View {
             }
             .pocketIonFont(.footnoteSemibold, maxPointSize: PocketIonRowText.subtitle)
             .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
-            .padding(.horizontal, 9)
+            .padding(.horizontal, PocketIonSpacing.s8)
             .frame(minHeight: 24)
             .background(PocketIonAccentSlot.emerald.swatchColor.opacity(0.14))
             .clipShape(Capsule())
         case .starting, .running:
-            HStack(spacing: 5) {
+            HStack(spacing: PocketIonSpacing.s4) {
                 PocketIonRingSpinner(size: PocketIonSpec.Ring.inline, tint: AntigravityTheme.inkReading)
                 Text((visualState == .starting ? AutomationRunStatus.starting : .running).localizedTitle(for: lang))
             }
             .pocketIonFont(.footnoteSemibold, maxPointSize: PocketIonRowText.subtitle)
             .foregroundStyle(AntigravityTheme.inkReading)
-            .padding(.horizontal, 9)
+            .padding(.horizontal, PocketIonSpacing.s8)
             .frame(minHeight: 24)
             .background(AntigravityTheme.surfaceElevated)
             .clipShape(Capsule())
@@ -140,7 +140,7 @@ struct InChatAutomationCardView: View {
             Text(AutomationRunStatus.failed.localizedTitle(for: lang))
                 .pocketIonFont(.footnoteSemibold, maxPointSize: PocketIonRowText.subtitle)
                 .foregroundStyle(PocketIonAccentSlot.coral.textColor)
-                .padding(.horizontal, 9)
+                .padding(.horizontal, PocketIonSpacing.s8)
                 .frame(minHeight: 24)
                 .background(PocketIonAccentSlot.coral.swatchColor.opacity(0.14))
                 .clipShape(Capsule())
@@ -177,7 +177,7 @@ struct InChatAutomationCardView: View {
 
     @ViewBuilder
     private var actionRow: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: PocketIonSpacing.s8) {
             switch visualState {
             case .off:
                 PocketIonCapsuleButton(lang.t("Turn on", "开启"), size: .compact) {

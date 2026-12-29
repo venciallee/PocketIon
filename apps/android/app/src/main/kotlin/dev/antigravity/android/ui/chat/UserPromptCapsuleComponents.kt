@@ -370,7 +370,7 @@ internal fun UserPromptBubbleTextContent(
 
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(style.spacing.s6),
     ) {
         if (trimmedText.isNotEmpty()) {
             if (parsedPrompt.hasInlineCapsules) {

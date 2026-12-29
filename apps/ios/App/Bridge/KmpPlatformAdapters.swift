@@ -161,33 +161,6 @@ final class KmpWebKitCookieProvider: NSObject, AntigravityShared.SyncLiveCookieP
     }
 }
 
-/// Bridges iOS `NWPathMonitor` (`AntigravityData.NetworkPathObserver`) to KMP `NetworkReachabilityMonitoring`.
-final class KmpNetworkPathMonitorAdapter: NSObject, AntigravityShared.NetworkReachabilityMonitoring, @unchecked Sendable {
-    private let observer = AntigravityData.NetworkPathObserver()
-
-    func start(onChange: @escaping (AntigravityShared.NetworkReachabilityStatus) -> Void) {
-        let callbackBox = UncheckedCallbackBox(onChange)
-        observer.start { status in
-            switch status {
-            case .satisfied(let fingerprint, let isExpensive, let isConstrained):
-                callbackBox.invoke(
-                    KmpBridgeHelpers.shared.networkSatisfied(
-                        interfaceFingerprint: fingerprint,
-                        isExpensive: isExpensive,
-                        isConstrained: isConstrained
-                    )
-                )
-            case .unsatisfied:
-                callbackBox.invoke(KmpBridgeHelpers.shared.networkUnsatisfied())
-            }
-        }
-    }
-
-    func stop() {
-        observer.stop()
-    }
-}
-
 private final class UncheckedCallbackBox<T>: @unchecked Sendable {
     private let closure: (T) -> Void
     init(_ closure: @escaping (T) -> Void) {

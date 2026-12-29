@@ -289,7 +289,7 @@ private fun PocketIonCapsuleButtonCore(
 
     val visualHeight = when (size) {
         PocketIonButtonSize.MEDIUM_56 -> metrics.buttonMediumHeight
-        PocketIonButtonSize.REGULAR_48 -> metrics.ctaHeight
+        PocketIonButtonSize.REGULAR_48 -> metrics.minTouchTarget
         PocketIonButtonSize.SMALL_40 -> metrics.buttonSmallHeight
     }
     val sidePadding = horizontalPadding ?: when (size) {
@@ -310,7 +310,7 @@ private fun PocketIonCapsuleButtonCore(
     // Half as high as one line, so that a second line doesn't make the corners rounder.
     val cornerRadius = when (size) {
         PocketIonButtonSize.MEDIUM_56 -> style.radii.buttonMedium
-        PocketIonButtonSize.REGULAR_48 -> metrics.ctaHeight / 2
+        PocketIonButtonSize.REGULAR_48 -> metrics.minTouchTarget / 2
         PocketIonButtonSize.SMALL_40 -> style.radii.buttonSmall
     }
 
@@ -363,52 +363,6 @@ private fun PocketIonCapsuleButtonCore(
 }
 
 /**
- * Standardized two-button Approval CTA bar (Board 002, Board 051, `v2-ds-standard`):
- * - Leading tonal `Deny` capsule (`minWidth = 120dp`, `M 56`)
- * - Flexible primary monochrome `Allow` capsule (`weight(1f)`, `M 56`, optional biometric/shield icon)
- */
-@Composable
-fun PocketIonApprovalActionBar(
-    denyText: String,
-    allowText: String,
-    onDeny: () -> Unit,
-    onAllow: () -> Unit,
-    modifier: Modifier = Modifier,
-    allowIcon: ImageVector? = null,
-    enabled: Boolean = true,
-    isAllowLoading: Boolean = false,
-    allowContentDescription: String? = null,
-    /** Read aloud with Allow while the answer is on its way. Null: "Working". */
-    workingLabel: String? = null,
-) {
-    val style = LocalPocketIonStyle.current
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        PocketIonSecondaryButton(
-            text = denyText,
-            onClick = onDeny,
-            size = PocketIonButtonSize.MEDIUM_56,
-            enabled = enabled && !isAllowLoading,
-            modifier = Modifier.widthIn(min = style.metrics.buttonMediumDenyMinWidth),
-        )
-        PocketIonPrimaryButton(
-            text = allowText,
-            onClick = onAllow,
-            size = PocketIonButtonSize.MEDIUM_56,
-            enabled = enabled,
-            isLoading = isAllowLoading,
-            workingLabel = workingLabel,
-            leadingIcon = allowIcon,
-            contentDescription = allowContentDescription,
-            modifier = Modifier.weight(1f),
-        )
-    }
-}
-
-/**
  * Compact 7-slot semantic status pill / badge (e.g. `"High risk"`, `"Online"`, `"Queued · 2"`, Board 100).
  */
 @Composable
@@ -433,7 +387,7 @@ fun PocketIonStatusPill(
 
     val pillContent: @Composable () -> Unit = {
         Row(
-            modifier = Modifier.padding(horizontal = spacing.s10, vertical = spacing.s4),
+            modifier = Modifier.padding(horizontal = spacing.s12, vertical = spacing.s4),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s6),
         ) {
@@ -520,13 +474,13 @@ fun PocketIonFilterPill(
     ) {
         Box(
             modifier = Modifier
-                .height(metrics.filterPillHeight)
+                .defaultMinSize(minHeight = metrics.filterPillHeight)
                 .padding(horizontal = metrics.filterPillHorizontalPadding),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = displayText,
-                style = style.typography.eyebrow,
+                style = style.typography.labelLarge,
                 color = fgColor,
                 maxLines = 1,
                 softWrap = false,
@@ -570,7 +524,7 @@ fun PocketIonOutlinedChip(
     ) {
         Row(
             modifier = Modifier
-                .height(style.metrics.filterPillHeight)
+                .defaultMinSize(minHeight = style.metrics.filterPillHeight)
                 .padding(start = spacing.s8, end = if (showDropdownChevron) spacing.s8 else spacing.s12),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s6),
@@ -610,58 +564,6 @@ fun PocketIonOutlinedChip(
 }
 
 /**
- * Floating-layer glass control pill (`v2-ds-standard` + Board 002: `36dp` height, directional glass
- * gradient, 1dp crystal rim, top specular highlight, zero expensive RenderEffect blur).
- */
-@Composable
-fun PocketIonFloatingGlassPill(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    height: Dp = LocalPocketIonStyle.current.metrics.toolbarPillHeight,
-    horizontalPadding: Dp = LocalPocketIonStyle.current.metrics.glassPillHorizontalPadding,
-    contentDescription: String? = null,
-    content: @Composable RowScope.() -> Unit,
-) {
-    val style = LocalPocketIonStyle.current
-    val glass = style.glass
-    val shape = RoundedCornerShape(style.radii.capsule)
-
-    val bgBrush = Brush.verticalGradient(
-        colors = listOf(glass.controlTopFill, glass.controlBottomFill),
-    )
-    val specularBrush = Brush.verticalGradient(
-        colors = listOf(glass.controlSpecularTop, Color.Transparent),
-    )
-
-    Row(
-        modifier = modifier
-            .defaultMinSize(minHeight = height)
-            .clip(shape)
-            .background(bgBrush)
-            .border(style.metrics.glassBorderWidth, glass.controlBorder, shape)
-            .padding(0.5.dp)
-            .border(0.5.dp, specularBrush, shape)
-            .clickable(
-                interactionSource = null,
-                indication = ripple(),
-                role = Role.Button,
-                onClick = onClick,
-            )
-            .then(
-                if (contentDescription != null) {
-                    Modifier.semantics { this.contentDescription = contentDescription }
-                } else {
-                    Modifier
-                },
-            )
-            .padding(horizontal = horizontalPadding),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(style.spacing.s6),
-        content = content,
-    )
-}
-
-/**
  * Attachment chip inside the composer (Board 002 `30dp` glass-on-glass / Board 057 Android `32dp r8`
  * with leading MIT file icon or custom icon, monospace filename, and remove `×` action).
  */
@@ -687,7 +589,7 @@ fun PocketIonAttachmentChip(
     val height = if (useCapsuleShape) metrics.attachmentChipHeight else metrics.filterPillHeight
 
     Surface(
-        modifier = modifier.height(height),
+        modifier = modifier.defaultMinSize(minHeight = height),
         shape = shape,
         color = bgColor,
         border = BorderStroke(metrics.dividerThickness, borderColor),
@@ -730,79 +632,6 @@ fun PocketIonAttachmentChip(
                     modifier = Modifier.size(style.iconSizes.inline),
                 )
             }
-        }
-    }
-}
-
-/**
- * Lightweight Canvas RMS voice waveform (Board 159: `3dp` bars in primary `slotIonBlue`, trailing 7-bar
- * fade-out; collapses cleanly to a single smooth level meter bar when `LocalReducedMotion` is enabled).
- */
-@Composable
-fun PocketIonVoiceWaveform(
-    amplitudes: List<Float>,
-    modifier: Modifier = Modifier,
-    barColor: Color = LocalPocketIonStyle.current.colors.slotIonBlue,
-    trackColor: Color = LocalPocketIonStyle.current.colors.ringTrack,
-    height: Dp = LocalPocketIonStyle.current.spacing.s20,
-) {
-    val style = LocalPocketIonStyle.current
-    val reducedMotion = style.reducedMotion
-    val barWidth = AntigravityMotion.Voice.WaveformBarWidth
-    val barGap = AntigravityMotion.Voice.WaveformBarGap
-    val trailingFadeCount = AntigravityMotion.Voice.WAVEFORM_TRAILING_FADE_BARS
-
-    Canvas(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(height),
-    ) {
-        if (reducedMotion) {
-            val level = (amplitudes.lastOrNull() ?: 0.2f).coerceIn(0.08f, 1f)
-            val barH = size.height * 0.35f
-            val topY = (size.height - barH) / 2f
-            val corner = CornerRadius(barH / 2f, barH / 2f)
-            drawRoundRect(
-                color = trackColor,
-                topLeft = Offset(0f, topY),
-                size = Size(size.width, barH),
-                cornerRadius = corner,
-            )
-            drawRoundRect(
-                color = barColor,
-                topLeft = Offset(0f, topY),
-                size = Size(size.width * level, barH),
-                cornerRadius = corner,
-            )
-            return@Canvas
-        }
-
-        val wPx = barWidth.toPx()
-        val gapPx = barGap.toPx()
-        val stride = (wPx + gapPx).coerceAtLeast(1f)
-        val maxBars = ((size.width + gapPx) / stride).toInt().coerceAtLeast(1)
-        val count = minOf(maxBars, amplitudes.size.coerceAtLeast(1))
-        val minBarH = wPx.coerceAtLeast(2f)
-        val corner = CornerRadius(wPx / 2f, wPx / 2f)
-
-        for (i in 0 until count) {
-            val sampleIdx = (amplitudes.size - count + i).coerceIn(0, (amplitudes.size - 1).coerceAtLeast(0))
-            val amp = amplitudes.getOrElse(sampleIdx) { 0.15f }.coerceIn(0.12f, 1f)
-            val barH = (size.height * amp).coerceAtLeast(minBarH)
-            val topY = (size.height - barH) / 2f
-            val x = i * stride
-            val distanceFromStart = i
-            val fadeAlpha = if (distanceFromStart < trailingFadeCount && count > trailingFadeCount) {
-                0.28f + 0.72f * ((distanceFromStart + 1).toFloat() / trailingFadeCount.toFloat())
-            } else {
-                1f
-            }
-            drawRoundRect(
-                color = barColor.copy(alpha = fadeAlpha),
-                topLeft = Offset(x, topY),
-                size = Size(wPx, barH),
-                cornerRadius = corner,
-            )
         }
     }
 }

@@ -272,7 +272,7 @@ private fun CommandText(command: String, modifier: Modifier) {
     SelectionContainer {
         Text(
             text = command,
-            style = style.typography.mono,
+            style = style.typography.mono14,
             color = style.colors.inkReading,
             modifier = Modifier.fillMaxWidth().padding(style.spacing.s16).then(modifier),
         )

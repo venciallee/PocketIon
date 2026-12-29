@@ -1057,6 +1057,9 @@ public struct ChatComposerView: View {
             .foregroundStyle(PocketIonAccentSlot.amber.textColor)
     }
 
+    /// Minimum text input height when composer expands above the action row (UE 02 composer geometry).
+    private static let expandedInputMinHeight: CGFloat = 28
+
     /// The one text field, in every state: it keeps the keyboard, so it must never leave the view tree.
     private func composerInputLine(expanded: Bool, isVoiceActive: Bool) -> some View {
         ZStack(alignment: .leading) {
@@ -1091,7 +1094,7 @@ public struct ChatComposerView: View {
         }
         .frame(
             maxWidth: .infinity,
-            minHeight: expanded ? PocketIonSpacing.s28 : PocketIonMetrics.Composer.pillHeight,
+            minHeight: expanded ? Self.expandedInputMinHeight : PocketIonMetrics.Composer.pillHeight,
             alignment: .leading
         )
         .padding(.horizontal, expanded ? PocketIonMetrics.Composer.textInset : PocketIonMetrics.Composer.besideButton)
@@ -1330,40 +1333,40 @@ public struct ChatComposerView: View {
                 dismissComposerKeyboard()
                 viewingPastedTextChip = chip
             } label: {
-                HStack(alignment: .center, spacing: 10) {
+                HStack(alignment: .center, spacing: PocketIonSpacing.s8) {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
                             .fill(AntigravityTheme.inkReading.opacity(0.08))
                             .frame(width: 36, height: 36)
                         Image(systemName: "doc.text")
-                            .font(.system(size: 16, weight: .medium))
+                            .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .medium))
                             .foregroundStyle(AntigravityTheme.inkReading)
                     }
                     .accessibilityHidden(true)
 
                     VStack(alignment: .leading, spacing: 1) {
                         Text(chip.label)
-                            .font(.system(size: 14.5, weight: .semibold))
+                            .pocketIonFont(.subheadSemibold)
                             .foregroundStyle(AntigravityTheme.inkReading)
                             .lineLimit(1)
                             .truncationMode(.tail)
                         Text(subtitle)
-                            .font(.system(size: 12.5, weight: .regular))
+                            .pocketIonFont(.footnote)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, PocketIonSpacing.s12)
                 .frame(width: 204, height: 56, alignment: .leading)
-                .background(AntigravityTheme.surfaceBubble, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(AntigravityTheme.surfaceBubble, in: RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
                         .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
                 )
             }
-            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.92))
+            .buttonStyle(AntigravityTactileButtonStyle())
             .accessibilityLabel(lang.t("\(chip.label). \(subtitle).", "\(chip.label)。\(subtitle)。"))
             .accessibilityIdentifier("composer-pasted-text-card-\(chip.id)")
             .pocketIonZoomTransitionSource(id: chip.id, in: pastedTextZoomNamespace)
@@ -1375,7 +1378,7 @@ public struct ChatComposerView: View {
                 }
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .bold))
                     .foregroundStyle(Color.white)
                     .frame(width: 20, height: 20)
                     .background(Color.black.opacity(0.72), in: Circle())
@@ -1389,8 +1392,8 @@ public struct ChatComposerView: View {
             .accessibilityLabel(PocketIonWords.removeWhat(chip.label, lang))
             .accessibilityIdentifier("composer-pasted-text-remove-\(chip.id)")
         }
-        .padding(.top, 4)
-        .padding(.trailing, 4)
+        .padding(.top, PocketIonSpacing.s4)
+        .padding(.trailing, PocketIonSpacing.s4)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("composer-pasted-text-chip-\(chip.id)")
     }
@@ -1410,13 +1413,13 @@ public struct ChatComposerView: View {
                         .resizable()
                         .scaledToFill()
                         .frame(width: 56, height: 56)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
                                 .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
                         )
                 }
-                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.94, pressedOpacity: 0.90))
+                .buttonStyle(AntigravityTactileButtonStyle())
                 .accessibilityLabel(lang.t("Preview image \(label)", "预览图片 \(label)"))
                 .accessibilityIdentifier("composer-image-preview-\(label)")
 
@@ -1425,7 +1428,7 @@ public struct ChatComposerView: View {
                     store.composerAttachments.removeAll { $0.label == label }
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .bold))
                         .foregroundStyle(Color.white)
                         .frame(width: 20, height: 20)
                         .background(Color.black.opacity(0.72), in: Circle())
@@ -1439,8 +1442,8 @@ public struct ChatComposerView: View {
                 .accessibilityLabel(lang.t("Remove image \(label)", "移除图片 \(label)"))
                 .accessibilityIdentifier("composer-image-remove-\(label)")
             }
-            .padding(.top, 4)
-            .padding(.trailing, 4)
+            .padding(.top, PocketIonSpacing.s4)
+            .padding(.trailing, PocketIonSpacing.s4)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("composer-image-chip-\(label)")
         } else {
@@ -2029,6 +2032,7 @@ private struct ComposerModelChipView: View {
                 .antigravityFlatLiquidGlass(in: shape, isInteractive: true)
                 .contentShape(shape)
             } else {
+                // ui-standard-allow: ios-space composer geometry (UE 02)
                 HStack(spacing: 5) {
                     name(parts)
                         .lineLimit(1)
@@ -2042,14 +2046,16 @@ private struct ComposerModelChipView: View {
                         .contentTransition(.numericText())
                     chevron
                 }
+                // ui-standard-allow: ios-space composer geometry (UE 02)
                 .padding(.leading, 13)
+                // ui-standard-allow: ios-space composer geometry (UE 02)
                 .padding(.trailing, 10)
                 .frame(minHeight: PocketIonMetrics.Composer.button)
                 .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
                 .contentShape(Capsule())
             }
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.85))
+        .buttonStyle(AntigravityTactileButtonStyle())
         .animation(AntigravityMotion.composerModelChipWidth(reduceMotion: reduceMotion), value: animationKey)
         .accessibilityLabel(accessibilityText)
         .accessibilityIdentifier(PocketIonAccessibilityID.Composer.model)
@@ -2073,6 +2079,7 @@ private struct ComposerModelChipView: View {
 
     private var chevron: some View {
         Image(systemName: "chevron.down")
+            // ui-standard-allow: ios-icon-size composer geometry (UE 02)
             .font(.system(size: 8, weight: .semibold))
             .foregroundStyle(AntigravityTheme.inkSecondary)
             .fixedSize()

@@ -271,11 +271,11 @@ private fun FeedbackErrorNote(error: FeedbackGitHubError, language: AppLanguage)
             .testTag("banner-feedback-error")
             .background(PocketIonAccentSlot.CORAL.androidIconBoxFill(style.colors), RoundedCornerShape(style.radii.md12))
             .padding(spacing.s12),
-        horizontalArrangement = Arrangement.spacedBy(spacing.s10),
+        horizontalArrangement = Arrangement.spacedBy(spacing.s8),
     ) {
         Icon(Icons.Rounded.Warning, null, Modifier.size(style.iconSizes.toolbar), style.colors.slotCoral)
         Column(verticalArrangement = Arrangement.spacedBy(spacing.s2)) {
-            Text(error.localizedHeadline(language), style = style.typography.bodyEmphasis, color = style.colors.inkReading)
+            Text(error.localizedHeadline(language), style = style.typography.titleMedium, color = style.colors.inkReading)
             Text(error.localizedDetail(language), style = style.typography.bodyMedium, color = style.colors.inkSecondary)
         }
     }

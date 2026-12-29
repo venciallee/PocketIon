@@ -200,14 +200,15 @@ fun StructuredQuestionScreen(
             )
         },
         bottomBar = {
+            val spacing = style.spacing
             Column(
                 modifier = Modifier
                     .endBelow { topBarHeight.intValue }
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .imePadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                    .padding(horizontal = spacing.screenHorizontal, vertical = spacing.s12),
+                verticalArrangement = Arrangement.spacedBy(spacing.s16),
             ) {
                 // UE v3 Simple Docked Question Panel directly above the composer
                 Surface(
@@ -222,8 +223,8 @@ fun StructuredQuestionScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                            .padding(vertical = spacing.s16),
+                        verticalArrangement = Arrangement.spacedBy(spacing.s12),
                     ) {
                         QuestionOverOptions(
                             questionKey = activeIdx,
@@ -236,7 +237,7 @@ fun StructuredQuestionScreen(
                                     } else {
                                         null
                                     },
-                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    modifier = Modifier.padding(horizontal = spacing.s16),
                                 )
                             },
                             options = {
@@ -261,8 +262,8 @@ fun StructuredQuestionScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                .padding(horizontal = spacing.s16),
+                            horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (activeIdx > 0) {
@@ -331,17 +332,17 @@ fun StructuredQuestionScreen(
                 // Live free-form composer pill — typing here IS the custom answer
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(28.dp),
+                    shape = RoundedCornerShape(style.radii.composerPill),
                     color = colors.surfacePopover,
                     shadowElevation = 0.dp,
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = 56.dp)
-                            .padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                            .defaultMinSize(minHeight = style.metrics.composerHeight)
+                            .padding(start = spacing.s16, end = spacing.s8, top = spacing.s8, bottom = spacing.s8),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                     ) {
                         val freeformHint = tr(
                             AGENT_QUESTION_COMPOSER_PLACEHOLDER_EN,
@@ -442,23 +443,24 @@ fun StructuredQuestionScreen(
             }
         },
     ) { innerPadding ->
+        val spacing = style.spacing
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState(), reverseScrolling = true)
-                .padding(horizontal = 16.dp)
-                .padding(top = TopBarPolicy.contentTop().dp, bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom),
+                .padding(horizontal = spacing.screenHorizontal)
+                .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s12),
+            verticalArrangement = Arrangement.spacedBy(spacing.s12, Alignment.Bottom),
         ) {
             // User `/plan` bubble (asymmetric r20/20/4/20 matching v3 chat user bubble)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 Surface(
                     shape = RoundedCornerShape(
-                        topStart = 20.dp,
-                        topEnd = 20.dp,
-                        bottomStart = 20.dp,
-                        bottomEnd = 4.dp,
+                        topStart = style.radii.card,
+                        topEnd = style.radii.card,
+                        bottomStart = style.radii.card,
+                        bottomEnd = style.radii.xs4,
                     ),
                     color = colors.surfaceBubble,
                     shadowElevation = 0.dp,
@@ -470,7 +472,7 @@ fun StructuredQuestionScreen(
                         },
                         style = style.typography.body,
                         color = colors.inkReading,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = spacing.s16, vertical = spacing.s12),
                     )
                 }
             }
@@ -500,9 +502,11 @@ fun StructuredQuestionScreen(
                     shadowElevation = 0.dp,
                 ) {
                     Row(
-                        modifier = Modifier.height(34.dp).padding(start = 11.dp, end = 14.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = style.metrics.filterPillHeight)
+                            .padding(start = spacing.s12, end = spacing.s16),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                     ) {
                         Icon(
                             imageVector = LineGlyphs.Tick,

@@ -2,9 +2,10 @@ package dev.antigravity.android.core.ui.components
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.ExperimentalAnimationApi
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -42,7 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -80,37 +82,45 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 @Composable
 internal fun rememberShownState(state: SheetContentState): SheetContentState? {
-    val isLoading by rememberUpdatedState(state is SheetContentState.Loading)
+    val isLoadingNow = state is SheetContentState.Loading
+    val isLoading by rememberUpdatedState(isLoadingNow)
     var areGreyRowsDue by remember { mutableStateOf(false) }
     var areGreyRowsHeld by remember { mutableStateOf(false) }
     var retried by remember { mutableStateOf<SheetContentState.Failed?>(null) }
-    val before = remember { ShownBefore() }
-    LaunchedEffect(retried) {
-        if (retried == null) return@LaunchedEffect
-        // The list may start to load a moment after the tap.
-        withTimeoutOrNull(UeSpec.Wait.HOLD) { snapshotFlow { isLoading }.first { it } }
-        snapshotFlow { isLoading }.first { !it }
-        retried = null
+    var needsLoadingWatcher by remember { mutableStateOf(isLoadingNow) }
+    if (isLoadingNow && !needsLoadingWatcher) {
+        needsLoadingWatcher = true
     }
-    LaunchedEffect(Unit) {
-        val waits = snapshotFlow { isLoading && retried == null }
-        while (true) {
-            waits.first { it }
-            val cameSoon = withTimeoutOrNull(UeSpec.Wait.SHOW) { waits.first { !it } } != null
-            if (cameSoon) continue
-            areGreyRowsDue = true
-            areGreyRowsHeld = true
-            delay(UeSpec.Wait.HOLD)
-            areGreyRowsHeld = false
-            waits.first { !it }
-            areGreyRowsDue = false
+    val before = remember { ShownBefore() }
+    if (retried != null) {
+        LaunchedEffect(retried) {
+            // The list may start to load a moment after the tap.
+            withTimeoutOrNull(UeSpec.Wait.HOLD) { snapshotFlow { isLoading }.first { it } }
+            snapshotFlow { isLoading }.first { !it }
+            retried = null
+        }
+    }
+    if (needsLoadingWatcher) {
+        LaunchedEffect(Unit) {
+            val waits = snapshotFlow { isLoading && retried == null }
+            while (true) {
+                waits.first { it }
+                val cameSoon = withTimeoutOrNull(UeSpec.Wait.SHOW) { waits.first { !it } } != null
+                if (cameSoon) continue
+                areGreyRowsDue = true
+                areGreyRowsHeld = true
+                delay(UeSpec.Wait.HOLD)
+                areGreyRowsHeld = false
+                waits.first { !it }
+                areGreyRowsDue = false
+            }
         }
     }
     val stays = retried
     val shown = when {
-        stays != null && state is SheetContentState.Loading -> stays.copy(isRetrying = true)
-        areGreyRowsHeld || (areGreyRowsDue && state is SheetContentState.Loading) -> SheetContentState.Loading
-        state is SheetContentState.Loading -> before.state
+        stays != null && isLoadingNow -> stays.copy(isRetrying = true)
+        areGreyRowsHeld || (areGreyRowsDue && isLoadingNow) -> SheetContentState.Loading
+        isLoadingNow -> before.state
         state is SheetContentState.Failed -> state.copy(
             onRetry = {
                 retried = state
@@ -126,6 +136,7 @@ internal fun rememberShownState(state: SheetContentState): SheetContentState? {
 /** Not state: it only matters for the next wait. */
 private class ShownBefore {
     var state: SheetContentState? = null
+    var hasValue: Boolean = false
 }
 
 /** Everything between a sheet's header and what is pinned. */
@@ -134,7 +145,8 @@ private class ShownBefore {
 internal fun SheetBody(
     /** `null`: nothing yet, see [rememberShownState]. */
     shown: SheetContentState?,
-    listState: LazyListState,
+    listState: LazyListState?,
+    preferStaticList: Boolean,
     place: SheetPlace,
     skeleton: SheetSkeleton,
     loadingWhat: String,
@@ -146,37 +158,103 @@ internal fun SheetBody(
     onRefresh: (suspend () -> Unit)?,
     content: SheetListScope.() -> Unit,
 ) {
-    val transition = updateTransition(shown, label = "sheet-state")
+    val lastShown = remember { ShownBefore() }
+    var usesCrossfade by remember { mutableStateOf(false) }
+    if (!usesCrossfade) {
+        val prev = lastShown.state
+        val kindChanged = lastShown.hasValue && shown?.let { it::class } != prev?.let { it::class }
+        if (kindChanged && !(prev == null && shown !is SheetContentState.Loading)) {
+            usesCrossfade = true
+        } else {
+            lastShown.state = shown
+            lastShown.hasValue = true
+        }
+    }
+    if (!usesCrossfade) {
+        SheetBodyContent(
+            target = shown,
+            listState = listState,
+            preferStaticList = preferStaticList,
+            place = place,
+            skeleton = skeleton,
+            loadingWhat = loadingWhat,
+            lastRow = lastRow,
+            hasPinned = hasPinned,
+            fills = fills,
+            tags = tags,
+            onRefresh = onRefresh,
+            content = content,
+        )
+        return
+    }
+    val transitionState = remember { MutableTransitionState(lastShown.state) }
+    transitionState.targetState = shown
+    val transition = rememberTransition(transitionState, label = "sheet-state")
     val isQuickAnswer = transition.currentState == null && shown !is SheetContentState.Loading
     transition.Crossfade(
         // An answer that is there before the grey rows has nothing to fade from.
-        animationSpec = if (isQuickAnswer) snap() else tween(PocketIonPopupSpec.contentFade),
+        animationSpec = if (isQuickAnswer) snap() else SheetBodyFadeSpec,
         // Only another kind of content fades. New words in the same message, or a new Retry, don't.
         contentKey = { state -> state?.let { it::class } },
     ) { target ->
-        when (target) {
-            // The grey rows have their room already, so the sheet doesn't move when they come.
-            null -> if (!fills) SheetSkeletonRows(skeleton, loadingWhat, tags, isSeen = false)
-            is SheetContentState.Loading -> SheetSkeletonRows(skeleton, loadingWhat, tags)
-            is SheetContentState.Content -> if (onRefresh == null) {
-                SheetRowsList(listState, lastRow, hasPinned, tags, content)
-            } else {
-                PulledSheetRows(onRefresh, tags) { SheetRowsList(listState, lastRow, hasPinned, tags, content) }
+        SheetBodyContent(
+            target = target,
+            listState = listState,
+            preferStaticList = preferStaticList,
+            place = place,
+            skeleton = skeleton,
+            loadingWhat = loadingWhat,
+            lastRow = lastRow,
+            hasPinned = hasPinned,
+            fills = fills,
+            tags = tags,
+            onRefresh = onRefresh,
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun SheetBodyContent(
+    target: SheetContentState?,
+    listState: LazyListState?,
+    preferStaticList: Boolean,
+    place: SheetPlace,
+    skeleton: SheetSkeleton,
+    loadingWhat: String,
+    lastRow: SheetLastRow?,
+    hasPinned: Boolean,
+    fills: Boolean,
+    tags: SheetTags,
+    onRefresh: (suspend () -> Unit)?,
+    content: SheetListScope.() -> Unit,
+) {
+    when (target) {
+        // The grey rows have their room already, so the sheet doesn't move when they come.
+        null -> if (!fills) SheetSkeletonRows(skeleton, loadingWhat, tags, isSeen = false)
+        is SheetContentState.Loading -> SheetSkeletonRows(skeleton, loadingWhat, tags)
+        is SheetContentState.Content -> if (onRefresh == null) {
+            SheetRowsList(listState, preferStaticList, lastRow, hasPinned, tags, content)
+        } else {
+            PulledSheetRows(onRefresh, tags) {
+                SheetRowsList(listState, preferStaticList = false, lastRow, hasPinned, tags, content)
             }
-            is SheetContentState.Empty -> SheetMessage(place, target.title, target.message, tags.empty) {
-                target.action?.let { SheetMessageButton(it, tags.emptyAction) }
-            }
-            is SheetContentState.Failed -> SheetMessage(place, target.title, target.message, tags.failed) {
-                val wayOut = SheetAction(
-                    text = wayOutText(target.signIn),
-                    isLoading = target.isRetrying,
-                    onClick = target.signIn ?: target.onRetry,
-                )
-                SheetMessageButton(wayOut, tags.retry)
-            }
+        }
+        is SheetContentState.Empty -> SheetMessage(place, target.title, target.message, tags.empty) {
+            target.action?.let { SheetMessageButton(it, tags.emptyAction) }
+        }
+        is SheetContentState.Failed -> SheetMessage(place, target.title, target.message, tags.failed) {
+            val wayOut = SheetAction(
+                text = wayOutText(target.signIn),
+                isLoading = target.isRetrying,
+                onClick = target.signIn ?: target.onRetry,
+            )
+            SheetMessageButton(wayOut, tags.retry)
         }
     }
 }
+
+private val SheetBodyFadeSpec = tween<Float>(PocketIonPopupSpec.contentFade)
 
 /** The ring lies over the rows, as on a page. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -213,12 +291,36 @@ private fun PulledSheetRows(onRefresh: suspend () -> Unit, tags: SheetTags, rows
 
 @Composable
 private fun SheetRowsList(
-    state: LazyListState,
+    state: LazyListState?,
+    preferStaticList: Boolean,
     lastRow: SheetLastRow?,
     hasPinned: Boolean,
     tags: SheetTags,
     content: SheetListScope.() -> Unit,
 ) {
+    val built = SheetListScope().apply(content)
+    if (preferStaticList && state == null && built.canUseStaticColumn) {
+        val top = PocketIonPopupSpec.underHeader / 2
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(tags.list)
+                .drawnFrom(top)
+                .verticalScroll(rememberScrollState())
+                .then(if (hasPinned) Modifier else Modifier.navigationBarsPadding())
+                .padding(
+                    top = top,
+                    bottom = if (hasPinned) PocketIonPopupSpec.pinnedFade else PocketIonPopupSpec.pinnedBottom,
+                ),
+        ) {
+            built.EmitToColumn(boxTag = tags.sectionBox)
+            if (lastRow != null) {
+                SheetLastRowView(lastRow, tags)
+            }
+        }
+        return
+    }
+    val resolvedState = state ?: rememberLazyListState()
     val bottom = if (hasPinned) {
         // The last row can be scrolled out from under the fade.
         PocketIonPopupSpec.pinnedFade
@@ -226,11 +328,11 @@ private fun SheetRowsList(
         PocketIonPopupSpec.pinnedBottom + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     }
     LazyColumn(
-        state = state,
+        state = resolvedState,
         contentPadding = PaddingValues(top = PocketIonPopupSpec.underHeader / 2, bottom = bottom),
         modifier = Modifier.fillMaxWidth().testTag(tags.list).drawnFrom(PocketIonPopupSpec.underHeader / 2),
     ) {
-        SheetListScope().apply(content).emitTo(this, boxTag = tags.sectionBox)
+        built.emitTo(this, boxTag = tags.sectionBox)
         if (lastRow != null) {
             item(key = "sheet-last-row", contentType = "last-row") { SheetLastRowView(lastRow, tags) }
         }
@@ -377,7 +479,7 @@ private fun SheetSkeletonRows(skeleton: SheetSkeleton, what: String, tags: Sheet
             ) {
                 PocketIonSkeletonBox(
                     modifier = Modifier.size(width = PocketIonPopupSpec.greyTitle, height = spacing.s12),
-                    cornerRadius = spacing.s10 / 2,
+                    cornerRadius = spacing.s6,
                 )
             }
         }
@@ -453,17 +555,20 @@ internal fun SheetPinned(place: SheetPlace, tag: String, content: @Composable ()
             .graphicsLayer { translationY = -place.hiddenHeight }
             .semantics { isTraversalGroup = true }
             .testTag(tag)
-            .drawBehind {
+            .drawWithCache {
                 val height = fade.toPx()
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(containerColor.copy(alpha = 0f), containerColor),
-                        startY = -height,
-                        endY = 0f,
-                    ),
-                    topLeft = Offset(0f, -height),
-                    size = Size(size.width, height),
+                val brush = Brush.verticalGradient(
+                    colors = listOf(containerColor.copy(alpha = 0f), containerColor),
+                    startY = -height,
+                    endY = 0f,
                 )
+                onDrawBehind {
+                    drawRect(
+                        brush = brush,
+                        topLeft = Offset(0f, -height),
+                        size = Size(size.width, height),
+                    )
+                }
             }
             .background(containerColor)
             .navigationBarsPadding()

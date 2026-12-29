@@ -279,7 +279,7 @@ public struct PocketIonGlassHostPillLabel: View {
 
             if showsChevron {
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .fixedSize()
                     .accessibilityHidden(true)
@@ -410,157 +410,6 @@ private struct HostPillWord: View {
     }
 }
 
-/// Reusable `36pt` floating Liquid Glass monospaced diff-counter pill (`+128 −14`) matching Board 002.
-public struct PocketIonGlassDiffPill: View {
-    public var additions: Int
-    public var deletions: Int
-    public var accessibilityIdentifier: String
-    public var action: () -> Void
-
-    public init(
-        additions: Int,
-        deletions: Int,
-        accessibilityIdentifier: String = "btn-chat-diff-pill",
-        action: @escaping () -> Void
-    ) {
-        self.additions = additions
-        self.deletions = deletions
-        self.accessibilityIdentifier = accessibilityIdentifier
-        self.action = action
-    }
-
-    public var body: some View {
-        Button {
-            action()
-        } label: {
-            HStack(spacing: PocketIonMetrics.GlassControl.pillContentGap) {
-                Text("+\(additions)")
-                    .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
-                Text("−\(deletions)")
-                    .foregroundStyle(PocketIonAccentSlot.coral.textColor)
-            }
-            .pocketIonFont(.mono, maxPointSize: 16)
-            .fontWeight(.semibold)
-            .padding(.horizontal, PocketIonMetrics.GlassControl.pillHorizontalPadding)
-            .frame(height: PocketIonMetrics.GlassControl.diffPillHeight)
-            .antigravityLiquidGlass(in: Capsule(), isInteractive: true)
-            .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Diff changes: \(additions) added, \(deletions) removed")
-        .accessibilityIdentifier(accessibilityIdentifier)
-    }
-}
-
-/// Authentic iOS 26 Capsule Liquid Glass Search Field with clear affordance and optional detached
-/// floating circular Liquid Glass dismiss (`xmark`) button inside a unified `GlassEffectContainer`.
-public struct AntigravityLiquidGlassSearchField: View {
-    @Binding public var text: String
-    public var placeholder: String
-    /// On a page the field is a solid field like the cards under it; on a glass sheet it is glass.
-    public var isOnPage: Bool
-    public var inputAccessibilityIdentifier: String
-    public var clearAccessibilityLabel: String
-    public var dismissAccessibilityLabel: String?
-    public var dismissAccessibilityIdentifier: String?
-    /// Tells the owner when the field is being typed in.
-    public var onFocusChange: ((Bool) -> Void)?
-    public var onDismiss: (() -> Void)?
-
-    @FocusState private var isFocused: Bool
-
-    public init(
-        text: Binding<String>,
-        placeholder: String,
-        isOnPage: Bool = false,
-        inputAccessibilityIdentifier: String,
-        clearAccessibilityLabel: String = "Clear search",
-        dismissAccessibilityLabel: String? = nil,
-        dismissAccessibilityIdentifier: String? = nil,
-        onFocusChange: ((Bool) -> Void)? = nil,
-        onDismiss: (() -> Void)? = nil
-    ) {
-        self._text = text
-        self.placeholder = placeholder
-        self.onFocusChange = onFocusChange
-        self.isOnPage = isOnPage
-        self.inputAccessibilityIdentifier = inputAccessibilityIdentifier
-        self.clearAccessibilityLabel = clearAccessibilityLabel
-        self.dismissAccessibilityLabel = dismissAccessibilityLabel
-        self.dismissAccessibilityIdentifier = dismissAccessibilityIdentifier
-        self.onDismiss = onDismiss
-    }
-
-    public var body: some View {
-        AntigravityGlassEffectGroup(spacing: 10) {
-            HStack(spacing: 10) {
-                HStack(spacing: PocketIonSpacing.s10) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 15.5, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-
-                    TextField(
-                        placeholder,
-                        text: $text,
-                        prompt: Text(placeholder).foregroundStyle(AntigravityTheme.inkMuted)
-                    )
-                    .font(.system(size: 16))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled(true)
-                    .submitLabel(.search)
-                    .focused($isFocused)
-                    .onChange(of: isFocused) { _, focused in onFocusChange?(focused) }
-                    .accessibilityIdentifier(inputAccessibilityIdentifier)
-
-                    if !text.isEmpty {
-                        Button {
-                            text = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(AntigravityTheme.inkMuted)
-                                .frame(width: 28, height: 28)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(clearAccessibilityLabel)
-                    }
-                }
-                .padding(.horizontal, PocketIonMetrics.GlassControl.pillHorizontalPadding)
-                .frame(height: PocketIonMetrics.GlassControl.iconButtonSize)
-                .modifier(SearchFieldSurface(isOnPage: isOnPage))
-
-                if let onDismiss {
-                    AntigravityGlassIconButton(
-                        systemImage: "xmark",
-                        diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                        iconSize: 16,
-                        iconWeight: .semibold,
-                        iconTint: AntigravityTheme.inkReading,
-                        accessibilityLabel: dismissAccessibilityLabel ?? "Close",
-                        accessibilityIdentifier: dismissAccessibilityIdentifier ?? "btn-dismiss-search",
-                        action: onDismiss
-                    )
-                }
-            }
-        }
-    }
-}
-
-private struct SearchFieldSurface: ViewModifier {
-    let isOnPage: Bool
-
-    func body(content: Content) -> some View {
-        if isOnPage {
-            content.pocketIonGlassNestedSurface(.solidContentCard, in: Capsule())
-        } else {
-            content.antigravityLiquidGlass(in: Capsule(), isInteractive: true)
-        }
-    }
-}
-
 /// Floating Liquid Glass popover/menu surface anchored to dark obsidian in Dark Mode so bright
 /// underlying switches or cards never bleed through menu rows.
 public struct AntigravityLiquidGlassPopoverModifier: ViewModifier {
@@ -683,7 +532,7 @@ public struct AntigravityFlatLiquidGlassModifier<GlassShape: InsettableShape>: V
         if #available(iOS 26.0, *), !reduceTransparency {
             let resolvedTint: Color? = tint ?? (
                 colorScheme == .dark
-                    ? Color(red: 0.10, green: 0.10, blue: 0.12, opacity: 0.52)
+                    ? AntigravityTheme.surfaceBubble.opacity(0.52)
                     : Color.white.opacity(0.35)
             )
             if let resolvedTint {

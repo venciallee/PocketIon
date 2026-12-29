@@ -77,7 +77,7 @@ private struct ModelQuotaTile: View {
 
     var body: some View {
         Button(action: onOpen) {
-            PocketIonGroupedCard(cornerRadius: PocketIonRadii.groupInSheet) {
+            PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                     HStack(spacing: PocketIonSpacing.s4) {
                         Text(title)
@@ -165,7 +165,7 @@ struct ModelUsagePage: View {
     private typealias Left = (percent: Int, fraction: Double, reset: String?)
 
     private func pool(_ title: String, identifier: String, weekly: Left, fiveHour: Left) -> some View {
-        PocketIonSheetSection(title) {
+        PocketIonSheetSection(title, isLazy: false) {
             row(lang.t("Weekly limit", "每周额度"), left: weekly)
                 .accessibilityIdentifier("\(identifier)-weekly")
             row(lang.t("5h limit", "5 小时额度"), left: fiveHour)
@@ -195,7 +195,7 @@ private struct ModelUsageRefreshRow: View {
     @State private var showsRing = false
 
     var body: some View {
-        PocketIonSheetSection {
+        PocketIonSheetSection(isLazy: false) {
             Button {
                 guard WorkingButton.takesTaps(isEnabled: true, isWorking: store.isRefreshingModels) else { return }
                 Task { await ModelListNote.refresh(store) }

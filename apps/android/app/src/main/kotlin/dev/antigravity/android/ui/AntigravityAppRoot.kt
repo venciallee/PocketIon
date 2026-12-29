@@ -1,7 +1,5 @@
 package dev.antigravity.android.ui
 
-import android.os.SystemClock
-import android.util.Log
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
@@ -9,30 +7,15 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Surface
-import dev.antigravity.android.ui.pairing.PairingLinkDialog
-import kotlin.math.abs
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -46,25 +29,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.input.pointer.util.addPointerInputChange
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import dev.antigravity.android.core.platform.CloudRelayCookieBridge
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.LocalPocketIonToast
-import dev.antigravity.android.core.ui.haptics.ended
 import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.rememberInteractiveImeScrubber
@@ -72,210 +47,29 @@ import dev.antigravity.android.core.ui.theme.AntigravityDesignProfile
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.android.ui.automations.AutomationDetailScreen
-import dev.antigravity.android.ui.automations.AutomationEditScreen
-import dev.antigravity.android.ui.automations.AutomationNewScreen
-import dev.antigravity.android.ui.automations.AutomationsScreen
-import dev.antigravity.android.ui.chat.AddContextSheetScreen
 import dev.antigravity.android.ui.chat.AndroidChatSyncDeduplicator
-import dev.antigravity.android.ui.chat.AndroidChatSyncKey
-import dev.antigravity.android.ui.chat.AndroidChatSyncTriggerSource
-import dev.antigravity.android.ui.chat.CascadeChatScreen
-import dev.antigravity.android.ui.chat.ChatPlaceScreen
 import dev.antigravity.android.ui.chat.ChatReadingPlaceKeeper
-import dev.antigravity.android.ui.chat.evaluateAndroidChatSyncTrigger
-import dev.antigravity.android.ui.chat.ConversationActivitySheet
-import dev.antigravity.android.ui.chat.ConversationOverviewSheet
 import dev.antigravity.android.ui.chat.LocalKnownCommands
-import dev.antigravity.android.ui.chat.ModelAndModeSheetScreen
-import dev.antigravity.android.ui.chat.PermissionsPresetOverlayScreen
-import dev.antigravity.android.ui.chat.SideQuestionSheet
-import dev.antigravity.android.ui.chat.SlashMenuOverlayScreen
-import dev.antigravity.android.ui.chat.StructuredQuestionScreen
-import dev.antigravity.android.ui.chat.SwarmBoardSheet
-import dev.antigravity.android.ui.home.AgentsHomeScreen
-import dev.antigravity.android.ui.home.AgentsSidebarDrawerContent
-import dev.antigravity.android.ui.home.ConversationContextSheetScreen
-import dev.antigravity.android.ui.home.DisplayOptionsOverlayScreen
 import dev.antigravity.android.ui.home.sidebarDrawerWidth
 import dev.antigravity.android.ui.launch.LocalLaunchMotion
-import dev.antigravity.android.ui.liveprogress.AndroidLiveUpdatesSpecGallery
-import dev.antigravity.android.ui.liveprogress.AndroidNotificationDispatcher
-import dev.antigravity.android.ui.liveprogress.defaultLiveProgressSpecSnapshot
-import dev.antigravity.android.ui.pairing.CloudRelaySignInScreen
-import dev.antigravity.android.ui.pairing.RemoteControlQrScannerDialog
-import dev.antigravity.android.ui.pairing.SettingsAndCustomizationsScreen
-import dev.antigravity.android.ui.pairing.WelcomeAndPairingScreen
-import dev.antigravity.android.ui.projects.CreateProjectScreen
-import dev.antigravity.android.ui.projects.ProjectRulesAndSkillsScreen
-import dev.antigravity.android.ui.review.ImplementationPlanReviewScreen
-import dev.antigravity.android.ui.review.SingleFileDiffSheet
-import dev.antigravity.android.ui.review.TurnDiffReviewScreen
-import dev.antigravity.android.ui.showcase.TopBarShowcase
+import dev.antigravity.android.ui.pairing.PairingLinkDialog
 import dev.antigravity.android.ui.time.ProvidePageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
-import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.domain.EsddVerificationFixtures
-import dev.antigravity.shared.domain.connectingComputerName
-import dev.antigravity.shared.domain.signInComputerName
-import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.AppAppearanceMode
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ArtifactSnapshot
-import dev.antigravity.shared.model.CascadeSummary
-import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.EsddVerifySceneCase
 import dev.antigravity.shared.model.LaunchPage
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
-import dev.antigravity.shared.model.RemoteHostInstance
+import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.protocol.SapisidHashGenerator
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.Json
-
-private class DrawerAnimationJobHolder(var job: Job? = null)
-
-@Serializable
-private sealed interface AppRoute {
-    @Serializable
-    data object NewConversationHome : AppRoute
-    @Serializable
-    data class DisplayOptions(val expandSortMenu: Boolean = false) : AppRoute
-    @Serializable
-    data class ContextMenu(val cascadeId: String) : AppRoute
-    @Serializable
-    data object CreateProject : AppRoute
-    @Serializable
-    data class Automations(val expandedMenuId: String? = null) : AppRoute
-
-    /** Two computers can have an automation with the same id, so [originInstanceUuid] says which one is shown. */
-    @Serializable
-    data class AutomationDetail(
-        val automationId: String,
-        val originInstanceUuid: String?,
-        val openedInChat: OpenedInChat? = null,
-    ) : AppRoute
-    @Serializable
-    data class AutomationEdit(
-        val automationId: String,
-        val originInstanceUuid: String?,
-        val openedInChat: OpenedInChat? = null,
-        /** Its page is behind it, not the conversation. */
-        val isOverDetail: Boolean = true,
-    ) : AppRoute
-    @Serializable
-    data object AutomationNew : AppRoute
-    @Serializable
-    data class CascadeChat(val cascadeId: String) : AppRoute
-    @Serializable
-    data class PermissionsPreset(val isRemote: Boolean = false) : AppRoute
-    @Serializable
-    data object AddContext : AppRoute
-    @Serializable
-    data class SlashMenu(val includeSideQuestionPreview: Boolean = false) : AppRoute
-    @Serializable
-    data object ModelAndMode : AppRoute
-    @Serializable
-    data object StructuredQuestion : AppRoute
-    @Serializable
-    data object PlanReview : AppRoute
-    @Serializable
-    data object TurnDiffReview : AppRoute
-    @Serializable
-    data object LiveUpdatesSpec : AppRoute
-    @Serializable
-    data class RulesAndSkills(
-        val projectName: String = "",
-        val workspaceUri: String? = null,
-        val originInstanceUuid: String? = null,
-        val isCloudProject: Boolean = false,
-        val isGlobalCustomizations: Boolean = false,
-    ) : AppRoute
-    @Serializable
-    data object Settings : AppRoute
-    @Serializable
-    data object Pairing : AppRoute
-    @Serializable
-    data class CloudRelaySignIn(val targetRelayUrl: String = SapisidHashGenerator.DEFAULT_ORIGIN) : AppRoute
-    @Serializable
-    data object TopBarShowcase : AppRoute
-
-    val isAutomationForm: Boolean get() = this == AutomationNew || this is AutomationEdit
-
-    /** It can say that the Google sign-in has expired, so it comes back after the next one. */
-    val waitsBehindSignIn: Boolean
-        get() = isAutomationForm || this is Automations || this is RulesAndSkills || this is CascadeChat ||
-            this == PlanReview || this == TurnDiffReview
-
-    /** Back from here leads to this conversation. */
-    val chatBehind: OpenedInChat?
-        get() = when (this) {
-            is AutomationDetail -> openedInChat
-            is AutomationEdit -> openedInChat.takeUnless { isOverDetail }
-            else -> null
-        }
-
-    /** Home stays where it is behind these. */
-    val opensOverHome: Boolean
-        get() = this == ModelAndMode || this == AddContext || this is PermissionsPreset || this is SlashMenu
-}
-
-/** The conversation whose card opened an automation, and the page behind that conversation. */
-@Serializable
-private data class OpenedInChat(val cascadeId: String, val chatOrigin: AppRoute)
-
-/** Keeps a page while the phone turns, or changes its look or its text size. After an update it can be one the app no longer has. */
-private val AppRouteSaver: Saver<AppRoute, String> = Saver(
-    save = { Json.encodeToString(AppRoute.serializer(), it) },
-    restore = { saved ->
-        try {
-            Json.decodeFromString(AppRoute.serializer(), saved)
-        } catch (_: SerializationException) {
-            AppRoute.NewConversationHome
-        }
-    },
-)
-
-private val OptionalAppRouteSaver: Saver<AppRoute?, String> = Saver(
-    save = { route -> route?.let { with(AppRouteSaver) { save(it) } } },
-    restore = AppRouteSaver::restore,
-)
-
-private fun AppRoute.chatPlaceScreen(): ChatPlaceScreen = when (this) {
-    is AppRoute.CascadeChat -> ChatPlaceScreen.Chat(cascadeId)
-    is AppRoute.AutomationDetail -> if (openedInChat == null) ChatPlaceScreen.Elsewhere else ChatPlaceScreen.OnTopOfChat
-    is AppRoute.AutomationEdit -> if (openedInChat == null) ChatPlaceScreen.Elsewhere else ChatPlaceScreen.OnTopOfChat
-    AppRoute.PlanReview,
-    AppRoute.TurnDiffReview,
-    AppRoute.Settings,
-    is AppRoute.RulesAndSkills,
-    -> ChatPlaceScreen.OnTopOfChat
-    else -> ChatPlaceScreen.Elsewhere
-}
-
-private fun AppRoute.launchPage(): LaunchPage = when (this) {
-    AppRoute.NewConversationHome -> LaunchPage.HOME
-    AppRoute.Pairing -> LaunchPage.WELCOME
-    else -> LaunchPage.OTHER
-}
-
-private enum class ChatOverlaySheet {
-    NONE,
-    ADD_CONTEXT,
-    MODEL_AND_MODE,
-    PERMISSIONS_PRESET,
-    SLASH_MENU,
-    OVERVIEW,
-    SIDE_QUESTION,
-    SWARM_BOARD,
-    ACTIVITY_CENTER,
-}
 
 enum class AndroidShowcaseScene(val rawValue: String) {
     WELCOME("UE00_WELCOME"),
@@ -357,62 +151,29 @@ private fun AntigravityAppShell(
 ) {
     // Synchronously configure coordinator for deterministic ESDD verification scenes before Frame 0
     remember(coordinator, initialVerifyScene, initialShowcaseScene) {
-        if (initialVerifyScene != null) {
-            EsddVerificationFixtures.configureCoordinatorForVerifyScene(coordinator, initialVerifyScene)
-        } else if (initialShowcaseScene != null) {
-            when (initialShowcaseScene) {
-                AndroidShowcaseScene.STEPS_RAIL_RUNNING -> EsddVerificationFixtures.configureStepsRailShowcase(coordinator, "running")
-                AndroidShowcaseScene.STEPS_RAIL_DONE -> EsddVerificationFixtures.configureStepsRailShowcase(coordinator, "done")
-                AndroidShowcaseScene.STEPS_RAIL_OPEN -> EsddVerificationFixtures.configureStepsRailShowcase(coordinator, "open")
-                AndroidShowcaseScene.STEPS_RAIL_WAITING -> EsddVerificationFixtures.configureStepsRailShowcase(coordinator, "waiting")
-                else -> {
-                    val baseScene = when (initialShowcaseScene) {
-                        AndroidShowcaseScene.CONVERSATION_OVERVIEW,
-                        AndroidShowcaseScene.LIVE_UPDATE_NOTIFICATION -> EsddVerifySceneCase.CHAT_AND_COMPOSER
-                        AndroidShowcaseScene.MODEL_USAGE -> EsddVerifySceneCase.MODEL_AND_MODE
-                        AndroidShowcaseScene.AUTOMATION_NEW -> EsddVerifySceneCase.AUTOMATIONS
-                        else -> EsddVerifySceneCase.AGENTS_HOME
-                    }
-                    EsddVerificationFixtures.configureCoordinatorForVerifyScene(coordinator, baseScene)
-                    if (initialShowcaseScene.isPickSheet) initialShowcaseScene.setUpPickSheet(coordinator)
-                }
-            }
-        }
+        configureVerificationOrShowcaseScene(coordinator, initialVerifyScene, initialShowcaseScene)
         initialVerifyScene ?: initialShowcaseScene
     }
 
-    val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
-    val connectionState by coordinator.connectionState.collectAsStateWithLifecycle()
-    val activeCascadeId by remember(coordinator) {
-        coordinator.chatState.map { it.activeCascadeId }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.chatState.value.activeCascadeId })
-    val lastMigratedCascadeIds by remember(coordinator) {
-        coordinator.chatState.map { it.lastMigratedCascadeIds }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.chatState.value.lastMigratedCascadeIds })
-    val isLoadingSteps by remember(coordinator) {
-        coordinator.chatState.map { it.isLoadingSteps }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.chatState.value.isLoadingSteps })
-    val hasStepLoadError by remember(coordinator) {
-        coordinator.chatState.map { it.stepLoadErrorText != null }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.chatState.value.stepLoadErrorText != null })
-    val inFlightForegroundSyncCascadeIds by remember(coordinator) {
-        coordinator.chatState.map { it.inFlightForegroundSyncCascadeIds }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.chatState.value.inFlightForegroundSyncCascadeIds })
+    val appearance by remember(coordinator) {
+        coordinator.settingsStore.state.map { it.appearance }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.settingsStore.state.value.appearance })
+    val hasPairedBackend by remember(coordinator) {
+        coordinator.connectionState.map { it.hasPairedBackend }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.connectionState.value.hasPairedBackend })
+    val isDeviceNetworkReachable by remember(coordinator) {
+        coordinator.connectionState.map { it.isDeviceNetworkReachable }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.connectionState.value.isDeviceNetworkReachable })
     val hasAnySummaries by remember(coordinator) {
         coordinator.syncState.map { it.summaries.isNotEmpty() }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.syncState.value.summaries.isNotEmpty() })
-    val syncProjects by remember(coordinator) {
-        coordinator.syncState.map { it.projects }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.syncState.value.projects })
-    val workspaceState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
+
     val scope = rememberCoroutineScope()
     val haptics = rememberAntigravityHaptics()
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
-    val appContext = LocalContext.current
     val interactiveImeScrubber = rememberInteractiveImeScrubber()
 
-    val appearance = settingsState.appearance
     val resolvedDark = darkThemeOverride ?: when (appearance.appearanceMode) {
         AppAppearanceMode.DARK -> true
         AppAppearanceMode.LIGHT -> false
@@ -421,44 +182,15 @@ private fun AntigravityAppShell(
     LaunchedEffect(resolvedDark) {
         onResolvedDarkThemeChanged(resolvedDark)
     }
-    LaunchedEffect(connectionState.isConnected, connectionState.activeHost?.instanceId) {
-        if (!coordinator.isVerificationMode && connectionState.isConnected && connectionState.activeHost?.isOnline == true) {
-            coordinator.markLaunchResumeMilestone("onlineVisible", connectionState.activeHost?.instanceId)
-        }
-    }
-    LaunchedEffect(hasAnySummaries, connectionState.knownHosts.isNotEmpty()) {
-        if (!coordinator.isVerificationMode && (hasAnySummaries || connectionState.knownHosts.isNotEmpty())) {
-            coordinator.markLaunchResumeMilestone("firstContent", connectionState.activeHost?.instanceId)
-            coordinator.markLaunchResumeMilestone("interactive", connectionState.activeHost?.instanceId)
-        }
-    }
-    LaunchedEffect(
-        coordinator,
-        initialVerifyScene,
-        initialShowcaseScene,
-    ) {
-        coordinator.userTaskDispatchEvents.collect {
-            val currentAppearance = coordinator.settingsStore.state.value.appearance
-            val currentConnection = coordinator.connectionState.value
-            if (initialVerifyScene == null &&
-                initialShowcaseScene == null &&
-                !coordinator.isVerificationMode &&
-                (currentConnection.hasPairedBackend || currentConnection.isConnected) &&
-                (currentAppearance.notificationsEnabled || currentAppearance.liveUpdatesEnabled)
-            ) {
-                onRequestNotificationPermission(false)
-            }
-        }
-    }
 
     val startsWithSidebarOpen = initialVerifyScene == EsddVerifySceneCase.SIDEBAR_DRAWER
     var lastCloudRelayTargetUrl by rememberSaveable { mutableStateOf<String?>(null) }
-    val defaultStartRoute = remember(initialVerifyScene, initialShowcaseScene, connectionState.hasPairedBackend, hasAnySummaries) {
+    val defaultStartRoute = remember(initialVerifyScene, initialShowcaseScene, hasPairedBackend, hasAnySummaries) {
         if (initialVerifyScene != null) {
             routeForVerifyScene(initialVerifyScene)
         } else if (initialShowcaseScene != null) {
             routeForShowcaseScene(initialShowcaseScene)
-        } else if (!connectionState.hasPairedBackend && !coordinator.isVerificationMode && !hasAnySummaries) {
+        } else if (!hasPairedBackend && !coordinator.isVerificationMode && !hasAnySummaries) {
             AppRoute.Pairing
         } else {
             AppRoute.NewConversationHome
@@ -512,16 +244,13 @@ private fun AntigravityAppShell(
     val drawerProgress = remember(initialVerifyScene, initialShowcaseScene) { Animatable(if (isDrawerOpen) 1f else 0f) }
     var isDraggingDrawer by remember(initialVerifyScene, initialShowcaseScene) { mutableStateOf(false) }
     var dragDrawerProgressValue by remember(initialVerifyScene, initialShowcaseScene) { mutableFloatStateOf(if (isDrawerOpen) 1f else 0f) }
-    val drawerAnimJobHolder = remember(initialVerifyScene, initialShowcaseScene) {
-        DrawerAnimationJobHolder()
-    }
+    val drawerAnimJobHolder = remember(initialVerifyScene, initialShowcaseScene) { DrawerAnimationJobHolder() }
     val chatReadingPlaceKeeper = remember(initialVerifyScene, initialShowcaseScene) { ChatReadingPlaceKeeper() }
     val chatPlaceScreen = currentRoute.chatPlaceScreen()
     // The chat that is being covered is still there when this runs, so it can say where the reader is.
     SideEffect { chatReadingPlaceKeeper.onScreen(chatPlaceScreen) }
     var showRemoteLinkDialog by rememberSaveable { mutableStateOf(false) }
     var userExplicitlyOpenedPairing by rememberSaveable { mutableStateOf(false) }
-    var hasAutoOpenedCloudReauth by rememberSaveable { mutableStateOf(false) }
     var stepSyncRetryNonce by remember { mutableStateOf(0) }
 
     // Android can end the process behind a page and bring the page back later. Then its conversation is opened again, and
@@ -529,86 +258,17 @@ private fun AntigravityAppShell(
     var wasOnScreen by rememberSaveable { mutableStateOf(false) }
     val isBackAgain = remember { wasOnScreen }
     SideEffect { wasOnScreen = true }
-    LaunchedEffect(coordinator) {
-        if (!isBackAgain || coordinator.isVerificationMode) return@LaunchedEffect
-        if (coordinator.chatState.value.activeCascadeId.isBlank()) {
-            val route = currentRoute
-            // A conversation without a message, a question and a review were known to the last process only.
-            val isLost = route == AppRoute.StructuredQuestion || route == AppRoute.PlanReview || route == AppRoute.TurnDiffReview ||
-                (route is AppRoute.CascadeChat && route.cascadeId.startsWith("cascade-new-"))
-            if (isLost) {
-                activeChatOverlay = ChatOverlaySheet.NONE
-                currentRoute = AppRoute.NewConversationHome
-            } else if (route is AppRoute.CascadeChat) {
-                coordinator.chatStore.setActiveCascade(route.cascadeId)
-            }
-        }
-        coordinator.isLaunchDataReady.first { it }
-        val hasComputer = coordinator.connectionState.value.let { it.hasPairedBackend || it.isConnected }
-        val needsNoComputer = currentRoute == AppRoute.Pairing || currentRoute is AppRoute.CloudRelaySignIn || currentRoute == AppRoute.Settings
-        if (!hasComputer && !needsNoComputer && coordinator.syncState.value.summaries.isEmpty()) {
-            activeChatOverlay = ChatOverlaySheet.NONE
-            isDrawerOpen = false
-            drawerProgress.snapTo(0f)
-            currentRoute = AppRoute.Pairing
-        }
-    }
 
     // The page that asked for the sign-in waits behind it. An automation that is being written is forgotten once it is left for anything else.
     var pageBehindSignIn by rememberSaveable(stateSaver = OptionalAppRouteSaver) { mutableStateOf<AppRoute?>(null) }
     val automationForms = rememberSaveableStateHolder()
-    val openAutomationForm = (if (currentRoute is AppRoute.CloudRelaySignIn) pageBehindSignIn else currentRoute)
-        ?.takeIf { it.isAutomationForm }?.toString()
-    // Not when this page goes: it is made again after the phone was turned, and then the form is there as it was.
-    var keptAutomationForm by rememberSaveable { mutableStateOf<String?>(null) }
-    LaunchedEffect(openAutomationForm) {
-        keptAutomationForm?.takeIf { it != openAutomationForm }?.let(automationForms::removeState)
-        keptAutomationForm = openAutomationForm
-    }
-
-    LaunchedEffect(currentRoute) {
-        val chatRoute = currentRoute as? AppRoute.CascadeChat
-        if (chatRoute != null && chatRoute.cascadeId.isNotBlank()) {
-            AndroidNotificationDispatcher.clearAlertNotification(appContext, chatRoute.cascadeId)
-            if (!coordinator.isVerificationMode) {
-                coordinator.markConversationViewed(chatRoute.cascadeId)
-            }
-        }
-    }
-
-    LaunchedEffect(
-        initialVerifyScene,
-        connectionState.hasPairedBackend,
-        connectionState.requiresCloudSignIn,
-        connectionState.isConnecting,
-        connectionState.lifecyclePhase,
-    ) {
-        if (!connectionState.requiresCloudSignIn) {
-            hasAutoOpenedCloudReauth = false
-        } else if (initialVerifyScene == null &&
-            !coordinator.isVerificationMode &&
-            connectionState.hasPairedBackend &&
-            !connectionState.isConnecting &&
-            connectionState.lifecyclePhase !is dev.antigravity.shared.protocol.ConnectionLifecyclePhase.Connecting &&
-            !hasAutoOpenedCloudReauth &&
-            currentRoute !is AppRoute.CloudRelaySignIn
-        ) {
-            hasAutoOpenedCloudReauth = true
-            val relayUrl = connectionState.activeHost?.endpointUrl
-                ?.takeIf { it.startsWith("https://") }
-                ?: SapisidHashGenerator.DEFAULT_ORIGIN
-            previousRoute = currentRoute
-            pageBehindSignIn = currentRoute.takeIf { it.waitsBehindSignIn }
-            currentRoute = AppRoute.CloudRelaySignIn(relayUrl)
-        }
-    }
+    val chatSyncDeduplicator = remember { AndroidChatSyncDeduplicator() }
+    val designProfile = remember { AntigravityDesignProfile.forSdkInt() }
 
     fun dismissKeyboard() {
         keyboardController?.hide()
         focusManager.clearFocus()
     }
-
-    val designProfile = remember { AntigravityDesignProfile.forSdkInt() }
 
     fun openDrawer(immediate: Boolean = false) {
         dismissKeyboard()
@@ -623,32 +283,6 @@ private fun AntigravityAppShell(
                     targetValue = 1f,
                     animationSpec = AntigravityMotion.drawerOpenSpring(designProfile),
                 )
-            }
-        }
-    }
-
-    LaunchedEffect(isDrawerOpen) {
-        if (isDrawerOpen && !coordinator.isVerificationMode) {
-            // Wait until the settle spring finishes so network & preload work never competes
-            // with drawer motion frames on finger release.
-            snapshotFlow { !isDraggingDrawer && drawerProgress.value >= 0.99f }.first { it }
-            coordinator.scheduleConversationPreload()
-            try {
-                coordinator.refreshAvailableRelayHostsIfStale(
-                    minIntervalMs = 5_000L,
-                    verifyEndToEnd = false,
-                )
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                // Best-effort live host status refresh on drawer open.
-            }
-            try {
-                coordinator.refreshConversationsForDrawerIfNeeded(minIntervalMs = 8_000L)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                // Best-effort conversation list refresh on drawer open.
             }
         }
     }
@@ -670,351 +304,55 @@ private fun AntigravityAppShell(
         }
     }
 
-    LaunchedEffect(
-        initialVerifyScene,
-        initialShowcaseScene,
-        connectionState.hasPairedBackend,
-        connectionState.isConnected,
-        hasAnySummaries,
-    ) {
-        if (initialVerifyScene == null &&
-            initialShowcaseScene == null &&
-            !userExplicitlyOpenedPairing &&
-            currentRoute == AppRoute.Pairing &&
-            (connectionState.isConnected || connectionState.hasPairedBackend || hasAnySummaries)
-        ) {
+    AppShellLifecycleEffects(
+        coordinator = coordinator,
+        initialVerifyScene = initialVerifyScene,
+        initialShowcaseScene = initialShowcaseScene,
+        currentRoute = currentRoute,
+        pageBehindSignIn = pageBehindSignIn,
+        isBackAgain = isBackAgain,
+        hasAnySummaries = hasAnySummaries,
+        isDrawerOpen = isDrawerOpen,
+        isDraggingDrawer = isDraggingDrawer,
+        drawerProgress = drawerProgress,
+        userExplicitlyOpenedPairing = userExplicitlyOpenedPairing,
+        automationForms = automationForms,
+        onRequestNotificationPermission = onRequestNotificationPermission,
+        onAutoOpenCloudReauth = { relayUrl ->
+            previousRoute = currentRoute
+            pageBehindSignIn = currentRoute.takeIf { it.waitsBehindSignIn }
+            currentRoute = AppRoute.CloudRelaySignIn(relayUrl)
+        },
+        onResetToRoute = { target, clearDrawer ->
+            activeChatOverlay = ChatOverlaySheet.NONE
+            if (clearDrawer) {
+                isDrawerOpen = false
+            }
+            currentRoute = target
+        },
+        onAutoLeavePairing = {
             showRemoteLinkDialog = false
             currentRoute = AppRoute.NewConversationHome
-        }
-    }
-
-    fun isCloudConversation(cascadeId: String, summary: CascadeSummary?): Boolean =
-        coordinator.isSummaryCloudRuntime(cascadeId, summary)
-
-    val chatSyncDeduplicator = remember { AndroidChatSyncDeduplicator() }
-
-    LaunchedEffect(deepLinkCascadeId, deepLinkNavigationNonce) {
-        val targetCid = deepLinkCascadeId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
-        if (deepLinkNavigationNonce <= 0 || coordinator.isVerificationMode) return@LaunchedEffect
-        dismissKeyboard()
-        isDrawerOpen = false
-        isDraggingDrawer = false
-        activeChatOverlay = ChatOverlaySheet.NONE
-        previewFileDiffTarget = null
-        previewArtifactSnapshot = null
-        val summary = coordinator.routingSummary(targetCid)
-        val resolvedCid = summary?.cascadeId ?: targetCid
-        val targetIsCloud = isCloudConversation(resolvedCid, summary)
-        val conn = coordinator.connectionState.value
-        val hasReachableRelay = conn.availableRelayInstances.any { it.status.isReachable }
-        val canSyncTargetCloud = targetIsCloud &&
-            conn.hasPairedBackend &&
-            conn.isDeviceNetworkReachable &&
-            conn.activeHost?.channel == dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY
-        val canRefreshNow = conn.isConnected || hasReachableRelay || canSyncTargetCloud
-        val shouldMarkRefreshing = (conn.hasPairedBackend || conn.isConnected) &&
-            conn.isDeviceNetworkReachable &&
-            (canRefreshNow || conn.isConnecting)
-        coordinator.recordChatOpenStage(resolvedCid, "select")
-        coordinator.chatStore.setActiveCascade(
-            cascadeId = resolvedCid,
-            markLoadingIfEmpty = shouldMarkRefreshing,
-            markSyncingLatest = shouldMarkRefreshing,
-        )
-        currentRoute = AppRoute.CascadeChat(resolvedCid)
-        if (!coordinator.isUnsentLocalNewConversation(resolvedCid) && canRefreshNow) {
-            val syncKey = AndroidChatSyncKey(
-                cascadeId = resolvedCid,
-                summaryStepCount = summary?.stepCount ?: 0,
-                summaryStatus = summary?.status,
-                summaryUpdatedAtEpochMs = summary?.updatedAtEpochMs ?: 0L,
-            )
-            if (chatSyncDeduplicator.shouldIssue(
-                    key = syncKey,
-                    source = AndroidChatSyncTriggerSource.DEEP_LINK,
-                    nowMonotonicMs = SystemClock.elapsedRealtime(),
-                )
-            ) {
-                try {
-                    coordinator.refreshLatestSteps(
-                        cascadeId = resolvedCid,
-                        knownStepCount = summary?.stepCount ?: 0,
-                        isCloud = targetIsCloud,
-                        instanceUuidOverride = summary?.originInstanceUuid,
-                    )
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                    // Surfaced via chatStore.stepLoadErrorText
-                }
-            }
-        }
-    }
-
-    LaunchedEffect(activeCascadeId, lastMigratedCascadeIds, currentRoute) {
-        val route = currentRoute
-        if (!coordinator.isVerificationMode && route is AppRoute.CascadeChat) {
-            val migratedTarget = lastMigratedCascadeIds[route.cascadeId]
-            if (!migratedTarget.isNullOrBlank() && migratedTarget != route.cascadeId) {
-                currentRoute = AppRoute.CascadeChat(migratedTarget)
-                return@LaunchedEffect
-            }
-            val activeCid = activeCascadeId
-            if (activeCid.isNotBlank() &&
-                activeCid != route.cascadeId &&
-                !coordinator.chatState.value.stepsByCascadeId.containsKey(route.cascadeId)
-            ) {
-                currentRoute = AppRoute.CascadeChat(activeCid)
-            }
-        }
-    }
-
-    val activeChatRouteId = (currentRoute as? AppRoute.CascadeChat)?.cascadeId
-    val activeChatSummary by remember(coordinator, activeChatRouteId) {
-        coordinator.syncState
-            .map {
-                if (activeChatRouteId.isNullOrBlank()) null
-                else coordinator.routingSummary(activeChatRouteId)
-            }
-            .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(
-        initialValue = remember(coordinator, activeChatRouteId) {
-            if (activeChatRouteId.isNullOrBlank()) null
-            else coordinator.routingSummary(activeChatRouteId)
         },
     )
-    val hasAnyReachableRelayHost = remember(connectionState.availableRelayInstances) {
-        connectionState.availableRelayInstances.any { it.status.isReachable }
-    }
-    val isCloudChatActive = remember(activeChatRouteId, activeChatSummary, syncProjects) {
-        activeChatRouteId != null && isCloudConversation(activeChatRouteId, activeChatSummary)
-    }
-    val canSyncCloudDirectly = isCloudChatActive &&
-        connectionState.hasPairedBackend &&
-        connectionState.isDeviceNetworkReachable &&
-        connectionState.activeHost?.channel == dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY
-    val isActiveChatHostOnline = remember(activeChatRouteId, activeChatSummary, isCloudChatActive, connectionState) {
-        if (activeChatRouteId.isNullOrBlank()) {
-            false
-        } else if (isCloudChatActive) {
-            connectionState.isHostScopeOnline(dev.antigravity.shared.model.AgentsHostFilterScope.AntigravityCloud)
-        } else {
-            coordinator.isHostOnlineForSummary(activeChatSummary)
-        }
-    }
-    var lastHandledStepRetryNonce by remember { mutableStateOf(0) }
-    var lastInitialSyncedRouteId by remember { mutableStateOf<String?>(null) }
-    var wasActiveChatHostOnline by remember(activeChatRouteId) { mutableStateOf(isActiveChatHostOnline) }
-    LaunchedEffect(
-        activeChatRouteId,
-        connectionState.isConnected,
-        hasAnyReachableRelayHost,
-        isActiveChatHostOnline,
-        canSyncCloudDirectly,
-        stepSyncRetryNonce,
-    ) {
-        val cid = activeChatRouteId ?: return@LaunchedEffect
-        val recoveredHostOnline = !wasActiveChatHostOnline && isActiveChatHostOnline
-        wasActiveChatHostOnline = isActiveChatHostOnline
-        if (coordinator.isVerificationMode) return@LaunchedEffect
-        if (coordinator.isUnsentLocalNewConversation(cid)) {
-            coordinator.chatStore.clearLoadingState(cid)
-            return@LaunchedEffect
-        }
-        val isManualRetry = stepSyncRetryNonce != lastHandledStepRetryNonce
-        lastHandledStepRetryNonce = stepSyncRetryNonce
-        val source = when {
-            isManualRetry -> AndroidChatSyncTriggerSource.MANUAL_RETRY
-            recoveredHostOnline -> AndroidChatSyncTriggerSource.HOST_RECOVERED
-            else -> AndroidChatSyncTriggerSource.OPEN_CHAT
-        }
-        val chatSnapshot = coordinator.chatState.value
-        val summary = coordinator.routingSummary(cid)
-        val decision = evaluateAndroidChatSyncTrigger(
-            source = source,
-            cascadeId = cid,
-            isVerificationMode = coordinator.isVerificationMode,
-            isUnsentLocalNewConversation = false,
-            hasFailedSendForLocalPlaceholder = cid.startsWith("cas-") && chatSnapshot.lastFailedSendByCascadeId.containsKey(cid),
-            canReachBackend = connectionState.isConnected || hasAnyReachableRelayHost || canSyncCloudDirectly || isActiveChatHostOnline,
-            isForegroundSyncInFlight = cid in chatSnapshot.inFlightForegroundSyncCascadeIds,
-            isLoadingSteps = chatSnapshot.isLoadingSteps,
-            loadedSteps = chatSnapshot.stepsByCascadeId[cid].orEmpty(),
-            summaryStepCount = summary?.stepCount,
-            summaryStatus = summary?.status,
-        )
-        if (!decision.shouldSync) return@LaunchedEffect
-        val syncKey = AndroidChatSyncKey(
-            cascadeId = cid,
-            summaryStepCount = summary?.stepCount ?: 0,
-            summaryStatus = summary?.status,
-            summaryUpdatedAtEpochMs = summary?.updatedAtEpochMs ?: 0L,
-        )
-        if (!chatSyncDeduplicator.shouldIssue(
-                key = syncKey,
-                source = source,
-                nowMonotonicMs = SystemClock.elapsedRealtime(),
-            )
-        ) {
-            return@LaunchedEffect
-        }
-        val resolvedIsCloud = isCloudConversation(cid, summary)
-        lastInitialSyncedRouteId = cid
-        try {
-            if (isManualRetry) {
-                if (!resolvedIsCloud &&
-                    !isActiveChatHostOnline &&
-                    connectionState.hasPairedBackend
-                ) {
-                    val probed = if (connectionState.activeHost?.channel == dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY &&
-                        connectionState.isDeviceNetworkReachable
-                    ) {
-                        runCatching { coordinator.refreshAvailableRelayHosts(verifyEndToEnd = false) }.getOrNull()
-                    } else {
-                        null
-                    }
-                    if (probed == null) {
-                        runCatching { coordinator.reconnectNow() }
-                    }
-                }
-                coordinator.refreshLatestSteps(
-                    cascadeId = cid,
-                    knownStepCount = summary?.stepCount ?: 0,
-                    isCloud = resolvedIsCloud,
-                    instanceUuidOverride = summary?.originInstanceUuid,
-                )
-            } else if (recoveredHostOnline) {
-                coordinator.chatStore.clearStepLoadError()
-                coordinator.refreshLatestSteps(
-                    cascadeId = cid,
-                    knownStepCount = summary?.stepCount ?: 0,
-                    isCloud = resolvedIsCloud,
-                    instanceUuidOverride = summary?.originInstanceUuid,
-                )
-            } else {
-                coordinator.syncSteps(
-                    cascadeId = cid,
-                    knownStepCount = summary?.stepCount ?: 0,
-                    isCloud = resolvedIsCloud,
-                    instanceUuidOverride = summary?.originInstanceUuid,
-                )
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Throwable) {
-            // Surfaced via chatStore.stepLoadErrorText
-        }
-    }
-    // P0-B: Uncoordinated 10s UI offline polling loop removed; KMP's unified SmartHeartbeat /
-    // offline backoff loop is the single owner for host recovery probes.
-    LaunchedEffect(
-        activeChatRouteId,
-        activeChatSummary?.stepCount,
-        activeChatSummary?.status,
-        activeChatSummary?.updatedAtEpochMs,
-        connectionState.isConnected,
-        hasAnyReachableRelayHost,
-    ) {
-        val cid = activeChatRouteId ?: return@LaunchedEffect
-        val chatSnapshot = coordinator.chatState.value
-        val summary = activeChatSummary
-        val loadedSteps = chatSnapshot.stepsByCascadeId[cid].orEmpty()
-        // Deduplicate initial route-open sync: the primary LaunchedEffect above owns initial load.
-        if (loadedSteps.isEmpty() && lastInitialSyncedRouteId == cid) {
-            return@LaunchedEffect
-        }
-        val decision = evaluateAndroidChatSyncTrigger(
-            source = AndroidChatSyncTriggerSource.SUMMARY_ADVANCE,
-            cascadeId = cid,
-            isVerificationMode = coordinator.isVerificationMode,
-            isUnsentLocalNewConversation = cid.startsWith("cascade-new-"),
-            hasFailedSendForLocalPlaceholder = cid.startsWith("cas-") && chatSnapshot.lastFailedSendByCascadeId.containsKey(cid),
-            canReachBackend = connectionState.isConnected || hasAnyReachableRelayHost || canSyncCloudDirectly,
-            isForegroundSyncInFlight = cid in chatSnapshot.inFlightForegroundSyncCascadeIds,
-            isLoadingSteps = chatSnapshot.isLoadingSteps,
-            loadedSteps = loadedSteps,
-            summaryStepCount = summary?.stepCount,
-            summaryStatus = summary?.status,
-        )
-        if (!decision.shouldSync) return@LaunchedEffect
-        if (summary?.status == CortexStepStatus.IN_PROGRESS &&
-            coordinator.hasFreshRunningTail(cid, summary.originInstanceUuid, summary.stepCount)
-        ) return@LaunchedEffect
-        val syncKey = AndroidChatSyncKey(
-            cascadeId = cid,
-            summaryStepCount = summary?.stepCount ?: 0,
-            summaryStatus = summary?.status,
-            summaryUpdatedAtEpochMs = summary?.updatedAtEpochMs ?: 0L,
-        )
-        if (!chatSyncDeduplicator.shouldIssue(
-                key = syncKey,
-                source = AndroidChatSyncTriggerSource.SUMMARY_ADVANCE,
-                nowMonotonicMs = SystemClock.elapsedRealtime(),
-            )
-        ) {
-            return@LaunchedEffect
-        }
-        val resolvedIsCloud = isCloudConversation(cid, summary)
-        try {
-            coordinator.syncSteps(
-                cascadeId = cid,
-                knownStepCount = summary?.stepCount ?: 0,
-                isCloud = resolvedIsCloud,
-                instanceUuidOverride = summary?.originInstanceUuid,
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Throwable) {
-            // Surfaced via chatStore.stepLoadErrorText
-        }
-    }
 
-    val hasLoadedStepsForActiveChat by remember(coordinator, activeChatRouteId) {
-        coordinator.chatState
-            .map { activeChatRouteId != null && !it.stepsByCascadeId[activeChatRouteId].isNullOrEmpty() }
-            .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = remember(coordinator, activeChatRouteId) {
-            activeChatRouteId != null && !coordinator.chatState.value.stepsByCascadeId[activeChatRouteId].isNullOrEmpty()
+    AppActiveChatSyncEffects(
+        coordinator = coordinator,
+        currentRoute = currentRoute,
+        deepLinkCascadeId = deepLinkCascadeId,
+        deepLinkNavigationNonce = deepLinkNavigationNonce,
+        stepSyncRetryNonce = stepSyncRetryNonce,
+        chatSyncDeduplicator = chatSyncDeduplicator,
+        onPrepareDeepLinkNavigation = {
+            dismissKeyboard()
+            isDrawerOpen = false
+            isDraggingDrawer = false
+            activeChatOverlay = ChatOverlaySheet.NONE
+            previewFileDiffTarget = null
+            previewArtifactSnapshot = null
         },
+        onSetRoute = { currentRoute = it },
     )
-    val isForegroundSyncInFlight = activeChatRouteId != null &&
-        activeChatRouteId in inFlightForegroundSyncCascadeIds
-    val isActiveOrRunningChat = activeChatSummary?.status in setOf(
-        dev.antigravity.shared.model.CortexStepStatus.IN_PROGRESS,
-        dev.antigravity.shared.model.CortexStepStatus.PENDING,
-        dev.antigravity.shared.model.CortexStepStatus.WAITING,
-        dev.antigravity.shared.model.CortexStepStatus.BLOCKED,
-    )
-    // P0-3: Decouple Running live-stream subscription from waiting for non-critical repair / full
-    // foreground sync return once initial steps (cached or decode-first partial) are available.
-    val isInitialUncachedChatLoad = activeChatRouteId != null &&
-        ((isForegroundSyncInFlight && !(isActiveOrRunningChat && hasLoadedStepsForActiveChat)) ||
-            (!hasLoadedStepsForActiveChat &&
-                (isLoadingSteps ||
-                    activeCascadeId != activeChatRouteId ||
-                    hasStepLoadError)))
-    val shouldRunLiveChatStream = !coordinator.isVerificationMode &&
-        !activeChatRouteId.isNullOrBlank() &&
-        !activeChatRouteId.startsWith("cascade-new-") &&
-        (isActiveChatHostOnline || connectionState.isConnected || canSyncCloudDirectly) &&
-        !isInitialUncachedChatLoad
-
-    DisposableEffect(activeChatRouteId, shouldRunLiveChatStream, isActiveChatHostOnline) {
-        val cid = activeChatRouteId
-        if (shouldRunLiveChatStream && !cid.isNullOrBlank()) {
-            val summary = activeChatSummary
-            coordinator.startLiveChatStream(
-                cascadeId = cid,
-                isCloud = isCloudConversation(cid, summary),
-                instanceUuidOverride = summary?.originInstanceUuid,
-            )
-        } else {
-            coordinator.stopLiveChatStream()
-        }
-        onDispose {
-            coordinator.stopLiveChatStream()
-        }
-    }
 
     fun navigateTo(destination: AppRoute, keepDrawerOpen: Boolean = false) {
         dismissKeyboard()
@@ -1037,7 +375,6 @@ private fun AntigravityAppShell(
                 is AppRoute.Automations,
                 is AppRoute.AutomationDetail,
                 -> chatOriginRoute = currentRoute
-
                 else -> Unit
             }
         }
@@ -1049,7 +386,6 @@ private fun AntigravityAppShell(
                 is AppRoute.CascadeChat,
                 AppRoute.StructuredQuestion,
                 -> currentRoute
-
                 else -> AppRoute.NewConversationHome
             }
         }
@@ -1062,7 +398,6 @@ private fun AntigravityAppShell(
                 AppRoute.StructuredQuestion,
                 AppRoute.Settings,
                 -> currentRoute
-
                 else -> AppRoute.NewConversationHome
             }
         }
@@ -1075,7 +410,7 @@ private fun AntigravityAppShell(
             closeDrawer(immediate = true)
         }
         if (destination == AppRoute.Pairing) {
-            userExplicitlyOpenedPairing = connectionState.hasPairedBackend || coordinator.isVerificationMode
+            userExplicitlyOpenedPairing = coordinator.connectionState.value.hasPairedBackend || coordinator.isVerificationMode
         } else if (destination == AppRoute.NewConversationHome) {
             userExplicitlyOpenedPairing = false
         }
@@ -1101,18 +436,19 @@ private fun AntigravityAppShell(
             return
         }
         coordinator.selectProjectForCurrentScope(projectId)
+        val wsSnapshot = coordinator.workspaceStore.state.value
         val matchedProject = coordinator.resolveTargetProjectForDraft(projectSlug = projectId)
         val matchedIsCloud = matchedProject?.runtime == ProjectRuntimeTarget.CLOUD
         val resolvedDraftBranch = matchedProject?.let { proj ->
-            val explicit = workspaceState.homeBranchSelectionByProjectId[proj.id]
+            val explicit = wsSnapshot.homeBranchSelectionByProjectId[proj.id]
                 ?.branchName
                 ?.trim()
                 ?.takeIf { it.isNotEmpty() && it != ProjectWorkspace.NEW_WORKTREE_OPTION }
             explicit ?: if (!matchedIsCloud) {
-                workspaceState.repoBranchesByKey[
+                wsSnapshot.repoBranchesByKey[
                     RepoBranchesSnapshot.cacheKey(proj.workspaceUri, proj.originInstanceUuid),
                 ]?.currentBranchName?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: workspaceState.repoBranchesByKey[
+                    ?: wsSnapshot.repoBranchesByKey[
                         RepoBranchesSnapshot.cacheKey(proj.workspaceUri, null),
                     ]?.currentBranchName?.trim()?.takeIf { it.isNotEmpty() }
                     ?: proj.activeBranch.trim().takeIf { it.isNotEmpty() }
@@ -1141,15 +477,16 @@ private fun AntigravityAppShell(
         }
         coordinator.discardPendingDraftConversation()
         coordinator.discardUnsentEmptyLocalDrafts(excludingCascadeId = cascadeId)
+        val conn = coordinator.connectionState.value
         val targetSummary = coordinator.routingSummary(cascadeId)
-        val canLoadOverNetwork = connectionState.isConnected || (
-            connectionState.hasPairedBackend &&
-                connectionState.activeHost?.channel == dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY &&
+        val canLoadOverNetwork = conn.isConnected || (
+            conn.hasPairedBackend &&
+                conn.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY &&
                 coordinator.isSummaryCloudRuntime(cascadeId, targetSummary)
             )
         val shouldPreMarkLoading = !coordinator.isVerificationMode &&
             canLoadOverNetwork &&
-            connectionState.isDeviceNetworkReachable
+            conn.isDeviceNetworkReachable
         val didChangeCascade = cascadeId != coordinator.chatState.value.activeCascadeId
         if (didChangeCascade && !coordinator.isVerificationMode) {
             coordinator.reviewStore.resetForConversation()
@@ -1171,7 +508,7 @@ private fun AntigravityAppShell(
         }
     }
 
-    val isPairedOrVerifyMode = connectionState.hasPairedBackend || coordinator.isVerificationMode
+    val isPairedOrVerifyMode = hasPairedBackend || coordinator.isVerificationMode
 
     fun returnToChat(opened: OpenedInChat) {
         if (opened.cascadeId == coordinator.chatState.value.activeCascadeId) {
@@ -1227,22 +564,15 @@ private fun AntigravityAppShell(
             AppRoute.TopBarShowcase,
             -> AppRoute.NewConversationHome
 
-            AppRoute.Pairing,
-            -> if (isPairedOrVerifyMode) AppRoute.NewConversationHome else AppRoute.Pairing
-
+            AppRoute.Pairing -> if (isPairedOrVerifyMode) AppRoute.NewConversationHome else AppRoute.Pairing
             AppRoute.Settings -> if (isPairedOrVerifyMode) settingsOriginRoute else AppRoute.Pairing
-
             AppRoute.AutomationNew,
             is AppRoute.AutomationDetail,
             -> AppRoute.Automations()
-
             is AppRoute.AutomationEdit ->
                 AppRoute.AutomationDetail(route.automationId, route.originInstanceUuid, route.openedInChat)
-
             is AppRoute.RulesAndSkills -> rulesAndSkillsOriginRoute
-
             is AppRoute.CloudRelaySignIn -> pageBehindSignIn ?: AppRoute.Pairing
-
             is AppRoute.CascadeChat,
             AppRoute.StructuredQuestion,
             -> {
@@ -1254,7 +584,6 @@ private fun AntigravityAppShell(
                 coordinator.discardUnsentEmptyLocalDrafts()
                 chatOriginRoute
             }
-
             AppRoute.PlanReview,
             AppRoute.TurnDiffReview,
             -> AppRoute.CascadeChat(coordinator.chatState.value.activeCascadeId.ifBlank { "cas-rate-limiter" })
@@ -1307,7 +636,7 @@ private fun AntigravityAppShell(
     }
 
     val openReSignIn: () -> Unit = {
-        val relayUrl = connectionState.activeHost?.endpointUrl
+        val relayUrl = coordinator.connectionState.value.activeHost?.endpointUrl
             ?.takeIf { it.startsWith("https://") }
             ?: SapisidHashGenerator.DEFAULT_ORIGIN
         navigateTo(AppRoute.CloudRelaySignIn(relayUrl))
@@ -1317,18 +646,17 @@ private fun AntigravityAppShell(
         AppRoute.NewConversationHome,
         is AppRoute.Automations,
         -> true
-
         else -> false
     }
-    val latestIsDrawerOpen by rememberUpdatedState(isDrawerOpen)
-    val latestCanSwipeOpen by rememberUpdatedState(canSwipeOpenDrawer)
+    val latestIsDrawerOpen = rememberUpdatedState(isDrawerOpen)
+    val latestCanSwipeOpen = rememberUpdatedState(canSwipeOpenDrawer)
 
     AntigravityThemeAndClock(
         standsStill = coordinator.isPictureMode,
         darkTheme = resolvedDark,
         useDynamicColor = appearance.useDynamicColor,
         language = appearance.language,
-        openGoogleSignIn = openReSignIn.takeIf { connectionState.isDeviceNetworkReachable },
+        openGoogleSignIn = openReSignIn.takeIf { isDeviceNetworkReachable },
     ) {
         val style = LocalPocketIonStyle.current
         val colors = LocalAntigravityColors.current
@@ -1351,115 +679,23 @@ private fun AntigravityAppShell(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(isRtl, drawerWidthPx, leadingEdgeBandPx) {
-                        val touchSlop = viewConfiguration.touchSlop
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            val drawerOpenAtDown = latestIsDrawerOpen
-                            val canOpenAtDown = latestCanSwipeOpen
-                            if (!drawerOpenAtDown && !canOpenAtDown) {
-                                return@awaitEachGesture
-                            }
-
-                            val leadingStartX = if (isRtl) (size.width - down.position.x) else down.position.x
-                            val isLeadingEdgeStart = !drawerOpenAtDown && leadingStartX <= leadingEdgeBandPx
-                            val detectPass = if (isLeadingEdgeStart) PointerEventPass.Initial else PointerEventPass.Main
-
-                            var locked = false
-                            var startDragX = down.position.x
-                            var activePointerId = down.id
-
-                            while (true) {
-                                val event = awaitPointerEvent(detectPass)
-                                val change = event.changes.firstOrNull { it.id == activePointerId } ?: break
-                                if (!change.pressed) {
-                                    break
-                                }
-                                if (!isLeadingEdgeStart && change.isConsumed) {
-                                    break
-                                }
-                                val totalDx = change.position.x - down.position.x
-                                val totalDy = change.position.y - down.position.y
-                                val signedDx = if (isRtl) -totalDx else totalDx
-
-                                if (abs(totalDy) > touchSlop && abs(totalDy) >= abs(totalDx)) {
-                                    // Yield immediately to vertical scrolling.
-                                    break
-                                }
-                                if (abs(totalDx) > touchSlop && abs(totalDx) > abs(totalDy) * 1.15f) {
-                                    val matchesDirection = if (drawerOpenAtDown) signedDx < 0f else signedDx > 0f
-                                    if (!matchesDirection) {
-                                        break
-                                    }
-                                    locked = true
-                                    drawerAnimJobHolder.job?.cancel()
-                                    drawerAnimJobHolder.job = null
-                                    // Anchor at lock position so crossing touchSlop never jumps the drawer.
-                                    startDragX = change.position.x
-                                    dismissKeyboard()
-                                    val baseline = (if (isDraggingDrawer) dragDrawerProgressValue else drawerProgress.value).coerceIn(0f, 1f)
-                                    dragDrawerProgressValue = baseline
-                                    isDraggingDrawer = true
-                                    change.consume()
-
-                                    val velocityTracker = VelocityTracker()
-                                    velocityTracker.addPointerInputChange(down)
-                                    velocityTracker.addPointerInputChange(change)
-                                    var lastPositionX = change.position.x
-
-                                    while (true) {
-                                        // Once horizontal swipe is locked, intercept in Initial pass so nested
-                                        // LazyColumn scroll or row long-press handlers never compete mid-swipe.
-                                        val dragEvent = awaitPointerEvent(PointerEventPass.Initial)
-                                        val dragChange = dragEvent.changes.firstOrNull { it.id == activePointerId } ?: break
-                                        velocityTracker.addPointerInputChange(dragChange)
-                                        lastPositionX = dragChange.position.x
-                                        if (!dragChange.pressed) {
-                                            dragChange.consume()
-                                            break
-                                        }
-                                        val dragDelta = dragChange.position.x - startDragX
-                                        val signedDragDelta = if (isRtl) -dragDelta else dragDelta
-                                        val updatedProgress = (baseline + signedDragDelta / drawerWidthPx).coerceIn(0f, 1f)
-                                        dragDrawerProgressValue = updatedProgress
-                                        dragChange.consume()
-                                    }
-
-                                    val rawVx = velocityTracker.calculateVelocity().x
-                                    val signedVx = if (isRtl) -rawVx else rawVx
-                                    val finalProgress = (if (isDraggingDrawer) dragDrawerProgressValue else drawerProgress.value).coerceIn(0f, 1f)
-                                    val totalDragDx = lastPositionX - down.position.x
-                                    val signedTotalDx = if (isRtl) -totalDragDx else totalDragDx
-                                    val shouldOpen = if (baseline < 0.5f) {
-                                        finalProgress >= 0.28f ||
-                                            (signedVx >= 600f && (finalProgress > 0.04f || signedTotalDx >= touchSlop * 1.5f))
-                                    } else {
-                                        !(finalProgress <= 0.72f ||
-                                            (signedVx <= -600f && (finalProgress < 0.96f || signedTotalDx <= -touchSlop * 1.5f)))
-                                    }
-                                    isDrawerOpen = shouldOpen
-                                    val normalizedVelocity = (signedVx / drawerWidthPx).coerceIn(-12f, 12f)
-                                    drawerAnimJobHolder.job?.cancel()
-                                    drawerAnimJobHolder.job = scope.launch {
-                                        drawerProgress.snapTo(finalProgress)
-                                        isDraggingDrawer = false
-                                        drawerProgress.animateTo(
-                                            targetValue = if (shouldOpen) 1f else 0f,
-                                            initialVelocity = normalizedVelocity,
-                                            animationSpec = AntigravityMotion.drawerSettleSpring(
-                                                profile = designProfile,
-                                                isClosing = !shouldOpen,
-                                            ),
-                                        )
-                                    }
-                                    break
-                                }
-                            }
-                            if (!locked) {
-                                // Tap or vertical scroll: leave gesture unconsumed.
-                            }
-                        }
-                    },
+                    .appSidebarDrawerGesture(
+                        isRtl = isRtl,
+                        drawerWidthPx = drawerWidthPx,
+                        leadingEdgeBandPx = leadingEdgeBandPx,
+                        latestIsDrawerOpen = latestIsDrawerOpen,
+                        latestCanSwipeOpen = latestCanSwipeOpen,
+                        drawerAnimJobHolder = drawerAnimJobHolder,
+                        drawerProgress = drawerProgress,
+                        isDraggingDrawer = { isDraggingDrawer },
+                        setDraggingDrawer = { isDraggingDrawer = it },
+                        dragDrawerProgressValue = { dragDrawerProgressValue },
+                        setDragDrawerProgressValue = { dragDrawerProgressValue = it },
+                        setDrawerOpen = { isDrawerOpen = it },
+                        dismissKeyboard = ::dismissKeyboard,
+                        scope = scope,
+                        designProfile = designProfile,
+                    ),
             ) {
                 AnimatedContent(
                     // These open over the Home that is there. As pages of their own they would each need a second one.
@@ -1487,617 +723,49 @@ private fun AntigravityAppShell(
                         },
                     label = "antigravityRouteTransition",
                 ) { route ->
-                    when (route) {
-                    AppRoute.NewConversationHome,
-                    AppRoute.ModelAndMode,
-                    AppRoute.AddContext,
-                    is AppRoute.PermissionsPreset,
-                    is AppRoute.SlashMenu,
-                    -> {
-                        AgentsHomeScreen(
-                            coordinator = coordinator,
-                            onOpenSidebar = { openDrawer() },
-                            onOpenConversation = { cascadeId -> openConversation(cascadeId) },
-                            onOpenAddContext = { navigateTo(AppRoute.AddContext) },
-                            onOpenModelPicker = { navigateTo(AppRoute.ModelAndMode) },
-                            onOpenPermissionsPreset = { isRemote ->
-                                navigateTo(AppRoute.PermissionsPreset(isRemote = isRemote))
-                            },
-                            onOpenSlashMenu = { navigateTo(AppRoute.SlashMenu(includeSideQuestionPreview = false)) },
-                            onOpenCustomizations = {
-                                navigateTo(
-                                    AppRoute.RulesAndSkills(
-                                        projectName = "",
-                                        isGlobalCustomizations = true,
-                                    ),
-                                )
-                            },
-                            onOpenSettings = { navigateTo(AppRoute.Settings) },
-                            onOpenReSignIn = openReSignIn,
-                            onExitDemoMode = {
-                                scope.launch {
-                                    runCatching { coordinator.exitInteractiveDemoMode() }
-                                    navigateTo(AppRoute.Pairing)
-                                    userExplicitlyOpenedPairing = true
-                                }
-                            },
-                            showNeedsApprovalBanner = !startsWithSidebarOpen,
-                            initialSearchOpen = initialShowcaseScene == AndroidShowcaseScene.GLOBAL_SEARCH,
-                            searchOpenTriggerNonce = homeSearchOpenTriggerNonce,
-                            sendScope = scope,
-                            composerDraftOverride = if (currentRoute is AppRoute.SlashMenu) "/" else null,
-                            highlightAddContextButton = currentRoute == AppRoute.AddContext,
-                        )
-                        if (initialShowcaseScene?.isPickSheet == true) PickSheetShowcase(initialShowcaseScene, coordinator)
-                        when (val overHome = currentRoute) {
-                            AppRoute.ModelAndMode -> ModelAndModeSheetScreen(
-                                coordinator = coordinator,
-                                onDismiss = { navigateTo(AppRoute.NewConversationHome) },
-                                initialShowUsagePage = initialShowcaseScene == AndroidShowcaseScene.MODEL_USAGE,
-                            )
-
-                            is AppRoute.PermissionsPreset -> PermissionsPresetOverlayScreen(
-                                coordinator = coordinator,
-                                onDismiss = { navigateTo(AppRoute.NewConversationHome) },
-                                onOpenSettings = { navigateTo(AppRoute.Settings) },
-                                isRemote = overHome.isRemote,
-                                isGlobalSettings = true,
-                                actionScope = scope,
-                            )
-
-                            AppRoute.AddContext -> {
-                                val wsState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
-                                val selectedHomeProject = wsState.projects.firstOrNull { it.id == wsState.selectedProjectId }
-                                AddContextSheetScreen(
-                                    coordinator = coordinator,
-                                    onDismiss = { navigateTo(AppRoute.NewConversationHome) },
-                                    isCloudSessionOverride =
-                                        selectedHomeProject?.runtime == dev.antigravity.shared.model.ProjectRuntimeTarget.CLOUD,
-                                    isNewConversationContext = true,
-                                    onOpenDriveSetup = {
-                                        navigateTo(
-                                            AppRoute.RulesAndSkills(
-                                                projectName = "",
-                                                isGlobalCustomizations = true,
-                                            ),
-                                        )
-                                    },
-                                    onOpenSettings = { navigateTo(AppRoute.Settings) },
-                                    actionScope = scope,
-                                )
-                            }
-
-                            is AppRoute.SlashMenu -> SlashMenuOverlayScreen(
-                                coordinator = coordinator,
-                                onSelectCommand = { cmd ->
-                                    coordinator.chatStore.setDraftInputText("$cmd ")
-                                    coordinator.chatStore.setHomeDraftInputText("$cmd ")
-                                    navigateTo(AppRoute.NewConversationHome)
-                                },
-                                onDismiss = { navigateTo(AppRoute.NewConversationHome) },
-                                includeSideQuestionPreview = overHome.includeSideQuestionPreview,
-                                isNewConversation = true,
-                            )
-
-                            else -> Unit
-                        }
-                    }
-
-                    is AppRoute.DisplayOptions -> {
-                        DisplayOptionsOverlayScreen(
-                            coordinator = coordinator,
-                            onDismiss = { returnToSidebarDrawer() },
-                            initialSortMenuExpanded = route.expandSortMenu,
-                        )
-                    }
-
-                    is AppRoute.ContextMenu -> {
-                        ConversationContextSheetScreen(
-                            coordinator = coordinator,
-                            targetCascadeId = route.cascadeId,
-                            onDismiss = { returnToSidebarDrawer() },
-                        )
-                    }
-
-                    AppRoute.CreateProject -> {
-                        CreateProjectScreen(
-                            coordinator = coordinator,
-                            onDismiss = { returnToSidebarDrawer() },
-                            onCreated = { returnToSidebarDrawer() },
-                        )
-                    }
-
-                    is AppRoute.Automations -> {
-                        AutomationsScreen(
-                            coordinator = coordinator,
-                            onOpenSidebar = { openDrawer() },
-                            onOpenAutomationDetail = { automation ->
-                                coordinator.workspaceStore.selectAutomation(automation.id)
-                                navigateTo(AppRoute.AutomationDetail(automation.id, automation.originInstanceUuid.orEmpty()))
-                            },
-                            onNewAutomation = { navigateTo(AppRoute.AutomationNew) },
-                            onCreateWithPrompt = { seed ->
-                                coordinator.openAutomationPromptDraft(prompt = seed)
-                                navigateTo(AppRoute.CascadeChat(""))
-                            },
-                            initialExpandedMenuAutomationId = route.expandedMenuId,
-                        )
-                    }
-
-                    is AppRoute.AutomationDetail -> {
-                        AutomationDetailScreen(
-                            coordinator = coordinator,
-                            automationId = route.automationId,
-                            originInstanceUuid = route.originInstanceUuid,
-                            onBack = { navigateBack() },
-                            onEdit = { aid ->
-                                navigateTo(AppRoute.AutomationEdit(aid, route.originInstanceUuid, route.openedInChat))
-                            },
-                            onOpenConversation = { cascadeId -> openConversation(cascadeId) },
-                            deleteScope = scope,
-                        )
-                    }
-
-                    is AppRoute.AutomationEdit -> automationForms.SaveableStateProvider(route.toString()) {
-                        AutomationEditScreen(
-                            coordinator = coordinator,
-                            automationId = route.automationId,
-                            originInstanceUuid = route.originInstanceUuid,
-                            onDismiss = { leaveAutomationEdit(route) },
-                            onDeleted = { route.chatBehind?.let(::returnToChat) ?: navigateTo(AppRoute.Automations()) },
-                            onRequestSignIn = openReSignIn,
-                            saveScope = scope,
-                        )
-                    }
-
-                    AppRoute.AutomationNew -> automationForms.SaveableStateProvider(route.toString()) {
-                        AutomationNewScreen(
-                            coordinator = coordinator,
-                            onDismiss = { navigateTo(AppRoute.Automations()) },
-                            onCreated = { navigateTo(AppRoute.Automations()) },
-                            onRequestSignIn = openReSignIn,
-                            saveScope = scope,
-                        )
-                    }
-
-                    is AppRoute.CascadeChat -> {
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            CascadeChatScreen(
-                                coordinator = coordinator,
-                                readingPlaceKeeper = chatReadingPlaceKeeper,
-                                onBack = { navigateBack() },
-                                onOpenDiffReview = { navigateTo(AppRoute.TurnDiffReview) },
-                                onOpenPlanReview = { navigateTo(AppRoute.PlanReview) },
-                                onOpenFileDiff = { path, stepIndex ->
-                                    dismissKeyboard()
-                                    previewFileDiffTarget = path to stepIndex
-                                },
-                                onOpenAddContext = {
-                                    dismissKeyboard()
-                                    activeChatOverlay = ChatOverlaySheet.ADD_CONTEXT
-                                },
-                                onOpenModelAndMode = {
-                                    dismissKeyboard()
-                                    activeChatOverlay = ChatOverlaySheet.MODEL_AND_MODE
-                                },
-                                onOpenPermissionsPreset = {
-                                    dismissKeyboard()
-                                    activeChatOverlay = ChatOverlaySheet.PERMISSIONS_PRESET
-                                },
-                                onOpenOverview = {
-                                    dismissKeyboard()
-                                    activeChatOverlay = ChatOverlaySheet.OVERVIEW
-                                },
-                                onOpenSideQuestion = {
-                                    dismissKeyboard()
-                                    activeChatOverlay = ChatOverlaySheet.SIDE_QUESTION
-                                },
-                                onOpenSwarmBoard = {
-                                    dismissKeyboard()
-                                    activeChatOverlay = ChatOverlaySheet.SWARM_BOARD
-                                },
-                                onOpenActivityCenter = {
-                                    dismissKeyboard()
-                                    activeChatOverlay = ChatOverlaySheet.ACTIVITY_CENTER
-                                },
-                                onOpenCustomizations = {
-                                    dismissKeyboard()
-                                    activeChatOverlay = ChatOverlaySheet.NONE
-                                    navigateTo(
-                                        AppRoute.RulesAndSkills(
-                                            projectName = "",
-                                            isGlobalCustomizations = true,
-                                        ),
-                                    )
-                                },
-                                onOpenConversation = { cascadeId -> openConversation(cascadeId) },
-                                onOpenAutomation = { automation ->
-                                    val chat = OpenedInChat(coordinator.chatState.value.activeCascadeId, chatOriginRoute)
-                                    val computer = automation.originInstanceUuid.orEmpty()
-                                    coordinator.workspaceStore.selectAutomation(automation.id)
-                                    navigateTo(AppRoute.AutomationDetail(automation.id, computer, chat))
-                                },
-                                onEditAutomation = { automation ->
-                                    val chat = OpenedInChat(coordinator.chatState.value.activeCascadeId, chatOriginRoute)
-                                    val computer = automation.originInstanceUuid.orEmpty()
-                                    coordinator.workspaceStore.selectAutomation(automation.id)
-                                    navigateTo(AppRoute.AutomationEdit(automation.id, computer, chat, isOverDetail = false))
-                                },
-                                mentionTriggerNonce = chatMentionTriggerNonce,
-                                slashTriggerNonce = chatSlashTriggerNonce,
-                                forceSlashPopupNonce = chatForceSlashPopupNonce,
-                                onBiometricPrompt = onBiometricPrompt,
-                                onRetryLoadSteps = { stepSyncRetryNonce += 1 },
-                                sendScope = scope,
-                            )
-
-                            when (activeChatOverlay) {
-                                ChatOverlaySheet.NONE -> Unit
-                                ChatOverlaySheet.ADD_CONTEXT -> {
-                                    val chatIsCloud = isCloudConversation(route.cascadeId, activeChatSummary)
-                                    AddContextSheetScreen(
-                                        coordinator = coordinator,
-                                        onDismiss = { activeChatOverlay = ChatOverlaySheet.NONE },
-                                        isCloudSessionOverride = chatIsCloud,
-                                        isNewConversationContext = false,
-                                        workspaceUriOverride = activeChatSummary?.workspaceUri,
-                                        instanceUuidOverride = activeChatSummary?.originInstanceUuid,
-                                        onTriggerMentions = { token ->
-                                            val updated = dev.antigravity.shared.model.MentionContextEngine.appendMentionTrigger(
-                                                coordinator.chatState.value.draftInputText,
-                                                token = token,
-                                            )
-                                            coordinator.chatStore.setDraftInputText(updated)
-                                            chatMentionTriggerNonce += 1
-                                        },
-                                        onTriggerActions = {
-                                            val prepared = dev.antigravity.shared.model.MentionContextEngine.prepareSlashTriggerDraft(
-                                                coordinator.chatState.value.draftInputText,
-                                            )
-                                            if (prepared != null) {
-                                                coordinator.chatStore.setDraftInputText(prepared)
-                                                chatSlashTriggerNonce += 1
-                                            } else {
-                                                chatForceSlashPopupNonce += 1
-                                            }
-                                        },
-                                        onActivateBrowserWorkflow = {
-                                            coordinator.chatStore.setComposerWorkflowCommand("/browser")
-                                        },
-                                        onOpenDriveSetup = {
-                                            dismissKeyboard()
-                                            navigateTo(
-                                                AppRoute.RulesAndSkills(
-                                                    projectName = "",
-                                                    isGlobalCustomizations = true,
-                                                ),
-                                            )
-                                        },
-                                        onOpenSettings = { navigateTo(AppRoute.Settings) },
-                                        actionScope = scope,
-                                    )
-                                }
-
-                                ChatOverlaySheet.MODEL_AND_MODE -> {
-                                    ModelAndModeSheetScreen(
-                                        coordinator = coordinator,
-                                        onDismiss = { activeChatOverlay = ChatOverlaySheet.NONE },
-                                        conversationCascadeId = route.cascadeId,
-                                    )
-                                }
-
-                                ChatOverlaySheet.PERMISSIONS_PRESET -> {
-                                    PermissionsPresetOverlayScreen(
-                                        coordinator = coordinator,
-                                        onDismiss = { activeChatOverlay = ChatOverlaySheet.NONE },
-                                        onOpenSettings = { navigateTo(AppRoute.Settings) },
-                                        isRemote = isCloudConversation(route.cascadeId, activeChatSummary),
-                                        isGlobalSettings = false,
-                                        cascadeId = route.cascadeId,
-                                        actionScope = scope,
-                                    )
-                                }
-
-                                ChatOverlaySheet.SLASH_MENU -> {
-                                    SlashMenuOverlayScreen(
-                                        coordinator = coordinator,
-                                        onSelectCommand = { cmd ->
-                                            coordinator.chatStore.setDraftInputText("$cmd ")
-                                            activeChatOverlay = ChatOverlaySheet.NONE
-                                        },
-                                        onDismiss = { activeChatOverlay = ChatOverlaySheet.NONE },
-                                    )
-                                }
-
-                                ChatOverlaySheet.OVERVIEW -> {
-                                    ConversationOverviewSheet(
-                                        coordinator = coordinator,
-                                        onDismiss = { activeChatOverlay = ChatOverlaySheet.NONE },
-                                        onOpenDiffReview = { navigateTo(AppRoute.TurnDiffReview) },
-                                        onOpenFileDiff = { path ->
-                                            previewFileDiffTarget = path to null
-                                        },
-                                        onOpenArtifact = { artifact ->
-                                            previewArtifactSnapshot = artifact
-                                        },
-                                    )
-                                }
-
-                                ChatOverlaySheet.SIDE_QUESTION -> {
-                                    SideQuestionSheet(
-                                        coordinator = coordinator,
-                                        onDismiss = { activeChatOverlay = ChatOverlaySheet.NONE },
-                                    )
-                                }
-
-                                ChatOverlaySheet.SWARM_BOARD -> {
-                                    SwarmBoardSheet(
-                                        coordinator = coordinator,
-                                        onDismiss = { activeChatOverlay = ChatOverlaySheet.NONE },
-                                        onOpenConversation = { targetCid ->
-                                            activeChatOverlay = ChatOverlaySheet.NONE
-                                            openConversation(targetCid)
-                                        },
-                                    )
-                                }
-
-                                ChatOverlaySheet.ACTIVITY_CENTER -> {
-                                    ConversationActivitySheet(
-                                        coordinator = coordinator,
-                                        onDismiss = { activeChatOverlay = ChatOverlaySheet.NONE },
-                                        onOpenConversation = { targetCid ->
-                                            activeChatOverlay = ChatOverlaySheet.NONE
-                                            openConversation(targetCid)
-                                        },
-                                    )
-                                }
-
-                            }
-
-                            previewFileDiffTarget?.let { (targetPath, targetStepIndex) ->
-                                SingleFileDiffSheet(
-                                    coordinator = coordinator,
-                                    filePath = targetPath,
-                                    stepIndex = targetStepIndex,
-                                    onDismiss = { previewFileDiffTarget = null },
-                                    onOpenFullReview = {
-                                        previewFileDiffTarget = null
-                                        navigateTo(AppRoute.TurnDiffReview)
-                                    },
-                                )
-                            }
-
-                            previewArtifactSnapshot?.let { artifact ->
-                                dev.antigravity.android.ui.review.RichArtifactViewerSheet(
-                                    coordinator = coordinator,
-                                    artifact = artifact,
-                                    onDismiss = { previewArtifactSnapshot = null },
-                                )
-                            }
-                        }
-                    }
-
-                    AppRoute.StructuredQuestion -> {
-                        StructuredQuestionScreen(
-                            coordinator = coordinator,
-                            onBack = { navigateBack() },
-                            sendScope = scope,
-                        )
-                    }
-
-                    AppRoute.PlanReview -> {
-                        ImplementationPlanReviewScreen(
-                            coordinator = coordinator,
-                            onBack = { navigateBack() },
-                            onProceed = { navigateBack() },
-                            sendScope = scope,
-                        )
-                    }
-
-                    AppRoute.TurnDiffReview -> {
-                        TurnDiffReviewScreen(
-                            coordinator = coordinator,
-                            onBack = { navigateBack() },
-                        )
-                    }
-
-                    AppRoute.LiveUpdatesSpec -> {
-                        val liveSummaries by remember(coordinator) {
-                            coordinator.syncState.map { it.summaries }.distinctUntilChanged()
-                        }.collectAsStateWithLifecycle(
-                            initialValue = remember(coordinator) { coordinator.syncState.value.summaries },
-                        )
-                        val liveSnapshot = remember(liveSummaries) {
-                            coordinator.liveProgressSnapshot() ?: defaultLiveProgressSpecSnapshot()
-                        }
-                        AndroidLiveUpdatesSpecGallery(snapshot = liveSnapshot)
-                    }
-
-                    AppRoute.TopBarShowcase -> TopBarShowcase()
-
-                    is AppRoute.RulesAndSkills -> {
-                        ProjectRulesAndSkillsScreen(
-                            coordinator = coordinator,
-                            projectName = route.projectName,
-                            workspaceUri = route.workspaceUri,
-                            originInstanceUuid = route.originInstanceUuid,
-                            isCloudProject = route.isCloudProject,
-                            isGlobalCustomizations = route.isGlobalCustomizations,
-                            onBack = { navigateBack() },
-                        )
-                    }
-
-                    AppRoute.Settings -> {
-                        SettingsAndCustomizationsScreen(
-                            coordinator = coordinator,
-                            onOpenPairing = {
-                                userExplicitlyOpenedPairing = isPairedOrVerifyMode
-                                navigateTo(AppRoute.Pairing)
-                            },
-                            onScanNewQr = { showRemoteLinkDialog = true },
-                            onExitDemoMode = {
-                                scope.launch {
-                                    runCatching { coordinator.exitInteractiveDemoMode() }
-                                    userExplicitlyOpenedPairing = false
-                                    navigateTo(AppRoute.Pairing)
-                                }
-                            },
-                            onBack = { navigateBack() },
-                            onRequestNotificationPermission = { onRequestNotificationPermission(true) },
-                            onSignInToGoogle = openReSignIn,
-                        )
-                    }
-
-                    AppRoute.Pairing -> {
-                        // Only this flag means Google. A computer on the local network that refuses the phone also
-                        // leaves "Auth Expired" and "unauthorized" behind.
-                        val isWelcomeSessionExpired = connectionState.requiresCloudSignIn
-                        val retryTargetUrl = lastCloudRelayTargetUrl
-                            ?.takeIf { it.isNotBlank() }
-                            ?: connectionState.activeHost?.endpointUrl?.takeIf { it.startsWith("https://") }
-                        val canDirectRetry = (!connectionState.errorText.isNullOrBlank() || isWelcomeSessionExpired) &&
-                            !retryTargetUrl.isNullOrBlank()
-                        WelcomeAndPairingScreen(
-                            onScanQr = { showRemoteLinkDialog = true },
-                            onCloudRelaySignIn = {
-                                val relayUrl = retryTargetUrl ?: SapisidHashGenerator.DEFAULT_ORIGIN
-                                lastCloudRelayTargetUrl = relayUrl
-                                navigateTo(AppRoute.CloudRelaySignIn(relayUrl))
-                            },
-                            onOpenSettings = { navigateTo(AppRoute.Settings) },
-                            onContinueDemo = {
-                                coordinator.enterInteractiveDemoMode()
-                                userExplicitlyOpenedPairing = false
-                                navigateTo(AppRoute.NewConversationHome)
-                            },
-                            isConnecting = connectionState.isConnecting,
-                            errorText = connectionState.errorText,
-                            isDeviceNetworkReachable = connectionState.isDeviceNetworkReachable,
-                            isSessionExpired = isWelcomeSessionExpired,
-                            onCancelConnecting = { coordinator.cancelPendingConnectionAttempt() },
-                            onRetryConnection = if (canDirectRetry) {
-                                {
-                                    val targetStr = retryTargetUrl!!
-                                    val parsedTarget = RemoteHostInstance.parseRemoteControlTarget(targetStr)
-                                    val canonicalUrl = parsedTarget?.canonicalRelayUrlString ?: targetStr
-                                    val relayHost = (parsedTarget?.relayOrigin ?: SapisidHashGenerator.DEFAULT_ORIGIN)
-                                        .removePrefix("https://")
-                                        .removePrefix("http://")
-                                    scope.launch {
-                                        val existingCookie = withContext(Dispatchers.IO) {
-                                            CloudRelayCookieBridge.extractSessionCookieHeaderForHost(relayHost)
-                                        }
-                                        if (existingCookie.isNullOrBlank()) {
-                                            navigateTo(AppRoute.CloudRelaySignIn(canonicalUrl))
-                                        } else {
-                                            coordinator.beginOptimisticConnectingSession(
-                                                hostName = parsedTarget?.instanceId.orEmpty(),
-                                                channel = dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY,
-                                                endpointUrlString = canonicalUrl,
-                                                instanceId = parsedTarget?.instanceId,
-                                            )
-                                            userExplicitlyOpenedPairing = false
-                                            navigateTo(AppRoute.NewConversationHome)
-                                            val askedAtMs = SystemClock.elapsedRealtime()
-                                            val result = runCatching {
-                                                coordinator.connectCloudRelay(
-                                                    relayUrlString = canonicalUrl,
-                                                    sessionCookie = existingCookie,
-                                                    authUser = parsedTarget?.authUser,
-                                                )
-                                            }
-                                            val failure = result.exceptionOrNull()
-                                            val isApiKeyFailure = failure is dev.antigravity.shared.protocol.AntigravityRpcError.HttpError &&
-                                                SapisidHashGenerator.isInvalidApiKeyError(failure.statusCode, failure.body)
-                                            if (result.isSuccess) {
-                                                haptics.ended(hasWorked = true, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
-                                                if (currentRoute is AppRoute.Pairing) {
-                                                    navigateTo(AppRoute.NewConversationHome)
-                                                }
-                                            } else if (failure is dev.antigravity.shared.protocol.AntigravityRpcError.Unauthorized || isApiKeyFailure) {
-                                                navigateTo(AppRoute.CloudRelaySignIn(canonicalUrl))
-                                            } else {
-                                                haptics.connectingFailed(failure, coordinator.connectionState.value)
-                                                if (!coordinator.connectionState.value.hasPairedBackend) navigateTo(AppRoute.Pairing)
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                null
-                            },
-                            initialShowConnectSheet = initialShowcaseScene == AndroidShowcaseScene.CONNECT_HOST,
-                            hostName = connectionState.connectingComputerName,
-                        )
-                    }
-
-                    is AppRoute.CloudRelaySignIn -> {
-                        CloudRelaySignInScreen(
-                            targetRelayUrl = route.targetRelayUrl,
-                            hostName = connectionState.signInComputerName(route.targetRelayUrl),
-                            onAuthenticated = { captured ->
-                                val effectiveUrl = RemoteHostInstance.resolveEffectiveRelayTarget(
-                                    scannedInput = route.targetRelayUrl,
-                                    webViewFinalUrl = captured.finalUrl,
-                                )
-                                lastCloudRelayTargetUrl = effectiveUrl
-                                val parsedTarget = RemoteHostInstance.parseRemoteControlTarget(effectiveUrl)
-                                val ckSummary = SapisidHashGenerator.summarizeCookieNames(captured.cookieHeader)
-                                val keySummary = captured.relayApiKey?.let { "len:${it.length}" } ?: "none"
-                                Log.i(
-                                    "CloudRelay",
-                                    "Android handshake start target=$effectiveUrl authUser=${captured.authUser ?: "auto"} key=$keySummary ck=$ckSummary",
-                                )
-                                coordinator.beginOptimisticConnectingSession(
-                                    hostName = parsedTarget?.instanceId.orEmpty(),
-                                    channel = dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY,
-                                    endpointUrlString = effectiveUrl,
-                                    instanceId = parsedTarget?.instanceId,
-                                )
-                                userExplicitlyOpenedPairing = false
-                                navigateTo(pageBehindSignIn ?: AppRoute.NewConversationHome)
-                                scope.launch {
-                                    val askedAtMs = SystemClock.elapsedRealtime()
-                                    val result = runCatching {
-                                        coordinator.connectCloudRelay(
-                                            relayUrlString = effectiveUrl,
-                                            sessionCookie = captured.cookieHeader,
-                                            authUser = captured.authUser,
-                                            relayApiKey = captured.relayApiKey,
-                                        )
-                                    }
-                                    if (result.isSuccess) {
-                                        haptics.ended(hasWorked = true, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
-                                        val hs = result.getOrNull()
-                                        Log.i(
-                                            "CloudRelay",
-                                            "Android handshake OK host=${hs?.resolvedHostname} instances=${hs?.availableRelayInstances?.size} latencyMs=${hs?.latencyMs}",
-                                        )
-                                        if (currentRoute is AppRoute.Pairing) {
-                                            navigateTo(AppRoute.NewConversationHome)
-                                        }
-                                    } else {
-                                        Log.w(
-                                            "CloudRelay",
-                                            "Android handshake failed: ${result.exceptionOrNull()?.message}",
-                                        )
-                                        haptics.connectingFailed(result.exceptionOrNull(), coordinator.connectionState.value)
-                                        if (!coordinator.connectionState.value.hasPairedBackend) {
-                                            navigateTo(AppRoute.Pairing)
-                                        }
-                                    }
-                                }
-                            },
-                            onCancel = {
-                                if (isPairedOrVerifyMode) {
-                                    navigateTo(pageBehindSignIn ?: AppRoute.NewConversationHome)
-                                } else {
-                                    navigateTo(AppRoute.Pairing)
-                                }
-                            },
-                        )
-                    }
-                }
+                    AppRouteContent(
+                        route = route,
+                        currentRoute = currentRoute,
+                        coordinator = coordinator,
+                        initialShowcaseScene = initialShowcaseScene,
+                        startsWithSidebarOpen = startsWithSidebarOpen,
+                        isPairedOrVerifyMode = isPairedOrVerifyMode,
+                        chatOriginRoute = chatOriginRoute,
+                        pageBehindSignIn = pageBehindSignIn,
+                        lastCloudRelayTargetUrl = lastCloudRelayTargetUrl,
+                        homeSearchOpenTriggerNonce = homeSearchOpenTriggerNonce,
+                        activeChatOverlay = activeChatOverlay,
+                        chatMentionTriggerNonce = chatMentionTriggerNonce,
+                        chatSlashTriggerNonce = chatSlashTriggerNonce,
+                        chatForceSlashPopupNonce = chatForceSlashPopupNonce,
+                        previewFileDiffTarget = previewFileDiffTarget,
+                        previewArtifactSnapshot = previewArtifactSnapshot,
+                        chatReadingPlaceKeeper = chatReadingPlaceKeeper,
+                        automationForms = automationForms,
+                        haptics = haptics,
+                        scope = scope,
+                        onDismissKeyboard = ::dismissKeyboard,
+                        onOpenDrawer = { openDrawer() },
+                        onReturnToSidebarDrawer = ::returnToSidebarDrawer,
+                        onOpenConversation = ::openConversation,
+                        onReturnToChat = ::returnToChat,
+                        onLeaveAutomationEdit = ::leaveAutomationEdit,
+                        onNavigateTo = { navigateTo(it) },
+                        onNavigateBack = ::navigateBack,
+                        onOpenReSignIn = openReSignIn,
+                        onSetActiveChatOverlay = { activeChatOverlay = it },
+                        onSetPreviewFileDiffTarget = { previewFileDiffTarget = it },
+                        onSetPreviewArtifactSnapshot = { previewArtifactSnapshot = it },
+                        onTriggerChatMention = { chatMentionTriggerNonce += 1 },
+                        onTriggerChatSlash = { chatSlashTriggerNonce += 1 },
+                        onTriggerChatForceSlash = { chatForceSlashPopupNonce += 1 },
+                        onRetryLoadSteps = { stepSyncRetryNonce += 1 },
+                        onShowRemoteLinkDialog = { showRemoteLinkDialog = true },
+                        onSetUserExplicitlyOpenedPairing = { userExplicitlyOpenedPairing = it },
+                        onSetLastCloudRelayTargetUrl = { lastCloudRelayTargetUrl = it },
+                        onBiometricPrompt = onBiometricPrompt,
+                        onRequestNotificationPermission = onRequestNotificationPermission,
+                    )
                 }
 
                 // Interactive Slide-Over Left Sidebar Drawer Overlay (`UE01B_SIDEBAR_DRAWER`)
@@ -2108,201 +776,76 @@ private fun AntigravityAppShell(
                 }
 
                 if (showDrawerLayer) {
-                    val scrimInteraction = remember { MutableInteractionSource() }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                val progress = if (isDraggingDrawer) dragDrawerProgressValue else drawerProgress.value
-                                alpha = progress.coerceIn(0f, 1f)
-                            }
-                            .background(style.glass.drawerScrimColor)
-                            .testTag("sidebar-scrim")
-                            .clickable(
-                                interactionSource = scrimInteraction,
-                                indication = null,
-                                onClick = {
-                                    val progress = if (isDraggingDrawer) dragDrawerProgressValue else drawerProgress.value
-                                    if (isDrawerOpen || progress > 0.05f) {
-                                        closeDrawer()
-                                    }
-                                },
-                            ),
-                    )
-
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .width(drawerWidth)
-                            .align(Alignment.CenterStart)
-                            .graphicsLayer {
-                                val progress = (if (isDraggingDrawer) dragDrawerProgressValue else drawerProgress.value).coerceIn(0f, 1f)
-                                val sign = if (isRtl) 1f else -1f
-                                translationX = sign * drawerWidthPx * (1f - progress)
-                            }
-                            .testTag("sidebar-drawer"),
-                        shape = RoundedCornerShape(
-                            topEnd = style.radii.xxl28,
-                            bottomEnd = style.radii.xxl28,
-                        ),
-                        color = colors.surfaceDrawer,
-                        tonalElevation = 0.dp,
-                        shadowElevation = 0.dp,
-                    ) {
-                        AgentsSidebarDrawerContent(
-                            coordinator = coordinator,
-                            onNewConversation = { projectId ->
-                                closeDrawer(immediate = true)
-                                openNewConversation(projectId)
-                            },
-                            onOpenAutomations = {
-                                closeDrawer(immediate = true)
-                                navigateTo(AppRoute.Automations())
-                            },
-                            onOpenCustomizations = {
-                                closeDrawer(immediate = true)
-                                navigateTo(
-                                    AppRoute.RulesAndSkills(
-                                        projectName = "",
-                                        isGlobalCustomizations = true,
-                                    ),
-                                )
-                            },
-                            onOpenDisplayOptions = {
-                                closeDrawer(immediate = true)
-                                navigateTo(AppRoute.DisplayOptions(expandSortMenu = false))
-                            },
-                            onOpenNewProject = {
-                                closeDrawer(immediate = true)
-                                navigateTo(AppRoute.CreateProject)
-                            },
-                            onSelectProject = { projectId ->
-                                closeDrawer(immediate = true)
-                                coordinator.selectProjectForCurrentScope(projectId)
+                    AppSidebarDrawerLayer(
+                        coordinator = coordinator,
+                        currentRoute = currentRoute,
+                        drawerWidth = drawerWidth,
+                        drawerWidthPx = drawerWidthPx,
+                        isRtl = isRtl,
+                        isDrawerOpen = isDrawerOpen,
+                        isDraggingDrawer = isDraggingDrawer,
+                        dragDrawerProgressValue = dragDrawerProgressValue,
+                        drawerProgress = drawerProgress,
+                        scope = scope,
+                        onCloseDrawer = { closeDrawer(immediate = it) },
+                        onOpenNewConversation = ::openNewConversation,
+                        onOpenConversation = ::openConversation,
+                        onNavigateTo = { navigateTo(it) },
+                        onOpenSearch = {
+                            if (currentRoute != AppRoute.NewConversationHome) {
                                 navigateTo(AppRoute.NewConversationHome)
-                            },
-                            onOpenProjectCustomizations = { projectId, projectName ->
-                                closeDrawer(immediate = true)
-                                val matchedProject = (workspaceState.projects + syncProjects)
-                                    .firstOrNull { it.id == projectId || it.name == projectName }
-                                val isCloud = matchedProject?.runtime == ProjectRuntimeTarget.CLOUD ||
-                                    (matchedProject?.workspaceUri?.let(AntigravityCloudDetector::isCloudWorkspaceUri) == true)
-                                navigateTo(
-                                    AppRoute.RulesAndSkills(
-                                        projectName = matchedProject?.name ?: projectName,
-                                        workspaceUri = matchedProject?.workspaceUri,
-                                        originInstanceUuid = matchedProject?.originInstanceUuid,
-                                        isCloudProject = isCloud,
-                                        isGlobalCustomizations = false,
-                                    ),
-                                )
-                            },
-                            onRevealProjectInFinder = { projectId ->
-                                scope.launch {
-                                    runCatching { coordinator.revealProjectInFinder(projectId) }
-                                }
-                            },
-                            onOpenConversation = { cascadeId ->
-                                closeDrawer(immediate = true)
-                                openConversation(cascadeId)
-                            },
-                            onLongPressConversation = { cascadeId ->
-                                closeDrawer(immediate = true)
-                                navigateTo(AppRoute.ContextMenu(cascadeId))
-                            },
-                            onOpenSettings = {
-                                closeDrawer(immediate = true)
-                                navigateTo(AppRoute.Settings)
-                            },
-                            onOpenSearch = {
-                                closeDrawer(immediate = true)
-                                if (currentRoute != AppRoute.NewConversationHome) {
-                                    navigateTo(AppRoute.NewConversationHome)
-                                }
-                                homeSearchOpenTriggerNonce += 1
-                            },
-                            activeHighlightCascadeId = activeChatRouteId
-                                ?: (if (coordinator.isVerificationMode) "cas-rate-limiter" else ""),
-                        )
-                    }
+                            }
+                            homeSearchOpenTriggerNonce += 1
+                        },
+                    )
                 }
 
                 AppToastHost(modifier = Modifier.align(Alignment.BottomCenter))
                 ToastHaptics(coordinator)
 
                 if (showRemoteLinkDialog) {
-                    // After signing out nothing watches the network any more, and the scanner has to know.
-                    LaunchedEffect(Unit) { coordinator.startNetworkMonitoring() }
-                    RemoteControlQrScannerDialog(
-                        isNetworkReachable = connectionState.isDeviceNetworkReachable,
-                        onSubmitLink = { rawLink ->
-                            showRemoteLinkDialog = false
-                            val trimmed = rawLink.trim()
-                            val relayTarget = RemoteHostInstance.parseRemoteControlTarget(trimmed)
-                            if (relayTarget != null) {
-                                lastCloudRelayTargetUrl = relayTarget.canonicalRelayUrlString
-                                val relayHost = relayTarget.relayOrigin
-                                    .removePrefix("https://")
-                                    .removePrefix("http://")
-                                scope.launch {
-                                    val existingCookie = withContext(Dispatchers.IO) {
-                                        CloudRelayCookieBridge.extractSessionCookieHeaderForHost(relayHost)
-                                    }
-                                    if (existingCookie.isNullOrBlank()) {
-                                        navigateTo(AppRoute.CloudRelaySignIn(relayTarget.canonicalRelayUrlString))
-                                    } else {
-                                        coordinator.beginOptimisticConnectingSession(
-                                            hostName = relayTarget.instanceId,
-                                            channel = dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY,
-                                            endpointUrlString = relayTarget.canonicalRelayUrlString,
-                                            instanceId = relayTarget.instanceId,
-                                        )
-                                        userExplicitlyOpenedPairing = false
-                                        navigateTo(AppRoute.NewConversationHome)
-                                        val connect: suspend () -> Unit = {
-                                            coordinator.connectCloudRelay(
-                                                relayUrlString = relayTarget.canonicalRelayUrlString,
-                                                sessionCookie = existingCookie,
-                                                authUser = relayTarget.authUser,
-                                            )
-                                        }
-                                        val askedAtMs = SystemClock.elapsedRealtime()
-                                        val result = runCatching { connect() }
-                                        if (result.isSuccess) {
-                                            haptics.ended(hasWorked = true, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
-                                            if (currentRoute is AppRoute.Pairing) {
-                                                navigateTo(AppRoute.NewConversationHome)
-                                            }
-                                        } else if (result.exceptionOrNull() is dev.antigravity.shared.protocol.AntigravityRpcError.Unauthorized) {
-                                            navigateTo(AppRoute.CloudRelaySignIn(relayTarget.canonicalRelayUrlString))
-                                        } else if (coordinator.connectionState.value.hasPairedBackend) {
-                                            // The toast is felt by itself.
-                                            result.exceptionOrNull()?.let { coordinator.sayPairingLinkFailed(it, again = connect) }
-                                        } else {
-                                            haptics.connectingFailed(result.exceptionOrNull(), coordinator.connectionState.value)
-                                            navigateTo(AppRoute.Pairing)
-                                        }
-                                    }
-                                }
-                            } else {
-                                scope.launch {
-                                    val askedAtMs = SystemClock.elapsedRealtime()
-                                    if (coordinator.openPairingLink(trimmed)) {
-                                        haptics.ended(hasWorked = true, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
-                                        navigateTo(AppRoute.NewConversationHome)
-                                    } else if (!coordinator.connectionState.value.hasPairedBackend) {
-                                        // The page to pair on says why. Beside a paired computer a toast does, and is felt by itself.
-                                        haptics.connectingFailed(null, coordinator.connectionState.value)
-                                    }
-                                }
-                            }
-                        },
+                    AppRemoteLinkScannerDialog(
+                        coordinator = coordinator,
+                        isNetworkReachable = isDeviceNetworkReachable,
+                        haptics = haptics,
+                        scope = scope,
+                        currentRoute = { currentRoute },
+                        setLastCloudRelayTargetUrl = { lastCloudRelayTargetUrl = it },
+                        setUserExplicitlyOpenedPairing = { userExplicitlyOpenedPairing = it },
+                        onNavigateTo = { navigateTo(it) },
                         onDismiss = { showRemoteLinkDialog = false },
                     )
                 }
 
                 PairingLinkDialog(coordinator)
+            }
+        }
+    }
+}
+
+private fun configureVerificationOrShowcaseScene(
+    coordinator: AntigravityCoreCoordinator,
+    initialVerifyScene: EsddVerifySceneCase?,
+    initialShowcaseScene: AndroidShowcaseScene?,
+) {
+    if (initialVerifyScene != null) {
+        EsddVerificationFixtures.configureCoordinatorForVerifyScene(coordinator, initialVerifyScene)
+    } else if (initialShowcaseScene != null) {
+        when (initialShowcaseScene) {
+            AndroidShowcaseScene.STEPS_RAIL_RUNNING -> EsddVerificationFixtures.configureStepsRailShowcase(coordinator, "running")
+            AndroidShowcaseScene.STEPS_RAIL_DONE -> EsddVerificationFixtures.configureStepsRailShowcase(coordinator, "done")
+            AndroidShowcaseScene.STEPS_RAIL_OPEN -> EsddVerificationFixtures.configureStepsRailShowcase(coordinator, "open")
+            AndroidShowcaseScene.STEPS_RAIL_WAITING -> EsddVerificationFixtures.configureStepsRailShowcase(coordinator, "waiting")
+            else -> {
+                val baseScene = when (initialShowcaseScene) {
+                    AndroidShowcaseScene.CONVERSATION_OVERVIEW,
+                    AndroidShowcaseScene.LIVE_UPDATE_NOTIFICATION -> EsddVerifySceneCase.CHAT_AND_COMPOSER
+                    AndroidShowcaseScene.MODEL_USAGE -> EsddVerifySceneCase.MODEL_AND_MODE
+                    AndroidShowcaseScene.AUTOMATION_NEW -> EsddVerifySceneCase.AUTOMATIONS
+                    else -> EsddVerifySceneCase.AGENTS_HOME
+                }
+                EsddVerificationFixtures.configureCoordinatorForVerifyScene(coordinator, baseScene)
+                if (initialShowcaseScene.isPickSheet) initialShowcaseScene.setUpPickSheet(coordinator)
             }
         }
     }
@@ -2327,51 +870,4 @@ private fun AntigravityThemeAndClock(
             CompositionLocalProvider(LocalGoogleSignIn provides openGoogleSignIn, content = content)
         }
     }
-}
-
-private fun routeForVerifyScene(scene: EsddVerifySceneCase): AppRoute = when (scene) {
-    EsddVerifySceneCase.AGENTS_HOME -> AppRoute.NewConversationHome
-    EsddVerifySceneCase.SIDEBAR_DRAWER -> AppRoute.NewConversationHome
-    EsddVerifySceneCase.DISPLAY_OPTIONS -> AppRoute.DisplayOptions(expandSortMenu = true)
-    EsddVerifySceneCase.CONTEXT_MENU_PIN -> AppRoute.ContextMenu("cas-flaky-settlement")
-    EsddVerifySceneCase.CREATE_PROJECT -> AppRoute.CreateProject
-    EsddVerifySceneCase.AUTOMATIONS -> AppRoute.Automations()
-    EsddVerifySceneCase.AUTOMATION_DETAIL -> AppRoute.AutomationDetail("auto-nightly-audit", originInstanceUuid = null)
-    EsddVerifySceneCase.AUTOMATION_EDIT -> AppRoute.AutomationEdit("auto-nightly-audit", originInstanceUuid = null)
-    EsddVerifySceneCase.CHAT_AND_COMPOSER -> AppRoute.CascadeChat("cas-rate-limiter")
-    EsddVerifySceneCase.PERMISSIONS_PRESET -> AppRoute.PermissionsPreset(isRemote = false)
-    EsddVerifySceneCase.ADD_CONTEXT -> AppRoute.AddContext
-    EsddVerifySceneCase.SLASH_MENU -> AppRoute.SlashMenu(includeSideQuestionPreview = true)
-    EsddVerifySceneCase.MODEL_AND_MODE -> AppRoute.ModelAndMode
-    EsddVerifySceneCase.STRUCTURED_QUESTION -> AppRoute.StructuredQuestion
-    EsddVerifySceneCase.PLAN_REVIEW -> AppRoute.PlanReview
-    EsddVerifySceneCase.TURN_DIFF_REVIEW -> AppRoute.TurnDiffReview
-    EsddVerifySceneCase.LIVE_ACTIVITY_SPEC -> AppRoute.LiveUpdatesSpec
-    EsddVerifySceneCase.RULES_AND_SKILLS -> AppRoute.RulesAndSkills("ledger-svc")
-    EsddVerifySceneCase.SETTINGS -> AppRoute.Settings
-}
-
-private fun routeForShowcaseScene(scene: AndroidShowcaseScene): AppRoute = when (scene) {
-    AndroidShowcaseScene.WELCOME,
-    AndroidShowcaseScene.CONNECT_HOST -> AppRoute.Pairing
-    AndroidShowcaseScene.GLOBAL_SEARCH,
-    AndroidShowcaseScene.PICK_HOME,
-    AndroidShowcaseScene.PICK_SEARCH_NO_MATCHES,
-    AndroidShowcaseScene.PICK_SEARCH_NOTHING,
-    AndroidShowcaseScene.PICK_BRANCH,
-    AndroidShowcaseScene.PICK_BRANCH_LOADING,
-    AndroidShowcaseScene.PICK_BRANCH_FAILED,
-    AndroidShowcaseScene.PICK_BRANCH_OFFLINE,
-    AndroidShowcaseScene.PICK_PROJECT,
-    AndroidShowcaseScene.PICK_MODEL,
-    AndroidShowcaseScene.PICK_MODEL_LOCKED -> AppRoute.NewConversationHome
-    AndroidShowcaseScene.CONVERSATION_OVERVIEW,
-    AndroidShowcaseScene.LIVE_UPDATE_NOTIFICATION -> AppRoute.CascadeChat("cas-rate-limiter")
-    AndroidShowcaseScene.MODEL_USAGE -> AppRoute.ModelAndMode
-    AndroidShowcaseScene.AUTOMATION_NEW -> AppRoute.AutomationNew
-    AndroidShowcaseScene.STEPS_RAIL_RUNNING -> AppRoute.CascadeChat("steps-rail-running")
-    AndroidShowcaseScene.STEPS_RAIL_DONE -> AppRoute.CascadeChat("steps-rail-done")
-    AndroidShowcaseScene.STEPS_RAIL_OPEN -> AppRoute.CascadeChat("steps-rail-open")
-    AndroidShowcaseScene.STEPS_RAIL_WAITING -> AppRoute.CascadeChat("steps-rail-waiting")
-    AndroidShowcaseScene.TOP_BAR -> AppRoute.TopBarShowcase
 }

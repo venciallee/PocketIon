@@ -86,7 +86,6 @@ public enum AntigravityTheme {
     // Backward-compatible surface aliases mapped 1:1 to v2 tiers
     public static let surfacePill = surfaceBubble
     public static let surfaceSubtleBox = surfaceBubble
-    public static let surfaceGlassTab = surfaceCard
     public static let surfaceElevated = surfaceWell
     public static let surfaceSheetGroup = surfaceCard
     public static let surfacePopover = dynamicColor(dark: PocketIonPalette.selectedModelCardDark, light: PocketIonPalette.cardLight)
@@ -479,9 +478,9 @@ public enum AntigravityTheme {
             case .reading: return .subhead
             case .evidence: return .calloutSemibold
             case .process: return .footnote
-            case .metadata: return .mono
+            case .metadata: return .monoRegular
             case .eyebrow: return .footnoteSemibold
-            case .chrome: return .chrome
+            case .chrome: return .subheadSemibold
             }
         }
 

@@ -2,10 +2,13 @@ package dev.antigravity.android.core.ui.components
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Environment
+import android.provider.MediaStore
 import android.util.Base64
 import android.util.LruCache
 import androidx.compose.animation.core.animateFloatAsState
@@ -38,6 +41,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
@@ -893,8 +897,10 @@ fun StepMediaThumbnailTile(
     }
 }
 
-private val PICTURE_SHAPE = RoundedCornerShape(12.dp)
+private val PICTURE_SHAPE = RoundedCornerShape(UeSpec.Corner.CONTENT.dp)
 private val PICTURE_MAX_HEIGHT = 360.dp
+private val IMAGE_PREVIEW_CAPTION_CLEARANCE = 104.dp
+private val IMAGE_PREVIEW_STATUS_PILL_BOTTOM = 112.dp
 
 /** Longest side a picture in a reply is decoded to. */
 private const val PICTURE_MAX_PX = 960
@@ -1132,10 +1138,12 @@ fun FullScreenImagePreviewDialog(
     val activeItem = items.getOrNull(page) ?: items.first()
 
     var activeBitmap by remember(page) { mutableStateOf<ImageBitmap?>(null) }
+    var isSavingImage by remember { mutableStateOf(false) }
     var resetZoomNonce by remember(page) { mutableIntStateOf(0) }
     var reloadNonce by remember(page) { mutableIntStateOf(0) }
     var pulledDown by remember { mutableFloatStateOf(0f) }
     val title = activeItem.title.ifBlank { tr("Image preview", "图片预览") }
+    val canSave = activeBitmap != null || activeItem.binaryData != null
 
     PocketIonFullScreenFrame(
         title = title,
@@ -1158,10 +1166,33 @@ fun FullScreenImagePreviewDialog(
             }
         },
         shareTag = "image-preview-share",
-        isShareEnabled = activeBitmap != null || activeItem.binaryData != null,
+        isShareEnabled = canSave,
         menu = {
             PictureMenu(
                 item = activeItem,
+                canSave = canSave,
+                isSaving = isSavingImage,
+                onSave = {
+                    if (isSavingImage) return@PictureMenu
+                    val bitmap = activeBitmap
+                    val itemToSave = activeItem
+                    toast.attempt(whatEn = "save this picture", whatZh = "保存这张图片") {
+                        isSavingImage = true
+                        try {
+                            saveImageToPhotos(
+                                context = context,
+                                bitmap = bitmap,
+                                rawBytes = itemToSave.binaryData,
+                                fileName = itemToSave.title.ifBlank { "image.png" },
+                                mimeType = itemToSave.mimeType,
+                            ).also { isSaved ->
+                                if (isSaved) toast.showDone("Saved to Photos", "已保存到相册")
+                            }
+                        } finally {
+                            isSavingImage = false
+                        }
+                    }
+                },
                 onResetZoom = { resetZoomNonce += 1 },
                 onReload = { reloadNonce += 1 },
             )
@@ -1205,18 +1236,38 @@ fun FullScreenImagePreviewDialog(
 }
 
 @Composable
-private fun PictureMenu(item: ImagePreviewItem, onResetZoom: () -> Unit, onReload: () -> Unit) {
+private fun PictureMenu(
+    item: ImagePreviewItem,
+    canSave: Boolean,
+    isSaving: Boolean,
+    onSave: () -> Unit,
+    onResetZoom: () -> Unit,
+    onReload: () -> Unit,
+) {
     val context = LocalContext.current
     val toast = LocalPocketIonToast.current
+    val lang = LocalAppLanguage.current
     var isOpen by remember { mutableStateOf(false) }
     Box {
         PocketIonFrameButton(
             icon = ReplyGlyphs.More,
-            label = UeWords.moreOptions(LocalAppLanguage.current),
+            label = UeWords.moreOptions(lang),
             onClick = { isOpen = true },
             modifier = Modifier.testTag("image-preview-more"),
         )
         PocketIonDropdownMenu(expanded = isOpen, onDismissRequest = { isOpen = false }) {
+            if (canSave) {
+                PocketIonMenuItem(
+                    label = tr("Save image", "保存图片"),
+                    icon = Icons.Rounded.Download,
+                    enabled = !isSaving,
+                    modifier = Modifier.testTag("image-preview-save"),
+                    onClick = {
+                        isOpen = false
+                        onSave()
+                    },
+                )
+            }
             PocketIonMenuItem(
                 label = tr("Reset zoom", "重置缩放"),
                 icon = Icons.Rounded.ZoomOutMap,
@@ -1272,7 +1323,7 @@ private fun PictureCaption(
     ) {
         Text(
             text = title,
-            style = style.typography.bodyEmphasis,
+            style = style.typography.titleMedium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
@@ -1284,7 +1335,7 @@ private fun PictureCaption(
         }
         Text(
             text = about.joinToString(" · "),
-            style = style.typography.secondary,
+            style = style.typography.bodyMedium,
             color = quiet,
             textAlign = TextAlign.Center,
             maxLines = 2,
@@ -1299,7 +1350,7 @@ private fun PictureCaption(
                 PageDots(page = page, pageCount = pageCount)
                 Text(
                     text = "${page + 1} / $pageCount",
-                    style = style.typography.monoCompact,
+                    style = style.typography.mono12.copy(fontWeight = FontWeight.Medium),
                     color = quiet,
                     modifier = Modifier.testTag("image-preview-counter"),
                 )
@@ -1310,7 +1361,7 @@ private fun PictureCaption(
 
 @Composable
 private fun PageDots(page: Int, pageCount: Int) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(LocalPocketIonStyle.current.spacing.s6)) {
         repeat(pageCount) { index ->
             Box(
                 modifier = Modifier
@@ -1320,6 +1371,49 @@ private fun PageDots(page: Int, pageCount: Int) {
             )
         }
     }
+}
+
+/** Saves the picture into Photos (`Pictures/PocketIon`). False when that didn't work. */
+private suspend fun saveImageToPhotos(
+    context: Context,
+    bitmap: ImageBitmap?,
+    rawBytes: ByteArray?,
+    fileName: String,
+    mimeType: String,
+): Boolean = try {
+    val safeName = if (fileName.contains('.')) fileName else "$fileName.png"
+    val resolvedMime = mimeType.takeIf { it.startsWith("image/") && it != "image/*" } ?: "image/png"
+    withContext(Dispatchers.IO) {
+        val bytes = rawBytes?.takeIf { it.isNotEmpty() } ?: bitmap?.let {
+            val out = ByteArrayOutputStream()
+            it.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, out)
+            out.toByteArray()
+        } ?: return@withContext false
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, safeName)
+            put(MediaStore.Images.Media.MIME_TYPE, resolvedMime)
+            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/PocketIon")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return@withContext false
+        try {
+            resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: run {
+                resolver.delete(uri, null, null)
+                return@withContext false
+            }
+            resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+            true
+        } catch (e: Exception) {
+            runCatching { resolver.delete(uri, null, null) }
+            if (e is CancellationException) throw e
+            false
+        }
+    }
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: Exception) {
+    false
 }
 
 /** Hands the picture to another app. False when that didn't work. */
@@ -1599,7 +1693,7 @@ private fun ZoomableImagePreviewPage(
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(top = topRoom, bottom = 104.dp)
+                        .padding(top = topRoom, bottom = IMAGE_PREVIEW_CAPTION_CLEARANCE)
                         .graphicsLayer {
                             scaleX = animatedScale
                             scaleY = animatedScale
@@ -1617,14 +1711,14 @@ private fun ZoomableImagePreviewPage(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .navigationBarsPadding()
-                            .padding(bottom = 112.dp)
+                            .padding(bottom = IMAGE_PREVIEW_STATUS_PILL_BOTTOM)
                             .testTag("image-preview-loading"),
                     ) {
                         PocketIonBrandRingSpinner(
                             size = UeSpec.Ring.ROW.dp,
                             tint = Color.White,
                             label = UeWords.loading(tr("the full image", "原图"), LocalAppLanguage.current),
-                            modifier = Modifier.padding(horizontal = spacing.s14, vertical = spacing.s8),
+                            modifier = Modifier.padding(horizontal = spacing.s16, vertical = spacing.s8),
                         )
                     }
                 } else if (isShowingThumbnailOnly && loadPhase == ImagePreviewLoadPhase.FAILED && hasFetchableSource) {
@@ -1635,11 +1729,11 @@ private fun ZoomableImagePreviewPage(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .navigationBarsPadding()
-                            .padding(bottom = 112.dp)
+                            .padding(bottom = IMAGE_PREVIEW_STATUS_PILL_BOTTOM)
                             .testTag("image-preview-error"),
                     ) {
                         Row(
-                            modifier = Modifier.padding(start = spacing.s14, end = spacing.s8, top = spacing.s6, bottom = spacing.s6),
+                            modifier = Modifier.padding(start = spacing.s16, end = spacing.s8, top = spacing.s6, bottom = spacing.s6),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                         ) {
@@ -1668,7 +1762,7 @@ private fun ZoomableImagePreviewPage(
                                 modifier = Modifier.testTag("image-preview-retry"),
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = spacing.s10, vertical = spacing.s4),
+                                    modifier = Modifier.padding(horizontal = spacing.s12, vertical = spacing.s4),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(spacing.s4),
                                 ) {
@@ -1763,7 +1857,7 @@ private fun ImageNotLoaded(reason: String, onRetry: (() -> Unit)?) {
             ) {
                 Box(
                     modifier = Modifier
-                        .heightIn(min = style.metrics.ctaHeight)
+                        .heightIn(min = style.metrics.minTouchTarget)
                         .padding(horizontal = style.metrics.ctaHorizontalPadding),
                     contentAlignment = Alignment.Center,
                 ) {

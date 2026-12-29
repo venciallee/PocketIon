@@ -153,7 +153,7 @@ private fun CodeLines(source: String, language: String, wrapsLines: Boolean) {
             .fillMaxWidth()
             .then(if (wrapsLines) Modifier else Modifier.horizontalScroll(rememberScrollState()))
             .padding(horizontal = ReplyContentMetrics.SurfacePadding)
-            .padding(bottom = 14.dp),
+            .padding(bottom = style.spacing.s16),
     ) {
         Text(text = highlighted, style = style.reply.code, color = colors.inkBody, softWrap = wrapsLines)
     }
@@ -172,7 +172,7 @@ private fun DiffLines(diff: ReplyDiff, wrapsLines: Boolean) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 14.dp)
+            .padding(bottom = style.spacing.s16)
             // The tint runs from edge to edge of the surface and stays there while a long line scrolls over it.
             .drawBehind {
                 var y = 0f

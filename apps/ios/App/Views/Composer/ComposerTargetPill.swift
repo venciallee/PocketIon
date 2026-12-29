@@ -35,7 +35,7 @@ struct ComposerTargetPill<Mark: View>: View {
                 .foregroundStyle(AntigravityTheme.inkSecondary)
                 .fixedSize()
         }
-        .padding(.horizontal, PocketIonSpacing.s10)
+        .padding(.horizontal, PocketIonSpacing.s12)
         .frame(height: PocketIonMetrics.FilterPill.height)
         .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
         .frame(height: PocketIonMetrics.minTouchTargetPt)
