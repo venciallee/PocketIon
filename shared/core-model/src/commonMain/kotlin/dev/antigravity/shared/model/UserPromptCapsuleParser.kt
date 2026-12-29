@@ -99,8 +99,16 @@ public data class UserInputItem(
         get() = if (isText) {
             text.orEmpty()
         } else {
-            val clean = label?.trim().orEmpty()
-            if (clean.isEmpty()) "" else if (scopeKind == ContextScopeKind.SLASH_COMMAND) clean else "@$clean"
+            val kind = scopeKind?.toPromptCapsuleKind()
+            val webUrl = targetUri?.trim()?.takeIf {
+                it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true)
+            }
+            if (webUrl != null && (kind == PromptCapsuleKind.LINK || kind == PromptCapsuleKind.BROWSER || kind == PromptCapsuleKind.GOOGLE_DRIVE)) {
+                webUrl
+            } else {
+                val clean = label?.trim().orEmpty()
+                if (clean.isEmpty()) "" else if (scopeKind == ContextScopeKind.SLASH_COMMAND) clean else "@$clean"
+            }
         }
 
     public fun toPromptCapsule(): PromptCapsule? {
@@ -203,6 +211,17 @@ public data class PromptCapsule(
         else -> PromptCapsuleGlyph.COMMAND
     }
 
+    /** The web URL this capsule opens when tapped, if [targetUri] is an `http://` or `https://` address. */
+    public val webUrl: String?
+        get() {
+            val raw = targetUri?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            return if (raw.startsWith("https://", ignoreCase = true) || raw.startsWith("http://", ignoreCase = true)) {
+                raw
+            } else {
+                null
+            }
+        }
+
     /** The name for the middle of a sentence. It is one word, so no line ends behind a `-` or a `/` in it. */
     public val unbrokenLabel: String
         get() = label.replace("-", "-$WORD_JOINER").replace("/", "/$WORD_JOINER")
@@ -291,16 +310,23 @@ public data class ParsedUserPrompt(
     public val hasInlineCapsules: Boolean
         get() = segments.any { it is UserPromptInlineSegment.Capsule }
 
+    public val hasWebLinks: Boolean
+        get() = segments.any { it is UserPromptInlineSegment.Capsule && it.capsule.webUrl != null }
+
     /** The message as it is shown. */
     public val accessibilityText: String
         get() = joined { it.label }
 
-    /** The message as it can be sent again: `/name` calls a command or a skill, `@name` stands for anything else. */
+    /** The message as it can be sent again: `/name` calls a command or a skill, web links keep their URL, and `@name` stands for anything else. */
     public val copyText: String
         get() = joined { capsule ->
             when (capsule.kind) {
                 PromptCapsuleKind.SLASH_COMMAND -> capsule.label
                 PromptCapsuleKind.SKILL -> "/" + capsule.label.removePrefix("/")
+                PromptCapsuleKind.LINK,
+                PromptCapsuleKind.BROWSER,
+                PromptCapsuleKind.GOOGLE_DRIVE,
+                -> capsule.webUrl ?: ("@" + capsule.label)
                 else -> "@" + capsule.label
             }
         }

@@ -185,4 +185,37 @@ class UserPromptCapsuleParserTest {
         assertEquals("Check sample-folder and Main.kt #L10-25 using go-testing", parsed.accessibilityText)
         assertEquals("Check @sample-folder and @Main.kt #L10-25 using /go-testing", parsed.copyText)
     }
+
+    @Test
+    fun webLinkCapsulesExposeWebUrlAndPreserveUrlsInCopyAndPlainText() {
+        val prUrl = "https://github.com/example/PocketIon/pull/902"
+        val docsUrl = "https://example.com/docs"
+        val items = listOf(
+            UserInputItem.scope(ContextScopeKind.LINK, "PocketIon#902", targetUri = prUrl),
+            UserInputItem.text("\n"),
+            UserInputItem.scope(ContextScopeKind.BROWSER_PAGE, "Docs", targetUri = docsUrl),
+            UserInputItem.text("\n"),
+            UserInputItem.scope(ContextScopeKind.FILE, "Main.kt", targetUri = "file:///Users/dev/Main.kt"),
+            UserInputItem.text("\nFix CI"),
+        )
+        val parsed = UserPromptCapsuleParser.parse(
+            promptText = "Fix CI",
+            userInputItems = items,
+        )
+        assertTrue(parsed.hasInlineCapsules)
+        assertTrue(parsed.hasWebLinks)
+        val capsules = parsed.segments.filterIsInstance<UserPromptInlineSegment.Capsule>().map { it.capsule }
+        assertEquals(listOf(prUrl, docsUrl, null), capsules.map { it.webUrl })
+        assertEquals("PocketIon#902\nDocs\nMain.kt\nFix CI", parsed.accessibilityText)
+        assertEquals("$prUrl\n$docsUrl\n@Main.kt\nFix CI", parsed.copyText)
+        assertEquals(prUrl, items[0].plainText)
+        assertEquals(docsUrl, items[2].plainText)
+        assertEquals("@Main.kt", items[4].plainText)
+
+        val noUrlLink = UserInputItem.scope(ContextScopeKind.LINK, "PocketIon#900")
+        assertEquals("@PocketIon#900", noUrlLink.plainText)
+        val noUrlParsed = UserPromptCapsuleParser.parse(promptText = null, userInputItems = listOf(noUrlLink))
+        assertFalse(noUrlParsed.hasWebLinks)
+        assertEquals("@PocketIon#900", noUrlParsed.copyText)
+    }
 }

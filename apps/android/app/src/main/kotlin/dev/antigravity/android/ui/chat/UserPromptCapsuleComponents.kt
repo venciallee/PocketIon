@@ -40,13 +40,16 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.OffsetMapping
@@ -138,7 +141,12 @@ private fun PromptCapsuleGlyphIcon(capsule: PromptCapsule, size: Dp, ink: Color)
         )
         return
     }
-    val tint = promptCapsuleGlyphColor(capsule.glyph, LocalAntigravityColors.current, ink)
+    val colors = LocalAntigravityColors.current
+    val tint = if (capsule.glyph == PromptCapsuleGlyph.OTHER && capsule.webUrl != null) {
+        colors.accentPeriwinkle
+    } else {
+        promptCapsuleGlyphColor(capsule.glyph, colors, ink)
+    }
     Icon(
         imageVector = promptCapsuleIcon(capsule),
         contentDescription = null,
@@ -281,22 +289,65 @@ internal fun UserPromptInlineText(
     modifier: Modifier = Modifier,
     textColor: Color = Color.Unspecified,
     spokenText: String = parsed.accessibilityText,
+    opensWebLinks: Boolean = true,
+    onOpenLink: ((String) -> Unit)? = null,
 ) {
     val style = LocalPocketIonStyle.current
+    val uriHandler = LocalUriHandler.current
     val ink = if (textColor == Color.Unspecified) style.colors.inkReading else textColor
+    val linkColor = style.colors.accentPeriwinkle.copy(
+        alpha = style.colors.accentPeriwinkle.alpha * ink.alpha,
+    )
+    val openWebUrl: (String) -> Unit = remember(onOpenLink, uriHandler) {
+        { url ->
+            if (onOpenLink != null) {
+                onOpenLink(url)
+            } else {
+                runCatching { uriHandler.openUri(url) }
+            }
+        }
+    }
     val capsules = remember(parsed) {
         parsed.segments.filterIsInstance<UserPromptInlineSegment.Capsule>().map { it.capsule }
     }
-    val annotated = remember(parsed) {
+    val annotated = remember(parsed, opensWebLinks, linkColor, openWebUrl) {
         buildAnnotatedString {
             var index = 0
             for (segment in parsed.segments) {
                 when (segment) {
                     is UserPromptInlineSegment.Text -> append(segment.value)
                     is UserPromptInlineSegment.Capsule -> {
-                        appendInlineContent(id = glyphId(index))
-                        append(PromptCapsule.WORD_JOINER)
-                        withStyle(SpanStyle(fontWeight = FontWeight.Medium)) { append(segment.capsule.unbrokenLabel) }
+                        val webUrl = segment.capsule.webUrl
+                        if (webUrl != null) {
+                            if (opensWebLinks) {
+                                val linkRange = pushLink(
+                                    LinkAnnotation.Clickable(
+                                        tag = webUrl,
+                                        styles = TextLinkStyles(
+                                            style = SpanStyle(
+                                                fontWeight = FontWeight.Medium,
+                                                color = linkColor,
+                                            ),
+                                        ),
+                                        linkInteractionListener = { openWebUrl(webUrl) },
+                                    ),
+                                )
+                                appendInlineContent(id = glyphId(index))
+                                append(PromptCapsule.WORD_JOINER)
+                                append(segment.capsule.unbrokenLabel)
+                                pop(linkRange)
+                            } else {
+                                appendInlineContent(id = glyphId(index))
+                                append(PromptCapsule.WORD_JOINER)
+                                withStyle(SpanStyle(fontWeight = FontWeight.Medium, color = linkColor)) {
+                                    append(segment.capsule.unbrokenLabel)
+                                }
+                            }
+                        } else {
+                            appendInlineContent(id = glyphId(index))
+                            append(PromptCapsule.WORD_JOINER)
+                            withStyle(SpanStyle(fontWeight = FontWeight.Medium)) { append(segment.capsule.unbrokenLabel) }
+                        }
                         index += 1
                     }
                 }
@@ -326,6 +377,8 @@ internal fun PromptCapsuleWords(
     capsules: List<PromptCapsule>,
     modifier: Modifier = Modifier,
     textColor: Color = Color.Unspecified,
+    opensWebLinks: Boolean = true,
+    onOpenLink: ((String) -> Unit)? = null,
 ) {
     val language = LocalAppLanguage.current
     val parsed = remember(capsules) {
@@ -342,6 +395,8 @@ internal fun PromptCapsuleWords(
         modifier = modifier,
         textColor = textColor,
         spokenText = capsules.joinToString("\n") { it.spokenName(language) },
+        opensWebLinks = opensWebLinks,
+        onOpenLink = onOpenLink,
     )
 }
 
@@ -357,6 +412,8 @@ internal fun UserPromptBubbleTextContent(
     attachments: List<ComposerAttachmentChip> = emptyList(),
     fallbackLabel: String? = null,
     textColor: Color = Color.Unspecified,
+    opensWebLinks: Boolean = true,
+    onOpenLink: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
@@ -377,6 +434,8 @@ internal fun UserPromptBubbleTextContent(
                 UserPromptInlineText(
                     parsed = parsedPrompt,
                     textColor = resolvedTextColor,
+                    opensWebLinks = opensWebLinks,
+                    onOpenLink = onOpenLink,
                 )
             } else {
                 Text(
@@ -397,6 +456,8 @@ internal fun UserPromptBubbleTextContent(
             PromptCapsuleWords(
                 capsules = remember(attachments) { attachments.map(UserPromptCapsuleParser::fromComposerChip) },
                 textColor = resolvedTextColor,
+                opensWebLinks = opensWebLinks,
+                onOpenLink = onOpenLink,
             )
         }
     }

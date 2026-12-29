@@ -61,6 +61,13 @@ internal struct PromptCapsuleGlyphView: View {
         }
     }
 
+    private var glyphColor: Color {
+        if capsule.glyph == .other && capsule.webURLString != nil {
+            return AntigravityTheme.accentPeriwinkle
+        }
+        return capsule.glyph.color
+    }
+
     var body: some View {
         Group {
             if capsule.glyph == .file {
@@ -70,7 +77,7 @@ internal struct PromptCapsuleGlyphView: View {
                     .resizable()
                     .scaledToFit()
                     .fontWeight(.medium)
-                    .foregroundStyle(capsule.glyph.color)
+                    .foregroundStyle(glyphColor)
                     .frame(width: size, height: size)
             }
         }
@@ -164,8 +171,9 @@ private enum InlinePromptGlyphs {
         let what = capsule.glyph == .file
             ? FileTypeIconResolver.drawingKey(for: capsule.filePath, isDirectory: capsule.kind == .folder)
             : ""
+        let isWebLink = capsule.glyph == .other && capsule.webURLString != nil
         let look = "\(Int(size * 10))|\(colorScheme == .dark)|\(displayScale)"
-        let key = "\(capsule.glyph)|\(capsule.kind.rawValue)|\(what)|\(look)" as NSString
+        let key = "\(capsule.glyph)|\(capsule.kind.rawValue)|\(isWebLink)|\(what)|\(look)" as NSString
         if let drawn = images.object(forKey: key) { return drawn }
         let renderer = ImageRenderer(
             content: PromptCapsuleGlyphView(capsule: capsule, size: size)
@@ -188,6 +196,7 @@ internal struct UserPromptInlineTextView: View {
     var spokenText: String?
     var allowsTextSelection: Bool = true
     var foregroundOpacity: Double = 1.0
+    var opensWebLinks: Bool = true
 
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.colorScheme) private var colorScheme
@@ -197,7 +206,8 @@ internal struct UserPromptInlineTextView: View {
     var body: some View {
         let metrics = MarkdownRenderVariant.userBubble.textStyle.metrics(at: textSize)
         let chunks = SafeTextChunker.splitPromptSegments(parsed.segments)
-        Group {
+        let hasInteractiveLinks = opensWebLinks && parsed.hasWebLinks
+        let content = Group {
             if chunks.count <= 1 {
                 renderChunk(chunks.first ?? parsed.segments, metrics: metrics)
             } else {
@@ -209,8 +219,15 @@ internal struct UserPromptInlineTextView: View {
             }
         }
         .padding(.vertical, metrics.halfLeading)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spokenText ?? parsed.accessibilityText)
+        .tint(AntigravityTheme.accentPeriwinkle)
+
+        if hasInteractiveLinks {
+            content
+        } else {
+            content
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spokenText ?? parsed.accessibilityText)
+        }
     }
 
     @ViewBuilder
@@ -240,11 +257,27 @@ internal struct UserPromptInlineTextView: View {
                 )
             case .capsule(let capsule):
                 fragments.append(contentsOf: glyph(of: capsule, metrics: metrics))
-                fragments.append(
-                    Text(capsule.unbrokenLabel)
-                        .font(metrics.font(weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                )
+                if let webURL = capsule.webURL {
+                    if opensWebLinks {
+                        var linked = AttributedString(capsule.unbrokenLabel)
+                        linked.swiftUI.font = metrics.font(weight: .medium)
+                        linked.swiftUI.foregroundColor = AntigravityTheme.accentPeriwinkle
+                        linked.link = webURL
+                        fragments.append(Text(linked))
+                    } else {
+                        fragments.append(
+                            Text(capsule.unbrokenLabel)
+                                .font(metrics.font(weight: .medium))
+                                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                        )
+                    }
+                } else {
+                    fragments.append(
+                        Text(capsule.unbrokenLabel)
+                            .font(metrics.font(weight: .medium))
+                            .foregroundStyle(AntigravityTheme.inkReading)
+                    )
+                }
             }
         }
         return Self.mergeTextFragments(fragments)
@@ -300,6 +333,7 @@ internal struct UserPromptInlineTextView: View {
 internal struct PromptCapsuleWordsView: View {
     let capsules: [PromptCapsule]
     var foregroundOpacity: Double = 1.0
+    var opensWebLinks: Bool = true
 
     @Environment(\.appLanguage) private var lang
 
@@ -313,7 +347,8 @@ internal struct PromptCapsuleWordsView: View {
             ),
             spokenText: capsules.map { $0.spokenName(lang) }.joined(separator: "\n"),
             allowsTextSelection: false,
-            foregroundOpacity: foregroundOpacity
+            foregroundOpacity: foregroundOpacity,
+            opensWebLinks: opensWebLinks
         )
     }
 }
@@ -329,7 +364,8 @@ internal struct SentFileButton: View {
         Button(action: open) {
             PromptCapsuleWordsView(
                 capsules: [PromptCapsule(kind: .file, label: name, targetUri: address)],
-                foregroundOpacity: foregroundOpacity
+                foregroundOpacity: foregroundOpacity,
+                opensWebLinks: false
             )
             .contentShape(FingerHigh())
         }
@@ -633,7 +669,8 @@ public struct QueuedDimmedUserBubbleView: View, Equatable {
                     UserPromptInlineTextView(
                         parsed: parsedPrompt,
                         allowsTextSelection: false,
-                        foregroundOpacity: opacity
+                        foregroundOpacity: opacity,
+                        opensWebLinks: false
                     )
                 } else {
                     SafeChunkedPlainTextView(
@@ -647,7 +684,11 @@ public struct QueuedDimmedUserBubbleView: View, Equatable {
             }
 
             if !remainingAttachmentCapsules.isEmpty {
-                PromptCapsuleWordsView(capsules: remainingAttachmentCapsules, foregroundOpacity: opacity)
+                PromptCapsuleWordsView(
+                    capsules: remainingAttachmentCapsules,
+                    foregroundOpacity: opacity,
+                    opensWebLinks: false
+                )
             } else if trimmedText.isEmpty {
                 Text(accessibilityText)
                     .pocketIonFont(.subhead, maxPointSize: 20)

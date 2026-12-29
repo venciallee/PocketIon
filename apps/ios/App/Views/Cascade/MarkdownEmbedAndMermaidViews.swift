@@ -1176,7 +1176,7 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
             signature: ContentSignature(
                 isDarkMode: isDarkMode,
                 scaleToFitWidth: scaleToFitWidth,
-                htmlContent: htmlContent,
+                htmlFingerprint: EmbedHtmlWrapper.contentFingerprint(htmlContent),
                 remoteURL: remoteURL
             )
         )

@@ -353,6 +353,14 @@ public struct UserPromptContextBubbleView: View {
                                 parsed: parsedPrompt,
                                 foregroundOpacity: bubbleOpacity
                             )
+                            .environment(\.openURL, OpenURLAction { url in
+                                if let pr = AntigravityMarkdownParser.extractGitHubPRLinks(from: url.absoluteString).first {
+                                    Task { @MainActor in
+                                        store?.markPullRequestOpenedExternally(pr)
+                                    }
+                                }
+                                return .systemAction
+                            })
                         } else if let effectiveBubbleText, !effectiveBubbleText.isEmpty {
                             if Self.isPlainSingleParagraphText(effectiveBubbleText) {
                                 SafeChunkedPlainTextView(
@@ -378,6 +386,14 @@ public struct UserPromptContextBubbleView: View {
                                 capsules: parsedPrompt.remainingChips,
                                 foregroundOpacity: bubbleOpacity
                             )
+                            .environment(\.openURL, OpenURLAction { url in
+                                if let pr = AntigravityMarkdownParser.extractGitHubPRLinks(from: url.absoluteString).first {
+                                    Task { @MainActor in
+                                        store?.markPullRequestOpenedExternally(pr)
+                                    }
+                                }
+                                return .systemAction
+                            })
                         }
 
                         ForEach(nonImageMedia) { file in

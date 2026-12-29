@@ -331,6 +331,7 @@ internal fun ChatTimelineRowItem(
                 onEditFailedSend = onEditFailedSend,
                 onFork = onFork,
                 onDispatchWaitingDecision = onDispatchWaitingDecision,
+                openLinkInText = openLinkInText,
             )
         }
     }
@@ -388,6 +389,7 @@ private fun ChatSingleStepTimelineRow(
     onEditFailedSend: () -> Unit,
     onFork: (Int, ForkConversationTarget) -> Unit,
     onDispatchWaitingDecision: (CascadeStep, InteractionDecision) -> Unit,
+    openLinkInText: (String) -> Unit,
 ) {
     val step = row.step
     val isTrailingItem = row.isTrailingItem
@@ -624,6 +626,7 @@ private fun ChatSingleStepTimelineRow(
             onOpenActivity = onOpenActivityCenter,
             isLatestAssistantReply = isLatestAssistantReply,
             renderAssistantProse = renderAssistantProse,
+            onOpenLink = openLinkInText,
             onEditUserMessage = { promptText ->
                 val split = LongText.split(
                     promptText = promptText,

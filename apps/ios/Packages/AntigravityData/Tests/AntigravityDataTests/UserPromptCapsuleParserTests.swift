@@ -164,4 +164,41 @@ final class UserPromptCapsuleParserTests: XCTestCase {
         XCTAssertEqual(parsed.accessibilityText, "Check sample-folder and Main.swift #L10-25 using go-testing")
         XCTAssertEqual(parsed.copyText, "Check @sample-folder and @Main.swift #L10-25 using /go-testing")
     }
+
+    func testWebLinkCapsulesExposeWebURLAndPreserveURLsInCopyAndPlainText() {
+        let prURL = "https://github.com/example/PocketIon/pull/902"
+        let docsURL = "https://example.com/docs"
+        let items: [UserInputItem] = [
+            .scope(.link, label: "PocketIon#902", targetUri: prURL),
+            .text("\n"),
+            .scope(.browserPage, label: "Docs", targetUri: docsURL),
+            .text("\n"),
+            .scope(.file, label: "Main.swift", targetUri: "file:///Users/dev/Main.swift"),
+            .text("\nFix CI"),
+        ]
+        let parsed = UserPromptCapsuleParser.parse(
+            promptText: "Fix CI",
+            userInputItems: items
+        )
+        XCTAssertTrue(parsed.hasInlineCapsules)
+        XCTAssertTrue(parsed.hasWebLinks)
+        let capsules = parsed.segments.compactMap { seg -> PromptCapsule? in
+            if case .capsule(let c) = seg { return c } else { return nil }
+        }
+        XCTAssertEqual(capsules.map(\.webURLString), [prURL, docsURL, nil])
+        XCTAssertEqual(capsules[0].webURL, URL(string: prURL))
+        XCTAssertEqual(capsules[1].webURL, URL(string: docsURL))
+        XCTAssertNil(capsules[2].webURL)
+        XCTAssertEqual(parsed.accessibilityText, "PocketIon#902\nDocs\nMain.swift\nFix CI")
+        XCTAssertEqual(parsed.copyText, "\(prURL)\n\(docsURL)\n@Main.swift\nFix CI")
+        XCTAssertEqual(items[0].plainText, prURL)
+        XCTAssertEqual(items[2].plainText, docsURL)
+        XCTAssertEqual(items[4].plainText, "@Main.swift")
+
+        let noURLLink = UserInputItem.scope(.link, label: "PocketIon#900")
+        XCTAssertEqual(noURLLink.plainText, "@PocketIon#900")
+        let noURLParsed = UserPromptCapsuleParser.parse(promptText: nil, userInputItems: [noURLLink])
+        XCTAssertFalse(noURLParsed.hasWebLinks)
+        XCTAssertEqual(noURLParsed.copyText, "@PocketIon#900")
+    }
 }
