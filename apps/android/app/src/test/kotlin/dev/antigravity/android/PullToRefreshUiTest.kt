@@ -147,6 +147,12 @@ class PullToRefreshUiTest {
 
     @Test
     fun artifactsCanBePulledAndSayWhenThatFailed() = withComputer({ Artifacts(it) }) { coordinator ->
+        composeRule.waitUntil(WAIT_MS) {
+            runCatching {
+                composeRule.onNodeWithTag(ARTIFACTS).assertIsDisplayed()
+                true
+            }.getOrDefault(false)
+        }
         composeRule.onNodeWithTag(ARTIFACTS).assertIsDisplayed()
         // The sheet asks by itself when it opens.
         composeRule.waitUntil(WAIT_MS) { calls.get() > 0 }
