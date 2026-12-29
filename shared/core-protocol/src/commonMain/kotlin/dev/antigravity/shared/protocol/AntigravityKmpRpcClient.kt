@@ -5491,6 +5491,7 @@ public class AntigravityKmpRpcClient(
         deadlineBudget: OperationDeadlineBudget? = null,
         prioritizeSelectedTargetOnly: Boolean = false,
         keepsCurrentTarget: Boolean = false,
+        requireVerifiedRecovery: Boolean = false,
     ): HostReachabilityProbeResult {
         val startMs = currentTimeMillis()
         val effectiveDeadline = deadline
@@ -5630,7 +5631,8 @@ public class AntigravityKmpRpcClient(
                 scopedCandidates
             } else {
                 scopedCandidates.filter { inst ->
-                    inst.uuid in prevDisconnectedUuids ||
+                    (requireVerifiedRecovery && inst.uuid == selectedInst.uuid) ||
+                        inst.uuid in prevDisconnectedUuids ||
                         inst.uuid !in recentlyVerifiedIds ||
                         heartbeatArbiter?.shouldBypassFreshEvidenceReuse(inst.uuid) == true
                 }
@@ -5868,14 +5870,18 @@ public class AntigravityKmpRpcClient(
                                     targetVerified = false
                                     targetVerificationSource = "unverified"
                                 }
-                                if (uuid in prevDisconnectedUuids) failedUuids.add(uuid)
+                                val mustVerifyToRecover = uuid in prevDisconnectedUuids ||
+                                    (requireVerifiedRecovery && uuid == selectedInst.uuid)
+                                if (mustVerifyToRecover) failedUuids.add(uuid)
                             }
                             RelayLivenessOutcome.TRANSIENT_FAILURE -> {
                                 if (uuid == selectedInst.uuid) {
                                     targetVerified = false
                                     targetVerificationSource = "unverified"
                                 }
-                                if (uuid in prevDisconnectedUuids) {
+                                val mustVerifyToRecover = uuid in prevDisconnectedUuids ||
+                                    (requireVerifiedRecovery && uuid == selectedInst.uuid)
+                                if (mustVerifyToRecover) {
                                     failedUuids.add(uuid)
                                 } else if (verifyEndToEnd && uuid !in knownLiveIds) {
                                     // Explicit end-to-end verification of a never-verified host failed both initial probe and retry.
