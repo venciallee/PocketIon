@@ -32,7 +32,7 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
             liveCookieProvider: KmpWebKitCookieProvider(),
             fileBlobStore: KmpDiskFileBlobStore()
         )
-        // Hop probing sends two extra small requests after a slow request, so it stays off on App Store builds.
+        // Segment diagnostics send up to three extra read-only requests after a slow request, so it stays off on App Store builds.
         coordinator.setRelaySegmentProbeEnabled(
             enabled: AntigravityData.PocketIonAppMetadata.detectDistributionChannel() != .iosAppStore
         )

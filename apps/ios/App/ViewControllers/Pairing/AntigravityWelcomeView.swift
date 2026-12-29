@@ -175,12 +175,13 @@ public struct AntigravityWelcomeView: View {
                     TurningBrandRing(isTurning: isCheckingOrConnecting) { angle in
                         AntigravityBrandVectorBadge(
                             size: PocketIonSpec.Tile.welcome,
+                            // ui-standard-allow: ios-radius app icon tile squircle proportion (88pt)
                             cornerRadius: 20,
                             ringRotation: angle
                         )
                     }
 
-                    VStack(spacing: PocketIonSpacing.s10) {
+                    VStack(spacing: PocketIonSpacing.s8) {
                         Text("PocketIon")
                             .pocketIonFont(.largeTitle, maxPointSize: 38)
                             .tracking(-0.64)
@@ -208,7 +209,7 @@ public struct AntigravityWelcomeView: View {
                     .fixedSize(horizontal: false, vertical: true)
 
                     heroActionArea
-                        .padding(.top, 18)
+                        .padding(.top, PocketIonSpacing.s16)
                 }
                 .padding(.horizontal, PocketIonSpacing.s24)
                 .frame(maxWidth: .infinity)
@@ -278,8 +279,8 @@ public struct AntigravityWelcomeView: View {
                                 }
                         )
                 }
-                .padding(.horizontal, PocketIonSpacing.s10)
-                .padding(.bottom, PocketIonSpacing.s10)
+                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.bottom, PocketIonSpacing.s12)
                 // As far from the screen's lower edge as from its sides.
                 .ignoresSafeArea(.container, edges: .bottom)
                 .transition(
@@ -372,7 +373,7 @@ public struct AntigravityWelcomeView: View {
     private var heroActionArea: some View {
         if isCheckingOrConnecting {
             // The ring of the tile above turns: who it connects to, and Cancel.
-            VStack(spacing: PocketIonSpacing.s14) {
+            VStack(spacing: PocketIonSpacing.s12) {
                 UsualRingUnderStillMark()
 
                 Text(
@@ -392,7 +393,7 @@ public struct AntigravityWelcomeView: View {
                         Text(PocketIonWords.cancel(lang))
                             .pocketIonFont(.subheadSemibold, maxPointSize: 18)
                             .foregroundStyle(AntigravityTheme.inkReading)
-                            .padding(.horizontal, 18)
+                            .padding(.horizontal, PocketIonSpacing.s16)
                             .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
                             .contentShape(Capsule())
                     }
@@ -401,7 +402,7 @@ public struct AntigravityWelcomeView: View {
                 }
             }
         } else {
-            VStack(spacing: PocketIonSpacing.s14) {
+            VStack(spacing: PocketIonSpacing.s12) {
                 if isSessionExpired {
                     // Amber: it needs the person. What failed is said in coral on the card in the sheet.
                     Button {
@@ -411,11 +412,11 @@ public struct AntigravityWelcomeView: View {
                             Image(systemName: "exclamationmark.circle.fill")
                                 .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
                             Text(PocketIonWords.signInNeeded(lang))
-                                .pocketIonFont(.chrome, maxPointSize: 16)
+                                .pocketIonFont(.subheadSemibold, maxPointSize: 16)
                                 .lineLimit(1)
                         }
                         .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                        .padding(.horizontal, PocketIonSpacing.s14)
+                        .padding(.horizontal, PocketIonSpacing.s16)
                         .frame(height: PocketIonMetrics.FilterPill.height)
                         .background(
                             Capsule()
@@ -493,7 +494,7 @@ public struct AntigravityWelcomeView: View {
             }
         }
         .padding(.horizontal, PocketIonSpacing.s12)
-        .padding(.vertical, PocketIonSpacing.s10)
+        .padding(.vertical, PocketIonSpacing.s12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: PocketIonSpacing.s16, style: .continuous)
@@ -516,14 +517,14 @@ public struct AntigravityWelcomeView: View {
             store.connectionErrorReason(lang)
         }
 
-        return VStack(spacing: PocketIonSpacing.s14) {
+        return VStack(spacing: PocketIonSpacing.s12) {
             // Grabber handle (36x5pt per Board 007/008)
             Capsule()
                 .fill(AntigravityTheme.inkMuted.opacity(0.55))
                 .frame(width: 36, height: 5)
                 .accessibilityHidden(true)
 
-            VStack(spacing: PocketIonSpacing.s10) {
+            VStack(spacing: PocketIonSpacing.s8) {
                 Text(PocketIonWords.connectComputer(lang))
                     .pocketIonFont(.title2, maxPointSize: 25)
                     .foregroundStyle(AntigravityTheme.inkReading)
@@ -555,7 +556,7 @@ public struct AntigravityWelcomeView: View {
 
             if showGoogleSignInFirst {
                 // Board 008 action stack: Monochrome Primary Google Sign-In + Well Secondary QR Code
-                VStack(spacing: PocketIonSpacing.s10) {
+                VStack(spacing: PocketIonSpacing.s8) {
                     PocketIonCapsuleButton(
                         PocketIonWords.signInToGoogle(lang),
                         role: .prominent,
@@ -612,9 +613,9 @@ public struct AntigravityWelcomeView: View {
                 }
             }
         }
-        .padding(.top, PocketIonSpacing.s10)
-        .padding(.horizontal, 18)
-        .padding(.bottom, 18)
+        .padding(.top, PocketIonSpacing.s12)
+        .padding(.horizontal, PocketIonSpacing.s16)
+        .padding(.bottom, PocketIonSpacing.s16)
         .frame(maxWidth: .infinity)
         .antigravityLiquidGlassPopover()
         .clipShape(cardShape)

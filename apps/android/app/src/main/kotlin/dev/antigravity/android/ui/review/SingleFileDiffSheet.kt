@@ -723,12 +723,12 @@ internal fun UnifiedDiffCodeRow(
     ) {
         Text(
             text = line.displayLineNumber?.toString().orEmpty(),
-            style = style.typography.monoCompact,
+            style = style.typography.mono12,
             color = colors.inkLineNumber,
             textAlign = TextAlign.End,
             modifier = Modifier
                 .width(DiffNumberColumn)
-                .padding(end = spacing.s10),
+                .padding(end = spacing.s8),
         )
         Text(
             text = signSymbol,
@@ -763,12 +763,12 @@ private fun SingleFilePlainCodeRow(
     ) {
         Text(
             text = lineNumber.toString(),
-            style = style.typography.monoCompact,
+            style = style.typography.mono12,
             color = colors.inkLineNumber,
             textAlign = TextAlign.End,
             modifier = Modifier
                 .width(DiffNumberColumn)
-                .padding(end = spacing.s10),
+                .padding(end = spacing.s8),
         )
         Spacer(modifier = Modifier.width(DiffSignColumn))
         Text(

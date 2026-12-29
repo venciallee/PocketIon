@@ -283,8 +283,8 @@ def spec():
     rl = '<div>' + ''.join(f'<div style="display: flex; gap: 24px; padding: 12px 0; border-top: 1px solid {D["hair"]}; font-size: 13.5px; line-height: 1.5"><span style="width: 170px; flex: none; font-weight: 700">{a}</span><span style="color: {D["body"]}">{b}</span></div>' for a, b in rules) + '</div>'
     return (f'<div style="position: absolute; inset: 0; padding: 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 44px">'
             f'<div style="display: flex; flex-direction: column; gap: 6px"><h1 style="margin: 0; font-size: 30px; font-weight: 700; letter-spacing: -0.02em">Everything a reply can hold</h1><span style="font-size: 15px; color: {D["sec"]}">Each kind of content once, 1:1. Text has no frame; what opens has one plain surface; blue is only what you can tap.</span></div>'
-            f'{head("iPhone", "Body, Subhead, Footnote")}<div style="margin-top: -22px">{grid(L_)}</div>{sect(L_, "iPhone · tables", "Three shapes, by width and number of columns.", table_row(L_))}{sect(L_, "iPhone · HTML", "Four ways HTML turns up in a reply.", html_row(L_))}{pages(L_, "iPhone · wide tables and pages, in place")}'
-            f'{head("Android", "Body large, body medium, body small")}<div style="margin-top: -22px">{grid(Dk)}</div>{sect(Dk, "Android · tables", "The same three shapes.", table_row(Dk))}{sect(Dk, "Android · HTML", "The same four.", html_row(Dk))}{pages(Dk, "Android · wide tables and pages, in place")}'
+            f'<div style="display: flex; gap: 64px; align-items: flex-start"><div style="width: 1624px; flex: none; display: flex; flex-direction: column; gap: 44px">{head("iPhone", "Body, Subhead, Footnote")}<div style="margin-top: -22px">{grid(L_)}</div>{sect(L_, "iPhone · tables", "Three shapes, by width and number of columns.", table_row(L_))}{sect(L_, "iPhone · HTML", "Four ways HTML turns up in a reply.", html_row(L_))}{pages(L_, "iPhone · wide tables and pages, in place")}</div>'
+            f'<div style="width: 1624px; flex: none; display: flex; flex-direction: column; gap: 44px">{head("Android", "Body large, body medium, body small")}<div style="margin-top: -22px">{grid(Dk)}</div>{sect(Dk, "Android · tables", "The same three shapes.", table_row(Dk))}{sect(Dk, "Android · HTML", "The same four.", html_row(Dk))}{pages(Dk, "Android · wide tables and pages, in place")}</div></div>'
             f'<div style="display: flex; flex-direction: column; gap: 10px">{head("Rules", "")}{rl}</div></div>')
 
 
@@ -333,7 +333,7 @@ def motion(th='light'):
 
 if __name__ == '__main__':
     page('v2-ios-rich-table-motion', 'PocketIon v4 · A wide table, in motion', motion(), 390, 844, 'light')
-    page('v2-ds-chat-render', 'PocketIon v4 · Everything a reply can hold', spec(), 1720, 9492, 'dark')
+    page('v2-ds-chat-render', 'PocketIon v4 · Everything a reply can hold', spec(), 3408, 5470, 'dark')
     Lk, Ak = Chat('light'), Chat('dark', 'and')
     page('v2-ios-table-groups', 'PocketIon v9 · One name for several rows', SCREEN['ios'](Chat('dark'), s_groups(Chat('dark'))), 390, 844, 'dark')
     page('v2-ios-table-groups-light', 'PocketIon v9 · One name for several rows', SCREEN['ios'](Lk, s_groups(Lk)), 390, 844, 'light')

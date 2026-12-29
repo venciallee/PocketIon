@@ -4029,7 +4029,10 @@ extension AntigravitySessionStore {
             ?? summaries.firstIndex(where: { AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, rawCascadeId) })
         let cascadeId = matchedIdx.map { summaries[$0].cascadeId } ?? rawCascadeId
         chatSelectionGeneration &+= 1
-        kmpEngine?.recordChatOpenStage(cascadeId: cascadeId, stage: "select")
+        // activeCascadeId.didSet records a changed selection. Reopening the same chat skips didSet.
+        if Self.canonicalDraftCascadeKey(activeCascadeId) == Self.canonicalDraftCascadeKey(cascadeId) {
+            kmpEngine?.recordChatOpenStage(cascadeId: cascadeId, stage: "select")
+        }
         // Preempt unrelated speculative preloads immediately on tap so candidate prefetch never delays the active open.
         preemptNonTargetPreloads(keeping: cascadeId, targetCascadeId: cascadeId)
         discardUnsentEmptyLocalDrafts(excluding: cascadeId)

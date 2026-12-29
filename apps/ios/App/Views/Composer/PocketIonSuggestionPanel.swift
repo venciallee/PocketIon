@@ -162,7 +162,7 @@ struct PocketIonSuggestionPanel<Rows: View>: View {
                 .fixedSize()
                 .frame(minWidth: PocketIonSpec.Button.bar, minHeight: PocketIonSpec.Button.bar)
                 .contentShape(Rectangle())
-                .padding(.vertical, -PocketIonSpacing.s14)
+                .padding(.vertical, -PocketIonSpacing.s12)
         }
         .buttonStyle(AntigravityTactileButtonStyle())
         .accessibilityIdentifier(identifier)
@@ -290,7 +290,7 @@ struct PocketIonSuggestionRow<Sign: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if !dynamicTypeSize.isAccessibilitySize { kindText.fixedSize() }
             }
-            .padding(.horizontal, PocketIonSpacing.s10)
+            .padding(.horizontal, PocketIonSpacing.s12)
             .padding(.vertical, PocketIonSpacing.s4)
             .frame(minHeight: PocketIonSpec.Suggestion.row, alignment: .leading)
             .background(

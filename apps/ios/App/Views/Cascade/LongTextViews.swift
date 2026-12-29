@@ -146,27 +146,30 @@ public struct LongTextCardView: View, Equatable {
     }
 
     private var cardSurface: some View {
-        HStack(alignment: .center, spacing: 11) {
+        HStack(alignment: .center, spacing: PocketIonSpacing.s12) {
             ZStack {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
                     .fill(AntigravityTheme.inkReading.opacity(0.08 * opacity))
-                    .frame(width: 40, height: 40)
+                    .frame(
+                        width: PocketIonMetrics.GlassControl.iconButtonSize,
+                        height: PocketIonMetrics.GlassControl.iconButtonSize
+                    )
                 Image(systemName: "doc.text")
-                    .font(.system(size: 17, weight: .medium))
+                    .font(.system(size: PocketIonMetrics.IconSize.row, weight: .medium))
                     .foregroundStyle(AntigravityTheme.inkReading.opacity(opacity))
             }
             .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                 Text(card.title)
-                    .font(.system(size: 15, weight: .semibold))
+                    .pocketIonFont(.subheadSemibold)
                     .foregroundStyle(AntigravityTheme.inkReading.opacity(opacity))
                     .lineLimit(2)
                     .truncationMode(.tail)
                     .multilineTextAlignment(.leading)
 
                 Text(card.size.subtitle(isChinese: isChinese))
-                    .font(.system(size: 13, weight: .regular))
+                    .pocketIonFont(.footnote)
                     .foregroundStyle(AntigravityTheme.inkSecondary.opacity(opacity))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -174,13 +177,13 @@ public struct LongTextCardView: View, Equatable {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             Image(systemName: "chevron.right")
-                .font(.system(size: 15, weight: .medium))
+                .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .medium))
                 .foregroundStyle(AntigravityTheme.inkMuted.opacity(opacity))
                 .accessibilityHidden(true)
         }
-        .padding(.leading, 10)
-        .padding(.trailing, 14)
-        .padding(.vertical, 10)
+        .padding(.leading, PocketIonSpacing.s12)
+        .padding(.trailing, PocketIonSpacing.s16)
+        .padding(.vertical, PocketIonSpacing.s12)
         .frame(maxWidth: Self.cardMaxWidth, minHeight: 60, alignment: .leading)
         .background(AntigravityTheme.surfaceBubble.opacity(opacity), in: Self.cardShape)
         .overlay {
@@ -397,9 +400,9 @@ public struct LongTextViewerView: View {
                     .padding(.top, block.id > 0 && block.startsWithHeading ? MarkdownSpacing.aboveHeading - Self.betweenParts : 0)
                 }
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, PocketIonSpacing.s20)
             .padding(.top, TopBarPolicy.contentTop())
-            .padding(.bottom, 12)
+            .padding(.bottom, PocketIonSpacing.s12)
 
         case .mono:
             let chunks = LongTextViewerChunker.lineChunks(card.text)
@@ -415,9 +418,9 @@ public struct LongTextViewerView: View {
                         .textSelection(.enabled)
                 }
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, PocketIonSpacing.s20)
             .padding(.top, TopBarPolicy.contentTop())
-            .padding(.bottom, 12)
+            .padding(.bottom, PocketIonSpacing.s12)
 
         case .prose:
             let chunks = LongTextViewerChunker.lineChunks(card.text)
@@ -433,9 +436,9 @@ public struct LongTextViewerView: View {
                         .textSelection(.enabled)
                 }
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, PocketIonSpacing.s20)
             .padding(.top, TopBarPolicy.contentTop())
-            .padding(.bottom, 12)
+            .padding(.bottom, PocketIonSpacing.s12)
         }
     }
 

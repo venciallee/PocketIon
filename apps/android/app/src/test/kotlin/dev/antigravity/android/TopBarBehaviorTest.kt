@@ -506,7 +506,7 @@ class TopBarBehaviorTest {
     }
 
     @Test
-    fun `a web page in the viewer starts as far under the buttons as every page`() {
+    fun `a web page in the viewer starts flush below the top bar`() {
         show {
             RemoteArtifactPreviewDialog(
                 uri = "file:///Users/dev/ledger-svc/$FILE.html",
@@ -519,7 +519,8 @@ class TopBarBehaviorTest {
                 onDismiss = {},
             )
         }
-        assertNear(UeSpec.Bar.UNDER.dp, bounds("embed-full-page").top - bounds("embed-close").bottom, "page under the buttons")
+        val barBottomPadding = ((UeSpec.Bar.HEIGHT - UeSpec.Button.BAR) / 2).dp
+        assertNear(barBottomPadding, bounds("embed-full-page").top - bounds("embed-close").bottom, "page flush below top bar")
         assertEquals(TextOverflow.MiddleEllipsis, layout(PAGE_BAR_TITLE_TAG).layoutInput.overflow)
     }
 

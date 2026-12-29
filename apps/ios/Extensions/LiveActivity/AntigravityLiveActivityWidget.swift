@@ -1166,8 +1166,8 @@ public struct AntigravityLiveActivityView: View {
         let isUnreadOrFailed = (state.phase == .unread || state.phase == .failed)
         let didTapFail = state.actionFeedbackIsError == true && state.tapStatus(isChinese: isZh) != nil
 
-        return VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
-            HStack(spacing: PocketIonSpacing.s10) {
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
                 PocketIonLiveStatusMark(
                     phase: effectivePhase,
                     size: 32,
@@ -1244,7 +1244,7 @@ public struct AntigravityLiveActivityView: View {
                                 .lineLimit(1)
                         }
                         .foregroundStyle(LiveActivityStyle.allowButtonInk)
-                        .padding(.horizontal, PocketIonSpacing.s14)
+                        .padding(.horizontal, 14)
                         .frame(height: 34)
                         .background(LiveActivityStyle.allowButtonFill)
                         .clipShape(Capsule())
@@ -1278,7 +1278,7 @@ public struct AntigravityLiveActivityView: View {
                         Text(PocketIonWords.deny(LiveActivityLocale.language(isChinese: isZh)))
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(LiveActivityStyle.inkPrimary)
-                            .padding(.horizontal, PocketIonSpacing.s14)
+                            .padding(.horizontal, 14)
                             .frame(height: 34)
                             .background(LiveActivityStyle.denyButtonFill)
                             .clipShape(Capsule())
@@ -1299,7 +1299,7 @@ public struct AntigravityLiveActivityView: View {
                                 .font(.system(size: 13, weight: .semibold))
                         }
                         .foregroundStyle(LiveActivityStyle.allowButtonInk)
-                        .padding(.horizontal, PocketIonSpacing.s14)
+                        .padding(.horizontal, 14)
                         .frame(height: 34)
                         .background(LiveActivityStyle.allowButtonFill)
                         .clipShape(Capsule())
@@ -1319,7 +1319,7 @@ public struct AntigravityLiveActivityView: View {
                 .lineLimit(1)
             }
         }
-        .padding(PocketIonSpacing.s14)
+        .padding(14)
         .background(LiveActivityStyle.lockCardTint)
     }
 
@@ -1353,8 +1353,8 @@ public struct AntigravityLiveActivityView: View {
                 multiAgentRow(agent, isZh: isZh)
             }
         }
-        .padding(.horizontal, PocketIonSpacing.s14)
-        .padding(.vertical, PocketIonSpacing.s10)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
         .background(LiveActivityStyle.lockCardTint)
     }
 
@@ -1370,7 +1370,7 @@ public struct AntigravityLiveActivityView: View {
             return Int(state.shownAtEpochMs)
         }()
 
-        return HStack(spacing: PocketIonSpacing.s10) {
+        return HStack(spacing: 10) {
             PocketIonLiveStatusMark(
                 phase: rowPhase,
                 size: 26,
@@ -1494,7 +1494,7 @@ public struct AntigravityLiveActivityView: View {
             .foregroundStyle(LiveActivityStyle.inkSecondary)
             .lineLimit(1)
         }
-        .padding(.horizontal, PocketIonSpacing.s10)
+        .padding(.horizontal, 10)
         .padding(.vertical, PocketIonSpacing.s8)
         .background(LiveActivityStyle.lockCardTint)
     }
@@ -1512,15 +1512,15 @@ public struct AntigravityLiveActivitySpecShowcaseView: View {
 
     public var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
+            VStack(alignment: .leading, spacing: 14) {
                 specHeader
 
                 LazyVGrid(
                     columns: [
-                        GridItem(.flexible(), spacing: PocketIonSpacing.s10, alignment: .top),
-                        GridItem(.flexible(), spacing: PocketIonSpacing.s10, alignment: .top)
+                        GridItem(.flexible(), spacing: 10, alignment: .top),
+                        GridItem(.flexible(), spacing: 10, alignment: .top)
                     ],
-                    spacing: PocketIonSpacing.s10
+                    spacing: 10
                 ) {
                     compactRunningTile
                     compactWaitingTile
@@ -1857,7 +1857,7 @@ public struct AntigravityLiveActivitySpecShowcaseView: View {
                 AntigravityExpandedIslandBottomView(attributes: attributes, state: state)
             }
             .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.vertical, PocketIonSpacing.s14)
+            .padding(.vertical, 14)
             .background(LiveActivityStyle.islandBlack)
             .clipShape(RoundedRectangle(cornerRadius: 44, style: .continuous))
             .overlay(
@@ -1924,7 +1924,7 @@ public struct AntigravityLiveActivitySpecShowcaseView: View {
                 AntigravityExpandedIslandBottomView(attributes: attributes, state: state)
             }
             .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.vertical, PocketIonSpacing.s14)
+            .padding(.vertical, 14)
             .background(LiveActivityStyle.islandBlack)
             .clipShape(RoundedRectangle(cornerRadius: 44, style: .continuous))
             .overlay(
@@ -1988,7 +1988,7 @@ public struct AntigravityLiveActivitySpecShowcaseView: View {
                 AntigravityExpandedIslandBottomView(attributes: attributes, state: state)
             }
             .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.vertical, PocketIonSpacing.s14)
+            .padding(.vertical, 14)
             .background(LiveActivityStyle.islandBlack)
             .clipShape(RoundedRectangle(cornerRadius: 44, style: .continuous))
             .overlay(
@@ -2027,9 +2027,9 @@ public struct AntigravityLiveActivitySpecShowcaseView: View {
         )
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
             AntigravityLiveActivityView(attributes: attributes, state: state)
-                .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.menu, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: PocketIonRadii.menu, style: .continuous)
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
                         .stroke(LiveActivityStyle.hairline, lineWidth: 1)
                 )
                 .accessibilityIdentifier("lockscreen-single-unread-card")
@@ -2061,9 +2061,9 @@ public struct AntigravityLiveActivitySpecShowcaseView: View {
         )
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
             AntigravityLiveActivityView(attributes: attributes, state: state)
-                .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.menu, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: PocketIonRadii.menu, style: .continuous)
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
                         .stroke(LiveActivityStyle.hairline, lineWidth: 1)
                 )
 
@@ -2119,9 +2119,9 @@ public struct AntigravityLiveActivitySpecShowcaseView: View {
         )
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
             AntigravityLiveActivityView(attributes: attributes, state: state)
-                .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.menu, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: PocketIonRadii.menu, style: .continuous)
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
                         .stroke(LiveActivityStyle.hairline, lineWidth: 1)
                 )
                 .accessibilityIdentifier("lockscreen-multi-agent-card")

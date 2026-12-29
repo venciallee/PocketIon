@@ -137,7 +137,7 @@ public struct AutomationDetailView: View {
                     }
                     .padding(.horizontal, PocketIonSpacing.s16)
                     .padding(.top, TopBarPolicy.contentTop())
-                    .padding(.bottom, PocketIonSpacing.s28)
+                    .padding(.bottom, PocketIonSpacing.s32)
                 }
                 .antigravitySoftTopScrollEdge()
                 .safeAreaInset(edge: .top, spacing: 0) {
@@ -327,8 +327,8 @@ public struct AutomationDetailView: View {
     private func controlsRow(for item: AutomationItem) -> some View {
         let paused = isPaused(item)
         let isStarting = item.recentRuns.first?.status == .starting
-        return HStack(spacing: PocketIonSpacing.s10) {
-            HStack(spacing: PocketIonSpacing.s10) {
+        return HStack(spacing: PocketIonSpacing.s8) {
+            HStack(spacing: PocketIonSpacing.s8) {
                 Toggle(
                     isOn: Binding(
                         get: { !paused },
@@ -394,7 +394,7 @@ public struct AutomationDetailView: View {
     }
 
     private func feedbackRow(_ text: String, systemImage: String, slot: PocketIonAccentSlot) -> some View {
-        HStack(alignment: .top, spacing: PocketIonSpacing.s10) {
+        HStack(alignment: .top, spacing: PocketIonSpacing.s8) {
             Image(systemName: systemImage)
                 .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
                 .foregroundStyle(slot.glyphColor)
@@ -470,7 +470,7 @@ public struct AutomationDetailView: View {
                     .lineSpacing(3.5)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, PocketIonSpec.Distance.inset)
-                    .padding(.vertical, PocketIonSpacing.s14)
+                    .padding(.vertical, PocketIonSpacing.s16)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .accessibilityIdentifier("automation-detail-prompt-card")

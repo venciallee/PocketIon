@@ -9,7 +9,7 @@ import iosAutomationsImg from '@repo/docs/images/screenshots/ios/ue06-automation
 import iosChatImg from '@repo/docs/ue/ios/v2-ios-chat.png';
 import iosChatLightImg from '@repo/docs/ue/ios/v2-ios-chat-light.png';
 import iosChatMenuImg from '@repo/docs/ue/ios/v2-ios-chat-menu.png';
-import iosStepsImg from '@repo/docs/ue/ios/v2-ios-steps-tools.png';
+import iosStepsImg from '@repo/docs/ue/ios/v2-ios-steps-rail-running.png';
 import iosQueuedImg from '@repo/docs/ue/ios/v2-ios-queued.png';
 import iosAskQuestionImg from '@repo/docs/ue/ios/v2-ios-ask-question.png';
 import iosPermissionsImg from '@repo/docs/images/screenshots/ios/ue07b-permissions-preset.png';
@@ -31,7 +31,7 @@ import androidSearchImg from '@repo/docs/images/screenshots/android/ue01c-global
 import androidAutomationsImg from '@repo/docs/images/screenshots/android/ue06-automations.png';
 import androidChatImg from '@repo/docs/ue/android/v2-and-chat.png';
 import androidChatMenuImg from '@repo/docs/ue/android/v2-and-chat-menu.png';
-import androidStepsImg from '@repo/docs/ue/android/v2-and-steps-tools.png';
+import androidStepsImg from '@repo/docs/ue/android/v2-and-steps-rail-running.png';
 import androidQueuedImg from '@repo/docs/ue/android/v2-and-queued.png';
 import androidAskQuestionImg from '@repo/docs/ue/android/v2-and-ask-question.png';
 import androidPermissionsImg from '@repo/docs/images/screenshots/android/ue07b-permissions-preset.png';
@@ -167,10 +167,9 @@ const IOS_SCREENS: Record<string, ScreenNode> = {
     labelEn: 'iOS · Chat Menu',
     labelZh: 'iOS · 会话菜单',
     hotspots: [
-      { id: 'scrim-left', label: 'Close Menu', left: '0%', top: '0%', width: '32%', height: '100%', target: 'chat', subtle: true },
-      { id: 'scrim-bottom', label: 'Close Menu', left: '32%', top: '55.5%', width: '68%', height: '44.5%', target: 'chat', subtle: true },
-      { id: 'close', label: 'Close Menu', left: '85.5%', top: '6.5%', width: '12%', height: '5.5%', target: 'chat' },
-      { id: 'artifacts', label: 'Artifacts (+128 -14)', left: '33%', top: '13%', width: '64%', height: '6.5%', target: 'overview' },
+      { id: 'scrim-left', label: 'Close Menu', left: '0%', top: '0%', width: '28%', height: '100%', target: 'chat', subtle: true },
+      { id: 'scrim-bottom', label: 'Close Menu', left: '28%', top: '57%', width: '72%', height: '43%', target: 'chat', subtle: true },
+      { id: 'artifacts', label: 'Artifacts (+128 -14)', left: '29%', top: '7.7%', width: '66.7%', height: '6.6%', target: 'overview' },
     ],
   },
   steps: {
@@ -180,8 +179,8 @@ const IOS_SCREENS: Record<string, ScreenNode> = {
     hotspots: [
       { id: 'drawer', label: 'Sidebar', left: '2.5%', top: '6.5%', width: '12%', height: '5.5%', target: 'drawer' },
       { id: 'menu', label: 'More Menu (Artifacts +128 -14)', left: '85.5%', top: '6.5%', width: '12%', height: '5.5%', target: 'chatMenu' },
-      { id: 'collapse', label: 'Collapse Steps', left: '3%', top: '53.5%', width: '34%', height: '3.6%', target: 'chat' },
-      { id: 'diff', label: 'Edited ratelimit.go (+96 -4)', left: '5%', top: '63.5%', width: '91%', height: '3.6%', target: 'diff' },
+      { id: 'collapse', label: 'Earlier Steps', left: '4%', top: '51.4%', width: '36%', height: '4%', target: 'chat' },
+      { id: 'diff', label: 'Edited bucket.go (+8 -2)', left: '4%', top: '67.5%', width: '92%', height: '4%', target: 'diff' },
       { id: 'add-context', label: 'Add Context', left: '3.5%', top: '90.8%', width: '11.5%', height: '5.6%', target: 'addContext' },
       { id: 'composer-queue', label: 'Queue Follow-up', left: '15.5%', top: '90.8%', width: '69%', height: '5.6%', target: 'queued' },
     ],
@@ -392,10 +391,10 @@ const ANDROID_SCREENS: Record<string, ScreenNode> = {
     labelEn: 'Android · Chat Menu',
     labelZh: 'Android · 会话菜单',
     hotspots: [
-      { id: 'scrim-left', label: 'Close Menu', left: '0%', top: '0%', width: '39%', height: '100%', target: 'chat', subtle: true },
-      { id: 'scrim-bottom', label: 'Close Menu', left: '39%', top: '53.5%', width: '61%', height: '46.5%', target: 'chat', subtle: true },
+      { id: 'scrim-left', label: 'Close Menu', left: '0%', top: '0%', width: '32%', height: '100%', target: 'chat', subtle: true },
+      { id: 'scrim-bottom', label: 'Close Menu', left: '32%', top: '58.5%', width: '68%', height: '41.5%', target: 'chat', subtle: true },
       { id: 'close', label: 'Close Menu', left: '87%', top: '4.2%', width: '11%', height: '5.6%', target: 'chat' },
-      { id: 'artifacts', label: 'Artifacts (+128 -14)', left: '40%', top: '10%', width: '57%', height: '6.8%', target: 'overview' },
+      { id: 'artifacts', label: 'Artifacts (+128 -14)', left: '33%', top: '11.4%', width: '64%', height: '5.2%', target: 'overview' },
     ],
   },
   steps: {
@@ -405,8 +404,8 @@ const ANDROID_SCREENS: Record<string, ScreenNode> = {
     hotspots: [
       { id: 'back', label: 'Back to Home', left: '2%', top: '4.2%', width: '10.5%', height: '5.6%', target: 'home' },
       { id: 'menu', label: 'More Menu (Artifacts +128 -14)', left: '87%', top: '4.2%', width: '11%', height: '5.6%', target: 'chatMenu' },
-      { id: 'collapse', label: 'Collapse Steps', left: '3%', top: '52.2%', width: '34%', height: '3.6%', target: 'chat' },
-      { id: 'diff', label: 'Edited ratelimit.go (+96 -4)', left: '5%', top: '63.2%', width: '91%', height: '3.6%', target: 'diff' },
+      { id: 'collapse', label: 'Earlier Steps', left: '4%', top: '49.3%', width: '34%', height: '4.4%', target: 'chat' },
+      { id: 'diff', label: 'Edited bucket.go (+8 -2)', left: '4%', top: '66.8%', width: '92%', height: '4.4%', target: 'diff' },
       { id: 'add-context', label: 'Add Context', left: '3.5%', top: '92.2%', width: '11.5%', height: '6%', target: 'addContext' },
       { id: 'composer-queue', label: 'Queue Follow-up', left: '15.5%', top: '92.2%', width: '69%', height: '6%', target: 'queued' },
     ],

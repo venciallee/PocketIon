@@ -312,7 +312,7 @@ private fun NoticeLine(notice: SuggestionNotice) {
             .padding(horizontal = style.spacing.s12, vertical = style.spacing.s4)
             .clip(RoundedCornerShape(style.radii.md12))
             .background(PocketIonAccentSlot.AMBER.androidIconBoxFill(colors))
-            .padding(horizontal = style.spacing.s10, vertical = style.spacing.s8)
+            .padding(horizontal = style.spacing.s12, vertical = style.spacing.s8)
             .testTag(notice.tag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(UeSpec.Distance.INLINE.dp),
@@ -400,7 +400,7 @@ internal fun PocketIonSuggestionRow(
     val lines = suggestionLines()
     val isKindBelow = isAccessibilityTextSize()
     val kindText: @Composable () -> Unit = {
-        Text(text = kind, style = style.typography.secondary, color = kindColor, maxLines = lines)
+        Text(text = kind, style = style.typography.bodyMedium, color = kindColor, maxLines = lines)
     }
     Row(
         modifier = modifier

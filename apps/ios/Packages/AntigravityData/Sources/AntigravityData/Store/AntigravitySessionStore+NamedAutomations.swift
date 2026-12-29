@@ -25,6 +25,7 @@ extension AntigravitySessionStore {
     public func readAutomationsNamedInReplies() async {
         guard canReadNamedAutomations else { return }
         let cascadeId = activeCascadeId
+        let selection = chatSelectionGeneration
         let computer = openConversationComputerId
         let lookedAt = lookedAtForAutomations[computer] ?? []
         let replies = activeSteps.filter {
@@ -44,12 +45,16 @@ extension AntigravitySessionStore {
             }
         }.value
         guard namesOne else { return }
-        // On its own: leaving the conversation doesn't take the question back.
-        await Task { @MainActor [weak self] in
-            guard let self else { return }
-            // Nobody was asked, so these replies may ask again once the computer is back.
-            if await !readAutomations(of: computer) { lookedAtForAutomations[computer]?.subtract(keys) }
-        }.value
+        // The cache belongs to the computer, but an error and its Retry belong only to this visit.
+        let stillViewing: @MainActor () -> Bool = { [weak self] in
+            guard let self else { return false }
+            return !Task.isCancelled && self.chatSelectionGeneration == selection &&
+                self.activeCascadeId == cascadeId && self.openConversationComputerId == computer
+        }
+        guard stillViewing(), await readAutomations(of: computer, stillViewing: stillViewing) else {
+            lookedAtForAutomations[computer]?.subtract(keys)
+            return
+        }
     }
 
     /// The list has lost the automations of `computers`, so a reply that names one has to ask again. The open one does so
@@ -106,7 +111,10 @@ extension AntigravitySessionStore {
 
     /// `false` when nobody could be asked. An answer that fails says so once, with Retry.
     @discardableResult
-    private func readAutomations(of computer: String, isUserWaiting: Bool = false) async -> Bool {
+    private func readAutomations(
+        of computer: String, isUserWaiting: Bool = false,
+        stillViewing: @escaping @MainActor () -> Bool = { true }
+    ) async -> Bool {
         guard !isNetworkingSuspended, isDeviceNetworkReachable else { return false }
         let askedAt = Date()
         let generation = automationsReadGeneration
@@ -122,7 +130,8 @@ extension AntigravitySessionStore {
             guard let list = answer?.list, generation == automationsReadGeneration else { return false }
             if let missing = list.unavailableHosts.first(where: { $0.instanceUuid == computer }) {
                 if missing.isOffline { return false }
-                postFailedAutomations(of: computer)
+                guard stillViewing() else { return false }
+                postFailedAutomations(of: computer, stillViewing: stillViewing)
                 return true
             }
             namedAutomationsReadAt[computer] = askedAt
@@ -140,21 +149,25 @@ extension AntigravitySessionStore {
             // It has no automations at all, and their page says so.
             if ProtocolCompatibilityEngine.isMethodUnimplementedError(error) { return true }
             // An expired sign-in has a notice of its own.
-            if !recordExpiredSignIn(error) { postFailedAutomations(of: computer) }
+            if !recordExpiredSignIn(error) {
+                guard stillViewing() else { return false }
+                postFailedAutomations(of: computer, stillViewing: stillViewing)
+            }
         }
         return true
     }
 
     private func isActiveHost(_ computer: String) -> Bool { computer == activeHost.instanceId }
 
-    private func postFailedAutomations(of computer: String) {
+    private func postFailedAutomations(of computer: String, stillViewing: @escaping @MainActor () -> Bool) {
         postActionFeedback(.failedAutomations(), onAction: { [weak self] in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, stillViewing() else { return }
                 let generation = automationsReadGeneration
                 // The phone or the computer is away: whoever taps Retry hears it again.
-                if await !readAutomations(of: computer, isUserWaiting: true), generation == automationsReadGeneration {
-                    postFailedAutomations(of: computer)
+                if await !readAutomations(of: computer, isUserWaiting: true, stillViewing: stillViewing),
+                   generation == automationsReadGeneration, stillViewing() {
+                    postFailedAutomations(of: computer, stillViewing: stillViewing)
                 }
             }
         })

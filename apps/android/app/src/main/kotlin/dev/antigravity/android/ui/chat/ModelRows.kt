@@ -119,7 +119,7 @@ internal fun ChosenModelCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("model-row-${model.modelId}")
-            .padding(horizontal = spacing.s16, vertical = spacing.s14),
+            .padding(horizontal = spacing.s16, vertical = spacing.s16),
         verticalArrangement = Arrangement.spacedBy(spacing.s8),
     ) {
         Row(
@@ -296,7 +296,7 @@ internal fun LockedModelRow(model: CascadeModelConfig, onExplain: () -> Unit) {
 @Composable
 internal fun QuotaTiles(quota: ModelUsageQuota, onOpen: () -> Unit) {
     val lang = LocalAppLanguage.current
-    val gap = LocalPocketIonStyle.current.spacing.s10
+    val gap = LocalPocketIonStyle.current.spacing.s8
     val resetsIn = remember(quota, lang) { extractCompactResetDuration(quota.resolvedGeminiFiveHourResetText(lang)) }
     val weekly: @Composable (Modifier) -> Unit = { modifier ->
         QuotaMetricTile(
@@ -349,14 +349,14 @@ private fun QuotaMetricTile(
         border = if (colors.isDark) null else BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
         shadowElevation = 0.dp,
         modifier = modifier
-            .defaultMinSize(minHeight = spacing.s48 + spacing.s16),
+            .defaultMinSize(minHeight = style.metrics.minTouchTarget + spacing.s16),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = spacing.s12, vertical = spacing.s12),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.s10),
+            horizontalArrangement = Arrangement.spacedBy(spacing.s8),
         ) {
             PocketIonLeadingIconBox(
                 icon = icon,

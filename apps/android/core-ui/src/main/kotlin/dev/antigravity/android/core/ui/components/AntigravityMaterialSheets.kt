@@ -44,7 +44,7 @@ import dev.antigravity.shared.model.UeWords
 @Composable
 fun AntigravityMaterialElevatedPopupSurface(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = LocalPocketIonStyle.current.radii.popover,
+    cornerRadius: Dp = LocalPocketIonStyle.current.radii.card,
     containerColor: Color = LocalAntigravityColors.current.surfaceMenu,
     tonalElevation: Dp = 0.dp,
     shadowElevation: Dp = if (LocalPocketIonStyle.current.profile.supportsSurfaceBlur) 6.dp else 4.dp,
@@ -59,29 +59,6 @@ fun AntigravityMaterialElevatedPopupSurface(
         border = if (style.colors.isDark) null else BorderStroke(style.metrics.dividerThickness, style.colors.cardBorder),
         tonalElevation = tonalElevation,
         shadowElevation = shadowElevation,
-        content = content,
-    )
-}
-
-/**
- * Material Design 3 Tonal Section Card (`surfaceRowBox`, `20dp` Android radius, crisp hairline rim)
- * designed for grouped rows inside M3 bottom sheets.
- */
-@Composable
-fun AntigravityMaterialSheetGroupCard(
-    modifier: Modifier = Modifier,
-    cornerRadius: Dp = LocalPocketIonStyle.current.radii.card,
-    containerColor: Color = LocalAntigravityColors.current.surfaceRowBox,
-    borderColor: Color = LocalAntigravityColors.current.cardBorder,
-    content: @Composable () -> Unit,
-) {
-    val style = LocalPocketIonStyle.current
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(cornerRadius),
-        color = containerColor,
-        border = BorderStroke(style.metrics.dividerThickness, borderColor),
-        tonalElevation = 0.dp,
         content = content,
     )
 }
@@ -153,7 +130,7 @@ fun AntigravityMaterialSearchBarPill(
                 onValueChange = onQueryChange,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(vertical = spacing.s14)
+                    .padding(vertical = spacing.s16)
                     .testTag(inputTestTag),
                 singleLine = true,
                 textStyle = style.typography.bodyLarge.copy(

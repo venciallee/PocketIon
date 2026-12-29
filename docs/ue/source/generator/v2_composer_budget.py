@@ -214,7 +214,6 @@ AND = dict(family="Roboto, Inter, system-ui, sans-serif", font_size=16)
 page('v2-ios-composer-mention-light', 'PocketIon v4 · @ list fills the room above a one-line composer (light)', after_mention('light'), W, H, 'light')
 page('v2-ios-composer-mention', 'PocketIon v4 · @ list fills the room above a one-line composer', after_mention('dark'), W, H, 'dark')
 page('v2-ios-composer-offline-light', 'PocketIon v4 · @ list when the host is offline (light)', after_mention('light', True), W, H, 'light')
-page('v2-ios-composer-slash', 'PocketIon v4 · / list in a conversation', after_slash('dark'), W, H, 'dark')
 page('v2-ios-composer-idle-light', 'PocketIon v4 · Keyboard up, nothing typed (light)', after_idle('light'), W, H, 'light')
 page('v2-and-composer-mention', 'PocketIon v4 · Android · @ list above a one-line composer', and_mention(), AW, AH, 'dark', **AND)
 

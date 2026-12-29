@@ -1,11 +1,53 @@
 package dev.antigravity.shared.domain
 
 import dev.antigravity.shared.model.CascadeTimelineCompleteness
+import dev.antigravity.shared.protocol.ActivitySilenceProfile
+import dev.antigravity.shared.protocol.OperationDeadlineBudget
 import dev.antigravity.shared.protocol.OperationDiagnosticTrace
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+
+/** One deadline for the reads racing to fill an empty chat. A new visit or explicit retry owns a new one. */
+internal class FirstPageDeadline {
+    private data class Entry(
+        val selection: Long,
+        val host: String?,
+        val generation: Long,
+        val budget: OperationDeadlineBudget,
+    )
+
+    private val current = MutableStateFlow<Entry?>(null)
+
+    fun acquire(
+        selection: Long,
+        host: String?,
+        generation: Long,
+        retry: Boolean,
+        create: () -> OperationDeadlineBudget,
+    ): OperationDeadlineBudget {
+        while (true) {
+            val old = current.value
+            if (old != null) {
+                if (old.selection > selection || old.generation > generation) return create()
+                if (!retry && old.selection == selection && old.host == host && old.generation == generation) {
+                    // Once the initial wait is over, a later watchdog cycle can recover a quiet
+                    // chat even if no stream frame arrived and the user never tapped Retry.
+                    val watchdogMs = ActivitySilenceProfile.ACTIVE_RUNNING_OR_WAITING.ceilingSec * 1_000L
+                    if (!old.budget.isExhausted() || old.budget.elapsedMs() < watchdogMs) return old.budget
+                }
+            }
+            val next = Entry(selection, host, generation, create())
+            if (current.compareAndSet(old, next)) return next.budget
+        }
+    }
+
+    fun complete(budget: OperationDeadlineBudget) {
+        val old = current.value ?: return
+        if (old.budget === budget) current.compareAndSet(old, null)
+    }
+}
 
 /**
  * Anonymized structured timing snapshot for a single chat-open lifecycle tracked by [ChatOpenTimeline].

@@ -70,11 +70,7 @@ KEEP_BARS = ('v2-ios-qr-scan', 'v2-ios-share', 'v2-ios-image-preview', 'v2-ios-l
 def page(name, title, body, w, h, theme='dark', bg=None, font_size=15, family="Inter, system-ui, -apple-system, sans-serif"):
     from v2spec import RETIRED
     if name in RETIRED:
-        what, now = RETIRED[name]
-        d, h, font_size, family, theme, bg = T['dark'], 180, 15, 'Inter, system-ui, -apple-system, sans-serif', 'dark', '#0B0C0E'
-        title = f'PocketIon · {what} (retired)'
-        body = (f'<div style="position: absolute; inset: 0; padding: {48 if w > 600 else 24}px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: 6px"><h1 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 700">{what}</h1>'
-                f'<p style="margin: 0; font-size: 15px; line-height: 22px; color: {d["sec"]}">No longer counts. What counts now: {now}.</p></div>')
+        return
     if name.startswith('v2-ios-') and name not in KEEP_BARS:
         import re
         body = re.sub(r'left: 12px; right: 12px; (top: (?:56|108)px|bottom: (?:28|90|126|130|325|425)px)', r'left: 16px; right: 16px; \1', body)

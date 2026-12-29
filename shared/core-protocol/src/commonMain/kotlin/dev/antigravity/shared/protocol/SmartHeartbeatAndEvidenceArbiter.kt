@@ -179,6 +179,10 @@ public data class HostArbitrationSnapshot(
     public val evidenceSeq: Long = 0L,
     public val lastRealTargetSuccessMs: Long = 0L,
     public val lastRealEvidenceKind: ConnectionEvidenceKind? = null,
+    public val lastUnarySuccessMs: Long = 0L,
+    public val lastUnaryTimeoutMs: Long = 0L,
+    public val repeatedUnaryTimeout: Boolean = false,
+    public val lastUnaryCheckMs: Long = 0L,
     public val lastValidFrameAtMs: Long = 0L,
     public val lastRelayListReportedReachable: Boolean? = null,
     public val lastRelayListObservedAtMs: Long = 0L,
@@ -269,6 +273,29 @@ public class SmartHeartbeatCoordinator(
     probeScope: CoroutineScope? = null,
     private val jitterFactorProvider: () -> Double = { Random.nextDouble(0.85, 1.15) },
 ) {
+    private val unaryWindowMs = ActivitySilenceProfile.ACTIVE_RUNNING_OR_WAITING.ceilingSec * 1_000L
+
+    /** Frames prove the subscription works. Only a unary answer clears a stalled unary path. */
+    internal fun recordUnaryTimeout(hostId: String, generation: Long, startedAtMs: Long) {
+        val id = normalizeHostId(hostId) ?: return
+        val now = clockMs()
+        state.update { prev ->
+            if (generation != prev.generation) return@update prev
+            val host = prev.hostsById[id] ?: newHostEntry(id)
+            if (host.lastUnarySuccessMs > startedAtMs) return@update prev
+            val repeated = host.lastUnaryTimeoutMs > 0L && now - host.lastUnaryTimeoutMs in 0..unaryWindowMs
+            prev.copy(hostsById = prev.hostsById + (id to host.copy(
+                lastUnaryTimeoutMs = now,
+                repeatedUnaryTimeout = repeated,
+            )))
+        }
+    }
+
+    public fun hasUnaryStall(hostId: String): Boolean = hostSnapshot(hostId).unaryStalled(clockMs())
+
+    private fun HostArbitrationSnapshot.unaryStalled(now: Long): Boolean =
+        repeatedUnaryTimeout && now - lastUnaryTimeoutMs in 0..unaryWindowMs
+
     private data class InternalState(
         val generation: Long = 1L,
         val lastGenerationReason: String = "init",
@@ -362,6 +389,9 @@ public class SmartHeartbeatCoordinator(
             nextGen = prev.generation + 1L
             prev.copy(
                 generation = nextGen,
+                hostsById = prev.hostsById.mapValues { (_, host) ->
+                    host.copy(lastUnarySuccessMs = 0L, lastUnaryTimeoutMs = 0L, repeatedUnaryTimeout = false, lastUnaryCheckMs = 0L)
+                },
                 lastGenerationReason = reason,
                 discoveryFailures = 0,
                 discoveryRetryAtMs = 0L,
@@ -572,12 +602,16 @@ public class SmartHeartbeatCoordinator(
             val existing = prev.hostsById[cleanId] ?: newHostEntry(cleanId)
             val seq = existing.evidenceSeq + 1L
             nextSeq = seq
+            val stream = kind == ConnectionEvidenceKind.TARGET_STREAM_FRAME
             val updated = existing.copy(
                 healthState = DeviceHealthState.ONLINE,
                 circuitState = HostCircuitState.HEALTHY,
                 evidenceSeq = seq,
                 lastRealTargetSuccessMs = nowMs,
                 lastRealEvidenceKind = kind,
+                lastUnarySuccessMs = if (stream) existing.lastUnarySuccessMs else nowMs,
+                lastUnaryTimeoutMs = if (stream) existing.lastUnaryTimeoutMs else 0L,
+                repeatedUnaryTimeout = stream && existing.repeatedUnaryTimeout,
                 lastValidFrameAtMs = if (kind == ConnectionEvidenceKind.TARGET_STREAM_FRAME) nowMs else existing.lastValidFrameAtMs,
                 consecutiveTransientE2eFailures = 0,
                 consecutiveIndependentE2eFailures = 0,
@@ -1123,6 +1157,10 @@ public class SmartHeartbeatCoordinator(
         ) {
             return true
         }
+        val now = clockMs()
+        if (snap.unaryStalled(now) && (snap.lastUnaryCheckMs == 0L || now - snap.lastUnaryCheckMs >= unaryWindowMs)) {
+            return true
+        }
         if (snap.lastAnomalyAtEvidenceSeq >= 0L && snap.lastAnomalyAtEvidenceSeq >= snap.evidenceSeq) {
             return true
         }
@@ -1367,6 +1405,9 @@ public class SmartHeartbeatCoordinator(
                 val existingHost = prev.hostsById[cleanId] ?: newHostEntry(cleanId)
                 prev.copy(
                     hostsById = prev.hostsById + (cleanId to existingHost.copy(
+                        lastUnaryCheckMs = if (generation == prev.generation && strength == ProbeStrength.STRONG_E2E &&
+                            existingHost.unaryStalled(clockMs())
+                        ) clockMs() else existingHost.lastUnaryCheckMs,
                         realProbeAttemptCount = existingHost.realProbeAttemptCount + 1,
                     )),
                 )
@@ -1695,12 +1736,14 @@ public class SmartHeartbeatCoordinator(
         } else {
             0L
         }
-        val sessionStallRemainingMs = if (hasActiveRunningChat && cleanChatId.isNotEmpty() && lastChatProgressMs > 0L) {
+        val sessionStallRemainingMs = if (hasActiveRunningChat && cleanChatId.isNotEmpty() &&
+            lastChatProgressMs > 0L && !hostSnap.unaryStalled(nowMs)
+        ) {
             (sessionCeilingMs - (nowMs - lastChatProgressMs).coerceAtLeast(0L)).coerceAtLeast(0L)
         } else {
             Long.MAX_VALUE
         }
-        val sessionStallDue = hasActiveRunningChat && cleanChatId.isNotEmpty() && sessionStallRemainingMs == 0L
+        val sessionStallDue = sessionStallRemainingMs == 0L
 
         return when {
             anomalyBypass || targetDue -> {
@@ -1848,7 +1891,7 @@ public class SmartHeartbeatCoordinator(
             "next=${materialized.lastTriggerReason} learn=+$totalLearnOk/-$totalLearnFail " +
             "probes=${materialized.realProbeAttemptCount} coalesced=${materialized.coalescedProbeCount} " +
             "cacheHits=${materialized.cacheHitCount} skipped=${materialized.skippedPassiveCount} " +
-            "staleRej=${materialized.staleRejectedCount} reset=$resetReason($resetScope)"
+            "unaryStall=${materialized.unaryStalled(nowMs)} staleRej=${materialized.staleRejectedCount} reset=$resetReason($resetScope)"
     }
 
     /**

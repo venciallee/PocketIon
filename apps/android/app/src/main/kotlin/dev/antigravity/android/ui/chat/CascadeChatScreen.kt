@@ -1,20 +1,10 @@
 package dev.antigravity.android.ui.chat
 
-import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,70 +14,40 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.PriorityHigh
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.pullToRefresh
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
-import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -95,182 +55,77 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.antigravity.android.BuildConfig
-import dev.antigravity.android.core.platform.AndroidPowerStateProvider
-import dev.antigravity.android.core.ui.components.AndroidInlineWebViewPool
-import dev.antigravity.android.core.ui.components.AntigravityBackButton
-import dev.antigravity.android.core.ui.components.AntigravityFileIcon
-import dev.antigravity.android.core.ui.components.AntigravityFloatingLoadingPill
 import dev.antigravity.android.core.ui.components.AntigravityPullToRefreshIndicator
-import dev.antigravity.android.core.ui.components.AntigravityScrollOcclusionMetrics
-import dev.antigravity.android.core.ui.components.AntigravityScrollToBottomOverlay
 import dev.antigravity.android.core.ui.components.ComposedOnItsOwn
-import dev.antigravity.android.core.ui.components.EmbedHost
 import dev.antigravity.android.core.ui.components.KeyboardFriendlyBox
-import dev.antigravity.android.core.ui.components.LocalEmbedHost
-import dev.antigravity.android.core.ui.components.LocalEmbedResourceMoreLoader
-import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
-import dev.antigravity.android.core.ui.components.LocalIsParentListScrolling
-import dev.antigravity.android.core.ui.components.LocalOpenSwarmBoardHandler
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
-import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonComposerChrome
-import dev.antigravity.android.core.ui.components.PocketIonConfirmActions
-import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
-import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
-import dev.antigravity.android.core.ui.components.PocketIonDialogText
-import dev.antigravity.android.core.ui.components.PocketIonModalDialog
-import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
-import dev.antigravity.android.core.ui.components.PocketIonSwitch
-import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
-import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
-import dev.antigravity.android.core.ui.components.RemoteArtifactPreviewDialog
-import dev.antigravity.android.core.ui.components.animateScrollToBottom
 import dev.antigravity.android.core.ui.components.antigravityDismissKeyboardOnTap
-import dev.antigravity.android.core.ui.components.keepsEndInView
-import dev.antigravity.android.core.ui.components.rememberIsLazyListContentOccludedBelow
 import dev.antigravity.android.core.ui.components.rememberPocketIonLoadingState
 import dev.antigravity.android.core.ui.components.spokenAs
-import dev.antigravity.android.core.ui.components.toastGround
-import dev.antigravity.android.core.ui.components.tonalFillOnCard
-import dev.antigravity.android.core.ui.haptics.ended
 import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
-import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
-import dev.antigravity.android.core.ui.motion.antigravityInteractiveScrollDismissIme
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
-import dev.antigravity.android.ui.ApprovalCheckButton
-import dev.antigravity.android.ui.answerWaitingStep
-import dev.antigravity.android.ui.awaitedComputer
-import dev.antigravity.android.ui.connectionLostText
-import dev.antigravity.android.ui.hasAnswerFailed
-import dev.antigravity.android.ui.rememberIsHostLossTooShortToShow
 import dev.antigravity.android.ui.rememberPageRetry
-import dev.antigravity.android.ui.rememberShownHostStatus
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
-import dev.antigravity.shared.domain.ChatHistoryPagingConstants
-import dev.antigravity.shared.domain.ChatViewportHistory
-import dev.antigravity.shared.domain.FailedSendRequest
-import dev.antigravity.shared.domain.HistoryPaginationPhase
-import dev.antigravity.shared.domain.HostShown
-import dev.antigravity.shared.domain.HostStatusReason
-import dev.antigravity.shared.domain.OutboxRetryStatus
+import dev.antigravity.shared.domain.CascadeChatState
+import dev.antigravity.shared.domain.ConnectionState
+import dev.antigravity.shared.domain.SettingsState
+import dev.antigravity.shared.domain.WorkspaceAndAutomationState
 import dev.antigravity.shared.domain.conversationComputerName
-import dev.antigravity.shared.domain.putAnswerBackInComposer
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
-import dev.antigravity.shared.model.AlertWords
+import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.AutomationItem
-import dev.antigravity.shared.model.AutomationMentions
 import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeSummary
-import dev.antigravity.shared.model.CascadeTimelineRow
 import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.ComposerBoxText
 import dev.antigravity.shared.model.ComputerWords
-import dev.antigravity.shared.model.ConversationMenuModel
-import dev.antigravity.shared.model.ConversationMenuSurface
 import dev.antigravity.shared.model.CortexStepStatus
-import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.ForkConversationTarget
 import dev.antigravity.shared.model.InteractionDecision
-import dev.antigravity.shared.model.LoadingPhase
+import dev.antigravity.shared.model.LongText
+import dev.antigravity.shared.model.MentionContextEngine
 import dev.antigravity.shared.model.MessageDeliveryStrategy
-import dev.antigravity.shared.model.MissingSkill
-import dev.antigravity.shared.model.NewPageMiddle
 import dev.antigravity.shared.model.PendingDraftConversation
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
-import dev.antigravity.shared.model.PromptCapsule
+import dev.antigravity.shared.model.QueuedMessageItem
 import dev.antigravity.shared.model.RemoteConnectionChannel
+import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.RepoBranchesSnapshot
-import dev.antigravity.shared.model.RequestedInteraction
-import dev.antigravity.shared.model.RevertCodeActionType
-import dev.antigravity.shared.model.RevertPreviewResult
-import dev.antigravity.shared.model.SlashCommandExecutionKind
-import dev.antigravity.shared.model.SlashCommandItem
-import dev.antigravity.shared.model.StepDisplayPathFormatter
-import dev.antigravity.shared.model.StepInterval
-import dev.antigravity.shared.model.StoredErrorWords
-import dev.antigravity.shared.model.TopBarPolicy
-import dev.antigravity.shared.model.UeConversationState
+import dev.antigravity.shared.model.ThinkingEffortLevel
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.UeWords
-import dev.antigravity.shared.model.availableForkTargets
 import dev.antigravity.shared.model.barTitle
 import dev.antigravity.shared.model.canForkAssistantStep
-import dev.antigravity.shared.model.finalReplyText
-import dev.antigravity.shared.model.localizedTitle
-import dev.antigravity.shared.protocol.ConnectionPowerPolicy
 import dev.antigravity.shared.protocol.DesktopCompatibilityAssessment
 import dev.antigravity.shared.protocol.DesktopVersionCompatibilityEvaluator
-import dev.antigravity.shared.protocol.MessageDeliveryAnomalyKind
-import dev.antigravity.shared.protocol.MessageDeliveryDiagnostics
-import dev.antigravity.shared.protocol.NetworkQualityBudget
-import dev.antigravity.shared.protocol.NetworkQualityTier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-
-private data class ChatTimelineScrollCounts(
-    val renderedRowCount: Int,
-    val hiddenPrefixCount: Int,
-    val hasTopLoadEarlierItem: Boolean = hiddenPrefixCount > 0,
-    val subagentWaitingItemCount: Int,
-    val hasTrailingLiveRunningLine: Boolean = false,
-    val hasTrailingQueuedBubbles: Boolean = false,
-    val hasTrailingOfflineLiveLine: Boolean = false,
-    val hasTrailingBackgroundTasks: Boolean = false,
-) {
-    val expectedLastIndex: Int
-        get() = (renderedRowCount - 1) +
-            (if (hasTopLoadEarlierItem) 1 else 0) +
-            subagentWaitingItemCount +
-            (if (hasTrailingLiveRunningLine) 1 else 0) +
-            (if (hasTrailingQueuedBubbles) 1 else 0) +
-            (if (hasTrailingOfflineLiveLine) 1 else 0) +
-            (if (hasTrailingBackgroundTasks) 1 else 0)
-}
 
 /**
  * Pure policy governing pull-to-refresh eligibility on the conversation screen.
@@ -315,8 +170,6 @@ internal fun evaluateChatPullToRefreshPolicy(
         isConnectingToBackend ||
         isRefreshingRelayHosts
     val canStart = canSupport && !busy && !isPullRefreshing
-    // Keep the pull-to-refresh control enabled while an active pull-to-refresh is running
-    // so Compose doesn't dismiss the indicator mid-refresh when `isLoadingSteps` turns true.
     val controlEnabled = canSupport && (isPullRefreshing || !busy)
     return ChatPullToRefreshPolicy(
         canSupportPullToRefresh = canSupport,
@@ -442,11 +295,6 @@ internal fun expandOlderChatTailWindow(
 
 internal const val CHAT_EARLIER_SERVER_IDLE_PRELOAD_DELAY_MS: Long = 1_200L
 
-/**
- * Mirrors iOS `ChatEarlierServerHistoryAutoLoadPolicy.shouldIdlePreload`: triggers a single
- * silent background preload of one preceding server history page after initial scroll settles
- * on an idle tail-hydrated chat so scrolling upward expands instantaneously from memory.
- */
 internal fun shouldIdlePreloadEarlierServerHistory(
     hasSettledInitialScroll: Boolean,
     hiddenPrefixCount: Int,
@@ -489,11 +337,6 @@ internal fun shouldIdlePreloadEarlierServerHistory(
     return true
 }
 
-/**
- * Mirrors iOS `ChatEarlierServerHistoryAutoLoadPolicy.shouldAutoLoad`: triggers paged server
- * history preload as the user scrolls near the top of a tail-hydrated chat, while preventing
- * bottom-pinned auto-fetches, concurrent requests, and infinite retry loops on error.
- */
 internal fun shouldAutoLoadEarlierServerHistory(
     hasSettledInitialScroll: Boolean,
     hiddenPrefixCount: Int,
@@ -532,11 +375,6 @@ internal fun shouldAutoLoadEarlierServerHistory(
     return firstVisibleItemIndex <= preloadItemThreshold.coerceAtLeast(0)
 }
 
-/**
- * Mirrors iOS `ChatTailWindowPolicy.resolveTopPrependAnchorId`: returns the topmost visible
- * content row ID only when rows were genuinely prepended above it (ignoring mid-list expansions
- * such as opening a `Worked for` evidence group).
- */
 internal fun resolveChatTopPrependAnchorId(
     previousContentIds: List<String>,
     newContentIds: List<String>,
@@ -553,10 +391,8 @@ internal fun resolveChatTopPrependAnchorId(
 
 /**
  * UE07_CHAT_AND_COMPOSER: Primary Cascade Chat screen featuring Material 3 TopAppBar with
- * `•••` overflow menu (Artifacts with diff counts as the first row), trajectory `LazyColumn`
- * (process-layer steps, Markdown prose, Implementation Plan, quiet offline reconnecting live
- * line, docked approval panel, forward-compatible unknown step & generic fallback interaction
- * gates), and docked Material 3 `ChatComposer`.
+ * `•••` overflow menu (Artifacts with diff counts as the first row), trajectory `LazyColumn`,
+ * and docked Material 3 `ChatComposer`.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -590,6 +426,7 @@ fun CascadeChatScreen(
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
+    val lang = LocalAppLanguage.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val connectionState by coordinator.connectionState.collectAsStateWithLifecycle()
@@ -600,182 +437,74 @@ fun CascadeChatScreen(
             isVerificationMode = { coordinator.isVerificationMode },
         )
     }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.chatState.value })
-    val pendingApprovalChecks by coordinator.pendingApprovalChecks.collectAsStateWithLifecycle()
-    val approvalCheckProgress by coordinator.approvalCheckProgress.collectAsStateWithLifecycle()
-    val syncProjects by remember(coordinator) {
-        coordinator.syncState.map { it.projects }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(
-        initialValue = remember(coordinator) { coordinator.syncState.value.projects },
-    )
-    val syncWorkspaces by remember(coordinator) {
-        coordinator.syncState.map { it.workspaces }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(
-        initialValue = remember(coordinator) { coordinator.syncState.value.workspaces },
-    )
     val workspaceState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
     val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
     val orchState by coordinator.orchestrationStore.state.collectAsStateWithLifecycle()
-    val latestAppUpdate by coordinator.latestAppUpdateResult.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val effectiveSendScope = sendScope ?: scope
-    // Keyboard dismissal on route exit is centralized in AntigravityAppRoot.navigateBack()/navigateTo()
-    // to avoid redundant Binder IME hide/clearFocus IPCs during back transitions.
+    val haptics = rememberAntigravityHaptics()
 
     val activePendingDraft = if (chatState.activeCascadeId.isBlank()) chatState.pendingDraftConversation else null
     val activeCascadeId = if (activePendingDraft != null) "" else chatState.activeCascadeId.ifBlank { "cas-rate-limiter" }
-    // Keep per-keystroke composer edits local and debounce store writes (180ms) so typing
-    // never forces full-store StateFlow emissions across unrelated chat observers on every key.
-    var localDraftText by remember(activeCascadeId) { mutableStateOf(chatState.draftInputText) }
-    var dismissedCompatKeys by remember { mutableStateOf(setOf<String>()) }
-    var showCompatGuideSheet by remember { mutableStateOf(false) }
-    var hasPendingLocalDraftEdit by remember(activeCascadeId) { mutableStateOf(false) }
+    val draftState = remember(activeCascadeId) { ChatDraftInputState(chatState.draftInputText) }
+    val autocompleteState = remember(activeCascadeId) { ChatAutocompleteUiState() }
+    val dialogState = remember(activeCascadeId) { ChatDialogUiState() }
     val boxId = activeCascadeId.ifBlank { NEW_CONVERSATION_BOX }
     val pickedCommands = chatState.pickedCommands(boxId)
-    // Neither the page nor its messages read the text itself, or each letter would compose all of them again.
-    val box by remember(activeCascadeId, pickedCommands) {
-        derivedStateOf { ComposerBoxText.of(localDraftText, pickedCommands) }
-    }
-    // What this screen stored last. When it comes back, it must not undo a key pressed since.
-    var ownStoredDraft by remember(activeCascadeId) { mutableStateOf<String?>(null) }
-    fun storeLocalDraft() {
-        ownStoredDraft = localDraftText
-        coordinator.chatStore.setDraftInputText(localDraftText)
+    // Neither this screen nor its messages read `boxState.value` directly, or each letter would compose them again.
+    val boxState = remember(activeCascadeId, pickedCommands) {
+        derivedStateOf { ComposerBoxText.of(draftState.text, pickedCommands) }
     }
 
-    fun emptyComposer() {
-        localDraftText = ""
-        hasPendingLocalDraftEdit = false
-        ownStoredDraft = null
-        coordinator.chatStore.setDraftInputText("")
-        coordinator.chatStore.setComposerWorkflowCommand(null)
-        coordinator.workspaceStore.clearComposerChips()
-    }
-    LaunchedEffect(chatState.draftInputText) {
-        val storedDraft = coordinator.chatState.value.draftInputText
-        if (storedDraft == ownStoredDraft) return@LaunchedEffect
-        ownStoredDraft = null
-        if (storedDraft != localDraftText) {
-            localDraftText = storedDraft
-            hasPendingLocalDraftEdit = false
-        }
-    }
-    ComposedOnItsOwn {
-        LaunchedEffect(localDraftText, coordinator.isVerificationMode) {
-            val storedDraft = coordinator.chatState.value.draftInputText
-            if (localDraftText == storedDraft) {
-                hasPendingLocalDraftEdit = false
-                return@LaunchedEffect
-            }
-            if (!hasPendingLocalDraftEdit) {
-                // The message was refused before this page had shown the empty composer.
-                localDraftText = storedDraft
-                return@LaunchedEffect
-            }
-            if (localDraftText.isEmpty() || coordinator.isVerificationMode) {
-                storeLocalDraft()
-                hasPendingLocalDraftEdit = false
-            } else {
-                delay(180)
-                if (coordinator.chatState.value.activeCascadeId == activeCascadeId &&
-                    localDraftText != coordinator.chatState.value.draftInputText
-                ) {
-                    storeLocalDraft()
-                }
-                hasPendingLocalDraftEdit = false
-            }
-        }
-    }
-    DisposableEffect(activeCascadeId) {
-        onDispose {
-            // Only flush unpersisted local keystrokes back to the SAME cascade when leaving the screen;
-            // when switching to another cascade or PendingDraftConversation, the store already holds the new draft.
-            if (hasPendingLocalDraftEdit &&
-                coordinator.chatState.value.activeCascadeId == activeCascadeId &&
-                localDraftText != coordinator.chatState.value.draftInputText
-            ) {
-                coordinator.chatStore.setDraftInputText(localDraftText)
-            }
-        }
-    }
-    val isLiveOrPaired = !coordinator.isVerificationMode && (connectionState.hasPairedBackend || connectionState.isConnected)
-    val activeSummaryState by remember(coordinator, activePendingDraft, activeCascadeId, isLiveOrPaired) {
-        coordinator.syncState
-            .map { state ->
-                if (activePendingDraft != null) {
-                    null
-                } else {
-                    state.summaries.firstOrNull {
-                        it.cascadeId == activeCascadeId ||
-                            dev.antigravity.shared.model.AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, activeCascadeId)
-                    } ?: if (isLiveOrPaired) null else state.summaries.firstOrNull()
-                }
-            }
-            .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(
-        initialValue = remember(coordinator, activePendingDraft, activeCascadeId, isLiveOrPaired) {
-            if (activePendingDraft != null) {
-                null
-            } else {
-                val initialSummaries = coordinator.syncState.value.summaries
-                initialSummaries.firstOrNull {
-                    it.cascadeId == activeCascadeId ||
-                        dev.antigravity.shared.model.AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, activeCascadeId)
-                } ?: if (isLiveOrPaired) null else initialSummaries.firstOrNull()
-            }
-        },
+    ChatDraftSyncEffects(
+        coordinator = coordinator,
+        activeCascadeId = activeCascadeId,
+        storedDraftInputText = chatState.draftInputText,
+        draftState = draftState,
+        autocompleteState = autocompleteState,
+        mentionTriggerNonce = mentionTriggerNonce,
+        slashTriggerNonce = slashTriggerNonce,
+        forceSlashPopupNonce = forceSlashPopupNonce,
     )
-    val activeSummary = coordinator.withSwarmOwner(activeCascadeId, activeSummaryState)
-    val resolvedIsCloud = remember(
-        activePendingDraft,
-        activeCascadeId,
-        activeSummary,
-        workspaceState.projects,
-        syncProjects,
-        connectionState.selectedHostScope,
-    ) {
-        activePendingDraft?.isCloud ?: coordinator.isSummaryCloudRuntime(activeCascadeId, activeSummary)
-    }
 
-    // The page as long as nothing was sent from it: the draft, or a new conversation that only this phone knows.
-    val unsentPage = activePendingDraft ?: coordinator.openUnsentConversation(activeCascadeId)
-    val rawTitle = unsentPage?.barTitle(LocalAppLanguage.current)
-        ?: activeSummary?.let { coordinator.displayTitleForSummary(it) }
-        ?: if (coordinator.isVerificationMode) "Add rate limiter" else UeWords.conversation(LocalAppLanguage.current)
-    val headerTitle = if (rawTitle == "Add rate limiter to /transfers") "Add rate limiter" else rawTitle
-    val rawHostLabel = activePendingDraft?.originHostName
-        ?: activeSummary?.originHostName
-        ?: connectionState.activeHost?.hostname
-        ?: "Desktop"
-    val cleanHostLabel = rawHostLabel
-        .removePrefix("Offline · ")
-        .removePrefix("Connecting · ")
-        .ifBlank { "Desktop" }
-    val isActiveSessionHostOnline = remember(activePendingDraft, activeSummary, resolvedIsCloud, connectionState) {
-        when {
-            activePendingDraft != null -> coordinator.isPendingDraftTargetHostOnline(activePendingDraft)
-            resolvedIsCloud -> connectionState.isHostScopeOnline(AgentsHostFilterScope.AntigravityCloud)
-            else -> coordinator.isHostOnlineForSummary(activeSummary)
-        }
-    }
-    val isUnsentPageSendBlocked = unsentPage != null &&
-        !coordinator.isVerificationMode &&
-        (connectionState.hasPairedBackend || connectionState.isConnected) &&
-        (!connectionState.isDeviceNetworkReachable || !isActiveSessionHostOnline)
-    // For sentences: they say "your computer" when it has no name.
-    val hostNameInSentences = if (resolvedIsCloud) UeWords.cloud(LocalAppLanguage.current) else cleanHostLabel
-    val isCloudRelay = connectionState.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
-    val computerLabel = ComputerWords.label(hostNameInSentences, LocalAppLanguage.current)
-    val shownHostStatus = rememberShownHostStatus(coordinator)
-    val isHostLossTooShortToShow = rememberIsHostLossTooShortToShow(coordinator)
-    val unsentPageHostStatus = {
-        val id = unsentPage?.originInstanceUuid ?: connectionState.activeHost?.instanceId.orEmpty()
-        val computer = if (resolvedIsCloud) AgentsHostFilterScope.AntigravityCloud else AgentsHostFilterScope.LocalHost(id, computerLabel)
-        shownHostStatus(computer).forUnsentPage(
-            isSendBlocked = isUnsentPageSendBlocked,
-            isTooShortToShow = isHostLossTooShortToShow(computer),
-            hasInternet = connectionState.isDeviceNetworkReachable,
-        )
-    }
+    val hostSnapshot = rememberChatHeaderAndHostSnapshot(
+        coordinator = coordinator,
+        connectionState = connectionState,
+        workspaceState = workspaceState,
+        activePendingDraft = activePendingDraft,
+        activeCascadeId = activeCascadeId,
+    )
+    val isLiveOrPaired = hostSnapshot.isLiveOrPaired
+    val activeSummary = hostSnapshot.activeSummary
+    val resolvedIsCloud = hostSnapshot.resolvedIsCloud
+    val unsentPage = hostSnapshot.unsentPage
+    val rawTitle = hostSnapshot.rawTitle
+    val headerTitle = hostSnapshot.headerTitle
+    val cleanHostLabel = hostSnapshot.cleanHostLabel
+    val isActiveSessionHostOnline = hostSnapshot.isActiveSessionHostOnline
+    val isUnsentPageSendBlocked = hostSnapshot.isUnsentPageSendBlocked
+    val hostNameInSentences = hostSnapshot.hostNameInSentences
+    val isCloudRelay = hostSnapshot.isCloudRelay
+    val computerLabel = hostSnapshot.computerLabel
+    val pairedLocalHosts = hostSnapshot.pairedLocalHosts
+    val draftSelectableProjects = hostSnapshot.draftSelectableProjects
+    val canReplayQueuedNow = hostSnapshot.canReplayQueuedNow
+    val computerName = hostSnapshot.computerName
+    val headerHostState = hostSnapshot.headerHostState
+    val displayHeaderProject = hostSnapshot.displayHeaderProject
+    val headerSubtitle = hostSnapshot.headerSubtitle
+    val totalAdditions = hostSnapshot.totalAdditions
+    val totalDeletions = hostSnapshot.totalDeletions
+    val matchedHostForPopover = hostSnapshot.matchedHostForPopover
+    val branchForPopover = hostSnapshot.branchForPopover
+    val workspacePathForPopover = hostSnapshot.workspacePathForPopover
+    val isHeaderHostOffline = hostSnapshot.isHeaderHostOffline
+    val isNoInternetTopLevel = hostSnapshot.isNoInternetTopLevel
+    val isOfflinePairedTopLevel = hostSnapshot.isOfflinePairedTopLevel
+    val isOfflineReconnectingTopLevel = hostSnapshot.isOfflineReconnectingTopLevel
+    val activeComputerId = hostSnapshot.activeComputerId
+    val automationsComputer = hostSnapshot.automationsComputer
+
     var isLookingForComputer by remember(activeCascadeId) { mutableStateOf(false) }
     val lookForComputer: () -> Unit = {
         if (!isLookingForComputer) {
@@ -789,63 +518,6 @@ fun CascadeChatScreen(
             }
         }
     }
-    val pairedLocalHosts = remember(connectionState.knownHosts, connectionState.activeHost) {
-        coordinator.pairedLocalHosts()
-    }
-    val draftSelectableProjects = remember(
-        unsentPage,
-        workspaceState.projects,
-        syncProjects,
-        pairedLocalHosts,
-        connectionState.knownHosts,
-        connectionState.activeHost,
-    ) {
-        val draft = unsentPage ?: return@remember emptyList<ProjectWorkspace>()
-        val targetScope = AgentsHostFilterScope.LocalHost(
-            id = draft.originInstanceUuid ?: connectionState.activeHost?.instanceId.orEmpty(),
-            name = draft.originHostName ?: cleanHostLabel,
-        )
-        (workspaceState.projects + syncProjects)
-            .distinctBy { it.id }
-            .filter { proj ->
-                !proj.isNoProject && when {
-                    proj.runtime == ProjectRuntimeTarget.CLOUD -> draft.isCloud
-                    else -> pairedLocalHosts.size <= 1 || coordinator.projectMatchesHostScope(proj, targetScope)
-                }
-            }
-    }
-    val canReplayQueuedNow = remember(activeCascadeId, activeSummary, resolvedIsCloud, connectionState) {
-        coordinator.canReplayQueuedMessageNow(
-            cascadeId = activeCascadeId,
-            summary = activeSummary,
-            isCloudOverride = resolvedIsCloud,
-        )
-    }
-    // The name alone. The header says in front of it that it is offline.
-    val computerName = connectionState.conversationComputerName(
-        isInCloud = resolvedIsCloud,
-        originInstanceUuid = activePendingDraft?.originInstanceUuid ?: activeSummary?.originInstanceUuid,
-        originHostName = activePendingDraft?.originHostName ?: activeSummary?.originHostName,
-        language = LocalAppLanguage.current,
-    )
-    // Only if the computer of this conversation can't be reached.
-    val headerHostState = when {
-        coordinator.isVerificationMode || !connectionState.hasPairedBackend || isActiveSessionHostOnline -> null
-        connectionState.isConnecting -> UeWords.connecting(LocalAppLanguage.current)
-        else -> UeWords.offline(LocalAppLanguage.current)
-    }
-    val effectiveHeaderHostLabel = listOfNotNull(headerHostState, computerLabel).joinToString(" · ")
-    val fallbackProjectSlug = workspaceState.projects.firstOrNull { it.id == workspaceState.selectedProjectId }?.id
-        ?: syncProjects.firstOrNull { it.id == workspaceState.selectedProjectId }?.id
-        ?: if (coordinator.isVerificationMode) "ledger-svc" else dev.antigravity.shared.model.AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME
-    val rawHeaderProject = activePendingDraft?.projectName ?: activeSummary?.projectSlug ?: fallbackProjectSlug
-    val displayHeaderProject = dev.antigravity.shared.model.AntigravityCloudDetector.displayProjectLabel(
-        rawSlug = rawHeaderProject,
-        fallback = tr(dev.antigravity.shared.model.AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME, "最近"),
-    )
-    val headerSubtitle = "$displayHeaderProject · $effectiveHeaderHostLabel"
-    val totalAdditions = activeSummary?.totalAdditions ?: if (isLiveOrPaired) 0 else 128
-    val totalDeletions = activeSummary?.totalDeletions ?: if (isLiveOrPaired) 0 else 14
 
     val storeDisplayItems = chatState.activeDisplayItems
     val rawDisplayItems = remember(
@@ -863,7 +535,6 @@ fun CascadeChatScreen(
             ),
         )
     }
-    val lang = LocalAppLanguage.current
     val scopedModelCascadeId = activeCascadeId.ifBlank { null }
     val effectiveModelId = settingsState.effectiveModelIdFor(scopedModelCascadeId)
     val effectiveEffort = settingsState.effectiveEffortFor(scopedModelCascadeId)
@@ -876,63 +547,15 @@ fun CascadeChatScreen(
         isRemote = resolvedIsCloud,
         summaryOverride = activeSummary?.permissionPreset,
     )
-    val permissionLabel = activePermissionPreset.localizedTitle(lang)
     val voiceController = rememberVoiceDictationController()
-    // Set when a screen on top of this chat has closed: the list goes back to where the reader was.
     val returnPlace = remember(activeCascadeId) { readingPlaceKeeper?.placeFor(activeCascadeId) }
-    var isReturningToPlace by remember(activeCascadeId) { mutableStateOf(returnPlace != null) }
-    var isAutoScrollPinnedToBottom by remember(activeCascadeId) { mutableStateOf(returnPlace == null) }
-    LaunchedEffect(isAutoScrollPinnedToBottom) {
-        chatScrollGate.setPinnedToBottom(isAutoScrollPinnedToBottom)
+    val isReturningToPlaceState = remember(activeCascadeId) { mutableStateOf(returnPlace != null) }
+    val isAutoScrollPinnedToBottomState = remember(activeCascadeId) { mutableStateOf(returnPlace == null) }
+    LaunchedEffect(isAutoScrollPinnedToBottomState.value) {
+        chatScrollGate.setPinnedToBottom(isAutoScrollPinnedToBottomState.value)
     }
     var userSendScrollNonce by remember(activeCascadeId) { mutableIntStateOf(0) }
-    var pendingRevertStepIndex by remember(activeCascadeId) { mutableStateOf<Int?>(null) }
-    var revertConversationOnlyPref by remember { mutableStateOf(false) }
     var isForkUnsupported by remember(activeCascadeId, activeSummary?.originInstanceUuid) { mutableStateOf(false) }
-    LaunchedEffect(
-        activeCascadeId,
-        activeSummary?.originInstanceUuid,
-        connectionState.isConnected,
-        chatState.isForkingConversation,
-    ) {
-        val client = coordinator.connectionStore.activeClient()
-        isForkUnsupported = client?.capabilityProfile(activeSummary?.originInstanceUuid)
-            ?.isMethodKnownUnsupported("ForkConversation") == true
-    }
-    var isHeaderMoreMenuExpanded by remember(activeCascadeId) { mutableStateOf(false) }
-    var isHeaderForkSubmenuExpanded by remember(activeCascadeId, isHeaderMoreMenuExpanded) { mutableStateOf(false) }
-    var isHostInfoPopoverVisible by remember(activeCascadeId) { mutableStateOf(false) }
-    var isRenameDialogVisible by remember(activeCascadeId) { mutableStateOf(false) }
-    var isDeleteDialogVisible by remember(activeCascadeId) { mutableStateOf(false) }
-    var renameDraftTitle by remember(activeCascadeId) { mutableStateOf("") }
-    var isDockedApprovalExpanded by remember(activeCascadeId) { mutableStateOf(false) }
-    val clipboardManager = LocalClipboardManager.current
-    LaunchedEffect(activeCascadeId) {
-        voiceController.stopRecording()
-    }
-    LaunchedEffect(
-        unsentPage != null,
-        connectionState.hasPairedBackend,
-        connectionState.isDeviceNetworkReachable,
-    ) {
-        if (unsentPage != null &&
-            !coordinator.isVerificationMode &&
-            connectionState.hasPairedBackend &&
-            connectionState.isDeviceNetworkReachable &&
-            connectionState.activeHost?.channel == dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY
-        ) {
-            try {
-                coordinator.refreshAvailableRelayHostsIfStale(
-                    minIntervalMs = 3_000L,
-                    verifyEndToEnd = false,
-                )
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                // Non-blocking background host reachability refresh for pending draft.
-            }
-        }
-    }
 
     val streamingIdleGrace by coordinator.streamingIdleGraceState.collectAsStateWithLifecycle()
     val isCascadeStreaming = coordinator.isCascadeActivelyStreaming(activeCascadeId)
@@ -981,160 +604,12 @@ fun CascadeChatScreen(
     })
     val pendingWaitingStep = allPendingWaitingSteps.firstOrNull()
     val pendingWaitingCount = allPendingWaitingSteps.size
-
-    var approvalCommandDetailPreview by remember(activeCascadeId) {
-        mutableStateOf<ApprovalCommandDetailPreview?>(null)
-    }
-    var fullScreenCommandOutputPreview by remember(activeCascadeId) {
-        mutableStateOf<CommandOutputFullScreenPreview?>(null)
-    }
-    var toolDetailsStep by remember(activeCascadeId) { mutableStateOf<CascadeStep?>(null) }
-    var inspectedArtifactUri by remember(activeCascadeId) {
-        mutableStateOf<String?>(null)
-    }
-    var isFeedbackSheetOpen by remember { mutableStateOf(false) }
-    var feedbackInitialTitle by remember { mutableStateOf<String?>(null) }
     val terminalExpansionOverrides = remember(activeCascadeId) {
-        returnPlace?.terminalExpansion ?: androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
+        returnPlace?.terminalExpansion ?: mutableStateMapOf<String, Boolean>()
     }
-
-    LaunchedEffect(pendingWaitingStep?.waitingInteractionKey) {
-        if (pendingWaitingStep == null) {
-            isDockedApprovalExpanded = false
-        }
-    }
-
-    val haptics = rememberAntigravityHaptics()
 
     FailedMessageHaptic(activeCascadeId, chatState.lastFailedSendByCascadeId[activeCascadeId])
 
-    /** Opens the copy. A toast says that it failed, and is felt itself. */
-    fun fork(atStepIndex: Int, target: ForkConversationTarget) {
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            val askedAtMs = SystemClock.elapsedRealtime()
-            val copyId = try {
-                coordinator.forkConversation(
-                    cascadeId = activeCascadeId,
-                    forkAtStepIndex = atStepIndex,
-                    target = target,
-                    isCloudOverride = resolvedIsCloud,
-                    instanceUuidOverride = activeSummary?.originInstanceUuid,
-                )?.newCascadeId?.takeIf { it.isNotBlank() }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                // Surfaced via chatStore.stepLoadErrorText
-                null
-            } ?: return@launch
-            haptics.ended(hasWorked = true, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
-            onOpenConversation(copyId)
-        }
-    }
-
-    /** Whether [step] can be answered from here, and no answer to it is on its way. */
-    fun takesAnswer(step: CascadeStep): Boolean {
-        val effective = step.effectiveRequestedInteraction
-        val isForComputerOnly = effective?.isUnrecognizedWireMember == true && effective.rawMemberKey.isNullOrBlank()
-        return !isForComputerOnly && !chatState.isSubmittingApproval(activeCascadeId, step)
-    }
-
-    /** [denialFeedback] and [attachments] are sent as a message after a denial. What doesn't arrive is back in the composer. */
-    fun dispatchWaitingInteractionDecision(
-        step: CascadeStep,
-        decision: InteractionDecision,
-        denialFeedback: String? = null,
-        attachments: List<ComposerAttachmentChip> = emptyList(),
-    ) {
-        val trimmedFeedback = if (decision == InteractionDecision.Reject) denialFeedback?.trim().orEmpty() else ""
-        val hasMessage = trimmedFeedback.isNotEmpty() || attachments.isNotEmpty()
-        if (!takesAnswer(step)) return
-        if (coordinator.isVerificationMode) {
-            coordinator.answerRequestLocally(
-                cascadeId = activeCascadeId,
-                stepIndex = step.stepIndex,
-                approved = decision != InteractionDecision.Reject,
-                waitingInteractionKey = step.waitingInteractionKey,
-            )
-            return
-        }
-
-        coordinator.chatStore.clearStepLoadError()
-        val askedAtMs = SystemClock.elapsedRealtime()
-        // What is said in words was felt when it was sent.
-        val isPlainAnswer = decision !is InteractionDecision.AnswerQuestion && !hasMessage
-        val writtenAnswer = (decision as? InteractionDecision.AnswerQuestion)?.customWriteIn.orEmpty()
-        effectiveSendScope.launch {
-            var approvalFailed = false
-            var wasSettledBefore = false
-            var isFelt = false
-            try {
-                wasSettledBefore = !coordinator.answerWaitingStep(activeCascadeId, step, decision, activeSummary)
-                isFelt = !wasSettledBefore && isPlainAnswer
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                approvalFailed = true
-                isFelt = coordinator.hasAnswerFailed(activeCascadeId)
-                // CascadeChatDomainStore rolls back step status and sets stepLoadErrorText = "Approval failed: ..."
-            }
-            val isStillOpen = scope.isActive && coordinator.chatState.value.activeCascadeId == activeCascadeId
-            if (isStillOpen && isFelt) {
-                haptics.ended(hasWorked = !approvalFailed, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
-            }
-            // A denial that came too late still sends its message, but nobody reads an answer to a question that is over.
-            val isLost = if (writtenAnswer.isEmpty()) approvalFailed && hasMessage else approvalFailed || wasSettledBefore
-            if (isLost) {
-                coordinator.putAnswerBackInComposer(
-                    cascadeId = activeCascadeId,
-                    words = writtenAnswer.ifEmpty { trimmedFeedback },
-                    attachments = if (isStillOpen) attachments else emptyList(),
-                    draftOnScreen = localDraftText.takeIf { isStillOpen },
-                )
-            }
-            if (!approvalFailed) {
-                if (hasMessage && activeCascadeId.isNotBlank()) {
-                    isAutoScrollPinnedToBottom = true
-                    userSendScrollNonce += 1
-                    try {
-                        coordinator.sendMessage(
-                            cascadeId = activeCascadeId,
-                            message = trimmedFeedback,
-                            workspaceUri = activeSummary?.workspaceUri.orEmpty(),
-                            attachments = attachments,
-                            modelId = effectiveModelId,
-                            effort = effectiveEffort,
-                            mode = settingsState.selectedMode,
-                            agentPersona = settingsState.selectedAgentPersona,
-                            isCloud = resolvedIsCloud,
-                            cloudProjectId = activeSummary?.cloudProjectId,
-                            permissionPreset = activePermissionPreset,
-                            instanceUuidOverride = activeSummary?.originInstanceUuid,
-                            isOptimisticDraft = false,
-                            localProjectId = if (resolvedIsCloud) null else activeSummary?.localProjectId,
-                            deliveryStrategy = MessageDeliveryStrategy.UNSPECIFIED,
-                        )
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Throwable) {
-                        // Surfaced via chatStore.stepLoadErrorText
-                    }
-                } else {
-                    try {
-                        coordinator.refreshLatestSteps(
-                            cascadeId = activeCascadeId,
-                            knownStepCount = activeSummary?.stepCount ?: 0,
-                            isCloud = resolvedIsCloud,
-                            instanceUuidOverride = activeSummary?.originInstanceUuid,
-                        )
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Throwable) {
-                        onRetryLoadSteps()
-                    }
-                }
-            }
-        }
-    }
     val activeQueuedMessages = rememberSame(remember(orchState.queuedMessages, activeCascadeId, chatState.activeSteps) {
         val queuedHere = orchState.queuedMessagesFor(activeCascadeId)
         if (queuedHere.isEmpty()) return@remember queuedHere
@@ -1152,7 +627,7 @@ fun CascadeChatScreen(
         orchState.unsentTombstonesFor(activeCascadeId).map { tombstone ->
             UnsentQueuedMessageSlot(
                 id = tombstone.id,
-                item = dev.antigravity.shared.model.QueuedMessageItem(
+                item = QueuedMessageItem(
                     id = tombstone.id,
                     text = tombstone.text,
                     attachments = tombstone.attachments,
@@ -1162,512 +637,40 @@ fun CascadeChatScreen(
             )
         }
     }
-    var preEditDraftBackup by remember(activeCascadeId) { mutableStateOf("") }
-    var preEditChipsBackup by remember(activeCascadeId) { mutableStateOf<List<ComposerAttachmentChip>>(emptyList()) }
-    var preEditPickedBackup by remember(activeCascadeId) { mutableStateOf(emptyList<String>()) }
-    var preEditWorkflowBackup by remember(activeCascadeId) { mutableStateOf<String?>(null) }
-
-    fun beginEditingQueued(queued: dev.antigravity.shared.model.QueuedMessageItem) {
-        if (activeEditingQueuedId == null) {
-            preEditDraftBackup = localDraftText
-            preEditChipsBackup = workspaceState.attachedComposerChips
-            preEditPickedBackup = box.picked
-            preEditWorkflowBackup = chatState.composerWorkflowCommand
-        }
-        coordinator.beginEditingQueuedMessage(queued.id)
-        coordinator.chatStore.setComposerWorkflowCommand(null)
-        coordinator.chatStore.setPickedCommands(boxId, emptyList())
-        localDraftText = queued.text
-        coordinator.chatStore.setDraftInputText(queued.text)
-        coordinator.workspaceStore.clearComposerChips()
-        queued.attachments.forEach { coordinator.workspaceStore.addComposerChip(it) }
-    }
-
-    fun restoreBoxFromBeforeEditing() {
-        coordinator.chatStore.setComposerWorkflowCommand(preEditWorkflowBackup)
-        coordinator.chatStore.setPickedCommands(boxId, preEditPickedBackup)
-        localDraftText = preEditDraftBackup
-        coordinator.chatStore.setDraftInputText(preEditDraftBackup)
-        coordinator.workspaceStore.clearComposerChips()
-        preEditChipsBackup.forEach { coordinator.workspaceStore.addComposerChip(it) }
-        preEditDraftBackup = ""
-        preEditChipsBackup = emptyList()
-        preEditPickedBackup = emptyList()
-        preEditWorkflowBackup = null
-    }
-
-    fun cancelEditingQueued() {
-        coordinator.cancelEditingQueuedMessage()
-        restoreBoxFromBeforeEditing()
-    }
-
-    fun confirmEditingQueued() {
-        val editingId = activeEditingQueuedId ?: return
-        coordinator.commitEditingQueuedMessage(
-            newText = PromptCapsule.messageOf(chatState.composerWorkflowCommand, localDraftText),
-            attachments = workspaceState.attachedComposerChips,
-            id = editingId,
-        )
-        restoreBoxFromBeforeEditing()
-    }
-
-    fun sendAllQueuedNow() {
-        isAutoScrollPinnedToBottom = true
-        effectiveSendScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            try {
-                coordinator.steerAllQueuedMessages(
-                    cascadeId = activeCascadeId,
-                    workspaceUri = activeSummary?.workspaceUri.orEmpty(),
-                    modelId = effectiveModelId,
-                    effort = effectiveEffort,
-                    mode = settingsState.selectedMode,
-                    agentPersona = settingsState.selectedAgentPersona,
-                    isCloud = resolvedIsCloud,
-                    cloudProjectId = activeSummary?.cloudProjectId,
-                    permissionPreset = activePermissionPreset,
-                    instanceUuidOverride = activeSummary?.originInstanceUuid,
-                )
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                // Surfaced via chatStore.stepLoadErrorText
-            }
-        }
-        userSendScrollNonce += 1
-    }
-
-    val editFailedSend: () -> Unit = {
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            try {
-                // What was in the box before a queued message was edited comes back first.
-                if (activeEditingQueuedId != null) cancelEditingQueued()
-                val edited = coordinator.editFailedSend(activeCascadeId, draftOnScreen = localDraftText)
-                if (edited != null) localDraftText = if (edited.isConversationGone) "" else edited.text
-                if (edited?.isConversationGone == true) onBack()
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                coordinator.chatStore.setStepLoadError(e.message ?: e.toString())
-            }
-        }
-    }
-
-    // Automatically flush the next queued follow-up once the active turn finishes and target host is online,
-    // without touching any in-progress draft in the composer.
     val hasQueuedOutboxSteps = remember(chatState.activeSteps) {
         chatState.activeSteps.any { it.isQueuedInOutbox }
     }
     val hasPendingOrFailedSendForActive = chatState.retryingOutboxByCascadeId.containsKey(activeCascadeId) ||
         chatState.lastFailedSendByCascadeId.containsKey(activeCascadeId) ||
         hasQueuedOutboxSteps
-    LaunchedEffect(
-        activeCascadeId,
-        isCascadeStreaming,
-        pendingWaitingStep != null,
-        activeSummary?.status,
-        isActiveSessionHostOnline,
-        connectionState.isDeviceNetworkReachable,
-        activeQueuedMessages.size,
-        activeEditingQueuedId,
-        hasPendingOrFailedSendForActive,
-    ) {
-        if (coordinator.isVerificationMode) return@LaunchedEffect
-        if (activeEditingQueuedId != null) return@LaunchedEffect
-        if (activeCascadeId.isBlank() || isCascadeStreaming || !connectionState.isDeviceNetworkReachable) return@LaunchedEffect
-        if (hasPendingOrFailedSendForActive || coordinator.chatStore.hasInFlightSend(activeCascadeId)) return@LaunchedEffect
-        if (pendingWaitingStep != null ||
-            activeSummary?.status == CortexStepStatus.WAITING ||
-            activeSummary?.status == CortexStepStatus.BLOCKED ||
-            activeSummary?.status == CortexStepStatus.PENDING ||
-            activeSummary?.status == CortexStepStatus.ERROR
-        ) return@LaunchedEffect
-        if (connectionState.hasPairedBackend && !isActiveSessionHostOnline) return@LaunchedEffect
-        if (activeQueuedMessages.isNotEmpty()) {
-            try {
-                coordinator.flushNextQueuedMessageIfIdle(
-                    cascadeId = activeCascadeId,
-                    workspaceUri = activeSummary?.workspaceUri.orEmpty(),
-                    modelId = effectiveModelId,
-                    effort = effectiveEffort,
-                    mode = settingsState.selectedMode,
-                    agentPersona = settingsState.selectedAgentPersona,
-                    isCloud = resolvedIsCloud,
-                    cloudProjectId = activeSummary?.cloudProjectId,
-                    permissionPreset = activePermissionPreset,
-                    instanceUuidOverride = activeSummary?.originInstanceUuid,
-                )
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                // Surfaced via chatStore.stepLoadErrorText / Durable Outbox if dispatch fails
-            }
-        }
-    }
 
-    var isSlashPopupDismissed by remember(activeCascadeId) { mutableStateOf(false) }
-    var isSlashPopupForced by remember(activeCascadeId) { mutableStateOf(false) }
-    var isMentionPopupDismissed by remember(activeCascadeId) { mutableStateOf(false) }
-    var isChatAutocompleteVisible by remember(activeCascadeId) { mutableStateOf(false) }
-    val chatAutocompleteActionHolder = remember(activeCascadeId) {
-        object {
-            var selectHighlighted: (() -> Boolean)? = null
-        }
-    }
-    var mentionBrowseFilter by remember(activeCascadeId) { mutableStateOf<dev.antigravity.shared.model.MentionBrowseCategory?>(null) }
-    var mentionHostSearchResult by remember(activeCascadeId) { mutableStateOf(dev.antigravity.shared.model.WorkspaceFileSearchResult.empty) }
-    var isSearchingMentionHostFiles by remember(activeCascadeId) { mutableStateOf(false) }
-    var mentionSearchScope by remember(activeCascadeId) { mutableStateOf<Pair<String, String?>?>(null) }
-    var mentionSearchRetryNonce by remember(activeCascadeId) { mutableStateOf(0) }
-    // Read outside composition only: the tap that brings the keyboard up must not compose the conversation again.
-    val isComposerInputFocused = remember { mutableStateOf(false) }
-    val isGoogleDriveEnabled = remember(settingsState.customizations.plugins) {
-        dev.antigravity.shared.model.MentionContextEngine.hasGoogleDrivePluginEnabled(settingsState.customizations.plugins)
-    }
+    ChatSessionEffects(
+        coordinator = coordinator,
+        connectionState = connectionState,
+        settingsState = settingsState,
+        activeCascadeId = activeCascadeId,
+        activeSummary = activeSummary,
+        unsentPage = unsentPage,
+        isForkingConversation = chatState.isForkingConversation,
+        isCascadeStreaming = isCascadeStreaming,
+        isHeaderHostOffline = isHeaderHostOffline,
+        isActiveSessionHostOnline = isActiveSessionHostOnline,
+        resolvedIsCloud = resolvedIsCloud,
+        pendingWaitingStep = pendingWaitingStep,
+        activeQueuedMessagesCount = activeQueuedMessages.size,
+        activeEditingQueuedId = activeEditingQueuedId,
+        hasPendingOrFailedSendForActive = hasPendingOrFailedSendForActive,
+        effectiveModelId = effectiveModelId,
+        effectiveEffort = effectiveEffort,
+        activePermissionPreset = activePermissionPreset,
+        lastStepOfEndedTurn = chatState.activeSteps.lastOrNull()?.stepIndex
+            .takeIf { !isCascadeStreaming && pendingWaitingStep == null && !isHeaderHostOffline },
+        automationLosses = workspaceState.automationLosses,
+        voiceController = voiceController,
+        dialogState = dialogState,
+        onForkUnsupportedChanged = { isForkUnsupported = it },
+    )
 
-    LaunchedEffect(mentionTriggerNonce) {
-        if (mentionTriggerNonce > 0) {
-            isMentionPopupDismissed = false
-            isSlashPopupForced = false
-        }
-    }
-    LaunchedEffect(slashTriggerNonce) {
-        if (slashTriggerNonce > 0) {
-            isSlashPopupDismissed = false
-            isMentionPopupDismissed = true
-        }
-    }
-    LaunchedEffect(forceSlashPopupNonce) {
-        if (forceSlashPopupNonce > 0) {
-            isSlashPopupDismissed = false
-            isMentionPopupDismissed = true
-            isSlashPopupForced = true
-        }
-    }
-
-    fun handleChatClientSlashAction(cmd: SlashCommandItem, rawDraftForArgs: String? = null): Boolean {
-        if (cmd.executionKind != SlashCommandExecutionKind.CLIENT_ACTION) return false
-        isSlashPopupDismissed = false
-        if (cmd.command.equals("/feedback", ignoreCase = true)) {
-            feedbackInitialTitle = rawDraftForArgs?.let { SlashCommandItem.extractFeedbackInitialTitle(it) }
-            keyboardController?.hide()
-            focusManager.clearFocus()
-            isFeedbackSheetOpen = true
-            return true
-        }
-        localDraftText = ""
-        hasPendingLocalDraftEdit = false
-        coordinator.chatStore.setDraftInputText("")
-        when (cmd.command.lowercase()) {
-            "/model" -> onOpenModelAndMode()
-            "/permissions" -> onOpenPermissionsPreset()
-            "/new" -> {
-                coordinator.workspaceStore.clearComposerChips()
-                val targetProjectSlug = activeSummary?.projectSlug?.takeIf { it.isNotBlank() }
-                    ?: if (resolvedIsCloud) {
-                        "cloud:${dev.antigravity.shared.model.AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME}"
-                    } else {
-                        dev.antigravity.shared.model.AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME
-                    }
-                val newDraftId = coordinator.createLocalDraftConversation(
-                    workspaceUri = activeSummary?.workspaceUri.orEmpty(),
-                    projectSlug = targetProjectSlug,
-                    title = "New Conversation",
-                    isCloud = resolvedIsCloud,
-                    cloudProjectId = activeSummary?.cloudProjectId,
-                    originInstanceUuid = activeSummary?.originInstanceUuid,
-                    originHostName = activeSummary?.originHostName,
-                    branchName = activeSummary?.branchName,
-                    localProjectId = if (resolvedIsCloud) null else activeSummary?.localProjectId,
-                )
-                onOpenConversation(newDraftId)
-            }
-            else -> return false
-        }
-        return true
-    }
-
-    fun pickCommand(command: SlashCommandItem) {
-        val picked = box.picking(command)
-        coordinator.chatStore.setPickedCommands(boxId, picked.picked)
-        localDraftText = picked.draft()
-        coordinator.chatStore.setDraftInputText(localDraftText)
-    }
-
-    fun submitComposerDraft(strategyOverride: MessageDeliveryStrategy? = null) {
-        voiceController.stopRecording()
-        val rawDraft = localDraftText
-        val hasWorkflow = !chatState.composerWorkflowCommand.isNullOrBlank()
-        val text = PromptCapsule.messageOf(chatState.composerWorkflowCommand, rawDraft.trim())
-        val attachments = workspaceState.attachedComposerChips
-
-        if (!hasWorkflow) {
-            val feedbackAction = SlashCommandItem.matchImmediateClientAction(text)
-            if (feedbackAction != null && feedbackAction.command.equals("/feedback", ignoreCase = true)) {
-                handleChatClientSlashAction(feedbackAction, rawDraftForArgs = text)
-                return
-            }
-        }
-
-        if (isUnsentPageSendBlocked) return
-        if (text.isEmpty() && attachments.isEmpty()) return
-
-        if (!hasWorkflow) {
-            val clientAction = SlashCommandItem.matchImmediateClientAction(text)
-            if (clientAction != null && handleChatClientSlashAction(clientAction, rawDraftForArgs = text)) {
-                return
-            }
-        }
-
-        if (activePendingDraft != null) {
-            val materialized = coordinator.materializePendingDraftForSend(
-                rawText = rawDraft,
-                attachments = attachments,
-            ) ?: return
-            emptyComposer()
-            isAutoScrollPinnedToBottom = true
-            effectiveSendScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                try {
-                    coordinator.sendMessage(
-                        cascadeId = materialized.cascadeId,
-                        message = materialized.messageBody,
-                        workspaceUri = materialized.workspaceUri,
-                        attachments = attachments,
-                        modelId = effectiveModelId,
-                        effort = effectiveEffort,
-                        mode = settingsState.selectedMode,
-                        agentPersona = settingsState.selectedAgentPersona,
-                        isCloud = materialized.isCloud,
-                        cloudProjectId = materialized.cloudProjectId,
-                        permissionPreset = activePermissionPreset,
-                        instanceUuidOverride = materialized.originInstanceUuid,
-                        isOptimisticDraft = true,
-                        localProjectId = materialized.localProjectId,
-                        deliveryStrategy = MessageDeliveryStrategy.UNSPECIFIED,
-                    )
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                    // Surfaced via chatStore.stepLoadErrorText
-                }
-            }
-            userSendScrollNonce += 1
-            return
-        }
-
-        // v3 Simple: Typing in composer while an approval or agent question is pending
-        // either answers the question freeform or denies the approval and redirects the agent.
-        if (!coordinator.isVerificationMode && activePendingDraft == null && pendingWaitingStep != null) {
-            val waitingReq = pendingWaitingStep.effectiveRequestedInteraction
-            if (waitingReq != null) {
-                val isWaitingQuestion = waitingReq.isQuestion
-                if (!takesAnswer(pendingWaitingStep) || (isWaitingQuestion && text.isEmpty())) return
-                emptyComposer()
-                if (isWaitingQuestion) {
-                    // An answer is words only. The files stay for the next message.
-                    coordinator.workspaceStore.setComposerChips(attachments)
-                    dispatchWaitingInteractionDecision(
-                        step = pendingWaitingStep,
-                        decision = InteractionDecision.AnswerQuestion(
-                            selectedOptions = emptyList(),
-                            customWriteIn = text,
-                        ),
-                    )
-                } else {
-                    dispatchWaitingInteractionDecision(
-                        step = pendingWaitingStep,
-                        decision = InteractionDecision.Reject,
-                        denialFeedback = text,
-                        attachments = attachments,
-                    )
-                }
-                userSendScrollNonce += 1
-                return
-            }
-        }
-
-        val isDraft = activeCascadeId.startsWith("cascade-new-")
-        if (isMidTurnStreaming && chatState.activeSteps.isNotEmpty()) {
-            val shouldSteerMidTurn = strategyOverride == MessageDeliveryStrategy.NEXT_INVOCATION
-            val shouldQueueMidTurn = !shouldSteerMidTurn && (
-                strategyOverride == MessageDeliveryStrategy.WHEN_IDLE ||
-                    (strategyOverride == null && isLiveOrPaired)
-                )
-            if (shouldQueueMidTurn) {
-                coordinator.enqueueFollowUpMessage(
-                    cascadeId = activeCascadeId,
-                    text = text,
-                    attachments = attachments,
-                )
-                emptyComposer()
-                isAutoScrollPinnedToBottom = true
-                userSendScrollNonce += 1
-                return
-            }
-            if (shouldSteerMidTurn) {
-                emptyComposer()
-                isAutoScrollPinnedToBottom = true
-                effectiveSendScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                    try {
-                        coordinator.steerMessage(
-                            cascadeId = activeCascadeId,
-                            message = text,
-                            workspaceUri = activeSummary?.workspaceUri.orEmpty(),
-                            attachments = attachments,
-                            modelId = effectiveModelId,
-                            effort = effectiveEffort,
-                            mode = settingsState.selectedMode,
-                            agentPersona = settingsState.selectedAgentPersona,
-                            isCloud = resolvedIsCloud,
-                            cloudProjectId = activeSummary?.cloudProjectId,
-                            permissionPreset = activePermissionPreset,
-                            instanceUuidOverride = activeSummary?.originInstanceUuid,
-                        )
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        throw e
-                    } catch (_: Throwable) {
-                        // Surfaced via chatStore.stepLoadErrorText
-                    }
-                }
-                userSendScrollNonce += 1
-                return
-            }
-        }
-
-        val resolvedStrategy = if (strategyOverride == MessageDeliveryStrategy.NEXT_INVOCATION) {
-            MessageDeliveryStrategy.NEXT_INVOCATION
-        } else {
-            MessageDeliveryStrategy.UNSPECIFIED
-        }
-        emptyComposer()
-        isAutoScrollPinnedToBottom = true
-        effectiveSendScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            try {
-                coordinator.sendMessage(
-                    cascadeId = activeCascadeId,
-                    message = text,
-                    workspaceUri = activeSummary?.workspaceUri.orEmpty(),
-                    attachments = attachments,
-                    modelId = effectiveModelId,
-                    effort = effectiveEffort,
-                    mode = settingsState.selectedMode,
-                    agentPersona = settingsState.selectedAgentPersona,
-                    isCloud = resolvedIsCloud,
-                    cloudProjectId = activeSummary?.cloudProjectId,
-                    permissionPreset = activePermissionPreset,
-                    instanceUuidOverride = activeSummary?.originInstanceUuid,
-                    isOptimisticDraft = isDraft,
-                    localProjectId = if (resolvedIsCloud) null else activeSummary?.localProjectId,
-                    deliveryStrategy = resolvedStrategy,
-                )
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                // Surfaced via chatStore.stepLoadErrorText
-            }
-        }
-        userSendScrollNonce += 1
-    }
-
-    val activeProjectForHeader = remember(
-        activePendingDraft,
-        activeSummary,
-        resolvedIsCloud,
-        workspaceState.projects,
-        syncProjects,
-    ) {
-        val combined = (workspaceState.projects + syncProjects).distinctBy { it.id }
-        val targetSlug = activePendingDraft?.projectId?.takeIf { it.isNotBlank() }
-            ?: activeSummary?.projectSlug
-        val targetOrigin = activePendingDraft?.originInstanceUuid ?: activeSummary?.originInstanceUuid
-        if (targetSlug.isNullOrBlank()) {
-            null
-        } else {
-            combined.firstOrNull { it.id == targetSlug }
-                ?: combined.firstOrNull {
-                    it.name == targetSlug &&
-                        (it.runtime == ProjectRuntimeTarget.CLOUD) == resolvedIsCloud &&
-                        (resolvedIsCloud || targetOrigin.isNullOrBlank() || it.originInstanceUuid == targetOrigin)
-                }
-                ?: combined.firstOrNull {
-                    it.name == targetSlug && (it.runtime == ProjectRuntimeTarget.CLOUD) == resolvedIsCloud
-                }
-        }
-    }
-    val matchedHostForPopover = remember(
-        resolvedIsCloud,
-        activePendingDraft,
-        activeSummary,
-        activeProjectForHeader,
-        pairedLocalHosts,
-        connectionState.activeHost,
-    ) {
-        if (resolvedIsCloud) {
-            null
-        } else {
-            val originId = activePendingDraft?.originInstanceUuid
-                ?: activeSummary?.originInstanceUuid
-                ?: activeProjectForHeader?.originInstanceUuid
-            pairedLocalHosts.firstOrNull { !originId.isNullOrBlank() && it.instanceId == originId }
-                ?: pairedLocalHosts.firstOrNull { it.hostname.equals(cleanHostLabel, ignoreCase = true) }
-                ?: connectionState.activeHost?.takeIf { it.instanceId != "unpaired" }
-        }
-    }
-    val branchForPopover = activeSummary?.branchName?.trim()?.takeIf { it.isNotEmpty() }
-        ?: activeProjectForHeader?.takeIf { it.runtime != ProjectRuntimeTarget.CLOUD && !it.isNoProject }?.let { proj ->
-            workspaceState.repoBranchesByKey[
-                RepoBranchesSnapshot.cacheKey(proj.workspaceUri, proj.originInstanceUuid),
-            ]?.currentBranchName?.trim()?.takeIf { it.isNotEmpty() }
-                ?: workspaceState.repoBranchesByKey[
-                    RepoBranchesSnapshot.cacheKey(proj.workspaceUri, null),
-                ]?.currentBranchName?.trim()?.takeIf { it.isNotEmpty() }
-        }
-        ?: activeProjectForHeader?.activeBranch?.trim()?.takeIf { it.isNotEmpty() }
-        ?: ""
-    val workspacePathForPopover = remember(
-        activePendingDraft,
-        activeSummary,
-        activeProjectForHeader,
-    ) {
-        listOf(
-            activePendingDraft?.workspaceUri,
-            activeSummary?.workspaceUri,
-            activeProjectForHeader?.workspaceUri,
-            activeProjectForHeader?.pathDisplay,
-        ).firstNotNullOfOrNull { raw ->
-            val trimmed = raw?.trim().orEmpty()
-            if (trimmed.isEmpty()) {
-                null
-            } else if (trimmed.startsWith("file://", ignoreCase = true)) {
-                trimmed.substring("file://".length)
-            } else {
-                trimmed
-            }
-        }.orEmpty()
-    }
-    val isHeaderHostOffline = !coordinator.isVerificationMode &&
-        connectionState.hasPairedBackend &&
-        (!connectionState.isDeviceNetworkReachable || !isActiveSessionHostOnline)
-    val isNoInternetTopLevel = connectionState.hasPairedBackend && !connectionState.isDeviceNetworkReachable
-    val isOfflinePairedTopLevel = !resolvedIsCloud && connectionState.hasPairedBackend && !isActiveSessionHostOnline
-    val isOfflineReconnectingTopLevel = unsentPage == null &&
-        isHeaderHostOffline &&
-        (isNoInternetTopLevel || isOfflinePairedTopLevel)
-
-    // An automation the agent has just made is known only to its computer. It is asked when the turn has ended, when the
-    // computer is back, and when the list has lost its automations.
-    val lastStepOfEndedTurn = chatState.activeSteps.lastOrNull()?.stepIndex
-        .takeIf { !isCascadeStreaming && pendingWaitingStep == null && !isHeaderHostOffline }
-    LaunchedEffect(activeCascadeId, lastStepOfEndedTurn, workspaceState.automationLosses) {
-        if (lastStepOfEndedTurn != null) coordinator.readAutomationsNamedInReplies(activeCascadeId)
-    }
-    val activeComputerId = connectionState.activeHost?.instanceId
-    val automationsComputer = remember(activeCascadeId, activeSummary, resolvedIsCloud, activeComputerId) {
-        coordinator.automationsComputerOf(activeCascadeId, activeSummary)
-    }
-
-    // Finished turns fold into one line of work plus the answer (`v2-ds-chat-type`). Everything below reads the folded
-    // items, so windowing, paging, anchors and rows agree. Each turn's fold is kept: a streaming tick only works on the
-    // turn that changed, and turns far above the first screen fold on a background thread.
     val turnFoldSession = remember(activeCascadeId) {
         returnPlace?.turnFoldSession ?: ChatTurnFoldSession(
             syncItemBudget = if (coordinator.isVerificationMode) {
@@ -1680,7 +683,6 @@ fun CascadeChatScreen(
     var turnFoldRevision by remember(activeCascadeId) { mutableIntStateOf(0) }
     val isTurnOpenOnHost = remember(rawDisplayItems, activeSummary?.status) {
         when (activeSummary?.status) {
-            // Also when its computer went offline in the middle of it, where nothing streams.
             CortexStepStatus.IN_PROGRESS,
             CortexStepStatus.PENDING,
             CortexStepStatus.WAITING,
@@ -1709,11 +711,8 @@ fun CascadeChatScreen(
             items = rawDisplayItems.items,
             isTrailingTurnActive = isTrailingTurnActive,
             isConnectionLost = isOfflineReconnectingTopLevel,
-            // Only asked when a turn ends; scrolling or opening a group must not fold anything by itself.
-            isReaderAtTail = Snapshot.withoutReadObservation { isAutoScrollPinnedToBottom },
-            isGroupOpen = { groupId ->
-                groupId in chatState.expandedEvidenceGroupIds
-            },
+            isReaderAtTail = Snapshot.withoutReadObservation { isAutoScrollPinnedToBottomState.value },
+            isGroupOpen = { groupId -> groupId in chatState.expandedEvidenceGroupIds },
         )
     }
     val pendingTurnFolds = turnFoldSession.pendingTurns
@@ -1730,7 +729,6 @@ fun CascadeChatScreen(
             activeSummary.stepCount == 0 &&
             activeSummary.needsTitleHydration &&
             chatState.activeSteps.isEmpty())
-    // The bar and the composer read these instead of the steps: a new piece of the answer changes the steps, not them.
     val latestForkableStepIndex by remember(coordinator.isVerificationMode, resolvedIsCloud, isCascadeStreaming, isForkUnsupported) {
         derivedStateOf {
             if (coordinator.isVerificationMode || isForkUnsupported) {
@@ -1757,4872 +755,896 @@ fun CascadeChatScreen(
         }
     }
     val longTextLineLimit = LongTextDeviceThreshold.rememberLimit()
-    var activeLongTextPresentation by remember(activeCascadeId) {
-        mutableStateOf<LongTextViewerPresentation?>(null)
+
+    val hideKeyboard: () -> Unit = {
+        keyboardController?.hide()
+        focusManager.clearFocus()
     }
-    var activeComposerPastedTextChip by remember(activeCascadeId) {
-        mutableStateOf<ComposerAttachmentChip?>(null)
+    val pinAndScrollForSend: () -> Unit = {
+        isAutoScrollPinnedToBottomState.value = true
+        userSendScrollNonce += 1
+    }
+    val onFork: (Int, ForkConversationTarget) -> Unit = { atStepIndex, target ->
+        forkChatConversation(
+            coordinator = coordinator,
+            scope = scope,
+            haptics = haptics,
+            activeCascadeId = activeCascadeId,
+            activeSummary = activeSummary,
+            resolvedIsCloud = resolvedIsCloud,
+            atStepIndex = atStepIndex,
+            target = target,
+            onOpenConversation = onOpenConversation,
+        )
+    }
+    val onEditFailedSend: () -> Unit = {
+        editChatFailedSend(
+            coordinator = coordinator,
+            scope = scope,
+            activeCascadeId = activeCascadeId,
+            activeEditingQueuedId = activeEditingQueuedId,
+            boxId = boxId,
+            draftState = draftState,
+            onBack = onBack,
+        )
+    }
+    val onDispatchWaitingDecision: (CascadeStep, InteractionDecision, String?) -> Unit = { step, decision, feedback ->
+        dispatchChatWaitingInteractionDecision(
+            coordinator = coordinator,
+            scope = scope,
+            effectiveSendScope = effectiveSendScope,
+            haptics = haptics,
+            activeCascadeId = activeCascadeId,
+            activeSummary = activeSummary,
+            resolvedIsCloud = resolvedIsCloud,
+            effectiveModelId = effectiveModelId,
+            effectiveEffort = effectiveEffort,
+            activePermissionPreset = activePermissionPreset,
+            draftState = draftState,
+            step = step,
+            decision = decision,
+            denialFeedback = feedback,
+            onPinAndScrollForSend = pinAndScrollForSend,
+            onRetryLoadSteps = onRetryLoadSteps,
+        )
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-    CompositionLocalProvider(
-        LocalOpenLongTextViewer provides { presentation ->
-            activeLongTextPresentation = presentation
-        },
-    ) {
-    val topBarHeight = remember { mutableIntStateOf(0) }
-    Scaffold(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.canvasObsidian),
-        containerColor = colors.canvasObsidian,
-        topBar = {
-            Column(
-                modifier = Modifier
-                    .onSizeChanged { topBarHeight.intValue = it.height }
-                    .fillMaxWidth()
-                    .background(colors.canvasObsidian)
-                    .antigravityDismissKeyboardOnTap(),
-            ) {
-                PocketIonTopAppBar(
-                    title = "",
-                    modifier = Modifier.statusBarsPadding(),
-                    navigationIcon = {
-                        AntigravityBackButton(
-                            onClick = onBack,
-                            modifier = Modifier.testTag("btn-chat-back"),
-                        )
-                    },
-                    titleContent = {
-                        ConversationBarTitle(
-                            name = headerTitle,
-                            place = if (unsentPage == null) {
-                                ConversationBarPlace(
-                                    label = headerSubtitle,
-                                    project = displayHeaderProject,
-                                    computer = computerName,
-                                    branch = branchForPopover,
-                                    isCloud = resolvedIsCloud,
-                                    state = headerHostState,
-                                )
-                            } else {
-                                null
-                            },
-                            isSheetOpen = isHostInfoPopoverVisible,
-                            onPlaceClick = {
-                                isHostInfoPopoverVisible = !isHostInfoPopoverVisible
-                            },
-                        )
-                    },
-                    actions = {
-                        val hasPersistedConversation = activePendingDraft == null && activeCascadeId.isNotBlank()
-                        val isPinned = activeSummary?.isPinned == true
-                        val isArchived = activeSummary?.isArchived == true
-                        val sessionForkTargets = remember(activeSummary?.workspaceUri, latestForkableStepIndex) {
-                            if (latestForkableStepIndex == null) {
-                                emptyList()
-                            } else {
-                                availableForkTargets(hasWorkspace = !activeSummary?.workspaceUri.isNullOrBlank())
-                            }
-                        }
-
-                        if (activePendingDraft == null || hasPersistedConversation) {
-                            Box {
-                                IconButton(
-                                    onClick = { isHeaderMoreMenuExpanded = true },
-                                    modifier = Modifier
-                                        .defaultMinSize(
-                                            minWidth = style.metrics.minTouchTarget,
-                                            minHeight = style.metrics.minTouchTarget,
-                                        )
-                                        .clip(CircleShape)
-                                        .testTag("btn-chat-more"),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.MoreVert,
-                                        contentDescription = UeWords.moreOptions(lang),
-                                        tint = colors.inkReading,
-                                        modifier = Modifier.size(style.iconSizes.androidBar),
-                                    )
-                                }
-
-                                val isChinese = LocalAppLanguage.current.isChinese
-                                val chatMenuGroups = remember(
-                                    activeSummary,
-                                    activeCascadeId,
-                                    totalAdditions,
-                                    totalDeletions,
-                                    latestForkableStepIndex,
-                                    sessionForkTargets,
-                                    hasPersistedConversation,
-                                    activePendingDraft,
-                                    connectionState.activeHost,
-                                    isCascadeStreamingForDisplay,
-                                ) {
-                                    ConversationMenuModel.build(
-                                        surface = ConversationMenuSurface.CHAT,
-                                        conversation = activeSummary,
-                                        host = connectionState.activeHost,
-                                        isRunningOverride = isCascadeStreamingForDisplay,
-                                        additionsOverride = totalAdditions,
-                                        deletionsOverride = totalDeletions,
-                                        hasForkableStep = latestForkableStepIndex != null && sessionForkTargets.isNotEmpty(),
-                                        forkTargets = sessionForkTargets,
-                                        isPersistedOverride = hasPersistedConversation,
-                                        showOverview = activePendingDraft == null,
-                                    )
-                                }
-                                ConversationMenuDropdown(
-                                    expanded = isHeaderMoreMenuExpanded,
-                                    groups = chatMenuGroups,
-                                    isChinese = isChinese,
-                                    onDismissRequest = {
-                                        isHeaderMoreMenuExpanded = false
-                                        isHeaderForkSubmenuExpanded = false
-                                    },
-                                    menuTestTag = "chat-more-menu",
-                                    offset = DpOffset(x = (-8).dp, y = 0.dp),
-                                    onOverview = {
-                                        onOpenOverview()
-                                    },
-                                    onPinToggle = {
-                                        coordinator.toggleConversationPinned(activeCascadeId)
-                                    },
-                                    onRename = {
-                                        renameDraftTitle = rawTitle
-                                        isRenameDialogVisible = true
-                                    },
-                                    onFork = { target -> latestForkableStepIndex?.let { fork(it, target) } },
-                                    onBackgroundTasks = {
-                                        onOpenActivityCenter()
-                                    },
-                                    onCopyId = {
-                                        clipboardManager.setText(AnnotatedString(activeCascadeId))
-                                        coordinator.notifyConversationIdCopied(activeCascadeId)
-                                    },
-                                    onArchiveToggle = {
-                                        coordinator.setConversationArchived(activeCascadeId, isArchived = !isArchived)
-                                    },
-                                    onDelete = {
-                                        isDeleteDialogVisible = true
-                                    },
-                                )
-                            }
-                        }
-                    },
-                )
-
-                HorizontalDivider(
-                    thickness = if (resolvedIsCloud) 1.dp else 0.5.dp,
-                    color = if (resolvedIsCloud) {
-                        colors.slotIonBlue.copy(alpha = 0.25f)
-                    } else {
-                        // The design has no line here; only a cloud session tints its edge.
-                        Color.Transparent
-                    },
-                    modifier = Modifier.testTag("chat-header-divider"),
-                )
-            }
-        },
-        bottomBar = {
-            Column(
-                modifier = Modifier
-                    .endBelow { topBarHeight.intValue }
-                    .fillMaxWidth()
-                    .background(colors.canvasObsidian)
-                    .navigationBarsPadding()
-                    .imePadding()
-                    .toastGround(),
-            ) {
-                val activeFailedSend = chatState.lastFailedSendByCascadeId[activeCascadeId]
-                val lastUserStepIdxForBanner = chatState.activeSteps.lastOrNull {
-                    it.type == CortexStepType.USER_INPUT
-                }?.stepIndex
-                val hasInlineFailedBubble = activeFailedSend != null && chatState.activeSteps.any { step ->
-                    step.type == CortexStepType.USER_INPUT && (
-                        step.stepIndex == activeFailedSend.stepIndex ||
-                            (step.stepIndex == lastUserStepIdxForBanner &&
-                                activeFailedSend.message.trim().isNotEmpty() &&
-                                step.userInput?.trim() == activeFailedSend.message.trim())
-                        )
-                }
-                if (chatState.isForkingConversation) {
-                    val progressText = when (chatState.forkProgressTarget) {
-                        ForkConversationTarget.NEW_WORKTREE -> tr(
-                            "Creating a worktree for the forked conversation…",
-                            "正在为分叉对话创建 Worktree…",
-                        )
-                        ForkConversationTarget.NEW_WORKSPACE -> tr(
-                            "Creating a project for the forked conversation…",
-                            "正在为分叉对话创建项目…",
-                        )
-                        else -> tr(
-                            "Creating the forked conversation…",
-                            "正在创建分叉对话…",
-                        )
-                    }
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = style.spacing.screenHorizontal, vertical = 4.dp)
-                            .testTag("chat-fork-progress-banner"),
-                        shape = RoundedCornerShape(12.dp),
-                        color = colors.surfaceCard,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
-                            Text(
-                                text = progressText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.inkReading,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-                }
-                val compatAssessment = remember(
-                    connectionState.activeHost?.version,
-                    connectionState.activeHost?.isOnline,
-                    connectionState.isConnected,
-                    chatState.stepLoadErrorText,
-                    latestAppUpdate,
-                ) {
-                    DesktopVersionCompatibilityEvaluator.evaluate(
-                        serverVersion = connectionState.activeHost?.version,
-                        isHostOffline = !(connectionState.activeHost?.isOnline ?: false) && !connectionState.isConnected,
-                        recentProtocolError = chatState.stepLoadErrorText,
-                        hasAppUpdateAvailable = latestAppUpdate?.isUpdateAvailable == true,
-                        latestAppVersion = latestAppUpdate?.latestVersion,
-                    )
-                }
-                if (!coordinator.isVerificationMode &&
-                    showsVersionBanner(compatAssessment, dismissedCompatKeys, isAgentAsking = pendingWaitingStep != null)
-                ) {
-                    DesktopCompatBanner(
-                        assessment = compatAssessment,
-                        hostName = ComputerWords.label(connectionState.activeHost?.hostname, lang),
-                        lang = LocalAppLanguage.current,
-                        onOpenGuide = { showCompatGuideSheet = true },
-                        onRetry = {
-                            scope.launch { coordinator.reconnectNow() }
-                        },
-                        onDismiss = {
-                            compatAssessment.dismissKey?.let { key ->
-                                dismissedCompatKeys = dismissedCompatKeys + key
-                            }
-                        },
-                        modifier = Modifier.padding(horizontal = style.spacing.screenHorizontal, vertical = 4.dp),
-                    )
-                }
-                if (!chatState.forkWarningText.isNullOrBlank()) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = style.spacing.screenHorizontal, vertical = 4.dp)
-                            .testTag("chat-fork-warning-banner"),
-                        shape = RoundedCornerShape(12.dp),
-                        color = colors.surfaceCard,
-                        border = BorderStroke(1.dp, colors.statusWaiting.copy(alpha = 0.4f)),
-                    ) {
-                        ChatBannerContent(
-                            text = chatState.forkWarningText.orEmpty(),
-                            textColor = colors.inkReading,
-                            mark = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Warning,
-                                    contentDescription = null,
-                                    tint = colors.statusWaiting,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                            },
-                        ) {
-                            ChatBannerCloseButton(
-                                onClick = { coordinator.dismissForkWarning() },
-                                modifier = Modifier.testTag("chat-fork-warning-dismiss"),
-                            )
-                        }
-                    }
-                }
-                // Board 051/054/055: Docked approval card sits ABOVE the live 3-stage composer
-                // (never hides or replaces the composer so users can still inspect, steer, or queue).
-                val waitingForDock = if (!coordinator.isVerificationMode && activePendingDraft == null) {
-                    pendingWaitingStep
-                } else {
-                    null
-                }
-                val dockInteraction = waitingForDock?.effectiveRequestedInteraction
-                val isQuestionGate = dockInteraction?.isQuestion == true
-                val hasDockedApprovalCard = waitingForDock != null && dockInteraction != null && !isQuestionGate
-
-                val hideDuplicateApprovalBanner = hasDockedApprovalCard &&
-                    waitingForDock != null &&
-                    chatState.stepLoadErrorText?.startsWith("Approval failed:") == true &&
-                    chatState.approvalFailureMessage(activeCascadeId, waitingForDock) != null
-                // The line at the end of the conversation says that the computer is away, and what waits to be sent.
-                val saysOnlyWhatTheOfflineLineSays = isOfflineReconnectingTopLevel && activeFailedSend == null &&
-                    StoredErrorWords.saysOnlyThatTheComputerIsAway(chatState.stepLoadErrorText)
-                if (displayItems.isNotEmpty() && !hasInlineFailedBubble && !hideDuplicateApprovalBanner &&
-                    !saysOnlyWhatTheOfflineLineSays && !chatState.stepLoadErrorText.isNullOrBlank()
-                ) {
-                    val hasFailedSend = activeFailedSend != null
-                    val missingSkill = MissingSkill.nameIn(activeFailedSend?.errorMessage)
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = style.spacing.screenHorizontal, vertical = 4.dp)
-                            .testTag("chat-step-load-error-banner"),
-                        shape = RoundedCornerShape(12.dp),
-                        color = colors.surfaceCard,
-                        border = BorderStroke(1.dp, colors.statusError.copy(alpha = 0.35f)),
-                    ) {
-                        ChatBannerContent(
-                            text = missingSkill?.let { UeWords.couldntFind(it, lang) }
-                                ?: StoredErrorWords.line(chatState.stepLoadErrorText, hostNameInSentences, lang, isCloudRelay),
-                            textColor = colors.statusError,
-                            mark = {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.statusError),
-                                )
-                            },
-                        ) {
-                            PocketIonTextActionButton(
-                                text = if (missingSkill != null) UeWords.edit(lang) else UeWords.retry(lang),
-                                onClick = {
-                                    if (missingSkill != null) {
-                                        editFailedSend()
-                                    } else if (hasFailedSend) {
-                                        isAutoScrollPinnedToBottom = true
-                                        userSendScrollNonce += 1
-                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                            try {
-                                                val outcome = coordinator.retryLastFailedMessage(activeCascadeId)
-                                                if (outcome?.dispatchedLive == true && !outcome.endedByDeliveryCheck) {
-                                                    onRetryLoadSteps()
-                                                }
-                                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                                throw e
-                                            } catch (_: Throwable) {
-                                                // Error state is already surfaced via chatStore.stepLoadErrorText
-                                            }
-                                        }
-                                    } else {
-                                        coordinator.chatStore.clearStepLoadError()
-                                        onRetryLoadSteps()
-                                    }
-                                },
-                                horizontalPadding = style.spacing.s8,
-                                modifier = Modifier.testTag(
-                                    if (missingSkill != null) "chat-inline-error-edit" else "chat-inline-error-retry",
-                                ),
-                            )
-                            ChatBannerCloseButton(
-                                onClick = {
-                                    if (hasFailedSend) {
-                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                            try {
-                                                val removedDraft = coordinator.dismissFailedSend(activeCascadeId)
-                                                if (removedDraft) {
-                                                    onBack()
-                                                }
-                                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                                throw e
-                                            } catch (_: Throwable) {
-                                                coordinator.chatStore.clearStepLoadError()
-                                            }
-                                        }
-                                    } else {
-                                        coordinator.chatStore.clearStepLoadError()
-                                    }
-                                },
-                                modifier = Modifier.testTag("chat-inline-error-dismiss"),
-                            )
-                        }
-                    }
-                }
-
-                val voiceContextHint = remember(
-                    localDraftText,
-                    lastQuestions,
-                    activeSummary?.title,
-                ) {
-                    buildList {
-                        localDraftText.trim().takeIf { it.isNotEmpty() }?.let(::add)
-                        addAll(lastQuestions)
-                        activeSummary?.title?.trim()
-                            ?.takeIf { it.isNotEmpty() && it != "New Conversation" }
-                            ?.let(::add)
-                    }.joinToString(" ").ifBlank { null }
-                }
-
-
-                val pendingAskQueueCountLabel = if (pendingWaitingCount > 1) {
-                    tr("1 of $pendingWaitingCount", "1 / $pendingWaitingCount")
-                } else {
-                    null
-                }
-
-                val questionPicks = remember(waitingForDock?.waitingInteractionKey) { QuestionPicks() }
-                if (waitingForDock != null && dockInteraction != null && isQuestionGate && !isChatAutocompleteVisible) {
-                    DockedAgentQuestionPanel(
-                        step = waitingForDock,
-                        requested = dockInteraction,
-                        structuredSteps = chatState.structuredQuestions,
-                        onSubmit = { decision ->
-                            keyboardController?.hide()
-                            focusManager.clearFocus()
-                            dispatchWaitingInteractionDecision(
-                                step = waitingForDock,
-                                decision = decision,
-                            )
-                        },
-                        picks = questionPicks,
-                        queueCountLabel = pendingAskQueueCountLabel,
-                        isSubmitting = chatState.isSubmittingApproval(activeCascadeId, waitingForDock),
-                        failureMessage = chatState.approvalFailureMessage(activeCascadeId, waitingForDock)
-                            ?.let { StoredErrorWords.unanswered(it, hostNameInSentences, lang, isCloudRelay) },
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .padding(start = style.spacing.screenHorizontal, end = style.spacing.screenHorizontal, top = 8.dp, bottom = style.spacing.s16),
-                    )
-                }
-
-                // Draft Project & Target Device Selector Bar (step aside while @ or / list is open)
-                if (unsentPage != null && !isChatAutocompleteVisible) {
-                    DraftTargetSelectorBar(
-                        draft = unsentPage,
-                        selectableProjects = draftSelectableProjects,
-                        pairedLocalHosts = pairedLocalHosts,
-                        hostName = computerLabel,
-                        pickedHostStatus = unsentPageHostStatus(),
-                        hostStatus = { host -> shownHostStatus(AgentsHostFilterScope.LocalHost(host.instanceId, host.hostname)) },
-                        onSelectProject = { slug -> coordinator.updatePendingDraftProject(slug) },
-                        onSelectHost = { host -> coordinator.updatePendingDraftHost(host.instanceId, host.hostname) },
-                        // The pills are 32dp in a 48dp touch target: their 8dp above and below are in it.
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = style.spacing.screenHorizontal),
-                    )
-                }
-
-                // Above the composer. Suggestions stand in its place while they are open, right above what you type.
-                val showsApproval = hasDockedApprovalCard && !isChatAutocompleteVisible
-                if (showsApproval && activeCascadeId in pendingApprovalChecks) {
-                    val health by coordinator.hostSyncHealthFlow.collectAsStateWithLifecycle()
-                    ApprovalCheckButton(
-                        connectionLostText = activeSummary
-                            ?.let { connectionState.displaySyncState(it, health, coordinator.isVerificationMode) }
-                            ?.connectionLostText(lang, connectionState, health[activeSummary.originInstanceUuid], hostNameInSentences),
-                        progress = approvalCheckProgress[activeCascadeId],
-                        lang = lang,
-                        computer = hostNameInSentences,
-                        onCheck = { coordinator.requestApprovalCheck(activeCascadeId) },
-                    )
-                } else if (showsApproval) {
-                    val takeoverStep = waitingForDock!!
-                    val takeoverInteraction = dockInteraction!!
-                    Box(
-                        modifier = Modifier
-                            // The composer is measured first, so the card gets what is left.
-                            .weight(1f, fill = false)
-                            .fillMaxWidth()
-                            .padding(start = style.spacing.screenHorizontal, end = style.spacing.screenHorizontal, top = 8.dp, bottom = style.spacing.s16),
-                    ) {
-                        GenericFallbackInteractionCard(
-                            step = takeoverStep,
-                            requested = takeoverInteraction,
-                            isSubmitting = chatState.isSubmittingApproval(activeCascadeId, takeoverStep),
-                            isDenying = chatState.isSubmittingDenial(activeCascadeId, takeoverStep),
-                            failureMessage = chatState.approvalFailureMessage(activeCascadeId, takeoverStep)
-                                ?.let { StoredErrorWords.unanswered(it, hostNameInSentences, lang, isCloudRelay) },
-                            onResolve = { decision ->
-                                keyboardController?.hide()
-                                focusManager.clearFocus()
-                                dispatchWaitingInteractionDecision(
-                                    step = takeoverStep,
-                                    decision = decision,
-                                )
-                            },
-                            onRejectWithFeedback = { feedback ->
-                                haptics.sent()
-                                keyboardController?.hide()
-                                focusManager.clearFocus()
-                                dispatchWaitingInteractionDecision(
-                                    step = takeoverStep,
-                                    decision = InteractionDecision.Reject,
-                                    denialFeedback = feedback,
-                                )
-                            },
-                            onRefresh = { onRetryLoadSteps() },
-                            onExpandCommandDetail = { preview ->
-                                keyboardController?.hide()
-                                focusManager.clearFocus()
-                                approvalCommandDetailPreview = preview
-                            },
-                            hostLabel = computerLabel,
-                            repoLabel = displayHeaderProject,
-                            worktreeLabel = branchForPopover.ifBlank { null },
-                            isDocked = true,
-                            isRoomLimited = true,
-                            onExpandedChange = { expanded -> isDockedApprovalExpanded = expanded },
-                            pendingAskIndex = 1,
-                            pendingAskTotal = pendingWaitingCount.coerceAtLeast(1),
-                        )
-                    }
-                }
-
-                val isFeedbackDraft = chatState.composerWorkflowCommand.isNullOrBlank() &&
-                    SlashCommandItem.isFeedbackCommand(localDraftText)
-                ChatComposerCard(
-                    draftText = localDraftText,
-                    box = box,
-                    onDraftChange = { updated ->
-                        coordinator.chatStore.setPickedCommands(boxId, box.picked)
-                        localDraftText = updated
-                        hasPendingLocalDraftEdit = true
-                        voiceController.handleUserDraftChanged(updated)
-                        isSlashPopupDismissed = false
-                        isSlashPopupForced = false
-                        isMentionPopupDismissed = false
-                    },
-                    chips = workspaceState.attachedComposerChips,
-                    onRemoveChip = { coordinator.workspaceStore.removeComposerChip(it) },
-                    onAddPastedTextChip = { coordinator.workspaceStore.addComposerChip(it) },
-                    onOpenPastedText = { activeComposerPastedTextChip = it },
-                    workflowCommand = chatState.composerWorkflowCommand,
-                    onRemoveCommand = { command ->
-                        if (command == chatState.composerWorkflowCommand) coordinator.chatStore.setComposerWorkflowCommand(null)
-                        localDraftText = box.draftWithout(command)
-                        hasPendingLocalDraftEdit = true
-                    },
-                    // A question is answered in words, files alone are no answer.
-                    isSendBlocked = (isUnsentPageSendBlocked && !isFeedbackDraft) ||
-                        (isQuestionGate && workspaceState.attachedComposerChips.isNotEmpty() &&
-                            localDraftText.isBlank() && chatState.composerWorkflowCommand.isNullOrBlank()),
-                    isHostOffline = isHeaderHostOffline && (isNoInternetTopLevel || isOfflinePairedTopLevel),
-                    permissionPreset = activePermissionPreset,
-                    modelPillParts = modelPillParts,
-                    voiceController = voiceController,
-                    voiceContextHint = voiceContextHint,
-                    isCascadeStreaming = isCascadeStreamingForDisplay,
-                    isMidTurnStreaming = isMidTurnStreamingForDisplay && !isFeedbackDraft,
-                    isWaitingForApproval = hasDockedApprovalCard,
-                    isWaitingForQuestion = waitingForDock != null && dockInteraction != null && isQuestionGate,
-                    canStopWaiting = pendingWaitingStep != null &&
-                        !isHeaderHostOffline &&
-                        !coordinator.isTurnManuallyCancelled(activeCascadeId),
-                    isExistingChat = displayItems.isNotEmpty() || chatState.activeSteps.isNotEmpty(),
-                    isEditingQueuedMessage = activeEditingQueuedId != null,
-                    onCancelQueuedEdit = { cancelEditingQueued() },
-                    onConfirmQueuedEdit = { confirmEditingQueued() },
-                    onAddContext = onOpenAddContext,
-                    onOpenModelAndMode = onOpenModelAndMode,
-                    onOpenVoice = {
-                        voiceController.toggleRecording(
-                            existingDraft = localDraftText,
-                            appLanguage = lang,
-                            contextTextHint = voiceContextHint,
-                        ) { updated ->
-                            localDraftText = updated
-                            coordinator.chatStore.setDraftInputText(updated)
-                        }
-                    },
-                    onStop = {
-                        voiceController.stopRecording()
-                        effectiveSendScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                            coordinator.stopConversation(
-                                cascadeId = activeCascadeId,
-                                instanceUuidOverride = activeSummary?.originInstanceUuid,
-                            )
-                        }
-                    },
-                    onSendWithStrategy = { overrideStrategy ->
-                        submitComposerDraft(overrideStrategy)
-                    },
-                    onSelectHighlightedAutocomplete = {
-                        chatAutocompleteActionHolder.selectHighlighted?.invoke() == true
-                    },
-                    onInputFocusChanged = { isComposerInputFocused.value = it },
-                    modifier = Modifier.padding(start = style.spacing.screenHorizontal, end = style.spacing.screenHorizontal, top = 0.dp, bottom = 8.dp),
-                )
-            }
-        },
-    ) { innerPadding ->
-        var anchoredTopItemId by remember(activeCascadeId) { mutableStateOf(returnPlace?.topItemId) }
-        var anchoredHiddenPrefixCount by remember(activeCascadeId) { mutableIntStateOf(returnPlace?.hiddenPrefixCount ?: 0) }
-        var lastTotalDisplayItemCount by remember(activeCascadeId) { mutableIntStateOf(returnPlace?.totalItemCount ?: 0) }
-        var isPreparingLocalBatch by remember(activeCascadeId) { mutableStateOf(false) }
-        var localExpandStartedAtMs by remember(activeCascadeId) { mutableStateOf<Long?>(null) }
-        var isLocalExpandDelayElapsed by remember(activeCascadeId) { mutableStateOf(false) }
-        var localExpandDelayTimerJob by remember(activeCascadeId) { mutableStateOf<Job?>(null) }
-        val localExpandDelayTracker = remember(activeCascadeId) { ChatLocalExpandDelayTracker() }
-        var isLoadingEarlierServerHistory by remember(activeCascadeId) { mutableStateOf(false) }
-        var isSilentIdlePreloadingEarlierHistory by remember(activeCascadeId) { mutableStateOf(false) }
-        var wasPromotedFromSilentPrefetch by remember(activeCascadeId) { mutableStateOf(false) }
-        var activeRemoteRequestRange by remember(activeCascadeId) { mutableStateOf<StepInterval?>(null) }
-        var isExplicitRemoteRevealPending by remember(activeCascadeId) { mutableStateOf(false) }
-        LaunchedEffect(isExplicitRemoteRevealPending) {
-            chatScrollGate.setExplicitRevealPending(isExplicitRemoteRevealPending)
-        }
-        var failedEarlierServerHistoryBeforeStepIndex by remember(activeCascadeId) { mutableStateOf<Int?>(null) }
-        var earlierServerHistoryErrorMessage by remember(activeCascadeId) { mutableStateOf<String?>(null) }
-        var hasConfirmedReachedEarliestInSession by remember(activeCascadeId) { mutableStateOf(false) }
-        var isPullRefreshing by remember(activeCascadeId) { mutableStateOf(false) }
-        var isTimelineContentScrollable by remember(activeCascadeId) { mutableStateOf(true) }
-        val processOnlyInitialBackfillAttemptedScopes = remember { mutableSetOf<ChatRemotePagingScopeKey>() }
-        var hasSettledInitialScroll by remember(activeCascadeId) { mutableStateOf(false) }
-        val summaryBgTaskCount = activeSummary?.effectiveRunningBackgroundTaskCount ?: 0
-        val commandProbe = remember(chatState.activeSteps, hasSettledInitialScroll, summaryBgTaskCount) {
-            if (!hasSettledInitialScroll) {
-                null
-            } else {
-                chatState.activeSteps.takeLast(50).lastOrNull {
-                    it.runCommand != null && (it.status == CortexStepStatus.IN_PROGRESS || it.status == CortexStepStatus.PENDING)
-                }?.id ?: if (summaryBgTaskCount > 0) "summary-bg-$summaryBgTaskCount" else null
-            }
-        }
-        var probedRunningTaskCount by remember(activeCascadeId, activeSummary?.originInstanceUuid) { mutableIntStateOf(0) }
-        LaunchedEffect(activeCascadeId, activeSummary?.originInstanceUuid, activeSummary?.isCloud, commandProbe, isCascadeStreaming) {
-            probedRunningTaskCount = 0
-            if (commandProbe != null && activeSummary?.isCloud == false && !coordinator.isVerificationMode &&
-                activeSummary.cascadeId == activeCascadeId) {
-                kotlinx.coroutines.delay(600)
-                try {
-                    probedRunningTaskCount = coordinator.connectionStore.activeClient()
-                        ?.listRunningTasks(activeCascadeId, activeSummary.originInstanceUuid)?.size ?: 0
-                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    // Preserve normal command rows if this optional host read fails.
-                    probedRunningTaskCount = 0
-                }
-            }
-        }
-        val runningTaskCount = maxOf(summaryBgTaskCount, probedRunningTaskCount)
-        var hasExploredHistoryInSession by remember(activeCascadeId) { mutableStateOf(false) }
-        var boundedWindowFirstVisibleDisplayIndex by remember(activeCascadeId) {
-            mutableIntStateOf(returnPlace?.windowDisplayIndex ?: 0)
-        }
-        var confirmedStepTrackState by remember(activeCascadeId) { mutableStateOf(ConfirmedStepTrackState()) }
-        var manualDataVersionOffset by remember(activeCascadeId) { mutableLongStateOf(0L) }
-        val conversationDataVersion = confirmedStepTrackState.dataVersion + manualDataVersionOffset
-        var olderMessagesLoadNonce by remember(activeCascadeId) { mutableIntStateOf(0) }
-        var activeSpeculativePrefetchJob by remember(activeCascadeId) { mutableStateOf<Job?>(null) }
-        var activeSpeculativePrefetchToken by remember(activeCascadeId) { mutableLongStateOf(0L) }
-        var activeExplicitEarlierPageJob by remember(activeCascadeId) { mutableStateOf<Job?>(null) }
-        var activeExplicitEarlierPageToken by remember(activeCascadeId) { mutableLongStateOf(0L) }
-        val lastValidProjectionCache = remember { ChatLastValidProjectionCache() }
-        val pullRefreshState = rememberPullToRefreshState()
-
-        val chatContext = LocalContext.current
-        val chatDensity = LocalDensity.current.density.coerceAtLeast(1f)
-        val lifecycleOwner = LocalLifecycleOwner.current
-        val powerStateProvider = remember(chatContext) { AndroidPowerStateProvider(chatContext) }
-        val viewportScrollTracker = remember(activeCascadeId) { ChatViewportScrollTracker() }
-        val remoteLatencyTracker = remember { ChatRemotePrepLatencyTracker() }
-        val remoteRelayTracker = remember(activeCascadeId) { ChatRemoteRelaySessionTracker() }
-        val pagingInstrumentation = remember(activeCascadeId) { ChatHistoryPagingInstrumentation() }
-        var isAppInForeground by remember { mutableStateOf(true) }
-        var latestQuantizedSignal by remember(activeCascadeId) { mutableStateOf<ChatQuantizedViewportSignal?>(null) }
-        var wasInLocalTriggerZone by remember(activeCascadeId) { mutableStateOf(false) }
-        var pendingCommitAnchor by remember(activeCascadeId) { mutableStateOf<ChatCommitTimeAnchor?>(null) }
-        var pendingCommitTriggerTopDistanceDp by remember(activeCascadeId) { mutableStateOf(0f) }
-        var pendingCommitPrepLatencyMs by remember(activeCascadeId) { mutableStateOf(0.0) }
-        var cachedNetworkBudget by remember {
-            mutableStateOf(NetworkQualityBudget.forTier(NetworkQualityTier.NORMAL_WIFI))
-        }
-        var isSchedulerCircuitBreakerOpen by remember { mutableStateOf(false) }
-
-        DisposableEffect(lifecycleOwner, activeCascadeId) {
-            val observer = LifecycleEventObserver { _, event ->
-                when (event) {
-                    Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> {
-                        isAppInForeground = true
-                    }
-                    Lifecycle.Event.ON_STOP -> {
-                        isAppInForeground = false
-                        if (remoteRelayTracker.inFlightIsSpeculative) {
-                            val cancelledBefore = remoteRelayTracker.inFlightBeforeStepIndex
-                            val cancelledScope = remoteRelayTracker.inFlightScopeKey
-                            activeSpeculativePrefetchToken += 1L
-                            activeSpeculativePrefetchJob?.cancel()
-                            activeSpeculativePrefetchJob = null
-                            coordinator.cancelSpeculativeHistoryPrefetch(activeCascadeId, reason = "app_backgrounded")
-                            isSilentIdlePreloadingEarlierHistory = false
-                            activeRemoteRequestRange = null
-                            if (cancelledBefore != null && cancelledScope != null) {
-                                remoteRelayTracker.completeCancelled(cancelledScope, cancelledBefore)
-                            }
-                            pagingInstrumentation.recordRemotePrefetchCancelled()
-                        }
-                    }
-                    else -> Unit
-                }
-            }
-            lifecycleOwner.lifecycle.addObserver(observer)
-            onDispose {
-                lifecycleOwner.lifecycle.removeObserver(observer)
-                if (remoteRelayTracker.inFlightIsSpeculative) {
-                    activeSpeculativePrefetchToken += 1L
-                    activeSpeculativePrefetchJob?.cancel()
-                    activeSpeculativePrefetchJob = null
-                    coordinator.cancelSpeculativeHistoryPrefetch(activeCascadeId, reason = "screen_disposed")
-                }
-            }
-        }
-
-        val activeStepsSnapshot = chatState.activeSteps
-        val projectionVersionKey = ChatProjectionVersionKey.of(
-            cascadeId = activeCascadeId,
-            dataVersion = conversationDataVersion,
-            timelineRevision = chatState.activeTimelineRevision,
-            steps = activeStepsSnapshot,
-            displayItems = displayItems,
-        )
-        LaunchedEffect(activeCascadeId, projectionVersionKey, pendingOptimisticStepIndices) {
-            confirmedStepTrackState = advanceConfirmedStepTrackState(
-                previous = confirmedStepTrackState,
-                steps = activeStepsSnapshot,
-                pendingOptimisticStepIndices = pendingOptimisticStepIndices,
-            )
-        }
-
-        LaunchedEffect(
-            activeCascadeId,
-            connectionState.isConnected,
-            connectionState.isDeviceNetworkReachable,
-            connectionState.isNetworkExpensive,
-            connectionState.isNetworkConstrained,
-            connectionState.isNetworkingSuspended,
-            connectionState.connectGeneration,
+        CompositionLocalProvider(
+            LocalOpenLongTextViewer provides { presentation ->
+                dialogState.activeLongTextPresentation = presentation
+            },
         ) {
-            cachedNetworkBudget = runCatching { coordinator.currentNetworkBudget() }
-                .getOrElse { NetworkQualityBudget.forTier(NetworkQualityTier.NORMAL_WIFI) }
-            isSchedulerCircuitBreakerOpen = runCatching {
-                coordinator.taskScheduler.diagnosticsSnapshot().hosts.any { it.speculativePreloadPaused }
-            }.getOrDefault(false)
-        }
-
-        val allItemIds = remember(projectionVersionKey) { displayItems.map { it.id } }
-        val tailWindow = remember(
-            allItemIds,
-            anchoredTopItemId,
-            anchoredHiddenPrefixCount,
-            lastTotalDisplayItemCount,
-            coordinator.isVerificationMode,
-            isAutoScrollPinnedToBottom,
-            isExplicitRemoteRevealPending,
-        ) {
-            resolveChatTailWindow(
-                itemIds = allItemIds,
-                anchoredTopItemId = anchoredTopItemId,
-                anchoredHiddenPrefixCount = anchoredHiddenPrefixCount,
-                previousTotalCount = lastTotalDisplayItemCount,
-                pageSize = CHAT_TAIL_WINDOW_DEFAULT_PAGE_SIZE,
-                disableWindowing = coordinator.isVerificationMode,
-                // Newly prefetched speculative remote pages land silently in hiddenPrefixCount
-                // instead of dumping unrequested items; explicit top/retry demand reveals cleanly.
-                revealPrependedPrefix = !isAutoScrollPinnedToBottom && isExplicitRemoteRevealPending,
-                isAutoScrollPinnedToBottom = isAutoScrollPinnedToBottom,
-            )
-        }
-        val isUnderResourcePressure = remember(
-            powerStateProvider,
-            boundedWindowFirstVisibleDisplayIndex,
-            tailWindow.hiddenPrefixCount,
-            isAutoScrollPinnedToBottom,
-        ) {
-            powerStateProvider.isLowPowerModeEnabled ||
-                powerStateProvider.isThermalThrottled ||
-                powerStateProvider.isMemoryUnderPressure
-        }
-        val boundedWindow = remember(
-            displayItems.size,
-            tailWindow.hiddenPrefixCount,
-            boundedWindowFirstVisibleDisplayIndex,
-            isAutoScrollPinnedToBottom,
-            coordinator.isVerificationMode,
-            isUnderResourcePressure,
-        ) {
-            resolveBoundedRenderWindow(
-                totalDisplayItemCount = displayItems.size,
-                hiddenPrefixCount = tailWindow.hiddenPrefixCount,
-                firstVisibleRenderedDisplayIndex = boundedWindowFirstVisibleDisplayIndex,
-                isAutoScrollPinnedToBottom = isAutoScrollPinnedToBottom,
-                disableWindowing = coordinator.isVerificationMode,
-                isUnderResourcePressure = isUnderResourcePressure,
-            )
-        }
-        val hiddenPrefixCount = boundedWindow.hiddenPrefixCount
-        val renderedItems = remember(
-            projectionVersionKey,
-            boundedWindow.visibleStartIndex,
-            boundedWindow.visibleEndIndexExclusive,
-        ) {
-            val start = boundedWindow.visibleStartIndex.coerceIn(0, displayItems.size)
-            val end = boundedWindow.visibleEndIndexExclusive.coerceIn(start, displayItems.size)
-            if (start == 0 && end == displayItems.size) {
-                displayItems
-            } else {
-                displayItems.subList(start, end)
-            }
-        }
-
-        val isUnsentLocalDraft = activePendingDraft != null || coordinator.isUnsentLocalNewConversation(activeCascadeId)
-        val knownHistoryStepCount = activeSummary?.stepCount ?: 0
-        val isHydratedTailSlice = CascadeStep.isHydratedTailSlice(activeStepsSnapshot)
-        val hasServerHydratedPrefix = isHydratedTailSlice || (
-            (activeStepsSnapshot.firstOrNull()?.stepIndex ?: 0) > 0 &&
-                !activeStepsSnapshot.all { it.type == CortexStepType.USER_INPUT } &&
-                activeStepsSnapshot.any { it.hasRenderableChatContent }
-            )
-        val isAwaitingHistoricalPrefix = activePendingDraft == null &&
-            !coordinator.isVerificationMode &&
-            (connectionState.hasPairedBackend || connectionState.isConnected) &&
-            !hasServerHydratedPrefix &&
-            (knownHistoryStepCount > CascadeStep.coveredStepExtent(activeStepsSnapshot) ||
-                (activeStepsSnapshot.firstOrNull()?.stepIndex ?: 0) > 0) &&
-            (activeStepsSnapshot.isEmpty() ||
-                (activeStepsSnapshot.firstOrNull()?.stepIndex ?: 0) > 0 ||
-                (activeStepsSnapshot.all { it.type == CortexStepType.USER_INPUT } &&
-                    !isCascadeStreaming &&
-                    activeCascadeId !in chatState.inFlightSendCascadeIds))
-        val contiguousLocalPrefixStructure = remember(
-            projectionVersionKey,
-            hiddenPrefixCount,
-            chatState.expandedEvidenceGroupIds,
-        ) {
-            computeContiguousHiddenLocalStructure(
-                allSteps = activeStepsSnapshot,
-                displayItems = displayItems,
-                hiddenPrefixCount = hiddenPrefixCount,
-                expandedEvidenceGroupIds = chatState.expandedEvidenceGroupIds,
-                initialExpandedStepLimit = CascadeTimelineRow.DEFAULT_INITIAL_EXPANDED_STEP_LIMIT,
-            )
-        }
-        val contiguousLocalPrefix = contiguousLocalPrefixStructure.toMetrics(
-            estimatedRowHeightDp = viewportScrollTracker.currentEstimatedRowHeightDp,
-        )
-        val hasUnloadedServerHistoryPrefix = activePendingDraft == null &&
-            !coordinator.isVerificationMode &&
-            !isUnsentLocalDraft &&
-            (connectionState.hasPairedBackend || connectionState.isConnected) &&
-            (hasServerHydratedPrefix || contiguousLocalPrefix.hasRemoteGapBeforeContiguousLocal)
-        val activeFirstStepIndex = contiguousLocalPrefix.nextRemoteGapEndExclusive.takeIf { it > 0 }
-            ?: (activeStepsSnapshot.firstOrNull()?.stepIndex ?: 0)
-        val activeEarlierServerHistoryError = if (
-            activeFirstStepIndex > 0 &&
-            failedEarlierServerHistoryBeforeStepIndex == activeFirstStepIndex
-        ) {
-            earlierServerHistoryErrorMessage
-        } else {
-            null
-        }
-        val bodyCompleteness = remember(
-            projectionVersionKey,
-            activeSummary?.status,
-            knownHistoryStepCount,
-            allPendingWaitingSteps,
-            chatState.isLoadingSteps,
-            chatState.isSyncingLatestSteps,
-            activeCascadeId in chatState.inFlightForegroundSyncCascadeIds,
-            isAwaitingHistoricalPrefix,
-            isCascadeStreaming,
-            pendingOptimisticStepIndices,
-        ) {
-            evaluateAndroidChatBodyCompleteness(
-                steps = activeStepsSnapshot,
-                displayItems = displayItems,
-                summaryStatus = activeSummary?.status,
-                knownStepCount = knownHistoryStepCount,
-                pendingWaitingSteps = allPendingWaitingSteps,
-                isLoadingSteps = chatState.isLoadingSteps,
-                isSyncingLatestSteps = chatState.isSyncingLatestSteps,
-                isForegroundSyncInFlight = activeCascadeId in chatState.inFlightForegroundSyncCascadeIds,
-                isAwaitingHistoricalPrefix = isAwaitingHistoricalPrefix,
-                isCascadeStreaming = isCascadeStreaming,
-                pendingOptimisticStepIndices = pendingOptimisticStepIndices,
-            )
-        }
-        val isAtTopBoundaryNow = !isAutoScrollPinnedToBottom &&
-            !isPullRefreshing &&
-            (latestQuantizedSignal?.isAtTopBoundary == true)
-        val hasConfirmedBeginningOfHistory = activeStepsSnapshot.isNotEmpty() &&
-            activeFirstStepIndex == 0 &&
-            !hasUnloadedServerHistoryPrefix &&
-            !isAwaitingHistoricalPrefix &&
-            bodyCompleteness.missingGaps.isEmpty() &&
-            failedEarlierServerHistoryBeforeStepIndex == null &&
-            earlierServerHistoryErrorMessage == null &&
-            (knownHistoryStepCount > 0 ||
-                hasConfirmedReachedEarliestInSession ||
-                (!isHydratedTailSlice && bodyCompleteness.isRemoteCaughtUp && !connectionState.hasPairedBackend))
-        val topPaginationState = resolveHistoryPaginationTopState(
-            hiddenPrefixCount = hiddenPrefixCount,
-            hasUnloadedServerHistoryPrefix = hasUnloadedServerHistoryPrefix,
-            isAtTopBoundary = isAtTopBoundaryNow,
-            isPreparingLocalBatch = isPreparingLocalBatch,
-            localExpandStartedAtMonotonicMs = localExpandStartedAtMs,
-            nowMonotonicMs = SystemClock.elapsedRealtime(),
-            isLocalExpandDelayElapsed = isLocalExpandDelayElapsed,
-            isSilentPrefetchInFlight = isSilentIdlePreloadingEarlierHistory || remoteRelayTracker.isSilentPrefetchInFlight,
-            isExplicitRemoteLoadInFlight = isLoadingEarlierServerHistory || remoteRelayTracker.isExplicitRemoteLoadInFlight,
-            wasPromotedFromSilentPrefetch = wasPromotedFromSilentPrefetch || remoteRelayTracker.wasPromotedFromSilentPrefetch,
-            activeRequestRange = activeRemoteRequestRange ?: remoteRelayTracker.inFlightRange,
-            failedBeforeStepIndex = failedEarlierServerHistoryBeforeStepIndex,
-            errorMessage = activeEarlierServerHistoryError,
-            isNetworkReachable = connectionState.isDeviceNetworkReachable && !connectionState.isNetworkingSuspended,
-            isHostOnline = !connectionState.hasPairedBackend || isActiveSessionHostOnline,
-            oldestLoadedStepIndex = activeFirstStepIndex,
-            knownTotalStepCount = knownHistoryStepCount,
-            hasConfirmedBeginningOfHistory = hasConfirmedBeginningOfHistory,
-            missingGaps = bodyCompleteness.missingGaps,
-            loadedStepsNotEmpty = activeStepsSnapshot.isNotEmpty(),
-            totalDisplayItemCount = displayItems.size,
-            hasExploredHistory = hasExploredHistoryInSession,
-            isVerificationMode = coordinator.isVerificationMode,
-            isAwaitingHistoricalPrefix = isAwaitingHistoricalPrefix,
-            isUnsentLocalDraft = isUnsentLocalDraft,
-        )
-        LaunchedEffect(activeCascadeId, topPaginationState, isUnsentLocalDraft) {
-            if (activeCascadeId.isNotBlank() && !isUnsentLocalDraft) {
-                coordinator.chatStore.setHistoryPaginationTopState(activeCascadeId, topPaginationState)
-            }
-        }
-        val earlierMessagesTimer = remember(activeCascadeId) { EarlierMessagesTimer() }
-        LaunchedEffect(earlierMessagesTimer, topPaginationState.phase) {
-            val isLocal = topPaginationState.phase == HistoryPaginationPhase.LOADING_LOCAL_DELAYED
-            earlierMessagesTimer.follow(topPaginationState.phase, localExpandStartedAtMs.takeIf { isLocal })
-        }
-        val showExplicitLoadEarlierPill = ChatViewportHistory.shouldOfferExplicitLoadEarlierPill(
-            hasUnloadedServerHistoryPrefix = hasUnloadedServerHistoryPrefix,
-            hasReadableBody = bodyCompleteness.hasReadableBody,
-            visibleDisplayItemCount = renderedItems.size,
-            isContentScrollable = isTimelineContentScrollable,
-        )
-        val pullToRefreshPolicy = evaluateChatPullToRefreshPolicy(
-            isVerificationMode = coordinator.isPictureMode,
-            hasPendingDraft = activePendingDraft != null,
-            activeCascadeId = activeCascadeId,
-            isUnsentLocalNewConversation = isUnsentLocalDraft,
-            hasPairedOrConnectedBackend = connectionState.hasPairedBackend || connectionState.isConnected,
-            isLoadingSteps = chatState.isLoadingSteps || isLoadingEarlierServerHistory,
-            hasInFlightStepSync = activeCascadeId in chatState.inFlightForegroundSyncCascadeIds,
-            isLoadingOlderMessages = isPreparingLocalBatch,
-            hiddenPrefixCount = hiddenPrefixCount,
-            isCascadeStreaming = isCascadeStreaming,
-            isConnectingToBackend = !connectionState.isConnected && connectionState.isConnecting,
-            isRefreshingRelayHosts = connectionState.isRefreshingRelayHosts,
-            isPullRefreshing = isPullRefreshing,
-            hasUnloadedPrefixOnShortList = hasUnloadedServerHistoryPrefix &&
-                (!bodyCompleteness.hasReadableBody || !isTimelineContentScrollable),
-        )
-
-        val latestPullToRefreshPolicy by rememberUpdatedState(pullToRefreshPolicy)
-
-        val activeChannelName = connectionState.activeHost?.channel?.name ?: "DIRECT"
-        val activeHostScopeId = activeSummary?.originInstanceUuid?.takeIf { it.isNotBlank() }
-            ?: connectionState.activeHost?.instanceId
-            ?: "default-host"
-        val currentPagingScopeKey = ChatRemotePagingScopeKey(
-            accountKey = connectionState.activeAuthUser,
-            channel = activeChannelName,
-            hostId = activeHostScopeId,
-            cascadeId = activeCascadeId,
-            connectionGeneration = connectionState.connectGeneration,
-            dataVersion = conversationDataVersion,
-        )
-        LaunchedEffect(currentPagingScopeKey) {
-            val didSwitch = remoteRelayTracker.syncScope(currentPagingScopeKey)
-            if (didSwitch) {
-                activeSpeculativePrefetchToken += 1L
-                activeSpeculativePrefetchJob?.cancel()
-                activeSpeculativePrefetchJob = null
-                activeExplicitEarlierPageToken += 1L
-                activeExplicitEarlierPageJob?.cancel()
-                activeExplicitEarlierPageJob = null
-                isLoadingEarlierServerHistory = false
-                isSilentIdlePreloadingEarlierHistory = false
-                wasPromotedFromSilentPrefetch = false
-                activeRemoteRequestRange = null
-                isExplicitRemoteRevealPending = false
-                failedEarlierServerHistoryBeforeStepIndex = null
-                earlierServerHistoryErrorMessage = null
-                hasConfirmedReachedEarliestInSession = false
-                localExpandDelayTimerJob?.cancel()
-                localExpandDelayTimerJob = null
-                localExpandDelayTracker.complete()
-                localExpandStartedAtMs = null
-                isLocalExpandDelayElapsed = false
-            } else {
-                failedEarlierServerHistoryBeforeStepIndex = remoteRelayTracker.failedBoundaryStepIndex
-                earlierServerHistoryErrorMessage = remoteRelayTracker.errorMessage
-            }
-        }
-
-        val latestPagingScopeKey by rememberUpdatedState(currentPagingScopeKey)
-        val latestContiguousLocalPrefix by rememberUpdatedState(contiguousLocalPrefix)
-        val latestHasUnloadedServerPrefix by rememberUpdatedState(hasUnloadedServerHistoryPrefix)
-        val latestIsCascadeStreaming by rememberUpdatedState(isCascadeStreaming)
-        val latestIsAwaitingHistoricalPrefix by rememberUpdatedState(isAwaitingHistoricalPrefix)
-        val latestConnectionState by rememberUpdatedState(connectionState)
-        val latestIsHostOnline by rememberUpdatedState(!connectionState.hasPairedBackend || isActiveSessionHostOnline)
-        val latestActiveSummary by rememberUpdatedState(activeSummary)
-        val latestCachedNetworkBudget by rememberUpdatedState(cachedNetworkBudget)
-        val latestCircuitBreakerOpen by rememberUpdatedState(isSchedulerCircuitBreakerOpen)
-
-        fun requestRemoteHistoryPaging(
-            triggerSource: ChatHistoryPagingTriggerSource,
-            signalOverride: ChatQuantizedViewportSignal? = null,
-            isProgrammaticScroll: Boolean = false,
-            beforeStepIndexOverride: Int? = null,
-            initialRemainingSearchSteps: Int = ChatHistoryPagingConstants.PROCESS_SPAN_SEARCH_BUDGET_STEPS,
-        ) {
-            val scopeKey = latestPagingScopeKey
-            val targetCid = scopeKey.cascadeId
-            if (targetCid.isBlank()) return
-            val signal = signalOverride ?: latestQuantizedSignal ?: ChatQuantizedViewportSignal(
-                viewportHeightDp = 800f,
-                density = chatDensity,
-                distanceToLocalTopDp = 0f,
-                distanceBandIndex = 0,
-                signedUpwardVelocityDpPerSec = 0f,
-                velocityBand = ChatScrollVelocityBand.IDLE,
-                direction = ChatScrollDirection.IDLE,
-                isScrollInProgress = false,
-                isUserDragging = false,
-                isDecelerating = false,
-                estimatedRowHeightDp = viewportScrollTracker.currentEstimatedRowHeightDp,
-                firstVisibleContentRowIndex = 0,
-                firstVisibleContentRowKey = null,
-                firstVisibleContentRowOffsetPx = 0,
-                wasChromeAtIndexZero = false,
-                nearTopEdge = true,
-            )
-            val connNow = latestConnectionState
-            val budgetNow = latestCachedNetworkBudget
-            val prepEstimateMs = remoteLatencyTracker.estimatedPrepTimeMs(
-                channel = scopeKey.channel,
-                hostId = scopeKey.hostId,
-                tier = budgetNow.tier,
-            )
-            val summaryNow = latestActiveSummary
-            val isCloudNow = coordinator.isSummaryCloudRuntime(targetCid, summaryNow)
-            val effectiveContiguousPrefix = if (beforeStepIndexOverride != null) {
-                latestContiguousLocalPrefix.copy(
-                    oldestLoadedStepIndex = beforeStepIndexOverride,
-                    oldestContiguousCachedStepIndex = beforeStepIndexOverride,
-                    hasRemoteGapBeforeContiguousLocal = beforeStepIndexOverride > 0,
-                )
-            } else if (triggerSource != ChatHistoryPagingTriggerSource.EXPLICIT_TOP_OR_RETRY) {
-                val baseGap = latestContiguousLocalPrefix.nextRemoteGapEndExclusive
-                val cachedFloor = if (baseGap > 0) coordinator.cachedContiguousFloorBefore(targetCid, baseGap) else baseGap
-                if (cachedFloor < baseGap) {
-                    latestContiguousLocalPrefix.copy(
-                        oldestContiguousCachedStepIndex = cachedFloor,
-                        hasRemoteGapBeforeContiguousLocal = cachedFloor > 0,
-                    )
-                } else {
-                    latestContiguousLocalPrefix
-                }
-            } else {
-                latestContiguousLocalPrefix
-            }
-            val decision = evaluateUnifiedRemoteHistoryPaging(
-                ChatRemotePagingInput(
-                    scopeKey = scopeKey,
-                    triggerSource = triggerSource,
-                    signal = signal,
-                    contiguousLocalPrefix = effectiveContiguousPrefix,
-                    hasSettledInitialScroll = hasSettledInitialScroll,
-                    hasUnloadedServerHistoryPrefix = latestHasUnloadedServerPrefix,
-                    isAutoScrollPinnedToBottom = isAutoScrollPinnedToBottom,
-                    isProgrammaticScroll = isProgrammaticScroll,
-                    isPullRefreshing = isPullRefreshing,
-                    isAwaitingHistoricalPrefix = latestIsAwaitingHistoricalPrefix,
-                    isCascadeStreaming = latestIsCascadeStreaming,
-                    isCloudSession = isCloudNow,
-                    isVerificationMode = coordinator.isVerificationMode,
-                    isAppInForeground = isAppInForeground,
-                    enableSpeculativePreload = ConnectionPowerPolicy.enableSpeculativePreload,
-                    isNetworkReachable = connNow.isDeviceNetworkReachable,
-                    isNetworkingSuspended = connNow.isNetworkingSuspended,
-                    isHostOnline = latestIsHostOnline,
-                    networkBudget = budgetNow,
-                    isLowPowerMode = powerStateProvider.isLowPowerModeEnabled,
-                    isThermalThrottled = powerStateProvider.isThermalThrottled,
-                    isMemoryUnderPressure = powerStateProvider.isMemoryUnderPressure,
-                    isCircuitBreakerOpen = latestCircuitBreakerOpen,
-                    failedBoundaryStepIndex = remoteRelayTracker.failedBoundaryStepIndex,
-                    hasAlreadyIdlePreloaded = remoteRelayTracker.hasAlreadyIdlePreloaded,
-                    idlePrefetchedPagesCount = remoteRelayTracker.idlePrefetchedPagesCount,
-                    inFlightBeforeStepIndex = remoteRelayTracker.inFlightBeforeStepIndex,
-                    inFlightIsSpeculative = remoteRelayTracker.inFlightIsSpeculative,
-                    inFlightScopeKey = remoteRelayTracker.inFlightScopeKey,
-                    prefetchedAheadPagesCount = remoteRelayTracker.prefetchedAheadPagesCount,
-                    estimatedPrepTimeMs = prepEstimateMs,
-                ),
-            )
-            when (decision.action) {
-                ChatRemotePagingActionKind.NONE -> return
-                ChatRemotePagingActionKind.CANCEL_SPECULATIVE -> {
-                    val cancelledBefore = remoteRelayTracker.inFlightBeforeStepIndex
-                    activeSpeculativePrefetchToken += 1L
-                    activeSpeculativePrefetchJob?.cancel()
-                    activeSpeculativePrefetchJob = null
-                    coordinator.cancelSpeculativeHistoryPrefetch(targetCid, reason = "fast_reversal_cancel")
-                    isSilentIdlePreloadingEarlierHistory = false
-                    activeRemoteRequestRange = null
-                    if (cancelledBefore != null) {
-                        remoteRelayTracker.completeCancelled(scopeKey, cancelledBefore)
-                    }
-                    remoteLatencyTracker.recordCancel(scopeKey.channel, scopeKey.hostId, budgetNow.tier)
-                    pagingInstrumentation.recordRemotePrefetchCancelled()
-                    return
-                }
-                ChatRemotePagingActionKind.ADOPT_IN_FLIGHT_AS_EXPLICIT -> {
-                    remoteRelayTracker.promoteInFlightToExplicit()
-                    // Promote the shared KMP engine's in-flight silent prefetch in place (ZERO duplicate RPC!).
-                    coordinator.promoteInFlightHistoryPrefetch(
-                        cascadeId = targetCid,
-                        beforeStepIndex = decision.beforeStepIndex,
-                        revealOnCompletion = true,
-                    )
-                    // Transfer ownership from speculative slot to explicit slot so later speculative
-                    // cancellations (fast reversal / backgrounding) never abort active user demand.
-                    if (activeSpeculativePrefetchJob != null) {
-                        activeExplicitEarlierPageJob = activeSpeculativePrefetchJob
-                        activeExplicitEarlierPageToken = activeSpeculativePrefetchToken
-                        activeSpeculativePrefetchJob = null
-                    }
-                    isAutoScrollPinnedToBottom = false
-                    isExplicitRemoteRevealPending = true
-                    isLoadingEarlierServerHistory = true
-                    isSilentIdlePreloadingEarlierHistory = false
-                    wasPromotedFromSilentPrefetch = true
-                    activeRemoteRequestRange = decision.targetRange ?: remoteRelayTracker.inFlightRange
-                    failedEarlierServerHistoryBeforeStepIndex = null
-                    earlierServerHistoryErrorMessage = null
-                    hasExploredHistoryInSession = true
-                    pagingInstrumentation.recordRemotePrefetchHit()
-                    return
-                }
-                ChatRemotePagingActionKind.PREFETCH_TO_CACHE,
-                ChatRemotePagingActionKind.EXPLICIT_LOAD -> {
-                    val isSpeculative = decision.action == ChatRemotePagingActionKind.PREFETCH_TO_CACHE
-                    if (isSpeculative && triggerSource == ChatHistoryPagingTriggerSource.SCROLL_PROGRESS &&
-                        !remoteRelayTracker.allowViewportChange(SystemClock.elapsedRealtime())
-                    ) return
-                    var beforeIdx = decision.beforeStepIndex
-                    if (beforeIdx <= 0) return
-                    if (isSpeculative && (
-                            remoteRelayTracker.isBoundaryAlreadySpeculativelyCached(beforeIdx) ||
-                                coordinator.cachedContiguousFloorBefore(targetCid, beforeIdx) < beforeIdx
-                            )
-                    ) {
-                        return
-                    }
-                    if (!isSpeculative && decision.reason == "supersede_incompatible_speculative") {
-                        val supersededBefore = remoteRelayTracker.inFlightBeforeStepIndex
-                        val supersededScope = remoteRelayTracker.inFlightScopeKey
-                        activeSpeculativePrefetchToken += 1L
-                        activeSpeculativePrefetchJob?.cancel()
-                        activeSpeculativePrefetchJob = null
-                        coordinator.cancelSpeculativeHistoryPrefetch(targetCid, reason = "superseded_by_explicit")
-                        isSilentIdlePreloadingEarlierHistory = false
-                        if (supersededBefore != null && supersededScope != null) {
-                            remoteRelayTracker.completeCancelled(supersededScope, supersededBefore)
-                        }
-                    }
-                    val requestToken = maxOf(activeSpeculativePrefetchToken, activeExplicitEarlierPageToken) + 1L
-                    if (isSpeculative) {
-                        activeSpeculativePrefetchToken = requestToken
-                    } else {
-                        activeExplicitEarlierPageToken = requestToken
-                    }
-                    remoteRelayTracker.beginRequest(
-                        scopeKey = scopeKey,
-                        beforeStepIndex = beforeIdx,
-                        isSpeculative = isSpeculative,
-                        fromIdlePreload = triggerSource == ChatHistoryPagingTriggerSource.POST_ENTRY_IDLE,
-                        targetRange = decision.targetRange,
-                    )
-                    activeRemoteRequestRange = decision.targetRange
-                    wasPromotedFromSilentPrefetch = false
-                    if (isSpeculative) {
-                        isSilentIdlePreloadingEarlierHistory = true
-                        pagingInstrumentation.recordRemotePrefetchIssued()
-                    } else {
-                        isAutoScrollPinnedToBottom = false
-                        isExplicitRemoteRevealPending = true
-                        isLoadingEarlierServerHistory = true
-                        failedEarlierServerHistoryBeforeStepIndex = null
-                        earlierServerHistoryErrorMessage = null
-                        hasExploredHistoryInSession = true
-                        pagingInstrumentation.recordTopStallStart(SystemClock.elapsedRealtime())
-                    }
-                    val startedAtMs = SystemClock.elapsedRealtime()
-                    fun isActiveToken(): Boolean =
-                        activeSpeculativePrefetchToken == requestToken || activeExplicitEarlierPageToken == requestToken
-                    val job = scope.launch {
-                        try {
-                            val liveBudget = runCatching { coordinator.currentNetworkBudget() }
-                                .getOrElse { budgetNow }
-                            cachedNetworkBudget = liveBudget
-                            val effectivePageSize = if (powerStateProvider.isLowPowerModeEnabled ||
-                                powerStateProvider.isThermalThrottled ||
-                                powerStateProvider.isMemoryUnderPressure
-                            ) coordinator.recommendedHistoryPageSize().coerceAtLeast(5)
-                            else coordinator.viewportHistoryPageSize(targetCid, beforeIdx, isSpeculative).coerceAtLeast(5)
-                            val authoritativeKnownStepCount = summaryNow?.stepCount ?: 0
-                            var contiguousAfter: Int = if (isSpeculative) {
-                                // Phase 2 cache-only speculative prefetch: writes strictly to KMP range
-                                // cache without mutating `chatState.activeSteps` or dumping unrequested
-                                // rows into a scrolling list.
-                                val sharedTrigger = if (triggerSource == ChatHistoryPagingTriggerSource.POST_ENTRY_IDLE) {
-                                    dev.antigravity.shared.domain.ChatHistoryTriggerSource.POST_ENTRY_IDLE
-                                } else {
-                                    dev.antigravity.shared.domain.ChatHistoryTriggerSource.SCROLL_PROGRESS
-                                }
-                                coordinator.prefetchEarlierHistoryPageToCache(
-                                    cascadeId = targetCid,
-                                    beforeStepIndex = beforeIdx,
-                                    pageSize = effectivePageSize,
-                                    knownStepCount = authoritativeKnownStepCount,
-                                    isCloud = isCloudNow,
-                                    instanceUuidOverride = summaryNow?.originInstanceUuid,
-                                    triggerSource = sharedTrigger,
-                                )
-                                val cachedFloor = coordinator.cachedContiguousFloorBefore(targetCid, beforeIdx)
-                                if (cachedFloor < beforeIdx && remoteRelayTracker.pendingRevealOnExplicitCompletion) {
-                                    // Promoted to explicit demand while in-flight: reveal from 0-RTT range cache now.
-                                    coordinator.revealCachedEarlierHistoryPage(
-                                        cascadeId = targetCid,
-                                        beforeStepIndex = beforeIdx,
-                                        pageSize = effectivePageSize,
-                                        knownStepCount = authoritativeKnownStepCount,
-                                    )
-                                }
-                                cachedFloor
-                            } else {
-                                // Explicit top/retry demand: serves 0-RTT range cache hit if already
-                                // prefetched, promotes any matching in-flight prefetch, or fetches missing range.
-                                val loadedSteps = coordinator.loadEarlierHistoryPage(
-                                    cascadeId = targetCid,
-                                    beforeStepIndex = beforeIdx,
-                                    pageSize = effectivePageSize,
-                                    knownStepCount = authoritativeKnownStepCount,
-                                    isCloud = isCloudNow,
-                                    instanceUuidOverride = summaryNow?.originInstanceUuid,
-                                )
-                                // Inspect commit-time store timeline first; never jump across a non-adjacent gap.
-                                val effectiveSteps = coordinator.chatState.value.stepsByCascadeId[targetCid]
-                                    ?.takeIf { it.isNotEmpty() }
-                                    ?: loadedSteps
-                                resolveContiguousFloorAfterEarlierPage(
-                                    stepsAfterLoad = effectiveSteps,
-                                    beforeStepIndex = beforeIdx,
-                                )
-                            }
-                            var remaining = initialRemainingSearchSteps.coerceAtLeast(1)
-                            for (followUp in 1..ChatHistoryPagingConstants.MAX_PROCESS_SPAN_FOLLOW_UP_PAGES) {
-                                if (activeExplicitEarlierPageToken != requestToken || latestPagingScopeKey != scopeKey ||
-                                    !isAppInForeground || (isAutoScrollPinnedToBottom && isTimelineContentScrollable) || contiguousAfter >= beforeIdx ||
-                                    coordinator.chatState.value.activeCascadeId != targetCid ||
-                                    latestQuantizedSignal?.direction == ChatScrollDirection.DOWNWARD_TOWARD_NEWER
-                                ) break
-                                val start = ChatViewportHistory.processOnlyPrefix(
-                                    coordinator.chatState.value.activeSteps, beforeIdx, remaining,
-                                ) ?: break
-                                if (start != contiguousAfter) break
-                                val size = coordinator.viewportHistoryPageSize(targetCid, start, false).coerceIn(5, remaining - (beforeIdx - start))
-                                if (!isActiveToken() || latestPagingScopeKey != scopeKey) break
-                                remoteRelayTracker.completeSuccess(scopeKey, beforeIdx, start)
-                                remaining -= beforeIdx - start
-                                beforeIdx = start
-                                remoteRelayTracker.beginRequest(scopeKey, beforeIdx, false, false, null)
-                                coordinator.loadEarlierHistoryPage(targetCid, start, size, authoritativeKnownStepCount,
-                                    isCloudNow, summaryNow?.originInstanceUuid)
-                                contiguousAfter = resolveContiguousFloorAfterEarlierPage(coordinator.chatState.value.activeSteps, start)
-                            }
-                            val elapsedMs = (SystemClock.elapsedRealtime() - startedAtMs).coerceAtLeast(1L)
-                            val accepted = remoteRelayTracker.completeSuccess(
-                                requestScopeKey = scopeKey,
-                                beforeStepIndex = beforeIdx,
-                                newOldestContiguousStepIndex = contiguousAfter,
-                            )
-                            var chainNextIdleLead = false
-                            var chainPostExplicitLead = false
-                            if (accepted) {
-                                if (contiguousAfter < beforeIdx) {
-                                    remoteLatencyTracker.recordSuccess(
-                                        channel = scopeKey.channel,
-                                        hostId = scopeKey.hostId,
-                                        tier = liveBudget.tier,
-                                        durationMs = elapsedMs,
-                                    )
-                                    if (contiguousAfter == 0 && isActiveToken()) {
-                                        hasConfirmedReachedEarliestInSession = true
-                                    }
-                                    if (isActiveToken()) {
-                                        isExplicitRemoteRevealPending = remoteRelayTracker.pendingRevealOnExplicitCompletion
-                                        if (triggerSource == ChatHistoryPagingTriggerSource.POST_ENTRY_IDLE &&
-                                            contiguousAfter > 0 &&
-                                            liveBudget.adjacentPagePrefetchDepth >= 2 &&
-                                            remoteRelayTracker.idlePrefetchedPagesCount < 2 &&
-                                            remoteRelayTracker.prefetchedAheadPagesCount < 2 &&
-                                            !latestIsCascadeStreaming &&
-                                            coordinator.chatState.value.activeCascadeId == targetCid
-                                        ) {
-                                            chainNextIdleLead = true
-                                        } else if (!isSpeculative &&
-                                            contiguousAfter > 0 &&
-                                            !isAutoScrollPinnedToBottom &&
-                                            !latestIsCascadeStreaming &&
-                                            liveBudget.adjacentPagePrefetchDepth > 0 &&
-                                            remoteRelayTracker.prefetchedAheadPagesCount == 0 &&
-                                            coordinator.chatState.value.activeCascadeId == targetCid
-                                        ) {
-                                            chainPostExplicitLead = true
-                                        }
-                                    }
-                                } else {
-                                    remoteLatencyTracker.recordFailure(
-                                        channel = scopeKey.channel,
-                                        hostId = scopeKey.hostId,
-                                        tier = liveBudget.tier,
-                                    )
-                                    if (isActiveToken()) {
-                                        isExplicitRemoteRevealPending = false
-                                        remoteRelayTracker.clearExplicitRevealLatch()
-                                    }
-                                }
-                                if (isActiveToken()) {
-                                    failedEarlierServerHistoryBeforeStepIndex = remoteRelayTracker.failedBoundaryStepIndex
-                                    earlierServerHistoryErrorMessage = remoteRelayTracker.errorMessage
-                                }
-                            } else if (isActiveToken()) {
-                                isExplicitRemoteRevealPending = false
-                                remoteRelayTracker.clearExplicitRevealLatch()
-                            }
-                            if (chainNextIdleLead || chainPostExplicitLead) {
-                                val nextTrigger = if (chainNextIdleLead) {
-                                    ChatHistoryPagingTriggerSource.POST_ENTRY_IDLE
-                                } else {
-                                    ChatHistoryPagingTriggerSource.SCROLL_PROGRESS
-                                }
-                                scope.launch {
-                                    kotlinx.coroutines.yield()
-                                    if (latestPagingScopeKey == scopeKey &&
-                                        isAppInForeground &&
-                                        !latestIsCascadeStreaming &&
-                                        coordinator.chatState.value.activeCascadeId == targetCid
-                                    ) {
-                                        requestRemoteHistoryPaging(triggerSource = nextTrigger)
-                                    }
-                                }
-                            }
-                        } catch (e: CancellationException) {
-                            remoteRelayTracker.completeCancelled(scopeKey, beforeIdx)
-                            remoteLatencyTracker.recordCancel(scopeKey.channel, scopeKey.hostId, budgetNow.tier)
-                            if (activeExplicitEarlierPageToken == requestToken) {
-                                isExplicitRemoteRevealPending = false
-                            }
-                            throw e
-                        } catch (t: Throwable) {
-                            val formatted = dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
-                                .formatUserFacingRpcError(t)
-                                .takeIf { it.isNotBlank() }
-                                ?: "Failed to load earlier messages"
-                            remoteLatencyTracker.recordFailure(scopeKey.channel, scopeKey.hostId, budgetNow.tier)
-                            val accepted = remoteRelayTracker.completeFailure(
-                                requestScopeKey = scopeKey,
-                                beforeStepIndex = beforeIdx,
-                                formattedError = formatted,
-                            )
-                            if (isActiveToken()) {
-                                if (activeExplicitEarlierPageToken == requestToken) {
-                                    isExplicitRemoteRevealPending = false
-                                }
-                                if (accepted) {
-                                    failedEarlierServerHistoryBeforeStepIndex = remoteRelayTracker.failedBoundaryStepIndex
-                                    earlierServerHistoryErrorMessage = remoteRelayTracker.errorMessage
-                                }
-                            }
-                        } finally {
-                            if (activeSpeculativePrefetchToken == requestToken) {
-                                isSilentIdlePreloadingEarlierHistory = false
-                                activeSpeculativePrefetchJob = null
-                            }
-                            if (activeExplicitEarlierPageToken == requestToken) {
-                                isLoadingEarlierServerHistory = false
-                                wasPromotedFromSilentPrefetch = false
-                                pagingInstrumentation.recordTopStallEnd(SystemClock.elapsedRealtime())
-                                activeExplicitEarlierPageJob = null
-                            }
-                            if (activeSpeculativePrefetchToken == requestToken || activeExplicitEarlierPageToken == requestToken) {
-                                activeRemoteRequestRange = remoteRelayTracker.inFlightRange
-                            }
-                        }
-                    }
-                    if (isSpeculative) {
-                        activeSpeculativePrefetchJob = job
-                    } else {
-                        activeExplicitEarlierPageJob = job
-                    }
-                }
-            }
-        }
-
-        fun triggerPullRefresh() {
-            if (!latestPullToRefreshPolicy.canStartRefresh) return
-            remoteRelayTracker.clearFailureBoundary()
-            failedEarlierServerHistoryBeforeStepIndex = null
-            earlierServerHistoryErrorMessage = null
-            manualDataVersionOffset += 1L
-            scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                isPullRefreshing = true
-                try {
-                    coordinator.refreshConversationFromPull(activeCascadeId)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                    // Sync errors are surfaced via chatStore.stepLoadErrorText.
-                } finally {
-                    isPullRefreshing = false
-                }
-            }
-        }
-
-        // Strict state isolation (Item 1 & 9): initial load (`isLoadingInitialChat`) and latest
-        // message sync (`isSyncingLatestSteps`) drive the floating pill independently from earlier
-        // history pagination (`topPaginationState`), which renders exclusively in the constant-height
-        // top status slot.
-        val floatingPillKind = resolveAndroidChatFloatingPillKind(
-            isPullRefreshing = isPullRefreshing,
-            isOfflineReconnectingTopLevel = isOfflineReconnectingTopLevel,
-            hasPendingDraft = activePendingDraft != null,
-            isVerificationMode = coordinator.isVerificationMode,
-            isUnsentLocalDraft = isUnsentLocalDraft,
-            hasPairedOrConnectedBackend = connectionState.hasPairedBackend || connectionState.isConnected,
-            isConnected = connectionState.isConnected,
-            isConnecting = connectionState.isConnecting,
-            isLoadingInitialChat = chatState.isLoadingInitialChat,
-            isSyncingLatestSteps = chatState.isSyncingLatestSteps,
-            isCascadeStreaming = isCascadeStreaming,
-            hasPendingWaitingStep = pendingWaitingStep != null,
-            hasDisplayItems = displayItems.isNotEmpty(),
-            isAwaitingHistoricalPrefix = isAwaitingHistoricalPrefix,
-            isSendingActiveMessage = activeCascadeId in chatState.inFlightSendCascadeIds,
-        )
-        val chatLoadRetry = rememberChatLoadRetry(coordinator.chatState, activeCascadeId)
-        val chatLoadProblem = chatLoadRetry.retried ?: chatState.stepLoadErrorText
-            ?.takeIf { it.isNotBlank() }
-            ?.let { ChatLoadProblem(failure = chatState.stepLoadFailure, text = it) }
-        // While the card is tried again its button shows that, and nothing else does.
-        val isShowingHistoryLoadPill = floatingPillKind != AndroidChatFloatingPillKind.NONE &&
-            chatLoadRetry.retried == null
-        // Without messages the page itself waits, with grey bars. One loader is enough.
-        val shownPillKind = floatingPillKind.takeIf {
-            displayItems.isNotEmpty() &&
-                chatLoadRetry.retried == null &&
-                it != AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION
-        } ?: AndroidChatFloatingPillKind.NONE
-        val pillWait = rememberPocketIonLoadingState(
-            isLoading = shownPillKind != AndroidChatFloatingPillKind.NONE,
-            of = activeCascadeId,
-        )
-        // It stays a moment after the wait, and fades out with what it said.
-        var pillKind by remember(activeCascadeId) { mutableStateOf(shownPillKind) }
-        var pillPhase by remember(activeCascadeId) { mutableStateOf(LoadingPhase.NOTHING) }
-        if (shownPillKind != AndroidChatFloatingPillKind.NONE) pillKind = shownPillKind
-        if (pillWait.isShowing) pillPhase = pillWait.phase
-
-        KeyboardFriendlyBox(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .pullToRefresh(
-                    isRefreshing = isPullRefreshing,
-                    state = pullRefreshState,
-                    enabled = pullToRefreshPolicy.isRefreshControlEnabled,
-                    onRefresh = ::triggerPullRefresh,
-                )
-                .testTag("chat-pull-refresh"),
-        ) { chatCanvasHeightPx ->
-            val isNoInternet = isNoInternetTopLevel
-            val isBrandNewEmpty = isBrandNewEmptyTopLevel
-            val activeFailedSend = chatState.lastFailedSendByCascadeId[activeCascadeId]
-            val timeoutSince = chatState.stepReadTimeoutSinceMs
-            val delayedRead by produceState(false, activeCascadeId, timeoutSince) {
-                value = false
-                if (timeoutSince != null) {
-                    delay((UeSpec.Wait.WAY_OUT - (System.currentTimeMillis() - timeoutSince)).coerceIn(0L, UeSpec.Wait.WAY_OUT))
-                    value = true
-                }
-            }
-            val isOfflineReconnecting = isOfflineReconnectingTopLevel ||
-                (delayedRead && timeoutSince != null && displayItems.isNotEmpty() && activeFailedSend == null)
-
-            val chatSlashMatches by remember(
-                activeCascadeId,
-                isSlashPopupDismissed,
-                isSlashPopupForced,
-                resolvedIsCloud,
-                isBrandNewEmpty,
-                settingsState.customizations,
-                settingsState.hasLiveCustomizationsCatalog,
-                settingsState.liveSlashCommands,
-                connectionState.hasPairedBackend,
-                connectionState.isConnected,
-            ) {
-                derivedStateOf {
-                    if (isSlashPopupDismissed) {
-                        emptyList<SlashCommandItem>()
-                    } else {
-                        coordinator.filteredSlashCommands(
-                            draft = if (isSlashPopupForced) "/" else localDraftText,
-                            isRemoteAgent = resolvedIsCloud,
-                            isNewConversation = isBrandNewEmpty,
-                        )
-                    }
-                }
-            }
-
-            // Stays open while a `/query` is typed on, also when nothing matches it.
-            val chatSlashQuery by remember(activeCascadeId) {
-                derivedStateOf {
-                    if (isSlashPopupForced) "" else SlashCommandItem.activeSlashContext(localDraftText)?.query.orEmpty()
-                }
-            }
-            val isChatSlashPopupOpen = !isSlashPopupDismissed &&
-                (chatSlashMatches.isNotEmpty() || chatSlashQuery.isNotEmpty())
-
-            val chatMentionContext by remember(activeCascadeId, isMentionPopupDismissed, isChatSlashPopupOpen) {
-                derivedStateOf {
-                    if (isMentionPopupDismissed || isChatSlashPopupOpen) {
-                        null
-                    } else {
-                        dev.antigravity.shared.model.MentionContextEngine.activeMentionContext(localDraftText)
-                    }
-                }
-            }
-            val isChatAutocompleteOpen = isChatSlashPopupOpen || chatMentionContext != null
-            LaunchedEffect(isChatAutocompleteOpen) {
-                isChatAutocompleteVisible = isChatAutocompleteOpen
-                if (isChatAutocompleteOpen) {
-                    // The request steps aside and comes back closed.
-                    isDockedApprovalExpanded = false
-                } else {
-                    chatAutocompleteActionHolder.selectHighlighted = null
-                }
-            }
-
-            var hadEmptyCanvasBeforeContent by remember(activeCascadeId) {
-                mutableStateOf(displayItems.isEmpty())
-            }
-            val readStepsAgain: () -> Unit = {
-                coordinator.chatStore.clearStepLoadError()
-                onRetryLoadSteps()
-            }
-            val offlineRetry = rememberPageRetry(coordinator, activeCascadeId)
-            val isOfflineCardShown = displayItems.isEmpty() && (isOfflineReconnecting || offlineRetry.isRunning)
-            val firstLoad = rememberPocketIonLoadingState(
-                isLoading = displayItems.isEmpty() &&
-                    unsentPage == null &&
-                    isShowingHistoryLoadPill &&
-                    chatLoadProblem == null &&
-                    !isOfflineCardShown,
-                of = activeCascadeId,
-            )
-            Box(
+            val topBarHeight = remember { mutableIntStateOf(0) }
+            Scaffold(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(
-                        if (firstLoad.isComingIn) {
-                            Modifier.graphicsLayer { alpha = firstLoad.contentAlpha }
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .antigravityDismissKeyboardOnTap(enabled = !isChatAutocompleteOpen),
-            ) {
-            // Steps that show nothing don't make it a written one.
-            val isUnwrittenConversation = unsentPage == null &&
-                !coordinator.isVerificationMode &&
-                !isShowingHistoryLoadPill &&
-                !isOfflineReconnecting &&
-                activeFailedSend == null &&
-                chatLoadProblem == null &&
-                (activeSummary?.stepCount ?: 0) == 0 &&
-                (isBrandNewEmpty || !(connectionState.hasPairedBackend || connectionState.isConnected))
-            val newPageMiddle = when {
-                displayItems.isNotEmpty() -> null
-                unsentPage != null -> {
-                    val status = unsentPageHostStatus()
-                    NewPageMiddle.of(
-                        draft = unsentPage,
-                        isComputerOffline = status.state == HostShown.OFFLINE,
-                        hasInternet = status.reason != HostStatusReason.NO_NETWORK,
-                        computerName = hostNameInSentences,
-                        computers = pairedLocalHosts.size,
-                    )
-                }
-                isUnwrittenConversation -> NewPageMiddle.Conversation
-                else -> null
-            }
-            if (newPageMiddle != null) {
-                // NewConversationLayer below, which can outlast this place while it fades.
-            } else if (firstLoad.isWaiting && displayItems.isEmpty()) {
-                // ChatFirstLoadBars below.
-            } else if (displayItems.isEmpty() && activeFailedSend != null && !isShowingHistoryLoadPill) {
-                val missingSkill = MissingSkill.nameIn(activeFailedSend.errorMessage)
-                val trimmedReason = missingSkill?.let { UeWords.couldntFind(it, lang) }
-                    ?: StoredErrorWords.why(activeFailedSend.errorMessage, hostNameInSentences, lang, isCloudRelay).orEmpty()
-                val retrySuffix = if (activeFailedSend.attemptCount > 0) {
-                    tr(
-                        " (retried ${activeFailedSend.attemptCount}×)",
-                        "（已重试 ${activeFailedSend.attemptCount} 次）",
-                    )
-                } else {
-                    ""
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = style.spacing.screenHorizontal, vertical = 16.dp),
-                    contentAlignment = Alignment.TopCenter,
-                ) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp)
-                            .testTag("chat-empty-failed-send-card"),
-                        shape = RoundedCornerShape(style.radii.card),
-                        color = colors.surfaceErrorCardTint.compositeOver(colors.surfaceCard),
-                        border = BorderStroke(1.dp, colors.borderErrorCard),
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(20.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.statusError),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PriorityHigh,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(13.dp),
-                                    )
-                                }
-                                Text(
-                                    text = UeWords.couldntSend(lang) + retrySuffix,
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.inkReading,
-                                )
-                            }
-                            if (activeFailedSend.message.isNotBlank()) {
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = colors.surfaceElevated,
-                                ) {
-                                    Text(
-                                        text = activeFailedSend.message,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = colors.inkReading,
-                                        maxLines = 4,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(10.dp),
-                                    )
-                                }
-                            }
-                            if (trimmedReason.isNotEmpty()) {
-                                Text(
-                                    text = trimmedReason,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.statusError,
-                                )
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                val retryFailedSend: () -> Unit = {
-                                    isAutoScrollPinnedToBottom = true
-                                    userSendScrollNonce += 1
-                                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                        try {
-                                            val outcome = coordinator.retryLastFailedMessage(activeCascadeId)
-                                            if (outcome?.dispatchedLive == true && !outcome.endedByDeliveryCheck) {
-                                                onRetryLoadSteps()
-                                            }
-                                        } catch (e: kotlinx.coroutines.CancellationException) {
-                                            throw e
-                                        } catch (_: Throwable) {
-                                            // Surfaced via chatStore.stepLoadErrorText
-                                        }
-                                    }
-                                }
-                                PocketIonSecondaryButton(
-                                    text = if (missingSkill != null) UeWords.edit(lang) else UeWords.retry(lang),
-                                    onClick = if (missingSkill != null) editFailedSend else retryFailedSend,
-                                    size = PocketIonButtonSize.SMALL_40,
-                                    leadingIcon = if (missingSkill != null) LineGlyphs.Edit else Icons.Rounded.Refresh,
-                                    containerColor = colors.tonalFillOnCard,
-                                    modifier = Modifier.testTag(
-                                        if (missingSkill != null) "btn-empty-failed-edit" else "btn-empty-failed-retry",
-                                    ),
-                                )
-                                PocketIonDestructiveButton(
-                                    text = UeWords.delete(LocalAppLanguage.current),
-                                    onClick = {
-                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                            try {
-                                                val removedDraft = coordinator.dismissFailedSend(activeCascadeId)
-                                                if (removedDraft) {
-                                                    onBack()
-                                                }
-                                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                                throw e
-                                            } catch (_: Throwable) {
-                                                // Best-effort cleanup
-                                            }
-                                        }
-                                    },
-                                    size = PocketIonButtonSize.SMALL_40,
-                                    textOnly = true,
-                                    modifier = Modifier.testTag("btn-empty-failed-dismiss"),
-                                )
-                            }
-                        }
-                    }
-                }
-            } else if (isOfflineCardShown) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = style.spacing.screenHorizontal, vertical = style.spacing.s16),
-                    contentAlignment = Alignment.TopCenter,
-                ) {
-                    ChatOfflineCard(
+                    .background(colors.canvasObsidian),
+                containerColor = colors.canvasObsidian,
+                topBar = {
+                    ChatTopBarSection(
+                        coordinator = coordinator,
+                        headerTitle = headerTitle,
+                        rawTitle = rawTitle,
+                        hasUnsentPage = unsentPage != null,
+                        headerSubtitle = headerSubtitle,
+                        displayHeaderProject = displayHeaderProject,
                         computerName = computerName,
-                        isNoInternet = isNoInternet,
-                        failure = connectionState.failureWithoutClient,
-                        isTryingAgain = offlineRetry.isRunning,
-                        onRetry = {
-                            val computer = connectionState.awaitedComputer(
-                                name = computerName,
-                                isOnline = isActiveSessionHostOnline && !isNoInternet,
-                                isVerification = coordinator.isVerificationMode,
-                            )
-                            offlineRetry.run(computer) { readStepsAgain() }
-                        },
-                    )
-                }
-            } else if (displayItems.isEmpty() && chatLoadProblem != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = style.spacing.screenHorizontal, vertical = style.spacing.s16)
-                        .testTag("chat-step-load-error-card"),
-                    contentAlignment = Alignment.TopCenter,
-                ) {
-                    ChatLoadFailedCard(
-                        problem = chatLoadProblem,
-                        computerName = computerName,
-                        isTryingAgain = chatLoadRetry.retried != null,
-                        onRetry = {
-                            chatLoadRetry.start(chatLoadProblem)
-                            readStepsAgain()
-                        },
-                    )
-                }
-            } else if (!coordinator.isVerificationMode && displayItems.isEmpty()) {
-                val knownStepCount = activeSummary?.stepCount ?: 0
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = style.spacing.screenHorizontal, vertical = 16.dp),
-                    contentAlignment = Alignment.TopCenter,
-                ) {
-                    if ((connectionState.hasPairedBackend || connectionState.isConnected) && !isBrandNewEmpty) {
-                        ChatNothingToShowCard(
-                            hasSteps = chatState.activeSteps.isNotEmpty(),
-                            computerName = computerName,
-                            onRetry = readStepsAgain,
-                        )
-                    } else if (knownStepCount > 0) {
-                        ChatHistoryNotLoadedCard(
-                            stepCount = knownStepCount,
-                            computerName = computerName,
-                            onLoad = readStepsAgain,
-                        )
-                    }
-                }
-            } else {
-                // Messages that come while the bars have to stay are composed under them, so that they only have to be shown.
-                val isUnderBars = firstLoad.isWaiting
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(if (isUnderBars) Modifier.graphicsLayer { alpha = 0f } else Modifier),
-                ) {
-                val listState = rememberLazyListState(
-                    initialFirstVisibleItemIndex = returnPlace?.listIndex ?: 0,
-                    initialFirstVisibleItemScrollOffset = returnPlace?.listOffsetPx ?: 0,
-                )
-                var isChatListScrollingForMedia by remember(activeCascadeId, listState) { mutableStateOf(false) }
-                LaunchedEffect(activeCascadeId, listState) {
-                    snapshotFlow { listState.isScrollInProgress }
-                        .distinctUntilChanged()
-                        .collect { scrolling ->
-                            isChatListScrollingForMedia = scrolling
-                            chatScrollGate.setScrolling(scrolling)
-                        }
-                }
-                LaunchedEffect(activeCascadeId, listState) {
-                    snapshotFlow { listState.canScrollBackward || listState.canScrollForward }
-                        .distinctUntilChanged()
-                        .collect { scrollable ->
-                            isTimelineContentScrollable = scrollable
-                        }
-                }
-                DisposableEffect(activeCascadeId, listState) {
-                    onDispose {
-                        chatScrollGate.setScrolling(false)
-                    }
-                }
-                var anchoredCascadeId by remember { mutableStateOf<String?>(null) }
-                val isContentOccludedBelowComposer by rememberIsLazyListContentOccludedBelow(listState, threshold = RoomBelowMessages)
-                val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
-                var programmaticScrollDepth by remember(activeCascadeId, listState) { mutableIntStateOf(0) }
-                var scrollToBottomJob by remember(activeCascadeId, listState) { mutableStateOf<Job?>(null) }
-                var autoSnapJob by remember(activeCascadeId, listState) { mutableStateOf<Job?>(null) }
-                var activeSnapInterruptsScroll by remember(activeCascadeId, listState) { mutableStateOf(false) }
-                var lastScrollToBottomTapMs by remember(activeCascadeId, listState) { mutableStateOf(0L) }
-                DisposableEffect(activeCascadeId) {
-                    onDispose {
-                        coordinator.chatStore.flushPendingDraftPersistence()
-                    }
-                }
-                DisposableEffect(activeCascadeId, listState) {
-                    onDispose {
-                        autoSnapJob?.cancel()
-                        autoSnapJob = null
-                        activeSnapInterruptsScroll = false
-                        scrollToBottomJob?.cancel()
-                        scrollToBottomJob = null
-                    }
-                }
-                LaunchedEffect(isUserDragging) {
-                    if (isUserDragging) {
-                        scrollToBottomJob?.cancel()
-                        scrollToBottomJob = null
-                        autoSnapJob?.cancel()
-                        autoSnapJob = null
-                        activeSnapInterruptsScroll = false
-                    }
-                }
-                val lastActiveStep = chatState.activeSteps.lastOrNull()
-                val effectiveExpandedIds = chatState.expandedEvidenceGroupIds
-                val collapsedLiveIds = chatState.collapsedLiveEvidenceGroupIds
-                val trailingDisplayItemId = displayItems.lastOrNull()?.let { last ->
-                    if (last is CascadeDisplayItem.Single && last.step.isWaitingForUser) {
-                        displayItems.dropLast(1).lastOrNull { !(it is CascadeDisplayItem.Single && it.step.isWaitingForUser) }?.id ?: last.id
-                    } else {
-                        last.id
-                    }
-                }
-                val trailingDockedWaitingForRail = pendingWaitingStep?.takeIf { waiting ->
-                    val req = waiting.effectiveRequestedInteraction
-                    req != null &&
-                        req.kind != RequestedInteraction.MemberKind.ASK_QUESTION &&
-                        req.kind != RequestedInteraction.MemberKind.ELICITATION
-                }
-                val shouldOffloadRowFlatten = !coordinator.isVerificationMode && renderedItems.size > 120
-                val rowsRequest = remember(
-                    projectionVersionKey,
-                    boundedWindow.visibleStartIndex,
-                    boundedWindow.visibleEndIndexExclusive,
-                    trailingDisplayItemId,
-                    trailingDockedWaitingForRail?.id,
-                    effectiveExpandedIds,
-                    collapsedLiveIds,
-                    chatState.additionalEvidenceStepsByGroup,
-                ) {
-                    ChatRowsRequest(
-                        items = renderedItems,
-                        expandedGroupIds = effectiveExpandedIds,
-                        collapsedLiveGroupIds = collapsedLiveIds,
-                        additionalStepsByGroup = chatState.additionalEvidenceStepsByGroup,
-                        trailingItemId = trailingDisplayItemId,
-                        waitingStep = trailingDockedWaitingForRail,
-                        conversationItemCount = displayItems.size,
-                    )
-                }
-                val rowsMadeHere = remember(shouldOffloadRowFlatten, rowsRequest) {
-                    if (shouldOffloadRowFlatten) {
-                        null
-                    } else {
-                        lastValidProjectionCache.publish(
-                            cascadeId = activeCascadeId,
-                            dataVersion = conversationDataVersion,
-                            rows = rowsRequest.makeRows(),
-                        )
-                    }
-                }
-                val newestRowsRequest = rememberUpdatedState(rowsRequest)
-                // Another conversation, an undo or a list made here starts anew, so rows from before can't come back.
-                val rowsMadeAside = remember(activeCascadeId, conversationDataVersion, shouldOffloadRowFlatten) {
-                    mutableStateOf<List<CascadeTimelineRow>?>(null)
-                }
-                LaunchedEffect(rowsMadeAside) {
-                    if (shouldOffloadRowFlatten) {
-                        makeChatRowsInTurn(newest = { newestRowsRequest.value }) { rowsMadeAside.value = it }
-                    }
-                }
-                val rawRenderedRows = rowsMadeHere ?: lastValidProjectionCache.resolveForPendingAsyncFlatten(
-                    cascadeId = activeCascadeId,
-                    dataVersion = conversationDataVersion,
-                    asyncRowsForCurrentKey = rowsMadeAside.value,
-                    hasExpectedItems = renderedItems.isNotEmpty(),
-                )
-                val renderedRows = remember(rawRenderedRows, isCascadeStreamingForDisplay, coordinator.isVerificationMode, activeCascadeId) {
-                    val seenIds = HashSet<String>(rawRenderedRows.size)
-                    var dupCount = 0
-                    val filtered = ArrayList<CascadeTimelineRow>(rawRenderedRows.size)
-                    for (row in rawRenderedRows) {
-                        val keep = if (row is CascadeTimelineRow.EvidenceGroupHeader && row.isTrailingItem) {
-                            val group = row.group
-                            val isRunningGroup = isCascadeStreamingForDisplay ||
-                                (coordinator.isVerificationMode && group.isRunningWork) ||
-                                trailingDockedWaitingForRail != null
-                            val hasPlan = group.stepPlan?.steps?.isNotEmpty() == true
-                            !(isRunningGroup && group.steps.isEmpty() && !hasPlan)
-                        } else {
-                            true
-                        }
-                        if (!keep) continue
-                        if (!seenIds.add(row.id)) {
-                            dupCount += 1
-                            continue
-                        }
-                        filtered.add(row)
-                    }
-                    if (dupCount > 0) {
-                        MessageDeliveryDiagnostics.shared.recordAnomaly(
-                            kind = MessageDeliveryAnomalyKind.DUPLICATE_UI_NODE,
-                            cascadeId = activeCascadeId,
-                            detail = "android_lazy_column_$dupCount",
-                        )
-                    }
-                    filtered
-                }
-                val trailingTurnTerminalOutcome = remember(projectionVersionKey, activeSummary?.status) {
-                    val terminal = CascadeStep.latestTurnTerminalStatus(chatState.activeSteps)
-                    when {
-                        terminal == CortexStepStatus.ERROR || activeSummary?.status == CortexStepStatus.ERROR ->
-                            CascadeDisplayItem.EvidenceGroupOutcome.FAILED
-                        terminal == CortexStepStatus.CANCELLED || activeSummary?.status == CortexStepStatus.CANCELLED ->
-                            CascadeDisplayItem.EvidenceGroupOutcome.STOPPED
-                        else -> CascadeDisplayItem.EvidenceGroupOutcome.COMPLETED
-                    }
-                }
-                val inlineSubagentWaitings = remember(
-                    pendingSubagentWaitingSteps,
-                    pendingWaitingStep?.waitingInteractionKey,
-                    coordinator.isVerificationMode,
-                ) {
-                    if (pendingSubagentWaitingSteps.isEmpty()) {
-                        emptyList()
-                    } else {
-                        val dockedWaitingKey = if (!coordinator.isVerificationMode) {
-                            pendingWaitingStep?.waitingInteractionKey
-                        } else {
-                            null
-                        }
-                        pendingSubagentWaitingSteps.filter {
-                            it.waitingInteractionKey != dockedWaitingKey
-                        }
-                    }
-                }
-                val subagentWaitingItemCount = if (pendingSubagentWaitingSteps.isNotEmpty()) {
-                    1 + inlineSubagentWaitings.size
-                } else {
-                    0
-                }
-                val hasRenderedRows = renderedRows.isNotEmpty()
-                val lastRenderedRowId = renderedRows.lastOrNull()?.id
-                val isSendingActiveMessage = chatState.hasInFlightSend(activeCascadeId)
-                val trailingEvidenceHeaderRendersLiveLine = run {
-                    if (renderedRows.any {
-                            (it is CascadeTimelineRow.EvidenceStepRow && it.isLiveTail) ||
-                                it is CascadeTimelineRow.EvidenceLiveStatusRow ||
-                                it is CascadeTimelineRow.EvidenceWaitingRow
-                        }
-                    ) {
-                        return@run true
-                    }
-                    val lastHeader = renderedRows.lastOrNull { it is CascadeTimelineRow.EvidenceGroupHeader } as? CascadeTimelineRow.EvidenceGroupHeader
-                        ?: return@run false
-                    val isHeaderRunning = lastHeader.isTrailingItem &&
-                        (isCascadeStreamingForDisplay || (coordinator.isVerificationMode && lastHeader.group.isRunningWork))
-                    if (!isHeaderRunning) return@run false
-                    val group = lastHeader.group
-                    val hasFocus = !group.latestFocus.isNullOrBlank()
-                    val hasPlan = group.stepPlan?.steps?.isNotEmpty() == true
-                    group.currentStep != null || hasFocus || hasPlan || group.hasActiveWork
-                }
-                val trailingLiveStatus = CascadeDisplayItem.resolveTrailingLiveStatus(
-                    items = displayItems,
-                    steps = chatState.activeSteps,
-                    isSending = isSendingActiveMessage,
-                    isCascadeStreaming = isCascadeStreamingForDisplay,
-                    isOfflineReconnecting = isOfflineReconnecting,
-                    hasPendingWaitingStep = pendingWaitingStep != null,
-                    trailingEvidenceHeaderRendersLiveLine = trailingEvidenceHeaderRendersLiveLine,
-                    hasFailedSend = chatState.lastFailedSendByCascadeId.containsKey(activeCascadeId),
-                    hasQueuedOutbox = chatState.activeSteps.any { it.isQueuedInOutbox },
-                    hasRunningSubagents = activeSummary?.hasRunningSubagents == true,
-                    // Background work has a line of its own at the end ("1 task running").
-                    isBackgroundWorking = activeSummary?.isBackgroundWorking == true && runningTaskCount == 0,
-                )
-                val hasTrailingLiveRunningLine = trailingLiveStatus != null
-                val hasTrailingQueuedBubbles = activeQueuedMessages.isNotEmpty() || activeUnsentSlots.isNotEmpty()
-                val tailFollowSignature = remember(
-                    chatState.activeSteps.size,
-                    displayItems.size,
-                    lastActiveStep?.stepIndex,
-                    lastActiveStep?.plannerResponse?.response?.length,
-                    lastActiveStep?.plannerResponse?.thinking?.length,
-                    lastActiveStep?.userInput?.length,
-                    lastActiveStep?.runCommand?.outputPreview?.length,
-                    lastActiveStep?.status,
-                    renderedItems.lastOrNull()?.id,
-                    renderedItems.size,
-                    renderedRows.size,
-                    lastRenderedRowId,
-                    hasRenderedRows,
-                    hiddenPrefixCount > 0,
-                    subagentWaitingItemCount,
-                    isCascadeStreamingForDisplay,
-                    isSendingActiveMessage,
-                    trailingLiveStatus,
-                    hasTrailingLiveRunningLine,
-                    activeQueuedMessages.size,
-                    activeUnsentSlots.size,
-                    isOfflineReconnecting,
-                    runningTaskCount > 0,
-                ) {
-                    var h = chatState.activeSteps.size * 31 + displayItems.size
-                    h = h * 31 + (lastActiveStep?.stepIndex ?: -1)
-                    h = h * 31 + (lastActiveStep?.plannerResponse?.response?.length ?: 0)
-                    h = h * 31 + (lastActiveStep?.plannerResponse?.thinking?.length ?: 0)
-                    h = h * 31 + (lastActiveStep?.userInput?.length ?: 0)
-                    h = h * 31 + (lastActiveStep?.runCommand?.outputPreview?.length ?: 0)
-                    h = h * 31 + (lastActiveStep?.status?.ordinal ?: 0)
-                    h = h * 31 + (renderedItems.lastOrNull()?.id?.hashCode() ?: 0)
-                    h = h * 31 + renderedItems.size
-                    h = h * 31 + renderedRows.size
-                    h = h * 31 + (lastRenderedRowId?.hashCode() ?: 0)
-                    h = h * 31 + if (hasRenderedRows) 1 else 0
-                    h = h * 31 + if (hiddenPrefixCount > 0) 1 else 0
-                    h = h * 31 + subagentWaitingItemCount
-                    h = h * 31 + if (isCascadeStreamingForDisplay) 1 else 0
-                    h = h * 31 + if (isSendingActiveMessage) 1 else 0
-                    h = h * 31 + (trailingLiveStatus?.hashCode() ?: 0)
-                    h = h * 31 + if (hasTrailingLiveRunningLine) 1 else 0
-                    h = h * 31 + activeQueuedMessages.size * 7 + activeUnsentSlots.size
-                    h = h * 31 + if (isOfflineReconnecting) 1 else 0
-                    h = h * 31 + if (runningTaskCount > 0) 1 else 0
-                    h
-                }
-
-                val latestScrollCounts = rememberUpdatedState(
-                    ChatTimelineScrollCounts(
-                        renderedRowCount = renderedRows.size,
-                        hiddenPrefixCount = hiddenPrefixCount,
-                        hasTopLoadEarlierItem = renderedRows.isNotEmpty(),
-                        subagentWaitingItemCount = subagentWaitingItemCount,
-                        hasTrailingLiveRunningLine = hasTrailingLiveRunningLine,
-                        hasTrailingQueuedBubbles = hasTrailingQueuedBubbles,
-                        hasTrailingOfflineLiveLine = isOfflineReconnecting,
-                        hasTrailingBackgroundTasks = runningTaskCount > 0,
-                    ),
-                )
-                val latestTrimmedSuffixCount by rememberUpdatedState(boundedWindow.trimmedSuffixCount)
-                val latestHiddenPrefixCount by rememberUpdatedState(hiddenPrefixCount)
-                val latestDisplayItems by rememberUpdatedState(displayItems)
-
-                suspend fun snapListToBottom(
-                    maxPasses: Int = 2,
-                    requiredSettledFrames: Int = 1,
-                    interruptActiveScroll: Boolean = false,
-                ) {
-                    val effectiveInterrupt = interruptActiveScroll || activeSnapInterruptsScroll
-                    val previousSnap = autoSnapJob
-                    if (effectiveInterrupt) {
-                        scrollToBottomJob?.cancel()
-                        scrollToBottomJob = null
-                    }
-                    programmaticScrollDepth += 1
-                    if (effectiveInterrupt) {
-                        activeSnapInterruptsScroll = true
-                    }
-                    var snapJob: Job? = null
-                    try {
-                        val launched = scope.launch {
-                            previousSnap?.cancelAndJoin()
-                            var consecutiveSettledFrames = 0
-                            for (pass in 0 until maxPasses) {
-                                if (isUserDragging) break
-                                if (!effectiveInterrupt && listState.isScrollInProgress) break
-                                val counts = latestScrollCounts.value
-                                if (counts.renderedRowCount <= 0) return@launch
-                                val expectedLastIdx = counts.expectedLastIndex
-                                val layoutLastIdx = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
-                                val targetIdx = maxOf(expectedLastIdx, layoutLastIdx)
-                                listState.scrollToItem(targetIdx)
-                                val remainingPx = AntigravityScrollOcclusionMetrics.lazyListDistanceFromBottomPx(
-                                    listState.layoutInfo,
-                                )
-                                if (remainingPx in 1 until Int.MAX_VALUE) {
-                                    listState.scrollBy(remainingPx.toFloat())
-                                }
-                                if (pass + 1 < maxPasses) {
-                                    withFrameNanos { }
-                                    val updatedExpectedLastIdx = latestScrollCounts.value.expectedLastIndex
-                                    val settledRemainingPx = AntigravityScrollOcclusionMetrics.lazyListDistanceFromBottomPx(
-                                        listState.layoutInfo,
-                                    )
-                                    val viewportMeasured = listState.layoutInfo.viewportEndOffset > 0
-                                    val hasTargetItem = listState.layoutInfo.totalItemsCount > updatedExpectedLastIdx
-                                    if (viewportMeasured && hasTargetItem && settledRemainingPx <= 1) {
-                                        consecutiveSettledFrames += 1
-                                        if (consecutiveSettledFrames >= requiredSettledFrames) {
-                                            break
-                                        }
-                                    } else {
-                                        consecutiveSettledFrames = 0
-                                    }
-                                }
-                            }
-                        }
-                        snapJob = launched
-                        autoSnapJob = launched
-                        launched.join()
-                    } finally {
-                        if (snapJob != null && autoSnapJob === snapJob) {
-                            snapJob.cancel()
-                            autoSnapJob = null
-                            activeSnapInterruptsScroll = false
-                        }
-                        programmaticScrollDepth = (programmaticScrollDepth - 1).coerceAtLeast(0)
-                        viewportScrollTracker.markLayoutCompensationApplied()
-                    }
-                }
-
-                LaunchedEffect(activeCascadeId, listState) {
-                    snapshotFlow {
-                        // Until the list is back at the reader's place it says nothing about what they want.
-                        if (isReturningToPlace) {
-                            null
-                        } else {
-                            Triple(
-                                isContentOccludedBelowComposer,
-                                listState.isScrollInProgress,
-                                isUserDragging,
-                            )
-                        }
-                    }
-                        .filterNotNull()
-                        .distinctUntilChanged()
-                        .collect { (occluded, scrolling, dragging) ->
-                            val decision = resolveNextAutoScrollPinnedState(
-                                currentlyPinnedToBottom = isAutoScrollPinnedToBottom,
-                                isContentOccludedBelowComposer = occluded,
-                                trimmedSuffixCount = latestTrimmedSuffixCount,
-                                isScrolling = scrolling,
-                                isUserDragging = dragging,
-                                isProgrammaticScroll = programmaticScrollDepth > 0,
-                                isLoadingEarlierServerHistory = isLoadingEarlierServerHistory,
-                                isExplicitRemoteRevealPending = isExplicitRemoteRevealPending,
-                                isPreparingLocalBatch = isPreparingLocalBatch,
-                                scrollDirection = latestQuantizedSignal?.direction ?: ChatScrollDirection.IDLE,
-                            )
-                            if (decision.shouldExpandTrimmedSuffix) {
-                                boundedWindowFirstVisibleDisplayIndex =
-                                    (latestDisplayItems.lastIndex - latestHiddenPrefixCount).coerceAtLeast(0)
-                            }
-                            isAutoScrollPinnedToBottom = decision.isPinnedToBottom
-                        }
-                }
-
-                LaunchedEffect(activeCascadeId, userSendScrollNonce) {
-                    if (userSendScrollNonce <= 0) return@LaunchedEffect
-                    isAutoScrollPinnedToBottom = true
-                    boundedWindowFirstVisibleDisplayIndex = 0
-                    snapListToBottom(maxPasses = 4, interruptActiveScroll = true)
-                    if (!isUserDragging) {
-                        isAutoScrollPinnedToBottom = true
-                    }
-                    anchoredCascadeId = activeCascadeId
-                }
-
-                LaunchedEffect(activeCascadeId, listState) {
-                    var previousViewportHeight = 0
-                    snapshotFlow { listState.layoutInfo.viewportSize.height }
-                        .distinctUntilChanged()
-                        .collectLatest { currentHeight ->
-                            val shrank = previousViewportHeight > 0 && currentHeight in 1 until previousViewportHeight
-                            if (!shrank) {
-                                previousViewportHeight = currentHeight
-                                return@collectLatest
-                            }
-                            // `keepsEndInView` already moved the list with the keyboard. This only makes sure of the
-                            // end once the keyboard rests.
-                            delay(KEYBOARD_REST_MS)
-                            previousViewportHeight = currentHeight
-                            if (AntigravityScrollOcclusionMetrics.lazyListDistanceFromBottomPx(listState.layoutInfo) > 1 &&
-                                !coordinator.isPictureMode &&
-                                isAutoScrollPinnedToBottom &&
-                                !isUserDragging &&
-                                !isPreparingLocalBatch &&
-                                latestScrollCounts.value.renderedRowCount > 0
-                            ) {
-                                snapListToBottom(maxPasses = 3)
-                            }
-                        }
-                }
-
-                val renderedRowIds = remember(renderedRows) { renderedRows.map { it.id } }
-                val latestRows = rememberUpdatedState(renderedRows)
-                val latestBodyCompleteness = rememberUpdatedState(bodyCompleteness)
-                val openVisibilityTracker = remember(activeCascadeId) {
-                    ChatOpenVisibilityTracker(
-                        cascadeId = activeCascadeId,
-                        openedAtMonotonicMs = SystemClock.elapsedRealtime(),
-                    )
-                }
-                DisposableEffect(activeCascadeId, openVisibilityTracker) {
-                    onDispose {
-                        val leaveStages = openVisibilityTracker.recordLeave()
-                        for (stage in leaveStages) {
-                            coordinator.recordChatOpenStage(activeCascadeId, stage)
-                        }
-                    }
-                }
-                LaunchedEffect(activeCascadeId, listState, chatState.activeSteps.isNotEmpty()) {
-                    if (coordinator.isVerificationMode) return@LaunchedEffect
-                    val steps = chatState.activeSteps
-                    val hasWebPreview = withContext(Dispatchers.Default) {
-                        steps.any { it.plannerResponse?.response?.contains("<agent-embed") == true }
-                    }
-                    if (!hasWebPreview) return@LaunchedEffect
-                    do {
-                        delay(400L)
-                    } while (listState.isScrollInProgress)
-                    AndroidInlineWebViewPool.prewarm(chatContext)
-                }
-                LaunchedEffect(activeCascadeId, listState, openVisibilityTracker) {
-                    if (openVisibilityTracker.isFullyObserved) return@LaunchedEffect
-                    snapshotFlow {
-                        val visibleKeys = listState.layoutInfo.visibleItemsInfo
-                            .mapNotNullTo(HashSet()) { it.key as? String }
-                        Triple(visibleKeys, latestRows.value, latestBodyCompleteness.value)
-                    }.first { (visibleKeys, rows, completeness) ->
-                        val stages = openVisibilityTracker.observeFrame(
-                            nowMonotonicMs = SystemClock.elapsedRealtime(),
-                            visibleRowKeys = visibleKeys,
-                            renderedRows = rows,
-                            completeness = completeness,
-                        )
-                        for (stage in stages) {
-                            coordinator.recordChatOpenStage(activeCascadeId, stage)
-                        }
-                        openVisibilityTracker.isFullyObserved
-                    }
-                }
-                LaunchedEffect(activeCascadeId, listState) {
-                    snapshotFlow {
-                        val rows = latestRows.value
-                        listState.layoutInfo.visibleItemsInfo.any { visible ->
-                            rows.any {
-                                it.id == visible.key &&
-                                    it is CascadeTimelineRow.SingleStep &&
-                                    it.step.hasReadableConversationText
-                            }
-                        }
-                    }.first { it }
-                    coordinator.recordChatOpenStage(activeCascadeId, "readable")
-                }
-                val renderedRowIdSet = remember(renderedRowIds) { renderedRowIds.toHashSet() }
-                val latestRenderedRowIds by rememberUpdatedState(renderedRowIds)
-                val latestRenderedRowIdSet by rememberUpdatedState(renderedRowIdSet)
-                val latestAllItemIds by rememberUpdatedState(allItemIds)
-                val latestExpandedEvidenceIds by rememberUpdatedState(effectiveExpandedIds)
-                val latestExtraStepsByGroup by rememberUpdatedState(chatState.additionalEvidenceStepsByGroup)
-                val latestTrailingDisplayItemId by rememberUpdatedState(trailingDisplayItemId)
-                val latestIsVerificationMode by rememberUpdatedState(coordinator.isVerificationMode)
-                val latestRenderedItemCount by rememberUpdatedState(renderedItems.size)
-
-                // Separate prepare vs commit for pure-local history expansion.
-                // Coalesces concurrent requests, runs non-trivial batch preparation off-main,
-                // captures a commit-time real content anchor (never request-start or sentinel),
-                // and lets Compose's stable-key tracking preserve active fling inertia.
-                var localPrepJob by remember(activeCascadeId) { mutableStateOf<Job?>(null) }
-                var inFlightPrepTargetHidden by remember(activeCascadeId) { mutableStateOf<Int?>(null) }
-
-                fun triggerLocalHistoryExpansion(
-                    triggerTopDistanceDp: Float,
-                    isManualTap: Boolean,
-                ) {
-                    if (isPullRefreshing) return
-                    val currentHidden = latestHiddenPrefixCount
-                    if (currentHidden <= 0) return
-                    val itemIdsSnapshot = latestAllItemIds
-                    val (targetHidden, targetAnchorId) = expandOlderChatTailWindow(
-                        itemIds = itemIdsSnapshot,
-                        currentHiddenPrefixCount = currentHidden,
-                        pageSize = CHAT_TAIL_WINDOW_DEFAULT_PAGE_SIZE,
-                    )
-                    if (targetHidden >= currentHidden) return
-                    if (isPreparingLocalBatch || inFlightPrepTargetHidden == targetHidden) return
-                    val prepCascadeId = activeCascadeId
-                    val prepStartNs = SystemClock.elapsedRealtimeNanos()
-                    val displaySnapshot = latestDisplayItems
-                    val expandedSnapshot = latestExpandedEvidenceIds
-                    val revealedSnapshot = latestExtraStepsByGroup
-                    val trailingIdSnapshot = latestTrailingDisplayItemId
-                    isPreparingLocalBatch = true
-                    inFlightPrepTargetHidden = targetHidden
-                    hasExploredHistoryInSession = true
-                    val localExpandStartMs = SystemClock.elapsedRealtime()
-                    localExpandStartedAtMs = localExpandStartMs
-                    isLocalExpandDelayElapsed = false
-                    localExpandDelayTracker.begin(localExpandStartMs)
-                    localExpandDelayTimerJob?.cancel()
-                    localExpandDelayTimerJob = scope.launch {
-                        delay(AndroidChatHistoryPagingConstants.LOCAL_EXPAND_LOADING_DELAY_MS + 1L)
-                        if (isPreparingLocalBatch && localExpandStartedAtMs == localExpandStartMs) {
-                            isLocalExpandDelayElapsed = true
-                            localExpandDelayTracker.poll(
-                                nowMonotonicMs = SystemClock.elapsedRealtime(),
-                                isAtTopBoundary = !isAutoScrollPinnedToBottom &&
-                                    !isPullRefreshing &&
-                                    (latestQuantizedSignal?.isAtTopBoundary == true),
-                            )
-                        }
-                    }
-                    localPrepJob = scope.launch {
-                        try {
-                            val batchSize = currentHidden - targetHidden
-                            if (batchSize > 12 && currentHidden <= displaySnapshot.size) {
-                                val sliceToPrepare = displaySnapshot.subList(targetHidden, currentHidden)
-                                withContext(Dispatchers.Default) {
-                                    CascadeTimelineRow.flatten(
-                                        items = sliceToPrepare,
-                                        expandedEvidenceGroupIds = expandedSnapshot,
-                                        trailingDisplayItemId = trailingIdSnapshot,
-                                        additionalEvidenceStepsByGroup = revealedSnapshot,
-                                        initialExpandedStepLimit = CascadeTimelineRow.DEFAULT_INITIAL_EXPANDED_STEP_LIMIT,
-                                    )
-                                }
-                            }
-                            if (prepCascadeId != activeCascadeId || isPullRefreshing) return@launch
-                            val liveHidden = latestHiddenPrefixCount
-                            if (liveHidden <= targetHidden) return@launch
-                            val commitVisibleInfos = Snapshot.withoutReadObservation {
-                                listState.layoutInfo.visibleItemsInfo.map { info ->
-                                    ChatVisibleItemSnapshot(
-                                        index = info.index,
-                                        key = info.key as? String,
-                                        offsetPx = info.offset,
-                                        sizePx = info.size,
-                                    )
-                                }
-                            }
-                            val commitAnchor = captureCommitTimeAnchor(
-                                visibleItems = commitVisibleInfos,
-                                renderedRowIdSet = latestRenderedRowIdSet,
-                                monotonicNowMs = SystemClock.elapsedRealtime(),
-                            )
-                            pendingCommitAnchor = commitAnchor
-                            pendingCommitTriggerTopDistanceDp = triggerTopDistanceDp
-                            pendingCommitPrepLatencyMs = (SystemClock.elapsedRealtimeNanos() - prepStartNs) / 1_000_000.0
-                            isAutoScrollPinnedToBottom = false
-                            anchoredTopItemId = targetAnchorId
-                            anchoredHiddenPrefixCount = targetHidden
-                            lastTotalDisplayItemCount = latestDisplayItems.size
-                            remoteRelayTracker.onUserConsumedCachedPrefix()
-                            if (isManualTap) {
-                                pagingInstrumentation.recordRemotePrefetchHit()
-                            }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } finally {
-                            localExpandDelayTimerJob?.cancel()
-                            localExpandDelayTimerJob = null
-                            localExpandDelayTracker.complete()
-                            localExpandStartedAtMs = null
-                            isLocalExpandDelayElapsed = false
-                            isPreparingLocalBatch = false
-                            inFlightPrepTargetHidden = null
-                        }
-                    }
-                }
-
-                DisposableEffect(activeCascadeId) {
-                    onDispose {
-                        localPrepJob?.cancel()
-                        localPrepJob = null
-                        localExpandDelayTimerJob?.cancel()
-                        localExpandDelayTimerJob = null
-                        localExpandDelayTracker.complete()
-                    }
-                }
-
-                // Unified post-commit anchor verification for both local expansion and explicit remote reveal.
-                // Never calls scrollToItem when Compose's stable-key tracking already held the anchor
-                // within tolerance, preserving fling inertia; falls back to nearest surviving visible
-                // content row if anchor disappeared (NEVER snapping to bottom).
-                val previousRenderedRowIdsBox = remember(activeCascadeId) { arrayOf<List<String>>(emptyList()) }
-                val externalTopPrependAnchor = remember(activeCascadeId, renderedRowIds) {
-                    val previousIds = previousRenderedRowIdsBox[0]
-                    previousRenderedRowIdsBox[0] = renderedRowIds
-                    if (previousIds.isEmpty() ||
-                        isAutoScrollPinnedToBottom ||
-                        coordinator.isVerificationMode ||
-                        pendingCommitAnchor != null
-                    ) {
-                        null
-                    } else {
-                        val visibleInfos = Snapshot.withoutReadObservation {
-                            listState.layoutInfo.visibleItemsInfo.map { info ->
-                                ChatVisibleItemSnapshot(
-                                    index = info.index,
-                                    key = info.key as? String,
-                                    offsetPx = info.offset,
-                                    sizePx = info.size,
-                                )
-                            }
-                        }
-                        val previousIdSet = previousIds.toHashSet()
-                        val visibleOrderedContentIds = visibleInfos.mapNotNull { info ->
-                            info.key?.takeIf { it in previousIdSet }
-                        }
-                        val anchorId = resolveChatTopPrependAnchorId(
-                            previousContentIds = previousIds,
-                            newContentIds = renderedRowIds,
-                            visibleOrderedContentIds = visibleOrderedContentIds,
-                            isAutoScrollPinnedToBottom = isAutoScrollPinnedToBottom,
-                        )
-                        if (anchorId != null) {
-                            captureCommitTimeAnchor(
-                                visibleItems = visibleInfos,
-                                renderedRowIdSet = previousIdSet,
-                                monotonicNowMs = SystemClock.elapsedRealtime(),
-                            )
-                        } else {
-                            null
-                        }
-                    }
-                }
-
-                LaunchedEffect(activeCascadeId, renderedRowIds, pendingCommitAnchor, externalTopPrependAnchor) {
-                    val commitAnchor = pendingCommitAnchor ?: externalTopPrependAnchor ?: return@LaunchedEffect
-                    val wasLocalCommit = pendingCommitAnchor != null
-                    val triggerDistDp = pendingCommitTriggerTopDistanceDp
-                    val prepMs = pendingCommitPrepLatencyMs
-                    pendingCommitAnchor = null
-                    if (isExplicitRemoteRevealPending) {
-                        isExplicitRemoteRevealPending = false
-                        remoteRelayTracker.clearExplicitRevealLatch()
-                    }
-                    // Wait one frame for LazyColumn's stable-key layout pass to complete before measuring drift.
-                    withFrameNanos { }
-                    if (isAutoScrollPinnedToBottom) return@LaunchedEffect
-                    val postVisibleInfos = listState.layoutInfo.visibleItemsInfo.map { info ->
-                        ChatVisibleItemSnapshot(
-                            index = info.index,
-                            key = info.key as? String,
-                            offsetPx = info.offset,
-                            sizePx = info.size,
-                        )
-                    }
-                    val topChromeCount = if (latestRenderedRowIds.isNotEmpty()) 1 else 0
-                    val plan = evaluatePostCommitAnchorCorrection(
-                        anchor = commitAnchor,
-                        postCommitVisibleItems = postVisibleInfos,
-                        newRenderedRowIds = latestRenderedRowIds,
-                        topChromeCount = topChromeCount,
-                    )
-                    when (plan) {
-                        is ChatAnchorCorrectionPlan.NoCorrectionNeeded -> {
-                            if (wasLocalCommit) {
-                                pagingInstrumentation.recordLocalExpansion(
-                                    triggerTopDistanceDp = triggerDistDp,
-                                    prepLatencyMs = prepMs,
-                                    preservedFlingWithoutScrollToItem = true,
-                                    measuredAnchorDriftPx = plan.measuredDriftPx,
-                                )
-                            }
-                        }
-                        is ChatAnchorCorrectionPlan.AdjustToItem -> {
-                            programmaticScrollDepth += 1
-                            viewportScrollTracker.markLayoutCompensationApplied()
-                            try {
-                                listState.scrollToItem(
-                                    index = plan.targetListIndex,
-                                    scrollOffset = plan.scrollOffsetPx,
-                                )
-                                if (plan.scrollByPx != 0f) {
-                                    listState.scrollBy(plan.scrollByPx)
-                                }
-                            } finally {
-                                programmaticScrollDepth = (programmaticScrollDepth - 1).coerceAtLeast(0)
-                                viewportScrollTracker.markLayoutCompensationApplied()
-                            }
-                            if (wasLocalCommit) {
-                                pagingInstrumentation.recordLocalExpansion(
-                                    triggerTopDistanceDp = triggerDistDp,
-                                    prepLatencyMs = prepMs,
-                                    preservedFlingWithoutScrollToItem = false,
-                                    measuredAnchorDriftPx = plan.measuredDriftPx,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                var unreadTailMessageCount by remember(activeCascadeId) { mutableIntStateOf(returnPlace?.unreadCount ?: 0) }
-                val previousUnreadTrackingStepsBox = remember(activeCascadeId) {
-                    arrayOf<List<CascadeStep>>(returnPlace?.seenSteps ?: chatState.activeSteps)
-                }
-                DisposableEffect(readingPlaceKeeper, activeCascadeId, listState) {
-                    val detach = readingPlaceKeeper?.attach {
-                        val anchor = if (isAutoScrollPinnedToBottom) {
-                            null
-                        } else {
-                            captureCommitTimeAnchor(
-                                visibleItems = listState.visibleItemSnapshots(),
-                                renderedRowIdSet = latestRenderedRowIdSet,
-                                monotonicNowMs = SystemClock.elapsedRealtime(),
-                            )
-                        }
-                        anchor?.let {
-                            ChatReadingPlace(
-                                cascadeId = activeCascadeId,
-                                anchor = it,
-                                listIndex = listState.firstVisibleItemIndex,
-                                listOffsetPx = listState.firstVisibleItemScrollOffset,
-                                topItemId = anchoredTopItemId,
-                                hiddenPrefixCount = anchoredHiddenPrefixCount,
-                                totalItemCount = lastTotalDisplayItemCount,
-                                windowDisplayIndex = boundedWindowFirstVisibleDisplayIndex,
-                                seenSteps = previousUnreadTrackingStepsBox[0],
-                                unreadCount = unreadTailMessageCount,
-                                turnFoldSession = turnFoldSession,
-                                terminalExpansion = terminalExpansionOverrides,
-                            )
-                        }
-                    }
-                    onDispose { detach?.invoke() }
-                }
-                LaunchedEffect(activeCascadeId, chatState.activeSteps, isAutoScrollPinnedToBottom) {
-                    if (isAutoScrollPinnedToBottom) {
-                        if (unreadTailMessageCount != 0) {
-                            unreadTailMessageCount = 0
-                        }
-                    } else {
-                        val delta = ChatUnreadTailCounter.computeUnreadTailDelta(
-                            previousSteps = previousUnreadTrackingStepsBox[0],
-                            newSteps = chatState.activeSteps,
-                            isPinnedToBottom = false,
-                            isSameCascade = true,
-                        )
-                        if (delta > 0) {
-                            unreadTailMessageCount = (unreadTailMessageCount + delta).coerceAtMost(99)
-                        }
-                    }
-                    previousUnreadTrackingStepsBox[0] = chatState.activeSteps
-                }
-
-                val coldRevealAlpha = remember(activeCascadeId) {
-                    Animatable(if (coordinator.isPictureMode || style.reducedMotion || !hadEmptyCanvasBeforeContent) 1f else 0f)
-                }
-                val coldRevealOffsetPx = remember(activeCascadeId) {
-                    Animatable(if (coordinator.isPictureMode || style.reducedMotion || !hadEmptyCanvasBeforeContent) 0f else 18f)
-                }
-                LaunchedEffect(
-                    activeCascadeId,
-                    renderedRows.isNotEmpty(),
-                    isUnderBars,
-                    coordinator.isPictureMode,
-                    style.reducedMotion,
-                ) {
-                    if (renderedRows.isNotEmpty() && !isUnderBars) {
-                        hadEmptyCanvasBeforeContent = false
-                        if (coldRevealAlpha.value < 1f) {
-                            if (coordinator.isPictureMode || style.reducedMotion) {
-                                coldRevealAlpha.snapTo(1f)
-                                coldRevealOffsetPx.snapTo(0f)
-                            } else {
-                                withFrameNanos { }
-                                launch {
-                                    coldRevealAlpha.animateTo(
-                                        targetValue = 1f,
-                                        animationSpec = tween(durationMillis = 160, easing = AntigravityMotion.EaseOutEasing),
-                                    )
-                                }
-                                launch {
-                                    coldRevealOffsetPx.animateTo(
-                                        targetValue = 0f,
-                                        animationSpec = tween(durationMillis = 180, easing = AntigravityMotion.EaseOutEasing),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                LaunchedEffect(activeCascadeId, tailFollowSignature) {
-                    val didBackfillHistoryPrepend = tailWindow.didBackfillHistoryPrepend
-                    val previousDisplayItemCount = lastTotalDisplayItemCount
-                    val newlyAddedDisplayItemCount = (displayItems.size - previousDisplayItemCount).coerceAtLeast(0)
-                    anchoredTopItemId = tailWindow.nextAnchoredTopItemId
-                    anchoredHiddenPrefixCount = tailWindow.nextAnchoredHiddenPrefixCount
-                    lastTotalDisplayItemCount = displayItems.size
-
-                    if (isReturningToPlace && returnPlace != null && renderedRows.isNotEmpty()) {
-                        programmaticScrollDepth += 1
-                        try {
-                            // Rows can have come or gone while the other screen was open, so go by the row and not by its number.
-                            listState.returnTo(returnPlace.anchor, renderedRowIds)
-                        } finally {
-                            programmaticScrollDepth = (programmaticScrollDepth - 1).coerceAtLeast(0)
-                            viewportScrollTracker.markLayoutCompensationApplied()
-                        }
-                        isReturningToPlace = false
-                    }
-
-                    if (!coordinator.isPictureMode && renderedRows.isNotEmpty()) {
-                        val isInitialAnchor = anchoredCascadeId != activeCascadeId
-                        if (shouldSnapListToBottomOnTailFollow(
-                                isVerificationMode = coordinator.isPictureMode,
-                                hasRenderedRows = renderedRows.isNotEmpty(),
-                                isInitialAnchor = isInitialAnchor,
-                                didBackfillHistoryPrepend = didBackfillHistoryPrepend,
-                                isAutoScrollPinnedToBottom = isAutoScrollPinnedToBottom,
-                                isPreparingLocalBatch = isPreparingLocalBatch,
-                                isLoadingEarlierServerHistory = isLoadingEarlierServerHistory,
-                                isExplicitRemoteRevealPending = isExplicitRemoteRevealPending,
-                            )
-                        ) {
-                            val shouldGlideSmoothly = !isInitialAnchor &&
-                                !didBackfillHistoryPrepend &&
-                                hasSettledInitialScroll &&
-                                !isCascadeStreaming &&
-                                !style.reducedMotion &&
-                                !isPullRefreshing &&
-                                newlyAddedDisplayItemCount in 1..ChatTimelineTransitionMode.MAX_INDIVIDUAL_TAIL_ANIMATED_ITEMS
-                            if (shouldGlideSmoothly) {
-                                programmaticScrollDepth += 1
-                                try {
-                                    withFrameNanos { }
-                                    listState.animateScrollToBottom()
-                                } finally {
-                                    programmaticScrollDepth = (programmaticScrollDepth - 1).coerceAtLeast(0)
-                                    viewportScrollTracker.markLayoutCompensationApplied()
-                                }
-                            } else {
-                                snapListToBottom(
-                                    maxPasses = if (didBackfillHistoryPrepend) 4 else 3,
-                                    requiredSettledFrames = 1,
-                                )
-                            }
-                            if (!isAwaitingHistoricalPrefix) {
-                                anchoredCascadeId = activeCascadeId
-                            }
-                        } else if (isInitialAnchor && !isAutoScrollPinnedToBottom) {
-                            // User already unpinned to read history before initial sync finished:
-                            // mark anchored so subsequent replies/approvals never snap them to bottom.
-                            anchoredCascadeId = activeCascadeId
-                        }
-                        if (!hasSettledInitialScroll && !chatState.isLoadingSteps && (!isAwaitingHistoricalPrefix || renderedItems.isNotEmpty())) {
-                            hasSettledInitialScroll = true
-                        }
-                    }
-                }
-
-                val opensAtInlineDemoApproval = shouldOpenDemoChatAtInlineApproval(
-                    isVerificationMode = coordinator.isPictureMode,
-                    hasPendingApproval = pendingWaitingStep != null,
-                    hasRenderedRows = renderedRows.isNotEmpty(),
-                )
-                LaunchedEffect(activeCascadeId, opensAtInlineDemoApproval) {
-                    if (opensAtInlineDemoApproval && returnPlace == null) snapListToBottom(maxPasses = 4, requiredSettledFrames = 2)
-                }
-
-                // Manual sentinel tap triggers explicit local expansion via the same prepare/commit path.
-                LaunchedEffect(activeCascadeId, olderMessagesLoadNonce) {
-                    if (olderMessagesLoadNonce <= 0 || isPullRefreshing) return@LaunchedEffect
-                    val signal = latestQuantizedSignal
-                    triggerLocalHistoryExpansion(
-                        triggerTopDistanceDp = signal?.distanceToLocalTopDp ?: 0f,
-                        isManualTap = true,
-                    )
-                }
-
-                // Unified quantized viewport signal collector driving BOTH:
-                // 1) Pure-local continuous scroll expansion (no !isScrollInProgress / index==0 / isLoadingSteps block)
-                // 2) Gap-aware remote prefetch (allowed while hiddenPrefixCount > 0) & fast reversal cancellation
-                // 3) Bounded render-window cursor tracking
-                LaunchedEffect(activeCascadeId, listState) {
-                    snapshotFlow {
-                        val layout = listState.layoutInfo
-                        ChatViewportSnapshot(
-                            viewportHeightPx = layout.viewportSize.height,
-                            density = chatDensity,
-                            totalItemsCount = layout.totalItemsCount,
-                            firstVisibleItemIndex = listState.firstVisibleItemIndex,
-                            firstVisibleItemScrollOffsetPx = listState.firstVisibleItemScrollOffset,
-                            visibleItems = layout.visibleItemsInfo.map { info ->
-                                ChatVisibleItemSnapshot(
-                                    index = info.index,
-                                    key = info.key as? String,
-                                    offsetPx = info.offset,
-                                    sizePx = info.size,
-                                )
-                            },
-                            isScrollInProgress = listState.isScrollInProgress,
-                            isUserDragging = isUserDragging,
-                            isProgrammaticScroll = programmaticScrollDepth > 0,
-                            isPullRefreshing = isPullRefreshing,
-                            isOverscrollBouncing = false,
-                            isPinnedToBottom = isAutoScrollPinnedToBottom,
-                            hasSettledInitialScroll = hasSettledInitialScroll,
-                            monotonicNowMs = SystemClock.elapsedRealtime(),
-                        )
-                    }.collect { rawSnapshot ->
-                        if (latestIsVerificationMode) return@collect
-                        val topChromeCount = if (latestRenderedRowIds.isNotEmpty()) 1 else 0
-                        val (signal, quantizedChanged) = viewportScrollTracker.sample(
-                            snapshot = rawSnapshot,
-                            renderedRowIdSet = latestRenderedRowIdSet,
-                            topChromeCount = topChromeCount,
-                        )
-                        if (!quantizedChanged) return@collect
-                        latestQuantizedSignal = signal
-                        if (!isAutoScrollPinnedToBottom && signal.direction == ChatScrollDirection.UPWARD_TOWARD_OLDER) {
-                            hasExploredHistoryInSession = true
-                        }
-                        // Update bounded render window cursor only on quantized band transitions.
-                        if (!isAutoScrollPinnedToBottom && latestRenderedItemCount > 0) {
-                            val approxDisplayIdx = signal.firstVisibleContentRowIndex
-                                .coerceIn(0, (latestRenderedItemCount - 1).coerceAtLeast(0))
-                            if (kotlin.math.abs(approxDisplayIdx - boundedWindowFirstVisibleDisplayIndex) >= 16) {
-                                boundedWindowFirstVisibleDisplayIndex = approxDisplayIdx
-                            }
-                        }
-
-                        // Phase 1: Pure-local continuous expansion (never blocked by isLoadingSteps or fling!)
-                        val localDecision = evaluateLocalHistoryExpansion(
-                            signal = signal,
-                            hiddenPrefixCount = latestHiddenPrefixCount,
-                            hasSettledInitialScroll = hasSettledInitialScroll,
-                            isAutoScrollPinnedToBottom = isAutoScrollPinnedToBottom,
-                            isProgrammaticScroll = programmaticScrollDepth > 0,
-                            isPullRefreshing = isPullRefreshing,
-                            isPreparingLocalBatch = isPreparingLocalBatch,
-                            isExplicitManualRequest = false,
-                            wasInTriggerZone = wasInLocalTriggerZone,
-                        )
-                        wasInLocalTriggerZone = localDecision.nextInTriggerZone
-                        var cacheRevealTriggeredExplicitFollowUp = false
-                        if (localDecision.shouldExpand) {
-                            triggerLocalHistoryExpansion(
-                                triggerTopDistanceDp = signal.distanceToLocalTopDp,
-                                isManualTap = false,
-                            )
-                        } else if (latestHiddenPrefixCount == 0 &&
-                            hasSettledInitialScroll &&
-                            !isAutoScrollPinnedToBottom &&
-                            !isPullRefreshing &&
-                            programmaticScrollDepth == 0 &&
-                            signal.direction == ChatScrollDirection.UPWARD_TOWARD_OLDER &&
-                            signal.distanceToLocalTopDp <= localDecision.enterThresholdDp
-                        ) {
-                            // 0-RTT reveal of speculatively prefetched KMP range-cache steps before
-                            // the user ever hits the top edge.
-                            val gapStep = latestContiguousLocalPrefix.nextRemoteGapEndExclusive
-                            if (gapStep > 0 && coordinator.cachedContiguousFloorBefore(activeCascadeId, gapStep) < gapStep) {
-                                isExplicitRemoteRevealPending = true
-                                coordinator.revealCachedEarlierHistoryPage(
-                                    cascadeId = activeCascadeId,
-                                    beforeStepIndex = gapStep,
-                                    pageSize = (gapStep - coordinator.cachedContiguousFloorBefore(activeCascadeId, gapStep))
-                                        .coerceIn(1, ChatHistoryPagingConstants.PROCESS_SPAN_SEARCH_BUDGET_STEPS),
-                                    knownStepCount = latestActiveSummary?.stepCount ?: 0,
-                                )
-                                remoteRelayTracker.onUserConsumedCachedPrefix()
-                                pagingInstrumentation.recordRemotePrefetchHit()
-                                // If the revealed cached slice contained ONLY collapsed process/tool steps,
-                                // immediately bridge into explicit bounded follow-up paging instead of
-                                // stopping with zero readable messages until a second user pull.
-                                val revealedSteps = coordinator.chatState.value.stepsByCascadeId[activeCascadeId].orEmpty()
-                                val nextProcessStart = ChatViewportHistory.processOnlyPrefix(
-                                    steps = revealedSteps,
-                                    before = gapStep,
-                                    remaining = ChatHistoryPagingConstants.PROCESS_SPAN_SEARCH_BUDGET_STEPS,
-                                )
-                                if (nextProcessStart != null && nextProcessStart > 0) {
-                                    val remainingAfterCache = (
-                                        ChatHistoryPagingConstants.PROCESS_SPAN_SEARCH_BUDGET_STEPS -
-                                            (gapStep - nextProcessStart)
-                                        ).coerceAtLeast(1)
-                                    cacheRevealTriggeredExplicitFollowUp = true
-                                    requestRemoteHistoryPaging(
-                                        triggerSource = ChatHistoryPagingTriggerSource.EXPLICIT_TOP_OR_RETRY,
-                                        signalOverride = signal,
-                                        isProgrammaticScroll = false,
-                                        beforeStepIndexOverride = nextProcessStart,
-                                        initialRemainingSearchSteps = remainingAfterCache,
-                                    )
-                                }
-                            }
-                        }
-
-                        if (signal.distanceToLocalTopDp > 5_000f && programmaticScrollDepth == 0 &&
-                            hasSettledInitialScroll && signal.direction == ChatScrollDirection.DOWNWARD_TOWARD_NEWER &&
-                            remoteRelayTracker.allowViewportChange(SystemClock.elapsedRealtime())
-                        ) {
-                            val guardRows = kotlin.math.ceil(3_000f / signal.estimatedRowHeightDp.coerceAtLeast(1f)).toInt()
-                            val row = latestRows.value.getOrNull(signal.firstVisibleContentRowIndex - guardRows)
-                            if (row is CascadeTimelineRow.SingleStep) {
-                                coordinator.trimHistorySubscription(activeCascadeId, row.step.stepIndex)
-                            }
-                        }
-
-                        // Phase 3: Unified remote relay prefetch & fast reversal cancellation.
-                        // Allowed even while hiddenPrefixCount > 0 when approaching the actual remote gap.
-                        if (!cacheRevealTriggeredExplicitFollowUp) {
-                            requestRemoteHistoryPaging(
-                                triggerSource = ChatHistoryPagingTriggerSource.SCROLL_PROGRESS,
-                                signalOverride = signal,
-                                isProgrammaticScroll = programmaticScrollDepth > 0,
-                            )
-                        }
-
-                        // Explicit top-edge catch-up when local items are exhausted and user reaches top
-                        // without a failed boundary pause (e.g., cellular where speculative prefetch is off,
-                        // or user caught up to an in-flight speculative prefetch -> adopts it cleanly).
-                        val gapStep = latestContiguousLocalPrefix.nextRemoteGapEndExclusive
-                        val pausedAtFailedBoundary = remoteRelayTracker.failedBoundaryStepIndex != null &&
-                            remoteRelayTracker.failedBoundaryStepIndex == gapStep
-                        if (!cacheRevealTriggeredExplicitFollowUp &&
-                            latestHiddenPrefixCount == 0 &&
-                            latestHasUnloadedServerPrefix &&
-                            hasSettledInitialScroll &&
-                            isTimelineContentScrollable &&
-                            !isAutoScrollPinnedToBottom &&
-                            !isPullRefreshing &&
-                            programmaticScrollDepth == 0 &&
-                            !pausedAtFailedBoundary &&
-                            signal.direction != ChatScrollDirection.DOWNWARD_TOWARD_NEWER &&
-                            (signal.isAtTopBoundary || signal.wasChromeAtIndexZero || signal.firstVisibleContentRowIndex <= 1)
-                        ) {
-                            requestRemoteHistoryPaging(
-                                triggerSource = ChatHistoryPagingTriggerSource.EXPLICIT_TOP_OR_RETRY,
-                                signalOverride = signal,
-                            )
-                        }
-                    }
-                }
-
-                // Stationary top-arrival promotion/trigger: if the user is already at the top boundary
-                // when local folded history finishes expanding to 0 (or arrives mid-silent-prefetch without
-                // emitting another scroll delta), immediately promote the in-flight silent prefetch (ZERO
-                // duplicate RPC) or start explicit load so top Loading appears without delay.
-                LaunchedEffect(
-                    activeCascadeId,
-                    isAtTopBoundaryNow,
-                    hiddenPrefixCount,
-                    hasUnloadedServerHistoryPrefix,
-                    hasSettledInitialScroll,
-                    isAutoScrollPinnedToBottom,
-                    isPullRefreshing,
-                    isSilentIdlePreloadingEarlierHistory,
-                ) {
-                    // A list that fits on the screen is always at its top: without this it would fetch page after page.
-                    // "Earlier messages" is shown there instead.
-                    if (coordinator.isVerificationMode ||
-                        !isTimelineContentScrollable ||
-                        !hasSettledInitialScroll ||
-                        !isAtTopBoundaryNow ||
-                        hiddenPrefixCount > 0 ||
-                        !hasUnloadedServerHistoryPrefix ||
-                        isAutoScrollPinnedToBottom ||
-                        isPullRefreshing ||
-                        programmaticScrollDepth > 0
-                    ) {
-                        return@LaunchedEffect
-                    }
-                    val gapStep = latestContiguousLocalPrefix.nextRemoteGapEndExclusive
-                    val pausedAtFailedBoundary = remoteRelayTracker.failedBoundaryStepIndex != null &&
-                        remoteRelayTracker.failedBoundaryStepIndex == gapStep
-                    if (pausedAtFailedBoundary && !remoteRelayTracker.isSilentPrefetchInFlight) {
-                        return@LaunchedEffect
-                    }
-                    requestRemoteHistoryPaging(
-                        triggerSource = ChatHistoryPagingTriggerSource.EXPLICIT_TOP_OR_RETRY,
-                    )
-                }
-
-                // Bounded automatic initial backfill when the first loaded tail window starts after
-                // step 0 and contains only process/tool steps (no readable prompt or assistant text).
-                // Deduped per paging scope so a completed or ultra-long tool turn never loops.
-                LaunchedEffect(
-                    currentPagingScopeKey,
-                    activeFirstStepIndex,
-                    bodyCompleteness.hasReadableBody,
-                    hasUnloadedServerHistoryPrefix,
-                    hasSettledInitialScroll,
-                    isAwaitingHistoricalPrefix,
-                    chatState.isLoadingSteps,
-                    isLoadingEarlierServerHistory,
-                    isPullRefreshing,
-                    isAppInForeground,
-                ) {
-                    if (coordinator.isVerificationMode ||
-                        activeCascadeId.isBlank() ||
-                        !isAppInForeground ||
-                        !hasSettledInitialScroll ||
-                        !hasUnloadedServerHistoryPrefix ||
-                        bodyCompleteness.hasReadableBody ||
-                        isAwaitingHistoricalPrefix ||
-                        chatState.isLoadingSteps ||
-                        isLoadingEarlierServerHistory ||
-                        isPullRefreshing ||
-                        failedEarlierServerHistoryBeforeStepIndex != null ||
-                        !ChatViewportHistory.needsProcessOnlyInitialBackfill(activeStepsSnapshot)
-                    ) {
-                        return@LaunchedEffect
-                    }
-                    if (!processOnlyInitialBackfillAttemptedScopes.add(currentPagingScopeKey)) {
-                        return@LaunchedEffect
-                    }
-                    if (processOnlyInitialBackfillAttemptedScopes.size > 64) {
-                        processOnlyInitialBackfillAttemptedScopes.clear()
-                        processOnlyInitialBackfillAttemptedScopes.add(currentPagingScopeKey)
-                    }
-                    requestRemoteHistoryPaging(
-                        triggerSource = ChatHistoryPagingTriggerSource.EXPLICIT_TOP_OR_RETRY,
-                    )
-                }
-
-                // When a background/speculative remote prefetch lands in hiddenPrefixCount while the
-                // user is already inside the local expansion trigger zone, expand it smoothly.
-                LaunchedEffect(activeCascadeId, hiddenPrefixCount, hasSettledInitialScroll) {
-                    if (hiddenPrefixCount <= 0 || !hasSettledInitialScroll || coordinator.isVerificationMode) {
-                        return@LaunchedEffect
-                    }
-                    val signal = latestQuantizedSignal ?: return@LaunchedEffect
-                    val decision = evaluateLocalHistoryExpansion(
-                        signal = signal,
-                        hiddenPrefixCount = hiddenPrefixCount,
-                        hasSettledInitialScroll = hasSettledInitialScroll,
-                        isAutoScrollPinnedToBottom = isAutoScrollPinnedToBottom,
-                        isProgrammaticScroll = programmaticScrollDepth > 0,
-                        isPullRefreshing = isPullRefreshing,
-                        isPreparingLocalBatch = isPreparingLocalBatch,
-                        isExplicitManualRequest = false,
-                        wasInTriggerZone = wasInLocalTriggerZone,
-                    )
-                    if (decision.shouldExpand) {
-                        triggerLocalHistoryExpansion(
-                            triggerTopDistanceDp = signal.distanceToLocalTopDp,
-                            isManualTap = false,
-                        )
-                    }
-                }
-
-                // Pause background drawer preloads while the user is scrolled up browsing history.
-                DisposableEffect(coordinator, activeCascadeId, isAutoScrollPinnedToBottom) {
-                    coordinator.setHistoryBrowsingActiveForPreload(
-                        activeCascadeId.isNotEmpty() && !isAutoScrollPinnedToBottom,
-                    )
-                    onDispose {
-                        coordinator.setHistoryBrowsingActiveForPreload(false)
-                    }
-                }
-
-                // Auto-retry once on network/link recovery when paused at a failed or offline top boundary.
-                var previousReachableForHistoryRetry by remember(activeCascadeId) {
-                    mutableStateOf(connectionState.isDeviceNetworkReachable && connectionState.isConnected)
-                }
-                LaunchedEffect(
-                    activeCascadeId,
-                    connectionState.isDeviceNetworkReachable,
-                    connectionState.isConnected,
-                ) {
-                    val nowOnline = connectionState.isDeviceNetworkReachable && connectionState.isConnected
-                    val recovered = !previousReachableForHistoryRetry && nowOnline
-                    previousReachableForHistoryRetry = nowOnline
-                    if (recovered &&
-                        !coordinator.isVerificationMode &&
-                        !isAutoScrollPinnedToBottom &&
-                        hasUnloadedServerHistoryPrefix &&
-                        hiddenPrefixCount == 0 &&
-                        !isLoadingEarlierServerHistory &&
-                        (failedEarlierServerHistoryBeforeStepIndex != null ||
-                            remoteRelayTracker.failedBoundaryStepIndex != null)
-                    ) {
-                        remoteRelayTracker.clearFailureBoundary()
-                        coordinator.clearHistoryPagingFailureBoundary(activeCascadeId)
-                        failedEarlierServerHistoryBeforeStepIndex = null
-                        earlierServerHistoryErrorMessage = null
-                        requestRemoteHistoryPaging(
-                            triggerSource = ChatHistoryPagingTriggerSource.EXPLICIT_TOP_OR_RETRY,
-                        )
-                    }
-                }
-
-                // Unified post-entry idle prefetch routed through requestRemoteHistoryPaging.
-                LaunchedEffect(
-                    activeCascadeId,
-                    hasSettledInitialScroll,
-                    hasUnloadedServerHistoryPrefix,
-                    activeFirstStepIndex,
-                    isCascadeStreaming,
-                    isPullRefreshing,
-                    isAwaitingHistoricalPrefix,
-                    isAppInForeground,
-                    connectionState.isDeviceNetworkReachable,
-                    connectionState.isNetworkingSuspended,
-                    connectionState.isNetworkExpensiveOrConstrained,
-                ) {
-                    if (!hasSettledInitialScroll ||
-                        !hasUnloadedServerHistoryPrefix ||
-                        activeFirstStepIndex <= 0 ||
-                        isCascadeStreaming ||
-                        isPullRefreshing ||
-                        isAwaitingHistoricalPrefix ||
-                        !isAppInForeground ||
-                        coordinator.isVerificationMode ||
-                        remoteRelayTracker.hasAlreadyIdlePreloaded ||
-                        !connectionState.isDeviceNetworkReachable ||
-                        connectionState.isNetworkingSuspended ||
-                        connectionState.isNetworkExpensiveOrConstrained
-                    ) {
-                        return@LaunchedEffect
-                    }
-                    delay(AndroidChatHistoryPagingConstants.IDLE_PREFETCH_DELAY_MS)
-                    requestRemoteHistoryPaging(
-                        triggerSource = ChatHistoryPagingTriggerSource.POST_ENTRY_IDLE,
-                    )
-                }
-
-                val embedResourceResolver = remember(coordinator, activeCascadeId) {
-                    val fn: suspend (String) -> dev.antigravity.shared.model.ResolvedEmbedResource? = { uri ->
-                        coordinator.resolveEmbedResource(uri = uri, cascadeId = activeCascadeId)
-                    }
-                    fn
-                }
-                val embedResourceMoreLoader = remember(coordinator, activeCascadeId) {
-                    val fn: suspend (dev.antigravity.shared.model.ResolvedEmbedResource) -> dev.antigravity.shared.model.ResolvedEmbedResource? = { current ->
-                        coordinator.loadMoreEmbedResource(current = current, cascadeId = activeCascadeId)
-                    }
-                    fn
-                }
-
-                val lastUserStepIndex = remember(projectionVersionKey) {
-                    chatState.activeSteps.lastOrNull { it.type == CortexStepType.USER_INPUT }?.stepIndex
-                }
-                val latestConversationalStepIndex = remember(projectionVersionKey) {
-                    chatState.activeSteps.lastOrNull {
-                        it.type == CortexStepType.USER_INPUT ||
-                            it.type == CortexStepType.PLANNER_RESPONSE ||
-                            it.type == CortexStepType.NOTIFY_USER
-                    }?.stepIndex ?: -1
-                }
-                val assistantFooterEligibleStepIds = remember(projectionVersionKey, isCascadeStreamingForDisplay) {
-                    CascadeDisplayItem.assistantFooterEligibleStepIds(
-                        items = displayItems,
-                        isSessionStreaming = isCascadeStreamingForDisplay,
-                    )
-                }
-                val latestAssistantReplyStepId = remember(projectionVersionKey) {
-                    chatState.activeSteps.lastOrNull {
-                        (it.type == CortexStepType.PLANNER_RESPONSE || it.type == CortexStepType.NOTIFY_USER) &&
-                            !it.plannerResponse?.response.isNullOrBlank()
-                    }?.id
-                }
-                val activeTurnStartedAtEpochMs = remember(projectionVersionKey) {
-                    CascadeDisplayItem.activeTurnStartedAtEpochMs(displayItems)
-                }
-                val runCommandStepsByIndex = remember(projectionVersionKey) {
-                    val steps = chatState.activeSteps
-                    val map = HashMap<Int, CascadeStep>()
-                    for (s in steps) {
-                        if (s.runCommand != null) {
-                            map[s.stepIndex] = s
-                        }
-                    }
-                    map
-                }
-                val terminalErrorStepIndex = remember(projectionVersionKey) {
-                    val lastRenderable = chatState.activeSteps.lastOrNull { it.hasRenderableChatContent }
-                    if (lastRenderable != null &&
-                        (lastRenderable.isErrorMessageStep || lastRenderable.status == CortexStepStatus.ERROR)
-                    ) {
-                        lastRenderable.stepIndex
-                    } else {
-                        null
-                    }
-                }
-                val supersededWaitingStepIds = remember(projectionVersionKey, pendingOptimisticStepIndices) {
-                    val steps = chatState.activeSteps
-                    var hasWaiting = false
-                    for (s in steps) {
-                        if (s.isWaitingForUser && !s.isSubagentWaitingStep) {
-                            hasWaiting = true
-                            break
-                        }
-                    }
-                    if (!hasWaiting) {
-                        emptySet()
-                    } else {
-                        val out = HashSet<String>()
-                        for (s in steps) {
-                            if (s.isWaitingForUser && !s.isSubagentWaitingStep &&
-                                CascadeStep.isSupersededWaitingStep(s, steps, pendingOptimisticStepIndices)
-                            ) {
-                                out.add(s.id)
-                            }
-                        }
-                        out
-                    }
-                }
-
-                // Space between messages, worked out once for the rows (never in an item).
-                val rowTopGaps = remember(renderedRows, supersededWaitingStepIds, coordinator.isVerificationMode) {
-                    ChatRowSpacingPolicy.topGapsDp(
-                        rows = renderedRows,
-                        isDrawnElsewhere = { step ->
-                            step.isWaitingForUser && (
-                                step.isToolOrPage || (
-                                    !coordinator.isVerificationMode &&
-                                        step.effectiveRequestedInteraction != null &&
-                                        step.id !in supersededWaitingStepIds
-                                    )
-                                )
-                        },
-                    )
-                }
-                // When a turn ends before the reader's eyes, the live line (20 + 20 + 12) gives way to the actions row
-                // (8 + 32): 12 more under it keep the answer where it is, until the conversation is opened again.
-                val isActionsRowAtTail = turnFoldSession.didTrailingTurnRunHere &&
-                    !coordinator.isVerificationMode &&
-                    trailingLiveStatus == null &&
-                    !hasTrailingQueuedBubbles &&
-                    !isOfflineReconnecting &&
-                    subagentWaitingItemCount == 0 &&
-                    runningTaskCount == 0
-                val tailActionsRowId = if (isActionsRowAtTail) {
-                    (renderedRows.lastOrNull() as? CascadeTimelineRow.SingleStep)
-                        ?.takeIf { it.step.id == latestAssistantReplyStepId && it.step.id in assistantFooterEligibleStepIds }
-                        ?.id
-                } else {
-                    null
-                }
-                val noteStyle = remember(style) { evidenceNoteStyle(style) }
-                val linkUriHandler = LocalUriHandler.current
-                val openLinkInText = remember(coordinator, linkUriHandler) {
-                    { target: String ->
-                        val trimmed = target.trim()
-                        dev.antigravity.shared.markdown.AntigravityMarkdownParser.extractGitHubPRLinks(trimmed)
-                            .firstOrNull()
-                            ?.let { coordinator.markPullRequestOpenedExternally(it) }
-                        val lower = trimmed.lowercase()
-                        if (lower.startsWith("https://") || lower.startsWith("http://") || lower.startsWith("mailto:")) {
-                            runCatching { linkUriHandler.openUri(trimmed) }
-                        }
-                        Unit
-                    }
-                }
-
-                // Where a file, page or picture in a reply lives. No name when it isn't known: "your computer" stands in
-                // for it elsewhere on this screen.
-                val embedHostName = if (resolvedIsCloud) {
-                    UeWords.cloud(lang)
-                } else {
-                    (activePendingDraft?.originHostName ?: activeSummary?.originHostName)
-                        ?.takeIf { it.isNotBlank() }
-                        ?.let { cleanHostLabel }
-                        ?: matchedHostForPopover?.hostname?.takeIf { it.isNotBlank() }
-                }
-                val isEmbedHostOnline = !connectionState.hasPairedBackend || isActiveSessionHostOnline
-                val isPhoneOnline = connectionState.isDeviceNetworkReachable
-                val embedHost = remember(embedHostName, isEmbedHostOnline, isPhoneOnline) {
-                    EmbedHost(name = embedHostName, isOnline = isEmbedHostOnline, isPhoneOnline = isPhoneOnline)
-                }
-
-                CompositionLocalProvider(
-                    LocalEmbedResourceResolver provides embedResourceResolver,
-                    LocalEmbedResourceMoreLoader provides embedResourceMoreLoader,
-                    LocalEmbedHost provides embedHost,
-                    LocalOpenSwarmBoardHandler provides onOpenSwarmBoard,
-                    LocalIsParentListScrolling provides isChatListScrollingForMedia,
-                ) {
-                val allowTailRowFadeIn = !coordinator.isPictureMode &&
-                    !style.reducedMotion &&
-                    hasSettledInitialScroll &&
-                    isAutoScrollPinnedToBottom &&
-                    !isUserDragging &&
-                    !isChatListScrollingForMedia &&
-                    !isPreparingLocalBatch &&
-                    !isLoadingEarlierServerHistory &&
-                    !isExplicitRemoteRevealPending &&
-                    !isCascadeStreaming
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            alpha = coldRevealAlpha.value
-                            translationY = coldRevealOffsetPx.value
-                        }
-                        .keepsEndInView(listState) {
-                            !coordinator.isPictureMode && isAutoScrollPinnedToBottom && !isUserDragging && !isPreparingLocalBatch
-                        }
-                        .antigravityInteractiveScrollDismissIme()
-                        .testTag("chat-steps-list"),
-                    contentPadding = PaddingValues(
-                        start = style.spacing.screenHorizontal,
-                        end = style.spacing.screenHorizontal,
-                        top = TopBarPolicy.contentTop().dp,
-                        bottom = RoomBelowMessages,
-                    ),
-                    verticalArrangement = if (renderedRows.isEmpty()) Arrangement.Bottom else ChatShortListArrangement,
-                ) {
-                    // Stable-key, constant-height top status slot (Item 10):
-                    // Present whenever renderedRows is non-empty so transitioning between
-                    // IDLE / LOADING_LOCAL_DELAYED / LOADING_REMOTE / RETRYABLE_ERROR /
-                    // OFFLINE_CACHED_ONLY / EXHAUSTED_EARLIEST NEVER adds/removes a LazyColumn
-                    // item, NEVER changes row height, NEVER shifts visible messages, and NEVER
-                    // cancels active fling inertia.
-                    if (renderedRows.isNotEmpty()) {
-                        item(key = CHAT_TOP_STATUS_SLOT_KEY) {
-                            val requestRemote = {
-                                isAutoScrollPinnedToBottom = false
-                                remoteRelayTracker.clearFailureBoundary()
-                                failedEarlierServerHistoryBeforeStepIndex = null
-                                earlierServerHistoryErrorMessage = null
-                                requestRemoteHistoryPaging(
-                                    triggerSource = ChatHistoryPagingTriggerSource.EXPLICIT_TOP_OR_RETRY,
-                                )
-                            }
-                            EarlierMessagesRow(
-                                phase = topPaginationState.phase,
-                                offersMore = showExplicitLoadEarlierPill,
-                                hasHiddenMessages = hiddenPrefixCount > 0,
-                                canTap = !isPullRefreshing && (!isPreparingLocalBatch ||
-                                    topPaginationState.phase == HistoryPaginationPhase.RETRYABLE_ERROR),
-                                computer = computerName,
-                                timer = earlierMessagesTimer,
-                                onLoad = { if (hiddenPrefixCount > 0) olderMessagesLoadNonce += 1 else requestRemote() },
-                                onRetry = requestRemote,
-                            )
-                        }
-                    }
-
-                    items(
-                        items = renderedRows,
-                        key = { it.id },
-                        contentType = { row ->
-                            when (row) {
-                                is CascadeTimelineRow.ToolGroup -> "tool_group"
-                                is CascadeTimelineRow.EvidenceGroupHeader -> "evidence_group_header"
-                                is CascadeTimelineRow.EvidenceStepRow -> when {
-                                    row.step.codeAction != null -> "evidence_row_code"
-                                    row.step.viewFile != null -> "evidence_row_file"
-                                    row.step.search != null -> "evidence_row_search"
-                                    row.step.runCommand != null -> "evidence_row_cmd"
-                                    else -> "evidence_row_generic"
-                                }
-                                is CascadeTimelineRow.EvidenceNoteRow -> "evidence_note"
-                                is CascadeTimelineRow.EvidenceWorkRow -> "evidence_work"
-                                is CascadeTimelineRow.EvidenceShowMoreRow -> "evidence_show_more"
-                                is CascadeTimelineRow.EvidenceLiveStatusRow -> "evidence_live_status"
-                                is CascadeTimelineRow.EvidenceWaitingRow -> "evidence_waiting"
-                                is CascadeTimelineRow.SingleStep -> {
-                                    val resp = row.step.plannerResponse?.response
-                                    if (resp != null && (
-                                            resp.contains("<agent-embed") ||
-                                                resp.contains("```mermaid") ||
-                                                resp.contains("~~~mermaid")
-                                            )
-                                    ) {
-                                        "${row.step.type}_rich_embed"
-                                    } else {
-                                        row.step.type
-                                    }
-                                }
-                            }
-                        },
-                    ) { row ->
-                        val rowAnimationModifier = if (allowTailRowFadeIn) {
-                            Modifier.animateItem(
-                                fadeInSpec = tween(durationMillis = 200, easing = AntigravityMotion.EaseOutEasing),
-                                placementSpec = null,
-                                fadeOutSpec = null,
-                            )
-                        } else {
-                            Modifier
-                        }
-                        Box(modifier = rowAnimationModifier) {
-                        when (row) {
-                            is CascadeTimelineRow.EvidenceGroupHeader -> {
-                                val group = row.group
-                                val resolvedOutcome = when {
-                                    group.outcome != CascadeDisplayItem.EvidenceGroupOutcome.COMPLETED -> group.outcome
-                                    row.isTrailingItem -> trailingTurnTerminalOutcome
-                                    else -> CascadeDisplayItem.EvidenceGroupOutcome.COMPLETED
-                                }
-                                val isGroupStreaming = isCascadeStreamingForDisplay ||
-                                    (coordinator.isVerificationMode && group.isRunningWork)
-                                val isOpen = group.id in chatState.expandedEvidenceGroupIds
-                                // A plan and no step yet: the turn's focus came with an earlier group.
-                                val needsTurnFocus = row.isTrailingItem && isGroupStreaming &&
-                                    group.currentStep == null && group.latestFocus == null
-                                val shownGroup = remember(group, needsTurnFocus, displayItems) {
-                                    val turnFocus = if (needsTurnFocus) {
-                                        CascadeDisplayItem.activeTurnLatestFocus(displayItems)
-                                    } else {
-                                        null
-                                    }
-                                    if (turnFocus == null) group else group.copy(latestFocus = turnFocus)
-                                }
-                                EvidenceGroupHeaderRow(
-                                    item = shownGroup,
-                                    expanded = row.isExpanded,
-                                    isOpen = isOpen || row.isExpanded,
-                                    isTrailingItem = row.isTrailingItem,
-                                    isSessionStreaming = isGroupStreaming,
-                                    isVerificationMode = coordinator.isPictureMode,
-                                    resolvedOutcome = resolvedOutcome,
-                                    workspacePath = activeSummary?.workspaceUri,
-                                    onToggle = {
-                                        if (!row.isExpanded && !isOpen) {
-                                            // Unpin bottom-follow when manually expanding so streaming ticks
-                                            // do not yank the viewport away if expanded rows overflow below.
-                                            isAutoScrollPinnedToBottom = false
-                                        }
-                                        coordinator.chatStore.toggleEvidenceGroupExpanded(
-                                            group.id,
-                                        )
-                                    },
-                                    onOpenPlanReview = onOpenPlanReview,
-                                    turnStartedAtEpochMs = if (row.isTrailingItem) activeTurnStartedAtEpochMs else null,
-                                )
-                            }
-
-                            is CascadeTimelineRow.ToolGroup -> {
-                                StepsRailToolGroupRow(
-                                    row = row,
-                                    animated = !coordinator.isPictureMode,
-                                    onToggle = {
-                                        coordinator.chatStore.toggleEvidenceGroupExpanded(row.id)
-                                    },
-                                )
-                            }
-                            is CascadeTimelineRow.EvidenceStepRow -> {
-                                val stepCmd = row.step.runCommand
-                                val isCmdExpanded = if (stepCmd != null) {
-                                    terminalExpansionOverrides[row.step.id] ?: false
-                                } else {
-                                    false
-                                }
-                                EvidenceStepVirtualizedRow(
-                                    step = row.step,
-                                    groupId = row.groupId,
-                                    outputSource = dev.antigravity.shared.model.StepDisplayPathFormatter.outputSource(row.step, runCommandStepsByIndex),
-                                    position = row.position,
-                                    isLiveTail = row.isLiveTail,
-                                    turnStartedAtEpochMs = null,
-                                    animated = !coordinator.isPictureMode,
-                                    onOpenFileDiff = onOpenFileDiff,
-                                    onOpenPlanReview = onOpenPlanReview,
-                                    onOpenArtifactPreview = { uri -> inspectedArtifactUri = uri },
-                                    isTerminalExpanded = isCmdExpanded,
-                                    onToggleTerminalExpanded = {
-                                        terminalExpansionOverrides[row.step.id] = !isCmdExpanded
-                                    },
-                                    onOpenFullScreenCommand = { preview ->
-                                        fullScreenCommandOutputPreview = preview
-                                    },
-                                    onOpenToolDetails = { toolDetailsStep = it },
-                                    hostLabel = hostNameInSentences,
-                                    workspacePath = activeSummary?.workspaceUri,
-                                )
-                            }
-
-                            is CascadeTimelineRow.EvidenceNoteRow -> {
-                                EvidenceNoteSegmentRow(
-                                    step = row.step,
-                                    noteStyle = noteStyle,
-                                    onLinkClick = openLinkInText,
-                                )
-                            }
-
-                            is CascadeTimelineRow.EvidenceWorkRow -> {
-                                EvidenceWorkSegmentRow(
-                                    row = row,
-                                    onToggle = {
-                                        if (!row.expanded) {
-                                            isAutoScrollPinnedToBottom = false
-                                        }
-                                        coordinator.chatStore.toggleEvidenceGroupExpanded(row.key)
-                                    },
-                                )
-                            }
-
-                            is CascadeTimelineRow.EvidenceShowMoreRow -> {
-                                EvidenceShowMoreVirtualizedRow(
-                                    groupId = row.groupId,
-                                    remainingCount = row.remainingCount,
-                                    position = row.position,
-                                    onShowMore = {
-                                        coordinator.chatStore.revealEarlierEvidenceSteps(row.groupId)
-                                    },
-                                )
-                            }
-
-                            is CascadeTimelineRow.EvidenceLiveStatusRow -> {
-                                StepsRailLiveStatusRow(
-                                    groupId = row.groupId,
-                                    label = row.label,
-                                    position = row.position,
-                                    turnStartedAtEpochMs = activeTurnStartedAtEpochMs,
-                                    animated = !coordinator.isPictureMode,
-                                )
-                            }
-
-                            is CascadeTimelineRow.EvidenceWaitingRow -> {
-                                StepsRailWaitingRow(
-                                    step = row.step,
-                                    position = row.position,
-                                )
-                            }
-
-                            is CascadeTimelineRow.SingleStep -> {
-                                val step = row.step
-                                val isTrailingItem = row.isTrailingItem
-                                val matchedFailedSend: FailedSendRequest? = if (step.type == CortexStepType.USER_INPUT) {
-                                    val failed = chatState.lastFailedSendByCascadeId[activeCascadeId]
-                                    if (failed == null) {
-                                        null
-                                    } else if (step.stepIndex == failed.stepIndex) {
-                                        failed
-                                    } else {
-                                        val trimmedFailed = failed.message.trim()
-                                        if (step.stepIndex == lastUserStepIndex &&
-                                            trimmedFailed.isNotEmpty() &&
-                                            step.userInput?.trim() == trimmedFailed
-                                        ) {
-                                            failed
-                                        } else {
-                                            null
-                                        }
-                                    }
-                                } else {
-                                    null
-                                }
-                                val stepRetryingStatus: OutboxRetryStatus? =
-                                    if (step.type == CortexStepType.USER_INPUT && step.isQueuedInOutbox) {
-                                        chatState.retryingOutboxByCascadeId[activeCascadeId]
-                                    } else {
-                                        null
-                                    }
-                                val reply = step.finalReplyText
-                                val firstKnownStep = chatState.activeSteps.firstOrNull()?.stepIndex
-                                val namedAutomations = remember(
-                                    reply, workspaceState.automations, automationsComputer, activeComputerId, firstKnownStep,
-                                ) {
-                                    AutomationMentions.newlyNamed(
-                                        prose = reply.orEmpty(),
-                                        stepIndex = step.stepIndex,
-                                        automations = workspaceState.automations,
-                                        originInstanceUuid = automationsComputer,
-                                        activeInstanceUuid = activeComputerId,
-                                    ) { chatState.activeSteps }
-                                }
-                                Box(
-                                    modifier = Modifier.padding(
-                                        top = (rowTopGaps[row.id] ?: 0).dp,
-                                        bottom = if (row.id == tailActionsRowId) {
-                                            ChatRowSpacingPolicy.WORK_LINE_BOTTOM_DP.dp
-                                        } else {
-                                            0.dp
-                                        },
-                                    ),
-                                ) {
-                                CascadeStepItemView(
-                                    step = step,
-                                    isThinkingExpanded = step.id in chatState.expandedThinkingStepIds,
-                                    onToggleThinking = { coordinator.chatStore.toggleThinkingExpanded(step.id) },
-                                    onOpenPlanReview = onOpenPlanReview,
-                                    onOpenFileDiff = onOpenFileDiff,
-                                    onOpenArtifactPreview = { uri -> inspectedArtifactUri = uri },
-                                    onOpenSwarmBoard = onOpenSwarmBoard,
-                                    isTrailingItem = isTrailingItem,
-                                    isSessionStreaming = isCascadeStreaming || coordinator.isVerificationMode,
-                                    onApproveCommand = {
-                                        dispatchWaitingInteractionDecision(step = step, decision = InteractionDecision.AllowOnce)
-                                    },
-                                    onDenyCommand = {
-                                        dispatchWaitingInteractionDecision(step = step, decision = InteractionDecision.Reject)
-                                    },
-                                    onResolveInteraction = { decision ->
-                                        dispatchWaitingInteractionDecision(step = step, decision = decision)
-                                    },
-                                    onRefreshStep = {
-                                        onRetryLoadSteps()
-                                    },
-                                    onStopSubagent = { subagentId ->
-                                        coordinator.stopBackgroundTask(activeCascadeId, backgroundTaskId = null, subagentId = subagentId)
-                                    },
-                                    isTerminalError = (step.isErrorMessageStep || step.showsStepError) &&
-                                        terminalErrorStepIndex == step.stepIndex,
-                                    canRetryError = !isCascadeStreaming &&
-                                        (step.isErrorMessageStep || step.showsStepError) &&
-                                        terminalErrorStepIndex == step.stepIndex,
-                                    isVerificationMode = coordinator.isPictureMode,
-                                    isSupersededWaiting = step.id in supersededWaitingStepIds,
-                                    isDockedLiveApproval = !coordinator.isVerificationMode &&
-                                        step.effectiveRequestedInteraction != null,
-                                    onRetryErrorTurn = {
-                                        isAutoScrollPinnedToBottom = true
-                                        userSendScrollNonce += 1
-                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                            runCatching {
-                                                coordinator.retryErrorTurn(
-                                                    cascadeId = activeCascadeId,
-                                                    errorStepIndex = step.stepIndex,
-                                                    workspaceUri = activeSummary?.workspaceUri.orEmpty(),
-                                                    modelId = effectiveModelId,
-                                                    effort = effectiveEffort,
-                                                    mode = settingsState.selectedMode,
-                                                    agentPersona = settingsState.selectedAgentPersona,
-                                                    isCloud = resolvedIsCloud,
-                                                    cloudProjectId = activeSummary?.cloudProjectId,
-                                                    permissionPreset = activePermissionPreset,
-                                                    instanceUuidOverride = activeSummary?.originInstanceUuid,
-                                                )
-                                            }
-                                        }
-                                    },
-                                    isBackendOnline = canReplayQueuedNow,
-                                    namedAutomations = namedAutomations,
-                                    onTurnOnAutomation = { autoItem ->
-                                        scope.launch {
-                                            val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
-                                            val computer = autoItem.originInstanceUuid.orEmpty()
-                                            coordinator.workspaceStore.resumeAutomation(rpc, autoItem.id, computer)
-                                            coordinator.presentAutomationActionError(autoItem.id)
-                                        }
-                                    },
-                                    onPauseAutomation = { autoItem ->
-                                        scope.launch {
-                                            val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
-                                            val computer = autoItem.originInstanceUuid.orEmpty()
-                                            coordinator.workspaceStore.pauseAutomation(rpc, autoItem.id, computer)
-                                            coordinator.presentAutomationActionError(autoItem.id)
-                                        }
-                                    },
-                                    onRunAutomationNow = { autoItem ->
-                                        scope.launch {
-                                            coordinator.runAutomationNow(
-                                                automationId = autoItem.id,
-                                                originInstanceUuid = autoItem.originInstanceUuid.orEmpty(),
-                                            )
-                                            coordinator.presentAutomationActionError(autoItem.id)
-                                        }
-                                    },
-                                    onEditAutomation = onEditAutomation,
-                                    onOpenAutomationRun = { autoItem ->
-                                        val runCascadeId = autoItem.lastRunCascadeId
-                                        // Without a conversation of its run there is still the page that lists the runs.
-                                        if (runCascadeId.isNullOrBlank()) {
-                                            onOpenAutomation(autoItem)
-                                        } else {
-                                            onOpenConversation(runCascadeId)
-                                        }
-                                    },
-                                    onCancelAutomationRun = { autoItem ->
-                                        val runCascadeId = autoItem.lastRunCascadeId
-                                        scope.launch {
-                                            if (runCascadeId.isNullOrBlank()) {
-                                                val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
-                                                val computer = autoItem.originInstanceUuid.orEmpty()
-                                                coordinator.workspaceStore.pauseAutomation(rpc, autoItem.id, computer)
-                                                coordinator.presentAutomationActionError(autoItem.id)
-                                            } else {
-                                                coordinator.stopConversation(runCascadeId, autoItem.originInstanceUuid)
-                                            }
-                                        }
-                                    },
-                                    onFlushQueuedOutbox = {
-                                        scope.launch {
-                                            try {
-                                                coordinator.replayPendingOutboxNow()
-                                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                                throw e
-                                            } catch (_: Throwable) {
-                                            }
-                                        }
-                                    },
-                                    onOpenPullRequest = { pr ->
-                                        coordinator.markPullRequestOpenedExternally(pr)
-                                    },
-                                    showFooterActions = !coordinator.isVerificationMode &&
-                                        step.id in assistantFooterEligibleStepIds,
-                                    selectedFeedback = chatState.feedbackForStep(step.id),
-                                    onSelectFeedback = { feedbackKind ->
-                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                            try {
-                                                coordinator.submitStepFeedback(
-                                                    cascadeId = activeCascadeId,
-                                                    stepIndex = step.stepIndex,
-                                                    feedback = feedbackKind,
-                                                    modelName = step.recordedModelId ?: effectiveModelId,
-                                                    isCloudOverride = resolvedIsCloud,
-                                                    instanceUuidOverride = activeSummary?.originInstanceUuid,
-                                                )
-                                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                                throw e
-                                            } catch (_: Throwable) {
-                                                // Non-fatal best-effort analytics telemetry.
-                                            }
-                                        }
-                                    },
-                                    forkTargets = if (
-                                        !coordinator.isVerificationMode &&
-                                        !isForkUnsupported &&
-                                        canForkAssistantStep(
-                                            step = step,
-                                            isCloudConversation = resolvedIsCloud,
-                                            isStepActivelyStreaming = isTrailingItem &&
-                                                isCascadeStreaming &&
-                                                (step.status == CortexStepStatus.IN_PROGRESS || step.status == CortexStepStatus.PENDING),
-                                        )
-                                    ) {
-                                        availableForkTargets(
-                                            hasWorkspace = !activeSummary?.workspaceUri.isNullOrBlank(),
-                                        )
-                                    } else {
-                                        emptyList()
-                                    },
-                                    isHistoricalFork = step.stepIndex < latestConversationalStepIndex,
-                                    isForkingConversation = chatState.isForkingConversation,
-                                    onForkConversation = { forkTarget -> fork(step.stepIndex, forkTarget) },
-                                    isCloudConversation = resolvedIsCloud,
-                                    isPendingOptimistic = chatState.isPendingOptimisticStep(activeCascadeId, step.stepIndex),
-                                    onRevertToStep = { targetIndex ->
-                                        pendingRevertStepIndex = targetIndex
-                                    },
-                                    failedSend = matchedFailedSend,
-                                    retryingStatus = stepRetryingStatus,
-                                    onRetryFailedSend = {
-                                        isAutoScrollPinnedToBottom = true
-                                        userSendScrollNonce += 1
-                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                            try {
-                                                val outcome = coordinator.retryLastFailedMessage(activeCascadeId)
-                                                if (outcome?.dispatchedLive == true && !outcome.endedByDeliveryCheck) {
-                                                    onRetryLoadSteps()
-                                                }
-                                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                                throw e
-                                            } catch (_: Throwable) {
-                                                // Error state is already surfaced via chatStore.stepLoadErrorText
-                                            }
-                                        }
-                                    },
-                                    onEditFailedSend = editFailedSend,
-                                    onDismissFailedSend = {
-                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                            try {
-                                                val removedDraft = coordinator.dismissFailedSend(activeCascadeId)
-                                                if (removedDraft) {
-                                                    onBack()
-                                                }
-                                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                                throw e
-                                            } catch (_: Throwable) {
-                                                // Best-effort cleanup
-                                            }
-                                        }
-                                    },
-                                    isTerminalExpanded = step.runCommand?.let { cmd ->
-                                        terminalExpansionOverrides[step.id] ?: false
-                                    },
-                                    onToggleTerminalExpanded = step.runCommand?.let { cmd ->
-                                        {
-                                            val current = terminalExpansionOverrides[step.id] ?: false
-                                            terminalExpansionOverrides[step.id] = !current
-                                        }
-                                    },
-                                    onOpenFullScreenCommand = { preview ->
-                                        fullScreenCommandOutputPreview = preview
-                                    },
-                                    onOpenToolDetails = { toolDetailsStep = it },
-                                    hostLabel = hostNameInSentences,
-                                    isCloudRelay = isCloudRelay,
-                                    workspacePath = activeSummary?.workspaceUri,
-                                    onOpenActivity = onOpenActivityCenter,
-                                    isLatestAssistantReply = step.id == latestAssistantReplyStepId,
-                                    onEditUserMessage = { promptText ->
-                                        val split = dev.antigravity.shared.model.LongText.split(
-                                            promptText = promptText,
-                                            userInputItems = step.userInputItems,
-                                            columns = dev.antigravity.shared.model.LongText.DEFAULT_COLUMNS,
-                                            limit = longTextLineLimit,
-                                        )
-                                        if (split.hasCards) {
-                                            val baseMs = System.currentTimeMillis()
-                                            split.cards.forEachIndexed { idx, card ->
-                                                coordinator.workspaceStore.addComposerChip(
-                                                    ComposerAttachmentChip.pastedText(
-                                                        id = "pasted-edit-$baseMs-$idx",
-                                                        text = card.text,
-                                                    ),
-                                                )
-                                            }
-                                        }
-                                        val restoredWords = if (split.hasCards) {
-                                            split.bubblePromptText.orEmpty().trim()
-                                        } else {
-                                            promptText.trim()
-                                        }
-                                        if (restoredWords.isNotEmpty()) {
-                                            val merged = if (localDraftText.trim().isEmpty()) {
-                                                restoredWords
-                                            } else {
-                                                "${localDraftText.trimEnd()}\n\n$restoredWords"
-                                            }
-                                            localDraftText = merged
-                                            coordinator.chatStore.setDraftInputText(merged)
-                                        }
-                                    },
-                                )
-                                }
-                            }
-                        }
-                        }
-                    }
-
-                    if (pendingSubagentWaitingSteps.isNotEmpty()) {
-                        item(key = "chat-subagent-blocked-header") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = ChatRowSpacingPolicy.MESSAGE_DP.dp, bottom = 4.dp)
-                                    .testTag("chat-subagent-blocked-header"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.statusWaiting),
-                                )
-                                Text(
-                                    text = UeWords.subagentsNeedApproval(pendingSubagentWaitingSteps.size, lang),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.inkSecondary,
-                                )
-                            }
-                        }
-                        items(
-                            items = inlineSubagentWaitings,
-                            key = { "subagent-waiting-${it.waitingInteractionKey}" },
-                        ) { subStep ->
-                            val req = subStep.effectiveRequestedInteraction
-                            if (req != null) {
-                                if (!coordinator.isVerificationMode) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 4.dp)
-                                            .testTag("row-subagent-waiting-status-${subStep.stepIndex}"),
-                                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                                    ) {
-                                        Text(
-                                            text = subStep.subagentRole?.takeIf { it.isNotBlank() }
-                                                ?: subStep.displayToolSummary?.takeIf { it.isNotBlank() }
-                                                ?: tr("An action of a subagent", "子 Agent 的操作"),
-                                            style = MaterialTheme.typography.bodySmall.copy(
-                                                fontSize = 13.5.sp,
-                                                fontWeight = FontWeight.Medium,
-                                            ),
-                                            color = colors.inkSecondary,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = UeConversationState.NEEDS_YOU.word(lang).orEmpty(),
-                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                                            color = colors.inkMuted,
-                                        )
-                                    }
-                                } else {
-                                    Box(modifier = Modifier.padding(top = 8.dp)) {
-                                        GenericFallbackInteractionCard(
-                                            step = subStep,
-                                            requested = req,
-                                            onResolve = { decision ->
-                                                dispatchWaitingInteractionDecision(step = subStep, decision = decision)
-                                            },
-                                            onRefresh = { onRetryLoadSteps() },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (trailingLiveStatus != null) {
-                        item(
-                            key = "chat-live-running-line",
-                            contentType = "live_running_turn_line",
-                        ) {
-                            val liveTitle = when (trailingLiveStatus.kind) {
-                                CascadeDisplayItem.TrailingLiveStatusKind.SENDING ->
-                                    tr("Sending…", "正在发送…")
-                                CascadeDisplayItem.TrailingLiveStatusKind.WORKING ->
-                                    UeWords.nowWorking(lang)
-                                CascadeDisplayItem.TrailingLiveStatusKind.THINKING ->
-                                    UeWords.nowThinking(lang)
-                                CascadeDisplayItem.TrailingLiveStatusKind.FOCUS -> {
-                                    val rawFocus = trailingLiveStatus.focusText
-                                    if (!rawFocus.isNullOrBlank()) {
-                                        StepDisplayPathFormatter.sanitizeDisplayText(
-                                            text = rawFocus,
-                                            workspacePath = activeSummary?.workspaceUri,
-                                            isChinese = lang.isChinese,
-                                        ).ifBlank { UeWords.nowWorking(lang) }
-                                    } else {
-                                        UeWords.nowWorking(lang)
-                                    }
-                                }
-                                CascadeDisplayItem.TrailingLiveStatusKind.SUBAGENTS_RUNNING ->
-                                    tr("Subagents running…", "子 Agent 运行中…")
-                                CascadeDisplayItem.TrailingLiveStatusKind.BACKGROUND_WORKING ->
-                                    tr("Background tasks running…", "后台任务运行中…")
-                            }
-                            LiveTurnRunningLine(
-                                title = liveTitle,
-                                turnStartedAtEpochMs = if (trailingLiveStatus.showsClock) {
-                                    activeTurnStartedAtEpochMs
-                                } else {
-                                    null
-                                },
-                                showClock = trailingLiveStatus.showsClock,
-                                animated = !coordinator.isPictureMode,
-                                modifier = Modifier.testTag("row-live-running-turn"),
-                            )
-                        }
-                    }
-
-                    if (hasTrailingQueuedBubbles) {
-                        item(
-                            key = "queued-inline-bubbles",
-                            contentType = "queued_inline_bubbles",
-                        ) {
-                            QueuedInlineBubblesSection(
-                                items = activeQueuedMessages,
-                                editingMessageId = activeEditingQueuedId,
-                                isHostOnline = !connectionState.hasPairedBackend || isActiveSessionHostOnline,
-                                hostDisplayName = hostNameInSentences,
-                                unsentSlots = activeUnsentSlots,
-                                onEditItem = { queued -> beginEditingQueued(queued) },
-                                onUnsendItem = { queued, _ ->
-                                    val wasEditingThis = activeEditingQueuedId == queued.id
-                                    coordinator.unsendQueuedMessage(queued.id)
-                                    if (wasEditingThis) {
-                                        restoreBoxFromBeforeEditing()
-                                    }
-                                },
-                                onSendAllNow = { sendAllQueuedNow() },
-                                onReEditUnsent = { slot ->
-                                    val restored = coordinator.reEditUnsentQueuedMessage(
-                                        tombstoneId = slot.id,
-                                        cascadeId = activeCascadeId,
-                                    )
-                                    if (restored != null) {
-                                        val merged = dev.antigravity.shared.model.UnsentQueuedTombstone.mergeIntoDraft(
-                                            existingDraft = localDraftText,
-                                            restoredText = restored.text,
-                                        )
-                                        localDraftText = merged
-                                        coordinator.chatStore.setDraftInputText(merged)
-                                    }
-                                },
-                                // Your message after a turn: 32 with the 12 below the live line.
-                                modifier = Modifier.padding(
-                                    top = (ChatRowSpacingPolicy.TURN_DP - ChatRowSpacingPolicy.WORK_LINE_BOTTOM_DP).dp,
-                                ),
-                            )
-                        }
-                    }
-
-                    if (isOfflineReconnecting) {
-                        item(
-                            key = "chat-offline-live-line",
-                            contentType = "offline_reconnecting_live_line",
-                        ) {
-                            OfflineReconnectingLiveLine(
-                                hostLabel = hostNameInSentences,
-                                isNoInternet = isNoInternet,
-                                pendingOutboxCount = chatState.pendingOutboxCount,
-                                lastSyncedAtMs = lastSyncedAtMs(chatState.activeSteps, activeSummary),
-                                animated = !coordinator.isPictureMode,
-                                modifier = Modifier.padding(
-                                    top = ChatRowSpacingPolicy.WORK_LINE_TOP_DP.dp,
-                                    bottom = ChatRowSpacingPolicy.WORK_LINE_BOTTOM_DP.dp,
-                                ),
-                            )
-                        }
-                    }
-
-                    if (runningTaskCount > 0) {
-                        item(key = "chat-background-tasks", contentType = "background_tasks") {
-                            BackgroundTasksLine(
-                                count = runningTaskCount,
-                                isUnderLiveLine = trailingLiveStatus != null && !hasTrailingQueuedBubbles && !isOfflineReconnecting,
-                                animated = !coordinator.isPictureMode,
-                                onClick = onOpenActivityCenter,
-                                modifier = Modifier.testTag("row-background-tasks"),
-                            )
-                        }
-                    }
-                }
-                inspectedArtifactUri?.let { uri ->
-                    RemoteArtifactPreviewDialog(
-                        uri = uri,
-                        onDismiss = { inspectedArtifactUri = null },
-                    )
-                }
-                }
-
-                val activeUnreadCount = if (isAutoScrollPinnedToBottom) 0 else unreadTailMessageCount
-                val activeUnreadBadgeLabel = ChatUnreadTailCounter.formattedBadgeLabel(
-                    count = activeUnreadCount,
-                    isChinese = lang.isChinese,
-                )
-                // Text that goes on under the composer fades out over its last 36 dp; at the end there is nothing to fade.
-                if (isContentOccludedBelowComposer) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(ComposerEdgeFade)
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        colors.canvasObsidian.copy(alpha = 0f),
-                                        colors.canvasObsidian,
-                                    ),
-                                ),
-                            )
-                            .testTag("chat-composer-fade"),
-                    )
-                }
-
-                AntigravityScrollToBottomOverlay(
-                    visible = (coordinator.isPictureMode || hasSettledInitialScroll || !isAutoScrollPinnedToBottom) &&
-                        (isContentOccludedBelowComposer || boundedWindow.trimmedSuffixCount > 0) &&
-                        renderedItems.isNotEmpty(),
-                    onClick = {
-                        unreadTailMessageCount = 0
-                        val nowMs = System.currentTimeMillis()
-                        if (nowMs - lastScrollToBottomTapMs < 120L && scrollToBottomJob?.isActive == true) {
-                            return@AntigravityScrollToBottomOverlay
-                        }
-                        lastScrollToBottomTapMs = nowMs
-                        autoSnapJob?.cancel()
-                        autoSnapJob = null
-                        activeSnapInterruptsScroll = false
-                        if (remoteRelayTracker.inFlightIsSpeculative) {
-                            val cancelledBefore = remoteRelayTracker.inFlightBeforeStepIndex
-                            activeSpeculativePrefetchToken += 1L
-                            activeSpeculativePrefetchJob?.cancel()
-                            activeSpeculativePrefetchJob = null
-                            coordinator.cancelSpeculativeHistoryPrefetch(activeCascadeId, reason = "scroll_to_bottom")
-                            isSilentIdlePreloadingEarlierHistory = false
-                            activeRemoteRequestRange = null
-                            if (cancelledBefore != null) {
-                                remoteRelayTracker.completeCancelled(latestPagingScopeKey, cancelledBefore)
-                            }
-                            pagingInstrumentation.recordRemotePrefetchCancelled()
-                        }
-                        isAutoScrollPinnedToBottom = true
-                        boundedWindowFirstVisibleDisplayIndex = 0
-                        scrollToBottomJob?.cancel()
-                        scrollToBottomJob = scope.launch {
-                            programmaticScrollDepth += 1
-                            try {
-                                withFrameNanos { }
-                                listState.animateScrollToBottom()
-                            } finally {
-                                programmaticScrollDepth = (programmaticScrollDepth - 1).coerceAtLeast(0)
-                                viewportScrollTracker.markLayoutCompensationApplied()
-                            }
-                        }
-                    },
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                    animated = !coordinator.isPictureMode,
-                    unreadCount = activeUnreadCount,
-                    unreadBadgeLabel = activeUnreadBadgeLabel,
-                    contentDescription = tr("Scroll to bottom", "滚动到底部"),
-                    testTag = "btn-scroll-to-bottom",
-                )
-
-                // Soft top scroll edge (24 dp) so scrolled transcript lines fade cleanly beneath the top chrome
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .height(24.dp)
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    colors.canvasObsidian,
-                                    colors.canvasObsidian.copy(alpha = 0f),
-                                ),
-                            ),
-                        ),
-                )
-                }
-            }
-            if (newPageMiddle == null && firstLoad.isWaiting) {
-                ChatFirstLoadBars(
-                    loading = firstLoad,
-                    says = ComputerWords.connectingTo(computerName, lang),
-                    onRetry = readStepsAgain,
-                )
-            }
-            NewConversationLayer(
-                middle = newPageMiddle,
-                tag = if (activePendingDraft != null) "chat-pending-draft-card" else "chat-empty-ready-card",
-                isChecking = isLookingForComputer || connectionState.isRefreshingRelayHosts,
-                onRetry = lookForComputer,
-            )
-            }
-
-            AnimatedVisibility(
-                visible = pillWait.isShowing,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 10.dp),
-                enter = fadeIn(animationSpec = tween(durationMillis = 180)) +
-                    slideInVertically(animationSpec = tween(durationMillis = 200)) { -it / 2 },
-                exit = fadeOut(animationSpec = tween(durationMillis = 160)) +
-                    slideOutVertically(animationSpec = tween(durationMillis = 180)) { -it / 2 },
-            ) {
-                AntigravityFloatingLoadingPill(
-                    title = pillKind.words(computerName).orEmpty(),
-                    showsTitle = pillPhase >= LoadingPhase.SAYS,
-                    animated = !coordinator.isPictureMode,
-                    onRetry = if (pillPhase == LoadingPhase.WAY_OUT) {
-                        {
-                            pillWait.startAgain()
-                            if (pillKind == AndroidChatFloatingPillKind.CONNECTING) {
-                                scope.launch { coordinator.reconnectNow() }
-                            } else {
-                                onRetryLoadSteps()
-                            }
-                        }
-                    } else {
-                        null
-                    },
-                    modifier = Modifier.testTag(pillKind.testTag),
-                )
-            }
-
-            if (pullToRefreshPolicy.canSupportPullToRefresh) {
-                AntigravityPullToRefreshIndicator(
-                    state = pullRefreshState,
-                    isRefreshing = isPullRefreshing,
-                    animated = !coordinator.isPictureMode,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .testTag("chat-pull-refresh-indicator"),
-                )
-            }
-
-            val effectiveMentionWorkspaceUri = activeSummary?.workspaceUri?.takeIf { it.isNotBlank() }
-                ?: activePendingDraft?.workspaceUri?.takeIf { it.isNotBlank() }
-                ?: ""
-            val effectiveMentionOriginUuid = activeSummary?.originInstanceUuid?.takeIf { it.isNotBlank() }
-                ?: activePendingDraft?.originInstanceUuid?.takeIf { it.isNotBlank() }
-                ?: (connectionState.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id?.takeIf { it.isNotBlank() }
-
-            // Loads what `@`, Files, Folders, and `/` show first, once the keyboard has settled.
-            LaunchedEffect(
-                resolvedIsCloud,
-                connectionState.isConnected,
-                effectiveMentionWorkspaceUri,
-                effectiveMentionOriginUuid,
-            ) {
-                if (resolvedIsCloud || !connectionState.isConnected) return@LaunchedEffect
-                snapshotFlow { isComposerInputFocused.value }.collectLatest { isFocused ->
-                    if (!isFocused) return@collectLatest
-                    delay(COMPOSER_PREWARM_DELAY_MS)
-                    coordinator.prewarmComposerContext(
-                        workspaceUri = effectiveMentionWorkspaceUri.takeIf { it.isNotBlank() },
-                        isCloudSession = resolvedIsCloud,
-                        instanceUuidOverride = effectiveMentionOriginUuid,
-                    )
-                }
-            }
-
-            LaunchedEffect(
-                isChatSlashPopupOpen,
-                resolvedIsCloud,
-                connectionState.isConnected,
-                activeCascadeId,
-                effectiveMentionWorkspaceUri,
-                effectiveMentionOriginUuid,
-            ) {
-                val wsUris = effectiveMentionWorkspaceUri.takeIf { it.isNotBlank() }?.let(::listOf).orEmpty()
-                if (isChatSlashPopupOpen && !resolvedIsCloud && !connectionState.isConnected) {
-                    coordinator.showSavedSlashCommands(
-                        workspaceUris = wsUris,
-                        instanceUuidOverride = effectiveMentionOriginUuid,
-                    )
-                } else if (isChatSlashPopupOpen &&
-                    !coordinator.isVerificationMode &&
-                    !resolvedIsCloud &&
-                    coordinator.needsSlashCommandsRefresh(
-                        workspaceUris = wsUris,
-                        instanceUuidOverride = effectiveMentionOriginUuid,
-                    )
-                ) {
-                    try {
-                        coordinator.refreshSlashCommands(
-                            workspaceUris = wsUris,
-                            cascadeId = activeCascadeId.takeIf {
-                                it.isNotBlank() && !it.startsWith("cas-") && !it.startsWith("cascade-new-")
-                            },
-                            instanceUuidOverride = effectiveMentionOriginUuid,
-                            force = false,
-                            userInitiated = true,
-                        )
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        throw e
-                    } catch (_: Throwable) {
-                    }
-                }
-            }
-
-            LaunchedEffect(
-                chatMentionContext?.query,
-                effectiveMentionWorkspaceUri,
-                resolvedIsCloud,
-                effectiveMentionOriginUuid,
-                mentionSearchRetryNonce,
-            ) {
-                val ctx = chatMentionContext
-                if (ctx == null || resolvedIsCloud) {
-                    isSearchingMentionHostFiles = false
-                    mentionHostSearchResult = dev.antigravity.shared.model.WorkspaceFileSearchResult.empty
-                    if (ctx == null || mentionBrowseFilter == dev.antigravity.shared.model.MentionBrowseCategory.PLUGINS) {
-                        mentionBrowseFilter = null
-                    }
-                    return@LaunchedEffect
-                }
-                isSearchingMentionHostFiles = true
-                val searchScope = effectiveMentionWorkspaceUri to effectiveMentionOriginUuid
-                if (mentionSearchScope != searchScope) {
-                    mentionSearchScope = searchScope
-                    mentionHostSearchResult = dev.antigravity.shared.model.WorkspaceFileSearchResult.empty
-                }
-                mentionHostSearchResult = try {
-                    coordinator.searchWorkspaceFilesForMentionWithProgress(
-                        query = ctx.query,
-                        workspaceUri = effectiveMentionWorkspaceUri.takeIf { it.isNotBlank() },
-                        isCloudSession = resolvedIsCloud,
-                        instanceUuidOverride = effectiveMentionOriginUuid,
-                        previousFiles = mentionHostSearchResult.files,
-                        typingDebounceMs = if (ctx.query.isEmpty()) 0L else 180L,
-                        onPartialResult = { mentionHostSearchResult = it },
-                    )
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (err: Throwable) {
-                    dev.antigravity.shared.model.WorkspaceFileSearchResult(
-                        files = mentionHostSearchResult.files,
-                        errorMessage = dev.antigravity.shared.protocol.ProtocolCompatibilityEngine.formatUserFacingRpcError(err),
-                    )
-                }
-                isSearchingMentionHostFiles = false
-            }
-            val chatMentionCandidates = remember(
-                chatMentionContext,
-                resolvedIsCloud,
-                effectiveMentionWorkspaceUri,
-                mentionHostSearchResult,
-                mentionBrowseFilter,
-                syncWorkspaces,
-                settingsState.customizations,
-                workspaceState.contextCandidates,
-            ) {
-                val ctx = chatMentionContext ?: return@remember emptyList()
-                coordinator.filteredMentionCandidates(
-                    query = ctx.query,
-                    isCloudSession = resolvedIsCloud,
-                    workspaceUri = effectiveMentionWorkspaceUri,
-                    hostSearchFiles = mentionHostSearchResult.files,
-                    activeCascadeId = activeCascadeId,
-                    browseFilter = null,
-                )
-            }
-
-            // Board 055: Dim transcript backdrop when docked approval command is expanded
-            AnimatedVisibility(
-                visible = isDockedApprovalExpanded,
-                enter = fadeIn(animationSpec = AntigravityMotion.Sheet.scrimSpec(style.reducedMotion)),
-                exit = fadeOut(animationSpec = AntigravityMotion.Sheet.scrimSpec(style.reducedMotion)),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Color.Black.copy(
-                                alpha = if (colors.isDark) 0.45f else 0.22f,
-                            ),
-                        )
-                        .testTag("chat-approval-expanded-scrim"),
-                )
-            }
-
-            if (isChatAutocompleteOpen) {
-                val shownMention = chatMentionContext
-                val chatCanvasHeight = with(LocalDensity.current) { chatCanvasHeightPx.intValue.toDp() }
-                val chatPopupMaxHeight = (chatCanvasHeight - 16.dp).coerceAtLeast(120.dp)
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                        ) {
-                            if (isChatSlashPopupOpen) {
-                                isSlashPopupDismissed = true
-                                isSlashPopupForced = false
-                            } else {
-                                isMentionPopupDismissed = true
-                            }
-                        }
-                        .testTag("chat-autocomplete-dismiss-backdrop"),
-                )
-
-                if (isChatSlashPopupOpen) {
-                    val canRetryChatSlash = !resolvedIsCloud &&
-                        !coordinator.isVerificationMode &&
-                        connectionState.isConnected &&
-                        !settingsState.isRefreshingSlashCommands &&
-                        (settingsState.liveSlashCommands.isNullOrEmpty() || coordinator.isLastSlashCommandsFetchIncomplete())
-                    SlashCommandAutocompletePopup(
-                        commands = chatSlashMatches,
-                        maxHeight = chatPopupMaxHeight,
-                        query = chatSlashQuery,
-                        isLoading = !resolvedIsCloud && settingsState.isRefreshingSlashCommands,
-                        onRetry = if (canRetryChatSlash) {
-                            {
-                                val wsUris = effectiveMentionWorkspaceUri.takeIf { it.isNotBlank() }?.let(::listOf).orEmpty()
-                                val cleanCid = activeCascadeId.takeIf {
-                                    it.isNotBlank() && !it.startsWith("cas-") && !it.startsWith("cascade-new-")
-                                }
-                                scope.launch {
-                                    try {
-                                        coordinator.refreshSlashCommands(
-                                            workspaceUris = wsUris,
-                                            cascadeId = cleanCid,
-                                            instanceUuidOverride = effectiveMentionOriginUuid,
-                                            force = true,
-                                            userInitiated = true,
-                                        )
-                                    } catch (e: kotlinx.coroutines.CancellationException) {
-                                        throw e
-                                    } catch (_: Throwable) {
-                                    }
-                                }
-                            }
-                        } else {
-                            null
-                        },
-                        onSelectCommand = { cmd ->
-                            isSlashPopupForced = false
-                            if (cmd.insertsDraftOnSelection || !handleChatClientSlashAction(cmd)) {
-                                pickCommand(cmd)
-                            }
-                        },
-                        onTopCommandChanged = { topCmd ->
-                            chatAutocompleteActionHolder.selectHighlighted = topCmd?.let { cmd ->
-                                {
-                                    isSlashPopupForced = false
-                                    if (cmd.insertsDraftOnSelection || !handleChatClientSlashAction(cmd)) {
-                                        pickCommand(cmd)
-                                    }
-                                    true
-                                }
-                            }
-                        },
-                        onDismiss = {
-                            isSlashPopupDismissed = true
-                            isSlashPopupForced = false
-                        },
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(horizontal = style.spacing.screenHorizontal, vertical = 8.dp),
-                    )
-                } else if (shownMention != null) {
-                    MentionAutocompletePopup(
-                        query = shownMention.query,
-                        candidates = chatMentionCandidates,
-                        isCloudSession = resolvedIsCloud,
-                        isSearchingHostFiles = isSearchingMentionHostFiles,
-                        hostSearchUnsupportedMessage = mentionHostSearchResult.unsupportedMessage,
-                        hostSearchErrorMessage = mentionHostSearchResult.errorMessage,
-                        hostDisplayName = hostNameInSentences,
-                        maxHeight = chatPopupMaxHeight,
-                        onRetryHostSearch = { mentionSearchRetryNonce += 1 },
-                        onSelectCandidate = { candidate ->
-                            val chip = dev.antigravity.shared.model.MentionContextEngine.toAttachmentChip(
-                                candidate = candidate,
-                                workspaceUri = effectiveMentionWorkspaceUri,
-                            )
-                            coordinator.workspaceStore.addComposerChip(chip)
-                            val updated = dev.antigravity.shared.model.MentionContextEngine.applySelection(localDraftText)
-                            localDraftText = updated
-                            coordinator.chatStore.setDraftInputText(updated)
-                        },
-                        isGoogleDriveEnabled = isGoogleDriveEnabled,
-                        onSelectGoogleDrive = {
-                            if (isGoogleDriveEnabled) {
-                                val base = dev.antigravity.shared.model.MentionContextEngine.applySelection(localDraftText)
-                                val nextDraft = dev.antigravity.shared.model.MentionContextEngine.appendMentionTrigger(
-                                    base,
-                                    token = "@drive:",
-                                )
-                                localDraftText = nextDraft
-                                coordinator.chatStore.setDraftInputText(nextDraft)
-                                isMentionPopupDismissed = false
-                            } else {
-                                isMentionPopupDismissed = true
-                                onOpenCustomizations()
-                            }
-                        },
-                        onTopCandidateChanged = { topCandidate ->
-                            chatAutocompleteActionHolder.selectHighlighted = topCandidate?.let { candidate ->
-                                {
-                                    val chip = dev.antigravity.shared.model.MentionContextEngine.toAttachmentChip(
-                                        candidate = candidate,
-                                        workspaceUri = effectiveMentionWorkspaceUri,
-                                    )
-                                    coordinator.workspaceStore.addComposerChip(chip)
-                                    val updated = dev.antigravity.shared.model.MentionContextEngine.applySelection(localDraftText)
-                                    localDraftText = updated
-                                    coordinator.chatStore.setDraftInputText(updated)
-                                    true
-                                }
-                            }
-                        },
-                        onDismiss = { isMentionPopupDismissed = true },
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(horizontal = style.spacing.screenHorizontal, vertical = 8.dp),
-                    )
-                }
-            }
-        }
-    }
-
-    pendingRevertStepIndex?.let { targetIndex ->
-        var revertPreview by remember(activeCascadeId, targetIndex) { mutableStateOf<RevertPreviewResult?>(null) }
-        var isLoadingRevertPreview by remember(activeCascadeId, targetIndex) { mutableStateOf(true) }
-        LaunchedEffect(activeCascadeId, targetIndex) {
-            isLoadingRevertPreview = true
-            try {
-                revertPreview = coordinator.fetchRevertPreviewForUserMessage(
-                    cascadeId = activeCascadeId,
-                    userStepIndex = targetIndex,
-                    isCloudOverride = resolvedIsCloud,
-                    instanceUuidOverride = activeSummary?.originInstanceUuid,
-                )
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (t: Throwable) {
-                revertPreview = RevertPreviewResult(
-                    errorMessage = t.message?.takeIf { it.isNotBlank() } ?: "Unknown error",
-                    supportsConversationOnly = true,
-                    isDerivedLocally = true,
-                )
-            } finally {
-                isLoadingRevertPreview = false
-            }
-        }
-        val supportsConversationOnly = revertPreview?.supportsConversationOnly ?: true
-        val effectiveConversationOnly = if (supportsConversationOnly) revertConversationOnlyPref else false
-
-        val revertWords = AlertWords.revertConversation(lang)
-        PocketIonModalDialog(
-            title = revertWords.title,
-            onDismiss = { pendingRevertStepIndex = null },
-            dialogTestTag = "dialog-confirm-user-revert",
-            actions = {
-                PocketIonConfirmActions(
-                    confirmText = revertWords.action,
-                    isDestructive = true,
-                    onDismiss = { pendingRevertStepIndex = null },
-                    cancelTestTag = "btn-cancel-user-revert",
-                    confirmTestTag = "btn-confirm-user-revert",
-                    onConfirm = {
-                        pendingRevertStepIndex = null
-                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                            try {
-                                coordinator.revertToUserMessage(
-                                    cascadeId = activeCascadeId,
-                                    userStepIndex = targetIndex,
-                                    conversationOnly = effectiveConversationOnly,
-                                    isCloudOverride = resolvedIsCloud,
-                                    instanceUuidOverride = activeSummary?.originInstanceUuid,
-                                    longTextLimit = longTextLineLimit,
-                                )
-                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                throw e
-                            } catch (_: Throwable) {
-                                // Error surfaced via chatStore.stepLoadErrorText
-                            }
-                        }
-                    },
-                )
-            },
-        ) {
-            PocketIonDialogText(revertWords.message)
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(style.radii.md12))
-                    .background(colors.surfaceElevated)
-                    .border(1.dp, colors.cardBorder, RoundedCornerShape(style.radii.md12))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text(
-                        text = tr("Revert file changes", "同时还原文件改动"),
-                        style = style.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                        color = colors.inkReading,
-                    )
-                    if (!supportsConversationOnly) {
-                        Text(
-                            text = tr(
-                                "To undo only the conversation, update Antigravity on your computer to 2.15 or later.",
-                                "如需仅回退对话，请将电脑上的 Antigravity 更新到 2.15 或更高版本。",
-                            ),
-                            style = style.typography.secondary,
-                            color = colors.inkMuted,
-                        )
-                    }
-                }
-                PocketIonSwitch(
-                    checked = !effectiveConversationOnly,
-                    onCheckedChange = { revertFiles ->
-                        if (supportsConversationOnly) {
-                            revertConversationOnlyPref = !revertFiles
-                        }
-                    },
-                    enabled = supportsConversationOnly,
-                    modifier = Modifier.testTag("toggle-revert-files"),
-                )
-            }
-
-            Column(
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .alpha(if (effectiveConversationOnly) 0.45f else 1f),
-            ) {
-                if (isLoadingRevertPreview) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
-                        Text(
-                            text = tr("Checking affected files…", "正在检查受影响的文件…"),
-                            style = style.typography.secondary,
-                            color = colors.inkMuted,
-                        )
-                    }
-                } else {
-                    val preview = revertPreview
-                    val problem = revertPreviewProblem(preview?.errorMessage, hostNameInSentences, lang, isCloudRelay)
-                    if (problem != null) {
-                        Text(
-                            text = problem,
-                            style = style.typography.secondary,
-                            color = colors.slotAmberText,
-                        )
-                    }
-                    val files = preview?.files.orEmpty()
-                    if (files.isEmpty()) {
-                        if (problem == null) {
-                            Text(
-                                text = tr(
-                                    "No file changes to revert",
-                                    "没有要还原的文件改动",
-                                ),
-                                style = style.typography.secondary,
-                                color = colors.inkMuted,
-                            )
-                        }
-                    } else {
-                        Text(
-                            text = tr("Affected files (${files.size})", "受影响的文件（${files.size}）"),
-                            style = style.typography.secondary.copy(fontWeight = FontWeight.Medium),
-                            color = colors.inkSecondary,
-                        )
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 150.dp)
-                                .verticalScroll(rememberScrollState()),
-                        ) {
-                            files.forEach { file ->
-                                val badgeSlot = when (file.actionType) {
-                                    RevertCodeActionType.CREATE -> PocketIonAccentSlot.EMERALD
-                                    RevertCodeActionType.DELETE -> PocketIonAccentSlot.CORAL
-                                    RevertCodeActionType.MODIFY, RevertCodeActionType.UNSPECIFIED -> PocketIonAccentSlot.ION_BLUE
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(colors.surfaceElevated)
-                                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    AntigravityFileIcon(
-                                        path = file.displayPath,
-                                        size = 18.dp,
-                                    )
-                                    Text(
-                                        text = file.displayPath,
-                                        style = style.typography.mono.copy(fontWeight = FontWeight.Medium),
-                                        color = colors.inkReading,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (file.additions > 0 || file.deletions > 0) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            if (file.additions > 0) {
-                                                Text(
-                                                    text = "+${file.additions}",
-                                                    style = style.typography.mono12,
-                                                    color = colors.diffAdditionText,
-                                                )
-                                            }
-                                            if (file.deletions > 0) {
-                                                Text(
-                                                    text = "\u2212${file.deletions}",
-                                                    style = style.typography.mono12,
-                                                    color = colors.diffDeletionText,
-                                                )
-                                            }
-                                        }
-                                    }
-                                    Text(
-                                        text = file.actionType.localizedBadge(lang),
-                                        style = style.typography.labelSmall,
-                                        color = badgeSlot.textColor(colors),
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(badgeSlot.androidIconBoxFill(colors))
-                                            .padding(horizontal = 7.dp, vertical = 2.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (isDeleteDialogVisible && activeCascadeId.isNotBlank()) {
-        PocketIonConfirmDialog(
-            words = AlertWords.deleteConversation(lang),
-            onDismiss = { isDeleteDialogVisible = false },
-            onConfirm = {
-                isDeleteDialogVisible = false
-                coordinator.deleteConversation(activeCascadeId)
-                onBack()
-            },
-            dialogTestTag = "dialog-delete-conversation",
-        )
-    }
-
-    if (isRenameDialogVisible && activeCascadeId.isNotBlank()) {
-        val trimmedDraft = renameDraftTitle.trim()
-        PocketIonModalDialog(
-            title = UeWords.renameConversation(lang),
-            onDismiss = { isRenameDialogVisible = false },
-            dialogTestTag = "dialog-rename-conversation",
-            actions = {
-                PocketIonConfirmActions(
-                    confirmText = tr("Save", "保存"),
-                    isConfirmEnabled = trimmedDraft.isNotEmpty(),
-                    onConfirm = {
-                        coordinator.renameConversation(activeCascadeId, trimmedDraft)
-                        isRenameDialogVisible = false
-                    },
-                    onDismiss = { isRenameDialogVisible = false },
-                    cancelTestTag = "chat-rename-dialog-cancel",
-                    confirmTestTag = "chat-rename-dialog-save",
-                )
-            },
-        ) {
-            OutlinedTextField(
-                value = renameDraftTitle,
-                onValueChange = { renameDraftTitle = it },
-                singleLine = true,
-                placeholder = {
-                    Text(
-                        text = UeWords.conversationName(lang),
-                        color = colors.inkMuted,
+                        branchForPopover = branchForPopover,
+                        resolvedIsCloud = resolvedIsCloud,
+                        headerHostState = headerHostState,
+                        activeCascadeId = activeCascadeId,
+                        activePendingDraft = activePendingDraft,
+                        activeSummary = activeSummary,
+                        activeHost = connectionState.activeHost,
+                        totalAdditions = totalAdditions,
+                        totalDeletions = totalDeletions,
+                        latestForkableStepIndex = latestForkableStepIndex,
+                        isCascadeStreamingForDisplay = isCascadeStreamingForDisplay,
+                        dialogState = dialogState,
+                        onTopBarHeightChanged = { topBarHeight.intValue = it },
+                        onBack = onBack,
+                        onOpenOverview = onOpenOverview,
+                        onOpenActivityCenter = onOpenActivityCenter,
+                        onFork = onFork,
                     )
                 },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("chat-rename-dialog-input"),
-                shape = RoundedCornerShape(style.radii.md12),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = colors.surfaceWell,
-                    unfocusedContainerColor = colors.surfaceWell,
-                    focusedBorderColor = colors.slotIonBlue,
-                    unfocusedBorderColor = colors.cardBorder,
-                    focusedTextColor = colors.inkReading,
-                    unfocusedTextColor = colors.inkReading,
-                    cursorColor = colors.slotIonBlue,
-                ),
-            )
-        }
-    }
-
-    // Nothing runs anywhere until it was sent.
-    if (isHostInfoPopoverVisible && unsentPage == null) {
-        val computerId = activeSummary?.originInstanceUuid?.takeIf { it.isNotBlank() }
-            ?: matchedHostForPopover?.takeIf { it.hostname.equals(computerName, ignoreCase = true) }?.instanceId
-        val scopeOfComputer = if (resolvedIsCloud) {
-            AgentsHostFilterScope.AntigravityCloud
-        } else {
-            AgentsHostFilterScope.LocalHost(computerId.orEmpty(), computerName)
-        }
-        ChatLocationSheet(
-            coordinator = coordinator,
-            location = ChatLocation(
-                computer = computerName,
-                computerId = computerId,
-                state = shownHostStatus(scopeOfComputer).place,
-                isCloud = resolvedIsCloud,
-                project = displayHeaderProject,
-                path = workspacePathForPopover,
-                branch = branchForPopover,
-            ),
-            onReconnect = {
-                isHostInfoPopoverVisible = false
-                onRetryLoadSteps()
-            },
-            onDismiss = { isHostInfoPopoverVisible = false },
-        )
-    }
-
-    approvalCommandDetailPreview?.let { preview ->
-        ApprovalCommandDetailBottomSheet(
-            preview = preview,
-            onDismiss = { approvalCommandDetailPreview = null },
-        )
-    }
-
-    toolDetailsStep?.let { opened ->
-        ToolDetailsBottomSheet(
-            // It may still run: what comes back while the sheet is open is shown in it.
-            step = remember(chatState.activeSteps, opened) { chatState.activeSteps.lastOrNull { it.id == opened.id } ?: opened },
-            workspacePath = activeSummary?.workspaceUri,
-            onDismiss = { toolDetailsStep = null },
-        )
-    }
-
-    fullScreenCommandOutputPreview?.let { preview ->
-        ApprovalCommandDetailBottomSheet(
-            preview = ApprovalCommandDetailPreview.fromCommandOutput(preview = preview),
-            onDismiss = { fullScreenCommandOutputPreview = null },
-        )
-    }
-
-    if (isFeedbackSheetOpen) {
-        val lastErrCode by coordinator.lastRecordedErrorCode.collectAsStateWithLifecycle()
-        val lastErrTs by coordinator.lastRecordedErrorEpochMs.collectAsStateWithLifecycle()
-        val activeHost = connectionState.activeHost
-        val connLabel = when {
-            !connectionState.hasPairedBackend -> "Offline"
-            activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY -> "Cloud relay"
-            else -> "LAN"
-        }
-        val feedbackUriHandler = androidx.compose.ui.platform.LocalUriHandler.current
-        dev.antigravity.android.ui.feedback.FeedbackIssueSheet(
-            environment = dev.antigravity.shared.model.FeedbackEnvironmentSnapshot(
-                deviceModel = android.os.Build.MODEL ?: "Android",
-                osVersion = "Android ${android.os.Build.VERSION.RELEASE ?: ""}".trim(),
-                appVersion = dev.antigravity.android.BuildConfig.VERSION_NAME,
-                appBuild = dev.antigravity.android.BuildConfig.VERSION_CODE.toString(),
-                desktopVersion = activeHost?.version,
-                connectionLabel = connLabel,
-                lastErrorCode = lastErrCode,
-            ),
-            lastErrorAtMs = lastErrTs,
-            initialTitle = feedbackInitialTitle,
-            onCompleted = { outcome ->
-                localDraftText = ""
-                hasPendingLocalDraftEdit = false
-                coordinator.chatStore.setDraftInputText("")
-                when (outcome) {
-                    is dev.antigravity.shared.model.FeedbackSubmissionOutcome.Posted -> {
-                        coordinator.postActionFeedback(
-                            dev.antigravity.shared.model.ActionFeedback.feedbackPosted(
-                                id = "feedback-posted-${outcome.issue.number}",
-                                issueNumber = outcome.issue.number,
-                            ),
-                        ) {
-                            runCatching { feedbackUriHandler.openUri(outcome.issue.htmlUrl) }
-                        }
-                    }
-                    is dev.antigravity.shared.model.FeedbackSubmissionOutcome.OpenedInBrowser -> {
-                        if (outcome.bodyCopiedSeparately) {
-                            coordinator.postActionFeedback(
-                                dev.antigravity.shared.model.ActionFeedback.feedbackBodyCopied(
-                                    id = "feedback-body-copied",
-                                ),
+                bottomBar = {
+                    ChatBottomBarSection(
+                        coordinator = coordinator,
+                        connectionState = connectionState,
+                        chatState = chatState,
+                        activeCascadeId = activeCascadeId,
+                        activePendingDraft = activePendingDraft,
+                        unsentPage = unsentPage,
+                        activeSummary = activeSummary,
+                        displayItems = displayItems,
+                        lastQuestions = lastQuestions,
+                        pendingWaitingStep = pendingWaitingStep,
+                        pendingWaitingCount = pendingWaitingCount,
+                        resolvedIsCloud = resolvedIsCloud,
+                        isUnsentPageSendBlocked = isUnsentPageSendBlocked,
+                        isHeaderHostOffline = isHeaderHostOffline,
+                        isNoInternetTopLevel = isNoInternetTopLevel,
+                        isOfflinePairedTopLevel = isOfflinePairedTopLevel,
+                        isOfflineReconnectingTopLevel = isOfflineReconnectingTopLevel,
+                        isCloudRelay = isCloudRelay,
+                        hostNameInSentences = hostNameInSentences,
+                        computerLabel = computerLabel,
+                        displayHeaderProject = displayHeaderProject,
+                        branchForPopover = branchForPopover,
+                        pairedLocalHosts = pairedLocalHosts,
+                        draftSelectableProjects = draftSelectableProjects,
+                        activePermissionPreset = activePermissionPreset,
+                        modelPillParts = modelPillParts,
+                        voiceController = voiceController,
+                        isCascadeStreamingForDisplay = isCascadeStreamingForDisplay,
+                        isMidTurnStreamingForDisplay = isMidTurnStreamingForDisplay,
+                        attachedComposerChips = workspaceState.attachedComposerChips,
+                        activeEditingQueuedId = activeEditingQueuedId,
+                        boxId = boxId,
+                        boxState = boxState,
+                        draftState = draftState,
+                        autocompleteState = autocompleteState,
+                        dialogState = dialogState,
+                        topBarHeightProvider = { topBarHeight.intValue },
+                        haptics = haptics,
+                        scope = scope,
+                        effectiveSendScope = effectiveSendScope,
+                        onHideKeyboard = hideKeyboard,
+                        onBack = onBack,
+                        onOpenAddContext = onOpenAddContext,
+                        onOpenModelAndMode = onOpenModelAndMode,
+                        onRetryLoadSteps = onRetryLoadSteps,
+                        onPinAndScrollForSend = pinAndScrollForSend,
+                        onEditFailedSend = onEditFailedSend,
+                        onCancelQueuedEdit = { cancelEditingChatQueued(coordinator, boxId, draftState) },
+                        onConfirmQueuedEdit = { confirmEditingChatQueued(coordinator, activeEditingQueuedId, boxId, draftState) },
+                        onDispatchWaitingDecision = onDispatchWaitingDecision,
+                        onSubmitDraft = { strategyOverride ->
+                            submitChatComposerDraft(
+                                coordinator = coordinator,
+                                scope = scope,
+                                effectiveSendScope = effectiveSendScope,
+                                haptics = haptics,
+                                voiceController = voiceController,
+                                activePendingDraft = activePendingDraft,
+                                activeCascadeId = activeCascadeId,
+                                activeSummary = activeSummary,
+                                resolvedIsCloud = resolvedIsCloud,
+                                isLiveOrPaired = isLiveOrPaired,
+                                isUnsentPageSendBlocked = isUnsentPageSendBlocked,
+                                isMidTurnStreaming = isMidTurnStreaming,
+                                pendingWaitingStep = pendingWaitingStep,
+                                effectiveModelId = effectiveModelId,
+                                effectiveEffort = effectiveEffort,
+                                activePermissionPreset = activePermissionPreset,
+                                draftState = draftState,
+                                autocompleteState = autocompleteState,
+                                dialogState = dialogState,
+                                strategyOverride = strategyOverride,
+                                onHideKeyboard = hideKeyboard,
+                                onOpenModelAndMode = onOpenModelAndMode,
+                                onOpenPermissionsPreset = onOpenPermissionsPreset,
+                                onOpenConversation = onOpenConversation,
+                                onPinAndScrollForSend = pinAndScrollForSend,
+                                onRetryLoadSteps = onRetryLoadSteps,
                             )
-                        }
-                    }
-                }
-            },
-            onDismiss = {
-                isFeedbackSheetOpen = false
-            },
-        )
-    }
+                        },
+                    )
+                },
+            ) { innerPadding ->
+                ChatScreenBodyCanvas(
+                    innerPadding = innerPadding,
+                    coordinator = coordinator,
+                    connectionState = connectionState,
+                    chatState = chatState,
+                    settingsState = settingsState,
+                    workspaceState = workspaceState,
+                    activeCascadeId = activeCascadeId,
+                    activePendingDraft = activePendingDraft,
+                    unsentPage = unsentPage,
+                    activeSummary = activeSummary,
+                    displayItems = displayItems,
+                    turnFoldSession = turnFoldSession,
+                    returnPlace = returnPlace,
+                    chatScrollGate = chatScrollGate,
+                    isReturningToPlaceState = isReturningToPlaceState,
+                    isAutoScrollPinnedToBottomState = isAutoScrollPinnedToBottomState,
+                    userSendScrollNonce = userSendScrollNonce,
+                    isCascadeStreaming = isCascadeStreaming,
+                    isCascadeStreamingForDisplay = isCascadeStreamingForDisplay,
+                    isNoInternetTopLevel = isNoInternetTopLevel,
+                    isBrandNewEmptyTopLevel = isBrandNewEmptyTopLevel,
+                    isOfflineReconnectingTopLevel = isOfflineReconnectingTopLevel,
+                    isActiveSessionHostOnline = isActiveSessionHostOnline,
+                    isUnsentPageSendBlocked = isUnsentPageSendBlocked,
+                    isLookingForComputer = isLookingForComputer,
+                    resolvedIsCloud = resolvedIsCloud,
+                    isCloudRelay = isCloudRelay,
+                    isForkUnsupported = isForkUnsupported,
+                    canReplayQueuedNow = canReplayQueuedNow,
+                    hostNameInSentences = hostNameInSentences,
+                    cleanHostLabel = cleanHostLabel,
+                    computerLabel = computerLabel,
+                    computerName = computerName,
+                    pairedLocalHostCount = pairedLocalHosts.size,
+                    matchedHostForPopover = matchedHostForPopover,
+                    pendingWaitingStep = pendingWaitingStep,
+                    allPendingWaitingSteps = allPendingWaitingSteps,
+                    pendingSubagentWaitingSteps = pendingSubagentWaitingSteps,
+                    pendingOptimisticStepIndices = pendingOptimisticStepIndices,
+                    activeQueuedMessages = activeQueuedMessages,
+                    activeEditingQueuedId = activeEditingQueuedId,
+                    activeUnsentSlots = activeUnsentSlots,
+                    automationsComputer = automationsComputer,
+                    activeComputerId = activeComputerId,
+                    effectiveModelId = effectiveModelId,
+                    effectiveEffort = effectiveEffort,
+                    activePermissionPreset = activePermissionPreset,
+                    longTextLineLimit = longTextLineLimit,
+                    terminalExpansionOverrides = terminalExpansionOverrides,
+                    readingPlaceKeeper = readingPlaceKeeper,
+                    boxId = boxId,
+                    boxState = boxState,
+                    draftState = draftState,
+                    autocompleteState = autocompleteState,
+                    dialogState = dialogState,
+                    scope = scope,
+                    onHideKeyboard = hideKeyboard,
+                    onLookForComputer = lookForComputer,
+                    onPinAndScrollForSend = pinAndScrollForSend,
+                    onOpenPlanReview = onOpenPlanReview,
+                    onOpenFileDiff = onOpenFileDiff,
+                    onOpenModelAndMode = onOpenModelAndMode,
+                    onOpenPermissionsPreset = onOpenPermissionsPreset,
+                    onOpenCustomizations = onOpenCustomizations,
+                    onOpenSwarmBoard = onOpenSwarmBoard,
+                    onOpenActivityCenter = onOpenActivityCenter,
+                    onOpenConversation = onOpenConversation,
+                    onOpenAutomation = onOpenAutomation,
+                    onEditAutomation = onEditAutomation,
+                    onRetryLoadSteps = onRetryLoadSteps,
+                    onBack = onBack,
+                    onEditFailedSend = onEditFailedSend,
+                    onFork = onFork,
+                    onDispatchWaitingDecision = { step, decision -> onDispatchWaitingDecision(step, decision, null) },
+                    onBeginEditingQueued = { queued ->
+                        beginEditingChatQueued(coordinator, activeEditingQueuedId, boxId, boxState.value, draftState, queued)
+                    },
+                    onRestoreBoxFromBeforeEditing = { restoreChatBoxFromBeforeEditing(coordinator, boxId, draftState) },
+                    onSendAllQueuedNow = {
+                        sendAllChatQueuedNow(
+                            coordinator = coordinator,
+                            effectiveSendScope = effectiveSendScope,
+                            activeCascadeId = activeCascadeId,
+                            activeSummary = activeSummary,
+                            resolvedIsCloud = resolvedIsCloud,
+                            effectiveModelId = effectiveModelId,
+                            effectiveEffort = effectiveEffort,
+                            activePermissionPreset = activePermissionPreset,
+                            onPinAndScrollForSend = pinAndScrollForSend,
+                        )
+                    },
+                )
+            }
 
-    if (showCompatGuideSheet) {
-        val compatSheetAssessment = remember(
-            connectionState.activeHost?.version,
-            connectionState.activeHost?.isOnline,
-            connectionState.isConnected,
-            chatState.stepLoadErrorText,
-            latestAppUpdate,
-        ) {
-            DesktopVersionCompatibilityEvaluator.evaluate(
-                serverVersion = connectionState.activeHost?.version,
-                isHostOffline = !(connectionState.activeHost?.isOnline ?: false) && !connectionState.isConnected,
-                recentProtocolError = chatState.stepLoadErrorText,
-                hasAppUpdateAvailable = latestAppUpdate?.isUpdateAvailable == true,
-                latestAppVersion = latestAppUpdate?.latestVersion,
+            ChatScreenDialogsAndSheets(
+                coordinator = coordinator,
+                connectionState = connectionState,
+                chatState = chatState,
+                activeCascadeId = activeCascadeId,
+                activeSummary = activeSummary,
+                unsentPage = unsentPage,
+                resolvedIsCloud = resolvedIsCloud,
+                isCloudRelay = isCloudRelay,
+                hostNameInSentences = hostNameInSentences,
+                computerName = computerName,
+                displayHeaderProject = displayHeaderProject,
+                workspacePathForPopover = workspacePathForPopover,
+                branchForPopover = branchForPopover,
+                matchedHostForPopover = matchedHostForPopover,
+                longTextLineLimit = longTextLineLimit,
+                draftState = draftState,
+                dialogState = dialogState,
+                scope = scope,
+                onRetryLoadSteps = onRetryLoadSteps,
+                onBack = onBack,
             )
         }
-        DesktopCompatUpdateGuideSheet(
-            assessment = compatSheetAssessment,
-            hostName = ComputerWords.label(connectionState.activeHost?.hostname, lang),
-            appVersion = BuildConfig.VERSION_NAME,
-            lang = LocalAppLanguage.current,
-            onDismiss = { showCompatGuideSheet = false },
-            onRetryCheck = {
-                scope.launch { coordinator.reconnectNow() }
-            },
+
+        ChatLongTextOverlays(
+            coordinator = coordinator,
+            longTextLineLimit = longTextLineLimit,
+            boxState = boxState,
+            draftState = draftState,
+            dialogState = dialogState,
         )
-    }
-    }
-    activeLongTextPresentation?.let { presentation ->
-        LongTextViewerOverlay(
-            presentation = presentation,
-            onDismiss = { activeLongTextPresentation = null },
-        )
-    }
-    activeComposerPastedTextChip?.let { chip ->
-        val decoded = chip.decodedPastedText().orEmpty()
-        val card = dev.antigravity.shared.model.LongTextCard(
-            index = 0,
-            text = decoded,
-            title = chip.label,
-            size = dev.antigravity.shared.model.LongText.size(decoded, lineThreshold = longTextLineLimit),
-            layout = dev.antigravity.shared.model.LongText.layout(decoded, monoLineThreshold = longTextLineLimit),
-        )
-        LongTextViewerOverlay(
-            presentation = LongTextViewerPresentation(
-                sourceId = "composer-paste-${chip.id}",
-                card = card,
-            ),
-            onDismiss = { activeComposerPastedTextChip = null },
-            onEdit = {
-                coordinator.workspaceStore.removeComposerChip(chip.id)
-                val updated = box.draft(if (box.text.isBlank()) decoded else "$decoded\n\n${box.text}")
-                localDraftText = updated
-                coordinator.chatStore.setDraftInputText(updated)
-                activeComposerPastedTextChip = null
-            },
-        )
-    }
     }
 }
 
+@Composable
+private fun ChatDraftSyncEffects(
+    coordinator: AntigravityCoreCoordinator,
+    activeCascadeId: String,
+    storedDraftInputText: String,
+    draftState: ChatDraftInputState,
+    autocompleteState: ChatAutocompleteUiState,
+    mentionTriggerNonce: Int,
+    slashTriggerNonce: Int,
+    forceSlashPopupNonce: Int,
+) {
+    LaunchedEffect(storedDraftInputText) {
+        val storedDraft = coordinator.chatState.value.draftInputText
+        if (storedDraft == draftState.ownStoredDraft) return@LaunchedEffect
+        draftState.ownStoredDraft = null
+        if (storedDraft != draftState.text) {
+            draftState.text = storedDraft
+            draftState.hasPendingLocalEdit = false
+        }
+    }
+    ComposedOnItsOwn {
+        LaunchedEffect(draftState.text, coordinator.isVerificationMode) {
+            val storedDraft = coordinator.chatState.value.draftInputText
+            if (draftState.text == storedDraft) {
+                draftState.hasPendingLocalEdit = false
+                return@LaunchedEffect
+            }
+            if (!draftState.hasPendingLocalEdit) {
+                draftState.text = storedDraft
+                return@LaunchedEffect
+            }
+            if (draftState.text.isEmpty() || coordinator.isVerificationMode) {
+                draftState.storeLocalDraft(coordinator)
+                draftState.hasPendingLocalEdit = false
+            } else {
+                delay(180)
+                if (coordinator.chatState.value.activeCascadeId == activeCascadeId &&
+                    draftState.text != coordinator.chatState.value.draftInputText
+                ) {
+                    draftState.storeLocalDraft(coordinator)
+                }
+                draftState.hasPendingLocalEdit = false
+            }
+        }
+    }
+    DisposableEffect(activeCascadeId) {
+        onDispose {
+            if (draftState.hasPendingLocalEdit &&
+                coordinator.chatState.value.activeCascadeId == activeCascadeId &&
+                draftState.text != coordinator.chatState.value.draftInputText
+            ) {
+                coordinator.chatStore.setDraftInputText(draftState.text)
+            }
+        }
+    }
+    LaunchedEffect(mentionTriggerNonce) {
+        if (mentionTriggerNonce > 0) {
+            autocompleteState.isMentionPopupDismissed = false
+            autocompleteState.isSlashPopupForced = false
+        }
+    }
+    LaunchedEffect(slashTriggerNonce) {
+        if (slashTriggerNonce > 0) {
+            autocompleteState.isSlashPopupDismissed = false
+            autocompleteState.isMentionPopupDismissed = true
+        }
+    }
+    LaunchedEffect(forceSlashPopupNonce) {
+        if (forceSlashPopupNonce > 0) {
+            autocompleteState.isSlashPopupDismissed = false
+            autocompleteState.isMentionPopupDismissed = true
+            autocompleteState.isSlashPopupForced = true
+        }
+    }
+}
+
+@Composable
+private fun ChatSessionEffects(
+    coordinator: AntigravityCoreCoordinator,
+    connectionState: ConnectionState,
+    settingsState: SettingsState,
+    activeCascadeId: String,
+    activeSummary: CascadeSummary?,
+    unsentPage: PendingDraftConversation?,
+    isForkingConversation: Boolean,
+    isCascadeStreaming: Boolean,
+    isHeaderHostOffline: Boolean,
+    isActiveSessionHostOnline: Boolean,
+    resolvedIsCloud: Boolean,
+    pendingWaitingStep: CascadeStep?,
+    activeQueuedMessagesCount: Int,
+    activeEditingQueuedId: String?,
+    hasPendingOrFailedSendForActive: Boolean,
+    effectiveModelId: String,
+    effectiveEffort: ThinkingEffortLevel,
+    activePermissionPreset: AgentPermissionPreset,
+    lastStepOfEndedTurn: Int?,
+    automationLosses: Int,
+    voiceController: VoiceDictationController,
+    dialogState: ChatDialogUiState,
+    onForkUnsupportedChanged: (Boolean) -> Unit,
+) {
+    LaunchedEffect(
+        activeCascadeId,
+        activeSummary?.originInstanceUuid,
+        connectionState.isConnected,
+        isForkingConversation,
+    ) {
+        val client = coordinator.connectionStore.activeClient()
+        onForkUnsupportedChanged(
+            client?.capabilityProfile(activeSummary?.originInstanceUuid)
+                ?.isMethodKnownUnsupported("ForkConversation") == true,
+        )
+    }
+    LaunchedEffect(activeCascadeId) {
+        voiceController.stopRecording()
+    }
+    LaunchedEffect(
+        unsentPage != null,
+        connectionState.hasPairedBackend,
+        connectionState.isDeviceNetworkReachable,
+    ) {
+        if (unsentPage != null &&
+            !coordinator.isVerificationMode &&
+            connectionState.hasPairedBackend &&
+            connectionState.isDeviceNetworkReachable &&
+            connectionState.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
+        ) {
+            try {
+                coordinator.refreshAvailableRelayHostsIfStale(
+                    minIntervalMs = 3_000L,
+                    verifyEndToEnd = false,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+            }
+        }
+    }
+    LaunchedEffect(pendingWaitingStep?.waitingInteractionKey) {
+        if (pendingWaitingStep == null) {
+            dialogState.isDockedApprovalExpanded = false
+        }
+    }
+    LaunchedEffect(
+        activeCascadeId,
+        isCascadeStreaming,
+        pendingWaitingStep != null,
+        activeSummary?.status,
+        isActiveSessionHostOnline,
+        connectionState.isDeviceNetworkReachable,
+        activeQueuedMessagesCount,
+        activeEditingQueuedId,
+        hasPendingOrFailedSendForActive,
+    ) {
+        if (coordinator.isVerificationMode) return@LaunchedEffect
+        if (activeEditingQueuedId != null) return@LaunchedEffect
+        if (activeCascadeId.isBlank() || isCascadeStreaming || !connectionState.isDeviceNetworkReachable) return@LaunchedEffect
+        if (hasPendingOrFailedSendForActive || coordinator.chatStore.hasInFlightSend(activeCascadeId)) return@LaunchedEffect
+        if (pendingWaitingStep != null ||
+            activeSummary?.status == CortexStepStatus.WAITING ||
+            activeSummary?.status == CortexStepStatus.BLOCKED ||
+            activeSummary?.status == CortexStepStatus.PENDING ||
+            activeSummary?.status == CortexStepStatus.ERROR
+        ) return@LaunchedEffect
+        if (connectionState.hasPairedBackend && !isActiveSessionHostOnline) return@LaunchedEffect
+        if (activeQueuedMessagesCount > 0) {
+            try {
+                coordinator.flushNextQueuedMessageIfIdle(
+                    cascadeId = activeCascadeId,
+                    workspaceUri = activeSummary?.workspaceUri.orEmpty(),
+                    modelId = effectiveModelId,
+                    effort = effectiveEffort,
+                    mode = settingsState.selectedMode,
+                    agentPersona = settingsState.selectedAgentPersona,
+                    isCloud = resolvedIsCloud,
+                    cloudProjectId = activeSummary?.cloudProjectId,
+                    permissionPreset = activePermissionPreset,
+                    instanceUuidOverride = activeSummary?.originInstanceUuid,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+            }
+        }
+    }
+    LaunchedEffect(activeCascadeId, lastStepOfEndedTurn, automationLosses) {
+        if (lastStepOfEndedTurn != null) coordinator.readAutomationsNamedInReplies(activeCascadeId)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChatScreenBodyCanvas(
+    innerPadding: PaddingValues,
+    coordinator: AntigravityCoreCoordinator,
+    connectionState: ConnectionState,
+    chatState: CascadeChatState,
+    settingsState: SettingsState,
+    workspaceState: WorkspaceAndAutomationState,
+    activeCascadeId: String,
+    activePendingDraft: PendingDraftConversation?,
+    unsentPage: PendingDraftConversation?,
+    activeSummary: CascadeSummary?,
+    displayItems: List<CascadeDisplayItem>,
+    turnFoldSession: ChatTurnFoldSession,
+    returnPlace: ChatReadingPlace?,
+    chatScrollGate: ChatScrollLiveUpdateGate,
+    isReturningToPlaceState: MutableState<Boolean>,
+    isAutoScrollPinnedToBottomState: MutableState<Boolean>,
+    userSendScrollNonce: Int,
+    isCascadeStreaming: Boolean,
+    isCascadeStreamingForDisplay: Boolean,
+    isNoInternetTopLevel: Boolean,
+    isBrandNewEmptyTopLevel: Boolean,
+    isOfflineReconnectingTopLevel: Boolean,
+    isActiveSessionHostOnline: Boolean,
+    isUnsentPageSendBlocked: Boolean,
+    isLookingForComputer: Boolean,
+    resolvedIsCloud: Boolean,
+    isCloudRelay: Boolean,
+    isForkUnsupported: Boolean,
+    canReplayQueuedNow: Boolean,
+    hostNameInSentences: String,
+    cleanHostLabel: String,
+    computerLabel: String,
+    computerName: String,
+    pairedLocalHostCount: Int,
+    matchedHostForPopover: RemoteHostInstance?,
+    pendingWaitingStep: CascadeStep?,
+    allPendingWaitingSteps: List<CascadeStep>,
+    pendingSubagentWaitingSteps: List<CascadeStep>,
+    pendingOptimisticStepIndices: Set<Int>,
+    activeQueuedMessages: List<QueuedMessageItem>,
+    activeEditingQueuedId: String?,
+    activeUnsentSlots: List<UnsentQueuedMessageSlot>,
+    automationsComputer: String?,
+    activeComputerId: String?,
+    effectiveModelId: String,
+    effectiveEffort: ThinkingEffortLevel,
+    activePermissionPreset: AgentPermissionPreset,
+    longTextLineLimit: Int,
+    terminalExpansionOverrides: SnapshotStateMap<String, Boolean>,
+    readingPlaceKeeper: ChatReadingPlaceKeeper?,
+    boxId: String,
+    boxState: State<ComposerBoxText>,
+    draftState: ChatDraftInputState,
+    autocompleteState: ChatAutocompleteUiState,
+    dialogState: ChatDialogUiState,
+    scope: CoroutineScope,
+    onHideKeyboard: () -> Unit,
+    onLookForComputer: () -> Unit,
+    onPinAndScrollForSend: () -> Unit,
+    onOpenPlanReview: () -> Unit,
+    onOpenFileDiff: (String, Int?) -> Unit,
+    onOpenModelAndMode: () -> Unit,
+    onOpenPermissionsPreset: () -> Unit,
+    onOpenCustomizations: () -> Unit,
+    onOpenSwarmBoard: () -> Unit,
+    onOpenActivityCenter: () -> Unit,
+    onOpenConversation: (String) -> Unit,
+    onOpenAutomation: (AutomationItem) -> Unit,
+    onEditAutomation: (AutomationItem) -> Unit,
+    onRetryLoadSteps: () -> Unit,
+    onBack: () -> Unit,
+    onEditFailedSend: () -> Unit,
+    onFork: (Int, ForkConversationTarget) -> Unit,
+    onDispatchWaitingDecision: (CascadeStep, InteractionDecision) -> Unit,
+    onBeginEditingQueued: (QueuedMessageItem) -> Unit,
+    onRestoreBoxFromBeforeEditing: () -> Unit,
+    onSendAllQueuedNow: () -> Unit,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val lang = LocalAppLanguage.current
+    val pagingState = rememberChatHistoryPagingState(
+        coordinator = coordinator,
+        activeCascadeId = activeCascadeId,
+        returnPlace = returnPlace,
+        chatScrollGate = chatScrollGate,
+        scope = scope,
+        isAutoScrollPinnedToBottomProvider = { isAutoScrollPinnedToBottomState.value },
+        setAutoScrollPinnedToBottom = { isAutoScrollPinnedToBottomState.value = it },
+    )
+    val pagingSnapshot = computeChatPagingDerivedSnapshot(
+        pagingState = pagingState,
+        coordinator = coordinator,
+        connectionState = connectionState,
+        chatState = chatState,
+        activeCascadeId = activeCascadeId,
+        activePendingDraft = activePendingDraft,
+        activeSummary = activeSummary,
+        displayItems = displayItems,
+        allPendingWaitingSteps = allPendingWaitingSteps,
+        pendingOptimisticStepIndices = pendingOptimisticStepIndices,
+        isCascadeStreaming = isCascadeStreaming,
+        isActiveSessionHostOnline = isActiveSessionHostOnline,
+        isAutoScrollPinnedToBottom = isAutoScrollPinnedToBottomState.value,
+    )
+
+    val timeoutSince = chatState.stepReadTimeoutSinceMs
+    val delayedRead by produceState(false, activeCascadeId, timeoutSince) {
+        value = false
+        if (timeoutSince != null) {
+            delay((UeSpec.Wait.WAY_OUT - (System.currentTimeMillis() - timeoutSince)).coerceIn(0L, UeSpec.Wait.WAY_OUT))
+            value = true
+        }
+    }
+    val floatingPillKind = resolveAndroidChatFloatingPillKind(
+        isPullRefreshing = pagingState.isPullRefreshing,
+        isOfflineReconnectingTopLevel = isOfflineReconnectingTopLevel,
+        hasPendingDraft = activePendingDraft != null,
+        isVerificationMode = coordinator.isVerificationMode,
+        isUnsentLocalDraft = pagingSnapshot.isUnsentLocalDraft,
+        hasPairedOrConnectedBackend = connectionState.hasPairedBackend || connectionState.isConnected,
+        isConnected = connectionState.isConnected,
+        isConnecting = connectionState.isConnecting,
+        isLoadingInitialChat = chatState.isLoadingInitialChat,
+        isSyncingLatestSteps = chatState.isSyncingLatestSteps,
+        isCascadeStreaming = isCascadeStreaming,
+        hasPendingWaitingStep = pendingWaitingStep != null,
+        hasDisplayItems = displayItems.isNotEmpty(),
+        isAwaitingHistoricalPrefix = pagingSnapshot.isAwaitingHistoricalPrefix,
+        isReadDelayed = delayedRead && timeoutSince != null && activeCascadeId !in chatState.lastFailedSendByCascadeId,
+        isSendingActiveMessage = activeCascadeId in chatState.inFlightSendCascadeIds,
+    )
+    val chatLoadRetry = rememberChatLoadRetry(coordinator.chatState, activeCascadeId)
+    val chatLoadProblem = chatLoadRetry.retried ?: chatState.stepLoadErrorText
+        ?.takeIf { it.isNotBlank() }
+        ?.let { ChatLoadProblem(failure = chatState.stepLoadFailure, text = it) }
+    val isShowingHistoryLoadPill = floatingPillKind != AndroidChatFloatingPillKind.NONE &&
+        chatLoadRetry.retried == null
+    val shownPillKind = floatingPillKind.takeIf {
+        displayItems.isNotEmpty() &&
+            chatLoadRetry.retried == null &&
+            it != AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION
+    } ?: AndroidChatFloatingPillKind.NONE
+
+    KeyboardFriendlyBox(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(innerPadding)
+            .pullToRefresh(
+                isRefreshing = pagingState.isPullRefreshing,
+                state = pagingState.pullRefreshState,
+                enabled = pagingSnapshot.pullToRefreshPolicy.isRefreshControlEnabled,
+                onRefresh = pagingState::triggerPullRefresh,
+            )
+            .testTag("chat-pull-refresh"),
+    ) { chatCanvasHeightPx ->
+        val activeFailedSend = chatState.lastFailedSendByCascadeId[activeCascadeId]
+        val isOfflineReconnecting = isOfflineReconnectingTopLevel
+
+        val hadEmptyCanvasBeforeContentState = remember(activeCascadeId) {
+            mutableStateOf(displayItems.isEmpty())
+        }
+        val readStepsAgain: () -> Unit = {
+            coordinator.chatStore.clearStepLoadError()
+            onRetryLoadSteps()
+        }
+        val offlineRetry = rememberPageRetry(coordinator, activeCascadeId)
+        val isOfflineCardShown = displayItems.isEmpty() && (isOfflineReconnecting || offlineRetry.isRunning)
+        val firstLoad = rememberPocketIonLoadingState(
+            isLoading = displayItems.isEmpty() &&
+                unsentPage == null &&
+                isShowingHistoryLoadPill &&
+                chatLoadProblem == null &&
+                !isOfflineCardShown,
+            of = activeCascadeId,
+        )
+        val isUnwrittenConversation = unsentPage == null &&
+            !coordinator.isVerificationMode &&
+            !isShowingHistoryLoadPill &&
+            !isOfflineReconnecting &&
+            activeFailedSend == null &&
+            chatLoadProblem == null &&
+            (activeSummary?.stepCount ?: 0) == 0 &&
+            (isBrandNewEmptyTopLevel || !(connectionState.hasPairedBackend || connectionState.isConnected))
+        val hasNewPageMiddle = displayItems.isEmpty() && (unsentPage != null || isUnwrittenConversation)
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (firstLoad.isComingIn) {
+                        Modifier.graphicsLayer { alpha = firstLoad.contentAlpha }
+                    } else {
+                        Modifier
+                    },
+                )
+                .antigravityDismissKeyboardOnTap(enabled = !autocompleteState.isAutocompleteVisible),
+        ) {
+            if (hasNewPageMiddle) {
+                // Rendered by ChatUnsentNewPageMiddleHost below so it can fade out cleanly.
+            } else if (firstLoad.isWaiting && displayItems.isEmpty()) {
+                // Rendered by ChatFirstLoadBars below.
+            } else if (displayItems.isEmpty()) {
+                ChatEmptyOrErrorCanvas(
+                    coordinator = coordinator,
+                    connectionState = connectionState,
+                    activeCascadeId = activeCascadeId,
+                    activeFailedSend = activeFailedSend,
+                    isShowingHistoryLoadPill = isShowingHistoryLoadPill,
+                    isOfflineCardShown = isOfflineCardShown,
+                    isNoInternet = isNoInternetTopLevel,
+                    isActiveSessionHostOnline = isActiveSessionHostOnline,
+                    isBrandNewEmpty = isBrandNewEmptyTopLevel,
+                    hasActiveSteps = chatState.activeSteps.isNotEmpty(),
+                    knownStepCount = activeSummary?.stepCount ?: 0,
+                    chatLoadProblem = chatLoadProblem,
+                    chatLoadRetry = chatLoadRetry,
+                    offlineRetry = offlineRetry,
+                    computerName = computerName,
+                    hostNameInSentences = hostNameInSentences,
+                    isCloudRelay = isCloudRelay,
+                    scope = scope,
+                    onEditFailedSend = onEditFailedSend,
+                    onPinAndScrollForSend = onPinAndScrollForSend,
+                    onRetryLoadSteps = onRetryLoadSteps,
+                    onReadStepsAgain = readStepsAgain,
+                    onBack = onBack,
+                )
+            } else {
+                ChatTimelineListContent(
+                    coordinator = coordinator,
+                    connectionState = connectionState,
+                    chatState = chatState,
+                    activeCascadeId = activeCascadeId,
+                    activePendingDraft = activePendingDraft,
+                    activeSummary = activeSummary,
+                    displayItems = displayItems,
+                    pagingState = pagingState,
+                    pagingSnapshot = pagingSnapshot,
+                    turnFoldSession = turnFoldSession,
+                    returnPlace = returnPlace,
+                    isReturningToPlaceState = isReturningToPlaceState,
+                    isAutoScrollPinnedToBottomState = isAutoScrollPinnedToBottomState,
+                    hadEmptyCanvasBeforeContentState = hadEmptyCanvasBeforeContentState,
+                    userSendScrollNonce = userSendScrollNonce,
+                    isUnderBars = firstLoad.isWaiting,
+                    isCascadeStreaming = isCascadeStreaming,
+                    isCascadeStreamingForDisplay = isCascadeStreamingForDisplay,
+                    isOfflineReconnecting = isOfflineReconnecting,
+                    isNoInternet = isNoInternetTopLevel,
+                    isActiveSessionHostOnline = isActiveSessionHostOnline,
+                    resolvedIsCloud = resolvedIsCloud,
+                    isCloudRelay = isCloudRelay,
+                    isForkUnsupported = isForkUnsupported,
+                    canReplayQueuedNow = canReplayQueuedNow,
+                    hostNameInSentences = hostNameInSentences,
+                    cleanHostLabel = cleanHostLabel,
+                    computerName = computerName,
+                    matchedHostForPopover = matchedHostForPopover,
+                    pendingWaitingStep = pendingWaitingStep,
+                    pendingSubagentWaitingSteps = pendingSubagentWaitingSteps,
+                    pendingOptimisticStepIndices = pendingOptimisticStepIndices,
+                    activeQueuedMessages = activeQueuedMessages,
+                    activeEditingQueuedId = activeEditingQueuedId,
+                    activeUnsentSlots = activeUnsentSlots,
+                    automations = workspaceState.automations,
+                    automationsComputer = automationsComputer,
+                    activeComputerId = activeComputerId,
+                    effectiveModelId = effectiveModelId,
+                    effectiveEffort = effectiveEffort,
+                    activePermissionPreset = activePermissionPreset,
+                    longTextLineLimit = longTextLineLimit,
+                    terminalExpansionOverrides = terminalExpansionOverrides,
+                    readingPlaceKeeper = readingPlaceKeeper,
+                    draftState = draftState,
+                    dialogState = dialogState,
+                    scope = scope,
+                    onPinAndScrollForSend = onPinAndScrollForSend,
+                    onOpenPlanReview = onOpenPlanReview,
+                    onOpenFileDiff = onOpenFileDiff,
+                    onOpenSwarmBoard = onOpenSwarmBoard,
+                    onOpenActivityCenter = onOpenActivityCenter,
+                    onOpenConversation = onOpenConversation,
+                    onOpenAutomation = onOpenAutomation,
+                    onEditAutomation = onEditAutomation,
+                    onRetryLoadSteps = onRetryLoadSteps,
+                    onBack = onBack,
+                    onEditFailedSend = onEditFailedSend,
+                    onFork = onFork,
+                    onDispatchWaitingDecision = onDispatchWaitingDecision,
+                    onBeginEditingQueued = onBeginEditingQueued,
+                    onRestoreBoxFromBeforeEditing = onRestoreBoxFromBeforeEditing,
+                    onSendAllQueuedNow = onSendAllQueuedNow,
+                )
+            }
+
+            if (!hasNewPageMiddle && firstLoad.isWaiting) {
+                ChatFirstLoadBars(
+                    loading = firstLoad,
+                    says = if (floatingPillKind == AndroidChatFloatingPillKind.CONNECTING) {
+                        ComputerWords.connectingTo(computerName, lang)
+                    } else {
+                        UeWords.syncing(lang)
+                    },
+                    onRetry = readStepsAgain,
+                )
+            }
+            ChatUnsentNewPageMiddleHost(
+                coordinator = coordinator,
+                connectionState = connectionState,
+                unsentPage = unsentPage,
+                isEmptyCanvas = displayItems.isEmpty(),
+                isUnwrittenConversation = isUnwrittenConversation,
+                hasActivePendingDraft = activePendingDraft != null,
+                resolvedIsCloud = resolvedIsCloud,
+                isUnsentPageSendBlocked = isUnsentPageSendBlocked,
+                computerLabel = computerLabel,
+                hostNameInSentences = hostNameInSentences,
+                pairedLocalHostCount = pairedLocalHostCount,
+                isLookingForComputer = isLookingForComputer,
+                onRetry = onLookForComputer,
+            )
+        }
+
+        ChatFloatingStatusPillHost(
+            coordinator = coordinator,
+            activeCascadeId = activeCascadeId,
+            shownPillKind = shownPillKind,
+            computerName = computerName,
+            scope = scope,
+            onRetryLoadSteps = onRetryLoadSteps,
+        )
+
+        if (pagingSnapshot.pullToRefreshPolicy.canSupportPullToRefresh) {
+            AntigravityPullToRefreshIndicator(
+                state = pagingState.pullRefreshState,
+                isRefreshing = pagingState.isPullRefreshing,
+                animated = !coordinator.isPictureMode,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .testTag("chat-pull-refresh-indicator"),
+            )
+        }
+
+        // Board 055: Dim transcript backdrop when docked approval command is expanded
+        AnimatedVisibility(
+            visible = dialogState.isDockedApprovalExpanded,
+            enter = fadeIn(animationSpec = AntigravityMotion.Sheet.scrimSpec(style.reducedMotion)),
+            exit = fadeOut(animationSpec = AntigravityMotion.Sheet.scrimSpec(style.reducedMotion)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Color.Black.copy(
+                            alpha = if (colors.isDark) 0.45f else 0.22f,
+                        ),
+                    )
+                    .testTag("chat-approval-expanded-scrim"),
+            )
+        }
+
+        ChatAutocompleteOverlayHost(
+            coordinator = coordinator,
+            connectionState = connectionState,
+            settingsState = settingsState,
+            workspaceState = workspaceState,
+            activeCascadeId = activeCascadeId,
+            activeSummary = activeSummary,
+            activePendingDraft = activePendingDraft,
+            resolvedIsCloud = resolvedIsCloud,
+            isBrandNewEmpty = isBrandNewEmptyTopLevel,
+            hostNameInSentences = hostNameInSentences,
+            boxId = boxId,
+            boxState = boxState,
+            draftState = draftState,
+            autocompleteState = autocompleteState,
+            dialogState = dialogState,
+            chatCanvasHeightPx = chatCanvasHeightPx,
+            scope = scope,
+            onHideKeyboard = onHideKeyboard,
+            onOpenModelAndMode = onOpenModelAndMode,
+            onOpenPermissionsPreset = onOpenPermissionsPreset,
+            onOpenCustomizations = onOpenCustomizations,
+            onOpenConversation = onOpenConversation,
+        )
+    }
+}
 
 /** The box of a conversation that doesn't exist yet. Home has a box of its own. */
 private const val NEW_CONVERSATION_BOX = "new-conversation"
@@ -6636,10 +1658,6 @@ private fun <T> rememberSame(value: T): T {
 }
 
 private class Kept<T>(var value: T)
-
-/** It is answered in words or by picking, not with Allow. */
-private val RequestedInteraction.isQuestion: Boolean
-    get() = kind == RequestedInteraction.MemberKind.ASK_QUESTION || kind == RequestedInteraction.MemberKind.ELICITATION
 
 @Composable
 private fun isKeyboardUp(): Boolean {
@@ -6669,10 +1687,10 @@ internal fun showsVersionBanner(
 ): Boolean = !isAgentAsking && DesktopVersionCompatibilityEvaluator.shouldPresent(assessment, dismissedKeys)
 
 /** Kept free under the last message. As long as only this is hidden, the message is in view and needs no button to it. */
-private val RoomBelowMessages = 20.dp
+internal val RoomBelowMessages = 20.dp
 
 /** How much of the text over the composer fades out (`v2-and-chat-type-open`). */
-private val ComposerEdgeFade = 36.dp
+internal val ComposerEdgeFade = 36.dp
 
 /**
  * The composer of a conversation: [PocketIonComposerChrome] with the text, what is attached to it, and while
@@ -6680,7 +1698,7 @@ private val ComposerEdgeFade = 36.dp
  * keyboard and a half-typed Chinese word survive.
  */
 @Composable
-private fun ChatComposerCard(
+internal fun ChatComposerCard(
     draftText: String,
     box: ComposerBoxText,
     onDraftChange: (String) -> Unit,
@@ -6860,7 +1878,7 @@ private fun ChatComposerCard(
                 color = colors.slotAmberText,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 8.dp)
+                    .padding(start = style.spacing.s16, end = style.spacing.s16, top = style.spacing.s8)
                     .clickable(onClick = { voiceController.clearError() })
                     .testTag("composer-voice-error"),
             )
@@ -6900,7 +1918,7 @@ private fun ChatComposerCard(
                 value = resolvedChatFieldValue,
                 onValueChange = { nextFieldValue ->
                     val updated = nextFieldValue.text
-                    if (dev.antigravity.shared.model.MentionContextEngine.isAutocompleteReturnInsertion(
+                    if (MentionContextEngine.isAutocompleteReturnInsertion(
                             previous = box.text,
                             updated = updated,
                         ) &&
@@ -6908,10 +1926,10 @@ private fun ChatComposerCard(
                     ) {
                         return@BasicTextField
                     }
-                    val extraction = dev.antigravity.shared.model.LongText.extractLongPaste(
+                    val extraction = LongText.extractLongPaste(
                         previous = box.text,
                         updated = updated,
-                        columns = dev.antigravity.shared.model.LongText.DEFAULT_COLUMNS,
+                        columns = LongText.DEFAULT_COLUMNS,
                         limit = composerLongTextLimit,
                     )
                     if (extraction != null) {
@@ -6974,7 +1992,7 @@ private fun ChatComposerCard(
 }
 
 /** The newest thing this phone knows of a conversation. `null` when it has no time for it. */
-private fun lastSyncedAtMs(steps: List<CascadeStep>, summary: CascadeSummary?): Long? =
+internal fun lastSyncedAtMs(steps: List<CascadeStep>, summary: CascadeSummary?): Long? =
     steps.lastOrNull { it.createdAtEpochMs > 0L }?.createdAtEpochMs ?: summary?.updatedAtEpochMs
 
 /**
@@ -7032,7 +2050,7 @@ internal fun OfflineReconnectingLiveLine(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
         ) {
             PocketIonBrandRingSpinner(
                 size = UeSpec.Ring.INLINE.dp,
@@ -7045,10 +2063,8 @@ internal fun OfflineReconnectingLiveLine(
                 } else {
                     ComputerWords.fill(UeWords.reconnectingTo("{name}", language), hostLabel, language)
                 },
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 14.sp,
+                style = style.typography.bodyMedium.copy(
                     fontWeight = FontWeight.Medium,
-                    lineHeight = 20.sp,
                 ),
                 color = colors.inkSecondary,
                 maxLines = 1,
@@ -7058,31 +2074,13 @@ internal fun OfflineReconnectingLiveLine(
         }
         Text(
             text = subtitle,
-            style = MaterialTheme.typography.bodySmall.copy(
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
-            ),
+            style = style.typography.bodySmall,
             color = colors.inkMuted,
-            // The sentence is never longer than two lines at the usual size. Larger text needs more, and cutting would take the time.
             maxLines = if (LocalDensity.current.fontScale > 1f) Int.MAX_VALUE else 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
-                .padding(start = 21.dp, top = 2.dp)
+                .padding(start = UeSpec.Ring.INLINE.dp + style.spacing.s8, top = style.spacing.s2)
                 .spokenAs(subtitle, if (saysWhen) lastSyncedText(UeTime.Style.VOICE) else null),
         )
     }
 }
-
-/** What is going on, with the name of the computer where it is about the computer. The first load is said by the page itself. */
-@Composable
-private fun AndroidChatFloatingPillKind.words(computer: String): String? = when (this) {
-    AndroidChatFloatingPillKind.NONE,
-    AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION,
-    -> null
-    AndroidChatFloatingPillKind.CONNECTING -> ComputerWords.connectingTo(computer, LocalAppLanguage.current)
-    AndroidChatFloatingPillKind.SYNCING_LATEST -> UeWords.syncing(LocalAppLanguage.current)
-    AndroidChatFloatingPillKind.AWAITING_HISTORICAL_PREFIX -> UeWords.gettingEarlier(LocalAppLanguage.current)
-}
-
-private val AndroidChatFloatingPillKind.testTag: String
-    get() = if (this == AndroidChatFloatingPillKind.SYNCING_LATEST) "chat-syncing-latest-pill" else "chat-loading-steps"

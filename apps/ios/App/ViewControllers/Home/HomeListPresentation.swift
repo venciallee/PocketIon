@@ -123,7 +123,7 @@ final class HomeListPresentation {
     /// Home has been on screen for a moment. Before that it takes its size without a motion.
     @ObservationIgnored private(set) var isSettled = false
 
-    @ObservationIgnored private var batch = 0
+    @ObservationIgnored private var batchGate = HomeApproveBatchGate()
     @ObservationIgnored private var batchTask: Task<Void, Never>?
     @ObservationIgnored private var readTask: Task<Void, Never>?
     @ObservationIgnored private var leaveTask: Task<Void, Never>?
@@ -152,44 +152,52 @@ final class HomeListPresentation {
 
     /// Starts the picture of a batch and returns its number.
     func beginBatch(_ pictures: [HomeApprovalPicture], total: Int, order: [String]) -> Int {
-        let number = begin(pictures, order: order)
+        let number = batchGate.beginBatch()
+        recordRows(pictures, batch: number, order: order)
         progress.phase = .busy
         progress.done = 0
         progress.total = total
-        isBatchOnScreen = true
-        isBatchInFlight = true
+        syncBatchFlags()
         return number
     }
 
     /// `Retry` on one failed row.
     func beginRetry(_ picture: HomeApprovalPicture, order: [String]) -> Int {
-        begin([picture], order: order)
+        let number = batchGate.beginRetry()
+        recordRows([picture], batch: number, order: order)
+        return number
     }
 
-    private func begin(_ pictures: [HomeApprovalPicture], order: [String]) -> Int {
-        batch += 1
+    private func recordRows(_ pictures: [HomeApprovalPicture], batch number: Int, order: [String]) {
         if approvals.isEmpty { approvalOrder = order }
         var next = approvals
         for picture in pictures {
             let id = picture.summary.cascadeId
-            next[id] = HomeApprovalRow(picture: picture, batch: batch)
+            next[id] = HomeApprovalRow(picture: picture, batch: number)
             if failureReasons[id] != nil { failureReasons[id] = nil }
         }
         approvals = next
-        return batch
     }
 
-    /// The task that sends the batch. It ends with the view, as before.
-    func runBatch(_ operation: @escaping @MainActor () async -> Void) {
+    /// The task that sends the batch. It ends with the view or host switch, and always releases the button.
+    func runBatch(batch number: Int, _ operation: @escaping @MainActor () async -> Void) {
         batchTask?.cancel()
-        batchTask = Task { @MainActor in
+        batchTask = Task { @MainActor [weak self] in
+            defer { self?.finishBatchIfStuck(batch: number) }
             await operation()
         }
     }
 
+    func isCurrentBatch(_ number: Int) -> Bool {
+        batchGate.isCurrent(number)
+    }
+
     /// One ask has its answer. `failure` is nil when it went through; `isOpen` when it needs a look instead.
     func settle(_ cascadeId: String, batch number: Int, failure: String?, isOpen: Bool, countsInBatch: Bool) {
-        if countsInBatch, isBatchOnScreen { progress.done = min(progress.done + 1, progress.total) }
+        guard batchGate.isCurrent(number) else { return }
+        if countsInBatch, batchGate.isCurrentButtonBatch(number), isBatchOnScreen {
+            progress.done = min(progress.done + 1, progress.total)
+        }
         if failure == nil, !isOpen {
             if failureReasons[cascadeId] != nil { failureReasons[cascadeId] = nil }
             if let row = approvals[cascadeId], row.batch == number {
@@ -206,26 +214,48 @@ final class HomeListPresentation {
     }
 
     /// All answers are in. `Approved` is said only when every ask went through.
-    func endRequests(allApproved: Bool) {
-        isBatchInFlight = false
+    @discardableResult
+    func endRequests(batch number: Int, allApproved: Bool) -> Bool {
+        guard batchGate.endRequests(batch: number) else { return false }
+        syncBatchFlags()
         if isBatchOnScreen, allApproved { progress.phase = .through }
+        return true
     }
 
     /// Shows the result for half a second, then the approved rows leave together.
     func leave(batch number: Int, isButtonBatch: Bool) async {
+        guard batchGate.isCurrent(number) else { return }
         if approvals.values.contains(where: { $0.batch == number }) {
             try? await Task.sleep(for: .seconds(HomeListMotion.throughHold))
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, batchGate.isCurrent(number) else { return }
         }
         let rest = approvals.filter { $0.value.batch != number }
         let hasRows = rest.count != approvals.count
-        guard hasRows || (isButtonBatch && isBatchOnScreen) else { return }
+        let shouldClearButton = isButtonBatch && batchGate.isCurrentButtonBatch(number) && isBatchOnScreen
+        guard hasRows || shouldClearButton else { return }
         if hasRows {
             markLeaving()
             approvals = rest
             if rest.isEmpty { approvalOrder = [] }
         }
-        if isButtonBatch { isBatchOnScreen = false }
+        if batchGate.finishLeaving(batch: number, isButtonBatch: isButtonBatch) {
+            syncBatchFlags()
+        }
+    }
+
+    private func finishBatchIfStuck(batch number: Int) {
+        guard batchGate.isCurrentButtonBatch(number) else { return }
+        batchGate.finishIfStuck(batch: number)
+        syncBatchFlags()
+    }
+
+    private func syncBatchFlags() {
+        if isBatchInFlight != batchGate.isBatchInFlight {
+            isBatchInFlight = batchGate.isBatchInFlight
+        }
+        if isBatchOnScreen != batchGate.isBatchOnScreen {
+            isBatchOnScreen = batchGate.isBatchOnScreen
+        }
     }
 
     // MARK: Mark all read
@@ -265,6 +295,10 @@ final class HomeListPresentation {
 
     /// Another computer: its lists have nothing to do with rows that are on their way here.
     func hostChanged() {
+        batchTask?.cancel()
+        batchTask = nil
+        batchGate.resetForScopeOrViewChange()
+        syncBatchFlags()
         clearPicture()
         if !failureReasons.isEmpty { failureReasons = [:] }
     }
@@ -273,7 +307,8 @@ final class HomeListPresentation {
         isSettled = false
         batchTask?.cancel()
         batchTask = nil
-        isBatchInFlight = false
+        batchGate.resetForScopeOrViewChange()
+        syncBatchFlags()
         clearPicture()
     }
 

@@ -360,7 +360,7 @@ private fun VoiceElapsedTimerText(
 
     Text(
         text = UeTime.clock(elapsedSec.toLong()),
-        style = style.typography.mono.copy(fontFeatureSettings = "tnum"),
+        style = style.typography.mono14.copy(fontFeatureSettings = "tnum"),
         color = colors.inkSecondary,
         modifier = modifier.testTag("composer-voice-timer"),
     )

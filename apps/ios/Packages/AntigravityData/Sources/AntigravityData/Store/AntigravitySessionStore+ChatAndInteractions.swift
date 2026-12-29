@@ -3470,15 +3470,44 @@ extension AntigravitySessionStore {
         return (extraWaitings, activeLoadedWaitings, summaryWaitings)
     }
 
-    /// Returns `true` when the pending waiting interaction for `summary` is a structured question
+    private func isQuestionWaitingStep(_ step: CascadeStep?) -> Bool {
+        guard let kind = step?.effectiveRequestedInteraction?.kind else { return false }
+        return kind == .askQuestion || kind == .elicitation
+    }
+
+    /// All distinct active waiting steps for `cascadeId` across main-trajectory loaded steps,
+    /// subagent waiting overlays, and summary metadata, preferring richer loaded/extra copies.
+    public func waitingSteps(forCascadeId cascadeId: String) -> [CascadeStep] {
+        let trimmed = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let (extraWaitings, activeLoadedWaitings, summaryWaitings) = waitingStepCandidates(forCascadeId: trimmed)
+        var order: [String] = []
+        var byKey: [String: CascadeStep] = [:]
+        func upsert(_ step: CascadeStep) {
+            guard step.isWaitingForUser else { return }
+            let key = step.waitingInteractionKey
+            if let existing = byKey[key] {
+                if existing.requestedInteraction == nil && step.requestedInteraction != nil {
+                    byKey[key] = step
+                }
+            } else {
+                order.append(key)
+                byKey[key] = step
+            }
+        }
+        activeLoadedWaitings.forEach(upsert)
+        summaryWaitings.forEach(upsert)
+        extraWaitings.forEach(upsert)
+        return order.compactMap { byKey[$0] }
+    }
+
+    /// Returns `true` when every pending waiting interaction for `summary` is a structured question
     /// (`askQuestion` / `elicitation`) that requires opening the conversation to reply rather than
     /// a binary Approve/Deny action.
     public func isWaitingConversationQuestionOnly(_ summary: CascadeSummary) -> Bool {
-        guard let step = waitingStep(forCascadeId: summary.cascadeId),
-              let kind = step.effectiveRequestedInteraction?.kind else {
-            return false
-        }
-        return kind == .askQuestion || kind == .elicitation
+        let allWaitings = waitingSteps(forCascadeId: summary.cascadeId)
+        guard !allWaitings.isEmpty else { return false }
+        return allWaitings.allSatisfy(isQuestionWaitingStep)
     }
 
     /// Concise human-readable preview of the pending approval action for a summary card.
@@ -3516,19 +3545,46 @@ extension AntigravitySessionStore {
         return (resolved, isRunCommandKind)
     }
 
-    /// Returns true when the pending action for `summary` is classified as high-risk
+    private func riskClassification(
+        for step: CascadeStep?,
+        summary: CascadeSummary?
+    ) -> (level: WatchApprovalRiskLevel, reason: String) {
+        guard !isQuestionWaitingStep(step) else { return (.standard, "") }
+        let stepPreview = step.flatMap { WaitingInteractionPreviewFormatter.formatPreview(step: $0)?.trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+        let preview: String
+        if let summary {
+            preview = extractBatchApprovalCommandLine(
+                step: step,
+                summary: summary,
+                previewFallback: stepPreview.isEmpty ? (waitingApprovalPreview(for: summary) ?? "") : stepPreview
+            ).preview
+        } else if let cmd = step?.runCommand?.commandLine.trimmingCharacters(in: .whitespacesAndNewlines), !cmd.isEmpty {
+            preview = cmd
+        } else if let proposed = step?.effectiveRequestedInteraction?.runCommand?.proposedCommandLine.trimmingCharacters(in: .whitespacesAndNewlines), !proposed.isEmpty {
+            preview = proposed
+        } else {
+            preview = stepPreview
+        }
+        guard !preview.isEmpty else { return (.standard, "") }
+        return WatchApprovalRiskClassifier.classify(commandLine: preview)
+    }
+
+    /// Returns true when any pending approvable action for `summary` is classified as high-risk
     /// (excluding question-only interactions which cannot be batch-approved).
     public func isWaitingApprovalHighRisk(for summary: CascadeSummary) -> Bool {
         guard !isWaitingConversationQuestionOnly(summary) else { return false }
-        let step = waitingStep(forCascadeId: summary.cascadeId)
-        let previewFallback = waitingApprovalPreview(for: summary) ?? ""
-        let extracted = extractBatchApprovalCommandLine(
-            step: step,
-            summary: summary,
-            previewFallback: previewFallback
-        )
-        guard !extracted.preview.isEmpty else { return false }
-        return WatchApprovalRiskClassifier.classify(commandLine: extracted.preview).level == .high
+        let approvableSteps = waitingSteps(forCascadeId: summary.cascadeId).filter { !isQuestionWaitingStep($0) }
+        if approvableSteps.isEmpty {
+            let previewFallback = waitingApprovalPreview(for: summary) ?? ""
+            let extracted = extractBatchApprovalCommandLine(
+                step: nil,
+                summary: summary,
+                previewFallback: previewFallback
+            )
+            guard !extracted.preview.isEmpty else { return false }
+            return WatchApprovalRiskClassifier.classify(commandLine: extracted.preview).level == .high
+        }
+        return approvableSteps.contains { riskClassification(for: $0, summary: summary).level == .high }
     }
 
     /// A newer Antigravity asks for something this app can't answer yet.
@@ -3586,21 +3642,46 @@ extension AntigravitySessionStore {
         summaries
             .sorted { $0.updatedAt < $1.updatedAt }
             .map { summary in
-                let step = waitingStep(forCascadeId: summary.cascadeId)
-                let isQuestionOnly = isWaitingConversationQuestionOnly(summary)
-                let previewFallback = waitingApprovalPreview(for: summary) ?? ""
+                let allWaitings = waitingSteps(forCascadeId: summary.cascadeId)
+                let approvableSteps = allWaitings.filter { !isQuestionWaitingStep($0) }
+                let isQuestionOnly = !allWaitings.isEmpty && approvableSteps.isEmpty
+                let step = approvableSteps.last ?? waitingStep(forCascadeId: summary.cascadeId)
+                let stepPreviewFallback = step.flatMap { WaitingInteractionPreviewFormatter.formatPreview(step: $0)?.trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+                let previewFallback = stepPreviewFallback.isEmpty ? (waitingApprovalPreview(for: summary) ?? "") : stepPreviewFallback
                 let extracted = extractBatchApprovalCommandLine(
                     step: step,
                     summary: summary,
                     previewFallback: previewFallback
                 )
                 let classification: (level: WatchApprovalRiskLevel, reason: String)
-                if !isQuestionOnly && !extracted.preview.isEmpty {
-                    classification = WatchApprovalRiskClassifier.classify(commandLine: extracted.preview)
+                if !isQuestionOnly {
+                    let perStep = approvableSteps.map { riskClassification(for: $0, summary: summary) }
+                    if let high = perStep.first(where: { $0.level == .high }) {
+                        classification = high
+                    } else if !extracted.preview.isEmpty {
+                        classification = WatchApprovalRiskClassifier.classify(commandLine: extracted.preview)
+                    } else {
+                        classification = perStep.last ?? (.standard, "")
+                    }
                 } else {
                     classification = (.standard, "")
                 }
                 let riskReason = (!isQuestionOnly && classification.level == .high) ? classification.reason : nil
+                let stepSnapshots: [BatchApprovalStepSnapshot] = approvableSteps.map { ws in
+                    let wsFallback = WaitingInteractionPreviewFormatter.formatPreview(step: ws)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let wsExtracted = extractBatchApprovalCommandLine(
+                        step: ws,
+                        summary: summary,
+                        previewFallback: wsFallback
+                    )
+                    return BatchApprovalStepSnapshot(
+                        waitingInteractionKey: ws.waitingInteractionKey,
+                        stepIndex: ws.stepIndex,
+                        expectedCommandPreview: wsExtracted.preview,
+                        isSubagent: ws.isSubagentWaitingStep,
+                        sourceCascadeId: ws.sourceCascadeId
+                    )
+                }
                 return BatchApprovalItem(
                     cascadeId: summary.cascadeId,
                     title: displayTitle(for: summary),
@@ -3612,7 +3693,8 @@ extension AntigravitySessionStore {
                     riskReason: riskReason,
                     isPreselected: !isQuestionOnly && classification.level != .high,
                     updatedAt: summary.updatedAt,
-                    opensPage: step?.effectiveRequestedInteraction?.opensPage == true
+                    opensPage: step?.effectiveRequestedInteraction?.opensPage == true,
+                    pendingSteps: stepSnapshots
                 )
             }
     }
@@ -3718,7 +3800,8 @@ extension AntigravitySessionStore {
         allow: Bool,
         preferredStepIndex: Int? = nil,
         biometricVerified: Bool = false,
-        decisionOverride: InteractionDecision? = nil
+        decisionOverride: InteractionDecision? = nil,
+        stepOverride: CascadeStep? = nil
     ) async -> Bool {
         let targetCid = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !targetCid.isEmpty else { return false }
@@ -3729,7 +3812,7 @@ extension AntigravitySessionStore {
         let resolvedCid = summary?.cascadeId ?? targetCid
 
         guard !approvalNeedsCheck(resolvedCid) else { return false }
-        var targetStep = waitingStep(forCascadeId: resolvedCid, preferredStepIndex: preferredStepIndex)
+        var targetStep = stepOverride ?? waitingStep(forCascadeId: resolvedCid, preferredStepIndex: preferredStepIndex)
         let isLive = isLiveApprovalTarget
         if isLive && kmpEngine == nil && rpcClient == nil {
             return false
@@ -3774,7 +3857,7 @@ extension AntigravitySessionStore {
             }
         }
 
-        if let preferredStepIndex {
+        if stepOverride == nil, let preferredStepIndex {
             guard targetStep?.stepIndex == preferredStepIndex,
                   !isWaitingStepAmbiguous(at: preferredStepIndex, forCascadeId: resolvedCid) else {
                 return false
@@ -3836,18 +3919,40 @@ extension AntigravitySessionStore {
 
         if !isLive {
             if var steps = stepsByCascadeId[resolvedCid], let step = targetStep,
+               !isSubagentTarget,
                let idx = steps.firstIndex(where: { $0.stepIndex == step.stepIndex }) {
                 steps[idx].status = effectiveAllow ? .done : .cancelled
                 stepsByCascadeId[resolvedCid] = steps
                 confirmedServerStepsByCascadeId[resolvedCid] = MessageEchoReconciler.extractConfirmedServerSteps(steps)
             }
-            pendingSubagentWaitingStepsByCascadeId.removeValue(forKey: resolvedCid)
+            if let step = targetStep, let existingExtra = pendingSubagentWaitingStepsByCascadeId[resolvedCid], !existingExtra.isEmpty {
+                let remainingExtra = existingExtra.filter { ws in
+                    ws.waitingInteractionKey != step.waitingInteractionKey
+                        && (isSubagentTarget || ws.isSubagentWaitingStep || ws.stepIndex != step.stepIndex)
+                }
+                if remainingExtra.isEmpty {
+                    pendingSubagentWaitingStepsByCascadeId.removeValue(forKey: resolvedCid)
+                } else {
+                    pendingSubagentWaitingStepsByCascadeId[resolvedCid] = remainingExtra
+                }
+            } else if targetStep == nil {
+                pendingSubagentWaitingStepsByCascadeId.removeValue(forKey: resolvedCid)
+            }
+            let remaining = remainingWaitingSteps(afterResolving: targetStep, in: resolvedCid)
             if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == resolvedCid }) {
-                summaries[sumIdx].status = effectiveAllow ? .inProgress : .cancelled
-                summaries[sumIdx].statusSubtitle = effectiveAllow ? "Running" : CascadeSummary.deniedSubtitle
-                summaries[sumIdx].pendingInteractionTitle = nil
-                summaries[sumIdx].pendingWaitingSteps = []
-                summaries[sumIdx].blockedSubagentCount = 0
+                summaries[sumIdx].pendingWaitingSteps = remaining
+                summaries[sumIdx].blockedSubagentCount = remaining.filter(\.isSubagentWaitingStep).count
+                if remaining.isEmpty {
+                    summaries[sumIdx].status = effectiveAllow ? .inProgress : .cancelled
+                    summaries[sumIdx].statusSubtitle = effectiveAllow ? "Running" : CascadeSummary.deniedSubtitle
+                    summaries[sumIdx].pendingInteractionTitle = nil
+                } else {
+                    summaries[sumIdx].status = .waiting
+                    summaries[sumIdx].statusSubtitle = "Waiting for approval"
+                    summaries[sumIdx].pendingInteractionTitle = remaining.last.flatMap {
+                        WaitingInteractionPreviewFormatter.formatPreview(step: $0)
+                    }
+                }
                 summaries[sumIdx].updatedAt = Date()
             }
             onWatchCompanionStateDidChange?(true)
@@ -3902,7 +4007,6 @@ extension AntigravitySessionStore {
             }
             submittingApprovals[approvalKey] = nil
             approvalFailureByKey.removeValue(forKey: approvalKey)
-            stepConfirmedWaitingCascadeIds.remove(resolvedCid)
             approvalSyncCoordinator.markSubmissionConfirmed(identity: approvalIdentity)
             hostSyncHealthTracker.recordApprovalVerified(hostId: approvalHostId, fromCache: false)
             syncHealthRevision &+= 1
@@ -3921,8 +4025,12 @@ extension AntigravitySessionStore {
                 isSubagentTarget: isSubagentTarget,
                 isLive: true
             )
-            if effectiveAllow {
-                optimisticActiveUntilByCascadeId[resolvedCid] = Date().addingTimeInterval(6.0)
+            let hasRemainingWaitings = !waitingSteps(forCascadeId: resolvedCid).isEmpty
+            if !hasRemainingWaitings {
+                stepConfirmedWaitingCascadeIds.remove(resolvedCid)
+                if effectiveAllow {
+                    optimisticActiveUntilByCascadeId[resolvedCid] = Date().addingTimeInterval(6.0)
+                }
             }
             syncedStepsMarkerByCascadeId.removeValue(forKey: resolvedCid)
             if !isNetworkingSuspended {
@@ -3934,7 +4042,6 @@ extension AntigravitySessionStore {
             submittingApprovals[approvalKey] = nil
             if ProtocolCompatibilityEngine.isInteractionInputNotRegisteredError(error) {
                 approvalFailureByKey.removeValue(forKey: approvalKey)
-                stepConfirmedWaitingCascadeIds.remove(resolvedCid)
                 approvalSyncCoordinator.markSubmissionConfirmed(identity: approvalIdentity)
                 hostSyncHealthTracker.recordApprovalVerified(hostId: approvalHostId, fromCache: false)
                 syncHealthRevision &+= 1
@@ -3953,6 +4060,9 @@ extension AntigravitySessionStore {
                     isSubagentTarget: isSubagentTarget,
                     isLive: true
                 )
+                if waitingSteps(forCascadeId: resolvedCid).isEmpty {
+                    stepConfirmedWaitingCascadeIds.remove(resolvedCid)
+                }
                 syncedStepsMarkerByCascadeId.removeValue(forKey: resolvedCid)
                 if !isNetworkingSuspended {
                     followAfterSending(resolvedCid, pollUntilIdle: false, bypassIdleCache: true)
@@ -3976,39 +4086,32 @@ extension AntigravitySessionStore {
         }
     }
 
-    private func resolveBatchApprovalItemOnce(
-        _ target: BatchApprovalTarget
+    private func resolveSingleBatchStep(
+        resolvedCid: String,
+        step: CascadeStep?,
+        expectedStepIndex: Int?,
+        summary: CascadeSummary?,
+        isLive: Bool,
+        validatesAtDispatch: Bool
     ) async -> BatchApprovalItemOutcome {
-        if let testHandler = batchApprovalItemHandlerForTesting {
-            return await testHandler(target)
+        if isQuestionWaitingStep(step) {
+            return .skippedQuestion
         }
-        let targetCid = target.cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !targetCid.isEmpty else {
-            return .failed("Missing conversation identifier")
-        }
-        let summary = summaries.first(where: {
-            $0.cascadeId == targetCid || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, targetCid)
-        })
-        let resolvedCid = summary?.cascadeId ?? targetCid
-
-        if approvalNeedsCheck(resolvedCid) { return .checking }
-        let isLive = !isVerificationMode && (hasPairedBackend || isLiveBackendConnected)
-        let currentStep = waitingStep(forCascadeId: resolvedCid)
-        let validatesAtDispatch = kmpEngine?.validatesRelayCommandBeforeWrite == true &&
-            activeHost.channel == .cloudRelay
-        if isLive && (currentStep == nil || target.expectedStepIndex == nil) { return .changed }
         if isLive && !validatesAtDispatch {
-            guard let step = currentStep, target.expectedStepIndex == step.stepIndex else { return .changed }
+            guard let step else { return .changed }
             do {
-                let live = try await readApprovalStep(resolvedCid, step: step, owner: summary?.originInstanceUuid,
-                    cloud: resolveEffectiveCloudRuntime(for: resolvedCid, summary: summary))
+                let live = try await readApprovalStep(
+                    resolvedCid,
+                    step: step,
+                    owner: summary?.originInstanceUuid,
+                    cloud: resolveEffectiveCloudRuntime(for: resolvedCid, summary: summary)
+                )
                 if let live, !live.isWaitingForUser {
                     // Already resolved on Desktop: clear stale local approval state cleanly instead of surfacing an error.
                     let originUuid = summary?.originInstanceUuid
                     let approvalHostId = originUuid?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
                         ? originUuid!
                         : (summary?.isCloud == true ? "cloud" : activeHost.instanceId)
-                    stepConfirmedWaitingCascadeIds.remove(resolvedCid)
                     approvalSyncCoordinator.onStepPageReceived(
                         hostId: approvalHostId,
                         cascadeId: resolvedCid,
@@ -4035,10 +4138,17 @@ extension AntigravitySessionStore {
                         isSubagentTarget: step.isSubagentWaitingStep,
                         isLive: true
                     )
+                    if waitingSteps(forCascadeId: resolvedCid).isEmpty {
+                        stepConfirmedWaitingCascadeIds.remove(resolvedCid)
+                    }
                     return .approved
                 }
-                guard let live, live.isWaitingForUser, live.effectiveRequestedInteraction == step.effectiveRequestedInteraction,
-                      waitingStep(forCascadeId: resolvedCid)?.waitingInteractionKey == step.waitingInteractionKey,
+                let stillMatchesStep = waitingSteps(forCascadeId: resolvedCid).contains(where: {
+                    $0.waitingInteractionKey == step.waitingInteractionKey
+                })
+                guard let live, live.isWaitingForUser,
+                      live.effectiveRequestedInteraction == step.effectiveRequestedInteraction,
+                      stillMatchesStep,
                       summaries.first(where: { $0.cascadeId == resolvedCid })?.originInstanceUuid == summary?.originInstanceUuid
                 else { return .changed }
             } catch {
@@ -4046,9 +4156,135 @@ extension AntigravitySessionStore {
             }
         }
 
-        let currentKind = currentStep?.effectiveRequestedInteraction?.kind
-        if currentKind == .askQuestion || currentKind == .elicitation {
+        let decision = homeBatchApprovalDecision(
+            for: step,
+            riskLevel: riskClassification(for: step, summary: summary).level
+        )
+        let approved = await resolveWaitingApprovalForConversation(
+            resolvedCid,
+            allow: true,
+            preferredStepIndex: step?.stepIndex ?? expectedStepIndex,
+            biometricVerified: false,
+            decisionOverride: decision,
+            stepOverride: step
+        )
+        if approved {
+            return .approved
+        }
+        if approvalNeedsCheck(resolvedCid) { return .checking }
+        if let step,
+           let failure = approvalFailureMessage(for: step, cascadeId: resolvedCid),
+           !failure.isEmpty {
+            return .failed(failure)
+        }
+        if isLive && kmpEngine == nil && rpcClient == nil {
+            return .failed("host didn’t answer")
+        }
+        return .failed("Could not approve pending action")
+    }
+
+    private func resolveBatchApprovalItemOnce(
+        _ target: BatchApprovalTarget
+    ) async -> BatchApprovalItemOutcome {
+        if let testHandler = batchApprovalItemHandlerForTesting {
+            return await testHandler(target)
+        }
+        let targetCid = target.cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !targetCid.isEmpty else {
+            return .failed("Missing conversation identifier")
+        }
+        let summary = summaries.first(where: {
+            $0.cascadeId == targetCid || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, targetCid)
+        })
+        let resolvedCid = summary?.cascadeId ?? targetCid
+
+        if approvalNeedsCheck(resolvedCid) { return .checking }
+        let isLive = !isVerificationMode && (hasPairedBackend || isLiveBackendConnected)
+        let liveWaitings = waitingSteps(forCascadeId: resolvedCid)
+        let liveApprovable = liveWaitings.filter { !isQuestionWaitingStep($0) }
+        let currentStep = liveApprovable.last ?? waitingStep(forCascadeId: resolvedCid)
+        let validatesAtDispatch = kmpEngine?.validatesRelayCommandBeforeWrite == true &&
+            activeHost.channel == .cloudRelay
+        if isLive && (currentStep == nil || target.expectedStepIndex == nil) { return .changed }
+        if !liveWaitings.isEmpty && liveApprovable.isEmpty {
             return .skippedQuestion
+        }
+        if isQuestionWaitingStep(currentStep) {
+            return .skippedQuestion
+        }
+
+        if target.expectedSteps.count > 1 {
+            let liveByKey = Dictionary(liveApprovable.map { ($0.waitingInteractionKey, $0) }, uniquingKeysWith: { _, latest in latest })
+            var matchedSteps: [CascadeStep] = []
+            for snap in target.expectedSteps {
+                let matched: CascadeStep? = liveByKey[snap.waitingInteractionKey] ?? {
+                    let candidates = liveApprovable.filter {
+                        $0.stepIndex == snap.stepIndex && $0.isSubagentWaitingStep == snap.isSubagent
+                    }
+                    return candidates.count == 1 ? candidates[0] : nil
+                }()
+                guard let live = matched else { continue }
+                let expectedSnapPreview = snap.expectedCommandPreview.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !expectedSnapPreview.isEmpty, let summary {
+                    let liveFallback = WaitingInteractionPreviewFormatter.formatPreview(step: live)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let liveSnapPreview = extractBatchApprovalCommandLine(
+                        step: live,
+                        summary: summary,
+                        previewFallback: liveFallback
+                    ).preview.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if liveSnapPreview != expectedSnapPreview {
+                        return .changed
+                    }
+                }
+                matchedSteps.append(live)
+            }
+            guard !matchedSteps.isEmpty else { return .changed }
+            let limit = max(1, min(4, matchedSteps.count))
+            var nextIdx = 0
+            var outcomes: [BatchApprovalItemOutcome] = []
+            await withTaskGroup(of: BatchApprovalItemOutcome.self) { group in
+                while nextIdx < limit {
+                    let step = matchedSteps[nextIdx]
+                    nextIdx += 1
+                    group.addTask {
+                        await self.resolveSingleBatchStep(
+                            resolvedCid: resolvedCid,
+                            step: step,
+                            expectedStepIndex: step.stepIndex,
+                            summary: summary,
+                            isLive: isLive,
+                            validatesAtDispatch: validatesAtDispatch
+                        )
+                    }
+                }
+                for await outcome in group {
+                    outcomes.append(outcome)
+                    if nextIdx < matchedSteps.count {
+                        let step = matchedSteps[nextIdx]
+                        nextIdx += 1
+                        group.addTask {
+                            await self.resolveSingleBatchStep(
+                                resolvedCid: resolvedCid,
+                                step: step,
+                                expectedStepIndex: step.stepIndex,
+                                summary: summary,
+                                isLive: isLive,
+                                validatesAtDispatch: validatesAtDispatch
+                            )
+                        }
+                    }
+                }
+            }
+            if outcomes.contains(.checking) { return .checking }
+            if let failed = outcomes.first(where: { if case .failed = $0 { return true }; return false }) {
+                return failed
+            }
+            if outcomes.contains(.changed) { return .changed }
+            let stillWaiting = waitingSteps(forCascadeId: resolvedCid)
+            if !stillWaiting.isEmpty {
+                return stillWaiting.allSatisfy(isQuestionWaitingStep) ? .skippedQuestion : .changed
+            }
+            return .approved
         }
 
         if let expectedIdx = target.expectedStepIndex {
@@ -4059,35 +4295,32 @@ extension AntigravitySessionStore {
 
         let expectedPreview = target.expectedCommandPreview.trimmingCharacters(in: .whitespacesAndNewlines)
         if !expectedPreview.isEmpty, let summary {
+            let stepFallback = currentStep.flatMap { WaitingInteractionPreviewFormatter.formatPreview(step: $0)?.trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
             let latestPreview = extractBatchApprovalCommandLine(
                 step: currentStep,
                 summary: summary,
-                previewFallback: waitingApprovalPreview(for: summary) ?? ""
+                previewFallback: stepFallback.isEmpty ? (waitingApprovalPreview(for: summary) ?? "") : stepFallback
             ).preview.trimmingCharacters(in: .whitespacesAndNewlines)
             if latestPreview != expectedPreview {
                 return .changed
             }
         }
 
-        let approved = await resolveWaitingApprovalForConversation(
-            resolvedCid,
-            allow: true,
-            preferredStepIndex: currentStep?.stepIndex ?? target.expectedStepIndex,
-            biometricVerified: false
+        let outcome = await resolveSingleBatchStep(
+            resolvedCid: resolvedCid,
+            step: currentStep,
+            expectedStepIndex: currentStep?.stepIndex ?? target.expectedStepIndex,
+            summary: summary,
+            isLive: isLive,
+            validatesAtDispatch: validatesAtDispatch
         )
-        if approved {
-            return .approved
+        if outcome == .approved {
+            let stillWaiting = waitingSteps(forCascadeId: resolvedCid)
+            if !stillWaiting.isEmpty && stillWaiting.allSatisfy(isQuestionWaitingStep) {
+                return .skippedQuestion
+            }
         }
-        if approvalNeedsCheck(resolvedCid) { return .checking }
-        if let step = currentStep,
-           let failure = approvalFailureMessage(for: step, cascadeId: resolvedCid),
-           !failure.isEmpty {
-            return .failed(failure)
-        }
-        if isLive && kmpEngine == nil && rpcClient == nil {
-            return .failed("host didn’t answer")
-        }
-        return .failed("Could not approve pending action")
+        return outcome
     }
 
     /// Verifies that the target conversation's pending step index and command preview have not
@@ -4155,6 +4388,20 @@ extension AntigravitySessionStore {
         return approvalFailureByKey[Self.approvalStateKey(cascadeId: cid, step: step)]
     }
 
+    private func remainingWaitingSteps(
+        afterResolving targetStep: CascadeStep?,
+        in cid: String
+    ) -> [CascadeStep] {
+        waitingSteps(forCascadeId: cid).filter { ws in
+            guard let targetStep else { return false }
+            if ws.waitingInteractionKey == targetStep.waitingInteractionKey { return false }
+            if !targetStep.isSubagentWaitingStep && !ws.isSubagentWaitingStep && ws.stepIndex == targetStep.stepIndex {
+                return false
+            }
+            return true
+        }
+    }
+
     private func applyResolvedWaitingStepLocally(
         cascadeId cid: String,
         targetStep: CascadeStep,
@@ -4164,11 +4411,11 @@ extension AntigravitySessionStore {
     ) {
         if isSubagentTarget {
             let currentSubagentWaitings = pendingSubagentWaitingSteps(for: cid)
-            let remaining = currentSubagentWaitings.filter { $0.waitingInteractionKey != targetStep.waitingInteractionKey }
-            if remaining.isEmpty {
+            let remainingSubagent = currentSubagentWaitings.filter { $0.waitingInteractionKey != targetStep.waitingInteractionKey }
+            if remainingSubagent.isEmpty {
                 pendingSubagentWaitingStepsByCascadeId.removeValue(forKey: cid)
             } else {
-                pendingSubagentWaitingStepsByCascadeId[cid] = remaining
+                pendingSubagentWaitingStepsByCascadeId[cid] = remainingSubagent
             }
             if (decision == .alwaysAllowInTurn || decision == .allowInConversation || decision == .alwaysAllow),
                let pattern = targetStep.requestedInteraction?.permission?.suggestedPersistPattern {
@@ -4178,6 +4425,7 @@ extension AntigravitySessionStore {
                     addPermissionRule(PermissionRuleEntry(list: .allow, action: ruleAction, target: pattern))
                 }
             }
+            let remaining = remainingWaitingSteps(afterResolving: targetStep, in: cid)
             if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == cid }) {
                 summaries[sumIdx].pendingWaitingSteps = remaining
                 summaries[sumIdx].blockedSubagentCount = remaining.filter(\.isSubagentWaitingStep).count
@@ -4188,6 +4436,8 @@ extension AntigravitySessionStore {
                         : "Running"
                     summaries[sumIdx].pendingInteractionTitle = nil
                 } else {
+                    summaries[sumIdx].status = .waiting
+                    summaries[sumIdx].statusSubtitle = "Waiting for approval"
                     summaries[sumIdx].pendingInteractionTitle = remaining.last.flatMap {
                         WaitingInteractionPreviewFormatter.formatPreview(step: $0)
                     }
@@ -4215,13 +4465,23 @@ extension AntigravitySessionStore {
         case .reject:
             if let idx = matchedIdx {
                 steps[idx].status = .cancelled
+                stepsByCascadeId[cid] = steps
             }
+            let remaining = remainingWaitingSteps(afterResolving: targetStep, in: cid)
             if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == cid }) {
-                summaries[sumIdx].status = .cancelled
-                summaries[sumIdx].statusSubtitle = CascadeSummary.deniedSubtitle
-                summaries[sumIdx].pendingInteractionTitle = nil
-                summaries[sumIdx].pendingWaitingSteps = []
-                summaries[sumIdx].blockedSubagentCount = 0
+                summaries[sumIdx].pendingWaitingSteps = remaining
+                summaries[sumIdx].blockedSubagentCount = remaining.filter(\.isSubagentWaitingStep).count
+                if remaining.isEmpty {
+                    summaries[sumIdx].status = .cancelled
+                    summaries[sumIdx].statusSubtitle = CascadeSummary.deniedSubtitle
+                    summaries[sumIdx].pendingInteractionTitle = nil
+                } else {
+                    summaries[sumIdx].status = .waiting
+                    summaries[sumIdx].statusSubtitle = "Waiting for approval"
+                    summaries[sumIdx].pendingInteractionTitle = remaining.last.flatMap {
+                        WaitingInteractionPreviewFormatter.formatPreview(step: $0)
+                    }
+                }
                 summaries[sumIdx].updatedAt = Date()
             }
         case .allowOnce, .allowWithFaceID, .alwaysAllowInTurn, .allowInConversation, .alwaysAllow, .allowWithModifiedCommand, .answerQuestion:
@@ -4249,7 +4509,22 @@ extension AntigravitySessionStore {
                 steps[tbIdx].taskBoundary = boundary
             }
 
-            if !isLive {
+            if matchedIdx != nil {
+                stepsByCascadeId[cid] = steps
+            }
+            let remaining = remainingWaitingSteps(afterResolving: targetStep, in: cid)
+            if !remaining.isEmpty {
+                if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == cid }) {
+                    summaries[sumIdx].status = .waiting
+                    summaries[sumIdx].statusSubtitle = "Waiting for approval"
+                    summaries[sumIdx].pendingWaitingSteps = remaining
+                    summaries[sumIdx].blockedSubagentCount = remaining.filter(\.isSubagentWaitingStep).count
+                    summaries[sumIdx].pendingInteractionTitle = remaining.last.flatMap {
+                        WaitingInteractionPreviewFormatter.formatPreview(step: $0)
+                    }
+                    summaries[sumIdx].updatedAt = Date()
+                }
+            } else if !isLive {
                 let nextStepIndex = (steps.map(\.stepIndex).max() ?? targetStep.stepIndex) + 1
                 let followUp = CascadeStep(
                     cascadeId: cid,
@@ -4263,6 +4538,7 @@ extension AntigravitySessionStore {
                     )
                 )
                 steps.append(followUp)
+                stepsByCascadeId[cid] = steps
 
                 if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == cid }) {
                     summaries[sumIdx].status = .done
@@ -4282,9 +4558,6 @@ extension AntigravitySessionStore {
                 summaries[sumIdx].blockedSubagentCount = 0
                 summaries[sumIdx].updatedAt = Date()
             }
-        }
-        if matchedIdx != nil || !isLive {
-            stepsByCascadeId[cid] = steps
         }
     }
 

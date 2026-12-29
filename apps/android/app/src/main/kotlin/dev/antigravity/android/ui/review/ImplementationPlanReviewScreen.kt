@@ -362,7 +362,7 @@ fun ImplementationPlanReviewScreen(
                         .padding(
                             start = spacing.s16,
                             end = spacing.s16,
-                            top = spacing.s10,
+                            top = spacing.s12,
                             bottom = spacing.s16,
                         ),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -519,7 +519,7 @@ fun ImplementationPlanReviewScreen(
                                 title = errorText,
                                 tone = PocketIonBannerTone.ERROR,
                             )
-                            Spacer(modifier = Modifier.height(spacing.s10))
+                            Spacer(modifier = Modifier.height(spacing.s8))
                         }
                     }
 
@@ -529,7 +529,7 @@ fun ImplementationPlanReviewScreen(
                                 title = notice,
                                 tone = PocketIonBannerTone.INFO,
                             )
-                            Spacer(modifier = Modifier.height(spacing.s10))
+                            Spacer(modifier = Modifier.height(spacing.s8))
                         }
                     }
 
@@ -538,7 +538,7 @@ fun ImplementationPlanReviewScreen(
                             version = planVersion,
                             updatedAtMs = planUpdatedAtMs,
                             textStyle = style.typography.bodySmall,
-                            modifier = Modifier.padding(bottom = spacing.s14),
+                            modifier = Modifier.padding(bottom = spacing.s12),
                         )
                     }
                 },
@@ -552,7 +552,7 @@ fun ImplementationPlanReviewScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = spacing.s20)
                     .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s12),
-                verticalArrangement = Arrangement.spacedBy(spacing.s10),
+                verticalArrangement = Arrangement.spacedBy(spacing.s8),
             ) {
                 approvalError?.let { errorText ->
                     PocketIonStatusBanner(

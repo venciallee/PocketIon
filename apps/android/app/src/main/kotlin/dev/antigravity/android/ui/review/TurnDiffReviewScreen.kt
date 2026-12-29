@@ -509,7 +509,7 @@ fun TurnDiffReviewScreen(
                                         modifier = Modifier
                                             .padding(horizontal = spacing.screenHorizontal)
                                             .background(colors.surfaceCodeBlock)
-                                            .padding(vertical = spacing.s10)
+                                            .padding(vertical = spacing.s12)
                                             .testTag("diff-file-lines-loading"),
                                     )
                                 }
@@ -523,14 +523,14 @@ fun TurnDiffReviewScreen(
                                             .fillMaxWidth()
                                             .padding(horizontal = spacing.screenHorizontal)
                                             .background(colors.surfaceCodeBlock)
-                                            .padding(horizontal = spacing.s16, vertical = spacing.s14),
+                                            .padding(horizontal = spacing.s16, vertical = spacing.s16),
                                     ) {
                                         Text(
                                             text = tr(
                                                 "Line changes are unavailable for this file.",
                                                 "暂时无法显示此文件的逐行变更。",
                                             ),
-                                            style = style.typography.secondary,
+                                            style = style.typography.bodyMedium,
                                             color = colors.inkSecondary,
                                         )
                                         if (loadFailure == null) {
@@ -757,7 +757,7 @@ private fun DiffSummaryProportionalHeader(
                 top = TopBarPolicy.contentTop().dp,
                 bottom = spacing.s6,
             ),
-        verticalArrangement = Arrangement.spacedBy(spacing.s10),
+        verticalArrangement = Arrangement.spacedBy(spacing.s8),
     ) {
         Text(
             text = buildAnnotatedString {
@@ -861,11 +861,11 @@ private fun DiffCollapsibleFileHeader(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = spacing.s48 + spacing.s16)
+                .defaultMinSize(minHeight = style.metrics.minTouchTarget + spacing.s16)
                 .clickable(onClick = onToggleExpand)
                 .padding(start = spacing.s12, end = spacing.s4),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.s10),
+            horizontalArrangement = Arrangement.spacedBy(spacing.s12),
         ) {
             AntigravityFileIcon(
                 path = displayPath,
@@ -917,7 +917,7 @@ private fun DiffCollapsibleFileHeader(
                 IconButton(
                     onClick = { showMenu = true },
                     modifier = Modifier
-                        .size(spacing.s40)
+                        .size(style.metrics.buttonSmallHeight)
                         .testTag("btn-file-menu-$index"),
                 ) {
                     Icon(
@@ -1212,7 +1212,7 @@ fun RichArtifactViewerSheet(
                         ArtifactVersionCaption(
                             version = artifact.version,
                             updatedAtMs = artifact.updatedAtEpochMs,
-                            textStyle = style.typography.secondary,
+                            textStyle = style.typography.bodyMedium,
                         )
                     }
                 },
@@ -1233,7 +1233,7 @@ fun RichArtifactViewerSheet(
             ArtifactVersionCaption(
                 version = artifact.version,
                 updatedAtMs = artifact.updatedAtEpochMs,
-                textStyle = style.typography.secondary,
+                textStyle = style.typography.bodyMedium,
             )
 
             when (artifact.kind) {
@@ -1273,7 +1273,7 @@ fun RichArtifactViewerSheet(
                                     "Kernel: ${doc.kernelName} · ${doc.cells.size} cells",
                                     "内核：${doc.kernelName} · ${doc.cells.size} 个单元格",
                                 ),
-                                style = style.typography.eyebrow,
+                                style = style.typography.labelLarge,
                                 color = colors.slotCyanText,
                             )
                             doc.cells.forEachIndexed { idx, cell ->
@@ -1290,13 +1290,13 @@ fun RichArtifactViewerSheet(
                                             } else {
                                                 "Markdown #${idx + 1}"
                                             },
-                                            style = style.typography.monoCompact,
+                                            style = style.typography.mono12.copy(fontWeight = FontWeight.Medium),
                                             color = colors.inkMuted,
                                         )
                                         Text(
                                             text = cell.source,
                                             style = if (cell.cellType == JupyterCellKind.CODE) {
-                                                style.typography.mono
+                                                style.typography.mono14
                                             } else {
                                                 style.typography.bodyMedium
                                             },
@@ -1323,7 +1323,7 @@ fun RichArtifactViewerSheet(
                         } else {
                             Text(
                                 text = text,
-                                style = style.typography.mono,
+                                style = style.typography.mono14,
                                 color = colors.inkBody,
                             )
                         }
@@ -1428,7 +1428,7 @@ fun RichArtifactViewerSheet(
                 ArtifactKind.UNKNOWN -> {
                     PocketIonGroupedCard(containerColor = colors.surfaceElevated) {
                         Column(
-                            modifier = Modifier.padding(spacing.s14),
+                            modifier = Modifier.padding(spacing.s16),
                             verticalArrangement = Arrangement.spacedBy(spacing.s8),
                         ) {
                             Row(
@@ -1452,7 +1452,7 @@ fun RichArtifactViewerSheet(
                             }
                             Text(
                                 text = text.ifBlank { artifact.summary },
-                                style = style.typography.mono,
+                                style = style.typography.mono14,
                                 color = colors.inkBody,
                             )
                         }

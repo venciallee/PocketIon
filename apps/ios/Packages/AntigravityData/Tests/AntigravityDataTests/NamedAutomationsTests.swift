@@ -187,6 +187,17 @@ struct NamedAutomationsRequestTests {
         #expect(store.automations.map(\.id) == ["auto-new"])
     }
 
+    @Test("A late automation error stays out of the next chat")
+    func switchedChat() async {
+        let engine = AutomationEngineDouble(listOutcomes: [.failure(AntigravityRPCError.httpError(statusCode: 504, body: "timeout"))])
+        let store = makeStore(engine)
+        say("I created the automation Nightly changelog.", in: store)
+        engine.beforeAnswer = { @MainActor in store.activeCascadeId = "other" }
+        await store.readAutomationsNamedInReplies()
+        #expect(engine.loadTargets == [Self.host])
+        #expect(store.currentActionFeedback == nil)
+    }
+
     @Test("An answer that fails is said once and not tried again by itself")
     func failure() async {
         let engine = AutomationEngineDouble(listOutcomes: [.failure(AntigravityRPCError.httpError(statusCode: 500, body: "internal"))])

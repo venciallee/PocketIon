@@ -158,6 +158,63 @@ struct ChatProjectionWhileStreamingTests {
         #expect(!done.onlyAddsText(to: step))
     }
 
+    @Test("Incremental trailing reply projection matches full projection and refolds identically when the turn ends")
+    func incrementalTrailingReplyMatchesFullProjection() async throws {
+        let engine = SessionProjectionEngine()
+        let activeFold = TurnFoldInput(isTrailingTurnActive: true)
+        let initial = conversation(answer: "Start.")
+        let seeded = try #require(await engine.buildChatProjection(
+            cascadeId: cid,
+            steps: initial,
+            includeEmbedHarvest: true,
+            foldInput: activeFold
+        ))
+        #expect(seeded.foldedTimeline.items.last == .single(initial.last!))
+
+        // Growing only trailing prose hits the O(1) incremental path (`includeEmbedHarvest == false`).
+        let grown = conversation(answer: "Start. More streamed markdown **text**.")
+        let incremental = try #require(await engine.buildChatProjection(
+            cascadeId: cid,
+            steps: grown,
+            includeEmbedHarvest: false,
+            foldInput: activeFold
+        ))
+        let freshEngine = SessionProjectionEngine()
+        let full = try #require(await freshEngine.buildChatProjection(
+            cascadeId: cid,
+            steps: grown,
+            includeEmbedHarvest: false,
+            foldInput: activeFold
+        ))
+
+        #expect(incremental.canonicalSteps == full.canonicalSteps)
+        #expect(incremental.displayItems == full.displayItems)
+        #expect(incremental.foldedTimeline.items == full.foldedTimeline.items)
+        #expect(
+            incremental.foldedTimeline.refolded(for: .allFinished).items
+                == full.foldedTimeline.refolded(for: .allFinished).items
+        )
+
+        // Changing `thinkingDurationSeconds` falls back cleanly and still matches full projection.
+        var longerThink = grown
+        longerThink[longerThink.count - 1].plannerResponse?.thinkingDurationSeconds = 5
+        longerThink[longerThink.count - 1].plannerResponse?.response += " Done."
+        let afterThink = try #require(await engine.buildChatProjection(
+            cascadeId: cid,
+            steps: longerThink,
+            includeEmbedHarvest: false,
+            foldInput: activeFold
+        ))
+        let fullAfterThink = try #require(await freshEngine.buildChatProjection(
+            cascadeId: cid,
+            steps: longerThink,
+            includeEmbedHarvest: false,
+            foldInput: activeFold
+        ))
+        #expect(afterThink.displayItems == fullAfterThink.displayItems)
+        #expect(afterThink.foldedTimeline.items == fullAfterThink.foldedTimeline.items)
+    }
+
     // MARK: - Helpers
 
     fileprivate enum Change: CaseIterable {

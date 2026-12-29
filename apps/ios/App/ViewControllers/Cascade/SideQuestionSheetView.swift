@@ -48,7 +48,7 @@ public struct SideQuestionSheetView: View {
             identifiers: .init(close: "btn_close_side_question"),
             onClose: { store.presentedSheet = nil }
         ) {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
                 ForEach(messages) { message in
                     if message.isUser { question(message) } else { answer(message) }
                 }
@@ -58,7 +58,7 @@ public struct SideQuestionSheetView: View {
                     .id(Self.end)
             }
         } pinned: {
-            VStack(spacing: PocketIonSpacing.s10) {
+            VStack(spacing: PocketIonSpacing.s8) {
                 if messages.contains(where: { !$0.isUser }) && !store.sideQuestionThread.isStreaming {
                     PocketIonSheetPinnedButton(
                         lang.t("Add to conversation", "添加到对话"),
@@ -99,8 +99,8 @@ public struct SideQuestionSheetView: View {
             .pocketIonFont(.subhead, maxPointSize: 18)
             .foregroundStyle(AntigravityTheme.inkReading)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, PocketIonSpacing.s14)
-            .padding(.vertical, PocketIonSpacing.s10)
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .padding(.vertical, PocketIonSpacing.s12)
             .background(
                 AntigravityTheme.surfaceBubble,
                 in: UnevenRoundedRectangle(
@@ -173,9 +173,12 @@ public struct SideQuestionSheetView: View {
                     sendCurrentSideQuestion()
                 } label: {
                     Image(systemName: "arrow.up")
-                        .font(.system(size: 16, weight: .bold))
+                        .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .bold))
                         .foregroundStyle(AntigravityTheme.monochromeCTAForeground)
-                        .frame(width: 40, height: 40)
+                        .frame(
+                            width: PocketIonMetrics.GlassControl.iconButtonSize,
+                            height: PocketIonMetrics.GlassControl.iconButtonSize
+                        )
                         .background(AntigravityTheme.monochromeCTABackground, in: Circle())
                 }
                 .buttonStyle(AntigravityTactileButtonStyle())
@@ -200,7 +203,10 @@ public struct SideQuestionSheetView: View {
                                 ? AntigravityTheme.statusError
                                 : AntigravityTheme.inkSecondary
                         )
-                        .frame(width: 40, height: 40)
+                        .frame(
+                            width: PocketIonMetrics.GlassControl.iconButtonSize,
+                            height: PocketIonMetrics.GlassControl.iconButtonSize
+                        )
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -215,8 +221,8 @@ public struct SideQuestionSheetView: View {
             }
         }
         .padding(.leading, PocketIonSpacing.s16)
-        .padding(.trailing, 5)
-        .padding(.vertical, 5)
+        .padding(.trailing, PocketIonSpacing.s4)
+        .padding(.vertical, PocketIonSpacing.s4)
         .frame(minHeight: PocketIonMetrics.Composer.pillHeight)
         .pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())
     }

@@ -114,5 +114,4 @@ def spec():
 
 
 if __name__ == '__main__':
-    page('v2-ds-margins', 'PocketIon v4 · One margin', spec(), 1700, 2308, 'dark', bg='#0B0C0E')
     print('margins ok')

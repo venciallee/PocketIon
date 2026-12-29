@@ -329,7 +329,7 @@ fun PocketIonMarkdownDocumentLazyList(
         ) {
             Text(
                 text = kind.alertMessage(language),
-                style = style.typography.secondary,
+                style = style.typography.bodyMedium,
                 color = style.colors.inkSecondary,
             )
         }
@@ -610,7 +610,7 @@ private fun PocketIonMarkdownBlockItem(
         is MarkdownBlock.ThematicBreak -> Spacer(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 8.dp)
+                .padding(vertical = LocalPocketIonStyle.current.spacing.s8)
                 .height(1.dp)
                 .background(colors.cardBorder),
         )
@@ -671,7 +671,7 @@ private fun pictureName(picture: MarkdownBlock.Image): String =
 
 private val LIST_TEXT_EDGE = 24.dp
 private val TASK_TEXT_EDGE = 30.dp
-private val TASK_BOX_SHAPE = RoundedCornerShape(4.dp)
+private val TASK_BOX_SHAPE = RoundedCornerShape(UeSpec.Corner.IN_TEXT.dp)
 private const val DEEPEST_LIST_LEVEL = 4
 
 @Composable
@@ -732,7 +732,7 @@ private fun MarkdownListItem(
 private fun BulletMark(isHollow: Boolean, color: Color) {
     Spacer(
         modifier = Modifier
-            .padding(start = 4.dp)
+            .padding(start = LocalPocketIonStyle.current.spacing.s4)
             .size(5.dp)
             .drawBehind {
                 if (isHollow) {
@@ -803,7 +803,7 @@ fun PocketIonMarkdownCalloutCard(
         if (alert != null && slot != null) {
             val tint = slot.textColor(colors)
             Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(style.spacing.s6),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(imageVector = calloutGlyph(alert), contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
@@ -871,8 +871,8 @@ private fun MarkdownProperties(entries: List<MarkdownFrontmatterEntry>) {
     Column(modifier = Modifier.fillMaxWidth()) {
         for (entry in entries) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.fillMaxWidth().padding(vertical = style.spacing.s2),
+                horizontalArrangement = Arrangement.spacedBy(style.spacing.s16),
             ) {
                 Text(text = entry.key, style = style.reply.cell, color = colors.inkMuted, modifier = Modifier.width(keyColumn))
                 Text(text = entry.value, style = style.reply.cell, color = colors.inkBody, modifier = Modifier.weight(1f))
@@ -890,10 +890,10 @@ fun PocketIonMarkdownFootnoteSection(
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Spacer(modifier = Modifier.padding(bottom = 8.dp).size(width = 48.dp, height = 1.dp).background(colors.hairlineStrong))
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(style.spacing.s4)) {
+        Spacer(modifier = Modifier.padding(bottom = style.spacing.s8).size(width = 48.dp, height = 1.dp).background(colors.hairlineStrong))
         for (item in block.items) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(style.spacing.s8)) {
                 Text(text = item.label, style = style.reply.noteNumber, color = colors.inkMuted)
                 ReplyText(
                     inlines = item.inlines,
@@ -966,7 +966,7 @@ fun PocketIonMarkdownDetailsCard(
                     softWrap = false,
                 )
             }
-            Box(modifier = Modifier.padding(start = 6.dp).height(lineHeight), contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.padding(start = style.spacing.s6).height(lineHeight), contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = ReplyGlyphs.ChevronRight,
                     contentDescription = null,
@@ -983,7 +983,7 @@ fun PocketIonMarkdownDetailsCard(
             PocketIonMarkdownBlockList(
                 blocks = block.blocks,
                 onLinkClick = onLinkClick,
-                modifier = Modifier.padding(top = 8.dp),
+                modifier = Modifier.padding(top = style.spacing.s8),
             )
         }
     }

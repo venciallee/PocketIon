@@ -264,7 +264,7 @@ struct RemoteFolderPickerPage: View {
                             isEditingPathManually = false
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 16))
+                                .font(.system(size: PocketIonMetrics.IconSize.badge))
                                 .foregroundStyle(AntigravityTheme.inkMuted)
                                 .frame(
                                     width: PocketIonMetrics.minTouchTargetPt,
@@ -274,12 +274,12 @@ struct RemoteFolderPickerPage: View {
                         }
                         .buttonStyle(.plain)
                         // The room for the finger is the capsule's margin.
-                        .padding(.trailing, -PocketIonSpacing.s14)
+                        .padding(.trailing, -PocketIonSpacing.s16)
                         .accessibilityLabel(lang.t("Cancel typing a path", "取消输入路径"))
                         .accessibilityIdentifier("btn-manual-path-cancel")
                     }
                 }
-                .padding(.horizontal, PocketIonSpacing.s14)
+                .padding(.horizontal, PocketIonSpacing.s16)
                 .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
                 .pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())
             } else {
@@ -432,7 +432,7 @@ struct RemoteFolderPickerPage: View {
             ? manualTrimmed
             : (currentPath.isEmpty ? "/" : currentPath)
 
-        return VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+        return VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
             Text("\(resolvedHostName) · \(shownPath)")
                 .pocketIonFont(.footnote, maxPointSize: 15)
                 .foregroundStyle(AntigravityTheme.inkSecondary)

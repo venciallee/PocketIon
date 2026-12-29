@@ -19,7 +19,7 @@ iPhone, Android and Watch say and mean the same. They don’t have to look the s
 |---|---|---|---|
 | Material | Liquid Glass for bars and what floats. Content is plain | Material 3 Expressive, tonal surfaces, no glass | Black, one grey for shapes |
 | Back | 44 circle on the left, swipe from the edge | Arrow, and the system’s back gesture | The system’s |
-| Menu, sheet, alert | Menu, .sheet, .alert | DropdownMenu, ModalBottomSheet, AlertDialog | A full page |
+| Menu, sheet, alert | Menu, .sheet, .alert | DropdownMenu, PocketIonModalSheet (in-window), AlertDialog | A full page |
 | Least you can touch | 44 | 48 | 44, never under 28 |
 | Large text | Dynamic Type, up to 200 % | sp, up to 200 % | Up to 140 % |
 | The main action | One solid button; in a bar on the right | One filled button | Double tap does it |
@@ -38,6 +38,18 @@ iPhone, Android and Watch say and mean the same. They don’t have to look the s
 | A part that doesn’t exist yet | Here first, then one component on each platform | Nothing | Only if no part fits, and it is used in two places or more |
 
 `python3 scripts/render-ue-spec.py` after a change to `specs/ue/ue-spec.json`. CI runs it with `--check`, and `verification/verify_ui_standard.py` counts what is still made by hand: the count only goes down.
+
+### From a picture to the app
+
+`docs/ue` holds the newest design and nothing else: one board for one thing, always under the same name. A new drawing replaces the old one, git keeps it.
+
+1. **One design PR**, `docs(ue): …`: boards, ue-spec.json and what the script makes from it. Merged, its commit is the version: `git log --oneline -- docs/ue/source` lists them all.
+2. **What changed is never written by hand.** `python3 scripts/ue-diff.py <commit>^..<commit>` lists the values with old and new, and the boards that are new, changed or gone, with both pictures side by side. Whoever builds it starts there, not from all boards.
+3. **One issue for each change that needs code**: what people see, the boards, what to do, when it is done. A changed value needs none.
+4. **One PR for one issue.** It shows the app: a screenshot for each board it names, named after the board, in the same state. `python3 scripts/ue-diff.py --app <folder>` puts them next to the design.
+5. **Somebody compares**, design left, app right: places, sizes, words, states, what a tap does. What differs is fixed in the same PR, or the board was wrong and changes.
+
+An older design: `git show <commit>:docs/ue/ios/v2-ios-home.png`.
 
 Before a design or a change goes out:
 
@@ -59,6 +71,7 @@ Everything that fills the screen. Top bar, content 16 from the edges, one thing 
 
 - The content runs under the bars, never under a control
 - On open it shows what the phone has stored, then what is new
+- A conversation opens with a full screen. If the phone has too little for that, it gets earlier messages by itself
 - One solid button per page
 
 iPhone `NavigationStack with PocketIonPageBar` · Android `Scaffold with PocketIonTopAppBar` · Watch NavigationStack
@@ -140,6 +153,7 @@ Something on top of the page. Which one is for what: v2-ds-sheets. Eight kinds, 
 
 - The mildest kind that does the job
 - A sheet never opens another sheet
+- On the Watch an approval has no control row: Close in the corner beside the clock, whose and what, the command, one line of buttons. One set of distances: without room the name goes first, then lines of the command and with them Allow
 
 iPhone `PocketIonModalSheet and the seven others` · Android `The same names` · Watch A full page
 
@@ -668,7 +682,7 @@ That is iPhone. Android has the ripple.
 | Undo | 撤销 | Takes back what you just did | Restore |
 | Online | 在线 | The computer can be reached | Connected |
 | Offline | 离线 | It can’t | Disconnected, Unavailable |
-| Syncing | 正在同步 | Reached, getting what is new, for more than 2 s | Loading, Refreshing |
+| Syncing | 正在同步 | Reached, getting what is new, including the first messages, for more than 2 s | Loading, Refreshing |
 | Delayed | 同步延迟 | Behind for 10 s, and the last check failed | Sync delayed, Degraded, Stale |
 | Connecting | 正在连接 | Read aloud while the ring turns for the first time | Loading |
 | Reconnecting | 正在重连 | It was there a moment ago, the app tries again | Connecting again |
@@ -720,7 +734,7 @@ That is iPhone. Android has the ripple.
 | Working | 正在处理 | Only read aloud: the button you tapped is at it, the ring says it to the eye | Loading, Processing, Please wait |
 | Earlier messages | 更早消息 | On top of a conversation, the button that gets more | Load earlier messages |
 | Getting earlier messages | 正在获取更早消息 | On top of a conversation, while they come, for more than 2 s | Loading earlier messages |
-| Slow connection | 网络较慢 | On top of a conversation, while they come, for more than 10 s | Slow network |
+| Slow connection | 网络较慢 | On top of a conversation after 10 s with stored messages and a delayed read. Keep Retry available while online | Slow network |
 | Couldn’t load earlier messages | 无法加载更早消息 | On top of a conversation, when they didn’t come. With Retry | Retry loading earlier messages |
 | Beginning | 最早的消息 | On top of a conversation, between two lines, when nothing is older | Reached earliest message |
 | Refreshing | 正在刷新 | Only read aloud, for the ring of a list that was pulled | Loading |
@@ -809,7 +823,6 @@ That is iPhone. Android has the ripple.
 | Couldn’t load | 无法加载 | What was asked for didn’t come. With Retry | Failed to load |
 | Code block | 代码块 | Code in an answer, before it is opened | Snippet |
 | This one can only be answered on your computer. | 这个只能在电脑上回答。 | A question the iPhone can’t answer either | Unsupported |
-| Too long here. | 在这里放不下。 | A command that doesn’t fit whole, so the Watch doesn’t allow it | Truncated |
 | Say what the agent should do. | 说说要让 Agent 做什么。 | Over the system’s dictation, without an iPhone | Dictate a prompt |
 | Microphone is off | 麦克风已关闭 | PocketIon may not record | Permission denied |
 | Turn it on in the Watch’s Settings. | 在手表的“设置”中打开。 | The line under it | Grant access |
@@ -916,7 +929,7 @@ That is iPhone. Android has the ripple.
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
 | No matches for “{what}” | 没有找到“{what}” | A search without results | No results |
-| {what} didn’t answer. | {what} 没有回应。 | The second line when it is there but nothing came back. what: its name | Host didn’t answer, Request timed out |
+| {what} didn’t answer. | {what} 没有回应。 | The second line when it is there but nothing came back. In an empty chat show the failed read with Retry. what: its name | Host didn’t answer, Request timed out |
 | {what} answered with an error. | {what} 返回了错误。 | The second line when something came back that the app can’t use. what: its name | HTTP 500, what the computer wrote |
 | {what} refused access | {what} 拒绝了访问 | The title when the computer said no to this phone. what: its name | Host rejected access, 401, 403 |
 | Sign in again on {what}, then retry. | 请在 {what} 上重新登录，然后重试。 | The computer rejected this phone. what: its name | Unauthorized, HTTP 401 |
@@ -924,7 +937,7 @@ That is iPhone. Android has the ripple.
 | You can start on {what}. | 可以先从 {what} 开始。 | After why the branches didn’t load. what: the default branch | Use {what} for now |
 | Last seen {what} | {what}在线 | After Offline, when we know it. what: a time in a line with other words, 2h ago · 2 小时前 | Last online, Last active |
 | {what} copied | 已复制{what} | The toast after a tap that copies. what: Path · 路径 | Copied to clipboard |
-| Connecting to {what} | 正在连接 {what} | Under grey bars or a ring, after 2 s. what: the computer’s name | Loading, Please wait |
+| Connecting to {what} | 正在连接 {what} | Under grey bars or a ring, after 2 s. In chat only while connecting. what: the computer’s name | Loading, Please wait |
 | Connect to {what}? | 连接 {what}？ | The question before a pairing link that was opened outside the app connects. what: the real address in the link, never the name it gives itself | Pair with this host? |
 | A link you opened asks for this and calls the computer “{what}”. Your messages and files will go to that address. | 你打开的链接要求连接，并把这台电脑叫作“{what}”。连接后，你的消息和文件会发到这个地址。 | The same with the name from the link, which anybody can write. what: that name | Connect to {what}? |
 | No {what} yet | 还没有{what} | The title where a list will be. what: automations · 自动化 | Nothing here · 暂无 |

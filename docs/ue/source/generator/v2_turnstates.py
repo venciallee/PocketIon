@@ -123,5 +123,4 @@ body = f'''
   <div style="display: flex; gap: 28px; overflow: hidden">{''.join(panels)}</div>
   <div style="max-width: 1340px">{rule_html}</div>
 </div>'''
-page('v2-ds-turn-states', 'PocketIon v2 · Turn states', body, 1720, 1090, th, bg='#0B0C0E')
 print('turn states ok')

@@ -60,7 +60,7 @@ internal fun MissingConversationListNotice(
         Row(
             modifier = Modifier
                 .heightIn(min = 48.dp)
-                .padding(start = spacing.s14, end = spacing.s6),
+                .padding(start = spacing.s16, end = spacing.s6),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s8),
         ) {

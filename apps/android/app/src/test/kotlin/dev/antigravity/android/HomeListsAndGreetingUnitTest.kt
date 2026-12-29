@@ -99,6 +99,45 @@ class HomeListsAndGreetingUnitTest {
     }
 
     @Test
+    fun abortReleasesInterruptedBatchFromBusyAndThroughStates() {
+        val approvals = HomeApprovals()
+        val all = listOf(row("a"), row("b"))
+        approvals.begin(ids = setOf("a", "b"), live = all, isBatch = true)
+        assertEquals(HomeApproveState.Busy(done = 0, of = 2), approvals.button)
+
+        approvals.abort(ids = setOf("a", "b"), isBatch = true)
+        assertEquals(HomeApproveState.Idle, approvals.button)
+        assertTrue(approvals.kept.isEmpty())
+        assertTrue(approvals.held.isEmpty())
+        assertNull(approvals.markOf("a"))
+        assertNull(approvals.markOf("b"))
+
+        // Cancellation during the "Approved" hold also returns the button to Idle.
+        approvals.begin(ids = setOf("a"), live = listOf(row("a")), isBatch = true)
+        approvals.answer("a", isApproved = true, isBatch = true)
+        approvals.finishBatch(isAllApproved = true)
+        assertEquals(HomeApproveState.Through, approvals.button)
+        approvals.abort(ids = setOf("a"), isBatch = true)
+        assertEquals(HomeApproveState.Idle, approvals.button)
+        assertTrue(approvals.kept.isEmpty())
+        assertNull(approvals.markOf("a"))
+    }
+
+    @Test
+    fun abortForSingleRetryDoesNotClearAnActiveBatchButton() {
+        val approvals = HomeApprovals()
+        val all = listOf(row("a"), row("b"))
+        approvals.begin(ids = setOf("a"), live = all, isBatch = true)
+        approvals.begin(ids = setOf("b"), live = all, isBatch = false)
+
+        approvals.abort(ids = setOf("b"), isBatch = false)
+        assertEquals(HomeApproveState.Busy(done = 0, of = 1), approvals.button)
+        assertEquals(setOf("a"), approvals.kept)
+        assertEquals(HomeApprovalMark.BUSY, approvals.markOf("a"))
+        assertNull(approvals.markOf("b"))
+    }
+
+    @Test
     fun heldRowsFollowTheStoreForEverythingElse() {
         val held = listOf(row("a", "old title"), row("answered elsewhere"), row("b"))
         val live = listOf(row("new"), row("a", "new title"))

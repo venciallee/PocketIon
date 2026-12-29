@@ -353,6 +353,7 @@ public object DirectOnePlatformCodec {
         var hasSubagentSpec = false
         var hideFromConversationList = false
         var isBattleModeFork = false
+        var isNonInteractive = false
         var rawHasActiveChildren = false
         var trajectorySource = 0
         var rawNotFullyIdle = false
@@ -490,6 +491,9 @@ public object DirectOnePlatformCodec {
                                 val p = mr.readString()?.trim()
                                 if (!p.isNullOrEmpty()) metaProjectId = p
                             }
+                            mf == 25 && mw == 0 -> {
+                                if ((mr.readVarint()?.toInt() ?: 0) == 2) isNonInteractive = true
+                            }
                             else -> mr.skipField(mw)
                         }
                     }
@@ -544,6 +548,7 @@ public object DirectOnePlatformCodec {
             hasSubagentSpec ||
             isBattleModeFork ||
             hideFromConversationList ||
+            isNonInteractive ||
             trajectorySource == CORTEX_TRAJECTORY_SOURCE_SUBAGENT ||
             trajectoryType == CORTEX_TRAJECTORY_TYPE_SIDE_QUESTION ||
             trajectoryType == CORTEX_TRAJECTORY_TYPE_COMMIT_MESSAGE_GENERATION

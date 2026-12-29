@@ -113,8 +113,6 @@ private val MODEL_EFFORT_SUFFIX_LABELS = listOf(
     " (Minimal)" to "Minimal",
 )
 
-private val MODEL_EFFORT_SUFFIXES = MODEL_EFFORT_SUFFIX_LABELS.map { it.first } + listOf(" (Thinking)")
-
 internal data class ComposerModelPillParts(
     val name: String,
     val effort: String?,
@@ -362,20 +360,6 @@ private fun ComposerModelWrappingChip(
 }
 
 private const val NO_BREAK_SPACE = '\u00A0'
-
-/**
- * Normalizes a model display name for the single-line Home composer pill (`Gemini 4 Neon ⌄`),
- * stripping any inline effort or `(Thinking)` suffixes (effort is shown inside the Model sheet).
- */
-internal fun formatComposerModelPillName(rawName: String?): String {
-    var name = rawName?.trim().orEmpty().ifEmpty { "Gemini 4 Neon" }
-    for (suffix in MODEL_EFFORT_SUFFIXES) {
-        if (name.endsWith(suffix, ignoreCase = true)) {
-            name = name.dropLast(suffix.length).trim()
-        }
-    }
-    return name.ifEmpty { "Gemini 4 Neon" }
-}
 
 /**
  * Reads an image or document from an Android `content://` URI on [Dispatchers.IO],
@@ -788,32 +772,34 @@ fun ComposerAttachmentsStrip(
             val subtitleText = remember(cardSize, lang.isChinese) {
                 cardSize.subtitle(isChinese = lang.isChinese)
             }
+            val style = LocalPocketIonStyle.current
+            val spacing = style.spacing
             Box(
                 modifier = Modifier
-                    .padding(top = 4.dp, end = 4.dp)
+                    .padding(top = spacing.s4, end = spacing.s4)
                     .testTag("composer-pasted-text-chip-${chip.id}"),
             ) {
                 Surface(
                     onClick = { onOpenPastedText?.invoke(chip) },
                     modifier = Modifier
                         .width(204.dp)
-                        .height(56.dp)
+                        .heightIn(min = spacing.androidRowSingleLineHeight)
                         .testTag("composer-pasted-text-card-${chip.id}"),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(style.radii.codeBlock),
                     color = colors.surfaceElevated,
                     border = BorderStroke(1.dp, colors.cardBorder),
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 10.dp),
+                            .padding(horizontal = spacing.s12),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(36.dp)
-                                .clip(RoundedCornerShape(9.dp))
+                                .clip(RoundedCornerShape(style.radii.sm8))
                                 .background(colors.inkReading.copy(alpha = 0.08f)),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -830,18 +816,17 @@ fun ComposerAttachmentsStrip(
                         ) {
                             Text(
                                 text = chip.label,
-                                fontSize = 14.5.sp,
-                                lineHeight = 18.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                style = style.typography.titleSmall.copy(
+                                    lineHeight = 18.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
                                 color = colors.inkReading,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = subtitleText,
-                                fontSize = 12.5.sp,
-                                lineHeight = 16.sp,
-                                fontWeight = FontWeight.Normal,
+                                style = style.typography.bodySmall,
                                 color = colors.inkSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -903,9 +888,10 @@ fun ComposerAttachmentsStrip(
                 }.getOrNull()
             }
             val imageIdx = imageChips.indexOfFirst { it.id == chip.id }.coerceAtLeast(0)
+            val style = LocalPocketIonStyle.current
             Box(
                 modifier = Modifier
-                    .padding(top = 4.dp, end = 4.dp)
+                    .padding(top = style.spacing.s4, end = style.spacing.s4)
                     .testTag("composer-image-chip-${chip.id}"),
             ) {
                 Surface(
@@ -913,7 +899,7 @@ fun ComposerAttachmentsStrip(
                     modifier = Modifier
                         .size(56.dp)
                         .testTag("composer-image-preview-${chip.id}"),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(style.radii.codeBlock),
                     color = colors.surfaceElevated,
                     border = BorderStroke(1.dp, colors.cardBorder),
                 ) {

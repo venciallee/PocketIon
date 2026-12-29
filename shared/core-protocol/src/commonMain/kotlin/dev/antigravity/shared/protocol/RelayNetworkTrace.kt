@@ -30,6 +30,12 @@ public data class RelayRequestSample(
     public val isHostTunnelUnavailable: Boolean = false,
     public val callerSource: String? = null,
     public val parentOperationId: Long? = null,
+    public val targetTag: String? = null,
+    public val wireId: Long? = null,
+    public val poolGeneration: Int = 0,
+    public val connectionGeneration: Long? = null,
+    public val queueWaitMs: Long = 0L,
+    public val exchange: RelayExchange? = null,
 )
 
 /** Which hop a slow or failed relay request should be attributed to. */
@@ -44,15 +50,27 @@ public enum class RelaySegmentVerdict(public val label: String, public val expla
     ),
     HOST_TUNNEL_SLOW(
         "host-tunnel-slow",
-        "Google is fast; Google <-> desktop is slow or not answering",
+        "the desktop read took longer than the relay control call",
     ),
     REQUEST_HEAVY_OR_QUEUED(
         "request-heavy-or-queued",
-        "both hops are fast; the request itself was heavy or queued",
+        "both reads answered quickly during the check; the earlier delay may have cleared",
+    ),
+    FRESH_ONLY(
+        "fresh-only",
+        "only the isolated connection completed the desktop read; check the existing pool or per-request routing",
+    ),
+    POOLED_SLOW(
+        "pooled-slow",
+        "the same read was much faster on the independent connection; compare pool generations",
+    ),
+    BOTH_UNANSWERED(
+        "both-unanswered",
+        "control answered but neither desktop read completed; the failing hop is unknown",
     ),
     INCONCLUSIVE(
         "inconclusive",
-        "the relay refused the probe (sign-in, API key or relay error), so no hop can be blamed",
+        "insufficient or conflicting evidence; inspect the individual results",
     ),
 }
 
@@ -72,6 +90,11 @@ public data class RelaySegmentProbeResult(
     public val verdict: RelaySegmentVerdict,
     public val isProbeRejected: Boolean = false,
     public val poolResetsSinceTrigger: Int = 0,
+    public val control: RelayExchange? = null,
+    public val pooled: RelayExchange? = null,
+    public val isolated: RelayExchange? = null,
+    public val poolGeneration: Int = 0,
+    public val poolAtFinish: Int = poolGeneration,
 )
 
 /**
@@ -79,7 +102,7 @@ public data class RelaySegmentProbeResult(
  * failed request can be attributed to the phone <-> Google hop, the Google <-> desktop tunnel, or
  * the request itself instead of being reported as an undifferentiated "network problem".
  *
- * Recording is passive and always on. Active probing costs two extra small requests and stays off
+ * Recording is passive and always on. Active probing costs at most three small reads and stays off
  * unless [isSegmentProbeEnabled] is set by the host app.
  */
 public class RelayNetworkTrace(
@@ -95,6 +118,7 @@ public class RelayNetworkTrace(
         val nextProbeClaim: Long = 1L,
         val isSegmentProbeEnabled: Boolean = false,
         val diagnosticProbeExtraRequests: Long = 0L,
+        val skippedBusy: Int = 0,
     )
 
     private val state = MutableStateFlow(TraceState())
@@ -102,7 +126,7 @@ public class RelayNetworkTrace(
     public var isSegmentProbeEnabled: Boolean
         get() = state.value.isSegmentProbeEnabled
         set(value) {
-            state.update { it.copy(isSegmentProbeEnabled = value) }
+            state.update { it.copy(isSegmentProbeEnabled = value, activeProbeClaim = it.activeProbeClaim.takeIf { value }) }
         }
 
     public val inFlightCount: Int
@@ -114,6 +138,10 @@ public class RelayNetworkTrace(
     public fun recordDiagnosticProbeRequests(count: Int = 1) {
         if (count <= 0) return
         state.update { it.copy(diagnosticProbeExtraRequests = it.diagnosticProbeExtraRequests + count) }
+    }
+
+    internal fun recordBusyProbe() {
+        state.update { it.copy(skippedBusy = it.skippedBusy + 1) }
     }
 
     public fun samplesSnapshot(): List<RelayRequestSample> = state.value.samples
@@ -165,8 +193,9 @@ public class RelayNetworkTrace(
      */
     public fun finishProbe(claim: Long, result: RelaySegmentProbeResult?) {
         state.update { prev ->
+            if (prev.activeProbeClaim != claim) return@update prev
             prev.copy(
-                activeProbeClaim = if (prev.activeProbeClaim == claim) null else prev.activeProbeClaim,
+                activeProbeClaim = null,
                 probes = if (result == null) prev.probes else (prev.probes + result).takeLast(maxProbes),
             )
         }
@@ -182,13 +211,30 @@ public class RelayNetworkTrace(
                     "in-flight=${snapshot.inFlight}):",
             )
             addAll(formatMethodLines(snapshot.samples))
+            val slow = snapshot.samples.asReversed().filter { it.exchange != null && shouldProbe(it) }.take(6)
+            if (slow.isNotEmpty()) {
+                add("Relay attempts (engine=${platformTransportEngineName()}, ms, - = unavailable, headersAt = observed response):")
+                for (sample in slow) {
+                    val age = (nowMs - sample.startedAtEpochMs).coerceAtLeast(0L)
+                    add("  [-${age}ms] ${sample.method} wire#${sample.wireId ?: "-"} ${sample.targetTag} gen=${sample.connectionGeneration ?: "-"} " +
+                        "pool=${sample.poolGeneration} queueMs=${sample.queueWaitMs} ${sample.exchange?.line()}")
+                }
+            }
             val probeState = if (snapshot.isSegmentProbeEnabled) "on" else "off"
             add(
                 "Relay Segment Probes (${snapshot.probes.size}, probe=$probeState, " +
-                    "extraProbeReqs=${snapshot.diagnosticProbeExtraRequests}):",
+                    "extraProbeReqs=${snapshot.diagnosticProbeExtraRequests}, skippedBusy=${snapshot.skippedBusy}):",
             )
             for (probe in snapshot.probes.asReversed()) {
                 add("  ${formatProbeLine(probe, nowMs)}")
+                if (probe.control != null) {
+                    probe.trigger.exchange?.let {
+                        add("    trigger queueMs=${probe.trigger.queueWaitMs} ${it.line()}")
+                    }
+                    add("    control ${probe.control.line()}")
+                    add("    pooled  ${probe.pooled?.line() ?: "not-run"}")
+                    add("    fresh   ${probe.isolated?.line() ?: "not-run"}")
+                }
             }
             if (snapshot.probes.isNotEmpty()) {
                 add("  Verdicts: ${formatVerdictTally(snapshot.probes)}")
@@ -201,7 +247,7 @@ public class RelayNetworkTrace(
         if (snapshot.lastProbeStartedAtMs == NEVER_PROBED) return true
         val sinceLastMs = nowMs - snapshot.lastProbeStartedAtMs
         // The wall clock stepped backwards: the spacing can no longer be measured, so allow a probe.
-        if (sinceLastMs < 0L) return true
+        if (sinceLastMs < 0L) return snapshot.activeProbeClaim == null
         if (snapshot.activeProbeClaim != null && sinceLastMs < PROBE_STALE_AFTER_MS) return false
         return sinceLastMs >= MIN_PROBE_SPACING_MS
     }
@@ -219,13 +265,15 @@ public class RelayNetworkTrace(
     private fun formatProbeLine(probe: RelaySegmentProbeResult, nowMs: Long): String {
         val ageSec = (nowMs - probe.probedAtEpochMs).coerceAtLeast(0L) / 1_000L
         val trigger = probe.trigger
-        val triggerStatus = trigger.httpStatus?.let { "http-$it" } ?: trigger.outcome.label
-        val relayLeg = probe.relayRttMs?.let { "${it}ms" } ?: "no-answer"
+        val triggerStatus = if (trigger.outcome == RelayRequestOutcome.CLIENT_TIMEOUT || trigger.outcome == RelayRequestOutcome.TRANSPORT_ERROR) {
+            trigger.outcome.label
+        } else trigger.httpStatus?.let { "http-$it" } ?: trigger.outcome.label
+        val relayLeg = probe.relayRttMs?.let { "${it}ms" } ?: probe.control?.failure ?: "no-answer"
         val resets = if (probe.poolResetsSinceTrigger > 0) " pool-resets=+${probe.poolResetsSinceTrigger}" else ""
         val hostStatus = probe.relayHostStatus?.name ?: "UNLISTED"
         val hostLeg = when {
             probe.isHostTunnelUnavailable -> "tunnel-unavailable"
-            probe.hostRttMs == null -> "no-answer"
+            probe.hostRttMs == null -> probe.pooled?.failure ?: "no-answer"
             probe.relayRttMs == null -> "${probe.hostRttMs}ms"
             else -> "${probe.hostRttMs}ms (hop~${(probe.hostRttMs - probe.relayRttMs).coerceAtLeast(0L)}ms)"
         }
@@ -237,17 +285,17 @@ public class RelayNetworkTrace(
             }
         }
         val methodLabel = trigger.callerSource?.takeIf { it.isNotBlank() }?.let { "${trigger.method}[$it]" } ?: trigger.method
+        val scope = trigger.targetTag?.let {
+            " wire#${trigger.wireId ?: "-"} $it gen=${trigger.connectionGeneration ?: "-"} pool=${trigger.poolGeneration}->${probe.poolGeneration}->${probe.poolAtFinish}"
+        }.orEmpty()
         return "[-${ageSec}s] $methodLabel ${trigger.durationMs}ms $triggerStatus " +
-            "inflight=${trigger.inFlightAtStart} | phone-relay=$relayLeg host=$hostStatus | " +
+            "inflight=${trigger.inFlightAtStart}$scope | phone-relay=$relayLeg host=$hostStatus | " +
             "via-tunnel=$hostLeg$resets => ${probe.verdict.label}$coFacts: ${probe.verdict.explanation}"
     }
 
     private fun formatVerdictTally(probes: List<RelaySegmentProbeResult>): String =
         RelaySegmentVerdict.entries.joinToString(" ") { verdict ->
             val count = when (verdict) {
-                RelaySegmentVerdict.HOST_TUNNEL_DOWN -> probes.count {
-                    it.verdict == verdict || it.isHostTunnelUnavailable
-                }
                 RelaySegmentVerdict.PHONE_TO_RELAY_SLOW -> probes.count {
                     it.verdict == verdict ||
                         (!it.isProbeRejected && it.relayRttMs != null && it.relayRttMs >= SLOW_SEGMENT_THRESHOLD_MS)
@@ -313,6 +361,7 @@ public class RelayNetworkTrace(
         public const val PROBE_STALE_AFTER_MS: Long = 30_000L
         public const val DEFAULT_MAX_SAMPLES: Int = 120
         public const val DEFAULT_MAX_PROBES: Int = 12
+        private val NON_PROBE_STATUSES = setOf(401, 403, 429)
         private const val MAX_REPORTED_METHODS: Int = 8
         private val GATEWAY_FAULT_STATUSES: IntRange = 502..504
         private const val BYTES_PER_KB: Long = 1_024L
@@ -324,10 +373,11 @@ public class RelayNetworkTrace(
          */
         public fun shouldProbe(sample: RelayRequestSample): Boolean = when (sample.outcome) {
             RelayRequestOutcome.CLIENT_TIMEOUT, RelayRequestOutcome.TRANSPORT_ERROR -> true
-            RelayRequestOutcome.SERVER_ERROR ->
+            RelayRequestOutcome.SERVER_ERROR -> sample.httpStatus !in NON_PROBE_STATUSES && (
                 sample.isHostTunnelUnavailable ||
                     sample.httpStatus in GATEWAY_FAULT_STATUSES ||
                     sample.durationMs >= SLOW_REQUEST_THRESHOLD_MS
+                )
             RelayRequestOutcome.OK -> sample.durationMs >= SLOW_REQUEST_THRESHOLD_MS
         }
 
@@ -344,13 +394,46 @@ public class RelayNetworkTrace(
         ): RelaySegmentVerdict = when {
             isProbeRejected -> RelaySegmentVerdict.INCONCLUSIVE
             isHostTunnelUnavailable -> RelaySegmentVerdict.HOST_TUNNEL_DOWN
-            relayRttMs == null || relayRttMs >= SLOW_SEGMENT_THRESHOLD_MS ->
+            relayRttMs == null -> RelaySegmentVerdict.INCONCLUSIVE
+            relayRttMs >= SLOW_SEGMENT_THRESHOLD_MS ->
                 RelaySegmentVerdict.PHONE_TO_RELAY_SLOW
             hostRttMs == null && relayHostStatus == RelayInstanceStatus.DISCONNECTED ->
                 RelaySegmentVerdict.HOST_TUNNEL_DOWN
-            hostRttMs == null || (hostRttMs - relayRttMs) >= SLOW_SEGMENT_THRESHOLD_MS ->
+            hostRttMs == null -> RelaySegmentVerdict.INCONCLUSIVE
+            (hostRttMs - relayRttMs) >= SLOW_SEGMENT_THRESHOLD_MS ->
                 RelaySegmentVerdict.HOST_TUNNEL_SLOW
             else -> RelaySegmentVerdict.REQUEST_HEAVY_OR_QUEUED
+        }
+
+        /** Same read on two pools is evidence, not proof of a particular socket or a remote outage. */
+        internal fun compare(
+            control: RelayExchange,
+            hostStatus: RelayInstanceStatus?,
+            pooled: RelayExchange,
+            fresh: RelayExchange?,
+            tunnelUnavailable: Boolean,
+        ): RelaySegmentVerdict {
+            val legs = listOfNotNull(control, pooled, fresh)
+            if (legs.any { it.authRejected }) return RelaySegmentVerdict.INCONCLUSIVE
+            if (tunnelUnavailable) {
+                return if (pooled.ok || fresh?.ok == true) RelaySegmentVerdict.INCONCLUSIVE
+                else RelaySegmentVerdict.HOST_TUNNEL_DOWN
+            }
+            val badResponse = legs.any {
+                it.failure in setOf("invalid-response", "oversize", "setup") ||
+                    (it.status != null && it.status !in 200..299)
+            }
+            if (badResponse || fresh?.connection?.reused == true) {
+                return RelaySegmentVerdict.INCONCLUSIVE
+            }
+            if (fresh?.ok == true && !pooled.ok) return RelaySegmentVerdict.FRESH_ONLY
+            if (!control.ok) return RelaySegmentVerdict.INCONCLUSIVE
+            if (!pooled.ok && fresh != null) return RelaySegmentVerdict.BOTH_UNANSWERED
+            if (fresh != null && !fresh.ok) return RelaySegmentVerdict.INCONCLUSIVE
+            if (fresh != null && pooled.elapsedMs - fresh.elapsedMs >= SLOW_SEGMENT_THRESHOLD_MS) {
+                return RelaySegmentVerdict.POOLED_SLOW
+            }
+            return classify(control.elapsedMs, hostStatus, pooled.elapsedMs.takeIf { pooled.ok }, false)
         }
 
         internal fun percentile(sortedAscending: List<Long>, percent: Int): Long {

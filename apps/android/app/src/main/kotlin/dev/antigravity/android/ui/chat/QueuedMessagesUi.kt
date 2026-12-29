@@ -149,18 +149,19 @@ fun QueuedInlineBubblesSection(
         interleaveQueuedSlots(items = items, unsentSlots = unsentSlots)
     }
 
+    val spacing = LocalPocketIonStyle.current.spacing
     Column(
         modifier = modifier
             .fillMaxWidth()
             .animateContentSize(animationSpec = tween(durationMillis = 180))
             .testTag("queued-inline-bubbles-section"),
         horizontalAlignment = Alignment.End,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(spacing.s4),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(spacing.s8),
         ) {
             entries.forEach { entry ->
                 when (entry) {
@@ -252,7 +253,7 @@ fun QueuedInlineMessageBubble(
         Box(contentAlignment = Alignment.CenterEnd) {
             Column(
                 horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(style.spacing.s6),
             ) {
                 if (longTextSplit.cards.isNotEmpty()) {
                     longTextSplit.cards.forEachIndexed { idx, card ->
@@ -323,7 +324,7 @@ fun QueuedInlineMessageBubble(
                             attachments = item.attachments,
                             fallbackLabel = queuedFallbackPreviewText(item),
                             textColor = colors.inkReading.copy(alpha = bubbleAlpha),
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = style.spacing.s16, vertical = style.spacing.s12),
                         )
                     }
                 }
@@ -406,10 +407,7 @@ fun QueuedInlineCaptionRow(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val haptics = rememberAntigravityHaptics()
-    val captionStyle = style.typography.bodySmall.copy(
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
-    )
+    val captionStyle = style.typography.bodyMedium
 
     Row(
         modifier = modifier
@@ -424,7 +422,7 @@ fun QueuedInlineCaptionRow(
                     text = tr("Waits for your edit", "等待你完成编辑"),
                     style = captionStyle,
                     color = colors.inkMuted,
-                    modifier = Modifier.padding(vertical = 2.dp),
+                    modifier = Modifier.padding(vertical = style.spacing.s2),
                 )
             }
 
@@ -434,7 +432,7 @@ fun QueuedInlineCaptionRow(
                     text = ComputerWords.fill(UeWords.sendsWhenBack(ComputerWords.PLACE, language), hostDisplayName, language),
                     style = captionStyle,
                     color = colors.inkMuted,
-                    modifier = Modifier.padding(vertical = 2.dp),
+                    modifier = Modifier.padding(vertical = style.spacing.s2),
                 )
             }
 
@@ -449,7 +447,7 @@ fun QueuedInlineCaptionRow(
                     style = captionStyle.copy(fontWeight = FontWeight.Bold),
                     color = colors.inkReading,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(style.radii.xs4))
                         .clickable(
                             role = Role.Button,
                             onClick = {
@@ -477,10 +475,7 @@ fun QueuedUnsentSlotRow(
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    val captionStyle = style.typography.bodySmall.copy(
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
-    )
+    val captionStyle = style.typography.bodyMedium
     val rowTag = if (slotId != null) "queued-unsent-slot-$slotId" else "queued-unsent-slot"
     val buttonTag = if (slotId != null) "btn-queued-reedit-$slotId" else "btn-queued-reedit"
 
@@ -501,7 +496,7 @@ fun QueuedUnsentSlotRow(
             style = captionStyle.copy(fontWeight = FontWeight.Bold),
             color = colors.inkReading,
             modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(style.radii.xs4))
                 .clickable(
                     role = Role.Button,
                     onClick = onReEdit,
@@ -509,61 +504,6 @@ fun QueuedUnsentSlotRow(
                 .padding(start = style.spacing.s4, top = style.spacing.s2, bottom = style.spacing.s2)
                 .testTag(buttonTag),
         )
-    }
-}
-
-/**
- * Compact header rendered at the top of the composer while editing a queued message in place
- * (`Editing queued message` / `正在编辑排队消息` + `✕` cancel button).
- */
-@Composable
-fun EditingQueuedMessageHeader(
-    onCancel: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp)
-            .testTag("composer-editing-queued-header"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Icon(
-            imageVector = LineGlyphs.Edit,
-            contentDescription = null,
-            tint = colors.inkSecondary,
-            modifier = Modifier.size(14.dp),
-        )
-        Text(
-            text = tr("Editing queued message", "正在编辑排队消息"),
-            style = style.typography.bodyMedium,
-            color = colors.inkSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(CircleShape)
-                .clickable(
-                    role = Role.Button,
-                    onClick = onCancel,
-                )
-                .testTag("btn-cancel-editing-queued"),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Close,
-                contentDescription = tr("Cancel editing", "取消编辑"),
-                tint = colors.inkSecondary,
-                modifier = Modifier.size(16.dp),
-            )
-        }
     }
 }
 
@@ -595,30 +535,5 @@ fun QueuedMessagesTray(
             onUnsendItem = { item, _ -> onRemoveItem(item) },
             onSendAllNow = { items.firstOrNull()?.let(onSteerItem) },
         )
-    }
-}
-
-/**
- * Legacy compatibility stub kept only so existing call sites in `CascadeChatScreen.kt` compile
- * until the sheet state is removed during UE v3 Simple coordinator integration.
- */
-@Deprecated(
-    message = "Removed in UE v3 Simple; queued messages are edited and unsent inline via QueuedInlineBubblesSection.",
-)
-@Suppress("UNUSED_PARAMETER")
-@Composable
-fun QueuedMessagesBottomSheet(
-    items: List<QueuedMessageItem>,
-    isStreaming: Boolean,
-    onEditItem: (QueuedMessageItem) -> Unit,
-    onSteerItem: (QueuedMessageItem) -> Unit,
-    onRemoveItemWithUndo: (QueuedMessageItem, Int) -> Unit,
-    onMoveItem: (Int, Int) -> Unit,
-    onClearAll: () -> Unit,
-    onDismiss: () -> Unit,
-    undoGeneration: Int = 0,
-) {
-    LaunchedEffect(Unit) {
-        onDismiss()
     }
 }

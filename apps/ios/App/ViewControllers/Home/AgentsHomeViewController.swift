@@ -753,7 +753,7 @@ public struct AgentsHomeViewController: View {
                 Circle()
                     .fill(PocketIonAccentSlot.coral.swatchColor)
                     .frame(width: 8, height: 8)
-                    .padding(1.5)
+                    .padding(PocketIonSpacing.s2)
                     .background(AntigravityTheme.canvasObsidian, in: Circle())
                     .padding(.top, 1)
                     .padding(.trailing, 1)
@@ -1095,7 +1095,7 @@ public struct AgentsHomeViewController: View {
             order: presentation.displayedWaiting(summaries).map(\.cascadeId)
         )
         let start = ContinuousClock.now
-        presentation.runBatch {
+        presentation.runBatch(batch: batch) {
             var approvedCount = 0
             var failedCount = 0
             _ = await store.resolveBatchApprovals(targets, maxConcurrency: 4) { cid, outcome in
@@ -1106,8 +1106,9 @@ public struct AgentsHomeViewController: View {
                 }
                 settleApproval(cid, outcome: outcome, batch: batch, countsInBatch: true)
             }
-            guard !Task.isCancelled else { return }
-            presentation.endRequests(allApproved: approvedCount == targets.count)
+            guard !Task.isCancelled, presentation.endRequests(batch: batch, allApproved: approvedCount == targets.count) else {
+                return
+            }
             if failedCount == 0 ? approvedCount > 0 : isCurrentHostOnline {
                 AntigravityHaptics.ended(worked: failedCount == 0, since: start)
             }
@@ -1128,6 +1129,7 @@ public struct AgentsHomeViewController: View {
         let start = ContinuousClock.now
         Task { @MainActor in
             let outcome = await store.resolveBatchApprovalItem(target)
+            guard presentation.isCurrentBatch(batch) else { return }
             settleApproval(cid, outcome: outcome, batch: batch, countsInBatch: false)
             switch outcome {
             case .approved:
@@ -1498,13 +1500,13 @@ public struct AgentsHomeViewController: View {
     // MARK: - Isolated Home Composer & Autocomplete Subviews (kept out of root `body`)
 
     private var googleSessionExpiredBanner: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+            HStack(spacing: PocketIonSpacing.s8) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.statusWaiting)
                 Text(lang.t("Google sign-in expired", "Google 登录已过期"))
-                    .font(.system(size: 13.5, weight: .medium))
+                    .pocketIonFont(.footnoteSemibold)
                     .foregroundStyle(AntigravityTheme.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -1517,7 +1519,7 @@ public struct AgentsHomeViewController: View {
                 activeHomeSheet = .googleSignIn
             }
         }
-        .padding(14)
+        .padding(PocketIonSpacing.s16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(AntigravityTheme.statusWaiting.opacity(0.12))
         .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
@@ -1529,14 +1531,14 @@ public struct AgentsHomeViewController: View {
     }
 
     private var cloudSyncErrorBanner: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: PocketIonSpacing.s8) {
             Circle()
                 .fill(AntigravityTheme.statusError)
                 .frame(width: 7, height: 7)
             Text(
                 PocketIonWords.couldnt(lang.t("refresh Cloud", "刷新云端"), lang)
             )
-            .font(.system(size: 13, weight: .medium))
+            .pocketIonFont(.footnoteSemibold)
             .foregroundStyle(AntigravityTheme.textPrimary)
             .lineLimit(3)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1547,16 +1549,16 @@ public struct AgentsHomeViewController: View {
                 }
             } label: {
                 Text(PocketIonWords.retry(lang))
-                    .font(.system(size: 13, weight: .semibold))
+                    .pocketIonFont(.footnoteSemibold)
                     .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                    .padding(.horizontal, 10)
-                    .frame(minHeight: 32)
+                    .padding(.horizontal, PocketIonSpacing.s12)
+                    .frame(minHeight: PocketIonSpec.Button.chip)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("btn-home-cloud-sync-retry")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, PocketIonSpacing.s16)
+        .padding(.vertical, PocketIonSpacing.s12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(AntigravityTheme.surfaceCard)
         .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
@@ -2022,9 +2024,9 @@ public struct AgentsSidebarDrawerView: View {
                         .ignoresSafeArea()
                     if showWelcomeBackdrop {
                         Text("Wel")
-                            .font(.system(size: 30, weight: .bold))
+                            .pocketIonFont(.title1)
                             .foregroundStyle(AntigravityTheme.textPrimary.opacity(0.42))
-                            .padding(.trailing, 4)
+                            .padding(.trailing, PocketIonSpacing.s4)
                             .offset(y: -48)
                     }
                 }
@@ -3283,15 +3285,17 @@ public struct AgentsSidebarDrawerPanelView: View {
 
         VStack(alignment: .leading, spacing: 0) {
             // Head (UE v2-ios-drawer): 30 brand mark on the edge at 16, "PocketIon", 44 round Search ending at 304.
-            HStack(spacing: PocketIonSpacing.s10) {
+            HStack(spacing: PocketIonSpacing.s8) {
                 Button {
                     dismissDrawer()
                 } label: {
-                    HStack(spacing: PocketIonSpacing.s10) {
+                    HStack(spacing: PocketIonSpacing.s8) {
+                        // ui-standard-allow: ios-radius sidebar brand icon tile squircle (30pt)
                         AntigravityBrandVectorBadge(size: PocketIonSpec.Tile.sidebar, cornerRadius: 8)
 
                         Text("PocketIon")
-                            .font(.system(size: 17, weight: .bold))
+                            .pocketIonFont(.headline)
+                            .fontWeight(.bold)
                             .tracking(-0.2)
                             .foregroundStyle(AntigravityTheme.inkReading)
                             .lineLimit(1)
@@ -3349,7 +3353,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, PocketIonSpacing.s14)
+                .padding(.horizontal, PocketIonSpacing.s16)
                 .frame(height: 38)
                 .pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())
                 .padding(.horizontal, PocketIonSpacing.s16)
@@ -3575,7 +3579,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                         }
                     }
                 }
-                .padding(.bottom, 16)
+                .padding(.bottom, PocketIonSpacing.s16)
                 .coordinateSpace(name: Self.drawerContentCoordinateSpace)
                 .antigravityPullToRefreshStyle(isEnabled: usesLiveData && store.hasPairedBackend)
             }
@@ -3656,7 +3660,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                                     Rectangle()
                                         .fill(AntigravityTheme.cardBorder)
                                         .frame(width: 1)
-                                        .padding(.leading, 29.5)
+                                        .padding(.leading, Self.runtimeGuideLeading)
                                         .allowsHitTesting(false)
                                 }
                             }
@@ -3671,7 +3675,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                .frame(height: PocketIonSpacing.s28)
+                .frame(height: PocketIonSpec.Sheet.pinnedFade)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }
@@ -3944,7 +3948,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                 }
             }
         }
-        return HStack(spacing: 2) {
+        return HStack(spacing: PocketIonSpacing.s2) {
             Button(action: toggleAction) {
                 SidebarTitleLine(
                     isLargeText: isLargeText,
@@ -4088,7 +4092,7 @@ public struct AgentsSidebarDrawerPanelView: View {
             .accessibilityIdentifier(isSticky ? "sticky-sidebar-section-recents" : "project-header-\(recentsGroupId)")
             .contentShape(
                 .contextMenuPreview,
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
             )
             .contextMenu {
                 Button {
@@ -4146,29 +4150,29 @@ public struct AgentsSidebarDrawerPanelView: View {
     ) -> some View {
         let shown = store.shownHostStatus(for: scope)
         let iconTint = shown.hostStatusSlot().swatchColor
-        return HStack(spacing: 6) {
+        return HStack(spacing: PocketIonSpacing.s6) {
             Image(systemName: isCloud ? "cloud.fill" : "laptopcomputer")
-                .font(.system(size: 11.5, weight: .semibold))
+                .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
                 .foregroundStyle(iconTint)
                 .frame(width: 16)
             Text(title)
-                .font(.system(size: 12, weight: .semibold))
+                .pocketIonFont(.caption1Bold)
                 .foregroundStyle(AntigravityTheme.textSecondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
             if let word = shown.hostStatusWord(lang) {
                 Text(word)
-                    .font(.system(size: 11, weight: .medium))
+                    .pocketIonFont(.caption2Bold)
                     .foregroundStyle(iconTint)
                     .fixedSize()
             }
-            Spacer(minLength: 4)
+            Spacer(minLength: PocketIonSpacing.s4)
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(accessibilityId)
         .padding(.horizontal, PocketIonSpacing.s16)
         .padding(.top, topPadding)
-        .padding(.bottom, 3)
+        .padding(.bottom, PocketIonSpacing.s2)
     }
 
     @ViewBuilder
@@ -4278,7 +4282,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                 accessibilityId: accessibilityId,
                 topPadding: topPadding
             )
-                .padding(.top, 2)
+                .padding(.top, PocketIonSpacing.s2)
                 .modifier(
                     DrawerStickyHeaderBoundsModifier(
                         entryId: entry.id,
@@ -4360,12 +4364,15 @@ public struct AgentsSidebarDrawerPanelView: View {
         }
     }
 
+    /// Center coordinate of the 1pt runtime tree guide line aligned beneath the runtime section icon.
+    private static let runtimeGuideLeading: CGFloat = 29.5
+
     /// Per-row segment of the `.host` grouping tree guide, so the flat list needs no runtime container view.
     private func drawerRuntimeGuideLine(isLastInRuntimeSection: Bool) -> some View {
         Rectangle()
             .fill(AntigravityTheme.cardBorder)
             .frame(width: 1)
-            .padding(.leading, 29.5)
+            .padding(.leading, Self.runtimeGuideLeading)
             .padding(.bottom, isLastInRuntimeSection ? PocketIonSpacing.s12 : 0)
             .allowsHitTesting(false)
     }
@@ -4470,7 +4477,7 @@ public struct AgentsSidebarDrawerPanelView: View {
             .accessibilityIdentifier(isSticky ? "sticky-project-header-\(group.id)" : "project-header-\(group.id)")
             .contentShape(
                 .contextMenuPreview,
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
             )
             .contextMenu {
                 Button {
@@ -4675,18 +4682,18 @@ public struct AgentsSidebarDrawerPanelView: View {
                     timeText(row)
                 }
             }
-            .padding(.leading, nameStart - PocketIonSpacing.s10)
-            .padding(.trailing, PocketIonSpacing.s6)
+            .padding(.leading, nameStart - PocketIonSpacing.s8)
+            .padding(.trailing, PocketIonSpacing.s8)
             .padding(.vertical, PocketIonSpacing.s6)
             .frame(maxWidth: .infinity, minHeight: PocketIonSpec.Row.conversation)
             .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
                     .fill(row.isSelected ? AntigravityTheme.surfaceBubble : Color.clear)
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, PocketIonSpacing.s10)
+        .padding(.horizontal, PocketIonSpacing.s8)
         .contextMenu {
             let menuGroups = ConversationMenuModel.build(
                 surface: .list,
@@ -4774,7 +4781,7 @@ public struct AgentsSidebarDrawerPanelView: View {
         } else if row.isBackgroundWorking {
             let bgCount = max(row.backgroundTaskCount, 1)
             Image(systemName: "terminal")
-                .font(.system(size: 14, weight: .medium))
+                .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .medium))
                 .foregroundStyle(AntigravityTheme.inkSecondary)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(

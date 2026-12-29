@@ -199,12 +199,12 @@ fun WelcomeAndPairingScreen(
             // Wordmark + two-sentence value proposition
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(spacing.s10),
+                verticalArrangement = Arrangement.spacedBy(spacing.s8),
             ) {
                 Text(
                     text = "PocketIon",
-                    style = style.typography.title.copy(
-                        fontSize = 32.sp,
+                    style = style.typography.headlineLarge.copy(
+                        fontWeight = FontWeight.Bold,
                         lineHeight = 38.sp,
                         letterSpacing = (-0.64).sp,
                     ),
@@ -237,14 +237,14 @@ fun WelcomeAndPairingScreen(
             if (isConnecting) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(spacing.s14),
+                    verticalArrangement = Arrangement.spacedBy(spacing.s12),
                     modifier = Modifier.testTag("welcome-connecting-card"),
                 ) {
                     UsualRingUnderStillMark()
 
                     Text(
                         text = CloudRelaySignInWords.connectingTo(hostName, lang),
-                        style = style.typography.bodyMedium.copy(fontSize = 15.sp),
+                        style = style.typography.bodyLarge,
                         color = colors.inkSecondary,
                         textAlign = TextAlign.Center,
                         maxLines = 2,
@@ -262,7 +262,7 @@ fun WelcomeAndPairingScreen(
             } else {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(spacing.s14),
+                    verticalArrangement = Arrangement.spacedBy(spacing.s12),
                 ) {
                     if (isSessionExpired) {
                         PocketIonStatusPill(
@@ -332,7 +332,7 @@ fun WelcomeAndPairingScreen(
                 item(key = "connect") {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(spacing.s14),
+                        verticalArrangement = Arrangement.spacedBy(spacing.s12),
                     ) {
                         val whatToDo = when {
                             !isSessionExpired -> RemoteControlPairingGuide.welcome(lang)
@@ -347,10 +347,7 @@ fun WelcomeAndPairingScreen(
                         }
                         Text(
                             text = whatToDo,
-                            style = style.typography.bodyMedium.copy(
-                                fontSize = 14.5.sp,
-                                lineHeight = 21.sp,
-                            ),
+                            style = style.typography.bodyMedium,
                             color = colors.inkSecondary,
                             modifier = Modifier.semantics { contentDescription = RemoteControlPairingGuide.spoken(whatToDo) },
                         )
@@ -367,7 +364,7 @@ fun WelcomeAndPairingScreen(
                         if (isSessionExpired) {
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(spacing.s10),
+                                verticalArrangement = Arrangement.spacedBy(spacing.s8),
                             ) {
                                 PocketIonPrimaryButton(
                                     text = UeWords.signInToGoogle(lang),
@@ -453,7 +450,7 @@ private fun WelcomeErrorCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = spacing.s12, vertical = spacing.s10),
+                .padding(horizontal = spacing.s16, vertical = spacing.s12),
             verticalArrangement = Arrangement.spacedBy(spacing.s8),
         ) {
             Row(
@@ -470,7 +467,6 @@ private fun WelcomeErrorCard(
                 Text(
                     text = title,
                     style = style.typography.titleSmall.copy(
-                        fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
                     ),
                     color = colors.destructiveForeground,
@@ -490,7 +486,7 @@ private fun WelcomeErrorCard(
                         .testTag("btn-welcome-retry-connection"),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = spacing.s14, vertical = spacing.s6),
+                        modifier = Modifier.padding(horizontal = spacing.s16, vertical = spacing.s6),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(spacing.s6),
                     ) {
@@ -502,7 +498,7 @@ private fun WelcomeErrorCard(
                         )
                         Text(
                             text = UeWords.retry(LocalAppLanguage.current),
-                            style = style.typography.eyebrow,
+                            style = style.typography.labelLarge,
                             color = colors.tonalButtonForeground,
                         )
                     }

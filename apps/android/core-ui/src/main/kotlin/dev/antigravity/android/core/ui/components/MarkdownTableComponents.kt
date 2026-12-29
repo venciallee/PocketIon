@@ -522,7 +522,7 @@ private fun RecordsTable(
             }
         }
         TableRows(model, lastAir = 0.dp, name = { GroupName(model, it, available.dp, onLinkClick) }) { row, modifier ->
-            Column(modifier = Modifier.fillMaxWidth().then(modifier), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().then(modifier), verticalArrangement = Arrangement.spacedBy(LocalPocketIonStyle.current.spacing.s2)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(COLUMN_GAP)) {
                     TableCell(
                         inlines = model.cell(row, 0),
@@ -931,7 +931,7 @@ private fun WideTable(model: ReplyTable, viewport: Dp, onLinkClick: (String, Str
         }
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(bottom = 24.dp),
+            contentPadding = PaddingValues(bottom = LocalPocketIonStyle.current.spacing.s24),
         ) {
             items(count = model.rowCount) { row ->
                 Column(modifier = if (row == model.rowCount - 1) Modifier.navigationBarsPadding() else Modifier) {

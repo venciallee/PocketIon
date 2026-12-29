@@ -4,8 +4,10 @@ import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.ComputerWords
+import dev.antigravity.shared.model.InteractionDecision
 import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.StoredErrorWords
+import dev.antigravity.shared.protocol.InteractionBuilder
 
 /**
  * Risk tier for a pending agent command approval.
@@ -137,6 +139,38 @@ public object ApprovalRiskClassifier {
 }
 
 /**
+ * Default decision for Home one-tap `Approve` / `Approve all`.
+ *
+ * Uses conversation-scoped allowance (`PERMISSION_SCOPE_CONVERSATION`) for non-high-risk
+ * requests whose wire schema supports scoped grants (e.g. `FILE_PERMISSION`, `PERMISSION`,
+ * `EXECUTE_URL`, `DOWNLOAD_URL`), never promoting Home taps to global `AlwaysAllow`.
+ * Commands, MCP tools, unrecognized kinds, and high-risk requests stay `AllowOnce`.
+ */
+public fun homeBatchApprovalDecision(
+    step: CascadeStep?,
+    riskLevel: ApprovalRiskLevel,
+): InteractionDecision {
+    val requested = step?.effectiveRequestedInteraction ?: return InteractionDecision.AllowOnce
+    if (riskLevel == ApprovalRiskLevel.HIGH) return InteractionDecision.AllowOnce
+    return if (InteractionBuilder.supportsWireScope(requested)) {
+        InteractionDecision.AllowInConversation
+    } else {
+        InteractionDecision.AllowOnce
+    }
+}
+
+/**
+ * Snapshot of one waiting step inside a conversation captured when Home `Approve` is tapped.
+ */
+public data class BatchApprovalStepSnapshot(
+    public val waitingInteractionKey: String,
+    public val stepIndex: Int,
+    public val expectedCommandPreview: String,
+    public val isSubagent: Boolean = false,
+    public val sourceCascadeId: String? = null,
+)
+
+/**
  * Snapshot of a single pending item resolved by Home one-tap Approve all.
  */
 public data class BatchApprovalItem(
@@ -151,11 +185,13 @@ public data class BatchApprovalItem(
     public val isPreselected: Boolean,
     public val updatedAtEpochMs: Long,
     public val opensPage: Boolean = false,
+    public val pendingSteps: List<BatchApprovalStepSnapshot> = emptyList(),
 ) {
     public fun toTarget(): BatchApprovalTarget = BatchApprovalTarget(
         cascadeId = cascadeId,
         expectedStepIndex = stepIndex,
         expectedCommandPreview = commandPreview,
+        expectedSteps = pendingSteps,
     )
 }
 
@@ -167,6 +203,7 @@ public data class BatchApprovalTarget(
     public val cascadeId: String,
     public val expectedStepIndex: Int?,
     public val expectedCommandPreview: String,
+    public val expectedSteps: List<BatchApprovalStepSnapshot> = emptyList(),
 )
 
 /**

@@ -86,7 +86,7 @@ public struct AntigravityLiquidGlassSurfaceModifier<GlassShape: InsettableShape>
             // floating buttons & search pills stay crisp instead of lifting to chalky bright gray.
             let resolvedTint: Color? = tint ?? (
                 colorScheme == .dark
-                    ? Color(red: 0.10, green: 0.10, blue: 0.12, opacity: 0.56)
+                    ? AntigravityTheme.surfaceBubble.opacity(0.56)
                     : nil
             )
             if let resolvedTint {
@@ -207,8 +207,8 @@ public struct AntigravityScrollToBottomButton: View {
 
     public init(
         systemImage: String = "arrow.down",
-        diameter: CGFloat = 40,
-        iconSize: CGFloat = 16,
+        diameter: CGFloat = PocketIonMetrics.GlassControl.iconButtonSize,
+        iconSize: CGFloat = PocketIonMetrics.IconSize.badge,
         iconWeight: Font.Weight = .semibold,
         iconTint: Color = AntigravityTheme.inkReading,
         unreadCount: Int = 0,
@@ -251,16 +251,16 @@ public struct AntigravityScrollToBottomButton: View {
             : .opacity.combined(with: .scale(scale: 0.86, anchor: .trailing))
 
         Button(action: action) {
-            HStack(spacing: isExpandedBadge ? 6 : 0) {
+            HStack(spacing: isExpandedBadge ? PocketIonSpacing.s6 : 0) {
                 if isExpandedBadge, let badgeLabel = unreadBadgeLabel {
-                    HStack(spacing: 5) {
+                    HStack(spacing: PocketIonSpacing.s4) {
                         Circle()
                             .fill(AntigravityTheme.accentPeriwinkle)
                             .frame(width: 7, height: 7)
                             .accessibilityHidden(true)
 
                         Text(badgeLabel)
-                            .font(.system(size: 13, weight: .semibold))
+                            .pocketIonFont(.footnoteSemibold, maxPointSize: 16)
                             .foregroundStyle(AntigravityTheme.accentPeriwinkle)
                             .lineLimit(1)
                             .fixedSize()
@@ -273,7 +273,7 @@ public struct AntigravityScrollToBottomButton: View {
                     .font(.system(size: iconSize, weight: iconWeight))
                     .foregroundStyle(isExpandedBadge ? AntigravityTheme.accentPeriwinkle : iconTint)
             }
-            .padding(.horizontal, isExpandedBadge ? 13 : 0)
+            .padding(.horizontal, isExpandedBadge ? PocketIonSpacing.s12 : 0)
             .frame(minWidth: diameter, minHeight: diameter, maxHeight: diameter)
             .antigravityLiquidGlass(in: Capsule(), isInteractive: true)
             .frame(

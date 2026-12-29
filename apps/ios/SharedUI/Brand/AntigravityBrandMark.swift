@@ -179,49 +179,6 @@ public struct AntigravityBrandMark: View {
     }
 }
 
-/// Ultra-compact inner core glyph (`data-role="core"` in `assets/brand/app-icon-monochrome.svg`)
-/// for tiny 9–14pt slots such as inside Dynamic Island's determinate progress ring.
-public struct AntigravityBrandCoreGlyph: View {
-    public let tint: Color
-    public let size: CGFloat
-
-    public init(tint: Color, size: CGFloat) {
-        self.tint = tint
-        self.size = size
-    }
-
-    public var body: some View {
-        ZStack {
-            Path { path in
-                path.move(to: CGPoint(x: size * 0.12088, y: size * 0.21429))
-                path.addLine(to: CGPoint(x: size * 0.39560, y: size * 0.48901))
-                path.addLine(to: CGPoint(x: size * 0.12088, y: size * 0.76374))
-            }
-            .stroke(
-                tint,
-                style: StrokeStyle(
-                    lineWidth: max(1.25, size * 0.24176),
-                    lineCap: .round,
-                    lineJoin: .round
-                )
-            )
-            Path { path in
-                path.move(to: CGPoint(x: size * 0.54945, y: size * 0.78571))
-                path.addLine(to: CGPoint(x: size * 0.87912, y: size * 0.78571))
-            }
-            .stroke(
-                tint,
-                style: StrokeStyle(
-                    lineWidth: max(1.25, size * 0.24176),
-                    lineCap: .round,
-                    lineJoin: .round
-                )
-            )
-        }
-        .frame(width: size, height: size)
-    }
-}
-
 /// Self-contained adaptive vector brand icon tile using the canonical `assets/brand/icon-spec.json` palette
 /// (Board 003 iOS Dark `#1A1B1D -> #0E0F11` with 1px top rim in Dark Mode; iOS Light `#FFFFFF` in Light Mode).
 /// Works seamlessly inside extensions (Share, Watch, Complications) without duplicating PNG catalogs.

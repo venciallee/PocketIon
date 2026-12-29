@@ -1,3 +1,4 @@
+import AntigravityData
 import SwiftUI
 import UIKit
 
@@ -20,13 +21,15 @@ public struct PocketIonSheetStack<Route: Hashable, Frame: View, Destination: Vie
     private let frame: Frame
     private let destination: (Route) -> Destination
 
-    @State private var height = PocketIonSheetHeight()
+    @State private var height: PocketIonSheetHeight
 
     public init(
+        _ kind: PocketIonSheetKind = .list,
         path: Binding<[Route]>,
         @ViewBuilder frame: () -> Frame,
         @ViewBuilder destination: @escaping (Route) -> Destination
     ) {
+        self._height = State(initialValue: PocketIonSheetHeight(kind: kind))
         self._path = path
         self.frame = frame()
         self.destination = destination

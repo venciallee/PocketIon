@@ -105,7 +105,7 @@ internal fun PartsButtonsGallery() {
                     PocketIonPrimaryButton(text = save, onClick = {}, size = size, enabled = false)
                     Text(
                         text = tr("Write a prompt first", "先写提示词"),
-                        style = style.typography.secondary,
+                        style = style.typography.bodyMedium,
                         color = style.colors.inkSecondary,
                     )
                 }

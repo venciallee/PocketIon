@@ -52,6 +52,18 @@ public final class LiveActivityCoordinator {
     private var lastAlertedWaitingKey: String? = nil
     private var lastWidgetSnapshot: PocketIonWidgetSnapshot? = PocketIonWidgetSnapshotStore.load()
     private var widgetReloadPlan = WidgetReloadPlan()
+    private var foregroundWidgetSyncTask: Task<Void, Never>? = nil
+    private let widgetSnapshotWriter = LatestWinsAsyncWriter<PocketIonWidgetSnapshot>(
+        label: "com.pocketion.widget-snapshot.io",
+        qos: .utility
+    ) { snapshot, shouldReload in
+        PocketIonWidgetSnapshotStore.save(snapshot)
+        #if canImport(WidgetKit) && os(iOS)
+        if shouldReload {
+            WidgetCenter.shared.reloadTimelines(ofKind: PocketIonAgentsWidget.kind)
+        }
+        #endif
+    }
 
     private var lastQueueState: LiveQueueState = LiveQueueSnapshotStore.load() ?? LiveQueueState()
     private var programmaticallyEndedActivityIds: Set<String> = []
@@ -100,9 +112,14 @@ public final class LiveActivityCoordinator {
         guard !store.isVerificationMode else { return }
         attachedStore = store
         isAppInForeground = isForeground
+        foregroundWidgetSyncTask?.cancel()
+        foregroundWidgetSyncTask = nil
         whenLaunchIsOver { [weak self, weak store] in
             guard let self, let store else { return }
-            publishWidgetSnapshot(from: store, forceReload: false)
+            self.publishWidgetSnapshot(from: store, forceReload: false)
+            if !isForeground {
+                self.protectBackgroundWidgetWrite()
+            }
         }
         if isForeground {
             stopBackgroundLiveSync(markPaused: false, invokeSuspend: false)
@@ -270,8 +287,8 @@ public final class LiveActivityCoordinator {
         }
     }
 
-    /// The widgets' file is written on the main thread, and in the middle of a launch Home and its marks would stand still
-    /// for as long as the disk takes. At the end the stored lists are there as well, so no widget reads a file without them.
+    /// Wait until launch finishes before publishing widget snapshots so the stored lists are hydrated
+    /// and widgets never read an empty list during cold start.
     private func whenLaunchIsOver(_ work: @escaping @MainActor () -> Void) {
         guard isAppInForeground, let launch = LaunchMotion.ofThisProcess else {
             work()
@@ -280,9 +297,50 @@ public final class LiveActivityCoordinator {
         launch.whenDone(work)
     }
 
+    private func scheduleForegroundWidgetSnapshotSync(for store: AntigravitySessionStore) {
+        guard foregroundWidgetSyncTask == nil else { return }
+        foregroundWidgetSyncTask = Task { @MainActor [weak self, weak store] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard let self, !Task.isCancelled else { return }
+            self.foregroundWidgetSyncTask = nil
+            guard let store else { return }
+            self.publishWidgetSnapshot(from: store, forceReload: false)
+        }
+    }
+
+    private func protectBackgroundWidgetWrite() {
+        #if canImport(UIKit) && os(iOS)
+        let application = UIApplication.shared
+        var taskId: UIBackgroundTaskIdentifier = .invalid
+        taskId = application.beginBackgroundTask(withName: "PocketIonWidgetSnapshotWrite") {
+            if taskId != .invalid {
+                application.endBackgroundTask(taskId)
+                taskId = .invalid
+            }
+        }
+        guard taskId != .invalid else { return }
+        let writer = widgetSnapshotWriter
+        Task { @MainActor in
+            await writer.drainAll()
+            if taskId != .invalid {
+                application.endBackgroundTask(taskId)
+                taskId = .invalid
+            }
+        }
+        #endif
+    }
+
     private func syncNow(with store: AntigravitySessionStore) {
         // Keep Home/Lock Screen widgets & Share destinations fresh (`WidgetReloadPlan` says when they are drawn again).
-        publishWidgetSnapshot(from: store, forceReload: false)
+        // While foregrounded, coalesce rapid summary updates (e.g. streaming replies) and persist off-main so atomic
+        // App Group file flushes never stall UI frames.
+        if isAppInForeground {
+            scheduleForegroundWidgetSnapshotSync(for: store)
+        } else {
+            foregroundWidgetSyncTask?.cancel()
+            foregroundWidgetSyncTask = nil
+            publishWidgetSnapshot(from: store, forceReload: false)
+        }
 
         // Fast-path when app is actively in the foreground: skip ActivityKit IPCs on startup/scroll.
         if isAppInForeground {
@@ -1110,6 +1168,7 @@ public final class LiveActivityCoordinator {
             NotificationCoordinator.shared.clearDeliveredNotifications(forCascadeId: cascadeId)
             WatchConnectivityBridge.shared.sync(with: store, immediate: true)
             self.publishWidgetSnapshot(from: store, forceReload: true)
+            await self.widgetSnapshotWriter.drainAll()
             return true
         }
         let timeoutTask = Task { @MainActor in
@@ -1210,6 +1269,7 @@ public final class LiveActivityCoordinator {
                 NotificationCoordinator.shared.clearDeliveredNotifications(forCascadeId: trimmedCascadeId)
                 WatchConnectivityBridge.shared.sync(with: store, immediate: true)
                 publishWidgetSnapshot(from: store, forceReload: true)
+                await widgetSnapshotWriter.drainAll()
             }
         } else {
             rpcSucceeded = false
@@ -1374,8 +1434,8 @@ public final class LiveActivityCoordinator {
             preferredLanguageCode: store.appearancePreferences.language.rawValue
         )
         lastWidgetSnapshot = snapshot
-        PocketIonWidgetSnapshotStore.save(snapshot)
 
+        var shouldReload = forceReload
         #if canImport(WidgetKit) && os(iOS)
         let content = WidgetReloadPlan.Content(
             isHostOnline: isLocalHostOnline,
@@ -1392,9 +1452,11 @@ public final class LiveActivityCoordinator {
         )
         if forceReload || widgetReloadPlan.isDue(for: content, now: now) {
             widgetReloadPlan = widgetReloadPlan.showing(content, at: now)
-            WidgetCenter.shared.reloadTimelines(ofKind: PocketIonAgentsWidget.kind)
+            shouldReload = true
         }
         #endif
+
+        widgetSnapshotWriter.enqueue(snapshot, flag: shouldReload)
     }
 
     private func compactShortTitle(_ raw: String) -> String {

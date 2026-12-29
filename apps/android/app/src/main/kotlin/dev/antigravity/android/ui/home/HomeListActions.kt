@@ -169,6 +169,17 @@ internal class HomeApprovals {
         ids.forEach { if (it !in kept) marks.remove(it) }
         if (isBatch && button == HomeApproveState.Through) button = HomeApproveState.Idle
     }
+
+    /**
+     * Cleans up an interrupted batch or retry (cancellation or unexpected error) so the button
+     * never stays stuck in [HomeApproveState.Busy] or [HomeApproveState.Through].
+     */
+    fun abort(ids: Set<String>, isBatch: Boolean) {
+        ids.forEach { marks.remove(it) }
+        kept = kept - ids
+        if (kept.isEmpty()) held = emptyList()
+        if (isBatch && button != HomeApproveState.Idle) button = HomeApproveState.Idle
+    }
 }
 
 /**
@@ -263,7 +274,7 @@ internal fun HomeListHead(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .padding(top = 6.dp, bottom = 2.dp),
+            .padding(top = style.spacing.s6, bottom = style.spacing.s2),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -274,7 +285,7 @@ internal fun HomeListHead(
                     heading()
                     contentDescription = spoken
                 },
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            horizontalArrangement = Arrangement.spacedBy(style.spacing.s6),
         ) {
             Text(
                 text = title,
@@ -396,9 +407,9 @@ private fun HomeCapsuleButton(
                 .background(container)
                 .indication(interactionSource, ripple(color = ink))
                 .heightIn(min = style.metrics.buttonSmallHeight)
-                .padding(start = 14.dp, end = 16.dp),
+                .padding(horizontal = style.spacing.s16),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            horizontalArrangement = Arrangement.spacedBy(style.spacing.s8, Alignment.CenterHorizontally),
         ) {
             glyph()
             AnimatedContent(
@@ -418,7 +429,6 @@ private fun HomeCapsuleButton(
                 Text(
                     text = text,
                     style = style.typography.labelLarge.copy(
-                        fontSize = 14.sp,
                         lineHeight = 18.sp,
                         fontWeight = FontWeight.SemiBold,
                         fontFeatureSettings = "tnum",

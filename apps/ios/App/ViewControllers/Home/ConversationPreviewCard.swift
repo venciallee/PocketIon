@@ -43,10 +43,10 @@ struct ConversationContextPreviewCardView: View {
             }
         }
         .padding(.horizontal, PocketIonSpacing.s16)
-        .padding(.vertical, PocketIonSpacing.s14)
+        .padding(.vertical, PocketIonSpacing.s16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(AntigravityTheme.surfaceCard)
-        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.menu, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
         .accessibilityIdentifier("context-preview-card")
         // It is lifted out of the page, and its sheet has no clock.
         .pageNow()

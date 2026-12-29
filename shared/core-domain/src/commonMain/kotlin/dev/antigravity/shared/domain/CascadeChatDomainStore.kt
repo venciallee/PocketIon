@@ -6398,16 +6398,18 @@ public class CascadeChatDomainStore(
                         (!isSubagentTarget && !ws.isSubagentWaitingStep && ws.stepIndex == targetStep.stepIndex)
                 }
             applySubagentWaitingSteps(targetCascadeId, remainingExtra)
-            if (!targetStep.isSubagentWaitingStep && currentSteps.isNotEmpty()) {
+            if (!targetStep.isSubagentWaitingStep) {
                 if (client != null) {
                     rememberAcknowledgedApproval(targetCascadeId, targetStep, nextStatus)
                 }
-                val updated = _state.value.stepsByCascadeId[targetCascadeId].orEmpty().map { step ->
-                    if (step.stepIndex == stepIndex && targetStep.samePendingAction(step)) step.copy(status = nextStatus) else step
+                if (currentSteps.isNotEmpty()) {
+                    val updated = _state.value.stepsByCascadeId[targetCascadeId].orEmpty().map { step ->
+                        if (step.stepIndex == stepIndex && targetStep.samePendingAction(step)) step.copy(status = nextStatus) else step
+                    }
+                    syncConfirmedServerStepsFromLocalMutation(targetCascadeId, updated)
+                    putSteps(targetCascadeId, updated)
+                    projectionStorage.saveSteps(targetCascadeId, updated)
                 }
-                syncConfirmedServerStepsFromLocalMutation(targetCascadeId, updated)
-                putSteps(targetCascadeId, updated)
-                projectionStorage.saveSteps(targetCascadeId, updated)
             }
             return payload
         } catch (e: CancellationException) {
