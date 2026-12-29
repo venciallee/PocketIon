@@ -324,6 +324,7 @@ fun QueuedInlineMessageBubble(
                             attachments = item.attachments,
                             fallbackLabel = queuedFallbackPreviewText(item),
                             textColor = colors.inkReading.copy(alpha = bubbleAlpha),
+                            opensWebLinks = false,
                             modifier = Modifier.padding(horizontal = style.spacing.s16, vertical = style.spacing.s12),
                         )
                     }

@@ -1,17 +1,27 @@
 package dev.antigravity.android
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.text.LinkAnnotation
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.chat.PromptCapsuleWords
+import dev.antigravity.android.ui.chat.UserInputStepView
 import dev.antigravity.android.ui.chat.UserPromptBubbleTextContent
 import dev.antigravity.android.ui.chat.UserPromptInlineText
+import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.ContextScopeKind
+import dev.antigravity.shared.model.CortexStepStatus
+import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.UserInputItem
 import dev.antigravity.shared.model.UserPromptCapsuleParser
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -109,5 +119,89 @@ class UserPromptCapsuleUiTest {
 
         composeRule.onNodeWithText("sample-app[100:0]", substring = true).assertExists()
         composeRule.onNodeWithText("sample-app[100:219]", substring = true).assertExists()
+    }
+
+    @Test
+    fun webLinkCapsulesAttachClickableLinksWhenEnabledAndSkipLinksWhenDisabled() {
+        val prUrl = "https://github.com/example/PocketIon/pull/902"
+        val items = listOf(
+            UserInputItem.scope(ContextScopeKind.LINK, "PocketIon#902", targetUri = prUrl),
+            UserInputItem.text("\nFix CI"),
+        )
+        val parsed = UserPromptCapsuleParser.parse(
+            promptText = "Fix CI",
+            userInputItems = items,
+        )
+        val opened = mutableListOf<String>()
+
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = false) {
+                Column {
+                    UserPromptInlineText(
+                        parsed = parsed,
+                        opensWebLinks = true,
+                        onOpenLink = { opened += it },
+                        modifier = Modifier.testTag("sent-links"),
+                    )
+                    UserPromptInlineText(
+                        parsed = parsed,
+                        opensWebLinks = false,
+                        onOpenLink = { opened += it },
+                        modifier = Modifier.testTag("queued-links"),
+                    )
+                }
+            }
+        }
+
+        val sentText = composeRule.onNodeWithTag("sent-links")
+            .fetchSemanticsNode()
+            .config[SemanticsProperties.Text]
+            .single()
+        val sentLinks = sentText.getLinkAnnotations(0, sentText.length)
+        assertEquals(1, sentLinks.size)
+        val clickable = sentLinks.single().item as LinkAnnotation.Clickable
+        assertEquals(prUrl, clickable.tag)
+        clickable.linkInteractionListener?.onClick(clickable)
+        assertEquals(listOf(prUrl), opened)
+
+        val queuedText = composeRule.onNodeWithTag("queued-links")
+            .fetchSemanticsNode()
+            .config[SemanticsProperties.Text]
+            .single()
+        assertTrue(queuedText.getLinkAnnotations(0, queuedText.length).isEmpty())
+    }
+
+    @Test
+    fun userInputStepViewOpensLinkCapsulesViaOnOpenLink() {
+        val prUrl = "https://github.com/example/PocketIon/pull/902"
+        val step = CascadeStep(
+            cascadeId = "cascade-link-step",
+            stepIndex = 0,
+            type = CortexStepType.USER_INPUT,
+            status = CortexStepStatus.DONE,
+            userInput = "Fix CI",
+            userInputItems = listOf(
+                UserInputItem.scope(ContextScopeKind.GITHUB, "PocketIon#902", targetUri = prUrl),
+                UserInputItem.text("\nFix CI"),
+            ),
+        )
+        val opened = mutableListOf<String>()
+
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = false) {
+                UserInputStepView(
+                    step = step,
+                    onOpenLink = { opened += it },
+                )
+            }
+        }
+
+        val linkText = composeRule.onNodeWithContentDescription("PocketIon#902\nFix CI", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .config[SemanticsProperties.Text]
+            .single()
+        val link = linkText.getLinkAnnotations(0, linkText.length).single().item as LinkAnnotation.Clickable
+        link.linkInteractionListener?.onClick(link)
+        assertEquals(listOf(prUrl), opened)
     }
 }

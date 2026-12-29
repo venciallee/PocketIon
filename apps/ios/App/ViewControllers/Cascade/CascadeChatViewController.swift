@@ -1761,6 +1761,18 @@ public struct CascadeChatViewController: View {
                 if step.type == .userInput {
                     let fullUserText: String = {
                         let direct = step.userInput?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        if !step.userInputItems.isEmpty {
+                            let parsed = UserPromptCapsuleParser.parse(
+                                promptText: direct.isEmpty ? nil : direct,
+                                attachedMentions: step.attachedMentions,
+                                userInputItems: step.userInputItems,
+                                known: store.knownCommands
+                            )
+                            if parsed.hasInlineCapsules {
+                                let copied = parsed.copyText.trimmingCharacters(in: .whitespacesAndNewlines)
+                                if !copied.isEmpty { return copied }
+                            }
+                        }
                         if !direct.isEmpty { return direct }
                         return step.userInputItems.map(\.plainText).joined().trimmingCharacters(in: .whitespacesAndNewlines)
                     }()

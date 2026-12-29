@@ -273,6 +273,7 @@ internal fun CascadeStepItemView(
     isLatestAssistantReply: Boolean = true,
     renderAssistantProse: Boolean = true,
     onEditUserMessage: (String) -> Unit = {},
+    onOpenLink: ((String) -> Unit)? = null,
     /** The automations this reply is the first to name. Each has its card under the text. */
     namedAutomations: List<AutomationItem> = emptyList(),
     onTurnOnAutomation: (AutomationItem) -> Unit = {},
@@ -654,6 +655,7 @@ internal fun CascadeStepItemView(
                 canRevert = failedSend == null && !isPendingOptimistic && canRevertUserStep(step = step, isCloudConversation = isCloudConversation),
                 onRevertToStep = { onRevertToStep(step.stepIndex) },
                 onEditMessage = onEditUserMessage,
+                onOpenLink = onOpenLink,
                 failedSend = failedSend,
                 retryingStatus = retryingStatus,
                 onRetryFailedSend = onRetryFailedSend,
@@ -679,6 +681,7 @@ internal fun UserInputStepView(
     canRevert: Boolean = true,
     onRevertToStep: () -> Unit = {},
     onEditMessage: (String) -> Unit = {},
+    onOpenLink: ((String) -> Unit)? = null,
     failedSend: FailedSendRequest? = null,
     retryingStatus: OutboxRetryStatus? = null,
     onRetryFailedSend: () -> Unit = {},
@@ -944,6 +947,7 @@ internal fun UserInputStepView(
                                             PromptCapsuleWords(
                                                 capsules = listOf(file),
                                                 textColor = effectiveTextColor,
+                                                opensWebLinks = false,
                                                 modifier = Modifier
                                                     .clickable(role = Role.Button) { previewArtifactUri = targetUri }
                                                     // Room for the finger inside the bubble, which cuts off what is outside.
@@ -955,6 +959,7 @@ internal fun UserInputStepView(
                                             UserPromptInlineText(
                                                 parsed = parsedPrompt,
                                                 textColor = effectiveTextColor,
+                                                onOpenLink = onOpenLink,
                                             )
                                         } else if (!remainingPromptText.isNullOrBlank()) {
                                             Text(
@@ -968,6 +973,7 @@ internal fun UserInputStepView(
                                 PromptCapsuleWords(
                                     capsules = parsedPrompt.remainingChips,
                                     textColor = effectiveTextColor,
+                                    onOpenLink = onOpenLink,
                                 )
                             }
 

@@ -159,6 +159,15 @@ public struct UserInputItem: Codable, Sendable, Equatable, Hashable {
 
     public var plainText: String {
         if isText { return text ?? "" }
+        if let kind = scopeKind?.promptCapsuleKind,
+           (kind == .link || kind == .browser || kind == .googleDrive),
+           let raw = targetUri?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty {
+            let lower = raw.lowercased()
+            if lower.hasPrefix("https://") || lower.hasPrefix("http://") {
+                return raw
+            }
+        }
         let clean = (label ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return "" }
         return scopeKind == .slashCommand ? clean : "@\(clean)"
@@ -284,6 +293,21 @@ public struct PromptCapsule: Codable, Sendable, Equatable, Hashable {
         }
     }
 
+    /// The web URL string this capsule opens when tapped, if `targetUri` is an `http://` or `https://` address.
+    public var webURLString: String? {
+        guard let raw = targetUri?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        let lower = raw.lowercased()
+        guard lower.hasPrefix("https://") || lower.hasPrefix("http://") else { return nil }
+        return raw
+    }
+
+    /// Parsed `URL` for `webURLString`, if valid.
+    public var webURL: URL? {
+        webURLString.flatMap(URL.init(string:))
+    }
+
     /// Keeps what stands before and behind it on the same line.
     public static let wordJoiner = "\u{2060}"
 
@@ -371,15 +395,23 @@ public struct ParsedUserPrompt: Sendable, Equatable {
         }
     }
 
+    public var hasWebLinks: Bool {
+        segments.contains {
+            if case .capsule(let capsule) = $0 { return capsule.webURL != nil }
+            return false
+        }
+    }
+
     /// The message as it is shown.
     public var accessibilityText: String { joined(\.label) }
 
-    /// The message as it can be sent again: `/name` calls a command or a skill, `@name` stands for anything else.
+    /// The message as it can be sent again: `/name` calls a command or a skill, web links keep their URL, and `@name` stands for anything else.
     public var copyText: String {
         joined { capsule in
             switch capsule.kind {
             case .slashCommand: return capsule.label
             case .skill: return capsule.label.hasPrefix("/") ? capsule.label : "/\(capsule.label)"
+            case .link, .browser, .googleDrive: return capsule.webURLString ?? "@\(capsule.label)"
             default: return "@\(capsule.label)"
             }
         }
