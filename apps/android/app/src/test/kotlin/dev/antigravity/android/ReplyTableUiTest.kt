@@ -328,6 +328,41 @@ class ReplyTableUiTest {
     }
 
     @Test
+    fun expandedTableScrollsAllColumnsTogetherWhileNamesHoldStill() {
+        show(
+            """
+            | Area | Check | Target | Status | Baseline | Current | Evidence |
+            |---|---|---|---|---:|---:|---|
+            | iOS | `sheet_context` (4 rounds) | Performance | PASS | 180 ms | 142 ms | Median main-thread work well under frame budget |
+            | | `sheet_model` (4 rounds) | Performance | PASS | 210 ms | 164 ms | Longest frame drops stay below 191.6 ms |
+            | Android | `sheet` (5 rounds, emulator) | Performance | PASS | 46 ms | 25 ms | p95 improved from 30 to 25 ms across five passes |
+            | | `memory` (5 rounds, emulator) | Stability | PASS | 81 MB | 74 MB | meminfo confirms zero leaked views |
+            """.trimIndent(),
+        )
+        node("markdown-table-expand").performClick()
+        composeRule.waitForIdle()
+
+        val nameBefore = bounds("markdown-table-full-name-2").left
+        val head0Before = bounds("markdown-table-full-header-cell-0").left
+        val head1Before = bounds("markdown-table-full-header-cell-1").left
+        val cell0Before = bounds("markdown-table-full-cell-0-0").left
+        val cell1Before = bounds("markdown-table-full-cell-0-1").left
+
+        swipeToTheEnd("markdown-table-full-row-1")
+
+        val head0Delta = head0Before - bounds("markdown-table-full-header-cell-0").left
+        val head1Delta = head1Before - bounds("markdown-table-full-header-cell-1").left
+        val cell0Delta = cell0Before - bounds("markdown-table-full-cell-0-0").left
+        val cell1Delta = cell1Before - bounds("markdown-table-full-cell-0-1").left
+
+        assertTrue("the first column scrolls left: $head0Delta", head0Delta > 100.dp)
+        assertEquals("header columns scroll together", head0Delta.value, head1Delta.value, 1f)
+        assertEquals("body column 0 scrolls with header", head0Delta.value, cell0Delta.value, 1f)
+        assertEquals("body columns scroll together", cell0Delta.value, cell1Delta.value, 1f)
+        assertEquals("group name holds still", nameBefore.value, bounds("markdown-table-full-name-2").left.value, 0.5f)
+    }
+
+    @Test
     fun aNameOnARowOfItsOwnLeavesNoEmptyRow() {
         show(
             """
