@@ -187,6 +187,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -822,6 +823,7 @@ public class AntigravityCoreCoordinator(
         onSummaryTransitions = ::handleSummaryTransitions,
         preferencesStore = preferencesStore,
     ).also { store ->
+        approvalSyncCoordinator.hasApprovalPush = { it in store.approvalPushHosts.value }
         store.approvalSyncCoordinator = approvalSyncCoordinator
         store.hostSyncHealthTracker = connectionStore.hostSyncHealthTracker
         approvalSyncCoordinator.onImmediateVerificationNeeded = { verifyHostId ->
@@ -1715,11 +1717,106 @@ public class AntigravityCoreCoordinator(
             ?: (conn.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id?.takeIf { it.isNotBlank() }
             ?: conn.activeHost?.instanceId?.takeIf { it.isNotBlank() && it != "unpaired" }
             ?: return 0
-        if (isHostCircuitOpenForTarget(resolvedHostId)) return 0
-
-        val summaries = conversationSyncStore.state.value.summaries
         val generation = hostSyncHealthTracker.currentGeneration(resolvedHostId)
-        val plan = approvalSyncCoordinator.planBoundedCatchUp(
+        // Drain one recovery in the owning job. A full batch plus an unrelated failed row must
+        // never launch a fresh recovery that starts again at the same first six conversations.
+        val pass = ApprovalCatchUpPass(connectionStore.heartbeatArbiter.currentGeneration)
+        val limit = maxItems.coerceAtLeast(1)
+        var verified = 0
+        do {
+            val previousSize = pass.attempted.size
+            val batchVerified = runApprovalCatchUpBatch(client, reason, resolvedHostId, limit, generation, pass)
+            verified += batchVerified
+            if (batchVerified == 0 || pass.deferred.value || pass.attempted.size - previousSize < limit) break
+        } while (
+            activeInteractiveRequestCount.value == 0 &&
+            pass.connectionGeneration == connectionStore.heartbeatArbiter.currentGeneration &&
+            connectionStore.activeClient() === client &&
+            hostSyncHealthTracker.currentGeneration(resolvedHostId) == generation &&
+            approvalSyncCoordinator.state.value.conversationsByKey.values.any {
+                it.hostId == resolvedHostId && it.catchUpState == ConversationCatchUpState.QUEUED &&
+                    it.cascadeId !in pass.attempted
+            }
+        )
+        return verified
+    }
+
+    // Shared by Android and iOS. The iOS adapter disables the foreground heartbeat, so a
+    // heartbeat tick cannot be the only way to discover a step that changed in place.
+    // Like conversation list recovery, this observer must never hold its caller's scope open.
+    private val quietApprovalWatch = scope.launch(Job(), start = CoroutineStart.LAZY) {
+        try {
+            watchRunningApprovals()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Throwable) {
+            connectionStore.recordDiagnosticEvent("approval-watch-stopped", failure::class.simpleName ?: "error")
+        }
+    }.also { job -> scope.coroutineContext[Job]?.invokeOnCompletion { job.cancel() } }
+
+    private suspend fun watchRunningApprovals() {
+        // Stop the timer itself as soon as this host delivers a decoded summary frame.
+        combine(connectionState, isAppInForegroundState, conversationSyncStore.approvalPushHosts) { conn, foreground, live ->
+            if (!foreground || !conn.isConnected || !conn.isDeviceNetworkReachable ||
+                conn.isNetworkingSuspended || conn.requiresCloudSignIn || !conn.hasPairedBackend
+            ) null else when (val selected = conn.selectedHostScope) {
+                AgentsHostFilterScope.AntigravityCloud -> null
+                is AgentsHostFilterScope.LocalHost -> selected.id
+                AgentsHostFilterScope.AllHosts -> conn.activeHost?.instanceId
+            }?.takeUnless { it in live }
+        }.distinctUntilChanged().collectLatest { hostId ->
+            if (hostId.isNullOrBlank() || hostId == "unpaired") return@collectLatest
+            while (currentCoroutineContext().isActive) {
+                syncState.first { state ->
+                    state.summaries.any { row ->
+                        !row.isArchived && !row.isCloud && row.stepCount > 0 &&
+                            (row.originInstanceUuid.isNullOrBlank() || row.originInstanceUuid == hostId) &&
+                            (row.status == CortexStepStatus.IN_PROGRESS || row.status == CortexStepStatus.PENDING)
+                    }
+                }
+                // One reader per selected host. Do not enqueue missed ticks behind slow requests.
+                delay(1_000L)
+                if (isVerificationMode || boundedApprovalCatchUpJob?.isActive == true ||
+                    catchUpConcurrency.availablePermits == 0 || activeInteractiveRequestCount.value > 0 ||
+                    activeForegroundSyncCount.value > 0 || connectionStore.heartbeatArbiter.hasUnaryStall(hostId)
+                ) continue
+                val client = connectionStore.activeClient() ?: continue
+                val item = approvalSyncCoordinator.nextQuietTail(hostId, syncState.value.summaries) ?: continue
+                try {
+                    runApprovalCatchUpBatch(
+                        client, item.reason, hostId, 1, hostSyncHealthTracker.currentGeneration(hostId),
+                        ApprovalCatchUpPass(connectionStore.heartbeatArbiter.currentGeneration), quietCheck = item,
+                    )
+                } catch (cancelled: CancellationException) {
+                    // A preempted read must not stop discovery for the rest of the session.
+                    currentCoroutineContext().ensureActive()
+                } catch (failure: Exception) {
+                    connectionStore.recordDiagnosticEvent("approval-watch-failed", failure::class.simpleName ?: "error")
+                }
+            }
+        }
+    }
+
+    private class ApprovalCatchUpPass(val connectionGeneration: Long) {
+        val attempted = mutableSetOf<String>()
+        val deferred = MutableStateFlow(false)
+    }
+
+    private suspend fun runApprovalCatchUpBatch(
+        client: AntigravityKmpRpcClient,
+        reason: CatchUpReason,
+        resolvedHostId: String,
+        maxItems: Int,
+        generation: Long,
+        pass: ApprovalCatchUpPass,
+        quietCheck: ApprovalCatchUpPlanItem? = null,
+    ): Int {
+        val conn = connectionStore.state.value
+        if (!conn.hasPairedBackend || !conn.isDeviceNetworkReachable || conn.isNetworkingSuspended) return 0
+        if (isHostCircuitOpenForTarget(resolvedHostId)) return 0
+        val summaries = conversationSyncStore.state.value.summaries
+        val plan = if (quietCheck != null) listOf(quietCheck) else approvalSyncCoordinator.planCatchUpBatch(
+            attempted = pass.attempted,
             hostId = resolvedHostId,
             activeCascadeId = chatStore.state.value.activeCascadeId.takeIf { it.isNotBlank() },
             summaries = summaries,
@@ -1745,12 +1842,11 @@ public class AntigravityCoreCoordinator(
             return 0
         }
 
-        hostSyncHealthTracker.recordSyncStarted(resolvedHostId, generation = generation)
-        val deferred = MutableStateFlow(false)
+        plan.mapTo(pass.attempted) { it.cascadeId }
+        if (quietCheck == null) hostSyncHealthTracker.recordSyncStarted(resolvedHostId, generation = generation)
         val arbiter = connectionStore.heartbeatArbiter
-        val connectionGeneration = arbiter.currentGeneration
         suspend fun stillCurrent(): Boolean = connectionStore.activeClient() === client &&
-            connectionGeneration == arbiter.currentGeneration &&
+            pass.connectionGeneration == arbiter.currentGeneration &&
             generation == hostSyncHealthTracker.currentGeneration(resolvedHostId)
         val transientFailures = MutableStateFlow<Map<String, String>>(emptyMap())
         val verifiedCount = coroutineScope {
@@ -1770,10 +1866,17 @@ public class AntigravityCoreCoordinator(
                                 waiting = summary?.status == CortexStepStatus.WAITING || summary?.status == CortexStepStatus.BLOCKED,
                             )
                         ) {
-                            deferred.value = true
+                            pass.deferred.value = true
                             return@withPermit 0
                         }
                         if (isHostCircuitOpenForTarget(itemHost)) return@withPermit 0
+                        if (quietCheck != null) {
+                            // A stream frame or another pass may have verified this tail while we waited.
+                            if (!isAppInForegroundState.value || arbiter.isAuthExpired ||
+                                approvalSyncCoordinator.nextQuietTail(itemHost, syncState.value.summaries) != item
+                            ) return@withPermit 0
+                            approvalSyncCoordinator.recordQuietTailCheck(item)
+                        }
                         val targetContext = TargetContext(
                             accountId = conn.activeAuthUser.takeIf { it.isNotBlank() } ?: "default",
                             hostId = itemHost,
@@ -1910,17 +2013,6 @@ public class AntigravityCoreCoordinator(
                 staleConversationCount = unverifiedCount,
                 generation = generation,
             )
-            if (!deferred.value && remainingQueued > 0 && plan.size >= maxItems) {
-                scope.launch(workDispatcher) {
-                    runCatching {
-                        runBoundedRunningApprovalCatchUp(
-                            reason = reason,
-                            targetHostId = resolvedHostId,
-                            maxItems = maxItems,
-                        )
-                    }
-                }
-            }
         }
         return verifiedCount
     }
@@ -12823,8 +12915,13 @@ public class AntigravityCoreCoordinator(
                     updated.status == CortexStepStatus.WAITING ||
                     updated.status == CortexStepStatus.BLOCKED
                 val stepAdvanced = updated.stepCount > (previous?.stepCount ?: 0)
+                val missingApproval = (updated.status == CortexStepStatus.WAITING || updated.status == CortexStepStatus.BLOCKED) &&
+                    previous?.status != updated.status && updated.pendingWaitingSteps.none { it.isWaitingForUser }
                 val allowAutoStreamCatchUp = enableForegroundHeartbeatLoop || conversationSyncStore.hasActiveSummaryStream()
-                if (!isVerificationMode && allowAutoStreamCatchUp && !updated.isArchived && isRunningOrWaiting && stepAdvanced) {
+                val pushCovered = updated.originInstanceUuid?.let(approvalSyncCoordinator.hasApprovalPush) == true
+                if (!isVerificationMode && allowAutoStreamCatchUp && !updated.isArchived && isRunningOrWaiting &&
+                    ((stepAdvanced && !pushCovered) || missingApproval)
+                ) {
                     scheduleBoundedRunningApprovalCatchUp(
                         reason = CatchUpReason.RUNNING_STEP_DELTA,
                         targetHostId = updated.originInstanceUuid,
@@ -16936,6 +17033,7 @@ public class AntigravityCoreCoordinator(
 
     @Throws(Throwable::class)
     public suspend fun close() {
+        quietApprovalWatch.cancelAndJoin()
         hostSwitchGeneration += 1L
         clearStreamingIdleGrace()
         outboxReplayLoop.cancel()
@@ -18534,6 +18632,7 @@ public class AntigravityCoreCoordinator(
     ) {
         summaryStreamEnabled = startSummaryStream
         val host = connectionStore.state.value.activeHost ?: return
+        quietApprovalWatch.start()
         val nowMs = currentTimeMillis()
         val hasAnyReachableBackend = handshake.isSelectedHostOnline || handshake.isCloudReachable
         consecutiveSyncFailures = 0

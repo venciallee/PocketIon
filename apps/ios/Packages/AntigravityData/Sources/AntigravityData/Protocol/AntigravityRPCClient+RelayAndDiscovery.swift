@@ -4106,6 +4106,15 @@ extension AntigravityRPCClient {
         var rawEntryCount = 0
         let allCloudProjects = Array(cloudProjectsById.values)
 
+        // Local Jetbox mixes Desktop and CLI stores. Keep Cloud and actual trajectory reads independent.
+        func shouldRemove(_ value: JSONValue) -> Bool {
+            let source = value.objectValue?["source"]
+            if !forceCloud, source?.intValue == 17 || source?.stringValue == "CORTEX_TRAJECTORY_SOURCE_CLI" {
+                return true
+            }
+            return Self.isHiddenInternalSummaryValue(value)
+        }
+
         func finalizeDecodedSummary(_ rawSummary: CascadeSummary) -> CascadeSummary? {
             var summary = rawSummary
             if forceCloud {
@@ -4142,7 +4151,7 @@ extension AntigravityRPCClient {
                     appendDelete(cid)
                     continue
                 }
-                if Self.isHiddenInternalSummaryValue(val) {
+                if shouldRemove(val) {
                     appendDelete(cid)
                     continue
                 }
@@ -4160,7 +4169,7 @@ extension AntigravityRPCClient {
             rawEntryCount += summariesArr.count
             for val in summariesArr {
                 guard let cid = val.objectValue?["cascadeId"]?.stringValue else { continue }
-                if Self.isHiddenInternalSummaryValue(val) {
+                if shouldRemove(val) {
                     appendDelete(cid)
                     continue
                 }

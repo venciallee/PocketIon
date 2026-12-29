@@ -390,6 +390,24 @@ final class AutomationSearchAndCloud403Tests: XCTestCase {
         XCTAssertTrue(detailedEvent.deletes.contains("cid-workflow-99"))
     }
 
+    func testDesktopJetboxEvictsCliRowsAndPreservesCloudAndDesktop() {
+        func row(_ source: JSONValue) -> JSONValue {
+            .object([
+                "source": source, "summary": .string("Review CLI command"), "stepCount": .int(3),
+                "trajectoryMetadata": .object(["interactionMode": .string("INTERACTION_MODE_INTERACTIVE")])
+            ])
+        }
+        let event: [String: JSONValue] = ["updates": .object([
+            "terminal": row(.string("CORTEX_TRAJECTORY_SOURCE_CLI")),
+            "numeric": row(.int(17)), "desktop": row(.int(18))
+        ])]
+        let local = AntigravityRPCClient.decodeJetboxSummariesEventDetailed(event)
+        XCTAssertEqual(local.rawEntryCount, 3)
+        XCTAssertEqual(local.upserts.map(\.cascadeId), ["desktop"])
+        XCTAssertEqual(Set(local.deletes), ["terminal", "numeric"])
+        XCTAssertEqual(AntigravityRPCClient.decodeJetboxSummariesEventDetailed(event, forceCloud: true).upserts.count, 3)
+    }
+
     func testJetboxSnapshotAccumulatorUsesRawEntryCountForFullFrameSettlement() async {
         let accumulator = AntigravityRPCClient.JetboxSnapshotAccumulator()
         let visibleItem = CascadeSummary(
