@@ -3367,6 +3367,12 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("chat-step-load-error-banner").assertIsDisplayed()
         composeRule.onNodeWithTag("chat-inline-error-retry").assertIsDisplayed()
         composeRule.onNodeWithTag("chat-inline-error-dismiss").assertIsDisplayed()
+        val bannerBounds = composeRule.onNodeWithTag("chat-step-load-error-banner").getUnclippedBoundsInRoot()
+        val composerBounds = composeRule.onNodeWithTag("chat-composer-shell").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Chat error banner must sit at least 8dp above the composer, got ${composerBounds.top - bannerBounds.bottom}",
+            composerBounds.top - bannerBounds.bottom >= 7.5.dp,
+        )
         composeRule.onNodeWithText("doesn’t have this conversation any more", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
         composeRule.onNodeWithTag("chat-inline-error-retry").performClick()
