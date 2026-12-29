@@ -185,13 +185,23 @@ public struct CascadeChatViewController: View {
         self.store = store
         self.onBack = onBack
         self.onOpenSidebar = onOpenSidebar
-        let initialDraft: String
+        let initialDraft: ComposerDraft
         if !store.isVerificationMode || store.hasPairedBackend || store.isLiveBackendConnected {
-            initialDraft = store.composerDraftText
+            initialDraft = store.composerDraft
         } else {
-            initialDraft = store.composerDraftText.isEmpty ? "Use 1000/s instead — staging is smaller than prod." : store.composerDraftText
+            if store.composerDraft.isEmpty {
+                let ratelimit = ComposerNameRef(
+                    kind: .file,
+                    label: "ratelimit.go",
+                    address: "file:///Users/dev/code/ledger-svc/ratelimit.go",
+                    scopeKind: .file
+                )
+                initialDraft = ComposerDraft(parts: [.name(ratelimit), .text(" Use 1000/s instead — staging is smaller than prod.")])
+            } else {
+                initialDraft = store.composerDraft
+            }
         }
-        self._draftState = State(initialValue: ChatDraftUIState(draftText: initialDraft))
+        self._draftState = State(initialValue: ChatDraftUIState(draft: initialDraft))
     }
 
     private var activeChatMentionWorkspaceUri: String {
@@ -2607,18 +2617,18 @@ public struct CascadeChatViewController: View {
                 lang: lang,
                 onEdit: { item in
                     store.beginEditingQueuedMessage(id: item.id)
-                    draftState.draftText = store.composerDraftText
+                    draftState.setDraft(store.composerDraft)
                 },
                 onUnsend: { item in
                     store.unsendQueuedMessage(id: item.id)
-                    draftState.draftText = store.composerDraftText
+                    draftState.setDraft(store.composerDraft)
                 },
                 onSendNow: {
                     store.sendAllQueuedMessagesNow()
                 },
                 onReedit: { unsent in
                     store.reeditUnsentQueuedMessage(id: unsent.id)
-                    draftState.draftText = store.composerDraftText
+                    draftState.setDraft(store.composerDraft)
                 }
             )
             .equatable()
@@ -3713,15 +3723,16 @@ public struct CascadeChatViewController: View {
 
     /// The store gets what was typed a moment later than this page, so it gets it now.
     private func editFailedSend(for cascadeId: String) {
-        if store.composerDraftText != draftState.draftText { store.composerDraftText = draftState.draftText }
+        if store.composerDraft != draftState.draft { store.composerDraft = draftState.draft }
         store.editFailedSend(for: cascadeId)
-        draftState.draftText = store.composerDraftText
+        draftState.setDraft(store.composerDraft)
     }
 
     @MainActor
     private func handleActiveCascadeTask() async {
-        if !isStaticESDDFixtureView && draftState.draftText != store.composerDraftText {
-            draftState.draftText = store.composerDraftText
+        if !isStaticESDDFixtureView && draftState.draft != store.composerDraft {
+            draftState.setDraft(store.composerDraft)
+            draftState.hasTouched = false
         }
         let isMigratedInPlace = store.isInPlaceCascadeMigration(
             from: windowStateCascadeId,
@@ -4901,7 +4912,9 @@ private func dismissChatKeyboard() {
 @MainActor
 @Observable
 private final class ChatDraftUIState {
-    var draftText: String
+    var draft: ComposerDraft
+    var cursorOffset: Int
+    var hasTouched: Bool = false
     var composerHeight: CGFloat = 100
     /// Isolated from `CascadeChatViewController.body` so keyboard show/hide and interactive
     /// keyboard-dismiss animations never trigger message-list re-flattening or diffing.
@@ -4918,8 +4931,14 @@ private final class ChatDraftUIState {
     @ObservationIgnored var topMentionCandidate: ContextCandidateItem? = nil
     @ObservationIgnored var selectHighlightedAutocomplete: (() -> Bool)? = nil
 
-    init(draftText: String) {
-        self.draftText = draftText
+    init(draft: ComposerDraft) {
+        self.draft = draft
+        self.cursorOffset = (draft.toAttachmentSnapshot().text as NSString).length
+    }
+
+    func setDraft(_ next: ComposerDraft, cursor: Int? = nil) {
+        self.draft = next
+        self.cursorOffset = cursor ?? (next.toAttachmentSnapshot().text as NSString).length
     }
 }
 
@@ -5184,7 +5203,7 @@ private struct CascadeComposerDockSection<Header: View>: View {
     private func answerRequest(_ text: String) {
         store.composerDraftText = text
         store.denyPendingApprovalAndSendMessage()
-        draftState.draftText = store.composerDraftText
+        draftState.setDraft(store.composerDraft)
     }
 
     var body: some View {
@@ -5197,36 +5216,58 @@ private struct CascadeComposerDockSection<Header: View>: View {
                 store: store,
                 isHostOffline: isHostOffline,
                 isRemoteSessionOverride: isActiveSessionCloud,
-                externalDraftText: $draftState.draftText,
+                externalDraft: $draftState.draft,
+                externalCursorOffset: $draftState.cursorOffset,
+                externalHasTouched: $draftState.hasTouched,
                 presentsInlineSlashPopup: false,
                 presentsInlineMentionPopup: false,
                 isSendBlocked: isSendBlocked,
                 onRequestOpenMentions: { token in
                     draftState.isSlashPopupForced = false
-                    let updated = MentionAutocompleteEngine.appendMentionTrigger(toDraft: draftState.draftText, token: token)
-                    draftState.draftText = updated
-                    store.composerDraftText = updated
+                    let snap = draftState.draft.toAttachmentSnapshot()
+                    let ns = snap.text as NSString
+                    let safeCursor = max(0, min(draftState.cursorOffset, ns.length))
+                    let needsSpace: Bool = {
+                        guard safeCursor > 0 else { return false }
+                        let prev = ns.character(at: safeCursor - 1)
+                        if prev == ComposerDraft.attachmentUTF16 { return true }
+                        if let scalar = UnicodeScalar(prev) { return !CharacterSet.whitespacesAndNewlines.contains(scalar) }
+                        return false
+                    }()
+                    let res = draftState.draft.insertingText((needsSpace ? " " : "") + token, atAttachmentCursor: safeCursor)
+                    draftState.setDraft(res.draft, cursor: res.cursor)
+                    store.composerDraft = res.draft
                     draftState.isMentionPopupDismissed = false
                 },
                 isWaitingForApproval: isWaitingForApproval,
                 isWaitingForQuestion: isWaitingForQuestion,
                 isEditingQueuedMessage: store.isEditingQueuedMessage,
                 onConfirmQueuedEdit: {
-                    store.commitEditingQueuedMessage(newText: draftState.draftText)
-                    draftState.draftText = store.composerDraftText
+                    store.composerDraft = draftState.draft
+                    store.commitEditingQueuedMessage()
+                    draftState.setDraft(store.composerDraft)
                 },
                 onUnsendQueuedEdit: {
                     store.commitEditingQueuedMessage(newText: "")
-                    draftState.draftText = store.composerDraftText
+                    draftState.setDraft(store.composerDraft)
                 },
                 onCancelQueuedEdit: {
                     store.cancelEditingQueuedMessage()
-                    draftState.draftText = store.composerDraftText
+                    draftState.setDraft(store.composerDraft)
                 },
                 onSubmitApprovalFeedback: answerRequest,
                 onSubmitQuestionAnswer: answerRequest,
                 onSelectHighlightedAutocomplete: {
                     draftState.selectHighlightedAutocomplete?() ?? false
+                },
+                onDismissExternalAutocomplete: {
+                    if draftState.isAutocompletePopupVisible {
+                        store.isSlashPopupDismissedManually = true
+                        draftState.isSlashPopupForced = false
+                        draftState.isMentionPopupDismissed = true
+                        return true
+                    }
+                    return false
                 }
             )
             .padding(.horizontal, PocketIonSpacing.pageMargin)
@@ -5240,24 +5281,24 @@ private struct CascadeComposerDockSection<Header: View>: View {
                 draftState.composerHeight = newHeight
             }
         }
-        .onChange(of: draftState.draftText) { _, newValue in
-            // Debounce per-keystroke writes to global `@Observable store.composerDraftText` (180ms)
+        .onChange(of: draftState.draft) { _, newValue in
+            // Debounce per-keystroke writes to global `@Observable store.composerDraft` (180ms)
             // so rapid typing during pull-to-refresh or history loading never triggers global store churn.
             draftSyncTask?.cancel()
             draftSyncTask = nil
             if persistsDraftToStore {
                 if newValue.isEmpty || store.isVerificationMode {
-                    if store.composerDraftText != newValue {
-                        store.composerDraftText = newValue
+                    if store.composerDraft != newValue {
+                        store.composerDraft = newValue
                     }
                 } else {
-                    let pendingText = newValue
+                    let pendingDraft = newValue
                     draftSyncTask = Task { @MainActor in
                         try? await Task.sleep(for: .milliseconds(180))
                         guard !Task.isCancelled else { return }
                         draftSyncTask = nil
-                        if store.composerDraftText != pendingText {
-                            store.composerDraftText = pendingText
+                        if store.composerDraft != pendingDraft {
+                            store.composerDraft = pendingDraft
                         }
                     }
                 }
@@ -5272,19 +5313,19 @@ private struct CascadeComposerDockSection<Header: View>: View {
                 draftState.isSlashPopupForced = false
             }
         }
-        .onChange(of: store.composerDraftText) { _, newValue in
+        .onChange(of: store.composerDraft) { _, newValue in
             // The store can be a step ahead of `newValue`: the last character, deleted right after the delayed write
             // above, would come back.
-            guard newValue == store.composerDraftText else { return }
-            if draftSyncTask == nil && draftState.draftText != newValue {
-                draftState.draftText = newValue
+            guard newValue == store.composerDraft else { return }
+            if draftSyncTask == nil && draftState.draft != newValue {
+                draftState.setDraft(newValue)
             }
         }
         .onDisappear {
             draftSyncTask?.cancel()
             draftSyncTask = nil
-            if persistsDraftToStore && store.composerDraftText != draftState.draftText {
-                store.composerDraftText = draftState.draftText
+            if persistsDraftToStore && store.composerDraft != draftState.draft {
+                store.composerDraft = draftState.draft
             }
             store.flushPendingComposerDraftPersistence()
         }
@@ -5308,17 +5349,24 @@ private struct CascadeAutocompleteOverlay: View {
     let topChromeHeight: CGFloat
     let lang: AppLanguage
 
+    private var activeTrigger: ActiveComposerTrigger? {
+        draftState.draft.activeTrigger(atAttachmentCursor: draftState.cursorOffset)
+    }
+
     private var activeChatSlashCommands: [SlashCommandItem] {
         guard !store.isSlashPopupDismissedManually else { return [] }
         if draftState.isSlashPopupForced {
+            let prefix = draftState.draft.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
             return store.filteredSlashCommands(
-                for: "/",
+                for: prefix.isEmpty ? "/" : "\(prefix) /",
                 isRemoteOverride: isActiveSessionCloud,
                 isNewConversation: isNewConversation
             )
         }
+        guard case .slash(_, _, let endExclusive) = activeTrigger else { return [] }
+        let filterDraft = draftState.draft.copyText(forAttachmentRange: 0, endExclusive: endExclusive)
         return store.filteredSlashCommands(
-            for: draftState.draftText,
+            for: filterDraft,
             isRemoteOverride: isActiveSessionCloud,
             isNewConversation: isNewConversation
         )
@@ -5327,39 +5375,51 @@ private struct CascadeAutocompleteOverlay: View {
     private func handleChatSlashSelection(_ cmd: SlashCommandItem) {
         draftState.isSlashPopupForced = false
         if !cmd.insertsDraftOnSelection {
-            draftState.draftText = ""
-            store.composerDraftText = ""
+            draftState.setDraft(.empty, cursor: 0)
+            store.composerDraft = .empty
             dismissChatKeyboard()
             _ = store.executeImmediateSlashClientAction(cmd)
             return
         }
-        let updated = store.pickCommand(cmd, forDraft: draftState.draftText, onHome: false)
-        draftState.draftText = updated
-        store.composerDraftText = updated
+        let ref = ComposerNameRef.fromSlashCommand(cmd)
+        if case .slash(_, let start, let endExclusive) = activeTrigger {
+            let res = draftState.draft.picking(ref, replacingAttachmentRange: start, endExclusive: endExclusive)
+            draftState.setDraft(res.draft, cursor: res.cursor)
+            store.composerDraft = res.draft
+        } else {
+            let res = draftState.draft.insertingFromSheet(ref, atAttachmentCursor: draftState.cursorOffset, wasTouched: draftState.hasTouched)
+            draftState.setDraft(res.draft, cursor: res.cursor)
+            store.composerDraft = res.draft
+        }
     }
 
     /// The letters after the `/`. The list stays as long as a command is being typed, also when nothing matches.
     private var typedSlashQuery: String? {
         guard !store.isSlashPopupDismissedManually else { return nil }
-        return draftState.isSlashPopupForced ? "" : SlashCommandItem.typedQuery(in: draftState.draftText)
+        if draftState.isSlashPopupForced { return "" }
+        if case .slash(let query, _, _) = activeTrigger { return query }
+        return nil
     }
 
     private func activeChatMentionContext(isSlashPopupVisible: Bool) -> MentionMatchContext? {
         guard !draftState.isMentionPopupDismissed, !isSlashPopupVisible else { return nil }
-        return MentionAutocompleteEngine.activeMentionContext(in: draftState.draftText)
+        if case .mention(let query, _, _) = activeTrigger {
+            return MentionMatchContext(query: query, tokenStartIndex: query.startIndex)
+        }
+        return nil
     }
 
     private func handleChatMentionSelection(_ candidate: ContextCandidateItem) {
-        let chip = MentionAutocompleteEngine.toAttachmentChip(
-            candidate: candidate,
-            workspaceUri: workspaceUri
-        )
-        if !store.composerAttachments.contains(where: { $0.id == chip.id || $0.label == chip.label }) {
-            store.composerAttachments.append(chip)
+        let ref = ComposerNameRef.fromMentionCandidate(candidate, workspaceUri: workspaceUri)
+        if case .mention(_, let start, let endExclusive) = activeTrigger {
+            let res = draftState.draft.picking(ref, replacingAttachmentRange: start, endExclusive: endExclusive)
+            draftState.setDraft(res.draft, cursor: res.cursor)
+            store.composerDraft = res.draft
+        } else {
+            let res = draftState.draft.insertingFromSheet(ref, atAttachmentCursor: draftState.cursorOffset, wasTouched: draftState.hasTouched)
+            draftState.setDraft(res.draft, cursor: res.cursor)
+            store.composerDraft = res.draft
         }
-        let updated = MentionAutocompleteEngine.applySelection(toDraft: draftState.draftText)
-        draftState.draftText = updated
-        store.composerDraftText = updated
     }
 
     var body: some View {
@@ -5455,10 +5515,27 @@ private struct CascadeAutocompleteOverlay: View {
                     },
                     onSelectGoogleDrive: {
                         if MentionAutocompleteEngine.hasGoogleDrivePluginEnabled(in: store.customizations.plugins) {
-                            let base = MentionAutocompleteEngine.applySelection(toDraft: draftState.draftText)
-                            let updated = MentionAutocompleteEngine.appendMentionTrigger(toDraft: base, token: "@drive:")
-                            draftState.draftText = updated
-                            store.composerDraftText = updated
+                            if case .mention(_, let start, let endExclusive) = activeTrigger {
+                                let snap = draftState.draft.toAttachmentSnapshot()
+                                let ns = snap.text as NSString
+                                let prefix = ComposerDraft.fromAttachmentSnapshot(
+                                    text: ns.substring(to: start),
+                                    namesByOffset: snap.namesByOffset.filter { $0.key < start }
+                                )
+                                let suffix = ComposerDraft.fromAttachmentSnapshot(
+                                    text: ns.substring(from: endExclusive),
+                                    namesByOffset: Dictionary(uniqueKeysWithValues: snap.namesByOffset.compactMap { k, v in
+                                        k >= endExclusive ? (k - endExclusive, v) : nil
+                                    })
+                                )
+                                let next = ComposerDraft(parts: prefix.parts + [.text("@drive:")] + suffix.parts)
+                                draftState.setDraft(next, cursor: start + 7)
+                                store.composerDraft = next
+                            } else {
+                                let res = draftState.draft.insertingText("@drive:", atAttachmentCursor: draftState.cursorOffset)
+                                draftState.setDraft(res.draft, cursor: res.cursor)
+                                store.composerDraft = res.draft
+                            }
                             draftState.isMentionPopupDismissed = false
                         } else {
                             draftState.isMentionPopupDismissed = true

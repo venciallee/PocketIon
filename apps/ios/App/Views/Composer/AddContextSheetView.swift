@@ -243,12 +243,20 @@ public struct AddContextSheetView: View {
 
     /// Opens nothing, so it has no arrow. A check says that it is in the message already.
     private var browserRow: some View {
-        let isAdded = store.composerWorkflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines) == Self.browserCommand
+        let activeDraft = isNewConversationContext ? store.homeDraft : store.composerDraft
+        let isAdded = activeDraft.names.contains {
+            $0.copyToken.caseInsensitiveCompare(Self.browserCommand) == .orderedSame
+        }
         return Button {
             if let onActivateBrowserWorkflow {
                 onActivateBrowserWorkflow()
             } else {
-                store.composerWorkflowCommand = Self.browserCommand
+                let ref = ComposerNameRef.command(label: Self.browserCommand)
+                if isNewConversationContext {
+                    store.homeDraft = store.homeDraft.insertingFromSheet(ref, atAttachmentCursor: nil, wasTouched: false).draft
+                } else {
+                    store.composerDraft = store.composerDraft.insertingFromSheet(ref, atAttachmentCursor: nil, wasTouched: false).draft
+                }
                 close()
             }
         } label: {

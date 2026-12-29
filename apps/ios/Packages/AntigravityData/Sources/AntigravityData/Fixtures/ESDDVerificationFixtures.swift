@@ -1019,15 +1019,19 @@ extension AntigravitySessionStore {
             partnerFiveHourResetLabel: "2h 47m"
         )
         store.connectionStatusText = "Demo Sandbox · Offline ESDD Fixtures"
-        store.composerAttachments = [
-            ComposerAttachmentChip(
-                id: "chip-ratelimit",
-                kind: .fileMention,
-                label: "@ratelimit.go",
-                targetUri: "file:///Users/dev/code/ledger-svc/internal/middleware/ratelimit.go"
-            )
-        ]
-        store.composerDraftText = "Use 1000/s instead — staging is smaller than prod."
+        store.composerAttachments = []
+        store.composerDraft = ComposerDraft(parts: [
+            .text("Use 1000/s in "),
+            .name(
+                ComposerNameRef(
+                    kind: .file,
+                    label: "ratelimit.go",
+                    address: "file:///Users/dev/code/ledger-svc/internal/middleware/ratelimit.go",
+                    scopeKind: .file
+                )
+            ),
+            .text(" instead, staging is smaller than prod."),
+        ])
         return store
     }
 }

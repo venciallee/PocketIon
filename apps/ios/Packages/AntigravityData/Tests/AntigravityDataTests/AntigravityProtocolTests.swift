@@ -2167,8 +2167,8 @@ final class AntigravityProtocolTests: XCTestCase {
         XCTAssertEqual(store.activeRoute, .cascadeChat(""))
         XCTAssertFalse(store.isCascadeStreaming)
         XCTAssertTrue(store.activeSteps.isEmpty)
-        XCTAssertEqual(store.composerWorkflowCommand, "/automation")
-        XCTAssertEqual(store.composerDraftText, AntigravitySessionStore.defaultAutomationGuidedPrompt)
+        XCTAssertEqual(store.composerDraft.names.map(\.label), ["/automation"])
+        XCTAssertEqual(store.composerDraftText, "/automation \(AntigravitySessionStore.defaultAutomationGuidedPrompt)")
         XCTAssertTrue(store.canSendCurrentDraft)
 
         let draft = try XCTUnwrap(store.pendingDraftConversation)
@@ -2179,7 +2179,7 @@ final class AntigravityProtocolTests: XCTestCase {
         // 2. Navigating back before sending discards the draft cleanly with zero orphan conversations
         store.discardPendingDraftConversation()
         XCTAssertNil(store.pendingDraftConversation)
-        XCTAssertNil(store.composerWorkflowCommand)
+        XCTAssertTrue(store.composerDraft.isEmpty)
         XCTAssertEqual(store.composerDraftText, "")
         XCTAssertEqual(store.summaries.count, initialSummaryCount)
 
@@ -2187,15 +2187,15 @@ final class AntigravityProtocolTests: XCTestCase {
         //    and materializes the conversation only when the user taps Send.
         store.createAutomationWithAgent(prompt: "/automation Summarize open PRs every weekday at 9am")
         XCTAssertEqual(store.summaries.count, initialSummaryCount)
-        XCTAssertEqual(store.composerWorkflowCommand, "/automation")
-        XCTAssertEqual(store.composerDraftText, "Summarize open PRs every weekday at 9am")
+        XCTAssertEqual(store.composerDraft.names.map(\.label), ["/automation"])
+        XCTAssertEqual(store.composerDraftText, "/automation Summarize open PRs every weekday at 9am")
 
         store.updatePendingDraftProject("ledger-svc")
         XCTAssertEqual(store.pendingDraftConversation?.projectSlug, "ledger-svc")
 
         store.sendCurrentDraft()
         XCTAssertNil(store.pendingDraftConversation)
-        XCTAssertNil(store.composerWorkflowCommand)
+        XCTAssertTrue(store.composerDraft.isEmpty)
         XCTAssertEqual(store.composerDraftText, "")
         XCTAssertEqual(store.summaries.count, initialSummaryCount + 1)
         XCTAssertFalse(store.activeCascadeId.isEmpty)

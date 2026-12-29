@@ -65,6 +65,8 @@ import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeSummary
+import dev.antigravity.shared.model.ComposerDraft
+import dev.antigravity.shared.model.ComposerNameRef
 import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.ContextCandidateCategory
 import dev.antigravity.shared.model.MentionContextEngine
@@ -106,6 +108,7 @@ fun AddContextSheetScreen(
     isNewConversationContext: Boolean = false,
     workspaceUriOverride: String? = null,
     instanceUuidOverride: String? = null,
+    onInsertInlineNames: ((List<ComposerNameRef>) -> Unit)? = null,
     onTriggerMentions: ((String) -> Unit)? = null,
     onTriggerActions: (() -> Unit)? = null,
     onActivateBrowserWorkflow: (() -> Unit)? = null,
@@ -125,7 +128,14 @@ fun AddContextSheetScreen(
     val conversation = remember(sync.summaries, activeCascadeId, isNewConversationContext) {
         if (isNewConversationContext) null else sync.summaries.firstOrNull { it.cascadeId == activeCascadeId }
     }
-    val place = rememberAddContextPlace(coordinator, conversation, workspaceUriOverride, isCloudSessionOverride, instanceUuidOverride)
+    val place = rememberAddContextPlace(
+        coordinator = coordinator,
+        conversation = conversation,
+        workspaceUriOverride = workspaceUriOverride,
+        isCloudOverride = isCloudSessionOverride,
+        instanceUuidOverride = instanceUuidOverride,
+        isNewConversation = isNewConversationContext,
+    )
     val permissionTarget = PermissionTarget(
         isRemote = place.isCloud,
         isGlobal = isNewConversationContext,
@@ -149,6 +159,7 @@ fun AddContextSheetScreen(
     }
     val actions = AddContextActions(
         coordinator = coordinator,
+        isNewConversation = isNewConversationContext,
         onDismiss = onDismiss,
         onTriggerMentions = onTriggerMentions,
         onTriggerActions = onTriggerActions,
@@ -174,6 +185,7 @@ fun AddContextSheetScreen(
                             coordinator = coordinator,
                             place = place,
                             category = opened.category,
+                            onInsertInlineNames = onInsertInlineNames,
                             onBack = { page = null },
                             onDismiss = onDismiss,
                         )
@@ -221,6 +233,7 @@ private fun rememberAddContextPlace(
     workspaceUriOverride: String?,
     isCloudOverride: Boolean?,
     instanceUuidOverride: String?,
+    isNewConversation: Boolean = false,
 ): AddContextPlace {
     val workspace by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
     val connection by coordinator.connectionState.collectAsStateWithLifecycle()
@@ -249,6 +262,7 @@ private fun rememberAddContextPlace(
             connection.isLocalHostOnline(instanceUuid ?: connection.activeHost?.instanceId.orEmpty(), computer),
         project = workspace.projects.firstOrNull { it.workspaceUri == workspaceUri && !it.isNoProject }?.name
             ?: workspaceUri.takeIf { it.isNotBlank() }?.let(RemoteFolderPathUtils::basename).orEmpty(),
+        isNewConversation = isNewConversation,
     )
 }
 
@@ -323,6 +337,7 @@ private data class AddContextRow(
 /** What a tap does. Without a callback the message's own draft is changed. */
 private class AddContextActions(
     private val coordinator: AntigravityCoreCoordinator,
+    private val isNewConversation: Boolean,
     private val onDismiss: () -> Unit,
     private val onTriggerMentions: ((String) -> Unit)?,
     private val onTriggerActions: (() -> Unit)?,
@@ -349,8 +364,11 @@ private class AddContextActions(
         if (onTriggerActions != null) {
             onTriggerActions.invoke()
         } else {
-            MentionContextEngine.prepareSlashTriggerDraft(coordinator.chatState.value.draftInputText)
-                ?.let(coordinator.chatStore::setDraftInputText)
+            val base = if (isNewConversation) coordinator.chatState.value.homeDraft else coordinator.chatState.value.draft
+            val snap = base.toInlineTextSnapshot()
+            val needsSpace = snap.text.isNotEmpty() && !snap.text.last().isWhitespace()
+            val res = ComposerDraft.insertingTextInInlineText(snap, snap.text.length, if (needsSpace) " /" else "/")
+            if (isNewConversation) coordinator.chatStore.setHomeDraft(res.draft) else coordinator.chatStore.setDraft(res.draft)
         }
         onDismiss()
     }
@@ -359,7 +377,16 @@ private class AddContextActions(
         if (onActivateBrowserWorkflow != null) {
             onActivateBrowserWorkflow.invoke()
         } else {
-            coordinator.chatStore.setComposerWorkflowCommand(BROWSER_COMMAND)
+            val ref = ComposerNameRef.fromCommandToken(BROWSER_COMMAND, coordinator.knownCommands())
+                ?: ComposerNameRef(
+                    kind = dev.antigravity.shared.model.PromptCapsuleKind.SLASH_COMMAND,
+                    label = BROWSER_COMMAND,
+                    address = "browser",
+                    scopeKind = dev.antigravity.shared.model.ContextScopeKind.SLASH_COMMAND,
+                )
+            val base = if (isNewConversation) coordinator.chatState.value.homeDraft else coordinator.chatState.value.draft
+            val res = ComposerDraft.insertingFromSheetInInlineText(base.toInlineTextSnapshot(), null, false, ref)
+            if (isNewConversation) coordinator.chatStore.setHomeDraft(res.draft) else coordinator.chatStore.setDraft(res.draft)
         }
         onDismiss()
     }
@@ -368,8 +395,11 @@ private class AddContextActions(
         if (onTriggerMentions != null) {
             onTriggerMentions.invoke(token)
         } else {
-            val draft = coordinator.chatState.value.draftInputText
-            coordinator.chatStore.setDraftInputText(MentionContextEngine.appendMentionTrigger(draft, token = token))
+            val base = if (isNewConversation) coordinator.chatState.value.homeDraft else coordinator.chatState.value.draft
+            val snap = base.toInlineTextSnapshot()
+            val needsSpace = snap.text.isNotEmpty() && !snap.text.last().isWhitespace()
+            val res = ComposerDraft.insertingTextInInlineText(snap, snap.text.length, (if (needsSpace) " " else "") + token)
+            if (isNewConversation) coordinator.chatStore.setHomeDraft(res.draft) else coordinator.chatStore.setDraft(res.draft)
         }
         onDismiss()
     }
@@ -387,10 +417,16 @@ private fun rememberAddContextRows(
     val hasDrive = remember(settings.customizations.plugins) {
         MentionContextEngine.hasGoogleDrivePluginEnabled(settings.customizations.plugins)
     }
-    val isBrowserAdded by remember(coordinator) {
-        coordinator.chatState.map { it.composerWorkflowCommand?.trim() == BROWSER_COMMAND }.distinctUntilChanged()
+    val isBrowserAdded by remember(coordinator, place.isNewConversation) {
+        coordinator.chatState.map { state ->
+            val targetDraft = if (place.isNewConversation) state.homeDraft else state.draft
+            targetDraft.names.any { it.copyToken.equals(BROWSER_COMMAND, ignoreCase = true) }
+        }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(
-        initialValue = remember(coordinator) { coordinator.chatState.value.composerWorkflowCommand?.trim() == BROWSER_COMMAND },
+        initialValue = remember(coordinator, place.isNewConversation) {
+            val targetDraft = if (place.isNewConversation) coordinator.chatState.value.homeDraft else coordinator.chatState.value.draft
+            targetDraft.names.any { it.copyToken.equals(BROWSER_COMMAND, ignoreCase = true) }
+        },
     )
     return buildList {
         if (coordinator.isVerificationMode || !place.isCloud) {

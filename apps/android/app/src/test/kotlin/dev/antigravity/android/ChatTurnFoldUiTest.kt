@@ -288,7 +288,7 @@ class ChatTurnFoldUiTest {
     fun aReaderWhoScrolledUpKeepsWhatTheySee() {
         val coordinator = open(earlier + work + answer, isRunning = true)
         composeRule.onNodeWithTag("chat-steps-list").performTouchInput {
-            swipeDown(startY = height * 0.3f, endY = height * 0.5f, durationMillis = 400)
+            swipeDown(startY = height * 0.35f, endY = height * 0.50f, durationMillis = 400)
         }
         settle()
         val before = top("Looking at the lock order.")

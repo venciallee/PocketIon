@@ -1,13 +1,13 @@
 package dev.antigravity.shared.domain
 
 import dev.antigravity.shared.model.ComposerAttachmentChip
-import dev.antigravity.shared.model.ComposerBoxText
+import dev.antigravity.shared.model.ComposerDraft
 import dev.antigravity.shared.model.KnownCommands
 import dev.antigravity.shared.model.MissingSkill
 
 /**
- * What you typed is never lost: a message that could not be sent stands in the list with Retry, and its words and
- * files are back in the composer. Both are the same message, so sending either one takes the other away.
+ * What you typed is never lost: a message that could not be sent stands in the list with Retry, and its words, names
+ * and files are back in the composer. Both are the same message, so sending either one takes the other away.
  */
 internal class RefusedMessageInComposer(
     private val chatStore: CascadeChatDomainStore,
@@ -17,30 +17,45 @@ internal class RefusedMessageInComposer(
 ) {
     /** The message as it was refused, when exactly its words and files are what would be sent now. */
     fun matching(cascadeId: String, text: String, attachments: List<ComposerAttachmentChip>): FailedSendRequest? =
-        refused(cascadeId)?.takeIf { it.composerText == text.trim() && it.attachments == attachments }
+        refused(cascadeId)?.takeIf { failed ->
+            val (expectedDraft, expectedAbove) = restoredFrom(failed)
+            val expectedText = expectedDraft.plainText.trim()
+            val normalizedText = text.trim()
+            (normalizedText == failed.composerText || normalizedText == expectedText) &&
+                expectedAbove == attachments.filter { c -> c.isAboveTextAttachment }
+        }
 
     /** Whether the composer of [cascadeId] holds the refused message as it was. */
     fun isUnchanged(cascadeId: String): Boolean {
-        if (chatStore.isDraftOpen(cascadeId) && !chatStore.state.value.composerWorkflowCommand.isNullOrBlank()) return false
         return matching(cascadeId, chatStore.draftText(cascadeId), attachments(cascadeId)) != null
     }
 
     fun putBack(cascadeId: String) {
         val refused = refused(cascadeId) ?: return
         val isOpen = chatStore.isDraftOpen(cascadeId)
+        val (restored, above) = restoredFrom(refused)
         // Only the open conversation has files in its composer. Words without their files would be another message.
-        if (!isOpen && refused.attachments.isNotEmpty()) return
+        if (!isOpen && above.isNotEmpty()) return
         if (!isEmpty(cascadeId, isOpen)) return
+        chatStore.setDraft(cascadeId, restored)
+        if (isOpen) workspaceStore.setComposerChips(above)
+    }
+
+    private fun restoredFrom(refused: FailedSendRequest): Pair<ComposerDraft, List<ComposerAttachmentChip>> {
+        val aboveOnly = refused.attachments.filter { it.isAboveTextAttachment }
+        if (refused.draftParts.isNotEmpty()) {
+            return ComposerDraft.of(refused.draftParts) to aboveOnly
+        }
         val known = knownCommands().including(MissingSkill.nameIn(refused.errorMessage))
-        val box = ComposerBoxText(picked = emptyList(), text = "").restoring(refused.composerText, known)
-        chatStore.setPickedCommands(cascadeId, box.picked)
-        // A chip is followed by a blank, also when nothing comes after it.
-        chatStore.setDraftText(cascadeId, if (box.text.isEmpty()) box.draft() else refused.composerText)
-        if (isOpen) workspaceStore.setComposerChips(refused.attachments)
+        return ComposerDraft.EMPTY.restoring(
+            message = refused.composerText,
+            attachments = refused.attachments,
+            known = known,
+        )
     }
 
     fun take(cascadeId: String) {
-        chatStore.setDraftText(cascadeId, "")
+        chatStore.setDraft(cascadeId, ComposerDraft.EMPTY)
         if (chatStore.isDraftOpen(cascadeId)) workspaceStore.clearComposerChips()
     }
 
@@ -51,8 +66,7 @@ internal class RefusedMessageInComposer(
         if (chatStore.isDraftOpen(cascadeId)) workspaceStore.state.value.attachedComposerChips else emptyList()
 
     private fun isEmpty(cascadeId: String, isOpen: Boolean): Boolean =
-        chatStore.draftText(cascadeId).isBlank() &&
+        chatStore.draftOf(cascadeId).isBlank &&
             attachments(cascadeId).isEmpty() &&
-            !isEditingQueuedMessage(cascadeId) &&
-            !(isOpen && !chatStore.state.value.composerWorkflowCommand.isNullOrBlank())
+            !isEditingQueuedMessage(cascadeId)
 }

@@ -220,9 +220,10 @@ final class QueuedMessageEditUnsendAndRedirectTests: XCTestCase {
 
     func testUnsendTombstoneLifecycleReeditUnderDraftAndClearOnTurnEnd() async {
         let store = makeStreamingConversationStore()
-        let chip = ComposerAttachmentChip(kind: .fileMention, label: "@README.md", targetUri: "file:///Users/dev/sample-repo/README.md")
+        let photo = ComposerAttachmentChip(kind: .imageScreenshot, label: "photo.png", targetUri: "attachment://photo/photo.png", inlineBase64Data: "AAAA")
+        let mention = ComposerAttachmentChip(kind: .fileMention, label: "@README.md", targetUri: "file:///Users/dev/sample-repo/README.md")
         store.enqueueFollowUpMessage("One")
-        store.enqueueFollowUpMessage("Two", attachments: [chip])
+        store.enqueueFollowUpMessage("Two", attachments: [photo, mention])
         store.enqueueFollowUpMessage("Three")
         let twoId = store.queuedMessages[1].id
         let threeId = store.queuedMessages[2].id
@@ -233,11 +234,12 @@ final class QueuedMessageEditUnsendAndRedirectTests: XCTestCase {
         XCTAssertEqual(store.lastUnsentQueuedMessage?.id, twoId)
         XCTAssertEqual(store.queuedChatSlots().map(\.itemId), [store.queuedMessages[0].id, twoId, threeId])
 
-        // Re-edit appends under existing composer draft (never overwrites) and restores attachments
+        // Re-edit appends under existing composer draft (never overwrites), puts mentions inline and keeps above-text attachments
         store.composerDraftText = "Existing composer draft"
         store.reeditUnsentQueuedMessage(id: twoId)
-        XCTAssertEqual(store.composerDraftText, "Existing composer draft\nTwo")
-        XCTAssertEqual(store.composerAttachments, [chip])
+        XCTAssertEqual(store.composerDraftText, "Existing composer draft\nTwo @README.md")
+        XCTAssertEqual(store.composerDraft.names.map(\.label), ["README.md"])
+        XCTAssertEqual(store.composerAttachments, [photo])
         XCTAssertTrue(store.unsentQueuedMessages.isEmpty)
         XCTAssertNil(store.lastUnsentQueuedMessage)
 

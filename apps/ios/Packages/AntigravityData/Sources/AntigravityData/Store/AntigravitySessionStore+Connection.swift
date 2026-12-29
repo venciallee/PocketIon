@@ -1973,7 +1973,6 @@ extension AntigravitySessionStore {
         isPresentingCloudReauthSheet = false
         shouldClearCookiesOnNextCloudReauth = false
         pendingDraftConversation = nil
-        composerWorkflowCommand = nil
         optimisticActiveUntilByCascadeId.removeAll()
         syncedConfigCascadeIds.removeAll()
         swarmWorkerRoutes.removeAll()
@@ -5041,14 +5040,13 @@ extension AntigravitySessionStore {
         let shouldPreserveActiveComposer = isEditingPendingDraft || (wasAlreadyPaired && isViewingActiveChat)
         if !shouldPreserveActiveComposer {
             pendingDraftConversation = nil
-            composerWorkflowCommand = nil
             // Pictures and files from the phone stay; mentions belong to the computer that was connected before.
-            composerAttachments = composerAttachments.filter { !($0.inlineBase64Data ?? "").isEmpty }
+            composerAttachments = composerAttachments.filter(\.isAboveTextAttachment)
             if !wasAlreadyPaired {
                 hydratePersistedComposerDrafts()
             } else {
                 withSuppressedDraftPersistence {
-                    composerDraftText = savedDraft(forCascadeId: activeCascadeId)
+                    composerDraft = savedDraftObject(forCascadeId: activeCascadeId)
                 }
             }
         }

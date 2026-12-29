@@ -483,26 +483,47 @@ private fun ChatOverlayContent(
                 workspaceUriOverride = summary?.workspaceUri,
                 instanceUuidOverride = summary?.originInstanceUuid,
                 onTriggerMentions = { token ->
-                    val updated = MentionContextEngine.appendMentionTrigger(
-                        coordinator.chatState.value.draftInputText,
-                        token = token,
+                    val base = coordinator.chatState.value.draft
+                    val snap = base.toInlineTextSnapshot()
+                    val needsSpace = snap.text.isNotEmpty() && !snap.text.last().isWhitespace()
+                    val res = dev.antigravity.shared.model.ComposerDraft.insertingTextInInlineText(
+                        snap,
+                        snap.text.length,
+                        (if (needsSpace) " " else "") + token,
                     )
-                    coordinator.chatStore.setDraftInputText(updated)
+                    coordinator.chatStore.setDraft(res.draft)
                     onTriggerChatMention()
                 },
                 onTriggerActions = {
-                    val prepared = MentionContextEngine.prepareSlashTriggerDraft(
-                        coordinator.chatState.value.draftInputText,
+                    val base = coordinator.chatState.value.draft
+                    val snap = base.toInlineTextSnapshot()
+                    val needsSpace = snap.text.isNotEmpty() && !snap.text.last().isWhitespace()
+                    val res = dev.antigravity.shared.model.ComposerDraft.insertingTextInInlineText(
+                        snap,
+                        snap.text.length,
+                        if (needsSpace) " /" else "/",
                     )
-                    if (prepared != null) {
-                        coordinator.chatStore.setDraftInputText(prepared)
-                        onTriggerChatSlash()
-                    } else {
-                        onTriggerChatForceSlash()
-                    }
+                    coordinator.chatStore.setDraft(res.draft)
+                    onTriggerChatSlash()
                 },
                 onActivateBrowserWorkflow = {
-                    coordinator.chatStore.setComposerWorkflowCommand("/browser")
+                    val ref = dev.antigravity.shared.model.ComposerNameRef.fromCommandToken(
+                        "/browser",
+                        coordinator.knownCommands(),
+                    ) ?: dev.antigravity.shared.model.ComposerNameRef(
+                        kind = dev.antigravity.shared.model.PromptCapsuleKind.SLASH_COMMAND,
+                        label = "/browser",
+                        address = "browser",
+                        scopeKind = dev.antigravity.shared.model.ContextScopeKind.SLASH_COMMAND,
+                    )
+                    val base = coordinator.chatState.value.draft
+                    val res = dev.antigravity.shared.model.ComposerDraft.insertingFromSheetInInlineText(
+                        base.toInlineTextSnapshot(),
+                        null,
+                        false,
+                        ref,
+                    )
+                    coordinator.chatStore.setDraft(res.draft)
                 },
                 onOpenDriveSetup = {
                     onDismissKeyboard()

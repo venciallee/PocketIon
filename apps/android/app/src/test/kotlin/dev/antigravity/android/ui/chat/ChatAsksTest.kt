@@ -142,9 +142,9 @@ class ChatAsksTest {
 
     private val file = ComposerAttachmentChip(
         id = "file-1",
-        kind = ComposerAttachmentChip.Kind.FILE_MENTION,
-        label = "ratelimit.go",
-        targetUri = "file:///Users/dev/code/ledger-svc/ratelimit.go",
+        kind = ComposerAttachmentChip.Kind.PDF_DOCUMENT,
+        label = "ratelimit.pdf",
+        targetUri = "attachment://file/file-1/ratelimit.pdf",
     )
 
     private fun bounds(tag: String) = composeRule.onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot()

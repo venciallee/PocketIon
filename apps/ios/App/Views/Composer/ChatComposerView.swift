@@ -41,12 +41,14 @@ public struct ChatComposerView: View {
     public var isHomeComposer: Bool
     public var isHostOffline: Bool
     public var isRemoteSessionOverride: Bool?
-    public var externalDraftText: Binding<String>?
+    public var externalDraft: Binding<ComposerDraft>?
+    public var externalCursorOffset: Binding<Int>?
+    public var externalHasTouched: Binding<Bool>?
     public var presentsInlineSlashPopup: Bool
     public var presentsInlineMentionPopup: Bool
     public var isSendBlocked: Bool
     public var onRequestOpenMentions: ((String) -> Void)?
-    public var onSubmitDraft: ((String) -> Void)?
+    public var onSubmitDraft: ((ComposerDraft) -> Void)?
     public var isWaitingForApproval: Bool?
     public var isWaitingForQuestion: Bool?
     public var hasExistingMessages: Bool?
@@ -58,10 +60,12 @@ public struct ChatComposerView: View {
     public var onSubmitApprovalFeedback: ((String) -> Void)?
     public var onSubmitQuestionAnswer: ((String) -> Void)?
     public var onSelectHighlightedAutocomplete: (() -> Bool)?
-    @FocusState private var isInputFocused: Bool
+    public var onDismissExternalAutocomplete: (() -> Bool)?
+    @State private var isInputFocused: Bool = false
 
-    @State private var attachedChipLabels: [String]
-    @State private var draftMessageText: String
+    @State private var localDraft: ComposerDraft
+    @State private var localCursorOffset: Int = 0
+    @State private var localHasTouched: Bool = false
     @State private var standaloneTopSlashCommand: SlashCommandItem? = nil
     @State private var standaloneTopMentionCandidate: ContextCandidateItem? = nil
     @State private var activeModalSheet: ComposerModalSheet? = nil
@@ -78,7 +82,8 @@ public struct ChatComposerView: View {
     @State private var lastPastedCard: (text: String, at: Date)? = nil
     @State private var voiceManager = VoiceInputManager()
     @State private var voiceRecordingStartedAt: Date? = nil
-    @State private var voiceBaselineDraft: String = ""
+    @State private var voiceBaselineDraft: ComposerDraft = .empty
+    @State private var voiceBaselineCursor: Int = 0
     @State private var isMentionPopupDismissed: Bool = false
     @State private var isStandaloneSlashPopupForced: Bool = false
     @State private var voiceEditHandoffHighlight: Bool = false
@@ -93,12 +98,14 @@ public struct ChatComposerView: View {
         isHomeComposer: Bool = false,
         isHostOffline: Bool = false,
         isRemoteSessionOverride: Bool? = nil,
-        externalDraftText: Binding<String>? = nil,
+        externalDraft: Binding<ComposerDraft>? = nil,
+        externalCursorOffset: Binding<Int>? = nil,
+        externalHasTouched: Binding<Bool>? = nil,
         presentsInlineSlashPopup: Bool = true,
         presentsInlineMentionPopup: Bool = true,
         isSendBlocked: Bool = false,
         onRequestOpenMentions: ((String) -> Void)? = nil,
-        onSubmitDraft: ((String) -> Void)? = nil,
+        onSubmitDraft: ((ComposerDraft) -> Void)? = nil,
         isWaitingForApproval: Bool? = nil,
         isWaitingForQuestion: Bool? = nil,
         hasExistingMessages: Bool? = nil,
@@ -109,14 +116,17 @@ public struct ChatComposerView: View {
         onCancelQueuedEdit: (() -> Void)? = nil,
         onSubmitApprovalFeedback: ((String) -> Void)? = nil,
         onSubmitQuestionAnswer: ((String) -> Void)? = nil,
-        onSelectHighlightedAutocomplete: (() -> Bool)? = nil
+        onSelectHighlightedAutocomplete: (() -> Bool)? = nil,
+        onDismissExternalAutocomplete: (() -> Bool)? = nil
     ) {
         self.store = store
         self.placeholderOverride = placeholderOverride
         self.isHomeComposer = isHomeComposer
         self.isHostOffline = isHostOffline
         self.isRemoteSessionOverride = isRemoteSessionOverride
-        self.externalDraftText = externalDraftText
+        self.externalDraft = externalDraft
+        self.externalCursorOffset = externalCursorOffset
+        self.externalHasTouched = externalHasTouched
         self.presentsInlineSlashPopup = presentsInlineSlashPopup
         self.presentsInlineMentionPopup = presentsInlineMentionPopup
         self.isSendBlocked = isSendBlocked
@@ -133,22 +143,111 @@ public struct ChatComposerView: View {
         self.onSubmitApprovalFeedback = onSubmitApprovalFeedback
         self.onSubmitQuestionAnswer = onSubmitQuestionAnswer
         self.onSelectHighlightedAutocomplete = onSelectHighlightedAutocomplete
-        if isHomeComposer || !store.isVerificationMode || store.hasPairedBackend || store.isLiveBackendConnected {
-            self._attachedChipLabels = State(initialValue: isHomeComposer ? [] : store.composerAttachments.map(\.label))
-            self._draftMessageText = State(initialValue: externalDraftText?.wrappedValue ?? (isHomeComposer ? store.homeDraftText : store.composerDraftText))
+        self.onDismissExternalAutocomplete = onDismissExternalAutocomplete
+        let initialDraft: ComposerDraft
+        if let external = externalDraft?.wrappedValue {
+            initialDraft = external
+        } else if isHomeComposer || !store.isVerificationMode || store.hasPairedBackend || store.isLiveBackendConnected {
+            initialDraft = isHomeComposer ? store.homeDraft : store.composerDraft
         } else {
-            self._attachedChipLabels = State(initialValue: ["@ratelimit.go"])
-            self._draftMessageText = State(initialValue: externalDraftText?.wrappedValue ?? "Use 1000/s instead — staging is smaller than prod.")
+            let ratelimit = ComposerNameRef(
+                kind: .file,
+                label: "ratelimit.go",
+                address: "file:///Users/dev/code/ledger-svc/ratelimit.go",
+                scopeKind: .file
+            )
+            initialDraft = ComposerDraft(parts: [.name(ratelimit), .text(" Use 1000/s instead — staging is smaller than prod.")])
         }
+        self._localDraft = State(initialValue: initialDraft)
+        self._localCursorOffset = State(initialValue: (initialDraft.toAttachmentSnapshot().text as NSString).length)
+    }
+
+    private var currentDraft: ComposerDraft {
+        externalDraft?.wrappedValue ?? localDraft
     }
 
     private var currentDraftText: String {
-        externalDraftText?.wrappedValue ?? draftMessageText
+        currentDraft.plainText
     }
 
-    /// What was picked from the list stands in front of the text as chips.
-    private var box: ComposerBoxText {
-        store.boxText(of: currentDraftText, onHome: isHomeComposer)
+    private var currentCursorOffset: Int {
+        externalCursorOffset?.wrappedValue ?? localCursorOffset
+    }
+
+    private var currentHasTouched: Bool {
+        externalHasTouched?.wrappedValue ?? localHasTouched
+    }
+
+    private var draftBinding: Binding<ComposerDraft> {
+        Binding(
+            get: { currentDraft },
+            set: { setCurrentDraft($0) }
+        )
+    }
+
+    private var cursorOffsetBinding: Binding<Int> {
+        Binding(
+            get: { currentCursorOffset },
+            set: { newVal in
+                if let externalCursorOffset {
+                    if externalCursorOffset.wrappedValue != newVal { externalCursorOffset.wrappedValue = newVal }
+                } else if localCursorOffset != newVal {
+                    localCursorOffset = newVal
+                }
+            }
+        )
+    }
+
+    private var hasTouchedBinding: Binding<Bool> {
+        Binding(
+            get: { currentHasTouched },
+            set: { newVal in
+                if let externalHasTouched {
+                    if externalHasTouched.wrappedValue != newVal { externalHasTouched.wrappedValue = newVal }
+                } else if localHasTouched != newVal {
+                    localHasTouched = newVal
+                }
+            }
+        )
+    }
+
+    /// Above-text attachments only: pictures, video, audio, pasted long text, quotes, phone files.
+    /// Named items (commands, skills, files on the computer, rules, conversations, plugins) live inline in `currentDraft`.
+    private var aboveTextAttachments: [ComposerAttachmentChip] {
+        store.composerAttachments.filter(\.isAboveTextAttachment)
+    }
+
+    private func setCurrentDraft(_ newValue: ComposerDraft, cursor: Int? = nil) {
+        let previous = currentDraft
+        if let externalDraft {
+            if externalDraft.wrappedValue != newValue {
+                externalDraft.wrappedValue = newValue
+            }
+        } else if localDraft != newValue {
+            localDraft = newValue
+        }
+        if let cursor {
+            cursorOffsetBinding.wrappedValue = cursor
+        }
+        if newValue != previous {
+            voiceManager.handleDraftTextChanged(newValue.plainText)
+            if store.isSlashPopupDismissedManually {
+                store.isSlashPopupDismissedManually = false
+            }
+            if isMentionPopupDismissed {
+                isMentionPopupDismissed = false
+            }
+            if isStandaloneSlashPopupForced {
+                isStandaloneSlashPopupForced = false
+            }
+            if externalDraft == nil {
+                if isHomeComposer {
+                    if store.homeDraft != newValue { store.homeDraft = newValue }
+                } else if store.composerDraft != newValue {
+                    store.composerDraft = newValue
+                }
+            }
+        }
     }
 
     private func trySelectHighlightedAutocomplete() -> Bool {
@@ -160,50 +259,25 @@ public struct ChatComposerView: View {
             return true
         }
         if presentsInlineMentionPopup, activeMentionContext != nil, let candidate = standaloneTopMentionCandidate {
-            let chip = MentionAutocompleteEngine.toAttachmentChip(
-                candidate: candidate,
-                workspaceUri: activeMentionWorkspaceUri
-            )
-            withAnimation(AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion)) {
-                if !store.composerAttachments.contains(where: { $0.id == chip.id || $0.label == chip.label }) {
-                    store.composerAttachments.append(chip)
-                }
-                if !attachedChipLabels.contains(chip.label) {
-                    attachedChipLabels.append(chip.label)
-                }
-            }
-            let updated = MentionAutocompleteEngine.applySelection(toDraft: currentDraftText)
-            setCurrentDraftText(updated)
+            handleStandaloneMentionSelection(candidate)
             return true
         }
         return false
     }
 
-    private func setCurrentDraftText(_ newValue: String) {
-        let previous = currentDraftText
-        if let externalDraftText {
-            if externalDraftText.wrappedValue != newValue {
-                externalDraftText.wrappedValue = newValue
-            }
-        } else if draftMessageText != newValue {
-            draftMessageText = newValue
-        }
-        if newValue != previous {
-            voiceManager.handleDraftTextChanged(newValue)
-            if store.isSlashPopupDismissedManually {
-                store.isSlashPopupDismissedManually = false
-            }
-            if isMentionPopupDismissed {
-                isMentionPopupDismissed = false
-            }
-            if isStandaloneSlashPopupForced {
-                isStandaloneSlashPopupForced = false
-            }
+    private func handleStandaloneMentionSelection(_ candidate: ContextCandidateItem) {
+        let ref = ComposerNameRef.fromMentionCandidate(candidate, workspaceUri: activeMentionWorkspaceUri)
+        if case .mention(_, let start, let endExclusive) = currentDraft.activeTrigger(atAttachmentCursor: currentCursorOffset) {
+            let res = currentDraft.picking(ref, replacingAttachmentRange: start, endExclusive: endExclusive)
+            setCurrentDraft(res.draft, cursor: res.cursor)
+        } else {
+            let res = currentDraft.insertingFromSheet(ref, atAttachmentCursor: currentCursorOffset, wasTouched: currentHasTouched)
+            setCurrentDraft(res.draft, cursor: res.cursor)
         }
     }
 
     private func addPastedTextCard(_ text: String) {
-        // TextField can report one paste twice in a row; the repeat must not add a second card.
+        // Guard against duplicate paste events for the same text.
         let now = Date()
         if let last = lastPastedCard, last.text == text, now.timeIntervalSince(last.at) < 0.5 { return }
         lastPastedCard = (text, now)
@@ -214,9 +288,6 @@ public struct ChatComposerView: View {
                 : .spring(response: 0.35, dampingFraction: 0.86)
         ) {
             store.composerAttachments.append(chip)
-            if !attachedChipLabels.contains(chip.label) {
-                attachedChipLabels.append(chip.label)
-            }
         }
     }
 
@@ -249,9 +320,16 @@ public struct ChatComposerView: View {
         return joined.isEmpty ? nil : joined
     }
 
+    private var activeTrigger: ActiveComposerTrigger? {
+        currentDraft.activeTrigger(atAttachmentCursor: currentCursorOffset)
+    }
+
     private var activeMentionContext: MentionMatchContext? {
         guard presentsInlineMentionPopup, !isMentionPopupDismissed, !isInlineSlashPopupVisible else { return nil }
-        return MentionAutocompleteEngine.activeMentionContext(in: currentDraftText)
+        if case .mention(let query, _, _) = activeTrigger {
+            return MentionMatchContext(query: query, tokenStartIndex: query.startIndex)
+        }
+        return nil
     }
 
     private var activeMentionWorkspaceUri: String {
@@ -290,14 +368,17 @@ public struct ChatComposerView: View {
     private var activeSlashCommands: [SlashCommandItem] {
         guard presentsInlineSlashPopup, !store.isSlashPopupDismissedManually else { return [] }
         if isStandaloneSlashPopupForced {
+            let prefix = localDraft.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
             return store.filteredSlashCommands(
-                for: "/",
+                for: prefix.isEmpty ? "/" : "\(prefix) /",
                 isRemoteOverride: resolvedIsRemoteSession,
                 isNewConversation: isHomeComposer
             )
         }
+        guard case .slash(_, _, let endExclusive) = activeTrigger else { return [] }
+        let filterDraft = localDraft.copyText(forAttachmentRange: 0, endExclusive: endExclusive)
         return store.filteredSlashCommands(
-            for: currentDraftText,
+            for: filterDraft,
             isRemoteOverride: resolvedIsRemoteSession,
             isNewConversation: isHomeComposer
         )
@@ -312,7 +393,11 @@ public struct ChatComposerView: View {
     /// The letters after the `/`. The list stays as long as a command is being typed, also when nothing matches.
     private var typedSlashQuery: String? {
         guard presentsInlineSlashPopup, !store.isSlashPopupDismissedManually else { return nil }
-        return isStandaloneSlashPopupForced ? "" : SlashCommandItem.typedQuery(in: currentDraftText)
+        if isStandaloneSlashPopupForced { return "" }
+        if case .slash(let query, _, _) = activeTrigger {
+            return query
+        }
+        return nil
     }
 
     private var isInlineSlashPopupVisible: Bool { typedSlashQuery != nil }
@@ -366,18 +451,11 @@ public struct ChatComposerView: View {
     }
 
     private var canSendDraft: Bool {
-        let hasText = !currentDraftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let hasAttachments = !attachedChipLabels.isEmpty || !store.composerAttachments.isEmpty
-        let hasWorkflow = !(store.composerWorkflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        return hasText || hasAttachments || hasWorkflow
+        !currentDraft.isBlank || !aboveTextAttachments.isEmpty || !store.composerAttachments.isEmpty
     }
 
-    private var hasAttachmentsOrWorkflow: Bool {
-        !attachedChipLabels.isEmpty
-            || !store.composerAttachments.isEmpty
-            || isImportingMedia
-            || !box.picked.isEmpty
-            || !(store.composerWorkflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    private var hasAboveTextRow: Bool {
+        !aboveTextAttachments.isEmpty || isImportingMedia
     }
 
     private var trailingActionMode: PocketIonComposerActionMode {
@@ -410,8 +488,8 @@ public struct ChatComposerView: View {
         }
         return ComposerModelChipFormatting.isComposerExpanded(
             isInputFocused: isInputFocused,
-            draftText: currentDraftText,
-            hasAttachmentsOrWorkflow: hasAttachmentsOrWorkflow,
+            draftText: currentDraft.isEmpty ? "" : (currentDraftText.isEmpty ? "x" : currentDraftText),
+            hasAttachmentsOrWorkflow: hasAboveTextRow || currentDraft.hasNames,
             isVoiceActive: voiceManager.isVoiceSessionUIActive
         )
     }
@@ -531,28 +609,29 @@ public struct ChatComposerView: View {
                     language: lang,
                     maxHeight: 360,
                     onSelectCandidate: { candidate in
-                        let chip = MentionAutocompleteEngine.toAttachmentChip(
-                            candidate: candidate,
-                            workspaceUri: activeMentionWorkspaceUri
-                        )
-                        withAnimation(AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion)) {
-                            if !store.composerAttachments.contains(where: { $0.id == chip.id || $0.label == chip.label }) {
-                                store.composerAttachments.append(chip)
-                            }
-                            if !attachedChipLabels.contains(chip.label) {
-                                attachedChipLabels.append(chip.label)
-                            }
-                        }
-                        let updated = MentionAutocompleteEngine.applySelection(toDraft: currentDraftText)
-                        setCurrentDraftText(updated)
+                        handleStandaloneMentionSelection(candidate)
                     },
                     onSelectGoogleDrive: {
                         if MentionAutocompleteEngine.hasGoogleDrivePluginEnabled(in: store.customizations.plugins) {
-                            let updated = MentionAutocompleteEngine.appendMentionTrigger(
-                                toDraft: MentionAutocompleteEngine.applySelection(toDraft: currentDraftText),
-                                token: "@drive:"
-                            )
-                            setCurrentDraftText(updated)
+                            if case .mention(_, let start, let endExclusive) = currentDraft.activeTrigger(atAttachmentCursor: currentCursorOffset) {
+                                let snap = currentDraft.toAttachmentSnapshot()
+                                let ns = snap.text as NSString
+                                let prefix = ComposerDraft.fromAttachmentSnapshot(
+                                    text: ns.substring(to: start),
+                                    namesByOffset: snap.namesByOffset.filter { $0.key < start }
+                                )
+                                let suffix = ComposerDraft.fromAttachmentSnapshot(
+                                    text: ns.substring(from: endExclusive),
+                                    namesByOffset: Dictionary(uniqueKeysWithValues: snap.namesByOffset.compactMap { k, v in
+                                        k >= endExclusive ? (k - endExclusive, v) : nil
+                                    })
+                                )
+                                let next = ComposerDraft(parts: prefix.parts + [.text("@drive:")] + suffix.parts)
+                                setCurrentDraft(next, cursor: start + 7)
+                            } else {
+                                let res = currentDraft.insertingText("@drive:", atAttachmentCursor: currentCursorOffset)
+                                setCurrentDraft(res.draft, cursor: res.cursor)
+                            }
                         } else {
                             isMentionPopupDismissed = true
                             dismissComposerKeyboard()
@@ -585,18 +664,15 @@ public struct ChatComposerView: View {
         .onAppear {
             let isLiveSurface = !store.isVerificationMode || store.hasPairedBackend || store.isLiveBackendConnected
             if isHomeComposer {
-                if currentDraftText != store.homeDraftText {
-                    setCurrentDraftText(store.homeDraftText)
+                if currentDraft != store.homeDraft {
+                    setCurrentDraft(store.homeDraft, cursor: (store.homeDraft.toAttachmentSnapshot().text as NSString).length)
                 }
             } else if isLiveSurface {
-                if currentDraftText != store.composerDraftText {
-                    setCurrentDraftText(store.composerDraftText)
+                if currentDraft != store.composerDraft {
+                    setCurrentDraft(store.composerDraft, cursor: (store.composerDraft.toAttachmentSnapshot().text as NSString).length)
                 }
-            } else if !store.composerDraftText.isEmpty && currentDraftText.isEmpty {
-                setCurrentDraftText(store.composerDraftText)
-            }
-            if !store.composerAttachments.isEmpty {
-                attachedChipLabels = store.composerAttachments.map(\.label)
+            } else if !store.composerDraft.isEmpty && currentDraft.isEmpty {
+                setCurrentDraft(store.composerDraft, cursor: (store.composerDraft.toAttachmentSnapshot().text as NSString).length)
             }
         }
         .onChange(of: isEditingQueuedMessage) { _, editingNow in
@@ -607,38 +683,38 @@ public struct ChatComposerView: View {
         .onChange(of: voiceManager.isVoiceSessionUIActive) { _, isActive in
             if isActive {
                 voiceRecordingStartedAt = Date()
-                voiceBaselineDraft = currentDraftText
+                voiceBaselineDraft = currentDraft
+                voiceBaselineCursor = currentCursorOffset
             } else {
                 voiceRecordingStartedAt = nil
-                voiceBaselineDraft = ""
+                voiceBaselineDraft = .empty
+                voiceBaselineCursor = 0
             }
         }
         .onChange(of: store.activeCascadeId) { _, _ in
             if !isHomeComposer {
                 voiceManager.stopRecording()
+                hasTouchedBinding.wrappedValue = false
             }
         }
-        .onChange(of: store.homeDraftText) { _, newValue in
-            guard externalDraftText == nil else { return }
-            if isHomeComposer && draftMessageText != newValue {
-                draftMessageText = newValue
+        .onChange(of: store.homeDraft) { _, newValue in
+            guard externalDraft == nil else { return }
+            if isHomeComposer && localDraft != newValue {
+                localDraft = newValue
+                localCursorOffset = (newValue.toAttachmentSnapshot().text as NSString).length
             }
         }
-        .onChange(of: store.composerDraftText) { _, newValue in
-            guard externalDraftText == nil else { return }
-            if !isHomeComposer && draftMessageText != newValue {
-                draftMessageText = newValue
+        .onChange(of: store.composerDraft) { _, newValue in
+            guard externalDraft == nil else { return }
+            if !isHomeComposer && localDraft != newValue {
+                localDraft = newValue
+                localCursorOffset = (newValue.toAttachmentSnapshot().text as NSString).length
             }
         }
         .onChange(of: store.sharedFilesFailure, initial: true) { _, failure in
             guard isHomeComposer, let failure else { return }
             mediaErrorMessage = lang.t(failure.textEn, failure.textZh)
             store.sharedFilesFailure = nil
-        }
-        .onChange(of: store.composerAttachments.map(\.id)) { _, _ in
-            if !store.composerAttachments.isEmpty || !store.isVerificationMode || isHomeComposer {
-                attachedChipLabels = store.composerAttachments.map(\.label)
-            }
         }
         .onChange(of: selectedPhotoItems) { _, newItems in
             guard !newItems.isEmpty else { return }
@@ -767,13 +843,24 @@ public struct ChatComposerView: View {
                     workspaceUri: activeMentionWorkspaceUri,
                     instanceUuidOverride: activeMentionInstanceUuidOverride,
                     onAttachChips: { chips in
+                        var workingDraft = currentDraft
+                        var workingCursor = currentCursorOffset
+                        let touched = currentHasTouched
                         for chip in chips {
-                            if !store.composerAttachments.contains(where: { $0.id == chip.id || $0.label == chip.label }) {
+                            if let ref = ComposerNameRef.fromAttachmentChip(chip, known: store.knownCommands) {
+                                let res = workingDraft.insertingFromSheet(
+                                    ref,
+                                    atAttachmentCursor: workingCursor,
+                                    wasTouched: touched
+                                )
+                                workingDraft = res.draft
+                                workingCursor = res.cursor
+                            } else if !store.composerAttachments.contains(where: { $0.id == chip.id || $0.label == chip.label }) {
                                 store.composerAttachments.append(chip)
                             }
-                            if !attachedChipLabels.contains(chip.label) {
-                                attachedChipLabels.append(chip.label)
-                            }
+                        }
+                        if workingDraft != currentDraft {
+                            setCurrentDraft(workingDraft, cursor: workingCursor)
                         }
                     },
                     onPickPhotos: {
@@ -795,7 +882,13 @@ public struct ChatComposerView: View {
                         activeModalSheet = nil
                     },
                     onActivateBrowserWorkflow: {
-                        store.composerWorkflowCommand = "/browser"
+                        let ref = ComposerNameRef.command(label: "/browser")
+                        let res = currentDraft.insertingFromSheet(
+                            ref,
+                            atAttachmentCursor: currentCursorOffset,
+                            wasTouched: currentHasTouched
+                        )
+                        setCurrentDraft(res.draft, cursor: res.cursor)
                         activeModalSheet = nil
                     },
                     onDismiss: {
@@ -829,11 +922,11 @@ public struct ChatComposerView: View {
                     environment: GitHubFeedbackService.currentEnvironmentSnapshot(for: store),
                     language: lang,
                     onCompleted: { outcome in
-                        setCurrentDraftText("")
+                        setCurrentDraft(.empty, cursor: 0)
                         if isHomeComposer {
-                            store.homeDraftText = ""
+                            store.homeDraft = .empty
                         } else {
-                            store.composerDraftText = ""
+                            store.composerDraft = .empty
                         }
                         switch outcome {
                         case .posted(let issue):
@@ -863,9 +956,8 @@ public struct ChatComposerView: View {
         let isVoiceActive: Bool
         let attachmentCount: Int
         let isImportingMedia: Bool
-        let commands: [String]
         let errors: [String]
-        let draft: String
+        let draft: ComposerDraft
     }
 
     private var errorLines: [String] {
@@ -878,11 +970,10 @@ public struct ChatComposerView: View {
     private func boxContents(isVoiceActive: Bool) -> BoxContents {
         BoxContents(
             isVoiceActive: isVoiceActive,
-            attachmentCount: max(store.composerAttachments.count, attachedChipLabels.count),
+            attachmentCount: aboveTextAttachments.count,
             isImportingMedia: isImportingMedia,
-            commands: commands,
             errors: errorLines,
-            draft: currentDraftText
+            draft: currentDraft
         )
     }
 
@@ -937,8 +1028,8 @@ public struct ChatComposerView: View {
                     )
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                 }
-                if hasAttachmentsOrWorkflow && !isVoiceActive {
-                    addedThings
+                if hasAboveTextRow && !isVoiceActive {
+                    aboveTextRow
                         // As far from the top of the box as from its side.
                         .padding(
                             .top,
@@ -964,45 +1055,13 @@ public struct ChatComposerView: View {
         }
     }
 
-    /// The commands in front of the message, first the one that was picked from the menu of the `+`.
-    private var commands: [String] {
-        let picked = box.picked
-        guard let first = PromptCapsule.ofCommand(store.composerWorkflowCommand)?.rawToken else { return picked }
-        return [first] + picked.filter { $0.lowercased() != first.lowercased() }
-    }
-
-    private func removeCommand(_ command: String) {
-        let draft = box.draftWithout(command)
-        if PromptCapsule.ofCommand(store.composerWorkflowCommand)?.rawToken == command {
-            store.composerWorkflowCommand = nil
-        }
-        setCurrentDraftText(draft)
-    }
-
-    /// The commands of the message and everything that was added to it.
-    private var addedThings: some View {
-        let legacyLabels = attachedChipLabels.filter { label in
-            !store.composerAttachments.contains(where: { $0.label == label })
-        }
-        let shown = commands
-        let count = shown.count + store.composerAttachments.count + legacyLabels.count + (isImportingMedia ? 1 : 0)
+    /// Pictures, pasted long text, audio/video, and files from this phone above the text.
+    private var aboveTextRow: some View {
+        let chips = aboveTextAttachments
+        let count = chips.count + (isImportingMedia ? 1 : 0)
         return ComposerChipLines(count: count) {
-            ForEach(shown, id: \.self) { command in
-                if let capsule = PromptCapsule.ofCommand(command, known: store.knownCommands) {
-                    PromptCapsulePillView(capsule: capsule, identifier: "composer-workflow-chip") {
-                        withAnimation(AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion)) {
-                            removeCommand(command)
-                        }
-                    }
-                    .transition(chipTransition)
-                }
-            }
-            ForEach(store.composerAttachments) { chip in
+            ForEach(chips) { chip in
                 attachmentChipView(for: chip)
-                    .transition(chipTransition)
-            }
-            ForEach(legacyLabels, id: \.self) { label in
-                attachmentChipView(for: label)
                     .transition(chipTransition)
             }
             if isImportingMedia {
@@ -1015,7 +1074,7 @@ public struct ChatComposerView: View {
         }
         .animation(
             AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion),
-            value: shown + store.composerAttachments.map(\.id) + attachedChipLabels
+            value: chips.map(\.id)
         )
     }
 
@@ -1063,8 +1122,8 @@ public struct ChatComposerView: View {
     /// The one text field, in every state: it keeps the keyboard, so it must never leave the view tree.
     private func composerInputLine(expanded: Bool, isVoiceActive: Bool) -> some View {
         ZStack(alignment: .leading) {
-            if isTextLarge && box.text.isEmpty && !isVoiceActive {
-                largePlaceholder
+            if currentDraft.isEmpty && !isVoiceActive {
+                placeholderView
                     .padding(.vertical, PocketIonSpacing.s4)
             }
             composerTextField
@@ -1077,15 +1136,6 @@ public struct ChatComposerView: View {
                 )
                 .opacity(isVoiceActive ? 0.0 : 1.0)
                 .allowsHitTesting(!isVoiceActive)
-                .accessibilityIdentifier(PocketIonAccessibilityID.Composer.textInput)
-                #if canImport(UIKit)
-                // After the identifier: only the field may have it, or a test finds this view first.
-                .background(
-                    TypedTokenColor(text: box.text, known: store.knownCommands)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                )
-                #endif
 
             if isVoiceActive {
                 voiceLiveTranscriptRow
@@ -1110,84 +1160,81 @@ public struct ChatComposerView: View {
         }
     }
 
-    /// The field's own placeholder stays on one line and would be cut.
-    private var largePlaceholder: some View {
+    /// Wraps naturally at large Dynamic Type sizes instead of truncating on one line.
+    private var placeholderView: some View {
         Text(resolvedPlaceholder)
             .pocketIonFont(.callout)
             .foregroundStyle(AntigravityTheme.inkMuted)
-            .fixedSize(horizontal: false, vertical: true)
+            .lineLimit(isTextLarge ? nil : 1)
+            .fixedSize(horizontal: false, vertical: isTextLarge)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
 
+    @ViewBuilder
     private var composerTextField: some View {
+        #if canImport(UIKit)
+        ComposerInlineTextView(
+            draft: draftBinding,
+            cursorOffset: cursorOffsetBinding,
+            isFocused: $isInputFocused,
+            hasTouched: hasTouchedBinding,
+            placeholder: resolvedPlaceholder,
+            isLargePlaceholderHidden: isTextLarge,
+            knownCommands: store.knownCommands,
+            resolveSlashCommand: { token in
+                store.activeSlashCommandsForEncoding.first {
+                    $0.command.caseInsensitiveCompare(token) == .orderedSame
+                }
+            },
+            language: lang,
+            isVoiceActive: voiceManager.isVoiceSessionUIActive,
+            maxVisibleLines: PocketIonMetrics.Composer.maxVisibleLines,
+            onSelectHighlightedAutocomplete: {
+                trySelectHighlightedAutocomplete()
+            },
+            onDismissAutocomplete: {
+                if let onDismissExternalAutocomplete, onDismissExternalAutocomplete() {
+                    return true
+                }
+                if isInlineSlashPopupVisible {
+                    store.isSlashPopupDismissedManually = true
+                    isStandaloneSlashPopupForced = false
+                    return true
+                }
+                if activeMentionContext != nil {
+                    isMentionPopupDismissed = true
+                    return true
+                }
+                return false
+            },
+            onSubmit: {
+                if trySelectHighlightedAutocomplete() {
+                    return
+                }
+                if isEditingQueuedMessage {
+                    confirmQueuedMessageEdit()
+                } else {
+                    submitMessage()
+                }
+            },
+            onPasteLongText: { pasted in
+                addPastedTextCard(pasted)
+            }
+        )
+        #else
         TextField(
             resolvedPlaceholder,
             text: Binding(
-                get: { box.text },
-                set: { newValue in
-                    let box = box
-                    if MentionAutocompleteEngine.isAutocompleteReturnInsertion(
-                        previous: box.text,
-                        updated: newValue
-                    ), trySelectHighlightedAutocomplete() {
-                        return
-                    }
-                    // A command that is typed in front of the text by hand is no chip, even when it was one before.
-                    store.setPickedCommands(box.picked, onHome: isHomeComposer)
-                    if !voiceManager.isVoiceSessionUIActive,
-                       let extraction = LongText.extractLongPaste(
-                           previous: box.text,
-                           updated: newValue,
-                           columns: LongText.defaultColumns,
-                           limit: LongTextDeviceThreshold.lineLimit
-                       ) {
-                        addPastedTextCard(extraction.card.text)
-                        let remaining = box.draft(extraction.remainingText)
-                        if remaining == currentDraftText {
-                            setCurrentDraftText(remaining + "\u{200B}")
-                            Task { @MainActor in
-                                if currentDraftText == remaining + "\u{200B}" {
-                                    setCurrentDraftText(remaining)
-                                }
-                            }
-                        } else {
-                            setCurrentDraftText(remaining)
-                        }
-                        return
-                    }
-                    setCurrentDraftText(box.draft(newValue))
-                }
+                get: { currentDraft.plainText },
+                set: { setCurrentDraft(ComposerDraft.plain($0)) }
             ),
-            prompt: Text(isTextLarge ? "" : resolvedPlaceholder).foregroundStyle(AntigravityTheme.inkMuted),
             axis: .vertical
         )
         .lineLimit(1...PocketIonMetrics.Composer.maxVisibleLines)
         .pocketIonFont(.callout)
         .foregroundStyle(AntigravityTheme.inkReading)
-        .tint(AntigravityTheme.accentPeriwinkle)
-        .focused($isInputFocused)
-        .onChange(of: currentDraftText) { _, newValue in
-            voiceManager.handleDraftTextChanged(newValue)
-            guard externalDraftText == nil else { return }
-            if isHomeComposer {
-                if store.homeDraftText != newValue {
-                    store.homeDraftText = newValue
-                }
-            } else if store.composerDraftText != newValue {
-                store.composerDraftText = newValue
-            }
-        }
-        .onSubmit {
-            if trySelectHighlightedAutocomplete() {
-                return
-            }
-            if isEditingQueuedMessage {
-                confirmQueuedMessageEdit()
-            } else {
-                submitMessage()
-            }
-        }
+        #endif
     }
 
     private var modelCapsule: some View {
@@ -1306,12 +1353,15 @@ public struct ChatComposerView: View {
         viewingPastedTextChip = nil
         withAnimation(AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion)) {
             store.composerAttachments.removeAll { $0.id == chip.id }
-            attachedChipLabels = store.composerAttachments.map(\.label)
         }
         guard !fullText.isEmpty else { return }
-        let box = box
-        let hasText = box.text.contains { !$0.isWhitespace }
-        setCurrentDraftText(box.draft(hasText ? "\(fullText)\n\n\(box.text)" : fullText))
+        let merged: ComposerDraft
+        if currentDraft.isBlank {
+            merged = ComposerDraft.plain(fullText)
+        } else {
+            merged = ComposerDraft(parts: [.text("\(fullText)\n\n")] + currentDraft.parts)
+        }
+        setCurrentDraft(merged, cursor: (merged.toAttachmentSnapshot().text as NSString).length)
         focusComposerInput()
     }
 
@@ -1374,7 +1424,6 @@ public struct ChatComposerView: View {
             Button {
                 withAnimation(AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion)) {
                     store.composerAttachments.removeAll { $0.id == chip.id }
-                    attachedChipLabels = store.composerAttachments.map(\.label)
                 }
             } label: {
                 Image(systemName: "xmark")
@@ -1424,7 +1473,6 @@ public struct ChatComposerView: View {
                 .accessibilityIdentifier("composer-image-preview-\(label)")
 
                 Button {
-                    attachedChipLabels.removeAll { $0 == label }
                     store.composerAttachments.removeAll { $0.label == label }
                 } label: {
                     Image(systemName: "xmark")
@@ -1469,10 +1517,9 @@ public struct ChatComposerView: View {
         PromptCapsulePillView(
             capsule: chip.map { UserPromptCapsuleParser.fromComposerChip($0) }
                 ?? UserPromptCapsuleParser.classifyChip(label),
-            identifier: label.contains("ratelimit") ? "composer-chip-ratelimit" : "composer-chip-\(label)"
+            identifier: "composer-chip-\(label)"
         ) {
             withAnimation(AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion)) {
-                attachedChipLabels.removeAll { $0 == label }
                 store.composerAttachments.removeAll { $0.label == label }
             }
         }
@@ -1512,8 +1559,7 @@ public struct ChatComposerView: View {
     @ViewBuilder
     private var composerTrailingActionSlot: some View {
         let mode = trailingActionMode
-        let hasWorkflow = !(store.composerWorkflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        let isFeedbackDraft = !hasWorkflow && SlashCommandItem.isFeedbackCommand(currentDraftText)
+        let isFeedbackDraft = !currentDraft.hasNames && SlashCommandItem.isFeedbackCommand(currentDraftText)
         let isActionDisabled = (mode == .send && effectiveIsSendBlocked && !isFeedbackDraft)
             || (mode == .voiceStop && voiceManager.isFinishingForSend)
         let isMidTurn = (mode == .send && isMidTurnStreaming && !isFeedbackDraft)
@@ -1533,13 +1579,15 @@ public struct ChatComposerView: View {
                     ForEach(VoiceDictationLanguage.allCases) { option in
                         Button {
                             if voiceManager.preferredLanguage != option { AntigravityHaptics.changed() }
+                            let base = currentDraft
+                            let baseCursor = currentCursorOffset
                             voiceManager.selectLanguage(
                                 option,
-                                existingDraft: currentDraftText,
+                                existingDraft: "",
                                 appLanguage: lang,
                                 contextTextHint: voiceContextHint
-                            ) { updatedDraft in
-                                setCurrentDraftText(updatedDraft)
+                            ) { dictatedChunk in
+                                applyDictatedChunk(dictatedChunk, onto: base, at: baseCursor)
                             }
                         } label: {
                             if voiceManager.preferredLanguage == option {
@@ -1581,7 +1629,7 @@ public struct ChatComposerView: View {
             .foregroundStyle(AntigravityTheme.inkSecondary)
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            let split = splitVoiceTranscriptSegments(fullDraft: trimmed, baseline: voiceBaselineDraft)
+            let split = splitVoiceTranscriptSegments(fullDraft: trimmed, baseline: voiceBaselineDraft.plainText)
             let confirmed = Text(split.confirmed).foregroundStyle(AntigravityTheme.inkReading)
             let tentative = Text(split.tentative).foregroundStyle(AntigravityTheme.inkSecondary)
             let caret = Text(verbatim: "|").foregroundStyle(AntigravityTheme.inkReading)
@@ -1669,11 +1717,54 @@ public struct ChatComposerView: View {
         }
     }
 
+    private func applyDictatedChunk(_ dictatedChunk: String, onto baseline: ComposerDraft, at cursor: Int) {
+        let cleaned = dictatedChunk.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else {
+            setCurrentDraft(baseline, cursor: cursor)
+            return
+        }
+        let snap = baseline.toAttachmentSnapshot()
+        let ns = snap.text as NSString
+        let safeCursor = max(0, min(cursor, ns.length))
+        let needsLeadingSpace: Bool = {
+            guard safeCursor > 0 else { return false }
+            let prev = ns.character(at: safeCursor - 1)
+            if prev == ComposerDraft.attachmentUTF16 { return true }
+            if let scalar = UnicodeScalar(prev) {
+                return !CharacterSet.whitespacesAndNewlines.contains(scalar)
+            }
+            return false
+        }()
+        let needsTrailingSpace: Bool = {
+            guard safeCursor < ns.length else { return false }
+            let next = ns.character(at: safeCursor)
+            if next == ComposerDraft.attachmentUTF16 { return true }
+            if let scalar = UnicodeScalar(next) {
+                return !CharacterSet.whitespacesAndNewlines.contains(scalar)
+            }
+            return false
+        }()
+        let insertion = (needsLeadingSpace ? " " : "") + cleaned + (needsTrailingSpace ? " " : "")
+        let res = baseline.insertingText(insertion, atAttachmentCursor: safeCursor)
+        setCurrentDraft(res.draft, cursor: res.cursor)
+    }
+
     private func openMentionPopup(token: String) {
         if let onRequestOpenMentions {
             onRequestOpenMentions(token)
         } else {
-            setCurrentDraftText(MentionAutocompleteEngine.appendMentionTrigger(toDraft: currentDraftText, token: token))
+            let snap = currentDraft.toAttachmentSnapshot()
+            let ns = snap.text as NSString
+            let safeCursor = max(0, min(currentCursorOffset, ns.length))
+            let needsSpace: Bool = {
+                guard safeCursor > 0 else { return false }
+                let prev = ns.character(at: safeCursor - 1)
+                if prev == ComposerDraft.attachmentUTF16 { return true }
+                if let scalar = UnicodeScalar(prev) { return !CharacterSet.whitespacesAndNewlines.contains(scalar) }
+                return false
+            }()
+            let res = currentDraft.insertingText((needsSpace ? " " : "") + token, atAttachmentCursor: safeCursor)
+            setCurrentDraft(res.draft, cursor: res.cursor)
             isMentionPopupDismissed = false
         }
     }
@@ -1685,8 +1776,13 @@ public struct ChatComposerView: View {
             pendingPostSheetAction = .runCommand(command)
             return
         }
-        let draft = MentionAutocompleteEngine.prepareSlashTriggerDraft(forDraft: currentDraftText) ?? currentDraftText
-        setCurrentDraftText(store.pickCommand(command, forDraft: draft, onHome: isHomeComposer))
+        let ref = ComposerNameRef.fromSlashCommand(command)
+        let res = currentDraft.insertingFromSheet(
+            ref,
+            atAttachmentCursor: currentCursorOffset,
+            wasTouched: currentHasTouched
+        )
+        setCurrentDraft(res.draft, cursor: res.cursor)
         pendingPostSheetAction = .focusInput
     }
 
@@ -1718,7 +1814,7 @@ public struct ChatComposerView: View {
             let label = AttachmentImporter.uniqueLabel(
                 base: "photo",
                 fileExtension: prepared.fileExtension,
-                taken: Set(attachedChipLabels).union(store.composerAttachments.map(\.label))
+                taken: Set(store.composerAttachments.map(\.label))
             )
             let chipId = UUID().uuidString
             let chip = ComposerAttachmentChip(
@@ -1731,9 +1827,6 @@ public struct ChatComposerView: View {
                 inlineBase64Data: prepared.base64
             )
             store.composerAttachments.append(chip)
-            if !attachedChipLabels.contains(label) {
-                attachedChipLabels.append(label)
-            }
         }
         await store.rebalanceAttachedImages()
         if failedCount > 0 {
@@ -1750,11 +1843,8 @@ public struct ChatComposerView: View {
 
         let failedNames = await store.attachFiles(
             urls.map { AttachmentSource(url: $0) },
-            reservedLabels: Set(attachedChipLabels)
+            reservedLabels: Set(store.composerAttachments.map(\.label))
         )
-        for chip in store.composerAttachments where !attachedChipLabels.contains(chip.label) {
-            attachedChipLabels.append(chip.label)
-        }
         if !failedNames.isEmpty {
             let failure = ActionFeedback.failedAttachments(names: failedNames)
             mediaErrorMessage = lang.t(failure.textEn, failure.textZh)
@@ -1766,11 +1856,18 @@ public struct ChatComposerView: View {
     private func handleSlashCommandSelection(_ cmd: SlashCommandItem) {
         isStandaloneSlashPopupForced = false
         if !cmd.insertsDraftOnSelection {
-            setCurrentDraftText("")
+            setCurrentDraft(.empty, cursor: 0)
             handleImmediateClientAction(cmd)
             return
         }
-        setCurrentDraftText(store.pickCommand(cmd, forDraft: currentDraftText, onHome: isHomeComposer))
+        let ref = ComposerNameRef.fromSlashCommand(cmd)
+        if case .slash(_, let start, let endExclusive) = currentDraft.activeTrigger(atAttachmentCursor: currentCursorOffset) {
+            let res = currentDraft.picking(ref, replacingAttachmentRange: start, endExclusive: endExclusive)
+            setCurrentDraft(res.draft, cursor: res.cursor)
+        } else {
+            let res = currentDraft.insertingFromSheet(ref, atAttachmentCursor: currentCursorOffset, wasTouched: currentHasTouched)
+            setCurrentDraft(res.draft, cursor: res.cursor)
+        }
     }
 
     private func handleImmediateClientAction(_ cmd: SlashCommandItem, rawDraft: String? = nil) {
@@ -1784,7 +1881,6 @@ public struct ChatComposerView: View {
             let initialTitle = rawDraft.flatMap { SlashCommandItem.extractFeedbackInitialTitle(from: $0) }
             openComposerSheet(.feedbackIssue(initialTitle: initialTitle))
         case "/new":
-            attachedChipLabels.removeAll()
             store.composerAttachments.removeAll()
             if !isHomeComposer {
                 _ = store.executeImmediateSlashClientAction(cmd)
@@ -1797,12 +1893,14 @@ public struct ChatComposerView: View {
     private func handleTrailingAction() {
         switch trailingActionMode {
         case .mic:
+            let base = currentDraft
+            let baseCursor = currentCursorOffset
             voiceManager.toggleRecording(
-                existingDraft: currentDraftText,
+                existingDraft: "",
                 appLanguage: lang,
                 contextTextHint: voiceContextHint
-            ) { updatedDraft in
-                setCurrentDraftText(updatedDraft)
+            ) { dictatedChunk in
+                applyDictatedChunk(dictatedChunk, onto: base, at: baseCursor)
             }
         case .stop:
             voiceManager.stopRecording()
@@ -1820,11 +1918,10 @@ public struct ChatComposerView: View {
     private func confirmQueuedMessageEdit() {
         voiceManager.stopRecording()
         mediaErrorMessage = nil
-        let trimmed = currentDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if externalDraftText == nil && store.composerDraftText != currentDraftText {
-            store.composerDraftText = currentDraftText
+        if externalDraft == nil && store.composerDraft != currentDraft {
+            store.composerDraft = currentDraft
         }
-        if trimmed.isEmpty, let onUnsendQueuedEdit {
+        if currentDraft.isBlank && aboveTextAttachments.isEmpty, let onUnsendQueuedEdit {
             onUnsendQueuedEdit()
         } else {
             onConfirmQueuedEdit?()
@@ -1843,23 +1940,17 @@ public struct ChatComposerView: View {
         }
     }
 
-    /// For a place that takes only words: the command goes in front of them and leaves the box.
-    private func takeMessageWithCommand(_ text: String) -> String {
-        defer { store.composerWorkflowCommand = nil }
-        return PromptCapsule.messageOf(store.composerWorkflowCommand, text: text)
-    }
-
     private func submitMessage(
         deliveryStrategyOverride: MessageDeliveryStrategy? = nil,
         isSendNowAction: Bool = false
     ) {
         voiceManager.stopRecording()
         mediaErrorMessage = nil
-        let trimmed = currentDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let hasWorkflow = !(store.composerWorkflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let submittedDraft = currentDraft
+        let trimmed = submittedDraft.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
 
         // `/feedback` (and `/feedback <title>`) MUST work even when host is offline/blocked and NEVER send to Antigravity.
-        if !hasWorkflow,
+        if !submittedDraft.hasNames,
            let clientCmd = SlashCommandItem.matchImmediateClientAction(for: trimmed),
            clientCmd.command.lowercased() == "/feedback" {
             handleImmediateClientAction(clientCmd, rawDraft: trimmed)
@@ -1867,51 +1958,14 @@ public struct ChatComposerView: View {
         }
 
         guard !effectiveIsSendBlocked else { return }
-        guard !trimmed.isEmpty || !attachedChipLabels.isEmpty || !store.composerAttachments.isEmpty || hasWorkflow else { return }
+        guard !submittedDraft.isBlank || !store.composerAttachments.isEmpty else { return }
 
-        if !hasWorkflow, !isWaitingForUserDecision, let clientCmd = SlashCommandItem.matchImmediateClientAction(for: trimmed) {
-            setCurrentDraftText("")
+        if !submittedDraft.hasNames, !isWaitingForUserDecision, let clientCmd = SlashCommandItem.matchImmediateClientAction(for: trimmed) {
+            setCurrentDraft(.empty, cursor: 0)
             handleImmediateClientAction(clientCmd)
             return
         }
 
-        let existingByLabel = Dictionary(
-            store.composerAttachments.map { ($0.label, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        let effectiveLabels: [String] = {
-            var merged = attachedChipLabels
-            for chip in store.composerAttachments where !merged.contains(chip.label) {
-                merged.append(chip.label)
-            }
-            return merged
-        }()
-        let resolvedAttachments: [ComposerAttachmentChip] = effectiveLabels.map { label in
-            if let existing = existingByLabel[label] {
-                return existing
-            }
-            let cleanFile = label.replacingOccurrences(of: "@", with: "")
-            let mentionWorkspaceUri = activeMentionWorkspaceUri
-            let targetUri: String
-            if mentionWorkspaceUri.hasPrefix("cloud://") || mentionWorkspaceUri.isEmpty {
-                targetUri = store.isVerificationMode
-                    ? "file:///Users/dev/code/ledger-svc/\(cleanFile)"
-                    : "antigravity://file/\(cleanFile)"
-            } else {
-                let rawPath = mentionWorkspaceUri
-                    .replacingOccurrences(of: "file://", with: "")
-                    .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                targetUri = "file:///\(rawPath)/\(cleanFile)"
-            }
-            return ComposerAttachmentChip(
-                kind: .fileMention,
-                label: label,
-                targetUri: targetUri
-            )
-        }
-        if store.composerAttachments != resolvedAttachments {
-            store.composerAttachments = resolvedAttachments
-        }
         let resolvedStrategy: MessageDeliveryStrategy? = {
             if let deliveryStrategyOverride {
                 return deliveryStrategyOverride
@@ -1924,22 +1978,21 @@ public struct ChatComposerView: View {
         let didDispatch: Bool
         var isEmptiedAlready = false
         if isSendNowAction, let onSendNow {
-            onSendNow(takeMessageWithCommand(trimmed))
+            onSendNow(trimmed)
             didDispatch = true
         } else if let onAnswer = resolvedIsWaitingForQuestion ? onSubmitQuestionAnswer
             : resolvedIsWaitingForApproval ? onSubmitApprovalFeedback : nil {
             // Emptied before, not after: an answer that isn't taken is back in the field at once.
             isEmptiedAlready = true
-            let answer = takeMessageWithCommand(trimmed)
-            setCurrentDraftText("")
-            onAnswer(answer)
+            setCurrentDraft(.empty, cursor: 0)
+            onAnswer(trimmed)
             didDispatch = true
         } else if let onSubmitDraft {
-            onSubmitDraft(trimmed)
+            onSubmitDraft(submittedDraft)
             didDispatch = true
         } else {
-            if store.composerDraftText.trimmingCharacters(in: .whitespacesAndNewlines) != trimmed {
-                store.composerDraftText = trimmed
+            if store.composerDraft != submittedDraft {
+                store.composerDraft = submittedDraft
             }
             didDispatch = store.sendCurrentDraft(
                 bypassStreamingQueue: isSendNowAction || resolvedStrategy == .nextInvocation || isWaitingForUserDecision,
@@ -1947,10 +2000,8 @@ public struct ChatComposerView: View {
             )
         }
         if didDispatch {
-            if !isEmptiedAlready { setCurrentDraftText("") }
-            if !attachedChipLabels.isEmpty {
-                attachedChipLabels.removeAll()
-            }
+            if !isEmptiedAlready { setCurrentDraft(.empty, cursor: 0) }
+            hasTouchedBinding.wrappedValue = false
             if !isHomeComposer {
                 dismissComposerKeyboard()
             }

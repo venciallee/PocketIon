@@ -335,6 +335,7 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case wordStates = "UE16_WORD_STATES"
     case topOfList = "UE07L_TOP_OF_LIST"
     case activitySwarm = "UE07M_ACTIVITY_SWARM"
+    case composerChips = "UE07N_COMPOSER_CHIPS"
     case topBar = "UE18_TOP_BAR"
     case artifactPage = "UE18B_ARTIFACT_PAGE"
     case waitingAndEmpty = "UE18_WAITING_AND_EMPTY"
@@ -503,6 +504,8 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .topOfList
         case "ue07m", "activity-swarm":
             return .activitySwarm
+        case "ue07n", "composer-chips":
+            return .composerChips
         case "ue18", "top-bar":
             return .topBar
         case "ue18b", "artifact-page":
@@ -525,6 +528,42 @@ extension ShowcaseSceneCase {
             store.isConnectingToBackend = true
             // The long way of saying it, which must not be on screen.
             store.connectionStatusText = "Pairing with MacBook Pro via Google Cloud Relay…"
+        case .composerChips:
+            let planRef = ComposerNameRef(
+                kind: .slashCommand,
+                label: "/plan",
+                address: "plan",
+                scopeKind: .slashCommand
+            )
+            let skillRef = ComposerNameRef(
+                kind: .skill,
+                label: "api-review",
+                address: "api-review",
+                scopeKind: .skill
+            )
+            let bucketRef = ComposerNameRef(
+                kind: .file,
+                label: "bucket.go",
+                address: "file:///Users/dev/code/ledger-svc/internal/ratelimit/bucket.go",
+                scopeKind: .file
+            )
+            let storeRef = ComposerNameRef(
+                kind: .file,
+                label: "store.go",
+                address: "file:///Users/dev/code/ledger-svc/internal/ratelimit/store.go",
+                scopeKind: .file
+            )
+            store.composerAttachments = []
+            store.composerDraft = ComposerDraft(parts: [
+                .name(planRef),
+                .text(" "),
+                .name(skillRef),
+                .text(" Compare "),
+                .name(bucketRef),
+                .text(" with "),
+                .name(storeRef),
+                .text(", then fix the slower one"),
+            ])
         case .newAutomation, .newAutomationOffline, .newAutomationNoInternet:
             store.hasPairedBackend = true
             store.openAutomationPromptDraft()

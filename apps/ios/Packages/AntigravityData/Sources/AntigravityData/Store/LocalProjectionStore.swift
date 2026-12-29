@@ -32,6 +32,7 @@ public struct OutboxEntry: Codable, Sendable, Equatable, Identifiable {
     public var clientMessageId: String?
     public var baselineMaxStepIndex: Int?
     public var wasDispatchedOnline: Bool
+    public var draftParts: [ComposerDraftPart]
 
     public init(
         id: UUID = UUID(),
@@ -54,7 +55,8 @@ public struct OutboxEntry: Codable, Sendable, Equatable, Identifiable {
         lastErrorMessage: String? = nil,
         clientMessageId: String? = nil,
         baselineMaxStepIndex: Int? = nil,
-        wasDispatchedOnline: Bool = false
+        wasDispatchedOnline: Bool = false,
+        draftParts: [ComposerDraftPart] = []
     ) {
         self.id = id
         self.cascadeId = cascadeId
@@ -77,6 +79,7 @@ public struct OutboxEntry: Codable, Sendable, Equatable, Identifiable {
         self.clientMessageId = clientMessageId
         self.baselineMaxStepIndex = baselineMaxStepIndex
         self.wasDispatchedOnline = wasDispatchedOnline
+        self.draftParts = draftParts
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -84,7 +87,7 @@ public struct OutboxEntry: Codable, Sendable, Equatable, Identifiable {
         case attachments, workspaceUri, isCloud, cloudProjectId, localProjectId
         case permissionPresetRaw, instanceUuidOverride, isOptimisticDraft, deliveryStrategy
         case stepIndex, retryCount, nextRetryAt, lastErrorMessage
-        case clientMessageId, baselineMaxStepIndex, wasDispatchedOnline
+        case clientMessageId, baselineMaxStepIndex, wasDispatchedOnline, draftParts
     }
 
     public init(from decoder: Decoder) throws {
@@ -110,6 +113,7 @@ public struct OutboxEntry: Codable, Sendable, Equatable, Identifiable {
         self.clientMessageId = try c.decodeIfPresent(String.self, forKey: .clientMessageId)
         self.baselineMaxStepIndex = try c.decodeIfPresent(Int.self, forKey: .baselineMaxStepIndex)
         self.wasDispatchedOnline = try c.decodeIfPresent(Bool.self, forKey: .wasDispatchedOnline) ?? (self.retryCount > 0)
+        self.draftParts = try c.decodeIfPresent([ComposerDraftPart].self, forKey: .draftParts) ?? []
     }
 }
 
@@ -129,6 +133,15 @@ public struct PersistedFailedSendRecord: Codable, Sendable, Equatable {
     public let deliveryStateCode: String
     /// The newest step of the host when the message was sent. Nil in records of older versions.
     public let baselineMaxStepIndex: Int?
+    /// Ordered inline draft parts (text and names) preserved across failed send recovery and retries.
+    public let draftParts: [ComposerDraftPart]
+
+    public func resolvedDraft(known: KnownCommands = .builtIn) -> ComposerDraft {
+        if !draftParts.isEmpty {
+            return ComposerDraft(parts: draftParts)
+        }
+        return ComposerDraft.fromMessage(message: composerText, attachments: attachments, known: known).draft
+    }
 
     /// The first position where the host can have put the message. `stepIndex` is where its bubble stands, which is
     /// further down when another message had failed before.
@@ -165,7 +178,8 @@ public struct PersistedFailedSendRecord: Codable, Sendable, Equatable {
         failedAt: Date = Date(),
         clientMessageId: String? = nil,
         deliveryStateCode: String = SendDeliveryState.failed.rawValue,
-        baselineMaxStepIndex: Int? = nil
+        baselineMaxStepIndex: Int? = nil,
+        draftParts: [ComposerDraftPart] = []
     ) {
         self.cascadeId = cascadeId
         self.stepIndex = stepIndex
@@ -178,12 +192,13 @@ public struct PersistedFailedSendRecord: Codable, Sendable, Equatable {
         self.clientMessageId = clientMessageId
         self.deliveryStateCode = deliveryStateCode
         self.baselineMaxStepIndex = baselineMaxStepIndex
+        self.draftParts = draftParts
     }
 
     private enum CodingKeys: String, CodingKey {
         case cascadeId, stepIndex, message, attachments, deliveryStrategy
         case errorMessage, attemptCount, failedAt, clientMessageId, deliveryStateCode
-        case baselineMaxStepIndex
+        case baselineMaxStepIndex, draftParts
     }
 
     public init(from decoder: Decoder) throws {
@@ -199,6 +214,7 @@ public struct PersistedFailedSendRecord: Codable, Sendable, Equatable {
         self.clientMessageId = try c.decodeIfPresent(String.self, forKey: .clientMessageId)
         self.deliveryStateCode = try c.decodeIfPresent(String.self, forKey: .deliveryStateCode) ?? SendDeliveryState.failed.rawValue
         self.baselineMaxStepIndex = try c.decodeIfPresent(Int.self, forKey: .baselineMaxStepIndex)
+        self.draftParts = try c.decodeIfPresent([ComposerDraftPart].self, forKey: .draftParts) ?? []
     }
 }
 

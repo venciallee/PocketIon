@@ -52,6 +52,7 @@ import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.ContextCandidateCategory
 import dev.antigravity.shared.model.ContextCandidateItem
+import dev.antigravity.shared.model.ComposerNameRef
 import dev.antigravity.shared.model.SheetListState
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.WorkspaceFileSearchItem
@@ -68,6 +69,7 @@ internal fun AddContextPickerPage(
     coordinator: AntigravityCoreCoordinator,
     place: AddContextPlace,
     category: ContextCandidateCategory,
+    onInsertInlineNames: ((List<ComposerNameRef>) -> Unit)? = null,
     onBack: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -130,7 +132,11 @@ internal fun AddContextPickerPage(
                 },
                 enabled = count > 0,
                 onClick = {
-                    browser.addPicked(workspaceUri = root.ifBlank { place.workspaceUri })
+                    browser.addPicked(
+                        workspaceUri = root.ifBlank { place.workspaceUri },
+                        isNewConversation = place.isNewConversation,
+                        onInsertInlineNames = onInsertInlineNames,
+                    )
                     onDismiss()
                 },
                 modifier = Modifier.fillMaxWidth().testTag("btn-add-context-apply"),

@@ -1404,6 +1404,92 @@ public extension AntigravityKmpEnginePort {
         deliveryStrategy: MessageDeliveryStrategy,
         clientMessageId: String?,
         selectedBranchName: String?,
+        createNewWorktree: Bool,
+        draftParts: [ComposerDraftPart]
+    ) async throws -> KmpSendMessageResult {
+        _ = draftParts
+        return try await sendMessage(
+            cascadeId: cascadeId,
+            message: message,
+            workspaceUri: workspaceUri,
+            attachments: attachments,
+            modelId: modelId,
+            effort: effort,
+            mode: mode,
+            agentPersona: agentPersona,
+            isCloud: isCloud,
+            cloudProjectId: cloudProjectId,
+            permissionPreset: permissionPreset,
+            instanceUuidOverride: instanceUuidOverride,
+            isOptimisticDraft: isOptimisticDraft,
+            localProjectId: localProjectId,
+            deliveryStrategy: deliveryStrategy,
+            clientMessageId: clientMessageId,
+            selectedBranchName: selectedBranchName,
+            createNewWorktree: createNewWorktree
+        )
+    }
+
+    func sendMessage(
+        cascadeId: String,
+        message: String,
+        workspaceUri: String,
+        attachments: [ComposerAttachmentChip],
+        modelId: String,
+        effort: ThinkingEffortLevel,
+        mode: CascadeExecutionMode,
+        agentPersona: String,
+        isCloud: Bool,
+        cloudProjectId: String?,
+        permissionPreset: AgentPermissionPreset?,
+        instanceUuidOverride: String?,
+        isOptimisticDraft: Bool,
+        localProjectId: String?,
+        deliveryStrategy: MessageDeliveryStrategy,
+        clientMessageId: String?,
+        draftParts: [ComposerDraftPart]
+    ) async throws -> KmpSendMessageResult {
+        try await sendMessage(
+            cascadeId: cascadeId,
+            message: message,
+            workspaceUri: workspaceUri,
+            attachments: attachments,
+            modelId: modelId,
+            effort: effort,
+            mode: mode,
+            agentPersona: agentPersona,
+            isCloud: isCloud,
+            cloudProjectId: cloudProjectId,
+            permissionPreset: permissionPreset,
+            instanceUuidOverride: instanceUuidOverride,
+            isOptimisticDraft: isOptimisticDraft,
+            localProjectId: localProjectId,
+            deliveryStrategy: deliveryStrategy,
+            clientMessageId: clientMessageId,
+            selectedBranchName: nil,
+            createNewWorktree: false,
+            draftParts: draftParts
+        )
+    }
+
+    func sendMessage(
+        cascadeId: String,
+        message: String,
+        workspaceUri: String,
+        attachments: [ComposerAttachmentChip],
+        modelId: String,
+        effort: ThinkingEffortLevel,
+        mode: CascadeExecutionMode,
+        agentPersona: String,
+        isCloud: Bool,
+        cloudProjectId: String?,
+        permissionPreset: AgentPermissionPreset?,
+        instanceUuidOverride: String?,
+        isOptimisticDraft: Bool,
+        localProjectId: String?,
+        deliveryStrategy: MessageDeliveryStrategy,
+        clientMessageId: String?,
+        selectedBranchName: String?,
         createNewWorktree: Bool
     ) async throws -> KmpSendMessageResult {
         _ = selectedBranchName
@@ -1760,6 +1846,38 @@ public extension AntigravityKmpEnginePort {
 
     func renewCloudTriggerCredentials(triggerIds: [String]) async throws -> CloudTriggerRenewCredentialsResult? {
         nil
+    }
+
+    func sendQueuedFollowUpToServer(
+        cascadeId: String,
+        text: String,
+        attachments: [ComposerAttachmentChip],
+        clientMessageId: String?,
+        modelId: String,
+        effort: ThinkingEffortLevel,
+        mode: CascadeExecutionMode,
+        agentPersona: String,
+        isCloud: Bool,
+        cloudProjectId: String?,
+        permissionPreset: AgentPermissionPreset?,
+        instanceUuidOverride: String?,
+        draftParts: [ComposerDraftPart]
+    ) async throws -> Bool {
+        _ = draftParts
+        return try await sendQueuedFollowUpToServer(
+            cascadeId: cascadeId,
+            text: text,
+            attachments: attachments,
+            clientMessageId: clientMessageId,
+            modelId: modelId,
+            effort: effort,
+            mode: mode,
+            agentPersona: agentPersona,
+            isCloud: isCloud,
+            cloudProjectId: cloudProjectId,
+            permissionPreset: permissionPreset,
+            instanceUuidOverride: instanceUuidOverride
+        )
     }
 
     func sendQueuedFollowUpToServer(

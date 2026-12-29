@@ -17,25 +17,28 @@ extension AntigravitySessionStore {
         // The box may hold a waiting message that is being changed. What was in it before comes back first.
         cancelEditingQueuedMessage()
         let known = knownCommands.including(MissingSkill.name(in: failed.errorMessage))
-        func restore(_ message: String, intoDraft draft: String, onHome: Bool) -> String {
-            let now = boxText(of: draft, onHome: onHome)
-            let hasCommand = composerWorkflowCommand != nil || !now.picked.isEmpty
-            let box = now.restoring(message, known: known, hasCommand: hasCommand)
-            setPickedCommands(box.picked, onHome: onHome)
-            return box.draft
-        }
-
-        let draft = restore(failed.composerText, intoDraft: composerDraftText, onHome: false)
-        composerDraftText = draft
-        composerAttachments = failed.attachments.reduce(composerAttachments) { chips, restored in
-            chips.contains { Self.isSameThing($0, restored) } ? chips : chips + [restored]
+        let items = failed.draftParts.isEmpty ? [] : ComposerDraft(parts: failed.draftParts).toUserInputItems()
+        let restored = composerDraft.restoring(
+            message: failed.composerText,
+            userInputItems: items,
+            attachments: failed.attachments,
+            known: known
+        )
+        composerDraft = restored.draft
+        composerAttachments = restored.aboveTextAttachments.reduce(composerAttachments) { chips, chip in
+            chips.contains { Self.isSameThing($0, chip) } ? chips : chips + [chip]
         }
         dismissFailedSend(for: cid)
 
         guard activeCascadeId.isEmpty else { return }
-        homeDraftText = restore(draft, intoDraft: homeDraftText, onHome: true)
+        let restoredHome = homeDraft.restoring(
+            message: restored.draft.plainText,
+            userInputItems: restored.draft.toUserInputItems(),
+            known: known
+        )
+        homeDraft = restoredHome.draft
         removeDraft(forCascadeId: cid)
-        composerDraftText = ""
+        composerDraft = .empty
     }
 
     private static func isSameThing(_ one: ComposerAttachmentChip, _ other: ComposerAttachmentChip) -> Bool {

@@ -154,7 +154,7 @@ public struct AgentsHomeViewController: View {
         self.onOpenContextMenuPreview = onOpenContextMenuPreview
         self.onOpenConversation = onOpenConversation
         self.onOpenSettings = onOpenSettings
-        self._draftState = State(initialValue: HomeDraftUIState(draftText: store.homeDraftText))
+        self._draftState = State(initialValue: HomeDraftUIState(draft: store.homeDraft))
     }
 
     private var lang: AppLanguage {
@@ -6822,7 +6822,9 @@ internal enum DeviceStatusMenuIconRenderer {
 @MainActor
 @Observable
 private final class HomeDraftUIState {
-    var draftText: String
+    var draft: ComposerDraft
+    var cursorOffset: Int
+    var hasTouched: Bool = false
     var isMentionPopupDismissed: Bool = false
     var isSlashPopupForced: Bool = false
     var isAutocompletePopupVisible: Bool = false
@@ -6832,8 +6834,14 @@ private final class HomeDraftUIState {
     @ObservationIgnored var topMentionCandidate: ContextCandidateItem? = nil
     @ObservationIgnored var selectHighlightedAutocomplete: (() -> Bool)? = nil
 
-    init(draftText: String) {
-        self.draftText = draftText
+    init(draft: ComposerDraft) {
+        self.draft = draft
+        self.cursorOffset = (draft.toAttachmentSnapshot().text as NSString).length
+    }
+
+    func setDraft(_ next: ComposerDraft, cursor: Int? = nil) {
+        self.draft = next
+        self.cursorOffset = cursor ?? (next.toAttachmentSnapshot().text as NSString).length
     }
 }
 
@@ -6848,17 +6856,24 @@ private struct HomeAutocompleteOverlay: View {
     let language: AppLanguage
     let onDismissKeyboard: () -> Void
 
+    private var activeTrigger: ActiveComposerTrigger? {
+        draftState.draft.activeTrigger(atAttachmentCursor: draftState.cursorOffset)
+    }
+
     private var activeHomeSlashCommands: [SlashCommandItem] {
         guard !store.isSlashPopupDismissedManually else { return [] }
         if draftState.isSlashPopupForced {
+            let prefix = draftState.draft.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
             return store.filteredSlashCommands(
-                for: "/",
+                for: prefix.isEmpty ? "/" : "\(prefix) /",
                 isRemoteOverride: isSelectedProjectCloud,
                 isNewConversation: true
             )
         }
+        guard case .slash(_, _, let endExclusive) = activeTrigger else { return [] }
+        let filterDraft = draftState.draft.copyText(forAttachmentRange: 0, endExclusive: endExclusive)
         return store.filteredSlashCommands(
-            for: draftState.draftText,
+            for: filterDraft,
             isRemoteOverride: isSelectedProjectCloud,
             isNewConversation: true
         )
@@ -6867,12 +6882,17 @@ private struct HomeAutocompleteOverlay: View {
     /// The letters after the `/`. The list stays as long as a command is being typed, also when nothing matches.
     private var typedSlashQuery: String? {
         guard !store.isSlashPopupDismissedManually else { return nil }
-        return draftState.isSlashPopupForced ? "" : SlashCommandItem.typedQuery(in: draftState.draftText)
+        if draftState.isSlashPopupForced { return "" }
+        if case .slash(let query, _, _) = activeTrigger { return query }
+        return nil
     }
 
     private func activeHomeMentionContext(isSlashPopupVisible: Bool) -> MentionMatchContext? {
         guard !draftState.isMentionPopupDismissed, !isSlashPopupVisible else { return nil }
-        return MentionAutocompleteEngine.activeMentionContext(in: draftState.draftText)
+        if case .mention(let query, _, _) = activeTrigger {
+            return MentionMatchContext(query: query, tokenStartIndex: query.startIndex)
+        }
+        return nil
     }
 
     private func handleHomeSlashSelection(_ cmd: SlashCommandItem) {
@@ -6880,33 +6900,36 @@ private struct HomeAutocompleteOverlay: View {
             draftState.isSlashPopupForced = false
         }
         if !cmd.insertsDraftOnSelection {
-            draftState.draftText = ""
-            if !store.homeDraftText.isEmpty {
-                store.homeDraftText = ""
+            draftState.setDraft(.empty, cursor: 0)
+            if !store.homeDraft.isEmpty {
+                store.homeDraft = .empty
             }
             onDismissKeyboard()
             _ = store.executeImmediateSlashClientAction(cmd)
             return
         }
-        let updated = store.pickCommand(cmd, forDraft: draftState.draftText, onHome: true)
-        draftState.draftText = updated
-        if store.homeDraftText != updated {
-            store.homeDraftText = updated
+        let ref = ComposerNameRef.fromSlashCommand(cmd)
+        if case .slash(_, let start, let endExclusive) = activeTrigger {
+            let res = draftState.draft.picking(ref, replacingAttachmentRange: start, endExclusive: endExclusive)
+            draftState.setDraft(res.draft, cursor: res.cursor)
+            if store.homeDraft != res.draft { store.homeDraft = res.draft }
+        } else {
+            let res = draftState.draft.insertingFromSheet(ref, atAttachmentCursor: draftState.cursorOffset, wasTouched: draftState.hasTouched)
+            draftState.setDraft(res.draft, cursor: res.cursor)
+            if store.homeDraft != res.draft { store.homeDraft = res.draft }
         }
     }
 
     private func handleHomeMentionSelection(_ candidate: ContextCandidateItem) {
-        let chip = MentionAutocompleteEngine.toAttachmentChip(
-            candidate: candidate,
-            workspaceUri: mentionWorkspaceUri
-        )
-        if !store.composerAttachments.contains(where: { $0.id == chip.id || $0.label == chip.label }) {
-            store.composerAttachments.append(chip)
-        }
-        let updated = MentionAutocompleteEngine.applySelection(toDraft: draftState.draftText)
-        draftState.draftText = updated
-        if store.homeDraftText != updated {
-            store.homeDraftText = updated
+        let ref = ComposerNameRef.fromMentionCandidate(candidate, workspaceUri: mentionWorkspaceUri)
+        if case .mention(_, let start, let endExclusive) = activeTrigger {
+            let res = draftState.draft.picking(ref, replacingAttachmentRange: start, endExclusive: endExclusive)
+            draftState.setDraft(res.draft, cursor: res.cursor)
+            if store.homeDraft != res.draft { store.homeDraft = res.draft }
+        } else {
+            let res = draftState.draft.insertingFromSheet(ref, atAttachmentCursor: draftState.cursorOffset, wasTouched: draftState.hasTouched)
+            draftState.setDraft(res.draft, cursor: res.cursor)
+            if store.homeDraft != res.draft { store.homeDraft = res.draft }
         }
     }
 
@@ -6994,11 +7017,26 @@ private struct HomeAutocompleteOverlay: View {
                     },
                     onSelectGoogleDrive: {
                         if MentionAutocompleteEngine.hasGoogleDrivePluginEnabled(in: store.customizations.plugins) {
-                            let base = MentionAutocompleteEngine.applySelection(toDraft: draftState.draftText)
-                            let updated = MentionAutocompleteEngine.appendMentionTrigger(toDraft: base, token: "@drive:")
-                            draftState.draftText = updated
-                            if store.homeDraftText != updated {
-                                store.homeDraftText = updated
+                            if case .mention(_, let start, let endExclusive) = activeTrigger {
+                                let snap = draftState.draft.toAttachmentSnapshot()
+                                let ns = snap.text as NSString
+                                let prefix = ComposerDraft.fromAttachmentSnapshot(
+                                    text: ns.substring(to: start),
+                                    namesByOffset: snap.namesByOffset.filter { $0.key < start }
+                                )
+                                let suffix = ComposerDraft.fromAttachmentSnapshot(
+                                    text: ns.substring(from: endExclusive),
+                                    namesByOffset: Dictionary(uniqueKeysWithValues: snap.namesByOffset.compactMap { k, v in
+                                        k >= endExclusive ? (k - endExclusive, v) : nil
+                                    })
+                                )
+                                let next = ComposerDraft(parts: prefix.parts + [.text("@drive:")] + suffix.parts)
+                                draftState.setDraft(next, cursor: start + 7)
+                                if store.homeDraft != next { store.homeDraft = next }
+                            } else {
+                                let res = draftState.draft.insertingText("@drive:", atAttachmentCursor: draftState.cursorOffset)
+                                draftState.setDraft(res.draft, cursor: res.cursor)
+                                if store.homeDraft != res.draft { store.homeDraft = res.draft }
                             }
                             draftState.isMentionPopupDismissed = false
                         } else {
@@ -7082,31 +7120,38 @@ private struct HomeComposerDockSection: View {
             placeholderOverride: language.t("Ask anything, @ files, / actions", "输入任何问题，@ 引用文件，/ 快捷操作"),
             isHomeComposer: true,
             isRemoteSessionOverride: isSelectedProjectCloud,
-            externalDraftText: $draftState.draftText,
+            externalDraft: $draftState.draft,
+            externalCursorOffset: $draftState.cursorOffset,
+            externalHasTouched: $draftState.hasTouched,
             presentsInlineSlashPopup: false,
             presentsInlineMentionPopup: false,
             onRequestOpenMentions: { token in
                 draftState.isSlashPopupForced = false
-                let updated = MentionAutocompleteEngine.appendMentionTrigger(toDraft: draftState.draftText, token: token)
-                draftState.draftText = updated
-                if store.homeDraftText != updated {
-                    store.homeDraftText = updated
-                }
+                let snap = draftState.draft.toAttachmentSnapshot()
+                let ns = snap.text as NSString
+                let safeCursor = max(0, min(draftState.cursorOffset, ns.length))
+                let needsSpace: Bool = {
+                    guard safeCursor > 0 else { return false }
+                    let prev = ns.character(at: safeCursor - 1)
+                    if prev == ComposerDraft.attachmentUTF16 { return true }
+                    if let scalar = UnicodeScalar(prev) { return !CharacterSet.whitespacesAndNewlines.contains(scalar) }
+                    return false
+                }()
+                let res = draftState.draft.insertingText((needsSpace ? " " : "") + token, atAttachmentCursor: safeCursor)
+                draftState.setDraft(res.draft, cursor: res.cursor)
+                if store.homeDraft != res.draft { store.homeDraft = res.draft }
                 draftState.isMentionPopupDismissed = false
             },
-            onSubmitDraft: { promptText in
+            onSubmitDraft: { submittedDraft in
                 draftSyncTask?.cancel()
                 draftSyncTask = nil
-                draftState.draftText = ""
-                if !store.homeDraftText.isEmpty {
-                    store.homeDraftText = ""
+                draftState.setDraft(.empty, cursor: 0)
+                draftState.hasTouched = false
+                if !store.homeDraft.isEmpty {
+                    store.homeDraft = .empty
                 }
                 let attachments = store.composerAttachments
-                let combinedPrompt = PromptCapsule.messageOf(
-                    store.composerWorkflowCommand,
-                    text: promptText.trimmingCharacters(in: .whitespacesAndNewlines)
-                )
-                store.composerWorkflowCommand = nil
+                let combinedPrompt = submittedDraft.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
                 let cleanTitle = String(combinedPrompt.prefix(48))
                 let fallbackTitle = attachments.first?.label ?? PocketIonWords.newConversation(language)
                 let branchSelection = store.homeBranchSelectionByProjectId[resolvedProjectSlug]
@@ -7131,6 +7176,7 @@ private struct HomeComposerDockSection: View {
                     resolvedProjectSlug,
                     title: cleanTitle.isEmpty ? fallbackTitle : cleanTitle,
                     initialPrompt: combinedPrompt,
+                    initialDraft: submittedDraft,
                     initialAttachments: attachments,
                     isCloudOverride: isSelectedProjectCloud,
                     selectedBranchName: resolvedBranchNameForSend,
@@ -7139,30 +7185,39 @@ private struct HomeComposerDockSection: View {
             },
             onSelectHighlightedAutocomplete: {
                 draftState.selectHighlightedAutocomplete?() ?? false
+            },
+            onDismissExternalAutocomplete: {
+                if draftState.isAutocompletePopupVisible {
+                    store.isSlashPopupDismissedManually = true
+                    draftState.isSlashPopupForced = false
+                    draftState.isMentionPopupDismissed = true
+                    return true
+                }
+                return false
             }
         )
         .onAppear {
-            if draftState.draftText != store.homeDraftText {
-                draftState.draftText = store.homeDraftText
+            if draftState.draft != store.homeDraft {
+                draftState.setDraft(store.homeDraft)
             }
         }
-        .onChange(of: draftState.draftText) { _, newValue in
-            // Debounce per-keystroke writes to global `@Observable store.homeDraftText` (180ms)
+        .onChange(of: draftState.draft) { _, newValue in
+            // Debounce per-keystroke writes to global `@Observable store.homeDraft` (180ms)
             // so rapid typing never wakes global store observers (e.g. sidebar drawer) on every character.
             draftSyncTask?.cancel()
             draftSyncTask = nil
             if newValue.isEmpty || store.isVerificationMode {
-                if store.homeDraftText != newValue {
-                    store.homeDraftText = newValue
+                if store.homeDraft != newValue {
+                    store.homeDraft = newValue
                 }
             } else {
-                let pendingText = newValue
+                let pendingDraft = newValue
                 draftSyncTask = Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(180))
                     guard !Task.isCancelled else { return }
                     draftSyncTask = nil
-                    if store.homeDraftText != pendingText {
-                        store.homeDraftText = pendingText
+                    if store.homeDraft != pendingDraft {
+                        store.homeDraft = pendingDraft
                     }
                 }
             }
@@ -7176,19 +7231,19 @@ private struct HomeComposerDockSection: View {
                 draftState.isSlashPopupForced = false
             }
         }
-        .onChange(of: store.homeDraftText) { _, newValue in
+        .onChange(of: store.homeDraft) { _, newValue in
             // The store can be a step ahead of `newValue`: the last character, deleted right after the delayed write
             // above, would come back.
-            guard newValue == store.homeDraftText else { return }
-            if draftSyncTask == nil && draftState.draftText != newValue {
-                draftState.draftText = newValue
+            guard newValue == store.homeDraft else { return }
+            if draftSyncTask == nil && draftState.draft != newValue {
+                draftState.setDraft(newValue)
             }
         }
         .onDisappear {
             draftSyncTask?.cancel()
             draftSyncTask = nil
-            if store.homeDraftText != draftState.draftText {
-                store.homeDraftText = draftState.draftText
+            if store.homeDraft != draftState.draft {
+                store.homeDraft = draftState.draft
             }
             store.flushPendingComposerDraftPersistence()
         }

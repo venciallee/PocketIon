@@ -461,7 +461,7 @@ struct WatchReplyTests {
         let fixture = await WatchSyncFixture(steps: WatchSyncFixture.turns(4), loadsStepsOnPhone: true)
         fixture.store.selectCascade(fixture.cascadeId)
         fixture.store.editingQueuedMessageId = "queued-1"
-        fixture.store.preEditQueuedComposerDraft = "draft before the edit"
+        fixture.store.preEditQueuedComposerDraft = ComposerDraft.plain("draft before the edit")
         fixture.store.composerDraftText = "edited text"
         fixture.store.activeArtifacts = [
             ArtifactSnapshot(artifactPath: "/brain/plan.md", title: "Plan", summary: "", kind: .implementationPlan, content: "x")
@@ -470,7 +470,7 @@ struct WatchReplyTests {
         #expect(fixture.store.createTaskFromWatch("check the logs", title: "Check the logs") != nil)
 
         #expect(fixture.store.editingQueuedMessageId == "queued-1")
-        #expect(fixture.store.preEditQueuedComposerDraft == "draft before the edit")
+        #expect(fixture.store.preEditQueuedComposerDraft == ComposerDraft.plain("draft before the edit"))
         #expect(fixture.store.composerDraftText == "edited text")
         #expect(fixture.store.activeArtifacts.count == 1)
     }

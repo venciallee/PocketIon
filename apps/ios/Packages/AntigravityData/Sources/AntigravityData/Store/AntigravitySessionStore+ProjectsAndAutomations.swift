@@ -382,6 +382,7 @@ extension AntigravitySessionStore {
         _ projectSlug: String,
         title: String = "New Conversation",
         initialPrompt: String? = nil,
+        initialDraft: ComposerDraft? = nil,
         initialAttachments: [ComposerAttachmentChip] = [],
         isCloudOverride: Bool? = nil,
         selectedBranchName: String? = nil,
@@ -390,7 +391,9 @@ extension AntigravitySessionStore {
     ) -> String {
         discardPendingDraftConversation()
         discardUnsentEmptyLocalDrafts(excluding: unsentDraftId)
-        let hasInitialPayload = (initialPrompt?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+        let effectiveInitialPrompt = initialPrompt ?? initialDraft?.plainText
+        let hasInitialPayload = (effectiveInitialPrompt?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            || !(initialDraft?.isBlank ?? true)
             || !initialAttachments.isEmpty
         if !initialAttachments.isEmpty {
             // Clear immediately so the newly opened chat composer does not display stale pre-send chips
@@ -561,7 +564,11 @@ extension AntigravitySessionStore {
         // card before the sent message appears) and `StartCascade` + `SendUserCascadeMessage` execute once.
         if hasInitialPayload {
             withSuppressedDraftPersistence {
-                composerDraftText = initialPrompt ?? ""
+                if let initialDraft, !initialDraft.isEmpty {
+                    composerDraft = initialDraft
+                } else {
+                    composerDraftText = effectiveInitialPrompt ?? ""
+                }
             }
             composerAttachments = initialAttachments
             sendCurrentDraft(bypassStreamingQueue: true, skipUpgradeWait: true)
@@ -3316,8 +3323,15 @@ extension AntigravitySessionStore {
         activeCascadeId = ""
         selectedProjectId = targetSlug
         selectedWorkspaceUri = workspaceUri
-        composerWorkflowCommand = "/automation"
-        composerDraftText = initialBody
+        let automationRef = ComposerNameRef.command(label: "/automation", kind: .slashCommand)
+        let trimmedBody = initialBody.trimmingCharacters(in: .whitespacesAndNewlines)
+        var draftParts: [ComposerDraftPart] = [.name(automationRef)]
+        if !trimmedBody.isEmpty {
+            draftParts.append(.text(" \(trimmedBody)"))
+        } else {
+            draftParts.append(.text(" "))
+        }
+        composerDraft = ComposerDraft(parts: draftParts)
         composerAttachments.removeAll()
         isSlashPopupDismissedManually = true
         activeRoute = .cascadeChat("")
@@ -3327,8 +3341,7 @@ extension AntigravitySessionStore {
     public func discardPendingDraftConversation() {
         guard pendingDraftConversation != nil else { return }
         pendingDraftConversation = nil
-        composerWorkflowCommand = nil
-        composerDraftText = ""
+        composerDraft = .empty
         composerAttachments.removeAll()
         isSlashPopupDismissedManually = false
     }

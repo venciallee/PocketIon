@@ -39,6 +39,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
@@ -390,7 +391,7 @@ class TopBarBehaviorTest {
         open(EsddVerifySceneCase.CHAT_AND_COMPOSER)
         listOf(1f, 2f).forEach { scale ->
             setScale(scale)
-            composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag(CHAT_TOP_STATUS_SLOT_KEY))
+            composeRule.onNodeWithTag("chat-steps-list").performScrollToIndex(0)
             val barEnd = bounds("chat-header-divider").bottom
             assertNear(TopBarPolicy.contentTop().dp, bounds(CHAT_TOP_STATUS_SLOT_KEY).top - barEnd, "$scale, under the bar")
         }

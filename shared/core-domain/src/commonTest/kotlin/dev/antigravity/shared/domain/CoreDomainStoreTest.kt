@@ -6434,8 +6434,13 @@ class CoreDomainStoreTest {
             val autoDraft = coordinator.openAutomationPromptDraft()
             assertEquals(onlineHostId, autoDraft.originInstanceUuid)
             assertEquals("MacBook Pro", autoDraft.originHostName)
-            assertEquals("/automation", coordinator.chatState.value.composerWorkflowCommand)
-            assertEquals(AntigravityCoreCoordinator.DEFAULT_AUTOMATION_GUIDED_PROMPT, coordinator.chatState.value.draftInputText)
+            assertEquals(listOf("/automation"), coordinator.chatState.value.draft.names.map { it.copyToken })
+            val expectedGuided = if (AntigravityCoreCoordinator.DEFAULT_AUTOMATION_GUIDED_PROMPT.isEmpty()) {
+                "/automation "
+            } else {
+                "/automation ${AntigravityCoreCoordinator.DEFAULT_AUTOMATION_GUIDED_PROMPT}"
+            }
+            assertEquals(expectedGuided, coordinator.chatState.value.draftInputText)
             assertEquals("", coordinator.chatState.value.activeCascadeId)
             assertFalse(coordinator.chatState.value.isLoadingSteps)
             assertEquals(initialSummaryCount, coordinator.syncState.value.summaries.size)
@@ -6472,7 +6477,6 @@ class CoreDomainStoreTest {
             assertEquals(onlineHostId, materialized.originInstanceUuid)
             assertEquals("lp-mbp-2", materialized.localProjectId)
             assertNull(coordinator.chatState.value.pendingDraftConversation)
-            assertNull(coordinator.chatState.value.composerWorkflowCommand)
             assertEquals(initialSummaryCount + 1, coordinator.syncState.value.summaries.size)
 
             // 4. Verify listAutomations fast-skips local GetSidecars when Cloud Relay knows the active host is offline.

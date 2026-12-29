@@ -1490,7 +1490,7 @@ public struct AntigravityRootContainerView: View {
         case .activitySwarm:
             SwarmBoardSheetView(store: store, stepIndex: 0)
         case .richMediaStress, .markdownPreviewStress, .stepsRailRunning, .stepsRailDone, .stepsRailOpen, .stepsRailWaiting,
-             .tableGroups, .tableWide, .tableNames,
+             .tableGroups, .tableWide, .tableNames, .composerChips,
              .newAutomation, .newAutomationOffline, .newAutomationNoInternet,
              .newConversation, .newConversationOffline, .newConversationOneComputer:
             CascadeChatViewController(store: store)

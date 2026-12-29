@@ -248,9 +248,9 @@ class ComposerRowTest {
         coordinator.workspaceStore.addComposerChip(
             ComposerAttachmentChip(
                 id = "file-1",
-                kind = ComposerAttachmentChip.Kind.FILE_MENTION,
-                label = "ratelimit.go",
-                targetUri = "file:///Users/dev/code/ledger-svc/ratelimit.go",
+                kind = ComposerAttachmentChip.Kind.PDF_DOCUMENT,
+                label = "report.pdf",
+                targetUri = "attachment://file/file-1/report.pdf",
             ),
         )
         composeRule.waitForIdle()

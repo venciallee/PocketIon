@@ -2,7 +2,9 @@ package dev.antigravity.shared.domain
 
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.ComposerAttachmentChip
-import dev.antigravity.shared.model.ComposerBoxText
+import dev.antigravity.shared.model.ComposerDraft
+import dev.antigravity.shared.model.ComposerDraftPart
+import dev.antigravity.shared.model.ComposerNameRef
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.MissingSkill
 import dev.antigravity.shared.model.RemoteConnectionChannel
@@ -151,20 +153,25 @@ class MissingSkillSendDomainTest {
     }
 
     @Test
-    fun aMessageThatCameBackByItselfIsAChipAndEditDoesNotAddItAgain() = runTest {
+    fun aMessageThatCameBackByItselfIsInlineAndEditDoesNotAddItAgain() = runTest {
         withContext(Dispatchers.Default) {
             for (message in listOf("/release-notes for two", "/release-notes")) {
                 val (phone, _) = phoneThatKnewReleaseNotes(skillsNow = listOf("go-testing"))
-                val file = ComposerAttachmentChip(id = "f1", label = "@main.go", kind = ComposerAttachmentChip.Kind.FILE_MENTION)
+                val photo = ComposerAttachmentChip(
+                    id = "p1",
+                    label = "photo.jpg",
+                    kind = ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT,
+                    targetUri = "attachment://photo/p1/photo.jpg",
+                    inlinePayload = "AAAA",
+                )
 
-                phone.sendMessage(conversation, message, workspace, attachments = listOf(file))
+                phone.sendMessage(conversation, message, workspace, attachments = listOf(photo))
                 val back = phone.chatStore.state.value
                 assertEquals(message, back.draftInputText.trim())
-                val box = ComposerBoxText.of(back.draftInputText, back.pickedCommands(conversation))
-                assertEquals(listOf("/release-notes"), box.picked)
+                assertEquals(listOf("/release-notes"), back.draft.names.map { it.copyToken })
 
                 assertEquals(message, phone.editFailedSend(conversation)?.text?.trim())
-                assertEquals(listOf(file), phone.workspaceStore.state.value.attachedComposerChips)
+                assertEquals(listOf(photo), phone.workspaceStore.state.value.attachedComposerChips)
                 assertNull(phone.chatStore.state.value.lastFailedSendByCascadeId[conversation])
             }
         }
@@ -303,19 +310,25 @@ class MissingSkillSendDomainTest {
     fun retryChecksAgainAndEditPutsEverythingBackIntoTheBox() = runTest {
         withContext(Dispatchers.Default) {
             val (phone, computer) = phoneThatKnewReleaseNotes(skillsNow = listOf("go-testing"))
-            val file = ComposerAttachmentChip(id = "f1", label = "@main.go", kind = ComposerAttachmentChip.Kind.FILE_MENTION)
-            phone.sendMessage(conversation, "/release-notes for two", workspace, attachments = listOf(file))
+            val photo = ComposerAttachmentChip(
+                id = "p1",
+                label = "photo.jpg",
+                kind = ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT,
+                targetUri = "attachment://photo/p1/photo.jpg",
+                inlinePayload = "AAAA",
+            )
+            phone.sendMessage(conversation, "/release-notes for two", workspace, attachments = listOf(photo))
             phone.retryLastFailedMessage(conversation)
             assertEquals(0, computer.sent)
 
             phone.chatStore.setDraftInputText("Typed")
             val edited = assertNotNull(phone.editFailedSend(conversation, draftOnScreen = "Typed since"))
 
-            assertEquals("/release-notes Typed since\nfor two", edited.text)
+            assertEquals("Typed since\n/release-notes for two", edited.text)
             assertEquals(false, edited.isConversationGone)
             assertEquals(edited.text, phone.chatStore.state.value.draftInputText)
-            assertEquals(setOf("/release-notes"), phone.chatStore.state.value.pickedCommands(conversation))
-            assertEquals(listOf("@main.go"), phone.workspaceStore.state.value.attachedComposerChips.map { it.label })
+            assertEquals(listOf("/release-notes"), phone.chatStore.state.value.draft.names.map { it.copyToken })
+            assertEquals(listOf("photo.jpg"), phone.workspaceStore.state.value.attachedComposerChips.map { it.label })
             assertNull(phone.chatStore.state.value.lastFailedSendByCascadeId[conversation])
             assertNull(phone.editFailedSend(conversation), "There is nothing left to edit")
         }
@@ -340,12 +353,12 @@ class MissingSkillSendDomainTest {
     }
 
     @Test
-    fun aPickedCommandComesBackAsAChip() = runTest {
+    fun aPickedCommandComesBackAsAnInlineName() = runTest {
         withContext(Dispatchers.Default) {
             val phone = phoneWithFailedMessage("/automation Every morning")
 
             assertEquals("/automation Every morning", phone.editFailedSend(conversation)?.text)
-            assertEquals(setOf("/automation"), phone.chatStore.state.value.pickedCommands(conversation))
+            assertEquals(listOf("/automation"), phone.chatStore.state.value.draft.names.map { it.copyToken })
         }
     }
 
@@ -353,11 +366,15 @@ class MissingSkillSendDomainTest {
     fun aCommandThatWasPickedSinceStaysInFront() = runTest {
         withContext(Dispatchers.Default) {
             val phone = phoneWithFailedMessage("/automation Every morning")
-            phone.chatStore.setComposerWorkflowCommand("/browser")
+            val browserRef = ComposerNameRef.fromCommandToken("/browser")!!
+            val currentDraft = ComposerDraft.of(
+                listOf(ComposerDraftPart.Name(browserRef), ComposerDraftPart.Text(" Typed since")),
+            )
+            phone.chatStore.setDraft(currentDraft)
 
-            assertEquals("Typed since\n/automation Every morning", phone.editFailedSend(conversation, "Typed since")?.text)
-            assertEquals("/browser", phone.chatStore.state.value.composerWorkflowCommand)
-            assertEquals(emptySet(), phone.chatStore.state.value.pickedCommands(conversation))
+            val edited = phone.editFailedSend(conversation, draftObjectOnScreen = currentDraft)
+            assertEquals("/browser Typed since\n/automation Every morning", edited?.text)
+            assertEquals(listOf("/browser", "/automation"), phone.chatStore.state.value.draft.names.map { it.copyToken })
         }
     }
 
@@ -370,10 +387,10 @@ class MissingSkillSendDomainTest {
             val edited = assertNotNull(phone.editFailedSend("cascade-new-1", draftOnScreen = "Typed since"))
 
             assertEquals(true, edited.isConversationGone)
-            assertEquals("/plan On Home\nTyped since\nthe release", edited.text)
+            assertEquals("On Home\nTyped since\n/plan the release", edited.text)
             val chat = phone.chatStore.state.value
             assertEquals(edited.text, chat.homeDraftInputText)
-            assertEquals(setOf("/plan"), chat.pickedCommands(""))
+            assertEquals(listOf("/plan"), chat.homeDraft.names.map { it.copyToken })
             assertEquals("", chat.draftForCascade("cascade-new-1"))
         }
     }
@@ -383,12 +400,10 @@ class MissingSkillSendDomainTest {
         withContext(Dispatchers.Default) {
             val phone = phone(Computer(emptyList()), InMemoryProjectionStorage())
             phone.chatStore.setDraftInputText("Typed")
-            phone.chatStore.setComposerWorkflowCommand("/browser")
 
             phone.discardPendingDraftConversation()
 
             assertEquals("Typed", phone.chatStore.state.value.draftInputText)
-            assertNull(phone.chatStore.state.value.composerWorkflowCommand)
         }
     }
 }

@@ -557,10 +557,12 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         deliveryStrategy: AntigravityData.MessageDeliveryStrategy,
         clientMessageId: String?,
         selectedBranchName: String?,
-        createNewWorktree: Bool
+        createNewWorktree: Bool,
+        draftParts: [AntigravityData.ComposerDraftPart]
     ) async throws -> AntigravityData.KmpSendMessageResult {
         do {
             let kmpAttachments = attachments.map(KmpModelConverters.toKmpAttachment)
+            let kmpDraftParts = draftParts.map(KmpModelConverters.toKmpDraftPart)
             let kmpEffort = KmpBridgeHelpers.shared.thinkingEffortFromCli(cliValue: effort.cliValue)
             let kmpMode = KmpBridgeHelpers.shared.executionModeFromIsPlanning(isPlanning: mode == .planning)
             let kmpPreset = KmpBridgeHelpers.shared.permissionPresetFromRaw(rawValue: permissionPreset?.rawValue)
@@ -585,7 +587,8 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                 preserveDraftInput: true,
                 clientMessageId: clientMessageId,
                 selectedBranchName: selectedBranchName,
-                createNewWorktree: createNewWorktree
+                createNewWorktree: createNewWorktree,
+                draftParts: kmpDraftParts
             )
             return AntigravityData.KmpSendMessageResult(
                 resolvedCascadeId: outcome.resolvedCascadeId,
@@ -596,6 +599,91 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                 deliveryOutcomeUnknown: outcome.deliveryOutcomeUnknown,
                 endedByDeliveryCheck: outcome.endedByDeliveryCheck
             )
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
+    public func sendMessage(
+        cascadeId: String,
+        message: String,
+        workspaceUri: String,
+        attachments: [AntigravityData.ComposerAttachmentChip],
+        modelId: String,
+        effort: AntigravityData.ThinkingEffortLevel,
+        mode: AntigravityData.CascadeExecutionMode,
+        agentPersona: String,
+        isCloud: Bool,
+        cloudProjectId: String?,
+        permissionPreset: AntigravityData.AgentPermissionPreset?,
+        instanceUuidOverride: String?,
+        isOptimisticDraft: Bool,
+        localProjectId: String?,
+        deliveryStrategy: AntigravityData.MessageDeliveryStrategy,
+        clientMessageId: String?,
+        selectedBranchName: String?,
+        createNewWorktree: Bool
+    ) async throws -> AntigravityData.KmpSendMessageResult {
+        try await sendMessage(
+            cascadeId: cascadeId,
+            message: message,
+            workspaceUri: workspaceUri,
+            attachments: attachments,
+            modelId: modelId,
+            effort: effort,
+            mode: mode,
+            agentPersona: agentPersona,
+            isCloud: isCloud,
+            cloudProjectId: cloudProjectId,
+            permissionPreset: permissionPreset,
+            instanceUuidOverride: instanceUuidOverride,
+            isOptimisticDraft: isOptimisticDraft,
+            localProjectId: localProjectId,
+            deliveryStrategy: deliveryStrategy,
+            clientMessageId: clientMessageId,
+            selectedBranchName: selectedBranchName,
+            createNewWorktree: createNewWorktree,
+            draftParts: []
+        )
+    }
+
+    public func sendQueuedFollowUpToServer(
+        cascadeId: String,
+        text: String,
+        attachments: [AntigravityData.ComposerAttachmentChip],
+        clientMessageId: String?,
+        modelId: String,
+        effort: AntigravityData.ThinkingEffortLevel,
+        mode: AntigravityData.CascadeExecutionMode,
+        agentPersona: String,
+        isCloud: Bool,
+        cloudProjectId: String?,
+        permissionPreset: AntigravityData.AgentPermissionPreset?,
+        instanceUuidOverride: String?,
+        draftParts: [AntigravityData.ComposerDraftPart]
+    ) async throws -> Bool {
+        do {
+            let kmpAttachments = attachments.map(KmpModelConverters.toKmpAttachment)
+            let kmpDraftParts = draftParts.map(KmpModelConverters.toKmpDraftPart)
+            let kmpEffort = KmpBridgeHelpers.shared.thinkingEffortFromCli(cliValue: effort.cliValue)
+            let kmpMode = KmpBridgeHelpers.shared.executionModeFromIsPlanning(isPlanning: mode == .planning)
+            let kmpPreset = KmpBridgeHelpers.shared.permissionPresetFromRaw(rawValue: permissionPreset?.rawValue)
+            let ok = try await coordinator.sendQueuedFollowUpToServer(
+                cascadeId: cascadeId,
+                text: text,
+                attachments: kmpAttachments,
+                clientMessageId: clientMessageId,
+                modelId: modelId,
+                effort: kmpEffort,
+                mode: kmpMode,
+                agentPersona: agentPersona,
+                isCloud: KotlinBoolean(bool: isCloud),
+                cloudProjectId: cloudProjectId,
+                permissionPreset: kmpPreset,
+                instanceUuidOverride: instanceUuidOverride,
+                draftParts: kmpDraftParts
+            )
+            return ok.boolValue
         } catch {
             throw KmpModelConverters.mapKmpError(error)
         }
@@ -615,29 +703,21 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         permissionPreset: AntigravityData.AgentPermissionPreset?,
         instanceUuidOverride: String?
     ) async throws -> Bool {
-        do {
-            let kmpAttachments = attachments.map(KmpModelConverters.toKmpAttachment)
-            let kmpEffort = KmpBridgeHelpers.shared.thinkingEffortFromCli(cliValue: effort.cliValue)
-            let kmpMode = KmpBridgeHelpers.shared.executionModeFromIsPlanning(isPlanning: mode == .planning)
-            let kmpPreset = KmpBridgeHelpers.shared.permissionPresetFromRaw(rawValue: permissionPreset?.rawValue)
-            let ok = try await coordinator.sendQueuedFollowUpToServer(
-                cascadeId: cascadeId,
-                text: text,
-                attachments: kmpAttachments,
-                clientMessageId: clientMessageId,
-                modelId: modelId,
-                effort: kmpEffort,
-                mode: kmpMode,
-                agentPersona: agentPersona,
-                isCloud: KotlinBoolean(bool: isCloud),
-                cloudProjectId: cloudProjectId,
-                permissionPreset: kmpPreset,
-                instanceUuidOverride: instanceUuidOverride
-            )
-            return ok.boolValue
-        } catch {
-            throw KmpModelConverters.mapKmpError(error)
-        }
+        try await sendQueuedFollowUpToServer(
+            cascadeId: cascadeId,
+            text: text,
+            attachments: attachments,
+            clientMessageId: clientMessageId,
+            modelId: modelId,
+            effort: effort,
+            mode: mode,
+            agentPersona: agentPersona,
+            isCloud: isCloud,
+            cloudProjectId: cloudProjectId,
+            permissionPreset: permissionPreset,
+            instanceUuidOverride: instanceUuidOverride,
+            draftParts: []
+        )
     }
 
     public func deleteServerAgentMessage(

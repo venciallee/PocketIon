@@ -206,9 +206,12 @@ class SuggestionPanelUiTest {
         type(CHAT_INPUT, "/pl")
         composeRule.onNodeWithTag("composer-slash-item-plan").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("/plan, command").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Remove /plan").assertIsDisplayed()
-        composeRule.onNodeWithTag(CHAT_INPUT).assert(hasText("/pl", substring = true).not())
+        val inputNode = composeRule.onNodeWithTag(CHAT_INPUT).fetchSemanticsNode()
+        val desc = inputNode.config[SemanticsProperties.ContentDescription].joinToString(" ")
+        assertTrue("Inline command spoken in composer: $desc", desc.contains("/plan, command"))
+        val actions = inputNode.config[androidx.compose.ui.semantics.SemanticsActions.CustomActions].map { it.label }
+        assertTrue("Remove /plan action in $actions", "Remove /plan" in actions)
+        composeRule.onNodeWithTag(CHAT_INPUT).assert(hasText("/plan", substring = true))
         composeRule.onNodeWithTag(SLASH).assertDoesNotExist()
     }
 

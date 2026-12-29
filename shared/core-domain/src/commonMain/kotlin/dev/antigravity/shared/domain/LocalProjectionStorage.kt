@@ -5,6 +5,7 @@ import dev.antigravity.shared.model.CascadeExecutionMode
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.ComposerAttachmentChip
+import dev.antigravity.shared.model.ComposerDraftPart
 import dev.antigravity.shared.model.MessageDeliveryStrategy
 import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.QueuedMessageItem
@@ -59,6 +60,7 @@ public data class DurableOutboxEntry(
     public val clientMessageId: String? = null,
     public val baselineMaxStepIndex: Int? = null,
     public val wasDispatchedOnline: Boolean = false,
+    public val draftParts: List<ComposerDraftPart> = emptyList(),
 )
 
 /**

@@ -95,7 +95,7 @@ import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.ComposerAttachmentChip
-import dev.antigravity.shared.model.ComposerBoxText
+import dev.antigravity.shared.model.ComposerDraft
 import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.ForkConversationTarget
@@ -446,20 +446,14 @@ fun CascadeChatScreen(
 
     val activePendingDraft = if (chatState.activeCascadeId.isBlank()) chatState.pendingDraftConversation else null
     val activeCascadeId = if (activePendingDraft != null) "" else chatState.activeCascadeId.ifBlank { "cas-rate-limiter" }
-    val draftState = remember(activeCascadeId) { ChatDraftInputState(chatState.draftInputText) }
+    val draftState = remember(activeCascadeId) { ChatDraftInputState(chatState.draft) }
     val autocompleteState = remember(activeCascadeId) { ChatAutocompleteUiState() }
     val dialogState = remember(activeCascadeId) { ChatDialogUiState() }
-    val boxId = activeCascadeId.ifBlank { NEW_CONVERSATION_BOX }
-    val pickedCommands = chatState.pickedCommands(boxId)
-    // Neither this screen nor its messages read `boxState.value` directly, or each letter would compose them again.
-    val boxState = remember(activeCascadeId, pickedCommands) {
-        derivedStateOf { ComposerBoxText.of(draftState.text, pickedCommands) }
-    }
 
     ChatDraftSyncEffects(
         coordinator = coordinator,
         activeCascadeId = activeCascadeId,
-        storedDraftInputText = chatState.draftInputText,
+        storedDraft = chatState.draft,
         draftState = draftState,
         autocompleteState = autocompleteState,
         mentionTriggerNonce = mentionTriggerNonce,
@@ -783,7 +777,6 @@ fun CascadeChatScreen(
             scope = scope,
             activeCascadeId = activeCascadeId,
             activeEditingQueuedId = activeEditingQueuedId,
-            boxId = boxId,
             draftState = draftState,
             onBack = onBack,
         )
@@ -882,8 +875,6 @@ fun CascadeChatScreen(
                         isMidTurnStreamingForDisplay = isMidTurnStreamingForDisplay,
                         attachedComposerChips = workspaceState.attachedComposerChips,
                         activeEditingQueuedId = activeEditingQueuedId,
-                        boxId = boxId,
-                        boxState = boxState,
                         draftState = draftState,
                         autocompleteState = autocompleteState,
                         dialogState = dialogState,
@@ -898,8 +889,8 @@ fun CascadeChatScreen(
                         onRetryLoadSteps = onRetryLoadSteps,
                         onPinAndScrollForSend = pinAndScrollForSend,
                         onEditFailedSend = onEditFailedSend,
-                        onCancelQueuedEdit = { cancelEditingChatQueued(coordinator, boxId, draftState) },
-                        onConfirmQueuedEdit = { confirmEditingChatQueued(coordinator, activeEditingQueuedId, boxId, draftState) },
+                        onCancelQueuedEdit = { cancelEditingChatQueued(coordinator, draftState) },
+                        onConfirmQueuedEdit = { confirmEditingChatQueued(coordinator, activeEditingQueuedId, draftState) },
                         onDispatchWaitingDecision = onDispatchWaitingDecision,
                         onSubmitDraft = { strategyOverride ->
                             submitChatComposerDraft(
@@ -985,8 +976,6 @@ fun CascadeChatScreen(
                     longTextLineLimit = longTextLineLimit,
                     terminalExpansionOverrides = terminalExpansionOverrides,
                     readingPlaceKeeper = readingPlaceKeeper,
-                    boxId = boxId,
-                    boxState = boxState,
                     draftState = draftState,
                     autocompleteState = autocompleteState,
                     dialogState = dialogState,
@@ -1010,9 +999,9 @@ fun CascadeChatScreen(
                     onFork = onFork,
                     onDispatchWaitingDecision = { step, decision -> onDispatchWaitingDecision(step, decision, null) },
                     onBeginEditingQueued = { queued ->
-                        beginEditingChatQueued(coordinator, activeEditingQueuedId, boxId, boxState.value, draftState, queued)
+                        beginEditingChatQueued(coordinator, activeEditingQueuedId, draftState, queued)
                     },
-                    onRestoreBoxFromBeforeEditing = { restoreChatBoxFromBeforeEditing(coordinator, boxId, draftState) },
+                    onRestoreBoxFromBeforeEditing = { restoreChatBoxFromBeforeEditing(coordinator, draftState) },
                     onSendAllQueuedNow = {
                         sendAllChatQueuedNow(
                             coordinator = coordinator,
@@ -1056,7 +1045,6 @@ fun CascadeChatScreen(
         ChatLongTextOverlays(
             coordinator = coordinator,
             longTextLineLimit = longTextLineLimit,
-            boxState = boxState,
             draftState = draftState,
             dialogState = dialogState,
         )
@@ -1067,40 +1055,40 @@ fun CascadeChatScreen(
 private fun ChatDraftSyncEffects(
     coordinator: AntigravityCoreCoordinator,
     activeCascadeId: String,
-    storedDraftInputText: String,
+    storedDraft: ComposerDraft,
     draftState: ChatDraftInputState,
     autocompleteState: ChatAutocompleteUiState,
     mentionTriggerNonce: Int,
     slashTriggerNonce: Int,
     forceSlashPopupNonce: Int,
 ) {
-    LaunchedEffect(storedDraftInputText) {
-        val storedDraft = coordinator.chatState.value.draftInputText
-        if (storedDraft == draftState.ownStoredDraft) return@LaunchedEffect
+    LaunchedEffect(storedDraft) {
+        val currentStored = coordinator.chatState.value.draft
+        if (currentStored == draftState.ownStoredDraft) return@LaunchedEffect
         draftState.ownStoredDraft = null
-        if (storedDraft != draftState.text) {
-            draftState.text = storedDraft
+        if (currentStored != draftState.draft) {
+            draftState.updateDraft(currentStored)
             draftState.hasPendingLocalEdit = false
         }
     }
     ComposedOnItsOwn {
-        LaunchedEffect(draftState.text, coordinator.isVerificationMode) {
-            val storedDraft = coordinator.chatState.value.draftInputText
-            if (draftState.text == storedDraft) {
+        LaunchedEffect(draftState.draft, coordinator.isVerificationMode) {
+            val currentStored = coordinator.chatState.value.draft
+            if (draftState.draft == currentStored) {
                 draftState.hasPendingLocalEdit = false
                 return@LaunchedEffect
             }
             if (!draftState.hasPendingLocalEdit) {
-                draftState.text = storedDraft
+                draftState.updateDraft(currentStored)
                 return@LaunchedEffect
             }
-            if (draftState.text.isEmpty() || coordinator.isVerificationMode) {
+            if (draftState.draft.isEmpty || coordinator.isVerificationMode) {
                 draftState.storeLocalDraft(coordinator)
                 draftState.hasPendingLocalEdit = false
             } else {
                 delay(180)
                 if (coordinator.chatState.value.activeCascadeId == activeCascadeId &&
-                    draftState.text != coordinator.chatState.value.draftInputText
+                    draftState.draft != coordinator.chatState.value.draft
                 ) {
                     draftState.storeLocalDraft(coordinator)
                 }
@@ -1112,9 +1100,9 @@ private fun ChatDraftSyncEffects(
         onDispose {
             if (draftState.hasPendingLocalEdit &&
                 coordinator.chatState.value.activeCascadeId == activeCascadeId &&
-                draftState.text != coordinator.chatState.value.draftInputText
+                draftState.draft != coordinator.chatState.value.draft
             ) {
-                coordinator.chatStore.setDraftInputText(draftState.text)
+                coordinator.chatStore.setDraft(draftState.draft)
             }
         }
     }
@@ -1307,8 +1295,6 @@ private fun ChatScreenBodyCanvas(
     longTextLineLimit: Int,
     terminalExpansionOverrides: SnapshotStateMap<String, Boolean>,
     readingPlaceKeeper: ChatReadingPlaceKeeper?,
-    boxId: String,
-    boxState: State<ComposerBoxText>,
     draftState: ChatDraftInputState,
     autocompleteState: ChatAutocompleteUiState,
     dialogState: ChatDialogUiState,
@@ -1630,8 +1616,6 @@ private fun ChatScreenBodyCanvas(
             resolvedIsCloud = resolvedIsCloud,
             isBrandNewEmpty = isBrandNewEmptyTopLevel,
             hostNameInSentences = hostNameInSentences,
-            boxId = boxId,
-            boxState = boxState,
             draftState = draftState,
             autocompleteState = autocompleteState,
             dialogState = dialogState,
@@ -1699,15 +1683,14 @@ internal val ComposerEdgeFade = 36.dp
  */
 @Composable
 internal fun ChatComposerCard(
-    draftText: String,
-    box: ComposerBoxText,
-    onDraftChange: (String) -> Unit,
+    draft: ComposerDraft,
+    selection: TextRange,
+    onDraftAndSelectionChange: (ComposerDraft, TextRange) -> Unit,
+    onTouched: () -> Unit = {},
     chips: List<ComposerAttachmentChip>,
     onRemoveChip: (String) -> Unit,
     onAddPastedTextChip: (ComposerAttachmentChip) -> Unit = {},
     onOpenPastedText: (ComposerAttachmentChip) -> Unit = {},
-    workflowCommand: String? = null,
-    onRemoveCommand: (String) -> Unit = {},
     isSendBlocked: Boolean = false,
     isHostOffline: Boolean = false,
     permissionPreset: AgentPermissionPreset,
@@ -1729,6 +1712,7 @@ internal fun ChatComposerCard(
     onStop: () -> Unit = {},
     onSendWithStrategy: (MessageDeliveryStrategy?) -> Unit,
     onSelectHighlightedAutocomplete: (() -> Boolean)? = null,
+    onDismissAutocomplete: (() -> Boolean)? = null,
     onInputFocusChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -1745,12 +1729,14 @@ internal fun ChatComposerCard(
 
     var isInputFocused by remember { mutableStateOf(false) }
 
-    val hasContent = draftText.isNotBlank() || chips.isNotEmpty() || !workflowCommand.isNullOrBlank()
+    val draftText = draft.plainText
+    val aboveChips = remember(chips) { chips.filter { it.isAboveTextAttachment } }
+    val hasContent = !draft.isBlank || aboveChips.isNotEmpty()
     val isComposerExpanded = isVoiceActive || isEditingQueuedMessage || isComposerExpandedState(
         isInputFocused = isInputFocused,
-        draftText = draftText,
-        hasAttachments = chips.isNotEmpty(),
-        workflowCommand = workflowCommand,
+        draftText = if (draft.isEmpty) "" else draftText.ifEmpty { "x" },
+        hasAttachments = aboveChips.isNotEmpty() || draft.hasNames,
+        workflowCommand = null,
     )
     val placeholderText = resolveComposerPlaceholder(
         isRunning = isCascadeStreaming,
@@ -1762,10 +1748,6 @@ internal fun ChatComposerCard(
     )
 
     val knownCommands = LocalKnownCommands.current
-    val chatSlashVisual = remember(colors.slotIonBlueText, knownCommands) {
-        SlashCommandHighlightVisualTransformation(colors.slotIonBlueText, knownCommands)
-    }
-    val commands = remember(workflowCommand, box.picked) { (listOfNotNull(workflowCommand) + box.picked).distinct() }
 
     val hideKeyboard: () -> Unit = {
         keyboardController?.hide()
@@ -1819,18 +1801,34 @@ internal fun ChatComposerCard(
                 ),
                 dictationLanguage = voiceController.preferredLanguage,
                 onSelectDictationLanguage = { chosen ->
+                    val baseSnap = draft.toInlineTextSnapshot()
+                    val baseCursor = selection.end.coerceIn(0, baseSnap.text.length)
                     voiceController.selectLanguage(
                         language = chosen,
                         appLanguage = appLanguage,
-                        existingDraft = draftText,
+                        existingDraft = "",
                         contextTextHint = voiceContextHint,
-                        onDraftUpdated = onDraftChange,
+                        onDraftUpdated = { dictatedChunk ->
+                            val cleaned = dictatedChunk.trim()
+                            if (cleaned.isEmpty()) {
+                                onDraftAndSelectionChange(
+                                    ComposerDraft.fromInlineTextSnapshot(baseSnap),
+                                    TextRange(baseCursor),
+                                )
+                            } else {
+                                val needsLeading = baseCursor > 0 && !baseSnap.text[baseCursor - 1].isWhitespace()
+                                val needsTrailing = baseCursor < baseSnap.text.length && !baseSnap.text[baseCursor].isWhitespace()
+                                val insertion = (if (needsLeading) " " else "") + cleaned + (if (needsTrailing) " " else "")
+                                val res = ComposerDraft.insertingTextInInlineText(baseSnap, baseCursor, insertion)
+                                onDraftAndSelectionChange(res.draft, TextRange(res.selectionStart, res.selectionEnd))
+                            }
+                        },
                     )
                 },
                 onDictate = onOpenVoice,
                 onStopDictation = {
                     voiceController.stopRecordingAndKeepDraft()
-                    if (draftText.isNotBlank() || voiceController.confirmedTranscript.isNotBlank()) {
+                    if (!draft.isBlank || voiceController.confirmedTranscript.isNotBlank()) {
                         dictationHandoff.start()
                     }
                 },
@@ -1860,10 +1858,8 @@ internal fun ChatComposerCard(
 
         if (!isVoiceActive) {
             ComposerAttachmentsStrip(
-                chips = chips,
+                chips = aboveChips,
                 onRemoveChip = onRemoveChip,
-                commands = commands,
-                onRemoveCommand = onRemoveCommand,
                 onOpenPastedText = onOpenPastedText,
                 modifier = Modifier
                     .padding(horizontal = style.metrics.composerTextInset)
@@ -1889,98 +1885,29 @@ internal fun ChatComposerCard(
             isLit = dictationHandoff.isLit,
             voiceController = voiceController,
             draftText = draftText,
-            isUnderChips = chips.isNotEmpty() || commands.isNotEmpty(),
+            isUnderChips = aboveChips.isNotEmpty(),
         ) { minHeight ->
             val composerLongTextLimit = LongTextDeviceThreshold.rememberLimit()
-            var chatFieldValue by remember {
-                mutableStateOf(
-                    TextFieldValue(
-                        text = box.text,
-                        selection = TextRange(box.text.length),
-                    ),
-                    policy = neverEqualPolicy(),
-                )
-            }
-            val resolvedChatFieldValue = if (chatFieldValue.text == box.text) {
-                chatFieldValue
-            } else {
-                TextFieldValue(
-                    text = box.text,
-                    selection = TextRange(box.text.length),
-                )
-            }
-            SideEffect {
-                if (chatFieldValue.text != box.text) {
-                    chatFieldValue = resolvedChatFieldValue
-                }
-            }
-            BasicTextField(
-                value = resolvedChatFieldValue,
-                onValueChange = { nextFieldValue ->
-                    val updated = nextFieldValue.text
-                    if (MentionContextEngine.isAutocompleteReturnInsertion(
-                            previous = box.text,
-                            updated = updated,
-                        ) &&
-                        onSelectHighlightedAutocomplete?.invoke() == true
-                    ) {
-                        return@BasicTextField
-                    }
-                    val extraction = LongText.extractLongPaste(
-                        previous = box.text,
-                        updated = updated,
-                        columns = LongText.DEFAULT_COLUMNS,
-                        limit = composerLongTextLimit,
-                    )
-                    if (extraction != null) {
-                        onAddPastedTextChip(
-                            ComposerAttachmentChip.pastedText(
-                                id = "pasted-${System.nanoTime()}",
-                                text = extraction.card.text,
-                            ),
-                        )
-                        val clampedCursor = extraction.cursorOffset.coerceIn(0, extraction.remainingText.length)
-                        chatFieldValue = TextFieldValue(
-                            text = extraction.remainingText,
-                            selection = TextRange(clampedCursor),
-                        )
-                        onDraftChange(box.draft(extraction.remainingText))
-                        return@BasicTextField
-                    }
-                    chatFieldValue = nextFieldValue
-                    onDraftChange(box.draft(updated))
-                },
-                textStyle = style.typography.bodyLarge.copy(color = colors.inkReading),
-                visualTransformation = chatSlashVisual,
-                cursorBrush = SolidColor(colors.slotIonBlue),
+            ComposerInlineTextField(
+                draft = draft,
+                selection = selection,
+                onDraftAndSelectionChange = onDraftAndSelectionChange,
+                isExpanded = isComposerExpanded,
+                minHeight = minHeight,
+                placeholder = placeholderText,
+                focusRequester = inputFocusRequester,
+                knownCommands = knownCommands,
+                longTextLimit = composerLongTextLimit,
                 maxLines = COMPOSER_MAX_LINES,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = minHeight)
-                    .focusRequester(inputFocusRequester)
-                    .onFocusChanged {
-                        isInputFocused = it.isFocused
-                        onInputFocusChanged(it.isFocused)
-                    }
-                    .onPreviewKeyEvent { keyEvent ->
-                        if (keyEvent.type == KeyEventType.KeyDown &&
-                            (keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter) &&
-                            onSelectHighlightedAutocomplete?.invoke() == true
-                        ) {
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    .testTag("composer-text-input"),
-                decorationBox = { innerTextField ->
-                    ComposerFieldFrame(
-                        isExpanded = isComposerExpanded,
-                        minHeight = minHeight,
-                        placeholder = placeholderText.takeIf { box.text.isEmpty() },
-                        innerTextField = innerTextField,
-                    )
+                testTagName = "composer-text-input",
+                onAddPastedTextChip = onAddPastedTextChip,
+                onSelectHighlightedAutocomplete = onSelectHighlightedAutocomplete,
+                onDismissAutocomplete = onDismissAutocomplete,
+                onFocusChanged = { focused ->
+                    isInputFocused = focused
+                    onInputFocusChanged(focused)
                 },
+                onTouched = onTouched,
             )
         }
         // What the agent asks needs the room over the keyboard more than the model does.

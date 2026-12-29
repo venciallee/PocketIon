@@ -124,7 +124,7 @@ class OfflineDemoUiTest {
         assertFalse(isThere("context-candidate-ctx-ratelimit"))
         tap("context-candidate-ctx-tokens")
         tap("btn-add-context-apply")
-        assertEquals(listOf("@tokens.ts"), coordinator.workspaceStore.state.value.attachedComposerChips.map { it.label })
+        assertEquals(listOf("tokens.ts"), coordinator.chatState.value.homeDraft.names.map { it.label })
     }
 
     @Test

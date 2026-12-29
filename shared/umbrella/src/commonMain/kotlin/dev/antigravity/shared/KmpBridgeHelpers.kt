@@ -22,7 +22,10 @@ import dev.antigravity.shared.model.BrowserUploadInteractionSpec
 import dev.antigravity.shared.model.CascadeExecutionMode
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.ComposerAttachmentChip
+import dev.antigravity.shared.model.ComposerDraftPart
+import dev.antigravity.shared.model.ComposerNameRef
 import dev.antigravity.shared.model.ContextScopeKind
+import dev.antigravity.shared.model.PromptCapsuleKind
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.DownloadUrlInteractionSpec
@@ -248,6 +251,30 @@ public object KmpBridgeHelpers {
         mimeType = mimeType,
         inlinePayload = inlinePayload,
     )
+
+    public fun makeDraftTextPart(value: String): ComposerDraftPart =
+        ComposerDraftPart.Text(value)
+
+    public fun makeDraftNamePart(
+        kindName: String,
+        label: String,
+        address: String,
+        scopeKindName: String?,
+    ): ComposerDraftPart {
+        val kind = PromptCapsuleKind.entries.firstOrNull { it.name.equals(kindName, ignoreCase = true) }
+            ?: PromptCapsuleKind.FILE
+        val scope = scopeKindName?.let { raw ->
+            ContextScopeKind.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
+        }
+        return ComposerDraftPart.Name(
+            ComposerNameRef(
+                kind = kind,
+                label = label,
+                address = address,
+                scopeKind = scope,
+            )
+        )
+    }
 
     public fun makeCascadeStepForInteraction(
         cascadeId: String,
