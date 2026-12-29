@@ -3261,6 +3261,179 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
     }
 }
 
+/// Bounded `@MainActor` cache for `AutomationMentions.newlyNamed(...)` so scrolling through
+/// multi-KB assistant replies never re-lowercases full Markdown + embedded HTML payloads on the
+/// main thread. Caches only matched IDs and resolves live `AutomationItem` instances on every read
+/// so toggling enabled/running/prompt state is always reflected immediately.
+@MainActor
+internal enum AutomationMentionsCache {
+    private struct Key: Hashable {
+        let cascadeId: String
+        let stepIndex: Int
+        let proseByteCount: Int
+        let proseHash: Int
+        let automationsFingerprint: Int
+        let computerKey: String
+    }
+
+    private static var storage: [Key: [String]] = [:]
+    private static var order: [Key] = []
+    private static let maxEntries = 256
+
+    static func clearAll() {
+        storage.removeAll()
+        order.removeAll()
+    }
+
+    static func newlyNamed(
+        cascadeId: String,
+        prose: String,
+        stepIndex: Int,
+        automations: [AutomationItem],
+        originInstanceUuid: String?,
+        activeInstanceUuid: String,
+        steps: () -> [CascadeStep]
+    ) -> [AutomationItem] {
+        guard !prose.isEmpty, !automations.isEmpty else { return [] }
+        var hasher = Hasher()
+        hasher.combine(automations.count)
+        for item in automations {
+            hasher.combine(item.id)
+            hasher.combine(item.title)
+            hasher.combine(item.originInstanceUuid)
+        }
+        let origin = originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let computerKey = origin.isEmpty ? activeInstanceUuid : origin
+        let key = Key(
+            cascadeId: cascadeId,
+            stepIndex: stepIndex,
+            proseByteCount: prose.utf8.count,
+            proseHash: prose.hashValue,
+            automationsFingerprint: hasher.finalize(),
+            computerKey: computerKey
+        )
+        if let matchedIds = storage[key] {
+            guard !matchedIds.isEmpty else { return [] }
+            return matchedIds.compactMap { id in
+                automations.first { item in
+                    let itemOrigin = item.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let itemComputer = itemOrigin.isEmpty ? activeInstanceUuid : itemOrigin
+                    return item.id == id && itemComputer == computerKey
+                }
+            }
+        }
+        let resolved = AutomationMentions.newlyNamed(
+            in: prose,
+            stepIndex: stepIndex,
+            automations: automations,
+            originInstanceUuid: originInstanceUuid,
+            activeInstanceUuid: activeInstanceUuid,
+            steps: steps
+        )
+        let matchedIds = resolved.map(\.id)
+        if storage[key] == nil {
+            order.append(key)
+            if order.count > maxEntries, let evicted = order.first {
+                order.removeFirst()
+                storage.removeValue(forKey: evicted)
+            }
+        }
+        storage[key] = matchedIds
+        return resolved
+    }
+}
+
+/// Trailing chrome rendered beneath a block-virtualized assistant reply (automation cards,
+/// latest-reply Copy/Fork/Good/Bad footer, referenced file pills, and voice call summary).
+internal struct AssistantReplyTrailingView: View {
+    @Bindable var store: AntigravitySessionStore
+    let step: CascadeStep
+    let isCloudConversation: Bool
+    let isTrailingItem: Bool
+    let hasWorkspace: Bool
+    let isHistoricalFork: Bool
+    let showAssistantFooter: Bool
+    let isLatestAssistantReply: Bool
+    let feedback: MessageFeedbackKind?
+    let isForkingConversation: Bool
+    let namedAutomations: [AutomationItem]
+
+    @Environment(\.antigravityInspectArtifact) private var parentInspectArtifact
+
+    private var lang: AppLanguage { store.appearancePreferences.language }
+
+    private var shouldAnimateLive: Bool {
+        !store.isVerificationMode || store.isLiveBackendConnected
+    }
+
+    var body: some View {
+        let prose = step.plannerResponse?.response ?? ""
+        let stepIsActive = (step.status == .inProgress || step.status == .pending)
+            && store.isCascadeStreamingForDisplay
+            && isTrailingItem
+        let gapBelowProse: CGFloat = prose.isEmpty ? 0 : 8
+
+        VStack(alignment: .leading, spacing: 0) {
+            if !stepIsActive && !namedAutomations.isEmpty {
+                ForEach(namedAutomations) { automation in
+                    InChatAutomationCardView(item: automation, store: store, lang: lang)
+                        .padding(.top, PocketIonSpacing.s12)
+                }
+            }
+
+            if showAssistantFooter && isLatestAssistantReply && !stepIsActive && shouldAnimateLive && !prose.isEmpty {
+                let canFork = store.canForkStep(
+                    step,
+                    isCloudConversation: isCloudConversation,
+                    isStepActivelyStreaming: stepIsActive
+                )
+                let forkTargets = canFork
+                    ? ForkConversationResult.availableTargets(hasWorkspace: hasWorkspace)
+                    : []
+                AssistantMessageFooterRow(
+                    proseText: prose,
+                    stepIndex: step.stepIndex,
+                    selectedFeedback: feedback,
+                    onSelectFeedback: { kind in
+                        store.toggleStepFeedback(for: step, kind: kind)
+                    },
+                    forkTargets: forkTargets,
+                    isHistoricalFork: isHistoricalFork,
+                    isForking: isForkingConversation,
+                    createdAt: step.createdAt,
+                    onFork: { target in
+                        store.forkConversation(fromStep: step, target: target)
+                    }
+                )
+            }
+
+            if !store.isVerificationMode,
+               let refs = step.plannerResponse?.referencedFiles,
+               !refs.isEmpty {
+                ReferencedFilePillsRow(paths: refs) { tappedPath in
+                    let lower = tappedPath.lowercased()
+                    if lower.contains("plan") && lower.hasSuffix(".md") {
+                        store.currentRoute = .planReview
+                    } else if store.activeArtifacts.contains(where: { $0.artifactPath == tappedPath }) {
+                        store.presentedSheet = .richArtifactViewer(artifactPath: tappedPath)
+                    } else if ResolvedEmbedResource.isPreviewableArtifactPath(tappedPath) {
+                        parentInspectArtifact?(tappedPath)
+                    } else {
+                        MarkdownClipboardHelper.copyText(MarkdownLinkFormatting.cleanDisplayPath(tappedPath))
+                    }
+                }
+                .padding(.top, gapBelowProse)
+            }
+
+            if !store.isVerificationMode, let voice = step.voiceSummary {
+                VoiceCallSummaryCardView(summary: voice)
+                    .padding(.top, gapBelowProse)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 public struct CascadeStepCellView: View {
     @Bindable public var store: AntigravitySessionStore
     public let step: CascadeStep
@@ -3345,8 +3518,9 @@ public struct CascadeStepCellView: View {
     @ViewBuilder
     private func automationCards(in prose: String, isStreaming: Bool = false) -> some View {
         if !isStreaming, !store.automations.isEmpty {
-            let named = AutomationMentions.newlyNamed(
-                in: prose,
+            let named = AutomationMentionsCache.newlyNamed(
+                cascadeId: step.cascadeId,
+                prose: prose,
                 stepIndex: step.stepIndex,
                 automations: store.automations,
                 originInstanceUuid: store.openConversationComputerId,

@@ -43,12 +43,14 @@ public struct AntigravityMarkdownDocumentView<Header: View, Footer: View>: View 
         case mermaid(MermaidFullScreenPresentation)
         case table(MarkdownTableFullScreenPresentation)
         case image(ImagePreviewPresentation)
+        case embed(EmbedFullScreenPresentation)
 
         var id: String {
             switch self {
             case .mermaid(let p): return "mermaid-\(p.id.uuidString)"
             case .table(let p): return "table-\(p.id.uuidString)"
             case .image(let p): return "image-\(p.id)"
+            case .embed(let p): return "embed-\(p.id.uuidString)"
             }
         }
     }
@@ -79,12 +81,8 @@ public struct AntigravityMarkdownDocumentView<Header: View, Footer: View>: View 
         self.footer = footer
 
         let key = Self.sourceKey(markdown: markdown, variant: variant)
-        if let cachedBlocks = MarkdownASTCache.peek(markdown) {
-            self._plan = State(initialValue: MarkdownBlockRenderPlan.build(blocks: cachedBlocks, variant: variant))
-            self._planSourceKey = State(initialValue: key)
-        } else if markdown.utf8.count <= Self.asyncParseByteThreshold {
-            let parsed = MarkdownASTCache.parse(markdown)
-            self._plan = State(initialValue: MarkdownBlockRenderPlan.build(blocks: parsed, variant: variant))
+        if MarkdownASTCache.peek(markdown) != nil || markdown.utf8.count <= Self.asyncParseByteThreshold {
+            self._plan = State(initialValue: MarkdownBlockRenderPlanCache.plan(for: markdown, variant: variant))
             self._planSourceKey = State(initialValue: key)
         } else {
             self._plan = State(initialValue: nil)
@@ -114,8 +112,8 @@ public struct AntigravityMarkdownDocumentView<Header: View, Footer: View>: View 
         }
         .task(id: activeKey) {
             guard planSourceKey != activeKey else { return }
-            if let cachedBlocks = MarkdownASTCache.peek(markdown) {
-                plan = MarkdownBlockRenderPlan.build(blocks: cachedBlocks, variant: variant)
+            if MarkdownASTCache.peek(markdown) != nil {
+                plan = MarkdownBlockRenderPlanCache.plan(for: markdown, variant: variant)
                 planSourceKey = activeKey
                 return
             }
@@ -128,6 +126,7 @@ public struct AntigravityMarkdownDocumentView<Header: View, Footer: View>: View 
             }.value
             guard !Task.isCancelled else { return }
             MarkdownASTCache.store(computed.0, for: source)
+            MarkdownBlockRenderPlanCache.store(computed.1, for: source, variant: targetVariant)
             plan = computed.1
             planSourceKey = activeKey
         }
@@ -153,6 +152,18 @@ public struct AntigravityMarkdownDocumentView<Header: View, Footer: View>: View 
                     initialIndex: presentation.initialIndex,
                     store: store
                 )
+            case .embed(let presentation):
+                let modalView = EmbedFullScreenModalView(
+                    title: presentation.title,
+                    src: presentation.src,
+                    resolved: presentation.resolved,
+                    store: store
+                )
+                if let zoomSource = presentation.zoomSource {
+                    modalView.pocketIonZoomTransitionDestination(from: zoomSource)
+                } else {
+                    modalView
+                }
             }
         }
         .pocketIonCoverFadesUnderReduceMotion(value: fullScreenModal?.id)
@@ -199,6 +210,7 @@ public struct AntigravityMarkdownDocumentView<Header: View, Footer: View>: View 
             onOpenImagePreview: { presentation in fullScreenModal = .image(presentation) },
             onOpenMermaidFullScreen: { presentation in fullScreenModal = .mermaid(presentation) },
             onOpenTableFullScreen: { presentation in fullScreenModal = .table(presentation) },
+            onOpenEmbedFullScreen: { presentation in fullScreenModal = .embed(presentation) },
             onDesktopOnlyLinkNotice: { kind in desktopOnlyLinkNotice = kind },
             onOpenURL: { url in handleOpenURL(url) }
         )
@@ -338,6 +350,7 @@ private struct MarkdownDocumentCollectionRepresentable: UIViewControllerRepresen
     let onOpenImagePreview: @MainActor (ImagePreviewPresentation) -> Void
     let onOpenMermaidFullScreen: @MainActor (MermaidFullScreenPresentation) -> Void
     let onOpenTableFullScreen: @MainActor (MarkdownTableFullScreenPresentation) -> Void
+    let onOpenEmbedFullScreen: @MainActor (EmbedFullScreenPresentation) -> Void
     let onDesktopOnlyLinkNotice: @MainActor (MarkdownDesktopOnlyLinkKind) -> Void
     let onOpenURL: @MainActor (URL) -> OpenURLAction.Result
 
@@ -368,6 +381,7 @@ private struct MarkdownDocumentCollectionRepresentable: UIViewControllerRepresen
             onOpenImagePreview: onOpenImagePreview,
             onOpenMermaidFullScreen: onOpenMermaidFullScreen,
             onOpenTableFullScreen: onOpenTableFullScreen,
+            onOpenEmbedFullScreen: onOpenEmbedFullScreen,
             onDesktopOnlyLinkNotice: onDesktopOnlyLinkNotice,
             onOpenURL: onOpenURL
         )
@@ -433,6 +447,7 @@ internal final class MarkdownDocumentCollectionViewController: UIViewController,
     private var onOpenImagePreview: (@MainActor (ImagePreviewPresentation) -> Void)?
     private var onOpenMermaidFullScreen: (@MainActor (MermaidFullScreenPresentation) -> Void)?
     private var onOpenTableFullScreen: (@MainActor (MarkdownTableFullScreenPresentation) -> Void)?
+    private var onOpenEmbedFullScreen: (@MainActor (EmbedFullScreenPresentation) -> Void)?
     private var onDesktopOnlyLinkNotice: (@MainActor (MarkdownDesktopOnlyLinkKind) -> Void)?
     private var onOpenURL: (@MainActor (URL) -> OpenURLAction.Result)?
 
@@ -560,6 +575,7 @@ internal final class MarkdownDocumentCollectionViewController: UIViewController,
         let openImagePreview = onOpenImagePreview
         let openMermaid = onOpenMermaidFullScreen
         let openTable = onOpenTableFullScreen
+        let openEmbed = onOpenEmbedFullScreen
         let desktopNotice = onDesktopOnlyLinkNotice
         let openURLHandler = onOpenURL
 
@@ -579,6 +595,7 @@ internal final class MarkdownDocumentCollectionViewController: UIViewController,
                 .environment(\.antigravityOpenImagePreview, openImagePreview)
                 .environment(\.antigravityOpenMermaidFullScreen, openMermaid)
                 .environment(\.antigravityOpenTableFullScreen, openTable)
+                .environment(\.antigravityOpenEmbedFullScreen, openEmbed)
                 .environment(\.antigravityShowDesktopOnlyLinkNotice, desktopNotice)
                 .environment(\.pocketIonToastStore, store)
                 .environment(\.openURL, OpenURLAction { url in
@@ -609,6 +626,7 @@ internal final class MarkdownDocumentCollectionViewController: UIViewController,
         onOpenImagePreview: @escaping @MainActor (ImagePreviewPresentation) -> Void,
         onOpenMermaidFullScreen: @escaping @MainActor (MermaidFullScreenPresentation) -> Void,
         onOpenTableFullScreen: @escaping @MainActor (MarkdownTableFullScreenPresentation) -> Void,
+        onOpenEmbedFullScreen: @escaping @MainActor (EmbedFullScreenPresentation) -> Void,
         onDesktopOnlyLinkNotice: @escaping @MainActor (MarkdownDesktopOnlyLinkKind) -> Void,
         onOpenURL: @escaping @MainActor (URL) -> OpenURLAction.Result
     ) {
@@ -643,6 +661,7 @@ internal final class MarkdownDocumentCollectionViewController: UIViewController,
         self.onOpenImagePreview = onOpenImagePreview
         self.onOpenMermaidFullScreen = onOpenMermaidFullScreen
         self.onOpenTableFullScreen = onOpenTableFullScreen
+        self.onOpenEmbedFullScreen = onOpenEmbedFullScreen
         self.onDesktopOnlyLinkNotice = onDesktopOnlyLinkNotice
         self.onOpenURL = onOpenURL
 

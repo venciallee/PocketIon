@@ -275,6 +275,123 @@ internal enum MarkdownTableMeasure {
     }
 }
 
+/// Idle prewarmer that builds block render plans off the main thread and warms `MarkdownTableLayoutCache`
+/// plus one-time `MarkdownTableCardView` SwiftUI generic metadata before the user scrolls into heavy replies.
+/// Never retains views or tasks across disappearances and always yields while the user is actively scrolling.
+@MainActor
+internal enum ChatMarkdownPrewarmer {
+    private struct PreparedReply: Sendable {
+        let markdown: String
+        let blocks: [MarkdownBlock]
+        let plan: MarkdownBlockRenderPlan
+        let tables: [MarkdownTableData]
+    }
+
+    private nonisolated static let maxRepliesToPrepare = 40
+    private nonisolated static let maxTablesToPrewarm = 12
+    private static var hasWarmedTableViewMetadata = false
+
+    static func prewarmIfNeeded(
+        for steps: [CascadeStep],
+        textSize: DynamicTypeSize,
+        isBusy: @escaping @MainActor () -> Bool
+    ) async {
+        let candidateMarkdowns: [String] = steps.suffix(maxRepliesToPrepare * 2).compactMap { step in
+            guard step.type == .plannerResponse || step.type == .notifyUser,
+                  !step.showsStepError,
+                  !step.isErrorMessageStep,
+                  let text = step.plannerResponse?.response,
+                  !text.isEmpty else {
+                return nil
+            }
+            return text
+        }.suffix(maxRepliesToPrepare).map { $0 }
+
+        guard !candidateMarkdowns.isEmpty else { return }
+
+        // Pause briefly so initial paint finishes cleanly before background parsing begins.
+        do {
+            try await Task.sleep(for: .milliseconds(160))
+        } catch {
+            return
+        }
+        guard !Task.isCancelled else { return }
+
+        let prepared: [PreparedReply] = await Task.detached(priority: .utility) {
+            var results: [PreparedReply] = []
+            results.reserveCapacity(candidateMarkdowns.count)
+            var totalTables = 0
+            for markdown in candidateMarkdowns {
+                if Task.isCancelled { return [] }
+                let blocks = AntigravityMarkdownParser.parse(markdown)
+                let plan = MarkdownBlockRenderPlan.build(blocks: blocks, variant: .assistant)
+                var tables: [MarkdownTableData] = []
+                if totalTables < maxTablesToPrewarm {
+                    for item in plan.items {
+                        if case .block(let block, _, _) = item.content,
+                           case .table(_, let headers, let alignments, let rows) = block,
+                           !headers.isEmpty {
+                            tables.append(MarkdownTableData(headers: headers, alignments: alignments, rows: rows))
+                            totalTables += 1
+                            if totalTables >= maxTablesToPrewarm { break }
+                        }
+                    }
+                }
+                results.append(PreparedReply(markdown: markdown, blocks: blocks, plan: plan, tables: tables))
+            }
+            return results
+        }.value
+
+        guard !Task.isCancelled, !prepared.isEmpty else { return }
+
+        let width = MarkdownTableLayoutCache.lastWidth > 1 ? MarkdownTableLayoutCache.lastWidth : 360
+        var firstTableToWarmMetadata: MarkdownTableData?
+
+        for reply in prepared {
+            while isBusy() {
+                do {
+                    try await Task.sleep(for: .milliseconds(120))
+                } catch {
+                    return
+                }
+            }
+            guard !Task.isCancelled else { return }
+
+            if MarkdownASTCache.peek(reply.markdown) == nil {
+                MarkdownASTCache.store(reply.blocks, for: reply.markdown)
+            }
+            MarkdownBlockRenderPlanCache.store(reply.plan, for: reply.markdown, variant: .assistant)
+
+            for table in reply.tables {
+                guard !Task.isCancelled else { return }
+                if isBusy() { break }
+                _ = MarkdownTableLayoutCache.layout(of: table, width: width, textSize: textSize)
+                if firstTableToWarmMetadata == nil {
+                    firstTableToWarmMetadata = table
+                }
+                await Task.yield()
+            }
+        }
+
+        #if canImport(UIKit)
+        if !hasWarmedTableViewMetadata, let sampleTable = firstTableToWarmMetadata, !Task.isCancelled, !isBusy() {
+            hasWarmedTableViewMetadata = true
+            // Measure a single off-screen SwiftUI table view once per process so DynamicPropertyCache
+            // and generic type metadata are resolved while idle instead of on the first scroll frame.
+            let host = UIHostingController(
+                rootView: MarkdownTableCardView(
+                    headers: sampleTable.headers,
+                    alignments: sampleTable.alignments,
+                    rows: sampleTable.rows
+                )
+                .environment(\.dynamicTypeSize, textSize)
+            )
+            _ = host.sizeThatFits(in: CGSize(width: width, height: 600))
+        }
+        #endif
+    }
+}
+
 // MARK: - Table in a reply
 
 /// No frame, no fill. Fits: a grid. Up to three columns that don't fit: a list of records. More: the whole table swipes as

@@ -142,6 +142,14 @@ final class DrawerStickyTracker {
         }
     }
 
+    /// Applies a sticky snapshot resolved directly from UIKit `UICollectionView` visible layout
+    /// attributes, avoiding per-row SwiftUI `.onGeometryChange` modifiers while scrolling.
+    func applyResolvedSnapshot(_ next: DrawerStickySnapshot) {
+        if next != snapshot {
+            snapshot = next
+        }
+    }
+
     private func rebuildContentFramesByIndex() {
         let activeFrames = framesByResetKey[currentResetKey] ?? [:]
         var mapped: [Int: DrawerStickyBounds] = [:]
@@ -252,8 +260,10 @@ struct DrawerStickyOverlayView<Tier1Content: View, Tier2Content: View>: View {
                             .contentShape(Rectangle())
                             .onTapGesture {}
                     }
-                    .offset(y: tier2Offset)
-                    .padding(.top, max(0, tier1Height + tier1Offset))
+                    // Static top spacing (`tier1Height`) + GPU `.offset` so push-out never triggers
+                    // per-frame SwiftUI layout passes during vertical drawer scrolling.
+                    .padding(.top, tier1Height)
+                    .offset(y: max(-tier1Height, tier1Offset) + tier2Offset)
                     .zIndex(0)
                 }
 

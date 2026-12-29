@@ -238,12 +238,17 @@ internal struct MarkdownRowChevron: View {
 internal struct MarkdownLoadingSurface: View {
     let name: String
     let height: CGFloat
+    var isAnimated: Bool = true
 
     @Environment(\.appLanguage) private var lang
 
     var body: some View {
         HStack(spacing: PocketIonSpacing.s8) {
-            PocketIonRingSpinner(size: PocketIonSpec.Ring.inline, tint: AntigravityTheme.inkSecondary)
+            PocketIonRingSpinner(
+                isAnimated: isAnimated,
+                size: PocketIonSpec.Ring.inline,
+                tint: AntigravityTheme.inkSecondary
+            )
             Text(verbatim: name)
                 .markdownText(.footnote)
                 .foregroundStyle(AntigravityTheme.inkMuted)

@@ -6,7 +6,7 @@ import UIKit
 
 // MARK: - Native Matte Obsidian Universal Markdown + Rich Embed Renderer (`AntigravityMarkdownView`)
 
-public enum MarkdownRenderVariant: Sendable, Equatable {
+public enum MarkdownRenderVariant: Sendable, Equatable, Hashable {
     /// The agent's reply.
     case assistant
     /// Your own message, in its bubble.
@@ -101,6 +101,14 @@ public struct MarkdownTableFullScreenPresentation: Identifiable, Sendable {
     let zoomSource: PocketIonZoomSource
 }
 
+public struct EmbedFullScreenPresentation: Identifiable, Sendable {
+    public let id = UUID()
+    public let title: String
+    public let src: String
+    public let resolved: ResolvedEmbedResource?
+    let zoomSource: PocketIonZoomSource?
+}
+
 private struct AntigravityInspectArtifactKey: EnvironmentKey {
     static let defaultValue: (@MainActor (String) -> Void)? = nil
 }
@@ -119,6 +127,10 @@ private struct AntigravityOpenMermaidFullScreenKey: EnvironmentKey {
 
 private struct AntigravityOpenTableFullScreenKey: EnvironmentKey {
     static let defaultValue: (@MainActor (MarkdownTableFullScreenPresentation) -> Void)? = nil
+}
+
+private struct AntigravityOpenEmbedFullScreenKey: EnvironmentKey {
+    static let defaultValue: (@MainActor (EmbedFullScreenPresentation) -> Void)? = nil
 }
 
 private struct AntigravityIsScrollingActiveKey: EnvironmentKey {
@@ -163,6 +175,13 @@ public extension EnvironmentValues {
     var antigravityOpenTableFullScreen: (@MainActor (MarkdownTableFullScreenPresentation) -> Void)? {
         get { self[AntigravityOpenTableFullScreenKey.self] }
         set { self[AntigravityOpenTableFullScreenKey.self] = newValue }
+    }
+
+    /// Hoisted full-screen embed viewer handler so individual `MarkdownAgentEmbedCardView` cells
+    /// inside virtualized documents or chats do not attach per-card `.fullScreenCover` hosts.
+    var antigravityOpenEmbedFullScreen: (@MainActor (EmbedFullScreenPresentation) -> Void)? {
+        get { self[AntigravityOpenEmbedFullScreenKey.self] }
+        set { self[AntigravityOpenEmbedFullScreenKey.self] = newValue }
     }
 
     /// Live scroll-activity closure provided by enclosing virtualized scroll containers so heavy
@@ -292,10 +311,10 @@ public struct AntigravityMarkdownView: View {
     }
 
     private var markdownBody: some View {
-        let blocks = MarkdownASTCache.parse(markdown)
+        let plan = MarkdownBlockRenderPlanCache.plan(for: markdown, variant: variant)
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
             Group {
-                if blocks.isEmpty {
+                if plan.items.isEmpty {
                     SafeChunkedPlainTextView(
                         text: markdown,
                         style: variant.textStyle,
@@ -303,7 +322,7 @@ public struct AntigravityMarkdownView: View {
                         allowsTextSelection: inlineTextSelectionEnabled
                     )
                 } else {
-                    AntigravityMarkdownBlocksView(blocks: blocks, variant: variant, store: store)
+                    AntigravityMarkdownBlocksView(plan: plan, variant: variant, store: store)
                 }
             }
             .opacity(foregroundOpacity < 0.999 ? foregroundOpacity : 1)
@@ -349,12 +368,62 @@ public struct AntigravityMarkdownView: View {
     }
 }
 
+/// Bounded `@MainActor` cache for `MarkdownBlockRenderPlan` so scrolling through chat replies and
+/// documents never re-runs `MarkdownBlockRenderPlan.build(...)` on unchanged Markdown content.
+@MainActor
+internal enum MarkdownBlockRenderPlanCache {
+    private struct Key: Hashable {
+        let byteCount: Int
+        let sourceHash: Int
+        let variant: MarkdownRenderVariant
+    }
+
+    private struct Entry {
+        let source: String
+        let plan: MarkdownBlockRenderPlan
+    }
+
+    private static var storage: [Key: Entry] = [:]
+    private static var order: [Key] = []
+    private static let maxEntries = 192
+
+    static func clearAll() {
+        storage.removeAll()
+        order.removeAll()
+    }
+
+    static func plan(for markdown: String, variant: MarkdownRenderVariant) -> MarkdownBlockRenderPlan {
+        guard !markdown.isEmpty else { return MarkdownBlockRenderPlan(items: []) }
+        let key = Key(byteCount: markdown.utf8.count, sourceHash: markdown.hashValue, variant: variant)
+        if let entry = storage[key], entry.source == markdown {
+            return entry.plan
+        }
+        let blocks = MarkdownASTCache.parse(markdown)
+        let built = MarkdownBlockRenderPlan.build(blocks: blocks, variant: variant)
+        store(built, for: markdown, variant: variant)
+        return built
+    }
+
+    static func store(_ plan: MarkdownBlockRenderPlan, for markdown: String, variant: MarkdownRenderVariant) {
+        guard !markdown.isEmpty else { return }
+        let key = Key(byteCount: markdown.utf8.count, sourceHash: markdown.hashValue, variant: variant)
+        if storage[key] == nil {
+            order.append(key)
+            if order.count > maxEntries, let evicted = order.first {
+                order.removeFirst()
+                storage.removeValue(forKey: evicted)
+            }
+        }
+        storage[key] = Entry(source: markdown, plan: plan)
+    }
+}
+
 /// Precomputed single-pass render plan shared by both inline `AntigravityMarkdownBlocksView`
 /// and virtualized `AntigravityMarkdownDocumentView` (`UICollectionView`) so spacing, grouped
 /// file rows, picture strips, ordered-list digit alignment, and table headings stay 100% identical
 /// without O(N²) scans during scrolling.
-internal struct MarkdownBlockRenderPlan: Sendable {
-    enum ReuseCategory: Sendable {
+internal struct MarkdownBlockRenderPlan: Sendable, Equatable {
+    enum ReuseCategory: Sendable, Hashable {
         case prose
         case table
         case code
@@ -362,13 +431,13 @@ internal struct MarkdownBlockRenderPlan: Sendable {
         case embed
     }
 
-    enum Content: Sendable {
+    enum Content: Sendable, Equatable {
         case block(MarkdownBlock, orderedDigits: Int, tableTitle: String?)
         case fileGroup([MarkdownFileGroupView.File])
         case pictureStrip([MarkdownPicture])
     }
 
-    struct Item: Identifiable, Sendable {
+    struct Item: Identifiable, Sendable, Equatable {
         let id: String
         let topSpacing: CGFloat
         let reuseCategory: ReuseCategory
@@ -666,17 +735,77 @@ internal struct MarkdownRenderedItemView: View {
 }
 
 internal struct AntigravityMarkdownBlocksView: View {
-    let blocks: [MarkdownBlock]
+    let plan: MarkdownBlockRenderPlan
     let variant: MarkdownRenderVariant
     let store: AntigravitySessionStore?
 
+    init(plan: MarkdownBlockRenderPlan, variant: MarkdownRenderVariant, store: AntigravitySessionStore?) {
+        self.plan = plan
+        self.variant = variant
+        self.store = store
+    }
+
+    init(blocks: [MarkdownBlock], variant: MarkdownRenderVariant, store: AntigravitySessionStore?) {
+        self.plan = MarkdownBlockRenderPlan.build(blocks: blocks, variant: variant)
+        self.variant = variant
+        self.store = store
+    }
+
     var body: some View {
-        let plan = MarkdownBlockRenderPlan.build(blocks: blocks, variant: variant)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(plan.items) { item in
                 MarkdownRenderedItemView(item: item, variant: variant, store: store)
             }
         }
+    }
+}
+
+/// Single virtualized Markdown block cell used by `ChatTimelineCollectionView` when splitting
+/// multi-block assistant replies into independent `UICollectionView` cells. Shares the exact
+/// `OpenURLAction` and hoisted modal handlers as `AntigravityMarkdownView` with zero per-cell
+/// `.sheet`/`.alert` modifiers.
+internal struct AntigravityMarkdownBlockCellView: View {
+    let item: MarkdownBlockRenderPlan.Item
+    let variant: MarkdownRenderVariant
+    let store: AntigravitySessionStore?
+
+    @Environment(\.pocketIonToastStore) private var toastStore
+    @Environment(\.antigravityInspectArtifact) private var parentInspectArtifact
+    @Environment(\.antigravityShowDesktopOnlyLinkNotice) private var parentShowDesktopOnlyLinkNotice
+
+    var body: some View {
+        MarkdownRenderedItemView(item: item, variant: variant, store: store)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .tint(AntigravityTheme.accentPeriwinkle)
+            .environment(\.openURL, OpenURLAction { url in
+                if url.scheme == "antigravity-desktop" {
+                    let kind = MarkdownLinkFormatting.extractDesktopOnlyLinkKind(from: url)
+                    Task { @MainActor in
+                        parentShowDesktopOnlyLinkNotice?(kind)
+                    }
+                    return .handled
+                }
+                if url.scheme == "antigravity-ref" {
+                    guard let targetRef = MarkdownFileReference.destination(from: url) else { return .handled }
+                    let shortBadge = MarkdownLinkFormatting.shortFileBadge(targetRef)
+                    let isPreviewableArtifact = ResolvedEmbedResource.isPreviewableArtifactPath(targetRef)
+                    Task { @MainActor in
+                        if isPreviewableArtifact, store != nil, let parentInspectArtifact {
+                            parentInspectArtifact(targetRef)
+                            return
+                        }
+                        MarkdownClipboardHelper.copyText(MarkdownLinkFormatting.cleanDisplayPath(targetRef))
+                        toastStore?.postActionFeedback(.copied(what: shortBadge))
+                    }
+                    return .handled
+                }
+                if let pr = AntigravityMarkdownParser.extractGitHubPRLinks(from: url.absoluteString).first {
+                    Task { @MainActor in
+                        store?.markPullRequestOpenedExternally(pr)
+                    }
+                }
+                return .systemAction
+            })
     }
 }
 

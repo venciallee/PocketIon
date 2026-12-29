@@ -2136,6 +2136,7 @@ public struct AgentsSidebarDrawerPanelView: View {
     @State private var stickyTracker = DrawerStickyTracker()
     @State private var preloadCoalescer = DrawerScrollPreloadCoalescer()
     @State private var sideEffectState = DrawerPanelSideEffectState()
+    @State private var pageNow = PageNow()
     @State private var cachedLiveSnapshot: DrawerSidebarSnapshot? = nil
     @State private var cachedLiveSnapshotKey: Int? = nil
 
@@ -2214,7 +2215,7 @@ public struct AgentsSidebarDrawerPanelView: View {
         !store.isVerificationMode || store.hasPairedBackend || store.isLiveBackendConnected
     }
 
-    private struct DrawerConversationRow: Identifiable {
+    fileprivate struct DrawerConversationRow: Identifiable, Equatable {
         let id: String
         let title: String
         let projectSlug: String
@@ -2267,7 +2268,7 @@ public struct AgentsSidebarDrawerPanelView: View {
         }
     }
 
-    private struct DrawerProjectGroup: Identifiable {
+    fileprivate struct DrawerProjectGroup: Identifiable, Equatable {
         let id: String
         let displayName: String
         let isCloud: Bool
@@ -2353,11 +2354,13 @@ public struct AgentsSidebarDrawerPanelView: View {
         var lastRenderedSnapshot: DrawerSidebarSnapshot?
         /// The headers that stand above the grey bars.
         var entriesWithoutRows: [DrawerFlatEntry] = []
+        #if canImport(UIKit)
+        weak var listController: DrawerListCollectionViewController?
+        #endif
     }
 
-    /// One row of the drawer's single flat `LazyVStack`. Nesting lazy stacks inside the outer one collapses
-    /// SwiftUI lazy virtualization on iOS 18+ and blanks the viewport while scrolling long lists.
-    private enum DrawerFlatEntry: Identifiable {
+    /// One row of the drawer's flat `UICollectionView` (or `LazyVStack` on non-UIKit platforms).
+    fileprivate enum DrawerFlatEntry: Identifiable, Equatable {
         case sectionSpacer(id: String, height: CGFloat)
         case pinnedHeader(isCollapsed: Bool, entryCount: Int, statusCounts: SidebarTaskStatusCounts)
         case pinnedConversation(DrawerConversationRow)
@@ -2369,13 +2372,16 @@ public struct AgentsSidebarDrawerPanelView: View {
             isCloud: Bool,
             scope: AgentsHostFilterScope,
             accessibilityId: String,
-            topPadding: CGFloat
+            topPadding: CGFloat,
+            hostStatus: HostStatusShown
         )
         case projectHeader(
             group: DrawerProjectGroup,
             nestedUnderRuntime: Bool,
             isPinnedGroup: Bool,
-            isLastInRuntimeSection: Bool
+            isLastInRuntimeSection: Bool,
+            isCollapsed: Bool,
+            isProjectPinned: Bool
         )
         case projectConversation(
             row: DrawerConversationRow,
@@ -2387,6 +2393,71 @@ public struct AgentsSidebarDrawerPanelView: View {
         case flatConversation(DrawerConversationRow)
         case recentsHeader(groupId: String, displayName: String, count: Int, statusCounts: SidebarTaskStatusCounts, isCollapsed: Bool)
         case recentsConversation(DrawerConversationRow)
+        case emptyOrLoadingState(
+            hasAnyVisibleContent: Bool,
+            canWait: Bool,
+            searchQuery: String,
+            archivedOnly: Bool,
+            filterScopeLabel: String,
+            isPullRefreshing: Bool
+        )
+
+        enum CellReuseKind: Hashable {
+            case spacer
+            case sectionHeader
+            case runtimeHeader
+            case projectHeader
+            case conversation
+            case pinnedMore
+            case emptyState
+        }
+
+        var reuseKind: CellReuseKind {
+            switch self {
+            case .sectionSpacer:
+                return .spacer
+            case .pinnedHeader, .projectsSectionHeader, .recentsHeader:
+                return .sectionHeader
+            case .runtimeSectionHeader:
+                return .runtimeHeader
+            case .projectHeader:
+                return .projectHeader
+            case .pinnedConversation, .projectConversation, .flatConversation, .recentsConversation:
+                return .conversation
+            case .pinnedMore:
+                return .pinnedMore
+            case .emptyOrLoadingState:
+                return .emptyState
+            }
+        }
+
+        var conversationId: String? {
+            switch self {
+            case .pinnedConversation(let row),
+                 .projectConversation(let row, _, _, _, _),
+                 .flatConversation(let row),
+                 .recentsConversation(let row):
+                return row.id
+            default:
+                return nil
+            }
+        }
+
+        var stickySectionKind: DrawerStickySectionKind? {
+            switch self {
+            case .pinnedHeader: return .pinned
+            case .projectsSectionHeader: return .projects
+            case .recentsHeader: return .recents
+            default: return nil
+            }
+        }
+
+        var stickyProjectId: String? {
+            if case .projectHeader(let group, _, _, _, _, _) = self {
+                return group.id
+            }
+            return nil
+        }
 
         var id: String {
             switch self {
@@ -2400,9 +2471,9 @@ public struct AgentsSidebarDrawerPanelView: View {
                 return "pinned-more"
             case .projectsSectionHeader:
                 return "section-projects"
-            case .runtimeSectionHeader(let sectionKey, _, _, _, _, _):
+            case .runtimeSectionHeader(let sectionKey, _, _, _, _, _, _):
                 return "runtime-header-\(sectionKey)"
-            case .projectHeader(let group, _, let isPinnedGroup, _):
+            case .projectHeader(let group, _, let isPinnedGroup, _, _, _):
                 return (isPinnedGroup ? "pinned-proj-header-" : "proj-header-") + group.id
             case .projectConversation(let row, let projectId, _, let isPinnedGroup, _):
                 return (isPinnedGroup ? "pinned-proj-conv-" : "proj-conv-") + "\(projectId)-\(row.id)"
@@ -2412,6 +2483,8 @@ public struct AgentsSidebarDrawerPanelView: View {
                 return "section-recents"
             case .recentsConversation(let row):
                 return "recents-conv-\(row.id)"
+            case .emptyOrLoadingState:
+                return "__drawer_empty_state__"
             }
         }
     }
@@ -2453,6 +2526,7 @@ public struct AgentsSidebarDrawerPanelView: View {
         ) {
             let isCollapsed = searchQuery.isEmpty
                 && store.isProjectCollapsed(group.id)
+            let isProjectPinned = isPinnedGroup || store.isProjectPinned(group.id)
             let hasVisibleRows = !isCollapsed && !group.conversations.isEmpty
             let headerIndex = entries.count
             entries.append(
@@ -2460,7 +2534,9 @@ public struct AgentsSidebarDrawerPanelView: View {
                     group: group,
                     nestedUnderRuntime: nestedUnderRuntime,
                     isPinnedGroup: isPinnedGroup,
-                    isLastInRuntimeSection: isLastProjectInRuntimeSection && !hasVisibleRows
+                    isLastInRuntimeSection: isLastProjectInRuntimeSection && !hasVisibleRows,
+                    isCollapsed: isCollapsed,
+                    isProjectPinned: isProjectPinned
                 )
             )
             guard hasVisibleRows else { return }
@@ -2625,7 +2701,8 @@ public struct AgentsSidebarDrawerPanelView: View {
                         isCloud: false,
                         scope: hostScope,
                         accessibilityId: accessibilityId,
-                        topPadding: sectionIndex == 0 ? 6 : 12
+                        topPadding: sectionIndex == 0 ? 6 : 12,
+                        hostStatus: store.shownHostStatus(for: hostScope)
                     )
                 )
                 for (index, group) in groupsInDevice.enumerated() {
@@ -2646,7 +2723,8 @@ public struct AgentsSidebarDrawerPanelView: View {
                         isCloud: true,
                         scope: .antigravityCloud,
                         accessibilityId: "sidebar-projects-section-cloud",
-                        topPadding: deviceOrder.isEmpty ? 6 : 12
+                        topPadding: deviceOrder.isEmpty ? 6 : 12,
+                        hostStatus: store.shownHostStatus(for: .antigravityCloud)
                     )
                 )
                 for (index, group) in cloudGroups.enumerated() {
@@ -3532,15 +3610,168 @@ public struct AgentsSidebarDrawerPanelView: View {
                 return areDrawerBarsShowing ? sideEffectState.entriesWithoutRows : flatLayout.entries
             }()
 
-            // Single flat LazyVStack (zero nested LazyVStacks) to avoid SwiftUI iOS 18+/26 lazy virtualization
-            // collapse / blank-viewport bugs while scrolling long lists. Sticky headers track per-row frames.
+            let trimmedDrawerSearchQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            #if canImport(UIKit)
+            let collectionEntries: [DrawerFlatEntry] = {
+                guard !hasAnyVisibleDrawerContent || areDrawerBarsShowing else {
+                    return shownEntries
+                }
+                return shownEntries + [
+                    .emptyOrLoadingState(
+                        hasAnyVisibleContent: hasAnyVisibleDrawerContent,
+                        canWait: !hasAnyVisibleDrawerContent
+                            && trimmedDrawerSearchQuery.isEmpty
+                            && !isPullRefreshing,
+                        searchQuery: trimmedDrawerSearchQuery,
+                        archivedOnly: store.displayOptions.archivedOnly,
+                        filterScopeLabel: store.displayOptions.filterScopeLabel,
+                        isPullRefreshing: isPullRefreshing
+                    )
+                ]
+            }()
+            DrawerListCollectionView(
+                entries: collectionEntries,
+                stickyIndexMap: flatLayout.stickyIndexMap,
+                scrollResetKey: drawerScrollResetKey,
+                isPullToRefreshEnabled: usesLiveData && store.hasPairedBackend,
+                isVisible: isVisible,
+                isVerificationMode: store.isVerificationMode,
+                isLiveBackendConnected: store.isLiveBackendConnected,
+                reduceMotion: reduceMotion,
+                lang: lang,
+                colorScheme: colorScheme,
+                dynamicTypeSize: dynamicTypeSize,
+                pageNow: pageNow,
+                minuteTick: pageNow.now,
+                stickyTracker: stickyTracker,
+                onAttachController: { controller in
+                    sideEffectState.listController = controller
+                },
+                onPullToRefresh: {
+                    guard usesLiveData, store.hasPairedBackend else { return }
+                    isPullRefreshing = true
+                    defer { isPullRefreshing = false }
+                    await store.refreshFromDrawerPull()
+                },
+                onScrollingChanged: { scrolling in
+                    store.isUiBusyForPreload = scrolling
+                    preloadCoalescer.setScrolling(scrolling) { ids in
+                        store.requestPreloadForVisibleConversations(ids)
+                    }
+                },
+                onConversationVisible: { conversationId in
+                    preloadCoalescer.handleVisible(id: conversationId) { id in
+                        store.requestPreloadForVisibleConversation(id)
+                    }
+                },
+                onSelectConversation: { conversationId in
+                    if let onOpenConversation {
+                        onOpenConversation(conversationId)
+                    } else {
+                        store.isSidebarPresented = false
+                        store.selectCascade(conversationId)
+                    }
+                },
+                onContextMenuConfiguration: { entry in
+                    makeDrawerContextMenuConfiguration(for: entry)
+                },
+                otherCellContent: { entry in
+                    drawerFlatEntryView(
+                        entry,
+                        scrollResetKey: drawerScrollResetKey,
+                        useUIKitContextMenu: true
+                    )
+                    .environment(\.appLanguage, lang)
+                    .environment(\.dynamicTypeSize, dynamicTypeSize)
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                    .environment(pageNow)
+                }
+            )
+            .onChange(of: liveSnapshotTaskKey, initial: true) { _, _ in
+                guard isVisible, usesLiveData, !store.isVerificationMode, !shouldDeferLiveSnapshot else { return }
+                store.recordDrawerSnapshot(pinned: sections.pinned.count, projects: sections.projects.count,
+                                           recent: sections.recents.count, flat: sections.flat.count)
+            }
+            .overlay(alignment: .top) {
+                DrawerStickyOverlayView(
+                    tracker: stickyTracker,
+                    validSections: validStickySections,
+                    eligibleProjectIds: eligibleStickyProjectIds,
+                    hairlineHeight: trailingHairlineWidth,
+                    tier1Content: { section in
+                        switch section {
+                        case .pinned:
+                            drawerPinnedSectionHeader(
+                                isPinnedCollapsed: isPinnedCollapsed,
+                                pinnedEntryCount: pinnedEntryCount,
+                                pinnedStatusCounts: pinnedStatusCounts,
+                                isSticky: true,
+                                onCollapseFromSticky: {
+                                    sideEffectState.listController?.scrollToItem(id: "section-pinned", animated: false)
+                                }
+                            )
+                        case .projects:
+                            drawerProjectsSectionHeader(
+                                groupBy: groupBy,
+                                isSticky: true
+                            )
+                        case .recents:
+                            drawerRecentsSectionHeader(
+                                recentsGroupId: recentsGroupId,
+                                recentsDisplayName: recentsDisplayName,
+                                recentsCount: recentsRows.count,
+                                recentsStatusCounts: recentsStatusCounts,
+                                isRecentsCollapsed: isRecentsCollapsed,
+                                isSticky: true,
+                                attachSwiftUIContextMenu: true
+                            )
+                        }
+                    },
+                    tier2Content: { projectId, section in
+                        if let group = projectsById[projectId] {
+                            let isPinnedGroup = (section == .pinned)
+                            let isNested = !isPinnedGroup && groupBy == .host
+                            drawerProjectGroupHeaderRow(
+                                group,
+                                nestedUnderRuntime: isNested,
+                                isPinnedGroup: isPinnedGroup,
+                                isSticky: true,
+                                attachSwiftUIContextMenu: true
+                            )
+                            .overlay(alignment: .leading) {
+                                if isNested {
+                                    Rectangle()
+                                        .fill(AntigravityTheme.cardBorder)
+                                        .frame(width: 1)
+                                        .padding(.leading, Self.runtimeGuideLeading)
+                                        .allowsHitTesting(false)
+                                }
+                            }
+                        }
+                    }
+                )
+            }
+            // The list fades out above the footer instead of being cut by its line.
+            .overlay(alignment: .bottom) {
+                LinearGradient(
+                    colors: [AntigravityTheme.surfaceSheet.opacity(0), AntigravityTheme.surfaceSheet],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: PocketIonSpec.Sheet.pinnedFade)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+            #else
+            // Single flat LazyVStack fallback on non-UIKit platforms.
             ScrollViewReader { scrollProxy in
                 ScrollView(.vertical, showsIndicators: false) {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(shownEntries) { entry in
                             drawerFlatEntryView(
                                 entry,
-                                scrollResetKey: drawerScrollResetKey
+                                scrollResetKey: drawerScrollResetKey,
+                                useUIKitContextMenu: false
                             )
                             .transition(disclosureTransition)
                         }
@@ -3558,7 +3789,6 @@ public struct AgentsSidebarDrawerPanelView: View {
                             )
                         )
 
-                    let trimmedDrawerSearchQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !hasAnyVisibleDrawerContent || areDrawerBarsShowing {
                         DrawerWithoutRowsView(
                             store: store,
@@ -3635,7 +3865,8 @@ public struct AgentsSidebarDrawerPanelView: View {
                                 recentsCount: recentsRows.count,
                                 recentsStatusCounts: recentsStatusCounts,
                                 isRecentsCollapsed: isRecentsCollapsed,
-                                isSticky: true
+                                isSticky: true,
+                                attachSwiftUIContextMenu: true
                             )
                         }
                     },
@@ -3647,7 +3878,8 @@ public struct AgentsSidebarDrawerPanelView: View {
                                 group,
                                 nestedUnderRuntime: isNested,
                                 isPinnedGroup: isPinnedGroup,
-                                isSticky: true
+                                isSticky: true,
+                                attachSwiftUIContextMenu: true
                             )
                             .overlay(alignment: .leading) {
                                 if isNested {
@@ -3674,6 +3906,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                 .accessibilityHidden(true)
             }
             }
+            #endif
 
             // Pinned footer: gear on the 16 edge, "Settings" on the 62 line, the computer ending at 304.
             Rectangle()
@@ -3768,7 +4001,7 @@ public struct AgentsSidebarDrawerPanelView: View {
             onConfirm: { store.deleteCascade($0.id) }
         )
         // The drawer stays in memory while it is closed.
-        .pageNow(isShown: isVisible)
+        .pageNow(pageNow, isShown: isVisible)
         .onAppear {
             if isVisible {
                 scheduleDrawerOpenSideEffects(includeOfflineRecovery: store.isSidebarPresented)
@@ -3804,6 +4037,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                 partOfProject = nil
                 sideEffectState.openSideEffectTask?.cancel()
                 sideEffectState.openSideEffectTask = nil
+                store.isUiBusyForPreload = false
                 preloadCoalescer.reset()
                 stickyTracker.reset()
                 isPinnedOpen = false
@@ -3821,6 +4055,7 @@ public struct AgentsSidebarDrawerPanelView: View {
             sideEffectState.copiedFeedbackTask = nil
             sideEffectState.prewarmSnapshotTask?.cancel()
             sideEffectState.prewarmSnapshotTask = nil
+            store.isUiBusyForPreload = false
             preloadCoalescer.reset()
         }
         .onChange(of: searchQuery) { _, _ in
@@ -4045,67 +4280,74 @@ public struct AgentsSidebarDrawerPanelView: View {
         recentsCount: Int,
         recentsStatusCounts: SidebarTaskStatusCounts = .empty,
         isRecentsCollapsed: Bool,
-        isSticky: Bool
+        isSticky: Bool,
+        attachSwiftUIContextMenu: Bool = true
     ) -> some View {
         let toggleAction: () -> Void = {
             discloseProject(recentsGroupId, rows: recentsCount, opens: isRecentsCollapsed, isSticky: isSticky)
         }
-        return HStack(spacing: 0) {
-            Button(action: toggleAction) {
-                SidebarTitleLine(
-                    isLargeText: isLargeText,
-                    signals: isRecentsCollapsed && recentsStatusCounts.hasAny
-                        ? SidebarSignalsView(
-                            counts: recentsStatusCounts,
-                            language: lang,
-                            idPrefix: isSticky ? "sticky-project-collapsed" : "project-collapsed",
-                            idSuffix: recentsGroupId
-                        )
-                        : nil
-                ) {
-                    HStack(spacing: PocketIonSpacing.s4) {
-                        Text(recentsDisplayName)
+        let headerButton = Button(action: toggleAction) {
+            SidebarTitleLine(
+                isLargeText: isLargeText,
+                signals: isRecentsCollapsed && recentsStatusCounts.hasAny
+                    ? SidebarSignalsView(
+                        counts: recentsStatusCounts,
+                        language: lang,
+                        idPrefix: isSticky ? "sticky-project-collapsed" : "project-collapsed",
+                        idSuffix: recentsGroupId
+                    )
+                    : nil
+            ) {
+                HStack(spacing: PocketIonSpacing.s4) {
+                    Text(recentsDisplayName)
+                        .pocketIonFont(.eyebrow)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if isRecentsCollapsed {
+                        Text("· \(recentsCount)")
                             .pocketIonFont(.eyebrow)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        if isRecentsCollapsed {
-                            Text("· \(recentsCount)")
-                                .pocketIonFont(.eyebrow)
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                                .fixedSize()
-                                .accessibilityLabel("\(recentsCount)")
-                                .accessibilityIdentifier(isSticky ? "sticky-project-collapsed-count-\(recentsGroupId)" : "project-collapsed-count-\(recentsGroupId)")
-                        }
+                            .fixedSize()
+                            .accessibilityLabel("\(recentsCount)")
+                            .accessibilityIdentifier(isSticky ? "sticky-project-collapsed-count-\(recentsGroupId)" : "project-collapsed-count-\(recentsGroupId)")
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier(isSticky ? "sticky-sidebar-section-recents" : "project-header-\(recentsGroupId)")
-            .contentShape(
-                .contextMenuPreview,
-                RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
-            )
-            .contextMenu {
-                Button {
-                    if let onOpenConversation {
-                        onOpenConversation("new-\(recentsTargetProjectId)")
-                    } else {
-                        store.isSidebarPresented = false
-                        _ = store.createConversationInProject(recentsTargetProjectId)
+            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(isSticky ? "sticky-sidebar-section-recents" : "project-header-\(recentsGroupId)")
+
+        return HStack(spacing: 0) {
+            if attachSwiftUIContextMenu {
+                headerButton
+                    .contentShape(
+                        .contextMenuPreview,
+                        RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
+                    )
+                    .contextMenu {
+                        Button {
+                            if let onOpenConversation {
+                                onOpenConversation("new-\(recentsTargetProjectId)")
+                            } else {
+                                store.isSidebarPresented = false
+                                _ = store.createConversationInProject(recentsTargetProjectId)
+                            }
+                        } label: {
+                            Label(PocketIonWords.newConversation(lang), systemImage: "plus.bubble")
+                        }
+                    } preview: {
+                        CompactContextPreviewCard(
+                            title: recentsDisplayName,
+                            subtitle: lang.t("\(recentsCount) conversations", "\(recentsCount) 个对话"),
+                            systemImage: "clock.fill",
+                            accentSlot: .neutral
+                        )
                     }
-                } label: {
-                    Label(PocketIonWords.newConversation(lang), systemImage: "plus.bubble")
-                }
-            } preview: {
-                CompactContextPreviewCard(
-                    title: recentsDisplayName,
-                    subtitle: lang.t("\(recentsCount) conversations", "\(recentsCount) 个对话"),
-                    systemImage: "clock.fill",
-                    accentSlot: .neutral
-                )
+            } else {
+                headerButton
             }
 
             Button(action: toggleAction) {
@@ -4208,45 +4450,60 @@ public struct AgentsSidebarDrawerPanelView: View {
     @ViewBuilder
     private func drawerFlatEntryView(
         _ entry: DrawerFlatEntry,
-        scrollResetKey: String
+        scrollResetKey: String,
+        useUIKitContextMenu: Bool
     ) -> some View {
         switch entry {
         case .sectionSpacer(let id, let height):
-            Color.clear
-                .frame(height: height)
-                .modifier(
-                    DrawerStickyHeaderBoundsModifier(
-                        entryId: id,
-                        coordinateSpaceName: Self.drawerContentCoordinateSpace,
-                        tracker: stickyTracker,
-                        resetKey: scrollResetKey
+            if useUIKitContextMenu {
+                Color.clear
+                    .frame(height: height)
+            } else {
+                Color.clear
+                    .frame(height: height)
+                    .modifier(
+                        DrawerStickyHeaderBoundsModifier(
+                            entryId: id,
+                            coordinateSpaceName: Self.drawerContentCoordinateSpace,
+                            tracker: stickyTracker,
+                            resetKey: scrollResetKey
+                        )
                     )
-                )
+            }
 
         case .pinnedHeader(let isCollapsed, let entryCount, let statusCounts):
-            drawerPinnedSectionHeader(
+            let header = drawerPinnedSectionHeader(
                 isPinnedCollapsed: isCollapsed,
                 pinnedEntryCount: entryCount,
                 pinnedStatusCounts: statusCounts,
                 isSticky: false
             )
-            .modifier(
-                DrawerStickyHeaderBoundsModifier(
-                    entryId: entry.id,
-                    coordinateSpaceName: Self.drawerContentCoordinateSpace,
-                    tracker: stickyTracker,
-                    sectionKind: .pinned,
-                    resetKey: scrollResetKey
-                )
-            )
+            if useUIKitContextMenu {
+                header
+            } else {
+                header
+                    .modifier(
+                        DrawerStickyHeaderBoundsModifier(
+                            entryId: entry.id,
+                            coordinateSpaceName: Self.drawerContentCoordinateSpace,
+                            tracker: stickyTracker,
+                            sectionKind: .pinned,
+                            resetKey: scrollResetKey
+                        )
+                    )
+            }
 
         case .pinnedConversation(let row):
-            drawerConversationItem(row, nameStart: PocketIonSpec.NameStart.section)
-                .onAppear {
-                    preloadCoalescer.handleVisible(id: row.id) { id in
-                        store.requestPreloadForVisibleConversation(id)
+            if useUIKitContextMenu {
+                drawerConversationItem(row, nameStart: PocketIonSpec.NameStart.section, attachSwiftUIContextMenu: false)
+            } else {
+                drawerConversationItem(row, nameStart: PocketIonSpec.NameStart.section, attachSwiftUIContextMenu: true)
+                    .onAppear {
+                        preloadCoalescer.handleVisible(id: row.id) { id in
+                            store.requestPreloadForVisibleConversation(id)
+                        }
                     }
-                }
+            }
 
         case .pinnedMore(let hiddenCount, let statusCounts):
             SidebarPinnedMoreRow(hiddenCount: hiddenCount, counts: statusCounts, language: lang) {
@@ -4254,107 +4511,157 @@ public struct AgentsSidebarDrawerPanelView: View {
             }
 
         case .projectsSectionHeader(let groupBy):
-            drawerProjectsSectionHeader(
+            let header = drawerProjectsSectionHeader(
                 groupBy: groupBy,
                 isSticky: false
             )
-                .modifier(
-                    DrawerStickyHeaderBoundsModifier(
-                        entryId: entry.id,
-                        coordinateSpaceName: Self.drawerContentCoordinateSpace,
-                        tracker: stickyTracker,
-                        sectionKind: .projects,
-                        resetKey: scrollResetKey
+            if useUIKitContextMenu {
+                header
+            } else {
+                header
+                    .modifier(
+                        DrawerStickyHeaderBoundsModifier(
+                            entryId: entry.id,
+                            coordinateSpaceName: Self.drawerContentCoordinateSpace,
+                            tracker: stickyTracker,
+                            sectionKind: .projects,
+                            resetKey: scrollResetKey
+                        )
                     )
-                )
+            }
 
-        case .runtimeSectionHeader(_, let title, let isCloud, let scope, let accessibilityId, let topPadding):
-            drawerRuntimeSectionHeader(
+        case .runtimeSectionHeader(_, let title, let isCloud, let scope, let accessibilityId, let topPadding, _):
+            let header = drawerRuntimeSectionHeader(
                 title: title,
                 isCloud: isCloud,
                 scope: scope,
                 accessibilityId: accessibilityId,
                 topPadding: topPadding
             )
-                .padding(.top, PocketIonSpacing.s2)
-                .modifier(
-                    DrawerStickyHeaderBoundsModifier(
-                        entryId: entry.id,
-                        coordinateSpaceName: Self.drawerContentCoordinateSpace,
-                        tracker: stickyTracker,
-                        resetKey: scrollResetKey
+            .padding(.top, PocketIonSpacing.s2)
+            if useUIKitContextMenu {
+                header
+            } else {
+                header
+                    .modifier(
+                        DrawerStickyHeaderBoundsModifier(
+                            entryId: entry.id,
+                            coordinateSpaceName: Self.drawerContentCoordinateSpace,
+                            tracker: stickyTracker,
+                            resetKey: scrollResetKey
+                        )
                     )
-                )
+            }
 
-        case .projectHeader(let group, let nestedUnderRuntime, let isPinnedGroup, let isLastInRuntimeSection):
-            drawerProjectGroupHeaderRow(
+        case .projectHeader(let group, let nestedUnderRuntime, let isPinnedGroup, let isLastInRuntimeSection, _, _):
+            let header = drawerProjectGroupHeaderRow(
                 group,
                 nestedUnderRuntime: nestedUnderRuntime,
                 isPinnedGroup: isPinnedGroup,
-                isSticky: false
+                isSticky: false,
+                attachSwiftUIContextMenu: !useUIKitContextMenu
             )
             .overlay(alignment: .leading) {
                 if nestedUnderRuntime {
                     drawerRuntimeGuideLine(isLastInRuntimeSection: isLastInRuntimeSection)
                 }
             }
-            .modifier(
-                DrawerStickyHeaderBoundsModifier(
-                    entryId: entry.id,
-                    coordinateSpaceName: Self.drawerContentCoordinateSpace,
-                    tracker: stickyTracker,
-                    projectId: group.id,
-                    resetKey: scrollResetKey
-                )
-            )
+            if useUIKitContextMenu {
+                header
+            } else {
+                header
+                    .modifier(
+                        DrawerStickyHeaderBoundsModifier(
+                            entryId: entry.id,
+                            coordinateSpaceName: Self.drawerContentCoordinateSpace,
+                            tracker: stickyTracker,
+                            projectId: group.id,
+                            resetKey: scrollResetKey
+                        )
+                    )
+            }
 
         case .projectConversation(let row, _, let nestedUnderRuntime, _, let isLastInRuntimeSection):
-            drawerConversationItem(row, nameStart: PocketIonSpec.NameStart.project)
-                .overlay(alignment: .leading) {
-                    if nestedUnderRuntime {
-                        drawerRuntimeGuideLine(isLastInRuntimeSection: isLastInRuntimeSection)
-                    }
+            let item = drawerConversationItem(
+                row,
+                nameStart: PocketIonSpec.NameStart.project,
+                attachSwiftUIContextMenu: !useUIKitContextMenu
+            )
+            .overlay(alignment: .leading) {
+                if nestedUnderRuntime {
+                    drawerRuntimeGuideLine(isLastInRuntimeSection: isLastInRuntimeSection)
                 }
-                .onAppear {
-                    preloadCoalescer.handleVisible(id: row.id) { id in
-                        store.requestPreloadForVisibleConversation(id)
+            }
+            if useUIKitContextMenu {
+                item
+            } else {
+                item
+                    .onAppear {
+                        preloadCoalescer.handleVisible(id: row.id) { id in
+                            store.requestPreloadForVisibleConversation(id)
+                        }
                     }
-                }
+            }
 
         case .flatConversation(let row):
-            drawerConversationItem(row, nameStart: PocketIonSpec.NameStart.section)
-                .onAppear {
-                    preloadCoalescer.handleVisible(id: row.id) { id in
-                        store.requestPreloadForVisibleConversation(id)
+            if useUIKitContextMenu {
+                drawerConversationItem(row, nameStart: PocketIonSpec.NameStart.section, attachSwiftUIContextMenu: false)
+            } else {
+                drawerConversationItem(row, nameStart: PocketIonSpec.NameStart.section, attachSwiftUIContextMenu: true)
+                    .onAppear {
+                        preloadCoalescer.handleVisible(id: row.id) { id in
+                            store.requestPreloadForVisibleConversation(id)
+                        }
                     }
-                }
+            }
 
         case .recentsHeader(let groupId, let displayName, let count, let statusCounts, let isCollapsed):
-            drawerRecentsSectionHeader(
+            let header = drawerRecentsSectionHeader(
                 recentsGroupId: groupId,
                 recentsDisplayName: displayName,
                 recentsCount: count,
                 recentsStatusCounts: statusCounts,
                 isRecentsCollapsed: isCollapsed,
-                isSticky: false
+                isSticky: false,
+                attachSwiftUIContextMenu: !useUIKitContextMenu
             )
-            .modifier(
-                DrawerStickyHeaderBoundsModifier(
-                    entryId: entry.id,
-                    coordinateSpaceName: Self.drawerContentCoordinateSpace,
-                    tracker: stickyTracker,
-                    sectionKind: .recents,
-                    resetKey: scrollResetKey
-                )
-            )
+            if useUIKitContextMenu {
+                header
+            } else {
+                header
+                    .modifier(
+                        DrawerStickyHeaderBoundsModifier(
+                            entryId: entry.id,
+                            coordinateSpaceName: Self.drawerContentCoordinateSpace,
+                            tracker: stickyTracker,
+                            sectionKind: .recents,
+                            resetKey: scrollResetKey
+                        )
+                    )
+            }
 
         case .recentsConversation(let row):
-            drawerConversationItem(row, nameStart: PocketIonSpec.NameStart.section)
-                .onAppear {
-                    preloadCoalescer.handleVisible(id: row.id) { id in
-                        store.requestPreloadForVisibleConversation(id)
+            if useUIKitContextMenu {
+                drawerConversationItem(row, nameStart: PocketIonSpec.NameStart.section, attachSwiftUIContextMenu: false)
+            } else {
+                drawerConversationItem(row, nameStart: PocketIonSpec.NameStart.section, attachSwiftUIContextMenu: true)
+                    .onAppear {
+                        preloadCoalescer.handleVisible(id: row.id) { id in
+                            store.requestPreloadForVisibleConversation(id)
+                        }
                     }
+            }
+
+        case .emptyOrLoadingState(let hasAnyVisibleContent, let canWait, let searchQuery, _, _, _):
+            DrawerWithoutRowsView(
+                store: store,
+                canWait: canWait,
+                isShowing: $areDrawerBarsShowing
+            ) {
+                if !hasAnyVisibleContent {
+                    drawerStateCard(searchedFor: searchQuery)
                 }
+            }
         }
     }
 
@@ -4395,7 +4702,8 @@ public struct AgentsSidebarDrawerPanelView: View {
         _ group: DrawerProjectGroup,
         nestedUnderRuntime: Bool,
         isPinnedGroup: Bool,
-        isSticky: Bool
+        isSticky: Bool,
+        attachSwiftUIContextMenu: Bool = true
     ) -> some View {
         let isCollapsed = searchQuery.isEmpty && store.isProjectCollapsed(group.id)
         let isFolded = isCollapsed && !group.conversations.isEmpty
@@ -4410,127 +4718,133 @@ public struct AgentsSidebarDrawerPanelView: View {
         let cleanHostSubline = showSublineHost
             ? DeviceGroupingHelper.cleanDeviceLabel(group.hostName, fallback: "")
             : ""
-        return HStack(spacing: 0) {
-            Button {
-                if !group.conversations.isEmpty {
-                    discloseProject(group.id, rows: group.conversations.count, opens: isCollapsed, isSticky: isSticky)
-                } else if let onSelectProject {
-                    onSelectProject(group.id)
-                } else {
-                    store.isSidebarPresented = false
-                    store.selectProject(group.id)
-                }
-            } label: {
-                HStack(spacing: nestedUnderRuntime ? PocketIonSpacing.s8 : PocketIonSpacing.s12) {
-                    Image(systemName: leadingIconName)
-                        .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .frame(width: nestedUnderRuntime ? 20 : PocketIonMetrics.IconBadge.width)
-                    HStack(spacing: 0) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            HStack(spacing: PocketIonSpacing.s4) {
-                                Text(group.displayName)
-                                    .pocketIonFont(.calloutSemibold)
-                                    .foregroundStyle(AntigravityTheme.inkReading)
-                                    .lineLimit(nameLineLimit)
-                                    .multilineTextAlignment(.leading)
-                                    .truncationMode(.tail)
-                                if isFolded && !isLargeText {
-                                    foldedProjectCount(group, isSticky: isSticky)
-                                }
-                            }
-                            if !cleanHostSubline.isEmpty {
-                                Text(cleanHostSubline)
-                                    .pocketIonFont(.caption2)
-                                    .foregroundStyle(AntigravityTheme.inkMuted)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                    .accessibilityIdentifier(isSticky ? "sticky-project-host-subline-\(group.id)" : "project-host-subline-\(group.id)")
-                            }
-                            // Next to a large name there is no room for them.
-                            if isFolded && isLargeText {
-                                HStack(spacing: 0) {
-                                    foldedProjectCount(group, isSticky: isSticky)
-                                    Spacer(minLength: PocketIonSpacing.s6)
-                                    foldedProjectSignals(group, isSticky: isSticky)
-                                }
-                            }
-                        }
-                        if !isLargeText {
-                            Spacer(minLength: PocketIonSpec.Distance.inline)
-                            if isFolded { foldedProjectSignals(group, isSticky: isSticky) }
-                        }
-                    }
-                }
-                .padding(.vertical, isLargeText ? PocketIonSpacing.s6 : 0)
-                .frame(maxWidth: .infinity, minHeight: PocketIonSpec.Row.conversation, alignment: .leading)
-                .contentShape(Rectangle())
+        let headerButton = Button {
+            if !group.conversations.isEmpty {
+                discloseProject(group.id, rows: group.conversations.count, opens: isCollapsed, isSticky: isSticky)
+            } else if let onSelectProject {
+                onSelectProject(group.id)
+            } else {
+                store.isSidebarPresented = false
+                store.selectProject(group.id)
             }
-            .buttonStyle(.plain)
-            .accessibilityValue(group.isCloud ? "cloud" : "local")
-            .accessibilityIdentifier(isSticky ? "sticky-project-header-\(group.id)" : "project-header-\(group.id)")
-            .contentShape(
-                .contextMenuPreview,
-                RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
-            )
-            .contextMenu {
-                Button {
-                    withAnimation(.snappy(duration: 0.2)) {
-                        store.toggleProjectPinnedPersisted(group.id)
+        } label: {
+            HStack(spacing: nestedUnderRuntime ? PocketIonSpacing.s8 : PocketIonSpacing.s12) {
+                Image(systemName: leadingIconName)
+                    .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .medium))
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .frame(width: nestedUnderRuntime ? 20 : PocketIonMetrics.IconBadge.width)
+                HStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: PocketIonSpacing.s4) {
+                            Text(group.displayName)
+                                .pocketIonFont(.calloutSemibold)
+                                .foregroundStyle(AntigravityTheme.inkReading)
+                                .lineLimit(nameLineLimit)
+                                .multilineTextAlignment(.leading)
+                                .truncationMode(.tail)
+                            if isFolded && !isLargeText {
+                                foldedProjectCount(group, isSticky: isSticky)
+                            }
+                        }
+                        if !cleanHostSubline.isEmpty {
+                            Text(cleanHostSubline)
+                                .pocketIonFont(.caption2)
+                                .foregroundStyle(AntigravityTheme.inkMuted)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .accessibilityIdentifier(isSticky ? "sticky-project-host-subline-\(group.id)" : "project-host-subline-\(group.id)")
+                        }
+                        // Next to a large name there is no room for them.
+                        if isFolded && isLargeText {
+                            HStack(spacing: 0) {
+                                foldedProjectCount(group, isSticky: isSticky)
+                                Spacer(minLength: PocketIonSpacing.s6)
+                                foldedProjectSignals(group, isSticky: isSticky)
+                            }
+                        }
                     }
-                } label: {
-                    Label(
-                        isProjectPinned ? lang.t("Unpin project", "取消置顶项目") : lang.t("Pin project", "置顶项目"),
-                        systemImage: isProjectPinned ? "pin.slash" : "pin"
+                    if !isLargeText {
+                        Spacer(minLength: PocketIonSpec.Distance.inline)
+                        if isFolded { foldedProjectSignals(group, isSticky: isSticky) }
+                    }
+                }
+            }
+            .padding(.vertical, isLargeText ? PocketIonSpacing.s6 : 0)
+            .frame(maxWidth: .infinity, minHeight: PocketIonSpec.Row.conversation, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(group.isCloud ? "cloud" : "local")
+        .accessibilityIdentifier(isSticky ? "sticky-project-header-\(group.id)" : "project-header-\(group.id)")
+
+        return HStack(spacing: 0) {
+            if attachSwiftUIContextMenu {
+                headerButton
+                    .contentShape(
+                        .contextMenuPreview,
+                        RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
                     )
-                }
+                    .contextMenu {
+                        Button {
+                            withAnimation(.snappy(duration: 0.2)) {
+                                store.toggleProjectPinnedPersisted(group.id)
+                            }
+                        } label: {
+                            Label(
+                                isProjectPinned ? lang.t("Unpin project", "取消置顶项目") : lang.t("Pin project", "置顶项目"),
+                                systemImage: isProjectPinned ? "pin.slash" : "pin"
+                            )
+                        }
 
-                Button {
-                    copyProjectName(group.displayName)
-                } label: {
-                    Label(lang.t("Copy project name", "复制项目名称"), systemImage: "doc.on.doc")
-                }
+                        Button {
+                            copyProjectName(group.displayName)
+                        } label: {
+                            Label(lang.t("Copy project name", "复制项目名称"), systemImage: "doc.on.doc")
+                        }
 
-                Divider()
+                        Divider()
 
-                Button {
-                    if let onOpenConversation {
-                        onOpenConversation("new-\(group.id)")
-                    } else {
-                        store.isSidebarPresented = false
-                        _ = store.createConversationInProject(group.id)
+                        Button {
+                            if let onOpenConversation {
+                                onOpenConversation("new-\(group.id)")
+                            } else {
+                                store.isSidebarPresented = false
+                                _ = store.createConversationInProject(group.id)
+                            }
+                        } label: {
+                            Label(lang.t("New conversation in project", "在项目中新建对话"), systemImage: "plus.bubble")
+                        }
+
+                        Button {
+                            if let onOpenProjectCustomizations {
+                                onOpenProjectCustomizations(group.id)
+                            } else {
+                                store.isSidebarPresented = false
+                                store.openProjectCustomizations(projectId: group.id)
+                            }
+                        } label: {
+                            Label(lang.t("Project rules & skills", "项目规则与技能"), systemImage: "doc.text")
+                        }
+
+                        if !group.isCloud {
+                            Button {
+                                store.revealProjectInFinder(group.id)
+                            } label: {
+                                Label(lang.t("Reveal in Finder on Mac", "在 Mac 访达中显示"), systemImage: "laptopcomputer")
+                            }
+                        }
+                    } preview: {
+                        CompactContextPreviewCard(
+                            title: group.displayName,
+                            subtitle: cleanHostSubline.isEmpty
+                                ? lang.t("\(group.conversations.count) conversations", "\(group.conversations.count) 个对话")
+                                : cleanHostSubline,
+                            systemImage: group.isCloud ? "cloud.fill" : "folder.fill",
+                            accentSlot: group.isCloud ? .ionBlue : .amber
+                        )
                     }
-                } label: {
-                    Label(lang.t("New conversation in project", "在项目中新建对话"), systemImage: "plus.bubble")
-                }
-
-                Button {
-                    if let onOpenProjectCustomizations {
-                        onOpenProjectCustomizations(group.id)
-                    } else {
-                        store.isSidebarPresented = false
-                        store.openProjectCustomizations(projectId: group.id)
-                    }
-                } label: {
-                    Label(lang.t("Project rules & skills", "项目规则与技能"), systemImage: "doc.text")
-                }
-
-                if !group.isCloud {
-                    Button {
-                        store.revealProjectInFinder(group.id)
-                    } label: {
-                        Label(lang.t("Reveal in Finder on Mac", "在 Mac 访达中显示"), systemImage: "laptopcomputer")
-                    }
-                }
-            } preview: {
-                CompactContextPreviewCard(
-                    title: group.displayName,
-                    subtitle: cleanHostSubline.isEmpty
-                        ? lang.t("\(group.conversations.count) conversations", "\(group.conversations.count) 个对话")
-                        : cleanHostSubline,
-                    systemImage: group.isCloud ? "cloud.fill" : "folder.fill",
-                    accentSlot: group.isCloud ? .ionBlue : .amber
-                )
+            } else {
+                headerButton
             }
 
             if !group.conversations.isEmpty {
@@ -4647,7 +4961,11 @@ public struct AgentsSidebarDrawerPanelView: View {
     }
 
     /// The name starts where its section title or its project starts. What is on the right ends 16 from the edge.
-    private func drawerConversationItem(_ row: DrawerConversationRow, nameStart: CGFloat) -> some View {
+
+    private func drawerConversationRowContent(
+        _ row: DrawerConversationRow,
+        nameStart: CGFloat
+    ) -> some View {
         Button {
             if let onOpenConversation {
                 onOpenConversation(row.id)
@@ -4688,53 +5006,300 @@ public struct AgentsSidebarDrawerPanelView: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, PocketIonSpacing.s8)
-        .contextMenu {
-            let menuGroups = ConversationMenuModel.build(
-                surface: .list,
-                conversation: ConversationMenuConversationState(
-                    cascadeId: row.id,
-                    isRunning: row.isActive,
-                    isPinned: row.isPinned,
-                    isUnread: row.isUnread,
-                    isArchived: row.isArchived
-                ),
-                host: store.activeHost
-            )
-            ConversationMenuView(
-                groups: menuGroups,
-                isChinese: lang == .zhHans,
-                onStop: {
-                    AntigravityHaptics.sent()
-                    store.stopCascadeStreaming(row.id)
-                },
-                onPinToggle: {
-                    store.togglePinCascade(row.id)
-                },
-                onUnreadToggle: {
-                    store.toggleUnreadCascade(row.id)
-                },
-                onRename: {
-                    renameDraftTitle = row.title
-                    renameTargetRow = row
-                },
-                onCopyID: {
-                    #if canImport(UIKit)
-                    UIPasteboard.general.string = row.id
-                    #endif
-                    store.notifyConversationIdCopied(row.id)
-                },
-                onArchiveToggle: {
-                    store.setCascadeArchived(row.id, isArchived: !row.isArchived)
-                },
-                onDelete: {
-                    deleteTargetRow = row
-                }
-            )
-        } preview: {
-            drawerConversationPreviewCard(for: row)
-        }
         .accessibilityIdentifier("drawer-conv-\(row.id)")
     }
+
+    @ViewBuilder
+    private func drawerConversationItem(
+        _ row: DrawerConversationRow,
+        nameStart: CGFloat,
+        attachSwiftUIContextMenu: Bool = true
+    ) -> some View {
+        let baseRow = drawerConversationRowContent(row, nameStart: nameStart)
+
+        if attachSwiftUIContextMenu {
+            baseRow
+                .contextMenu {
+                    let menuGroups = ConversationMenuModel.build(
+                        surface: .list,
+                        conversation: ConversationMenuConversationState(
+                            cascadeId: row.id,
+                            isRunning: row.isActive,
+                            isPinned: row.isPinned,
+                            isUnread: row.isUnread,
+                            isArchived: row.isArchived
+                        ),
+                        host: store.activeHost
+                    )
+                    ConversationMenuView(
+                        groups: menuGroups,
+                        isChinese: lang == .zhHans,
+                        onStop: {
+                            AntigravityHaptics.sent()
+                            store.stopCascadeStreaming(row.id)
+                        },
+                        onPinToggle: {
+                            store.togglePinCascade(row.id)
+                        },
+                        onUnreadToggle: {
+                            store.toggleUnreadCascade(row.id)
+                        },
+                        onRename: {
+                            renameDraftTitle = row.title
+                            renameTargetRow = row
+                        },
+                        onCopyID: {
+                            #if canImport(UIKit)
+                            UIPasteboard.general.string = row.id
+                            #endif
+                            store.notifyConversationIdCopied(row.id)
+                        },
+                        onArchiveToggle: {
+                            store.setCascadeArchived(row.id, isArchived: !row.isArchived)
+                        },
+                        onDelete: {
+                            deleteTargetRow = row
+                        }
+                    )
+                } preview: {
+                    drawerConversationPreviewCard(for: row)
+                }
+        } else {
+            baseRow
+        }
+    }
+
+    #if canImport(UIKit)
+    /// Lazily constructs UIKit `UIContextMenuConfiguration` only when the user actually long-presses
+    /// a drawer row, eliminating per-row SwiftUI `.contextMenu` / `UIContextMenuInteraction` churn
+    /// and preview-card evaluation during 120Hz scrolling.
+    private func makeDrawerContextMenuConfiguration(for entry: DrawerFlatEntry) -> UIContextMenuConfiguration? {
+        switch entry {
+        case .pinnedConversation(let row),
+             .projectConversation(let row, _, _, _, _),
+             .flatConversation(let row),
+             .recentsConversation(let row):
+            return UIContextMenuConfiguration(
+                identifier: entry.id as NSString,
+                previewProvider: { [self] in
+                    let preview = drawerConversationPreviewCard(for: row)
+                        .environment(\.appLanguage, lang)
+                        .environment(\.colorScheme, colorScheme)
+                        .environment(pageNow)
+                    return Self.makeSizedPreviewController(rootView: preview, width: 312)
+                },
+                actionProvider: { [self] _ in
+                    let groups = ConversationMenuModel.build(
+                        surface: .list,
+                        conversation: ConversationMenuConversationState(
+                            cascadeId: row.id,
+                            isRunning: row.isActive,
+                            isPinned: row.isPinned,
+                            isUnread: row.isUnread,
+                            isArchived: row.isArchived
+                        ),
+                        host: store.activeHost
+                    )
+                    return Self.buildConversationUIMenu(
+                        groups: groups,
+                        isChinese: lang == .zhHans,
+                        onStop: {
+                            AntigravityHaptics.sent()
+                            store.stopCascadeStreaming(row.id)
+                        },
+                        onPinToggle: {
+                            store.togglePinCascade(row.id)
+                        },
+                        onUnreadToggle: {
+                            store.toggleUnreadCascade(row.id)
+                        },
+                        onRename: {
+                            renameDraftTitle = row.title
+                            renameTargetRow = row
+                        },
+                        onCopyID: {
+                            UIPasteboard.general.string = row.id
+                            store.notifyConversationIdCopied(row.id)
+                        },
+                        onArchiveToggle: {
+                            store.setCascadeArchived(row.id, isArchived: !row.isArchived)
+                        },
+                        onDelete: {
+                            deleteTargetRow = row
+                        }
+                    )
+                }
+            )
+
+        case .projectHeader(let group, let nestedUnderRuntime, let isPinnedGroup, _, _, _):
+            let isProjectPinned = isPinnedGroup || store.isProjectPinned(group.id)
+            let showSublineHost = !nestedUnderRuntime && !group.isCloud && group.showHostDisambiguation
+            let cleanHostSubline = showSublineHost
+                ? DeviceGroupingHelper.cleanDeviceLabel(group.hostName, fallback: "")
+                : ""
+            return UIContextMenuConfiguration(
+                identifier: entry.id as NSString,
+                previewProvider: { [self] in
+                    let preview = CompactContextPreviewCard(
+                        title: group.displayName,
+                        subtitle: cleanHostSubline.isEmpty
+                            ? lang.t("\(group.conversations.count) conversations", "\(group.conversations.count) 个对话")
+                            : cleanHostSubline,
+                        systemImage: group.isCloud ? "cloud.fill" : "folder.fill",
+                        accentSlot: group.isCloud ? .ionBlue : .amber
+                    )
+                    .environment(\.appLanguage, lang)
+                    .environment(\.colorScheme, colorScheme)
+                    return Self.makeSizedPreviewController(rootView: preview, width: 280)
+                },
+                actionProvider: { [self] _ in
+                    let pinAction = UIAction(
+                        title: isProjectPinned ? lang.t("Unpin project", "取消置顶项目") : lang.t("Pin project", "置顶项目"),
+                        image: UIImage(systemName: isProjectPinned ? "pin.slash" : "pin")
+                    ) { _ in
+                        withAnimation(.snappy(duration: 0.2)) {
+                            store.toggleProjectPinnedPersisted(group.id)
+                        }
+                    }
+                    let copyAction = UIAction(
+                        title: lang.t("Copy project name", "复制项目名称"),
+                        image: UIImage(systemName: "doc.on.doc")
+                    ) { _ in
+                        copyProjectName(group.displayName)
+                    }
+                    let primaryGroup = UIMenu(options: .displayInline, children: [pinAction, copyAction])
+
+                    var secondaryActions: [UIMenuElement] = [
+                        UIAction(
+                            title: lang.t("New conversation in project", "在项目中新建对话"),
+                            image: UIImage(systemName: "plus.bubble")
+                        ) { _ in
+                            if let onOpenConversation {
+                                onOpenConversation("new-\(group.id)")
+                            } else {
+                                store.isSidebarPresented = false
+                                _ = store.createConversationInProject(group.id)
+                            }
+                        },
+                        UIAction(
+                            title: lang.t("Project rules & skills", "项目规则与技能"),
+                            image: UIImage(systemName: "doc.text")
+                        ) { _ in
+                            if let onOpenProjectCustomizations {
+                                onOpenProjectCustomizations(group.id)
+                            } else {
+                                store.isSidebarPresented = false
+                                store.openProjectCustomizations(projectId: group.id)
+                            }
+                        },
+                    ]
+                    if !group.isCloud {
+                        secondaryActions.append(
+                            UIAction(
+                                title: lang.t("Reveal in Finder on Mac", "在 Mac 访达中显示"),
+                                image: UIImage(systemName: "laptopcomputer")
+                            ) { _ in
+                                store.revealProjectInFinder(group.id)
+                            }
+                        )
+                    }
+                    let secondaryGroup = UIMenu(options: .displayInline, children: secondaryActions)
+                    return UIMenu(children: [primaryGroup, secondaryGroup])
+                }
+            )
+
+        case .recentsHeader(_, let displayName, let count, _, _):
+            return UIContextMenuConfiguration(
+                identifier: entry.id as NSString,
+                previewProvider: { [self] in
+                    let preview = CompactContextPreviewCard(
+                        title: displayName,
+                        subtitle: lang.t("\(count) conversations", "\(count) 个对话"),
+                        systemImage: "clock.fill",
+                        accentSlot: .neutral
+                    )
+                    .environment(\.appLanguage, lang)
+                    .environment(\.colorScheme, colorScheme)
+                    return Self.makeSizedPreviewController(rootView: preview, width: 280)
+                },
+                actionProvider: { [self] _ in
+                    let action = UIAction(
+                        title: PocketIonWords.newConversation(lang),
+                        image: UIImage(systemName: "plus.bubble")
+                    ) { _ in
+                        if let onOpenConversation {
+                            onOpenConversation("new-\(recentsTargetProjectId)")
+                        } else {
+                            store.isSidebarPresented = false
+                            _ = store.createConversationInProject(recentsTargetProjectId)
+                        }
+                    }
+                    return UIMenu(children: [action])
+                }
+            )
+
+        default:
+            return nil
+        }
+    }
+
+    private static func makeSizedPreviewController<Content: View>(
+        rootView: Content,
+        width: CGFloat
+    ) -> UIViewController {
+        let hosting = UIHostingController(rootView: rootView)
+        hosting.view.backgroundColor = .clear
+        let fitting = hosting.sizeThatFits(
+            in: CGSize(width: width, height: UIView.layoutFittingExpandedSize.height)
+        )
+        hosting.preferredContentSize = CGSize(
+            width: max(width, ceil(fitting.width)),
+            height: max(60, ceil(fitting.height))
+        )
+        return hosting
+    }
+
+    private static func buildConversationUIMenu(
+        groups: [ConversationMenuGroup],
+        isChinese: Bool,
+        onStop: @escaping @MainActor () -> Void,
+        onPinToggle: @escaping @MainActor () -> Void,
+        onUnreadToggle: @escaping @MainActor () -> Void,
+        onRename: @escaping @MainActor () -> Void,
+        onCopyID: @escaping @MainActor () -> Void,
+        onArchiveToggle: @escaping @MainActor () -> Void,
+        onDelete: @escaping @MainActor () -> Void
+    ) -> UIMenu {
+        let menuGroups: [UIMenuElement] = groups.compactMap { group in
+            let actions: [UIMenuElement] = group.items.compactMap { item in
+                let attributes: UIMenuElement.Attributes = item.isDestructive ? [.destructive] : []
+                let title = item.localizedLabel(isChinese: isChinese)
+                let image = UIImage(systemName: item.iconKey.sfSymbolName)
+                switch item.id {
+                case .stop:
+                    return UIAction(title: title, image: image, attributes: attributes) { _ in onStop() }
+                case .pinToggle:
+                    return UIAction(title: title, image: image, attributes: attributes) { _ in onPinToggle() }
+                case .unreadToggle:
+                    return UIAction(title: title, image: image, attributes: attributes) { _ in onUnreadToggle() }
+                case .rename:
+                    return UIAction(title: title, image: image, attributes: attributes) { _ in onRename() }
+                case .copyID:
+                    return UIAction(title: title, image: image, attributes: attributes) { _ in onCopyID() }
+                case .archiveToggle:
+                    return UIAction(title: title, image: image, attributes: attributes) { _ in onArchiveToggle() }
+                case .delete:
+                    return UIAction(title: title, image: image, attributes: attributes) { _ in onDelete() }
+                case .overview, .fork, .backgroundTasks:
+                    return nil
+                }
+            }
+            guard !actions.isEmpty else { return nil }
+            return UIMenu(options: .displayInline, children: actions)
+        }
+        return UIMenu(children: menuGroups)
+    }
+    #endif
 
     private var isLargeText: Bool { dynamicTypeSize.isAccessibilitySize }
 
@@ -4857,6 +5422,1088 @@ public struct AgentsSidebarDrawerPanelView: View {
         }
     }
 }
+
+#if canImport(UIKit)
+extension AgentsSidebarDrawerPanelView {
+    /// Maps SwiftUI `DynamicTypeSize` (clamped at `.accessibility2` to match `.dynamicTypeSize(...DynamicTypeSize.accessibility2)`)
+    /// to its exact `UIContentSizeCategory` counterpart so pure UIKit drawer cells scale identically to SwiftUI.
+    private static func cappedUIContentSizeCategory(for size: DynamicTypeSize) -> UIContentSizeCategory {
+        switch size {
+        case .xSmall: return .extraSmall
+        case .small: return .small
+        case .medium: return .medium
+        case .large: return .large
+        case .xLarge: return .extraLarge
+        case .xxLarge: return .extraExtraLarge
+        case .xxxLarge: return .extraExtraExtraLarge
+        case .accessibility1: return .accessibilityMedium
+        case .accessibility2, .accessibility3, .accessibility4, .accessibility5:
+            return .accessibilityLarge
+        @unknown default:
+            return .large
+        }
+    }
+
+    /// Pure UIKit spacer cell so section gaps incur zero `UIHostingConfiguration` overhead.
+    @MainActor
+    fileprivate final class DrawerSpacerCollectionCell: UICollectionViewCell {
+        private var heightConstraint: NSLayoutConstraint!
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .clear
+            contentView.backgroundColor = .clear
+            isUserInteractionEnabled = false
+            heightConstraint = contentView.heightAnchor.constraint(equalToConstant: 0)
+            heightConstraint.priority = .defaultHigh
+            heightConstraint.isActive = true
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        func configure(height: CGFloat) {
+            if abs(heightConstraint.constant - height) > 0.25 {
+                heightConstraint.constant = height
+                invalidateIntrinsicContentSize()
+            }
+        }
+    }
+
+    /// Pre-resolved fonts and dynamic colors for `DrawerConversationCollectionCell` so scrolling
+    /// never invokes `UIFontMetrics.scaledValue(for:compatibleWith:)` on every cell reuse.
+    fileprivate struct DrawerConversationCellStyle {
+        let regularTitleFont: UIFont
+        let semiboldTitleFont: UIFont
+        let timeFont: UIFont
+        let isLargeText: Bool
+
+        static let inkReading = UIColor(AntigravityTheme.inkReading)
+        static let inkLabel = UIColor(AntigravityTheme.inkLabel)
+        static let inkSecondary = UIColor(AntigravityTheme.inkSecondary)
+        static let surfaceBubble = UIColor(AntigravityTheme.surfaceBubble)
+        static let brandRingStroke = UIColor(AntigravityTheme.brandRingStroke)
+        static let brandRingTrack = UIColor(AntigravityTheme.brandRingTrack)
+        static let amberSwatch = UIColor(PocketIonAccentSlot.amber.swatchColor)
+        static let coralSwatch = UIColor(PocketIonAccentSlot.coral.swatchColor)
+        static let emeraldSwatch = UIColor(PocketIonAccentSlot.emerald.swatchColor)
+
+        static func make(for dynamicTypeSize: DynamicTypeSize) -> DrawerConversationCellStyle {
+            let cappedCategory = AgentsSidebarDrawerPanelView.cappedUIContentSizeCategory(for: dynamicTypeSize)
+            let cappedTraits = UITraitCollection(preferredContentSizeCategory: cappedCategory)
+            return DrawerConversationCellStyle(
+                regularTitleFont: PocketIonTypography.Style.callout.uiFont(compatibleWith: cappedTraits),
+                semiboldTitleFont: PocketIonTypography.Style.calloutSemibold.uiFont(compatibleWith: cappedTraits),
+                timeFont: PocketIonTypography.Style.footnote.uiFont(
+                    compatibleWith: cappedTraits,
+                    monospacedDigits: true
+                ),
+                isLargeText: dynamicTypeSize.isAccessibilitySize
+            )
+        }
+    }
+
+    /// Pure UIKit `UICollectionViewCell` for drawer conversation rows (85%+ of drawer items).
+    /// Eliminates per-reuse `UIHostingConfiguration` SwiftUI graph diffing while matching
+    /// `drawerConversationRowContent` 1:1 across tokens, Dynamic Type, Dark/Light mode,
+    /// runtime guide lines, live `PageNow` timestamps, status indicators, and VoiceOver.
+    /// Stores zero closures or store references to prevent retain cycles.
+    @MainActor
+    fileprivate final class DrawerConversationCollectionCell: UICollectionViewCell {
+        private static let coralHaloColor = UIColor { traits in
+            UIColor(PocketIonAccentSlot.coral.swatchColor)
+                .resolvedColor(with: traits)
+                .withAlphaComponent(0.22)
+        }
+        private static let amberTrackColor = UIColor { traits in
+            UIColor(PocketIonAccentSlot.amber.swatchColor)
+                .resolvedColor(with: traits)
+                .withAlphaComponent(0.16)
+        }
+        private static let failedHaloDiameter: CGFloat = 18
+        private static let failedCoreDiameter: CGFloat = 8
+        private static let stillArcFraction: CGFloat = 0.28
+
+        private let pillView = UIView()
+        private let rowStack = UIStackView()
+        private let textStack = UIStackView()
+        private let titleLabel = UILabel()
+        private let largeTimeLabel = UILabel()
+
+        private let trailingContainer = UIView()
+        private let trailingTimeLabel = UILabel()
+        private let statusDotView = UIView()
+        private let failedHaloView = UIView()
+        private let failedCoreView = UIView()
+        private let terminalIconView = UIImageView()
+        private let ringSpinnerView = CoreAnimationRotatingArcView.RotatingArcLayerView()
+
+        private let runtimeGuideView = UIView()
+
+        private var contentLeadingConstraint: NSLayoutConstraint!
+        private var runtimeGuideBottomConstraint: NSLayoutConstraint!
+        private var currentRow: DrawerConversationRow?
+        private var currentLanguage: AppLanguage = .english
+        private var currentIsLargeText: Bool = false
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .clear
+            contentView.backgroundColor = .clear
+
+            pillView.translatesAutoresizingMaskIntoConstraints = false
+            pillView.layer.cornerRadius = PocketIonRadii.codeBlock
+            pillView.layer.cornerCurve = .continuous
+            pillView.clipsToBounds = true
+            contentView.addSubview(pillView)
+
+            rowStack.translatesAutoresizingMaskIntoConstraints = false
+            rowStack.axis = .horizontal
+            rowStack.alignment = .center
+            rowStack.distribution = .fill
+            rowStack.spacing = PocketIonSpec.Distance.inline
+            pillView.addSubview(rowStack)
+
+            textStack.axis = .vertical
+            textStack.alignment = .leading
+            textStack.distribution = .fill
+            textStack.spacing = PocketIonSpec.Distance.lines
+            textStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            textStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+            titleLabel.numberOfLines = 1
+            titleLabel.lineBreakMode = .byTruncatingTail
+            titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+            largeTimeLabel.numberOfLines = 1
+            largeTimeLabel.lineBreakMode = .byClipping
+            largeTimeLabel.isHidden = true
+
+            textStack.addArrangedSubview(titleLabel)
+            textStack.addArrangedSubview(largeTimeLabel)
+            rowStack.addArrangedSubview(textStack)
+
+            trailingContainer.translatesAutoresizingMaskIntoConstraints = false
+            trailingContainer.setContentHuggingPriority(.required, for: .horizontal)
+            trailingContainer.setContentCompressionResistancePriority(.required, for: .horizontal)
+            rowStack.addArrangedSubview(trailingContainer)
+
+            trailingTimeLabel.translatesAutoresizingMaskIntoConstraints = false
+            trailingTimeLabel.numberOfLines = 1
+            trailingTimeLabel.lineBreakMode = .byClipping
+            trailingTimeLabel.textColor = UIColor(AntigravityTheme.inkSecondary)
+            trailingTimeLabel.setContentHuggingPriority(.required, for: .horizontal)
+            trailingTimeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+            trailingContainer.addSubview(trailingTimeLabel)
+
+            let dotDiameter = PocketIonMetrics.GlassControl.statusDotDiameter
+            statusDotView.translatesAutoresizingMaskIntoConstraints = false
+            statusDotView.layer.cornerRadius = dotDiameter * 0.5
+            statusDotView.isHidden = true
+            trailingContainer.addSubview(statusDotView)
+
+            failedHaloView.translatesAutoresizingMaskIntoConstraints = false
+            failedHaloView.backgroundColor = Self.coralHaloColor
+            failedHaloView.layer.cornerRadius = Self.failedHaloDiameter * 0.5
+            failedHaloView.isHidden = true
+            failedCoreView.translatesAutoresizingMaskIntoConstraints = false
+            failedCoreView.backgroundColor = UIColor(PocketIonAccentSlot.coral.swatchColor)
+            failedCoreView.layer.cornerRadius = Self.failedCoreDiameter * 0.5
+            failedHaloView.addSubview(failedCoreView)
+            trailingContainer.addSubview(failedHaloView)
+
+            terminalIconView.translatesAutoresizingMaskIntoConstraints = false
+            let terminalConfig = UIImage.SymbolConfiguration(
+                pointSize: PocketIonMetrics.IconSize.badge,
+                weight: .medium
+            )
+            terminalIconView.image = UIImage(systemName: "terminal", withConfiguration: terminalConfig)
+            terminalIconView.tintColor = UIColor(AntigravityTheme.inkSecondary)
+            terminalIconView.contentMode = .scaleAspectFit
+            terminalIconView.isHidden = true
+            trailingContainer.addSubview(terminalIconView)
+
+            ringSpinnerView.translatesAutoresizingMaskIntoConstraints = false
+            ringSpinnerView.isHidden = true
+            trailingContainer.addSubview(ringSpinnerView)
+
+            runtimeGuideView.translatesAutoresizingMaskIntoConstraints = false
+            runtimeGuideView.backgroundColor = UIColor(AntigravityTheme.cardBorder)
+            runtimeGuideView.isUserInteractionEnabled = false
+            runtimeGuideView.isHidden = true
+            contentView.addSubview(runtimeGuideView)
+
+            let minHeightConstraint = pillView.heightAnchor.constraint(
+                greaterThanOrEqualToConstant: PocketIonSpec.Row.conversation
+            )
+            minHeightConstraint.priority = .init(999)
+
+            contentLeadingConstraint = rowStack.leadingAnchor.constraint(
+                equalTo: pillView.leadingAnchor,
+                constant: PocketIonSpec.NameStart.section - PocketIonSpacing.s8
+            )
+            runtimeGuideBottomConstraint = runtimeGuideView.bottomAnchor.constraint(
+                equalTo: contentView.bottomAnchor,
+                constant: 0
+            )
+
+            let ringSize = PocketIonSpec.Ring.inline
+            NSLayoutConstraint.activate([
+                pillView.topAnchor.constraint(equalTo: contentView.topAnchor),
+                pillView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+                pillView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: PocketIonSpacing.s8),
+                pillView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -PocketIonSpacing.s8),
+                minHeightConstraint,
+
+                contentLeadingConstraint,
+                rowStack.trailingAnchor.constraint(equalTo: pillView.trailingAnchor, constant: -PocketIonSpacing.s8),
+                rowStack.topAnchor.constraint(equalTo: pillView.topAnchor, constant: PocketIonSpacing.s6),
+                rowStack.bottomAnchor.constraint(equalTo: pillView.bottomAnchor, constant: -PocketIonSpacing.s6),
+
+                trailingTimeLabel.leadingAnchor.constraint(greaterThanOrEqualTo: trailingContainer.leadingAnchor),
+                trailingTimeLabel.trailingAnchor.constraint(equalTo: trailingContainer.trailingAnchor),
+                trailingTimeLabel.topAnchor.constraint(greaterThanOrEqualTo: trailingContainer.topAnchor),
+                trailingTimeLabel.bottomAnchor.constraint(lessThanOrEqualTo: trailingContainer.bottomAnchor),
+                trailingTimeLabel.centerYAnchor.constraint(equalTo: trailingContainer.centerYAnchor),
+
+                statusDotView.widthAnchor.constraint(equalToConstant: dotDiameter),
+                statusDotView.heightAnchor.constraint(equalToConstant: dotDiameter),
+                statusDotView.leadingAnchor.constraint(greaterThanOrEqualTo: trailingContainer.leadingAnchor),
+                statusDotView.trailingAnchor.constraint(equalTo: trailingContainer.trailingAnchor),
+                statusDotView.centerYAnchor.constraint(equalTo: trailingContainer.centerYAnchor),
+
+                failedHaloView.widthAnchor.constraint(equalToConstant: Self.failedHaloDiameter),
+                failedHaloView.heightAnchor.constraint(equalToConstant: Self.failedHaloDiameter),
+                failedHaloView.leadingAnchor.constraint(greaterThanOrEqualTo: trailingContainer.leadingAnchor),
+                failedHaloView.trailingAnchor.constraint(equalTo: trailingContainer.trailingAnchor),
+                failedHaloView.centerYAnchor.constraint(equalTo: trailingContainer.centerYAnchor),
+                failedCoreView.widthAnchor.constraint(equalToConstant: Self.failedCoreDiameter),
+                failedCoreView.heightAnchor.constraint(equalToConstant: Self.failedCoreDiameter),
+                failedCoreView.centerXAnchor.constraint(equalTo: failedHaloView.centerXAnchor),
+                failedCoreView.centerYAnchor.constraint(equalTo: failedHaloView.centerYAnchor),
+
+                terminalIconView.leadingAnchor.constraint(greaterThanOrEqualTo: trailingContainer.leadingAnchor),
+                terminalIconView.trailingAnchor.constraint(equalTo: trailingContainer.trailingAnchor),
+                terminalIconView.centerYAnchor.constraint(equalTo: trailingContainer.centerYAnchor),
+
+                ringSpinnerView.widthAnchor.constraint(equalToConstant: ringSize),
+                ringSpinnerView.heightAnchor.constraint(equalToConstant: ringSize),
+                ringSpinnerView.leadingAnchor.constraint(greaterThanOrEqualTo: trailingContainer.leadingAnchor),
+                ringSpinnerView.trailingAnchor.constraint(equalTo: trailingContainer.trailingAnchor),
+                ringSpinnerView.centerYAnchor.constraint(equalTo: trailingContainer.centerYAnchor),
+
+                runtimeGuideView.leadingAnchor.constraint(
+                    equalTo: contentView.leadingAnchor,
+                    constant: AgentsSidebarDrawerPanelView.runtimeGuideLeading
+                ),
+                runtimeGuideView.widthAnchor.constraint(equalToConstant: 1),
+                runtimeGuideView.topAnchor.constraint(equalTo: contentView.topAnchor),
+                runtimeGuideBottomConstraint
+            ])
+
+            isAccessibilityElement = true
+            accessibilityTraits = .button
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        override var isHighlighted: Bool {
+            didSet {
+                pillView.alpha = isHighlighted ? 0.72 : 1.0
+            }
+        }
+
+        override func prepareForReuse() {
+            super.prepareForReuse()
+            ringSpinnerView.stopAnimations()
+            ringSpinnerView.isHidden = true
+            statusDotView.isHidden = true
+            failedHaloView.isHidden = true
+            terminalIconView.isHidden = true
+            trailingTimeLabel.isHidden = true
+            largeTimeLabel.isHidden = true
+            runtimeGuideView.isHidden = true
+            pillView.alpha = 1.0
+            currentRow = nil
+        }
+
+        func configure(
+            row: DrawerConversationRow,
+            nameStart: CGFloat,
+            nestedUnderRuntime: Bool,
+            isLastInRuntimeSection: Bool,
+            lang: AppLanguage,
+            style: DrawerConversationCellStyle,
+            reduceMotion: Bool,
+            isSpinnerAnimated: Bool,
+            pageNow: PageNow?
+        ) {
+            currentRow = row
+            currentLanguage = lang
+            let isLargeText = style.isLargeText
+            currentIsLargeText = isLargeText
+
+            let isEmphasized = row.isSelected || row.isUnread
+            titleLabel.text = row.title
+            titleLabel.font = isEmphasized ? style.semiboldTitleFont : style.regularTitleFont
+            titleLabel.textColor = isEmphasized ? DrawerConversationCellStyle.inkReading : DrawerConversationCellStyle.inkLabel
+            titleLabel.numberOfLines = isLargeText ? 2 : 1
+
+            trailingTimeLabel.font = style.timeFont
+            largeTimeLabel.font = style.timeFont
+            largeTimeLabel.textColor = DrawerConversationCellStyle.inkSecondary
+
+            pillView.backgroundColor = row.isSelected ? DrawerConversationCellStyle.surfaceBubble : .clear
+
+            let targetLeading = nameStart - PocketIonSpacing.s8
+            if abs(contentLeadingConstraint.constant - targetLeading) > 0.25 {
+                contentLeadingConstraint.constant = targetLeading
+            }
+
+            runtimeGuideView.isHidden = !nestedUnderRuntime
+            let guideBottom = isLastInRuntimeSection ? -PocketIonSpacing.s12 : 0
+            if abs(runtimeGuideBottomConstraint.constant - guideBottom) > 0.25 {
+                runtimeGuideBottomConstraint.constant = guideBottom
+            }
+
+            // Hide all trailing indicators before enabling the single active branch.
+            statusDotView.isHidden = true
+            failedHaloView.isHidden = true
+            terminalIconView.isHidden = true
+            ringSpinnerView.isHidden = true
+            trailingTimeLabel.isHidden = true
+            largeTimeLabel.isHidden = true
+
+            var voiceDetail: String?
+            if !row.showsTime {
+                trailingContainer.isHidden = false
+                if row.hasFailedSend {
+                    failedHaloView.isHidden = false
+                    failedHaloView.accessibilityIdentifier = "drawer-failed-dot-\(row.id)"
+                    voiceDetail = PocketIonWords.couldntSend(lang)
+                } else if row.isRetryingSend {
+                    configureRing(
+                        tint: DrawerConversationCellStyle.amberSwatch,
+                        track: Self.amberTrackColor,
+                        isAnimated: isSpinnerAnimated,
+                        reduceMotion: reduceMotion
+                    )
+                    ringSpinnerView.accessibilityIdentifier = "drawer-retrying-\(row.id)"
+                    voiceDetail = PocketIonWords.sendingAgain(lang)
+                } else if row.statusCategory == .waiting {
+                    statusDotView.backgroundColor = DrawerConversationCellStyle.amberSwatch
+                    statusDotView.isHidden = false
+                    voiceDetail = PocketIonConversationState.needsYou.voice(lang)
+                } else if row.isBackgroundWorking {
+                    let bgCount = max(row.backgroundTaskCount, 1)
+                    terminalIconView.isHidden = false
+                    terminalIconView.accessibilityIdentifier = "loading-background-task-\(row.id)"
+                    voiceDetail = bgCount == 1
+                        ? lang.t("1 task running", "1 个后台任务运行中")
+                        : lang.t("\(bgCount) tasks running", "\(bgCount) 个后台任务运行中")
+                } else if row.statusCategory == .running {
+                    configureRing(
+                        tint: DrawerConversationCellStyle.brandRingStroke,
+                        track: DrawerConversationCellStyle.brandRingTrack,
+                        isAnimated: isSpinnerAnimated,
+                        reduceMotion: reduceMotion
+                    )
+                    ringSpinnerView.accessibilityIdentifier = "loading-four-dots-\(row.id)"
+                    voiceDetail = PocketIonConversationState.running.voice(lang)
+                } else if row.statusCategory == .failed {
+                    statusDotView.backgroundColor = DrawerConversationCellStyle.coralSwatch
+                    statusDotView.isHidden = false
+                    voiceDetail = PocketIonConversationState.failed.voice(lang)
+                } else if row.statusCategory == .unreadDone {
+                    statusDotView.backgroundColor = DrawerConversationCellStyle.emeraldSwatch
+                    statusDotView.isHidden = false
+                    voiceDetail = PocketIonConversationState.unread.voice(lang)
+                } else {
+                    trailingContainer.isHidden = true
+                }
+            } else {
+                ringSpinnerView.stopAnimations()
+                voiceDetail = applyTimeText(row: row, lang: lang, isLargeText: isLargeText, pageNow: pageNow)
+            }
+
+            accessibilityIdentifier = "drawer-conv-\(row.id)"
+            accessibilityLabel = [row.title, voiceDetail].compactMap { $0 }.joined(separator: lang.t(", ", "，"))
+        }
+
+        /// Lightweight in-place update invoked once per minute when `PageNow` ticks, avoiding full list diffs.
+        func refreshTimestamp(pageNow: PageNow) {
+            guard let row = currentRow, row.showsTime else { return }
+            let voiceDetail = applyTimeText(
+                row: row,
+                lang: currentLanguage,
+                isLargeText: currentIsLargeText,
+                pageNow: pageNow
+            )
+            accessibilityLabel = [row.title, voiceDetail].compactMap { $0 }.joined(
+                separator: currentLanguage.t(", ", "，")
+            )
+        }
+
+        private func applyTimeText(
+            row: DrawerConversationRow,
+            lang: AppLanguage,
+            isLargeText: Bool,
+            pageNow: PageNow?
+        ) -> String? {
+            let text = pageNow?.ago(row.updatedAt, .row, lang)
+            let state: PocketIonConversationState = row.isNotLive ? .notConnected : .read
+            let voiceAgo = pageNow?.ago(row.updatedAt, .voice, lang) ?? text
+            let voiceParts = [state.voice(lang), voiceAgo].compactMap { $0 }
+            let voiceCombined = voiceParts.isEmpty ? nil : voiceParts.joined(separator: lang.t(", ", "，"))
+
+            if isLargeText {
+                trailingContainer.isHidden = true
+                largeTimeLabel.text = text
+                largeTimeLabel.isHidden = (text == nil)
+                largeTimeLabel.accessibilityIdentifier = "row-time-\(row.id)"
+            } else {
+                largeTimeLabel.isHidden = true
+                trailingTimeLabel.text = text
+                trailingTimeLabel.isHidden = (text == nil)
+                trailingTimeLabel.accessibilityIdentifier = "row-time-\(row.id)"
+                trailingContainer.isHidden = (text == nil)
+            }
+            return voiceCombined
+        }
+
+        private func configureRing(
+            tint: UIColor,
+            track: UIColor,
+            isAnimated: Bool,
+            reduceMotion: Bool
+        ) {
+            let ringSize = PocketIonSpec.Ring.inline
+            let strokeWidth = PocketIonRingSpinner.lineWidth(size: ringSize)
+            ringSpinnerView.configure(
+                size: ringSize,
+                trackColor: track,
+                trackWidth: strokeWidth,
+                arcColor: tint,
+                arcWidth: strokeWidth,
+                arcFraction: (!isAnimated || reduceMotion)
+                    ? Self.stillArcFraction
+                    : CGFloat(PocketIonMotionSpec.ringArcMaxFraction),
+                startAngleDegrees: isAnimated ? -90.0 : -85.0,
+                duration: PocketIonSpec.Motion.Ring.turn,
+                variableSweep: isAnimated && !reduceMotion,
+                isAnimated: isAnimated
+            )
+            ringSpinnerView.isHidden = false
+        }
+    }
+
+    /// UIKit `UICollectionView` backing the sidebar drawer list so scrolling reuses pure UIKit
+    /// `DrawerConversationCollectionCell`s (zero SwiftUI diffing) and typed header cells with zero
+    /// `.onGeometryChange` / `.contextMenu` churn, matching Android's `LazyColumn` drawer fluidity.
+    @MainActor
+    fileprivate final class DrawerListCollectionViewController: UIViewController, UICollectionViewDelegate {
+        private struct EnvSignature: Equatable {
+            let lang: AppLanguage
+            let colorScheme: ColorScheme
+            let dynamicTypeSize: DynamicTypeSize
+            let reduceMotion: Bool
+            let isVisible: Bool
+            let isVerificationMode: Bool
+            let isLiveBackendConnected: Bool
+        }
+
+        private var collectionView: UICollectionView!
+        private var dataSource: UICollectionViewDiffableDataSource<Int, String>!
+        private var refreshControlInstance: AntigravityRefreshControl?
+        private var isPullToRefreshEnabled: Bool = false
+        private var isPerformingRefresh: Bool = false
+
+        private var entriesById: [String: DrawerFlatEntry] = [:]
+        private var reuseKindById: [String: DrawerFlatEntry.CellReuseKind] = [:]
+        private var currentIds: [String] = []
+        private var stickyIndexMap: DrawerStickyIndexMap = .empty
+        private var lastResetKey: String = ""
+        private var lastEnvSignature: EnvSignature?
+        private var lastMinuteTick: Date?
+        private var isUserScrolling: Bool = false
+        private var sectionHeaderHeights: [DrawerStickySectionKind: Double] = [:]
+        private var projectHeaderHeights: [String: Double] = [:]
+        private var stickySectionKindByIndex: [Int: DrawerStickySectionKind] = [:]
+        private var stickyProjectIdByIndex: [Int: String] = [:]
+        private var lastStickyTopEdge: Double = -.greatestFiniteMagnitude
+
+        private var currentLang: AppLanguage = .english
+        private var currentDynamicTypeSize: DynamicTypeSize = .large
+        private var currentConversationCellStyle: DrawerConversationCellStyle = .make(for: .large)
+        private var currentReduceMotion: Bool = false
+        private var currentIsSpinnerAnimated: Bool = true
+
+        weak var stickyTracker: DrawerStickyTracker?
+        weak var pageNow: PageNow?
+        var onPullToRefresh: (@MainActor () async -> Void)?
+        var onScrollingChanged: (@MainActor (Bool) -> Void)?
+        var onConversationVisible: (@MainActor (String) -> Void)?
+        var onSelectConversation: (@MainActor (String) -> Void)?
+        var onContextMenuConfiguration: (@MainActor (DrawerFlatEntry) -> UIContextMenuConfiguration?)?
+        var configureOtherCell: (@MainActor (UICollectionViewCell, DrawerFlatEntry) -> Void)?
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            view.backgroundColor = .clear
+
+            let itemSize = NSCollectionLayoutSize(
+                widthDimension: .fractionalWidth(1.0),
+                heightDimension: .estimated(PocketIonSpec.Row.conversation)
+            )
+            let item = NSCollectionLayoutItem(layoutSize: itemSize)
+            let group = NSCollectionLayoutGroup.vertical(layoutSize: itemSize, subitems: [item])
+            let section = NSCollectionLayoutSection(group: group)
+            section.interGroupSpacing = 0
+            section.contentInsets = NSDirectionalEdgeInsets(
+                top: 0,
+                leading: 0,
+                bottom: PocketIonSpacing.s16,
+                trailing: 0
+            )
+            let layout = UICollectionViewCompositionalLayout(section: section)
+
+            collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: layout)
+            collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            collectionView.backgroundColor = .clear
+            collectionView.showsVerticalScrollIndicator = false
+            collectionView.alwaysBounceVertical = true
+            collectionView.allowsSelection = true
+            collectionView.delaysContentTouches = false
+            collectionView.contentInsetAdjustmentBehavior = .never
+            collectionView.selfSizingInvalidation = .enabledIncludingConstraints
+            collectionView.delegate = self
+            view.addSubview(collectionView)
+
+            func makeOtherRegistration() -> UICollectionView.CellRegistration<UICollectionViewCell, String> {
+                UICollectionView.CellRegistration<UICollectionViewCell, String> { [weak self] cell, _, itemId in
+                    guard let self, let entry = self.entriesById[itemId], let configure = self.configureOtherCell else {
+                        cell.contentConfiguration = nil
+                        return
+                    }
+                    configure(cell, entry)
+                }
+            }
+
+            let spacerReg = UICollectionView.CellRegistration<DrawerSpacerCollectionCell, String> { [weak self] cell, _, itemId in
+                guard let self, case .sectionSpacer(_, let height) = self.entriesById[itemId] else {
+                    cell.configure(height: 0)
+                    return
+                }
+                cell.configure(height: height)
+            }
+            let sectionHeaderReg = makeOtherRegistration()
+            let runtimeHeaderReg = makeOtherRegistration()
+            let projectHeaderReg = makeOtherRegistration()
+            let conversationReg = UICollectionView.CellRegistration<DrawerConversationCollectionCell, String> { [weak self] cell, _, itemId in
+                guard let self, let entry = self.entriesById[itemId] else { return }
+                let row: DrawerConversationRow
+                let nameStart: CGFloat
+                let nestedUnderRuntime: Bool
+                let isLastInRuntimeSection: Bool
+                switch entry {
+                case .projectConversation(let r, _, let nested, _, let isLast):
+                    row = r
+                    nameStart = PocketIonSpec.NameStart.project
+                    nestedUnderRuntime = nested
+                    isLastInRuntimeSection = isLast
+                case .pinnedConversation(let r), .flatConversation(let r), .recentsConversation(let r):
+                    row = r
+                    nameStart = PocketIonSpec.NameStart.section
+                    nestedUnderRuntime = false
+                    isLastInRuntimeSection = false
+                default:
+                    return
+                }
+                cell.configure(
+                    row: row,
+                    nameStart: nameStart,
+                    nestedUnderRuntime: nestedUnderRuntime,
+                    isLastInRuntimeSection: isLastInRuntimeSection,
+                    lang: self.currentLang,
+                    style: self.currentConversationCellStyle,
+                    reduceMotion: self.currentReduceMotion,
+                    isSpinnerAnimated: self.currentIsSpinnerAnimated,
+                    pageNow: self.pageNow
+                )
+            }
+            let pinnedMoreReg = makeOtherRegistration()
+            let emptyStateReg = makeOtherRegistration()
+
+            dataSource = UICollectionViewDiffableDataSource<Int, String>(collectionView: collectionView) { [weak self] collectionView, indexPath, itemId in
+                let kind = self?.reuseKindById[itemId] ?? .conversation
+                switch kind {
+                case .spacer:
+                    return collectionView.dequeueConfiguredReusableCell(using: spacerReg, for: indexPath, item: itemId)
+                case .sectionHeader:
+                    return collectionView.dequeueConfiguredReusableCell(using: sectionHeaderReg, for: indexPath, item: itemId)
+                case .runtimeHeader:
+                    return collectionView.dequeueConfiguredReusableCell(using: runtimeHeaderReg, for: indexPath, item: itemId)
+                case .projectHeader:
+                    return collectionView.dequeueConfiguredReusableCell(using: projectHeaderReg, for: indexPath, item: itemId)
+                case .conversation:
+                    return collectionView.dequeueConfiguredReusableCell(using: conversationReg, for: indexPath, item: itemId)
+                case .pinnedMore:
+                    return collectionView.dequeueConfiguredReusableCell(using: pinnedMoreReg, for: indexPath, item: itemId)
+                case .emptyState:
+                    return collectionView.dequeueConfiguredReusableCell(using: emptyStateReg, for: indexPath, item: itemId)
+                }
+            }
+        }
+
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            resolveStickyHeaders(force: true)
+        }
+
+        func scrollToItem(id: String, animated: Bool) {
+            guard let collectionView,
+                  let indexPath = dataSource?.indexPath(for: id) else { return }
+            collectionView.scrollToItem(at: indexPath, at: .top, animated: animated)
+            if !animated {
+                collectionView.layoutIfNeeded()
+                resolveStickyHeaders(force: true)
+            }
+        }
+
+        func update(
+            entries: [DrawerFlatEntry],
+            stickyIndexMap: DrawerStickyIndexMap,
+            scrollResetKey: String,
+            isPullToRefreshEnabled: Bool,
+            isVisible: Bool,
+            isVerificationMode: Bool,
+            isLiveBackendConnected: Bool,
+            reduceMotion: Bool,
+            lang: AppLanguage,
+            colorScheme: ColorScheme,
+            dynamicTypeSize: DynamicTypeSize,
+            minuteTick: Date
+        ) {
+            loadViewIfNeeded()
+            syncRefreshControl(isEnabled: isPullToRefreshEnabled, language: lang)
+
+            currentLang = lang
+            if currentDynamicTypeSize != dynamicTypeSize {
+                currentDynamicTypeSize = dynamicTypeSize
+                currentConversationCellStyle = .make(for: dynamicTypeSize)
+            }
+            currentReduceMotion = reduceMotion
+            currentIsSpinnerAnimated = isVisible && (!isVerificationMode || isLiveBackendConnected)
+
+            let envSignature = EnvSignature(
+                lang: lang,
+                colorScheme: colorScheme,
+                dynamicTypeSize: dynamicTypeSize,
+                reduceMotion: reduceMotion,
+                isVisible: isVisible,
+                isVerificationMode: isVerificationMode,
+                isLiveBackendConnected: isLiveBackendConnected
+            )
+            let didResetKey = !lastResetKey.isEmpty && lastResetKey != scrollResetKey
+            let didDynamicTypeChange = lastEnvSignature?.dynamicTypeSize != dynamicTypeSize
+            let envChanged = lastEnvSignature != nil && lastEnvSignature != envSignature
+            let minuteChanged = lastMinuteTick != nil && lastMinuteTick != minuteTick
+            lastResetKey = scrollResetKey
+            lastEnvSignature = envSignature
+            lastMinuteTick = minuteTick
+
+            if didResetKey || didDynamicTypeChange {
+                sectionHeaderHeights.removeAll(keepingCapacity: true)
+                projectHeaderHeights.removeAll(keepingCapacity: true)
+            }
+
+            let stickyMapChanged = self.stickyIndexMap != stickyIndexMap
+            self.stickyIndexMap = stickyIndexMap
+            if stickyMapChanged {
+                var sectionByIndex: [Int: DrawerStickySectionKind] = Dictionary(minimumCapacity: stickyIndexMap.sections.count)
+                for range in stickyIndexMap.sections {
+                    sectionByIndex[range.headerIndex] = range.kind
+                }
+                var projectByIndex: [Int: String] = Dictionary(minimumCapacity: stickyIndexMap.projects.count)
+                for range in stickyIndexMap.projects {
+                    projectByIndex[range.headerIndex] = range.projectId
+                }
+                stickySectionKindByIndex = sectionByIndex
+                stickyProjectIdByIndex = projectByIndex
+            }
+
+            var newIds: [String] = []
+            newIds.reserveCapacity(entries.count)
+            var newEntriesById: [String: DrawerFlatEntry] = Dictionary(minimumCapacity: entries.count)
+            var newReuseKindById: [String: DrawerFlatEntry.CellReuseKind] = Dictionary(minimumCapacity: entries.count)
+            for entry in entries {
+                if newEntriesById[entry.id] != nil { continue }
+                newIds.append(entry.id)
+                newEntriesById[entry.id] = entry
+                newReuseKindById[entry.id] = entry.reuseKind
+            }
+
+            let previousIds = self.currentIds
+            let previousEntriesById = self.entriesById
+            let previousReuseKindById = self.reuseKindById
+
+            let changePlan = CollectionSnapshotChangePlan.plan(
+                newIds: newIds,
+                previousReuseKindById: previousReuseKindById,
+                newReuseKindById: newReuseKindById
+            ) { id in
+                guard let oldEntry = previousEntriesById[id],
+                      let newEntry = newEntriesById[id] else {
+                    return false
+                }
+                return envChanged || oldEntry != newEntry
+            }
+
+            self.entriesById = newEntriesById
+            self.reuseKindById = newReuseKindById
+            self.currentIds = newIds
+
+            if !didResetKey && newIds == previousIds && changePlan.isEmpty {
+                if minuteChanged {
+                    refreshVisibleConversationTimestamps()
+                }
+                if stickyMapChanged {
+                    resolveStickyHeaders(force: true)
+                }
+                return
+            }
+
+            var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
+            snapshot.appendSections([0])
+            snapshot.appendItems(newIds, toSection: 0)
+
+            if didResetKey || previousIds.isEmpty {
+                UIView.performWithoutAnimation {
+                    dataSource.applySnapshotUsingReloadData(snapshot)
+                    if didResetKey {
+                        collectionView.setContentOffset(
+                            CGPoint(x: 0, y: -collectionView.adjustedContentInset.top),
+                            animated: false
+                        )
+                    }
+                    collectionView.layoutIfNeeded()
+                }
+                if didResetKey {
+                    stickyTracker?.reset()
+                }
+                resolveStickyHeaders(force: true)
+                return
+            }
+
+            if !changePlan.reloadIds.isEmpty {
+                snapshot.reloadItems(changePlan.reloadIds)
+            }
+            if !changePlan.reconfigureIds.isEmpty {
+                snapshot.reconfigureItems(changePlan.reconfigureIds)
+            }
+
+            let shouldAnimateDiff = newIds != previousIds
+                && !reduceMotion
+                && !isVerificationMode
+                && !isUserScrolling
+                && isVisible
+            if shouldAnimateDiff {
+                dataSource.apply(snapshot, animatingDifferences: true) { [weak self] in
+                    self?.resolveStickyHeaders(force: true)
+                }
+            } else {
+                UIView.performWithoutAnimation {
+                    dataSource.apply(snapshot, animatingDifferences: false)
+                    collectionView.layoutIfNeeded()
+                }
+                resolveStickyHeaders(force: true)
+            }
+            if minuteChanged {
+                refreshVisibleConversationTimestamps()
+            }
+        }
+
+        private func refreshVisibleConversationTimestamps() {
+            guard let collectionView, let pageNow else { return }
+            for cell in collectionView.visibleCells {
+                if let convCell = cell as? DrawerConversationCollectionCell {
+                    convCell.refreshTimestamp(pageNow: pageNow)
+                }
+            }
+        }
+
+        private func syncRefreshControl(isEnabled: Bool, language: AppLanguage) {
+            guard let collectionView else { return }
+            self.isPullToRefreshEnabled = isEnabled
+            if isEnabled {
+                if refreshControlInstance == nil {
+                    let rc = AntigravityRefreshControl()
+                    rc.addTarget(self, action: #selector(handlePullToRefresh), for: .valueChanged)
+                    refreshControlInstance = rc
+                }
+                refreshControlInstance?.language = language
+                refreshControlInstance?.isOrbSuppressed = false
+                if collectionView.refreshControl !== refreshControlInstance {
+                    collectionView.refreshControl = refreshControlInstance
+                }
+            } else if let rc = refreshControlInstance {
+                if rc.isRefreshing { rc.endRefreshing() }
+                if collectionView.refreshControl === rc {
+                    collectionView.refreshControl = nil
+                }
+            }
+        }
+
+        @objc private func handlePullToRefresh() {
+            guard isPullToRefreshEnabled, !isPerformingRefresh, let action = onPullToRefresh else {
+                refreshControlInstance?.endRefreshing()
+                return
+            }
+            isPerformingRefresh = true
+            Task { @MainActor [weak self] in
+                defer {
+                    self?.isPerformingRefresh = false
+                    self?.refreshControlInstance?.endRefreshing()
+                }
+                await action()
+            }
+        }
+
+        private func resolveStickyHeaders(force: Bool = false) {
+            guard let collectionView, let stickyTracker else { return }
+            let topEdge = Double(collectionView.contentOffset.y + collectionView.adjustedContentInset.top)
+            if !force && abs(topEdge - lastStickyTopEdge) < 1.0 {
+                return
+            }
+            lastStickyTopEdge = topEdge
+            guard topEdge > 0.5, !stickyIndexMap.sections.isEmpty else {
+                stickyTracker.applyResolvedSnapshot(.none)
+                return
+            }
+
+            let visibleCells = collectionView.visibleCells
+            guard !visibleCells.isEmpty else {
+                stickyTracker.applyResolvedSnapshot(.none)
+                return
+            }
+
+            let maxStickyIndex = stickyIndexMap.entryIds.count
+            var framesByIndex: [Int: DrawerStickyBounds] = Dictionary(minimumCapacity: visibleCells.count)
+            for cell in visibleCells {
+                guard let indexPath = collectionView.indexPath(for: cell),
+                      indexPath.section == 0,
+                      indexPath.item < maxStickyIndex else { continue }
+                let frame = cell.frame
+                let minY = Double(frame.minY) - topEdge
+                let maxY = Double(frame.maxY) - topEdge
+                framesByIndex[indexPath.item] = DrawerStickyBounds(minY: minY, maxY: maxY)
+                let height = max(0, maxY - minY)
+                if height > 0 {
+                    if let kind = stickySectionKindByIndex[indexPath.item] {
+                        sectionHeaderHeights[kind] = height
+                    }
+                    if let projectId = stickyProjectIdByIndex[indexPath.item] {
+                        projectHeaderHeights[projectId] = height
+                    }
+                }
+            }
+
+            // Seed default heights only for headers not yet measured visually, avoiding per-frame solver queries.
+            for range in stickyIndexMap.sections where sectionHeaderHeights[range.kind] == nil {
+                if let attrs = collectionView.layoutAttributesForItem(at: IndexPath(item: range.headerIndex, section: 0)),
+                   attrs.frame.height > 0 {
+                    sectionHeaderHeights[range.kind] = Double(attrs.frame.height)
+                }
+            }
+            for range in stickyIndexMap.projects where projectHeaderHeights[range.projectId] == nil {
+                if let attrs = collectionView.layoutAttributesForItem(at: IndexPath(item: range.headerIndex, section: 0)),
+                   attrs.frame.height > 0 {
+                    projectHeaderHeights[range.projectId] = Double(attrs.frame.height)
+                }
+            }
+
+            let resolved = DrawerStickyHeaderResolver.resolveFlatList(
+                indexMap: stickyIndexMap,
+                framesByIndex: framesByIndex,
+                sectionHeaderHeights: sectionHeaderHeights,
+                projectHeaderHeights: projectHeaderHeights
+            )
+            stickyTracker.applyResolvedSnapshot(resolved)
+        }
+
+        // MARK: - UICollectionViewDelegate & UIScrollViewDelegate
+
+        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+            if !isUserScrolling {
+                isUserScrolling = true
+                onScrollingChanged?(true)
+            }
+        }
+
+        func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            resolveStickyHeaders()
+        }
+
+        func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+            if !decelerate && isUserScrolling {
+                isUserScrolling = false
+                onScrollingChanged?(false)
+            }
+        }
+
+        func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+            if isUserScrolling {
+                isUserScrolling = false
+                onScrollingChanged?(false)
+            }
+        }
+
+        func collectionView(
+            _ collectionView: UICollectionView,
+            shouldHighlightItemAt indexPath: IndexPath
+        ) -> Bool {
+            guard let itemId = dataSource?.itemIdentifier(for: indexPath) else { return false }
+            return reuseKindById[itemId] == .conversation
+        }
+
+        func collectionView(
+            _ collectionView: UICollectionView,
+            shouldSelectItemAt indexPath: IndexPath
+        ) -> Bool {
+            guard let itemId = dataSource?.itemIdentifier(for: indexPath) else { return false }
+            return reuseKindById[itemId] == .conversation
+        }
+
+        func collectionView(
+            _ collectionView: UICollectionView,
+            didSelectItemAt indexPath: IndexPath
+        ) {
+            collectionView.deselectItem(at: indexPath, animated: false)
+            guard let itemId = dataSource?.itemIdentifier(for: indexPath),
+                  let conversationId = entriesById[itemId]?.conversationId else { return }
+            onSelectConversation?(conversationId)
+        }
+
+        func collectionView(
+            _ collectionView: UICollectionView,
+            willDisplay cell: UICollectionViewCell,
+            forItemAt indexPath: IndexPath
+        ) {
+            guard let itemId = dataSource?.itemIdentifier(for: indexPath),
+                  let conversationId = entriesById[itemId]?.conversationId else { return }
+            onConversationVisible?(conversationId)
+        }
+
+        func collectionView(
+            _ collectionView: UICollectionView,
+            contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
+            point: CGPoint
+        ) -> UIContextMenuConfiguration? {
+            guard let indexPath = indexPaths.first,
+                  let itemId = dataSource?.itemIdentifier(for: indexPath),
+                  let entry = entriesById[itemId] else {
+                return nil
+            }
+            return onContextMenuConfiguration?(entry)
+        }
+    }
+
+    private struct DrawerListCollectionView<OtherCellContent: View>: UIViewControllerRepresentable {
+        let entries: [DrawerFlatEntry]
+        let stickyIndexMap: DrawerStickyIndexMap
+        let scrollResetKey: String
+        let isPullToRefreshEnabled: Bool
+        let isVisible: Bool
+        let isVerificationMode: Bool
+        let isLiveBackendConnected: Bool
+        let reduceMotion: Bool
+        let lang: AppLanguage
+        let colorScheme: ColorScheme
+        let dynamicTypeSize: DynamicTypeSize
+        let pageNow: PageNow
+        let minuteTick: Date
+        let stickyTracker: DrawerStickyTracker
+        let onAttachController: @MainActor (DrawerListCollectionViewController?) -> Void
+        let onPullToRefresh: @MainActor () async -> Void
+        let onScrollingChanged: @MainActor (Bool) -> Void
+        let onConversationVisible: @MainActor (String) -> Void
+        let onSelectConversation: @MainActor (String) -> Void
+        let onContextMenuConfiguration: @MainActor (DrawerFlatEntry) -> UIContextMenuConfiguration?
+        @ViewBuilder let otherCellContent: @MainActor (DrawerFlatEntry) -> OtherCellContent
+
+        private func makeOtherCellConfigurator() -> @MainActor (UICollectionViewCell, DrawerFlatEntry) -> Void {
+            let builder = otherCellContent
+            return { cell, entry in
+                if cell.backgroundConfiguration == nil {
+                    cell.backgroundConfiguration = UIBackgroundConfiguration.clear()
+                }
+                cell.contentConfiguration = UIHostingConfiguration {
+                    builder(entry)
+                }
+                .margins(.all, 0)
+                .background(Color.clear)
+            }
+        }
+
+        func makeUIViewController(context: Context) -> DrawerListCollectionViewController {
+            let controller = DrawerListCollectionViewController()
+            controller.stickyTracker = stickyTracker
+            controller.pageNow = pageNow
+            controller.onPullToRefresh = onPullToRefresh
+            controller.onScrollingChanged = onScrollingChanged
+            controller.onConversationVisible = onConversationVisible
+            controller.onSelectConversation = onSelectConversation
+            controller.onContextMenuConfiguration = onContextMenuConfiguration
+            controller.configureOtherCell = makeOtherCellConfigurator()
+            onAttachController(controller)
+            return controller
+        }
+
+        func updateUIViewController(_ uiViewController: DrawerListCollectionViewController, context: Context) {
+            uiViewController.stickyTracker = stickyTracker
+            uiViewController.pageNow = pageNow
+            uiViewController.onPullToRefresh = onPullToRefresh
+            uiViewController.onScrollingChanged = onScrollingChanged
+            uiViewController.onConversationVisible = onConversationVisible
+            uiViewController.onSelectConversation = onSelectConversation
+            uiViewController.onContextMenuConfiguration = onContextMenuConfiguration
+            uiViewController.configureOtherCell = makeOtherCellConfigurator()
+            onAttachController(uiViewController)
+            uiViewController.update(
+                entries: entries,
+                stickyIndexMap: stickyIndexMap,
+                scrollResetKey: scrollResetKey,
+                isPullToRefreshEnabled: isPullToRefreshEnabled,
+                isVisible: isVisible,
+                isVerificationMode: isVerificationMode,
+                isLiveBackendConnected: isLiveBackendConnected,
+                reduceMotion: reduceMotion,
+                lang: lang,
+                colorScheme: colorScheme,
+                dynamicTypeSize: dynamicTypeSize,
+                minuteTick: minuteTick
+            )
+        }
+
+        static func dismantleUIViewController(_ uiViewController: DrawerListCollectionViewController, coordinator: ()) {
+            uiViewController.stickyTracker = nil
+            uiViewController.pageNow = nil
+            uiViewController.onPullToRefresh = nil
+            uiViewController.onScrollingChanged = nil
+            uiViewController.onConversationVisible = nil
+            uiViewController.onSelectConversation = nil
+            uiViewController.onContextMenuConfiguration = nil
+            uiViewController.configureOtherCell = nil
+        }
+    }
+}
+#endif
 
 /// The sidebar without a row: grey bars while a sync may still bring some, else why there are none.
 /// It reads `isDrawerSyncing` itself, so that a sync that starts or ends draws only this again and not the sidebar.
