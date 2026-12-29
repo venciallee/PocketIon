@@ -4,6 +4,8 @@ from v2common import *
 from v2spec import UE
 with contextlib.redirect_stdout(io.StringIO()):
     import v2_turnstates as TS
+    import v2_longtext as LT
+    import v2_composer_budget as CB
 
 th = 'dark'
 t = T[th]
@@ -78,7 +80,11 @@ rules = [
     ('One left edge', 'The text starts 16 from the edge, and so does the + under it.'),
     ('One button', 'Send, stop and speak are one button, always inside the box. It is solid when there is something to send, a grey circle with a square to stop, a bare microphone when empty. On Android it was outside: the box got 56 narrower with the first letter, and the button was in another place than the microphone. Now both phones do the same.'),
     ('A pair', 'The + and the microphone are as big, as heavy and as dark: Icon.bar, medium, ink.'),
-    ('What you add', 'A command, a skill, a file, a picture: 32 high, starts at 16 like the text, grey fill (ink 6 % light, 10 % dark), Subhead medium in ink, ✕ in muted. No border, no glass, no blue. The glyph keeps the colour it has elsewhere: Automations violet, skills and plugins cyan, Browser green, a file its own icon. In a message that is sent it is its glyph (15) and its name in medium, on the text’s own line: no box, and the line isn’t taller than the others. It isn’t blue, because nothing opens. While you still type /… or @…, that text is blue and has no fill.'),
+    ('What you name', 'A command, a skill, a plugin, a file, a rule, a conversation is a word of the sentence, where the cursor was. A capsule 20 high (Android corner 6), 6 inside, ink 7 % in light and 12 % in dark; its glyph 15, 3 to the name; the text’s own size, medium, ink. The line stays as high as the others. No border, no blue, no ✕. The glyph keeps the colour it has elsewhere: Automations violet, skills and plugins cyan, Browser green, a file its own icon, any other command the terminal in ink.'),
+    ('One letter', 'The cursor is never inside a name, and a name is never broken over two lines; a long one is shortened in the middle. One Backspace takes it, Undo brings it back, a tap selects it. Cut and Copy take its text, /plan or @bucket.go.'),
+    ('By hand', 'A name typed to its end, then a space, is the same as one that was picked. One that nobody knows stays text.'),
+    ('One order', 'What you see is what is sent: words and names in the order they stand in. In the message, in the queue, in a draft that comes back.'),
+    ('What you hand over', 'A picture, a video, sound, pasted text, a quote, a file from this phone: it lies above the text, 56 high, with its ✕. It has something to look at, and no place in a sentence.'),
     ('The model', f'The capsule stays as it is: “{MODEL_NAME} · {MODEL_EFFORT} ⌄”, {C["button"]} high like the button at the other end, Subhead semibold in ink, the level in secondary. Android: Material’s assist chip, 32. Only when the row runs out of room does the name shorten, in the middle, keeping the version; the level never does. Tap → the Model sheet.'),
     ('Two states', 'One row: empty and not focused. Two: focused, holding a draft or a file. Keyboard down with text in it: stays, so the draft and Send stay in sight.'),
     ('Speaking', 'The same row again: ✕ where the + was, ■ where the button was, the wave between them.'),
@@ -86,14 +92,29 @@ rules = [
     ('Read aloud', f'“Model: {MODEL_NAME}, thinking {MODEL_EFFORT}. Change model”. At the largest text sizes the model goes under the +, the level isn’t cut.'),
 ]
 def what_you_add():
-    head_ = f'<div style="display: flex; flex-direction: column; gap: 4px"><span style="font-size: 16px; font-weight: 700">What you add to a message</span><span style="font-size: 13px; color: {SEC}">In the composer a grey chip, no border. In a message that is sent, a word of the sentence. The colour is only in the glyph, the one it has in the sidebar and the + sheet.</span></div>'
-    def col_(x):
-        tt = T[x]
-        lab = lambda a, b: f'<div style="display: flex; align-items: center; gap: 12px; min-height: 40px"><span style="width: 116px; flex: none; font-size: 12px; color: {tt["sec"]}">{a}</span>{b}</div>'
-        comp = added(x, 'automation') + added(x, 'skill', 'api-review') + added(x, 'browser')
-        sent = f'<span style="background: {tt["bubble"]}; padding: 10px 14px; border-radius: 20px 20px 6px 20px; font-size: 16px; line-height: 22px; max-width: 330px">Good. Let {said(x, "skill", "api-review")} check the transfers endpoint, then {said(x, "browser")} the staging page</span>'
-        return f'<div style="flex: 1; border-radius: 22px; background: {tt["canvas"]}; border: 1px solid {t["hair2"]}; padding: 16px 20px; box-sizing: border-box; color: {tt["ink"]}; display: flex; flex-direction: column; gap: 12px">{lab("In the composer", comp)}{lab("In your message", sent)}</div>'
-    return f'<div style="display: flex; flex-direction: column; gap: 14px">{head_}<div style="display: flex; gap: 28px">{col_("light")}{col_("dark")}</div></div>'
+    x = 'light'
+    tt = T[x]
+    blue = lambda w: f'<span style="color: {tone(x, "blue", True)}">{w}</span>'
+    n = lambda *a, **k: named(x, *a, **k)
+    go, store = ('file', 'bucket.go'), ('file', 'store.go')
+    box = lambda text, cards=None, h=112: f'<div style="position: relative; height: {h}px; margin: 0 -12px">{LT.ios_composer(x, 0, text, cards or [])}</div>'
+    menu = (f'<div style="position: absolute; left: 62px; top: -46px; height: 40px; border-radius: 20px; padding: 0 6px; display: flex; align-items: center; z-index: 6; {glass(x)}">'
+            + '<span style="width: 1px; height: 18px; background: rgba(12,13,16,.12)"></span>'.join(f'<span style="padding: 0 14px; font-size: 15px">{w}</span>' for w in ('Cut', 'Copy')) + '</div>')
+    pic = (f'<span style="position: relative; width: 56px; height: 56px; flex: none"><span style="position: absolute; inset: 0; border-radius: 12px; background: linear-gradient(135deg, #B9CDF8, #E8EEFC 55%, #C9E7DA)"></span>'
+           f'<span aria-hidden="true" style="position: absolute; right: -5px; top: -5px; width: 20px; height: 20px; border-radius: 10px; background: #26272A; color: #FFFFFF; display: flex; align-items: center; justify-content: center">{ic("close", 10, sw=2.8)}</span></span>')
+    bubble = (f'<div style="display: flex; justify-content: flex-end; height: 112px; align-items: flex-end"><span style="background: {tt["bubble"]}; padding: 10px 14px; border-radius: 20px 20px 6px 20px; font-size: 16px; line-height: 22.4px; max-width: 320px; box-sizing: border-box">'
+              f'{said(x, "plan")} {said(x, "skill", "api-review")} Compare {said(x, *go)} with {said(x, *store)}, then fix the slower one</span></div>')
+    cells = [('You type it', 'Blue while it is typed, and only then. The list is over the box.', box(f'Compare {blue("@buck")}')),
+             ('You pick it', 'It becomes one word, where you typed it. The cursor is behind it.', box(f'Compare {n(*go)} ')),
+             ('As many as you need', 'They run on with the text, in your order, and wrap with it.', box(LT.compare(x), h=136)),
+             ('It is one letter', 'One Backspace takes it. A tap selects all of it, with the system’s menu.', f'<div style="position: relative">{menu}{box(f"Compare {n(*go, on=True)} with {n(*store)}").replace(CB.caret(x), "")}</div>'),
+             ('You send it', 'The same words in the same order, without the grey.', bubble),
+             ('What you hand over', 'Pictures, pasted text, quotes, files from this phone lie above the text, each with its ✕.', box('Turn this into a plan', [pic, LT.in_composer(x)], h=170))]
+    card = lambda a, b, c: (f'<div style="border-radius: 22px; background: {tt["canvas"]}; border: 1px solid {t["hair2"]}; padding: 18px 24px 22px; box-sizing: border-box; color: {tt["ink"]}; display: flex; flex-direction: column; justify-content: space-between; gap: 22px; width: 406px; height: 268px">'
+                            f'<div><div style="font-size: 14px; font-weight: 700">{a}</div><div style="font-size: 12.5px; line-height: 1.4; color: {tt["sec"]}">{b}</div></div>{c}</div>')
+    head_ = f'<div style="display: flex; flex-direction: column; gap: 4px"><span style="font-size: 16px; font-weight: 700">What you add to a message</span><span style="font-size: 13px; color: {SEC}">What you name is a word of the sentence: a command, a skill, a plugin, a file, a rule, a conversation. What you hand over lies above it.</span></div>'
+    rows = ''.join(f'<div style="display: flex; gap: 24px">{"".join(card(*c) for c in cells[k:k + 3])}</div>' for k in (0, 3))
+    return f'<div style="display: flex; flex-direction: column; gap: 18px">{head_}{rows}</div>'
 
 
 rule_html = ''.join(f'<div style="display: flex; gap: 14px; padding: 7px 0; border-top: 1px solid {t["hair"]}; font-size: 13px; line-height: 1.45"><span style="width: 130px; flex: none; font-weight: 600">{a}</span><span style="color: {t["body"]}">{b}</span></div>' for a, b in rules)
@@ -106,5 +127,5 @@ body = f'''
   {what_you_add()}
   <div style="max-width: 1500px">{rule_html}</div>
 </div>'''
-page('v2-ds-composer-model', 'PocketIon v9 · The composer', body, 1680, 2102, th, bg='#0B0C0E')
+page('v2-ds-composer-model', 'PocketIon v9 · The composer', body, 1680, 2640, th, bg='#0B0C0E')
 print('composer spec ok')

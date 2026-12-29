@@ -619,24 +619,37 @@ def composer_idle(theme, text=None, placeholder='Ask anything, @ files, / action
             f'<div style="display: flex; align-items: center; gap: {s(8)}px">{plus}{model_chip(theme, h=b, fs=s(15), href=chip_href, pressed=pressed)}<span style="flex: 1"></span>{act}</div></div>')
 
 
-ADDED = {'automation': ('clock', 'violet', '/automation'), 'browser': ('globe', 'emerald', '/browser'), 'skill': ('sparkle', 'cyan', None)}
+ADDED = {'plan': ('terminal', 'ink', '/plan'), 'automation': ('clock', 'violet', '/automation'), 'browser': ('globe', 'emerald', '/browser'), 'skill': ('sparkle', 'cyan', None)}
 
 
-def added(theme, kind, name=None, plat='ios'):
-    """A command or a skill in the composer: one grey chip, no border, no glass. The colour is only in the glyph, the same glyph in the same
-    colour as in the sidebar and the + sheet."""
+def glyph_of(theme, kind, name, size):
+    """The glyph and its colour, the ones it has in the sidebar and in the + sheet. A file has its own."""
+    if kind == 'file':
+        return lang('go', size, theme)
+    g, c, _ = ADDED[kind]
+    return fi(g, size, T[theme]['ink'] if c == 'ink' else tone(theme, c))
+
+
+def named(theme, kind, name=None, plat='ios', on=False):
+    """A command, a skill or a file in the composer: a word of the sentence, where it was typed. One grey capsule, 20 high, so the line keeps
+    its height. No cross: Backspace takes it as a whole. `on`: it is selected."""
     t = T[theme]
-    g, c, n = ADDED[kind]
-    return (f'<span style="display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 6px 0 10px; border-radius: {8 if plat == "and" else 16}px; background: {rgba(t["ink"], 0.06 if theme == "light" else 0.10)}; '
-            f'font-size: {15 if plat == "ios" else 14}px; font-weight: 500; color: {t["ink"]}; box-sizing: border-box; flex: none">{fi(g, 16, tone(theme, c))}{name or n}'
-            f'<button aria-label="Remove {name or n}" style="width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; color: {t["muted"]}">{ic("close", 13, sw=2.4)}</button></span>')
+    n = name or ADDED[kind][2]
+    fill = rgba(tone(theme, 'blue'), 0.26) if on else rgba(t['ink'], 0.07 if theme == 'light' else 0.12)
+    return (f'<span style="padding: 0.5px 6px; border-radius: {6 if plat == "and" else 10}px; background: {fill}; font-weight: 500; color: {t["ink"]}; white-space: nowrap">'
+            f'{word_glyph(theme, kind, n)}{n}</span>')
+
+
+def word_glyph(theme, kind, name):
+    """In the line of the text, its middle where the middle of the letters is."""
+    return f'<span style="display: inline-flex; align-items: center; height: 15px; vertical-align: {"0" if kind == "file" else "-2px"}; margin-right: 3px">{glyph_of(theme, kind, name, 15)}</span>'
 
 
 def said(theme, kind, name=None):
     """The same in a message that is sent: a word of the sentence, its glyph before it. No box, so the line keeps its height. Nothing opens, so it isn't blue."""
     t = T[theme]
-    g, c, n = ADDED[kind]
-    return f'<span style="white-space: nowrap; font-weight: 500; color: {t["ink"]}"><span style="display: inline-flex; vertical-align: -2px; margin-right: 3px">{fi(g, 15, tone(theme, c))}</span>{name or n}</span>'
+    n = name or ADDED[kind][2]
+    return f'<span style="white-space: nowrap; font-weight: 500; color: {t["ink"]}">{word_glyph(theme, kind, n)}{n}</span>'
 
 
 # ---------------------------------------------------------------- one margin: 16 from the screen, 16 more inside a box

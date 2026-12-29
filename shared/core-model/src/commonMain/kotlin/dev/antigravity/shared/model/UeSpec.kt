@@ -151,7 +151,7 @@ public object UeSpec {
     }
 
     public object Chip {
-        /** Before the glyph of what you add to a message. The chip is as high as Button.chip */
+        /** Before the glyph of a file above the text. It is as high as Button.chip */
         public const val BEFORE: Int = 10
         /** Between glyph, name and ✕, and after the ✕ */
         public const val BETWEEN: Int = 6
@@ -161,10 +161,16 @@ public object UeSpec {
         public const val REMOVE: Int = 13
         /** The room the ✕ stands in the middle of */
         public const val REMOVE_ROOM: Int = 20
-        /** The glyph in a sent message, in the line of the text. It grows with it */
+        /** The glyph of a name in the line of the text, in the composer and in a sent message. It grows with it */
         public const val IN_MESSAGE: Int = 15
         /** From that glyph to the name */
         public const val IN_MESSAGE_GAP: Int = 3
+        /** The grey behind a name in the composer, how high. The line stays as high as the others */
+        public const val IN_BOX: Int = 20
+        /** From its edge to what is in it */
+        public const val IN_BOX_SIDE: Int = 6
+        /** Its corner */
+        public const val IN_BOX_CORNER: Int = 6
     }
 
     public object Top {

@@ -80,7 +80,7 @@
    "x": 1800,
    "y": 0,
    "w": 1720,
-   "h": 5180,
+   "h": 5270,
    "title": "零件：每种只有一个组件",
    "page": "standard"
   },
@@ -2218,7 +2218,7 @@
    "x": 0,
    "y": 0,
    "w": 1680,
-   "h": 2102,
+   "h": 2640,
    "title": "一行不动",
    "page": "composer"
   },
@@ -2247,7 +2247,7 @@
    "y": 0,
    "w": 390,
    "h": 844,
-   "title": "命令和 skill 的胶囊 · iPhone",
+   "title": "命令、skill、文件是句子里的词 · iPhone",
    "page": "composer",
    "radius": 52,
    "is_interactive": true
@@ -2267,7 +2267,7 @@
    "y": 964,
    "w": 390,
    "h": 844,
-   "title": "命令和 skill 的胶囊 · iPhone 浅色",
+   "title": "命令、skill、文件是句子里的词 · iPhone 浅色",
    "page": "composer",
    "radius": 52,
    "is_interactive": true
@@ -2297,7 +2297,7 @@
    "y": 1928,
    "w": 412,
    "h": 915,
-   "title": "命令和 skill 的胶囊 · Android",
+   "title": "命令、skill、文件是句子里的词 · Android",
    "page": "composer",
    "radius": 36,
    "is_interactive": true
