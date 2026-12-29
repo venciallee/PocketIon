@@ -4121,15 +4121,28 @@ public final class AntigravitySessionStore {
                 self.summaries[sumIdx].status = effectiveNextStatus
                 summaryDidMutate = true
             }
-            if !activeExtraWaitings.isEmpty {
-                let preview = activeExtraWaitings.last.flatMap { WaitingInteractionPreviewFormatter.formatPreview(step: $0) }
+            let activeMainWaitings: [CascadeStep] = (reconciled.status == .error || reconciled.status == .cancelled)
+                ? []
+                : CascadeStep.activeMainWaitingSteps(in: currentSteps, ignoringStepIndices: ignoredOptimistic)
+            var mergedWaitingOrder: [String] = []
+            var mergedWaitingByKey: [String: CascadeStep] = [:]
+            for ws in activeMainWaitings + activeExtraWaitings where ws.isWaitingForUser {
+                let key = ws.waitingInteractionKey
+                if mergedWaitingByKey[key] == nil {
+                    mergedWaitingOrder.append(key)
+                }
+                mergedWaitingByKey[key] = ws
+            }
+            let combinedActiveWaitings = mergedWaitingOrder.compactMap { mergedWaitingByKey[$0] }
+            if !combinedActiveWaitings.isEmpty {
+                let preview = combinedActiveWaitings.last.flatMap { WaitingInteractionPreviewFormatter.formatPreview(step: $0) }
                 if let preview, self.summaries[sumIdx].pendingInteractionTitle != preview {
                     self.summaries[sumIdx].pendingInteractionTitle = preview
                     summaryDidMutate = true
                 }
-                if self.summaries[sumIdx].pendingWaitingSteps != activeExtraWaitings {
-                    self.summaries[sumIdx].pendingWaitingSteps = activeExtraWaitings
-                    self.summaries[sumIdx].blockedSubagentCount = activeExtraWaitings.filter(\.isSubagentWaitingStep).count
+                if self.summaries[sumIdx].pendingWaitingSteps != combinedActiveWaitings {
+                    self.summaries[sumIdx].pendingWaitingSteps = combinedActiveWaitings
+                    self.summaries[sumIdx].blockedSubagentCount = combinedActiveWaitings.filter(\.isSubagentWaitingStep).count
                     summaryDidMutate = true
                 }
             } else if !self.summaries[sumIdx].pendingWaitingSteps.isEmpty {

@@ -1718,20 +1718,22 @@ public class ConversationSyncStore(
         val acknowledgedAtMs: Long,
     )
 
-    private val acknowledgedSummaryApprovals = MutableStateFlow<Map<String, AcknowledgedSummaryApprovalHold>>(emptyMap())
+    private val acknowledgedSummaryApprovals = MutableStateFlow<Map<String, List<AcknowledgedSummaryApprovalHold>>>(emptyMap())
     internal var acknowledgedSummaryApprovalHoldMs: Long = 8_000L
 
-    private fun activeAcknowledgedSummaryHold(cascadeId: String, nowMs: Long): AcknowledgedSummaryApprovalHold? {
+    private fun activeAcknowledgedSummaryHolds(cascadeId: String, nowMs: Long): List<AcknowledgedSummaryApprovalHold> {
         val current = acknowledgedSummaryApprovals.value
-        if (current.isEmpty()) return null
+        if (current.isEmpty()) return emptyList()
         val match = current.entries.firstOrNull { (k, _) ->
             k == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(k, cascadeId)
-        } ?: return null
-        if (nowMs - match.value.acknowledgedAtMs !in 0L..acknowledgedSummaryApprovalHoldMs) {
-            acknowledgedSummaryApprovals.update { it - match.key }
-            return null
+        } ?: return emptyList()
+        val active = match.value.filter { nowMs - it.acknowledgedAtMs in 0L..acknowledgedSummaryApprovalHoldMs }
+        if (active.size != match.value.size) {
+            acknowledgedSummaryApprovals.update { prev ->
+                if (active.isEmpty()) prev - match.key else prev + (match.key to active)
+            }
         }
-        return match.value
+        return active
     }
 
     public fun clearResolvedWaitingStep(
@@ -1739,21 +1741,28 @@ public class ConversationSyncStore(
         waitingInteractionKey: String,
         targetCascadeId: String? = null,
         approved: Boolean = true,
+        remainingWaitingSteps: List<CascadeStep>? = null,
     ) {
         if (cascadeId.isBlank()) return
         val resolvedTargetStatus = if (approved) CortexStepStatus.IN_PROGRESS else CortexStepStatus.CANCELLED
         val currentBaselineSteps = _state.value.summaries.firstOrNull {
             it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
         }?.stepCount ?: 0
+        val holdEntry = AcknowledgedSummaryApprovalHold(
+            waitingInteractionKey = waitingInteractionKey,
+            resolvedStatus = resolvedTargetStatus,
+            stepCountBaseline = currentBaselineSteps,
+            acknowledgedAtMs = currentTimeMillis(),
+        )
         acknowledgedSummaryApprovals.update { prev ->
-            prev + (
-                cascadeId to AcknowledgedSummaryApprovalHold(
-                    waitingInteractionKey = waitingInteractionKey,
-                    resolvedStatus = resolvedTargetStatus,
-                    stepCountBaseline = currentBaselineSteps,
-                    acknowledgedAtMs = currentTimeMillis(),
-                )
-            )
+            val matchedKey = prev.keys.firstOrNull {
+                it == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it, cascadeId)
+            } ?: cascadeId
+            val kept = prev[matchedKey].orEmpty()
+                .filterNot { it.waitingInteractionKey == waitingInteractionKey }
+                .plus(holdEntry)
+                .takeLast(16)
+            prev + (matchedKey to kept)
         }
         val nextIndex = childWaitingByParentId.updateAndGet { prev ->
             val updated = prev.toMutableMap()
@@ -1776,12 +1785,32 @@ public class ConversationSyncStore(
                 if (summary.cascadeId != cascadeId && !AntigravityCloudDetector.matchesCascadeIdentifier(summary.cascadeId, cascadeId)) {
                     summary
                 } else {
-                    val remaining = summary.pendingWaitingSteps.filterNot { it.waitingInteractionKey == waitingInteractionKey }
+                    val remainingFromSummary = summary.pendingWaitingSteps.filterNot { it.waitingInteractionKey == waitingInteractionKey }
+                    val remaining = if (remainingWaitingSteps != null) {
+                        val merged = linkedMapOf<String, CascadeStep>()
+                        for (ws in remainingFromSummary) {
+                            if (ws.isWaitingForUser) merged[ws.waitingInteractionKey] = ws
+                        }
+                        for (ws in remainingWaitingSteps) {
+                            if (ws.isWaitingForUser && ws.waitingInteractionKey != waitingInteractionKey) {
+                                merged[ws.waitingInteractionKey] = ws
+                            }
+                        }
+                        merged.values.toList()
+                    } else {
+                        remainingFromSummary
+                    }
                     val remainingSubagentCount = remaining.count { it.isSubagentWaitingStep }
                     val nextStatus = if (remaining.isEmpty() &&
                         (summary.status == CortexStepStatus.WAITING || summary.status == CortexStepStatus.BLOCKED)
                     ) {
                         resolvedTargetStatus
+                    } else if (remaining.isNotEmpty() &&
+                        summary.status != CortexStepStatus.ERROR &&
+                        summary.status != CortexStepStatus.CANCELLED &&
+                        summary.status != CortexStepStatus.BLOCKED
+                    ) {
+                        CortexStepStatus.WAITING
                     } else {
                         summary.status
                     }
@@ -2237,29 +2266,31 @@ public class ConversationSyncStore(
             incoming.status == CortexStepStatus.PENDING
         val isStepConfirmedWaiting = existing.cascadeId in stepConfirmedWaitingCascadeIds.value ||
             incoming.cascadeId in stepConfirmedWaitingCascadeIds.value
-        val acknowledgedHold = activeAcknowledgedSummaryHold(incoming.cascadeId, nowMs)
-        val hasDistinctNewerWaitingStep = acknowledgedHold != null && (
-            incoming.stepCount > acknowledgedHold.stepCountBaseline ||
+        val acknowledgedHolds = activeAcknowledgedSummaryHolds(incoming.cascadeId, nowMs)
+        val latestHold = acknowledgedHolds.lastOrNull()
+        val ackKeys = if (acknowledgedHolds.isEmpty()) emptySet() else acknowledgedHolds.mapTo(HashSet()) { it.waitingInteractionKey }
+        val hasDistinctNewerWaitingStep = latestHold != null && (
+            incoming.stepCount > latestHold.stepCountBaseline ||
                 incoming.pendingWaitingSteps.any { ws ->
-                    ws.isWaitingForUser && ws.waitingInteractionKey != acknowledgedHold.waitingInteractionKey
+                    ws.isWaitingForUser && ws.waitingInteractionKey !in ackKeys
                 }
             )
-        val suppressStaleWaitingSummary = acknowledgedHold != null &&
+        val suppressStaleWaitingSummary = latestHold != null &&
             !hasDistinctNewerWaitingStep &&
             (incoming.status == CortexStepStatus.WAITING || incoming.status == CortexStepStatus.BLOCKED)
-        if (acknowledgedHold != null && (hasDistinctNewerWaitingStep || incoming.status == CortexStepStatus.DONE ||
+        if (latestHold != null && (hasDistinctNewerWaitingStep || incoming.status == CortexStepStatus.DONE ||
                 incoming.status == CortexStepStatus.ERROR || incoming.status == CortexStepStatus.CANCELLED)
         ) {
             acknowledgedSummaryApprovals.update { prev ->
                 prev.filterKeys { k -> k != incoming.cascadeId && !AntigravityCloudDetector.matchesCascadeIdentifier(k, incoming.cascadeId) }
             }
         }
-        val effectiveIncoming = if (suppressStaleWaitingSummary && acknowledgedHold != null) {
+        val effectiveIncoming = if (suppressStaleWaitingSummary && latestHold != null) {
             val filteredWaitings = incoming.pendingWaitingSteps.filterNot {
-                it.waitingInteractionKey == acknowledgedHold.waitingInteractionKey
+                it.waitingInteractionKey in ackKeys
             }
             incoming.copy(
-                status = acknowledgedHold.resolvedStatus,
+                status = latestHold.resolvedStatus,
                 pendingWaitingSteps = filteredWaitings,
                 blockedSubagentCount = filteredWaitings.count { it.isSubagentWaitingStep },
                 pendingInteractionTitle = null,
@@ -2450,21 +2481,21 @@ public class ConversationSyncStore(
             permissionPreset = resolvedPermissionPreset,
             pendingInteractionTitle = when {
                 resolvedStatus == CortexStepStatus.WAITING || resolvedStatus == CortexStepStatus.BLOCKED ->
-                    incoming.pendingInteractionTitle ?: existing.pendingInteractionTitle
+                    effectiveIncoming.pendingInteractionTitle ?: existing.pendingInteractionTitle
                 else -> null
             },
             lastMessagePreview = incoming.lastMessagePreview?.takeIf { it.isNotBlank() } ?: existing.lastMessagePreview,
             trajectoryId = incoming.trajectoryId ?: existing.trajectoryId,
             pendingWaitingSteps = when {
-                incoming.pendingWaitingSteps.isNotEmpty() -> incoming.pendingWaitingSteps
+                effectiveIncoming.pendingWaitingSteps.isNotEmpty() -> effectiveIncoming.pendingWaitingSteps
                 resolvedStatus == CortexStepStatus.WAITING || resolvedStatus == CortexStepStatus.BLOCKED ->
                     existing.pendingWaitingSteps
                 else -> emptyList()
             },
             blockedSubagentCount = when {
-                incoming.pendingWaitingSteps.isNotEmpty() -> incoming.blockedSubagentCount
+                effectiveIncoming.pendingWaitingSteps.isNotEmpty() -> effectiveIncoming.blockedSubagentCount
                 resolvedStatus == CortexStepStatus.WAITING || resolvedStatus == CortexStepStatus.BLOCKED ->
-                    maxOf(incoming.blockedSubagentCount, existing.blockedSubagentCount)
+                    maxOf(effectiveIncoming.blockedSubagentCount, existing.blockedSubagentCount)
                 else -> 0
             },
             notFullyIdle = resolvedNotFullyIdle,
@@ -2798,11 +2829,12 @@ public class ConversationSyncStore(
         if (cascadeId.isEmpty()) return false
         val terminalTurnStatus = CascadeStep.latestTurnTerminalStatus(steps)
         val lastUserIdx = steps.indexOfLast { it.type == CortexStepType.USER_INPUT }
-        val waitingStep = if (terminalTurnStatus == CortexStepStatus.ERROR || terminalTurnStatus == CortexStepStatus.CANCELLED) {
-            null
+        val activeMainWaitings = if (terminalTurnStatus == CortexStepStatus.ERROR || terminalTurnStatus == CortexStepStatus.CANCELLED) {
+            emptyList()
         } else {
-            CascadeStep.activeMainWaitingSteps(steps, ignoringOptimisticStepIndices).lastOrNull()
+            CascadeStep.activeMainWaitingSteps(steps, ignoringOptimisticStepIndices)
         }
+        val waitingStep = activeMainWaitings.lastOrNull()
         val extraWaitingSteps = pendingWaitingSteps.filter { ws ->
             ws.isWaitingForUser &&
                 !CascadeStep.isResolvedOrSupersededMainWaitingStep(ws, steps, ignoringOptimisticStepIndices)
@@ -2887,7 +2919,7 @@ public class ConversationSyncStore(
                         }?.activeBranch?.trim().orEmpty()
                 }
                 val effectiveWaitingList = buildList {
-                    waitingStep?.let { add(it) }
+                    addAll(activeMainWaitings)
                     addAll(extraWaitingSteps)
                 }.distinctBy { it.waitingInteractionKey }
                 val synthesized = CascadeSummary(
@@ -2939,7 +2971,7 @@ public class ConversationSyncStore(
                 merged.values.toList()
             }
             val effectiveWaitingList = buildList {
-                waitingStep?.let { add(it) }
+                addAll(activeMainWaitings)
                 addAll(retainedSubagentWaitings)
             }.distinctBy { it.waitingInteractionKey }
             val currentIsSettledIdle = current.status == CortexStepStatus.DONE ||
