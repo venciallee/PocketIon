@@ -32,7 +32,7 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
             liveCookieProvider: KmpWebKitCookieProvider(),
             fileBlobStore: KmpDiskFileBlobStore()
         )
-        // Hop probing sends two extra small requests after a slow request, so it stays off on App Store builds.
+        // Segment diagnostics send up to three extra read-only requests after a slow request, so it stays off on App Store builds.
         coordinator.setRelaySegmentProbeEnabled(
             enabled: AntigravityData.PocketIonAppMetadata.detectDistributionChannel() != .iosAppStore
         )
@@ -362,6 +362,7 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                     if Task.isCancelled { break }
                     let mappedSteps = update.steps.map(KmpModelConverters.toSwiftStep)
                     let mappedWaiting = update.pendingWaitingSteps.map(KmpModelConverters.toSwiftStep)
+                    let mappedPending = update.pendingAgentMessages.map(KmpModelConverters.toSwiftPendingAgentMessage)
                     continuation.yield(
                         AntigravityData.KmpLiveChatUpdate(
                             cascadeId: update.cascadeId,
@@ -370,7 +371,9 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                             runStatus: update.runStatus,
                             isSnapshotComplete: update.isSnapshotComplete,
                             pendingWaitingSteps: mappedWaiting,
-                            hasWaitingStepsUpdate: update.hasWaitingStepsUpdate
+                            hasWaitingStepsUpdate: update.hasWaitingStepsUpdate,
+                            pendingAgentMessages: mappedPending,
+                            hasPendingAgentMessagesUpdate: update.hasPendingAgentMessagesUpdate
                         )
                     )
                 }
@@ -593,6 +596,64 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                 deliveryOutcomeUnknown: outcome.deliveryOutcomeUnknown,
                 endedByDeliveryCheck: outcome.endedByDeliveryCheck
             )
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
+    public func sendQueuedFollowUpToServer(
+        cascadeId: String,
+        text: String,
+        attachments: [AntigravityData.ComposerAttachmentChip],
+        clientMessageId: String?,
+        modelId: String,
+        effort: AntigravityData.ThinkingEffortLevel,
+        mode: AntigravityData.CascadeExecutionMode,
+        agentPersona: String,
+        isCloud: Bool,
+        cloudProjectId: String?,
+        permissionPreset: AntigravityData.AgentPermissionPreset?,
+        instanceUuidOverride: String?
+    ) async throws -> Bool {
+        do {
+            let kmpAttachments = attachments.map(KmpModelConverters.toKmpAttachment)
+            let kmpEffort = KmpBridgeHelpers.shared.thinkingEffortFromCli(cliValue: effort.cliValue)
+            let kmpMode = KmpBridgeHelpers.shared.executionModeFromIsPlanning(isPlanning: mode == .planning)
+            let kmpPreset = KmpBridgeHelpers.shared.permissionPresetFromRaw(rawValue: permissionPreset?.rawValue)
+            let ok = try await coordinator.sendQueuedFollowUpToServer(
+                cascadeId: cascadeId,
+                text: text,
+                attachments: kmpAttachments,
+                clientMessageId: clientMessageId,
+                modelId: modelId,
+                effort: kmpEffort,
+                mode: kmpMode,
+                agentPersona: agentPersona,
+                isCloud: KotlinBoolean(bool: isCloud),
+                cloudProjectId: cloudProjectId,
+                permissionPreset: kmpPreset,
+                instanceUuidOverride: instanceUuidOverride
+            )
+            return ok.boolValue
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
+    public func deleteServerAgentMessage(
+        cascadeId: String,
+        messageId: String,
+        isCloud: Bool,
+        instanceUuidOverride: String?
+    ) async throws -> Bool {
+        do {
+            let ok = try await coordinator.deleteServerAgentMessage(
+                cascadeId: cascadeId,
+                messageId: messageId,
+                isCloud: KotlinBoolean(bool: isCloud),
+                instanceUuidOverride: instanceUuidOverride
+            )
+            return ok.boolValue
         } catch {
             throw KmpModelConverters.mapKmpError(error)
         }

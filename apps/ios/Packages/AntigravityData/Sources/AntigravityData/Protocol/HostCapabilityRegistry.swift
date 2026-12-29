@@ -276,6 +276,7 @@ public enum HostCapability: String, Codable, Sendable, CaseIterable, Hashable {
         "CreateAutomation",
         "CreateProject",
         "CreateProjectWorkspace",
+        "DeleteAgentMessage",
         "GetAllCascadeTrajectories",
         "GetArtifactSnapshots",
         "GetAvailableModels",

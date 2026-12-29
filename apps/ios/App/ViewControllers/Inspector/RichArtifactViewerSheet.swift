@@ -125,6 +125,7 @@ public struct RichArtifactViewerSheet: View {
     @State private var sharedText: String?
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.pocketIonSheetPop) private var sheetPop
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -177,17 +178,27 @@ public struct RichArtifactViewerSheet: View {
         }
     }
 
+    private var isWebArtifact: Bool {
+        guard let kind = artifact?.kind else { return false }
+        return kind == .generativeUIHTML || kind == .urlBookmark
+    }
+
     public var body: some View {
         PocketIonFullScreenFrame(
             title: headerTitle,
             subtitle: headerSubtitle,
             isPushed: isEmbeddedInNavigationStack,
+            standsBelowBar: isWebArtifact,
             // It is opened in a sheet, which closes by a swipe itself.
             swipeToClose: .never,
             closeIdentifier: "btn-artifact-viewer-close",
             shareIdentifier: "btn-artifact-viewer-share",
             accessibilityIdentifier: "sheet_rich_artifact_viewer",
             onClose: {
+                if isEmbeddedInNavigationStack, let sheetPop {
+                    sheetPop()
+                    return
+                }
                 if !isEmbeddedInNavigationStack {
                     store.presentedSheet = nil
                 }
@@ -704,14 +715,41 @@ public struct RichArtifactViewerSheet: View {
         let effectiveContent = !art.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? art.content
             : (resolvedResource?.textContent ?? "")
+        let trimmed = effectiveContent.trimmingCharacters(in: .whitespacesAndNewlines)
+        let remoteURL: URL? = {
+            guard let url = URL(string: trimmed),
+                  let scheme = url.scheme?.lowercased(),
+                  (scheme == "https" || scheme == "http"),
+                  url.host?.isEmpty == false else {
+                return nil
+            }
+            return url
+        }()
         return Group {
             if effectiveContent.isEmpty {
                 waitForResource
             } else {
                 #if canImport(WebKit) && canImport(UIKit)
-                SandboxedArtifactWebView(htmlOrUrl: effectiveContent, isDarkMode: colorScheme == .dark)
-                    .padding(.top, TopBarPolicy.contentTop())
-                    .ignoresSafeArea(edges: .bottom)
+                VStack(spacing: 0) {
+                    Rectangle()
+                        .fill(AntigravityTheme.glassHairline)
+                        .frame(height: 1)
+                    SandboxedHTMLWidgetWebView(
+                        htmlContent: remoteURL == nil
+                            ? WrappedEmbedHTMLCache.wrappedDocument(
+                                rawContent: effectiveContent,
+                                isSVG: false,
+                                isDarkMode: colorScheme == .dark,
+                                scaleToFitWidth: false
+                            )
+                            : nil,
+                        remoteURL: remoteURL,
+                        allowInternalScroll: true,
+                        isDarkMode: colorScheme == .dark,
+                        measuredHeight: .constant(0)
+                    )
+                }
+                .ignoresSafeArea(edges: .bottom)
                 #else
                 ScrollView {
                     Text(effectiveContent)
@@ -835,111 +873,5 @@ private struct PDFKitDocumentContainer: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: PDFView, context: Context) {}
-}
-#endif
-
-#if canImport(WebKit) && canImport(UIKit)
-private struct SandboxedArtifactWebView: UIViewRepresentable {
-    let htmlOrUrl: String
-    let isDarkMode: Bool
-    @Environment(\.openURL) private var openURL
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(onExternalLink: { url in
-            openURL(url)
-        })
-    }
-
-    func makeUIView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
-        let webView = WKWebView(frame: .zero, configuration: config)
-        webView.navigationDelegate = context.coordinator
-        webView.uiDelegate = context.coordinator
-        webView.isOpaque = false
-        webView.backgroundColor = AntigravityTheme.canvasObsidianUIColor
-        webView.scrollView.backgroundColor = .clear
-        loadContent(into: webView, coordinator: context.coordinator)
-        return webView
-    }
-
-    func updateUIView(_ uiView: WKWebView, context: Context) {
-        context.coordinator.onExternalLink = { url in
-            openURL(url)
-        }
-        loadContent(into: uiView, coordinator: context.coordinator)
-    }
-
-    private func loadContent(into webView: WKWebView, coordinator: Coordinator) {
-        let signature = "\(isDarkMode)|\(htmlOrUrl)"
-        guard coordinator.lastLoadedSignature != signature else { return }
-        coordinator.lastLoadedSignature = signature
-        let trimmed = htmlOrUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let url = URL(string: trimmed),
-           let scheme = url.scheme?.lowercased(),
-           (scheme == "https" || scheme == "http"),
-           url.host?.isEmpty == false {
-            coordinator.allowedRemoteURL = url
-            webView.load(URLRequest(url: url))
-        } else {
-            coordinator.allowedRemoteURL = nil
-            let wrapped = AntigravityEmbedHTMLWrapper.wrapHTML(htmlOrUrl, isDarkMode: isDarkMode)
-            webView.loadHTMLString(wrapped, baseURL: URL(string: "https://antigravity.local/"))
-        }
-    }
-
-    @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
-        var lastLoadedSignature: String = ""
-        var allowedRemoteURL: URL? = nil
-        var onExternalLink: @MainActor (URL) -> Void
-
-        init(onExternalLink: @escaping @MainActor (URL) -> Void) {
-            self.onExternalLink = onExternalLink
-        }
-
-        func webView(
-            _ webView: WKWebView,
-            decidePolicyFor navigationAction: WKNavigationAction
-        ) async -> WKNavigationActionPolicy {
-            let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
-            let decision = CloudRelaySignInUXPolicy.decideSandboxedEmbedNavigation(
-                url: navigationAction.request.url,
-                isMainFrame: isMainFrame,
-                isUserLinkTap: navigationAction.navigationType == .linkActivated,
-                allowedRemoteURL: allowedRemoteURL
-            )
-            switch decision {
-            case .allowInWebView:
-                return .allow
-            case .openExternally:
-                if let url = navigationAction.request.url {
-                    onExternalLink(url)
-                }
-                return .cancel
-            case .block:
-                return .cancel
-            }
-        }
-
-        func webView(
-            _ webView: WKWebView,
-            createWebViewWith configuration: WKWebViewConfiguration,
-            for navigationAction: WKNavigationAction,
-            windowFeatures: WKWindowFeatures
-        ) -> WKWebView? {
-            if navigationAction.navigationType == .linkActivated,
-               let url = navigationAction.request.url,
-               CloudRelaySignInUXPolicy.decideSandboxedEmbedNavigation(
-                   url: url,
-                   isMainFrame: true,
-                   isUserLinkTap: true,
-                   allowedRemoteURL: allowedRemoteURL
-               ) == .openExternally {
-                onExternalLink(url)
-            }
-            return nil
-        }
-    }
 }
 #endif

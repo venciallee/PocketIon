@@ -42,6 +42,7 @@ import dev.antigravity.shared.model.MessageDeliveryStrategy
 import dev.antigravity.shared.model.MessageFeedbackKind
 import dev.antigravity.shared.model.ModelUsageQuota
 import dev.antigravity.shared.model.NewProjectDraft
+import dev.antigravity.shared.model.PendingAgentMessage
 import dev.antigravity.shared.model.PlanInlineComment
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectSourceKind
@@ -243,6 +244,8 @@ public data class AgentStateLiveUpdate(
     public val isSnapshotComplete: Boolean = false,
     public val pendingWaitingSteps: List<CascadeStep> = emptyList(),
     public val hasWaitingStepsUpdate: Boolean = false,
+    public val pendingAgentMessages: List<PendingAgentMessage> = emptyList(),
+    public val hasPendingAgentMessagesUpdate: Boolean = false,
 )
 
 /**
@@ -594,7 +597,7 @@ public class AntigravityKmpRpcClient(
         private const val RELAY_SEGMENT_PROBE_HOST_METHOD: String = "GetWorkspaceInfos"
         private const val RELAY_SEGMENT_PROBE_SETTLE_MS: Long = 300L
         private const val FIRST_HTTP_ERROR_STATUS: Int = 400
-        private val RELAY_SEGMENT_PROBE_REJECTED_STATUSES: Set<Int> = setOf(401, 403)
+        private const val MAX_PROBE_BYTES = 256 * 1024
 
         /** The relay can report a connection that broke on the way to the computer as error 500 with one of these texts. */
         private val LOST_CONNECTION_TEXTS: List<String> = listOf(
@@ -1694,7 +1697,8 @@ public class AntigravityKmpRpcClient(
     private var managedInteractiveStreamHttpClient: ManagedPlatformHttpClient? =
         if (httpClientOverride == null) newStreamClient() else null
 
-    private fun newUnaryClient(): ManagedPlatformHttpClient = createManagedPlatformHttpClient(
+    private fun newUnaryClient(comparison: RelayStopwatch? = null): ManagedPlatformHttpClient = createManagedPlatformHttpClient(
+        comparison = comparison,
         endpointHost = endpointHost,
         config = tlsConfig.copy(
             requestTimeoutMs = max(tlsConfig.requestTimeoutMs, 30_000L),
@@ -1742,6 +1746,7 @@ public class AntigravityKmpRpcClient(
     @kotlin.concurrent.Volatile
     public var suppressedPoolResetCount: Int = 0
         private set
+    @kotlin.concurrent.Volatile
     private var readConnectionGeneration: Long = 0L
     private data class DesktopTransportHealth(
         var consecutiveFailures: Int = 0,
@@ -1797,7 +1802,7 @@ public class AntigravityKmpRpcClient(
     public var operationTrace: OperationDiagnosticTrace = OperationDiagnosticTrace.shared
     private val relaySegmentProbeScope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, error ->
-            logProtocolDiagnostic("Relay segment probe failed: ${error.message ?: error::class.simpleName}")
+            logProtocolDiagnostic("Relay segment probe failed: ${relayTransportFailure(error)}")
         },
     )
     internal var relaySegmentProbeScopeOverride: CoroutineScope? = null
@@ -5489,6 +5494,7 @@ public class AntigravityKmpRpcClient(
         deadlineBudget: OperationDeadlineBudget? = null,
         prioritizeSelectedTargetOnly: Boolean = false,
         keepsCurrentTarget: Boolean = false,
+        requireVerifiedRecovery: Boolean = false,
     ): HostReachabilityProbeResult {
         val startMs = currentTimeMillis()
         val effectiveDeadline = deadline
@@ -5628,7 +5634,8 @@ public class AntigravityKmpRpcClient(
                 scopedCandidates
             } else {
                 scopedCandidates.filter { inst ->
-                    inst.uuid in prevDisconnectedUuids ||
+                    (requireVerifiedRecovery && inst.uuid == selectedInst.uuid) ||
+                        inst.uuid in prevDisconnectedUuids ||
                         inst.uuid !in recentlyVerifiedIds ||
                         heartbeatArbiter?.shouldBypassFreshEvidenceReuse(inst.uuid) == true
                 }
@@ -5866,14 +5873,18 @@ public class AntigravityKmpRpcClient(
                                     targetVerified = false
                                     targetVerificationSource = "unverified"
                                 }
-                                if (uuid in prevDisconnectedUuids) failedUuids.add(uuid)
+                                val mustVerifyToRecover = uuid in prevDisconnectedUuids ||
+                                    (requireVerifiedRecovery && uuid == selectedInst.uuid)
+                                if (mustVerifyToRecover) failedUuids.add(uuid)
                             }
                             RelayLivenessOutcome.TRANSIENT_FAILURE -> {
                                 if (uuid == selectedInst.uuid) {
                                     targetVerified = false
                                     targetVerificationSource = "unverified"
                                 }
-                                if (uuid in prevDisconnectedUuids) {
+                                val mustVerifyToRecover = uuid in prevDisconnectedUuids ||
+                                    (requireVerifiedRecovery && uuid == selectedInst.uuid)
+                                if (mustVerifyToRecover) {
                                     failedUuids.add(uuid)
                                 } else if (verifyEndToEnd && uuid !in knownLiveIds) {
                                     // Explicit end-to-end verification of a never-verified host failed both initial probe and retry.
@@ -7027,6 +7038,7 @@ public class AntigravityKmpRpcClient(
                             }
                             lastHttpAttemptStartMs = clockMsProvider()
                             timing?.mark("http")
+                            timing?.mark("wire#${permit.permitId}")
                             val attemptStartMs = lastHttpAttemptStartMs
                             measureRelayAttempt(
                                 method = method,
@@ -7035,7 +7047,7 @@ public class AntigravityKmpRpcClient(
                                 apiKey = apiKey,
                                 requestBytes = jspbBody.size,
                                 permit = permit,
-                            ) {
+                            ) { watch ->
                                 attemptPath = unaryPath.current.let { it to it.answerSeq }
                                 val downloadPatience = nextDownloadPatience
                                 nextDownloadPatience = downloadPatience?.forRepeatedAttempt()
@@ -7055,9 +7067,11 @@ public class AntigravityKmpRpcClient(
                                             val download: suspend ((Long) -> Unit) -> Pair<HttpResponse, ByteArray> = { onBytes ->
                                                 statement.execute { response ->
                                                     path.recordAnswer(ticket)
+                                                    watch.headers(response.status.value)
                                                     timing?.mark("postReturn")
                                                     // Every piece proves the connection, so a long download is not taken for a dead one.
                                                     response to response.bodyAsChannel().readAllBytes { totalBytes ->
+                                                        watch.progress(totalBytes)
                                                         path.recordAnswer()
                                                         onBytes(totalBytes)
                                                     }
@@ -7074,6 +7088,7 @@ public class AntigravityKmpRpcClient(
                                         }
                                     }
                                 } catch (e: TransportConnectionDeadException) {
+                                    watch.failure = "connection-dead"
                                     didConnectionDie = true
                                     null
                                 }.also { result ->
@@ -12473,6 +12488,7 @@ public class AntigravityKmpRpcClient(
                     val readBuf = ByteArray(16 * 1024)
                     val subtrajWaitingByKey = linkedMapOf<String, List<CascadeStep>>()
                     var latestMainWaiting: List<CascadeStep> = emptyList()
+                    val pendingAgentMessagesByIndex = linkedMapOf<Int, PendingAgentMessage>()
 
                     fun buildMergedPendingWaiting(sortedSteps: List<CascadeStep>): List<CascadeStep> {
                         val existingMainKeys = sortedSteps
@@ -12565,7 +12581,18 @@ public class AntigravityKmpRpcClient(
                                     }
                                     val mainWaitingChanged = latestMainWaiting.map { it.waitingInteractionKey } != prevMainWaitingKeys
                                     val waitingUpdated = upd.hasSubtrajectoryUpdates || upd.mainWaitingSteps.isNotEmpty() || mainWaitingChanged
-                                    if (upd.steps.isNotEmpty() || upd.sawMainTrajectory || upd.runStatus != null || waitingUpdated) {
+                                    if (upd.hasPendingAgentMessagesUpdate) {
+                                        mergeSparsePendingAgentMessages(
+                                            target = pendingAgentMessagesByIndex,
+                                            indices = upd.pendingAgentMessagesIndices,
+                                            incoming = upd.pendingAgentMessages,
+                                            totalLength = upd.pendingAgentMessagesTotalLength,
+                                        )
+                                    }
+                                    val pendingMessagesSnapshot = pendingAgentMessagesByIndex.entries
+                                        .sortedBy { it.key }
+                                        .map { it.value }
+                                    if (upd.steps.isNotEmpty() || upd.sawMainTrajectory || upd.runStatus != null || waitingUpdated || upd.hasPendingAgentMessagesUpdate) {
                                         if (!emittedAnyFrame) {
                                             emittedAnyFrame = true
                                             recordDirectCloudConversationMatch(cascadeId, candidate)
@@ -12587,6 +12614,8 @@ public class AntigravityKmpRpcClient(
                                                 isSnapshotComplete = complete,
                                                 pendingWaitingSteps = pendingWaiting,
                                                 hasWaitingStepsUpdate = waitingUpdated || upd.sawMainTrajectory,
+                                                pendingAgentMessages = pendingMessagesSnapshot,
+                                                hasPendingAgentMessagesUpdate = upd.hasPendingAgentMessagesUpdate,
                                             )
                                         )
                                     }
@@ -12622,7 +12651,15 @@ public class AntigravityKmpRpcClient(
                                     val upd = resp.update ?: continue
                                     if (upd.totalLength != null) reportedTotalLength = upd.totalLength
                                     for (s in upd.steps) stepsByIndex[s.stepIndex] = s
-                                    if (upd.steps.isNotEmpty() || upd.sawMainTrajectory || upd.runStatus != null) {
+                                    if (upd.hasPendingAgentMessagesUpdate) {
+                                        mergeSparsePendingAgentMessages(
+                                            target = pendingAgentMessagesByIndex,
+                                            indices = upd.pendingAgentMessagesIndices,
+                                            incoming = upd.pendingAgentMessages,
+                                            totalLength = upd.pendingAgentMessagesTotalLength,
+                                        )
+                                    }
+                                    if (upd.steps.isNotEmpty() || upd.sawMainTrajectory || upd.runStatus != null || upd.hasPendingAgentMessagesUpdate) {
                                         if (!emittedAnyFrame) {
                                             emittedAnyFrame = true
                                             recordDirectCloudConversationMatch(cascadeId, candidate)
@@ -12636,6 +12673,8 @@ public class AntigravityKmpRpcClient(
                                                 runStatus = wireRunStatus(upd.runStatus, upd.fullyIdle),
                                                 isSnapshotComplete = (reportedTotalLength != null && sorted.size >= (reportedTotalLength ?: 0)) ||
                                                     (upd.sawMainTrajectory && (reportedTotalLength == 0 || (reportedTotalLength == null && sorted.isEmpty()))),
+                                                pendingAgentMessages = pendingAgentMessagesByIndex.entries.sortedBy { it.key }.map { it.value },
+                                                hasPendingAgentMessagesUpdate = upd.hasPendingAgentMessagesUpdate,
                                             )
                                         )
                                     }
@@ -13220,19 +13259,13 @@ public class AntigravityKmpRpcClient(
         val apiKey: String?,
         val requestBytes: Int,
         val generation: Long?,
+        val poolGeneration: Int,
+        val queueWaitMs: Long,
+        val wireId: Long,
+        val readGeneration: Long,
     )
 
-    private data class RelayControlPlaneProbe(
-        val rttMs: Long?,
-        val hostStatus: RelayInstanceStatus?,
-        val isRejected: Boolean,
-    )
-
-    private data class RelayHostTunnelProbe(
-        val rttMs: Long?,
-        val isTunnelUnavailable: Boolean,
-        val isRejected: Boolean,
-    )
+    internal var comparisonClientForTesting: (() -> HttpClient)? = null
 
     /**
      * Times one unary `ProxyCommand` HTTP attempt and records how it ended, keeping a deadline
@@ -13248,10 +13281,14 @@ public class AntigravityKmpRpcClient(
         apiKey: String?,
         requestBytes: Int,
         permit: SchedulerPermit,
-        attempt: suspend () -> Pair<HttpResponse, ByteArray>?,
+        attempt: suspend (RelayStopwatch) -> Pair<HttpResponse, ByteArray>?,
     ): Pair<HttpResponse, ByteArray>? {
         val trace = relayNetworkTrace
-        val context = RelayAttemptContext(method, targetUuid, authUser, apiKey, requestBytes, heartbeatArbiter?.currentGeneration)
+        val context = RelayAttemptContext(
+            method, targetUuid, authUser, apiKey, requestBytes, heartbeatArbiter?.currentGeneration,
+            unaryPoolResetCount, permit.queueWaitMs, permit.permitId, readConnectionGeneration,
+        )
+        val watch = RelayStopwatch(monotonicClockMs)
         val startedAtMs = currentTimeMillis()
         val inFlightAtStart = trace.onAttemptStarted()
         val answer = try {
@@ -13261,16 +13298,37 @@ public class AntigravityKmpRpcClient(
                 method = method,
                 clockMs = clockMsProvider,
                 answerOf = { it?.let { (response, bytes) -> ReadAnswer(response.status.value, bytes.size.toLong()) } },
-                attempt = attempt,
+                attempt = { attempt(watch) },
             )
+        } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+            // The outer operation can expire before Ktor's own deadline. Preserve partial progress
+            // without turning a caller deadline into an independent host failure.
+            val partial = watch.snapshot("caller-deadline")
+            trace.onAttemptFinished(
+                RelayRequestSample(
+                    method, startedAtMs, partial.elapsedMs, RelayRequestOutcome.CLIENT_TIMEOUT,
+                    httpStatus = partial.status, responseBytes = partial.bytes.toInt(), wireId = permit.permitId,
+                    requestBytes = requestBytes, inFlightAtStart = inFlightAtStart,
+                    targetTag = OperationDiagnosticTrace.anonymizeTag("h", targetUuid),
+                    connectionGeneration = context.generation, poolGeneration = context.poolGeneration,
+                    queueWaitMs = context.queueWaitMs, exchange = partial,
+                ),
+            )
+            throw e
         } catch (e: CancellationException) {
             trace.onAttemptAbandoned()
             throw e
         } catch (e: Throwable) {
-            recordRelayAttempt(trace, context, startedAtMs, inFlightAtStart, didThrow = true, answer = null)
+            val exchange = watch.snapshot(relayTransportFailure(e))
+            recordRelayAttempt(trace, context, startedAtMs, inFlightAtStart, exchange, didThrow = true, answer = null)
             throw e
         }
-        recordRelayAttempt(trace, context, startedAtMs, inFlightAtStart, didThrow = false, answer = answer)
+        val exchange = watch.snapshot(when {
+            answer == null -> watch.failure ?: "deadline"
+            answer.first.status.value >= FIRST_HTTP_ERROR_STATUS -> "http"
+            else -> null
+        })
+        recordRelayAttempt(trace, context, startedAtMs, inFlightAtStart, exchange, didThrow = false, answer = answer)
         return answer
     }
 
@@ -13279,6 +13337,7 @@ public class AntigravityKmpRpcClient(
         context: RelayAttemptContext,
         startedAtMs: Long,
         inFlightAtStart: Int,
+        exchange: RelayExchange,
         didThrow: Boolean,
         answer: Pair<HttpResponse, ByteArray>?,
     ) {
@@ -13286,24 +13345,30 @@ public class AntigravityKmpRpcClient(
         val isError = status != null && status >= FIRST_HTTP_ERROR_STATUS
         val sample = RelayRequestSample(
             method = context.method,
+            targetTag = OperationDiagnosticTrace.anonymizeTag("h", context.targetUuid),
+            wireId = context.wireId,
+            connectionGeneration = context.generation,
+            poolGeneration = context.poolGeneration,
+            queueWaitMs = context.queueWaitMs,
+            exchange = exchange,
             startedAtEpochMs = startedAtMs,
-            durationMs = currentTimeMillis() - startedAtMs,
+            durationMs = exchange.elapsedMs,
             outcome = when {
-                didThrow -> RelayRequestOutcome.TRANSPORT_ERROR
+                didThrow || exchange.failure == "connection-dead" -> RelayRequestOutcome.TRANSPORT_ERROR
                 answer == null -> RelayRequestOutcome.CLIENT_TIMEOUT
                 isError -> RelayRequestOutcome.SERVER_ERROR
                 else -> RelayRequestOutcome.OK
             },
-            httpStatus = status,
+            httpStatus = status ?: exchange.status,
             requestBytes = context.requestBytes,
-            responseBytes = answer?.second?.size ?: 0,
+            responseBytes = answer?.second?.size ?: exchange.bytes.toInt(),
             inFlightAtStart = inFlightAtStart,
             isHostTunnelUnavailable = answer != null && status != null && isError &&
                 isTunnelUnavailableAnswer(status, answer.second),
         )
         // Count physical reads only. Queue expiry, waiter cancellation and a short compact retry
         // do not establish a second independent timeout.
-        if (context.generation != null && sample.outcome == RelayRequestOutcome.CLIENT_TIMEOUT &&
+        if (context.generation != null && !didThrow && answer == null &&
             sample.durationMs >= OperationDeadlineKind.FOREGROUND_LIGHTWEIGHT_VERIFY.defaultTotalBudgetMs &&
             (context.method in TRAJECTORY_READ_METHODS || context.method == "GetWorkspaceInfos")
         ) {
@@ -13313,7 +13378,7 @@ public class AntigravityKmpRpcClient(
         runCatching { launchRelaySegmentProbeIfNeeded(trace, sample, context) }
             .onFailure { error ->
                 logProtocolDiagnostic(
-                    "Relay segment probe could not start: ${error.message ?: error::class.simpleName}",
+                    "Relay segment probe could not start: ${relayTransportFailure(error)}",
                 )
             }
     }
@@ -13330,123 +13395,68 @@ public class AntigravityKmpRpcClient(
         context: RelayAttemptContext,
     ) {
         val scope = relaySegmentProbeScopeOverride ?: relaySegmentProbeScope
-        // A closed client must not take the shared probe slot away from the client that replaced it.
-        if (!scope.isActive) return
-        // Never pile extra diagnostic hop probes onto a slow tunnel while an explicit P0 user
-        // action (Approve / Send / Cancel) is already in flight on this host.
-        if (taskScheduler.hasActiveInteractiveWritesUnsafe(context.targetUuid)) return
+        if (!scope.isActive || !trace.isSegmentProbeEnabled || !RelayNetworkTrace.shouldProbe(trigger)) return
+        if (trigger.exchange?.authRejected == true || trigger.exchange?.status == 429) return
+        if (taskScheduler.hasActiveInteractiveWritesUnsafe(context.targetUuid)) {
+            trace.recordBusyProbe()
+            return
+        }
         val claim = trace.tryBeginProbe(trigger, currentTimeMillis()) ?: return
         val poolResetsAtTrigger = transportPoolResetCount
         val job = scope.launch {
-            // Let the caller's own retry, and any pool reset it performs, go first so the probe
-            // measures the path as it is now rather than a connection that is being replaced.
-            delay(RELAY_SEGMENT_PROBE_SETTLE_MS)
-            // A diagnosis is not worth slowing down a read the user is waiting for.
-            if (taskScheduler.hasActiveReads(context.targetUuid)) {
-                trace.finishProbe(claim, null)
-                return@launch
+            // Wait briefly for the foreground lane to drain, never queue probes behind a busy user.
+            for (check in 1..4) {
+                delay(RELAY_SEGMENT_PROBE_SETTLE_MS)
+                if (!canCompare(trace, context)) return@launch
+                if (!taskScheduler.hasActiveReads(context.targetUuid) &&
+                    !taskScheduler.hasActiveInteractiveWritesUnsafe(context.targetUuid)
+                ) break
+                if (check == 4) {
+                    trace.recordBusyProbe()
+                    return@launch
+                }
             }
-            trace.finishProbe(claim, runRelaySegmentProbe(trigger, context, poolResetsAtTrigger))
+            val result = runRelaySegmentProbe(trace, trigger, context, poolResetsAtTrigger)
+            if (canCompare(trace, context)) trace.finishProbe(claim, result)
         }
-        // A probe that fails, is cancelled or never starts must still hand the slot back.
-        job.invokeOnCompletion { cause ->
-            if (cause != null) trace.finishProbe(claim, null)
-        }
+        // Also covers cancellation before the coroutine starts. A released slot ignores this second finish.
+        job.invokeOnCompletion { trace.finishProbe(claim, null) }
     }
 
-    /**
-     * Probes both hops at the same moment: a control-plane `ListInstances` that never leaves
-     * Google, and the smallest round trip through the desktop tunnel. Probes are read-only: they
-     * skip the retry, pool-reset, offline-marking and cookie-update paths, so probing cannot change
-     * connection or session state.
-     */
+    private suspend fun canCompare(trace: RelayNetworkTrace, context: RelayAttemptContext): Boolean {
+        val arbiter = heartbeatArbiter
+        return trace.isSegmentProbeEnabled && trace === relayNetworkTrace &&
+            context.generation == arbiter?.currentGeneration && arbiter?.isAuthExpired != true &&
+            arbiter?.isSuspended != true && arbiter?.isDeviceNetworkReachable != false &&
+            arbiter?.isCircuitBreakerOpen(context.targetUuid) != true &&
+            context.readGeneration == currentReadConnectionGeneration() && context.authUser == currentAuthUser()
+    }
+
+    private data class ProbeRead(
+        val timing: RelayExchange,
+        val hostStatus: RelayInstanceStatus? = null,
+        val tunnelDown: Boolean = false,
+    )
+
+    /** Identical, pinned, read-only requests. Never use the business retry, cookies-from-response or reset paths. */
     private suspend fun runRelaySegmentProbe(
+        trace: RelayNetworkTrace,
         trigger: RelayRequestSample,
         context: RelayAttemptContext,
         poolResetsAtTrigger: Int,
     ): RelaySegmentProbeResult = coroutineScope {
         val probedAtMs = currentTimeMillis()
-        val relayLeg = async { probeRelayControlPlane(context) }
-        val hostLeg = async { probeRelayHostTunnel(context) }
-        val relay = relayLeg.await()
-        val host = hostLeg.await()
-        val isRejected = relay.isRejected || host.isRejected
-        RelaySegmentProbeResult(
-            trigger = trigger,
-            probedAtEpochMs = probedAtMs,
-            relayRttMs = relay.rttMs,
-            relayHostStatus = relay.hostStatus,
-            hostRttMs = host.rttMs,
-            isHostTunnelUnavailable = host.isTunnelUnavailable,
-            verdict = RelayNetworkTrace.classify(
-                relayRttMs = relay.rttMs,
-                relayHostStatus = relay.hostStatus,
-                hostRttMs = host.rttMs,
-                isHostTunnelUnavailable = host.isTunnelUnavailable,
-                isProbeRejected = isRejected,
-            ),
-            isProbeRejected = isRejected,
-            poolResetsSinceTrigger = (transportPoolResetCount - poolResetsAtTrigger).coerceAtLeast(0),
-        )
-    }
-
-    /** Sends one probe request; a timeout or transport failure is reported as "no answer". */
-    private suspend fun postRelayProbe(
-        url: String,
-        headers: Map<String, String>,
-        body: ByteArray,
-        timeoutMs: Long,
-    ): Pair<HttpResponse, ByteArray>? = try {
-        withSafeTimeoutOrNull(timeoutMs) {
-            val response = httpClient.post(url) {
-                for ((k, v) in headers) {
-                    if (!k.equals("Content-Type", ignoreCase = true)) header(k, v)
-                }
-                setBody(ByteArrayContent(body, ContentType.parse("application/json+protobuf")))
-            }
-            response to response.bodyAsBytes()
-        }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Throwable) {
-        // Unreachable is itself the measurement: the caller records it as "no answer".
-        null
-    }
-
-    private suspend fun probeRelayControlPlane(context: RelayAttemptContext): RelayControlPlaneProbe {
+        val cookie = currentSessionCookieHeader().orEmpty()
+        if (!canCompare(trace, context)) throw CancellationException("Stale relay check")
+        val shared = httpClient
+        val pool = unaryPoolResetCount
         val headers = SapisidHashGenerator.buildApiServiceHeaders(
-            cookieHeader = currentSessionCookieHeader().orEmpty(),
-            origin = relayOrigin,
-            authUser = context.authUser,
-            apiKey = context.apiKey,
-            timestampSeconds = currentTimeMillis() / 1000L,
-        )
-        val startedAtMs = currentTimeMillis()
-        relayNetworkTrace.recordDiagnosticProbeRequests(1)
-        val (response, bytes) = postRelayProbe(
-            url = "$relayOrigin${SapisidHashGenerator.API_SERVICE_PREFIX}/ListInstances",
-            headers = headers,
-            body = CloudRelayJspbCodec.encodeListInstancesRequest(),
-            timeoutMs = RELAY_SEGMENT_PROBE_RELAY_TIMEOUT_MS,
-        ) ?: return RelayControlPlaneProbe(rttMs = null, hostStatus = null, isRejected = false)
-        val rttMs = currentTimeMillis() - startedAtMs
-        if (response.status.value >= FIRST_HTTP_ERROR_STATUS) {
-            return RelayControlPlaneProbe(rttMs = rttMs, hostStatus = null, isRejected = true)
-        }
-        val hostStatus = runCatching {
-            CloudRelayJspbCodec.decodeListInstancesResponse(bytes, response.flattenHeaders())
-        }.getOrNull()?.firstOrNull { it.uuid == context.targetUuid }?.status
-        return RelayControlPlaneProbe(rttMs = rttMs, hostStatus = hostStatus, isRejected = false)
-    }
-
-    private suspend fun probeRelayHostTunnel(context: RelayAttemptContext): RelayHostTunnelProbe {
-        val headers = SapisidHashGenerator.buildApiServiceHeaders(
-            cookieHeader = currentSessionCookieHeader().orEmpty(),
+            cookieHeader = cookie,
             origin = relayOrigin,
             authUser = context.authUser,
             apiKey = context.apiKey,
             isStreaming = false,
-            timestampSeconds = currentTimeMillis() / 1000L,
+            timestampSeconds = probedAtMs / 1000L,
         )
         val body = CloudRelayJspbCodec.encodeProxyCommandRequest(
             targetInstanceUuid = context.targetUuid,
@@ -13455,23 +13465,125 @@ public class AntigravityKmpRpcClient(
             contentType = "application/json",
             isStreaming = false,
         )
-        val startedAtMs = currentTimeMillis()
-        operationTrace.recordWorkspaceInfosAttempt(WorkspaceProbeSource.DIAGNOSTIC_PROBE)
-        relayNetworkTrace.recordDiagnosticProbeRequests(1)
-        val (response, bytes) = postRelayProbe(
-            url = "$relayOrigin${SapisidHashGenerator.API_SERVICE_PREFIX}/ProxyCommand" +
-                "?\$unique=$RELAY_SEGMENT_PROBE_HOST_METHOD",
-            headers = headers,
-            body = body,
-            timeoutMs = RELAY_SEGMENT_PROBE_HOST_TIMEOUT_MS,
-        ) ?: return RelayHostTunnelProbe(rttMs = null, isTunnelUnavailable = false, isRejected = false)
-        val rttMs = currentTimeMillis() - startedAtMs
-        val status = response.status.value
-        return RelayHostTunnelProbe(
-            rttMs = rttMs,
-            isTunnelUnavailable = status >= FIRST_HTTP_ERROR_STATUS && isTunnelUnavailableAnswer(status, bytes),
-            isRejected = status in RELAY_SEGMENT_PROBE_REJECTED_STATUSES,
+        val base = "$relayOrigin${SapisidHashGenerator.API_SERVICE_PREFIX}"
+        suspend fun workspace(client: HttpClient, watch: RelayStopwatch): ProbeRead = postRelayProbe(
+            client, watch, trace, "$base/ProxyCommand?\$unique=$RELAY_SEGMENT_PROBE_HOST_METHOD",
+            headers, body, context.targetUuid, control = false,
         )
+        val controlRead = async {
+            val listHeaders = SapisidHashGenerator.buildApiServiceHeaders(
+                cookieHeader = cookie,
+                origin = relayOrigin, authUser = context.authUser, apiKey = context.apiKey,
+                timestampSeconds = probedAtMs / 1000L,
+            )
+            postRelayProbe(
+                shared, RelayStopwatch(monotonicClockMs), trace, "$base/ListInstances", listHeaders,
+                CloudRelayJspbCodec.encodeListInstancesRequest(), context.targetUuid, control = true,
+            )
+        }
+        val pooledRead = async { workspace(shared, RelayStopwatch(monotonicClockMs)) }
+        val freshRead = async {
+            val watch = RelayStopwatch(monotonicClockMs)
+            val managed = try {
+                // Never let a test or injected transport escape to a real network.
+                if (ownsHttpClients) newUnaryClient(watch)
+                else comparisonClientForTesting?.invoke()?.let { ManagedPlatformHttpClient(it) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                return@async ProbeRead(watch.snapshot("setup"))
+            } ?: return@async null
+            if (managed.client === shared) return@async null
+            val read = try {
+                workspace(managed.client, watch)
+            } finally {
+                managed.client.close()
+                managed.evictIdleConnections()
+            }
+            read.copy(timing = watch.withFinalMetrics(read.timing))
+        }
+        val control = controlRead.await()
+        val pooled = pooledRead.await()
+        val fresh = freshRead.await()
+        val down = pooled.tunnelDown || fresh?.tunnelDown == true
+        val poolAtFinish = unaryPoolResetCount
+        RelaySegmentProbeResult(
+            trigger = trigger,
+            probedAtEpochMs = probedAtMs,
+            relayRttMs = control.timing.elapsedMs.takeIf { control.timing.ok },
+            relayHostStatus = control.hostStatus,
+            hostRttMs = pooled.timing.elapsedMs.takeIf { pooled.timing.ok || pooled.tunnelDown },
+            isHostTunnelUnavailable = down,
+            verdict = if (poolAtFinish == pool) {
+                RelayNetworkTrace.compare(control.timing, control.hostStatus, pooled.timing, fresh?.timing, down)
+            } else RelaySegmentVerdict.INCONCLUSIVE,
+            isProbeRejected = listOfNotNull(control.timing, pooled.timing, fresh?.timing).any { it.authRejected },
+            poolResetsSinceTrigger = (transportPoolResetCount - poolResetsAtTrigger).coerceAtLeast(0),
+            control = control.timing,
+            pooled = pooled.timing,
+            isolated = fresh?.timing,
+            poolGeneration = pool,
+            poolAtFinish = poolAtFinish,
+        )
+    }
+
+    private suspend fun postRelayProbe(
+        client: HttpClient,
+        watch: RelayStopwatch,
+        trace: RelayNetworkTrace,
+        url: String,
+        headers: Map<String, String>,
+        body: ByteArray,
+        targetUuid: String,
+        control: Boolean,
+    ): ProbeRead {
+        val limit = if (control) RELAY_SEGMENT_PROBE_RELAY_TIMEOUT_MS else RELAY_SEGMENT_PROBE_HOST_TIMEOUT_MS
+        if (!control) operationTrace.recordWorkspaceInfosAttempt(WorkspaceProbeSource.DIAGNOSTIC_PROBE)
+        trace.recordDiagnosticProbeRequests()
+        return try {
+            withTimeoutOrNull(limit) {
+                client.preparePost(url) {
+                    for ((k, v) in headers) if (!k.equals("Content-Type", true)) header(k, v)
+                    setBody(ByteArrayContent(body, ContentType.parse("application/json+protobuf")))
+                }.execute { response ->
+                    val status = response.status.value
+                    watch.headers(status)
+                    val bytes = response.bodyAsChannel().readAllBytes { size ->
+                        watch.progress(size)
+                        if (size > MAX_PROBE_BYTES) {
+                            watch.failure = "oversize"
+                            error("Diagnostic response exceeds limit")
+                        }
+                    }
+                    val timing = watch.snapshot()
+                    if (status !in 200..299) {
+                        ProbeRead(timing.copy(failure = "http"), tunnelDown = !control && isTunnelUnavailableAnswer(status, bytes))
+                    } else {
+                        try {
+                            if (control) {
+                                val hosts = CloudRelayJspbCodec.decodeListInstancesResponse(bytes, response.flattenHeaders())
+                                ProbeRead(timing, hosts.firstOrNull { it.uuid == targetUuid }?.status)
+                            } else {
+                                val decoded = CloudRelayJspbCodec.decodeProxyCommandResponse(bytes, response.flattenHeaders())
+                                val obj = json.parseToJsonElement(decoded.payload.decodeToString()) as? JsonObject
+                                if (obj == null || "error" in obj || "code" in obj) {
+                                    ProbeRead(timing.copy(failure = "invalid-response"))
+                                } else ProbeRead(timing)
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            ProbeRead(timing.copy(failure = "invalid-response"))
+                        }
+                    }
+                }
+            } ?: ProbeRead(watch.snapshot("deadline"))
+        } catch (e: CancellationException) {
+            if (!currentCoroutineContext().isActive) throw e
+            ProbeRead(watch.snapshot("engine-cancelled"))
+        } catch (e: Throwable) {
+            ProbeRead(watch.snapshot(watch.failure ?: relayTransportFailure(e)))
+        }
     }
 
     private val recentProtocolDiagnosticsFlow = MutableStateFlow<List<Pair<Long, String>>>(emptyList())
@@ -15778,6 +15890,7 @@ public class AntigravityKmpRpcClient(
                 var emittedAnyFrame = false
                 val subtrajWaitingByKey = linkedMapOf<String, List<CascadeStep>>()
                 var latestMainWaiting: List<CascadeStep> = emptyList()
+                val pendingAgentMessagesByIndex = linkedMapOf<Int, PendingAgentMessage>()
                 try {
                     subscribeEnvelopeStream(
                         method = "StreamAgentStateUpdates",
@@ -15893,7 +16006,18 @@ public class AntigravityKmpRpcClient(
                         }
                         val mainWaitingChanged = latestMainWaiting.map { it.waitingInteractionKey } != prevMainWaitingKeys
                         val waitingUpdated = decoded.hasSubtrajectoryUpdates || decoded.hasMainWaitingStepsField || mainWaitingChanged
-                        if (decoded.steps.isNotEmpty() || decoded.hasMainTrajectoryUpdate || decoded.runStatus != null || waitingUpdated) {
+                        if (decoded.hasPendingAgentMessagesUpdate) {
+                            mergeSparsePendingAgentMessages(
+                                target = pendingAgentMessagesByIndex,
+                                indices = decoded.pendingAgentMessagesIndices,
+                                incoming = decoded.pendingAgentMessages,
+                                totalLength = decoded.pendingAgentMessagesTotalLength,
+                            )
+                        }
+                        val pendingMessagesSnapshot = pendingAgentMessagesByIndex.entries
+                            .sortedBy { it.key }
+                            .map { it.value }
+                        if (decoded.steps.isNotEmpty() || decoded.hasMainTrajectoryUpdate || decoded.runStatus != null || waitingUpdated || decoded.hasPendingAgentMessagesUpdate) {
                             if (!emittedAnyFrame) {
                                 emittedAnyFrame = true
                                 mutateCapabilityProfile(targetUuid) { it.recordMethodSupported("StreamAgentStateUpdates") }
@@ -15934,6 +16058,8 @@ public class AntigravityKmpRpcClient(
                                     isSnapshotComplete = complete,
                                     pendingWaitingSteps = pendingWaiting,
                                     hasWaitingStepsUpdate = waitingUpdated,
+                                    pendingAgentMessages = pendingMessagesSnapshot,
+                                    hasPendingAgentMessagesUpdate = decoded.hasPendingAgentMessagesUpdate,
                                 )
                             )
                         }
@@ -18157,6 +18283,143 @@ public class AntigravityKmpRpcClient(
             body = buildJsonObject { put("cascadeId", cascadeId) },
             instanceUuidOverride = effectiveInstanceUuid,
         )
+    }
+
+    private fun mergeSparsePendingAgentMessages(
+        target: MutableMap<Int, PendingAgentMessage>,
+        indices: List<Int>,
+        incoming: List<PendingAgentMessage>,
+        totalLength: Int?,
+    ) {
+        if (indices.isNotEmpty() && indices.size == incoming.size) {
+            for (i in incoming.indices) {
+                target[indices[i]] = incoming[i]
+            }
+        } else if (incoming.isEmpty()) {
+            if (totalLength == null || totalLength <= 0) {
+                target.clear()
+            }
+        } else {
+            target.clear()
+            incoming.forEachIndexed { idx, msg ->
+                target[idx] = msg
+            }
+        }
+        if (totalLength != null && totalLength >= 0) {
+            target.keys.removeAll { it >= totalLength }
+        }
+    }
+
+    /**
+     * Deletes a server-queued or pending Steer message from the host's `pending_agent_messages` buffer:
+     * - Cloud (`google.gca.aicode.v1alpha.JetskiRemoteAgentProxyService/DeleteAgentMessage`):
+     *   binary Protobuf with `1: conversation_id`, `2: message_id`.
+     * - Desktop (`exa.language_server_pb.LanguageServerService/DeleteAgentMessage`):
+     *   JSON Connect-RPC with `messageId` (field 1) and `recipient` (field 2 = `cascadeId`).
+     */
+    @Throws(Throwable::class)
+    public suspend fun deleteAgentMessage(
+        cascadeId: String,
+        messageId: String,
+        isCloud: Boolean = false,
+        instanceUuidOverride: String? = null,
+    ) {
+        val cleanCid = cascadeId.trim()
+        val cleanMsgId = messageId.trim()
+        if (cleanCid.isEmpty() || cleanMsgId.isEmpty()) return
+        val isRemoteCloud = isKnownCloudCascade(cleanCid, isCloud = isCloud)
+        val allowDesktopFallback = shouldFallbackCloudToDesktopRelay()
+        if (channel == RemoteConnectionChannel.CLOUD_RELAY && isRemoteCloud) {
+            val directDisabled = stateMutex.withLock {
+                directOnePlatformCloudUnsupported || "DeleteAgentMessage" in unsupportedDirectOnePlatformMethods
+            }
+            if (directDisabled) {
+                if (!allowDesktopFallback) {
+                    throw toDirectCloudRpcError("delete queued message", "disabled")
+                }
+            } else {
+                val candidates = buildDirectCloudConversationCandidates(cleanCid)
+                if (candidates.isEmpty() && !allowDesktopFallback) {
+                    throw toDirectCloudRpcError("delete queued message", "http-404:conversation-not-found")
+                }
+                var lastReason = "not-found"
+                for (candidate in candidates) {
+                    val reqBytes = DirectOnePlatformCodec.encodeDeleteAgentMessageRequest(
+                        conversationId = candidate,
+                        messageId = cleanMsgId,
+                    )
+                    try {
+                        when (
+                            val res = callDirectOnePlatformUnary(
+                                rpcMethod = "DeleteAgentMessage",
+                                requestBody = reqBytes,
+                                perCallTimeoutMs = 10_000L,
+                                allowNotFoundOn400 = true,
+                            )
+                        ) {
+                            is DirectOnePlatformUnaryResult.Ok -> {
+                                recordDirectCloudConversationMatch(cleanCid, candidate)
+                                return
+                            }
+                            is DirectOnePlatformUnaryResult.NotFound -> {
+                                lastReason = res.detail
+                            }
+                            is DirectOnePlatformUnaryResult.Unavailable -> {
+                                lastReason = res.reason
+                                if (res.reason.contains("unimplemented", ignoreCase = true) ||
+                                    res.reason.contains("http-501", ignoreCase = true)
+                                ) {
+                                    stateMutex.withLock { unsupportedDirectOnePlatformMethods.add("DeleteAgentMessage") }
+                                }
+                                break
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        lastReason = if (isTransportTimeoutError(e)) "timeout" else (e.message ?: e::class.simpleName ?: "error").take(80)
+                        break
+                    }
+                    if (stateMutex.withLock { directOnePlatformCloudUnsupported }) break
+                }
+                if (!allowDesktopFallback) {
+                    throw toDirectCloudRpcError("delete queued message", lastReason, timedOut = lastReason == "timeout")
+                }
+                val (allKnownDesktopsOffline, directNowDisabled) = stateMutex.withLock {
+                    (cachedRelayInstances.isNotEmpty() && cachedRelayInstances.none { it.status.isReachable }) to
+                        directOnePlatformCloudUnsupported
+                }
+                if (allKnownDesktopsOffline && !directNowDisabled) {
+                    throw AntigravityRpcError.HttpError(
+                        502,
+                        "Antigravity Cloud could not delete queued message ($lastReason).",
+                    )
+                }
+            }
+        }
+
+        val effectiveInstanceUuid = if (channel == RemoteConnectionChannel.CLOUD_RELAY) {
+            pinnedInstanceForCascade(cleanCid) ?: instanceUuidOverride
+        } else {
+            instanceUuidOverride
+        }
+        try {
+            callUnaryJson(
+                method = "DeleteAgentMessage",
+                body = buildJsonObject {
+                    put("messageId", cleanMsgId)
+                    put("recipient", cleanCid)
+                },
+                instanceUuidOverride = effectiveInstanceUuid,
+                perCallTimeoutMs = 15_000L,
+            )
+            mutateCapabilityProfile(effectiveInstanceUuid) { it.recordMethodSupported("DeleteAgentMessage") }
+        } catch (e: Throwable) {
+            if (ProtocolCompatibilityEngine.isMethodUnimplementedError(e)) {
+                mutateCapabilityProfile(effectiveInstanceUuid) { it.recordMethodUnsupported("DeleteAgentMessage") }
+            }
+            throw e
+        }
     }
 
     @Throws(Throwable::class)

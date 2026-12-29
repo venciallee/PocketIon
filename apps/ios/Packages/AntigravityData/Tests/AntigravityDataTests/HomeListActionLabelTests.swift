@@ -62,4 +62,55 @@ struct HomeListActionLabelTests {
         #expect(HomeListHold.displayOrder(held: [], live: ["b", "a"], kept: []) == ["b", "a"])
         #expect(HomeListHold.displayOrder(held: ["a", "b"], live: ["b", "a"], kept: []) == ["b", "a"])
     }
+
+    @Test
+    func batchGateResetsOnHostOrViewChangeAndIgnoresStaleCallbacks() {
+        var gate = HomeApproveBatchGate()
+        let hostABatch = gate.beginBatch()
+        #expect(gate.isBatchInFlight)
+        #expect(gate.isBatchOnScreen)
+        #expect(gate.isCurrent(hostABatch))
+        #expect(gate.isCurrentButtonBatch(hostABatch))
+
+        // Switching hosts or leaving Home while batch 1 is in flight must re-enable the button immediately.
+        gate.resetForScopeOrViewChange()
+        #expect(!gate.isBatchInFlight)
+        #expect(!gate.isBatchOnScreen)
+        #expect(!gate.isCurrent(hostABatch))
+        #expect(!gate.isCurrentButtonBatch(hostABatch))
+        let staleEnded = gate.endRequests(batch: hostABatch)
+        let staleLeft = gate.finishLeaving(batch: hostABatch, isButtonBatch: true)
+        #expect(!staleEnded)
+        #expect(!staleLeft)
+
+        // A new batch on Host B must not be clobbered when Host A's stale task finishes.
+        let hostBBatch = gate.beginBatch()
+        gate.finishIfStuck(batch: hostABatch)
+        #expect(gate.isBatchInFlight)
+        #expect(gate.isBatchOnScreen)
+        #expect(gate.isCurrentButtonBatch(hostBBatch))
+
+        let hostBEnded = gate.endRequests(batch: hostBBatch)
+        #expect(hostBEnded)
+        #expect(!gate.isBatchInFlight)
+        #expect(gate.isBatchOnScreen)
+        let hostBLeft = gate.finishLeaving(batch: hostBBatch, isButtonBatch: true)
+        #expect(hostBLeft)
+        #expect(!gate.isBatchOnScreen)
+    }
+
+    @Test
+    func batchGateSafetyNetClearsCancelledBatchWithoutTouchingRetries() {
+        var gate = HomeApproveBatchGate()
+        let batch = gate.beginBatch()
+        let retry = gate.beginRetry()
+        #expect(gate.isCurrent(retry))
+        #expect(!gate.isCurrentButtonBatch(retry))
+
+        // Early exit of the batch task clears the button instead of leaving it disabled.
+        gate.finishIfStuck(batch: batch)
+        #expect(!gate.isBatchInFlight)
+        #expect(!gate.isBatchOnScreen)
+        #expect(gate.isCurrent(retry))
+    }
 }

@@ -824,6 +824,31 @@ public object NotificationTransitionPolicy {
     }
 }
 
+/**
+ * Server-authoritative pending follow-up message delivered via `AgentStateUpdate.pending_agent_messages_update`
+ * (`exa.cortex_pb.AgentMessage` on field 20).
+ *
+ * - `WHEN_IDLE` (`2`): queued for delivery when the active turn becomes idle (Queue tray/bubbles).
+ * - `NEXT_INVOCATION` (`1`, or omitted `0`): step-boundary steering (pending Steer bubble in timeline).
+ */
+@Serializable
+public data class PendingAgentMessage(
+    public val id: String,
+    public val cascadeId: String,
+    public val text: String,
+    public val attachments: List<ComposerAttachmentChip> = emptyList(),
+    public val deliveryStrategy: MessageDeliveryStrategy = MessageDeliveryStrategy.NEXT_INVOCATION,
+    public val clientMessageId: String? = null,
+    public val createdAtEpochMs: Long = 0L,
+    public val step: CascadeStep? = null,
+) {
+    public val isQueuedWhenIdle: Boolean
+        get() = deliveryStrategy == MessageDeliveryStrategy.WHEN_IDLE
+
+    public val isSteerNextInvocation: Boolean
+        get() = !isQueuedWhenIdle
+}
+
 @Serializable
 public data class QueuedMessageItem(
     public val id: String,
@@ -831,7 +856,16 @@ public data class QueuedMessageItem(
     public val attachments: List<ComposerAttachmentChip> = emptyList(),
     public val createdAtEpochMs: Long = 0L,
     public val cascadeId: String = "",
-)
+    /** Server-assigned `exa.cortex_pb.AgentMessage.id` once echoed via `pending_agent_messages_update`. */
+    public val serverMessageId: String? = null,
+    /** Stable client send-intent ID used to reconcile optimistic local items with server echoes. */
+    public val clientMessageId: String? = null,
+    /** True once `SendUserCascadeMessage(WHEN_IDLE)` has been accepted by the host (prevents local idle re-send). */
+    public val dispatchedToServer: Boolean = false,
+) {
+    public val isServerBacked: Boolean
+        get() = !serverMessageId.isNullOrBlank() || dispatchedToServer
+}
 
 @Serializable
 public data class UnsentQueuedTombstone(

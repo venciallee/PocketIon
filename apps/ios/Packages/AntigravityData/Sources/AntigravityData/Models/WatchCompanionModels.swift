@@ -825,6 +825,43 @@ public enum WatchApprovalRiskClassifier {
     }
 }
 
+/// Default decision for Home one-tap `Approve` / `Approve all`.
+/// Uses conversation-scoped allowance (`PERMISSION_SCOPE_CONVERSATION`) for non-high-risk
+/// requests whose wire schema supports scoped grants (`filePermission`, `permission`,
+/// `executeUrl`, `downloadUrl`), never promoting Home taps to global `AlwaysAllow`.
+/// Commands, MCP tools, unrecognized kinds, and high-risk requests stay `.allowOnce`.
+public func homeBatchApprovalDecision(
+    for step: CascadeStep?,
+    riskLevel: WatchApprovalRiskLevel
+) -> InteractionDecision {
+    guard let requested = step?.effectiveRequestedInteraction else { return .allowOnce }
+    if riskLevel == .high { return .allowOnce }
+    return InteractionBuilder.supportsWireScope(for: requested) ? .allowInConversation : .allowOnce
+}
+
+/// Snapshot of one waiting step inside a conversation captured when Home `Approve` is tapped.
+public struct BatchApprovalStepSnapshot: Sendable, Equatable {
+    public let waitingInteractionKey: String
+    public let stepIndex: Int
+    public let expectedCommandPreview: String
+    public let isSubagent: Bool
+    public let sourceCascadeId: String?
+
+    public init(
+        waitingInteractionKey: String,
+        stepIndex: Int,
+        expectedCommandPreview: String,
+        isSubagent: Bool = false,
+        sourceCascadeId: String? = nil
+    ) {
+        self.waitingInteractionKey = waitingInteractionKey
+        self.stepIndex = stepIndex
+        self.expectedCommandPreview = expectedCommandPreview
+        self.isSubagent = isSubagent
+        self.sourceCascadeId = sourceCascadeId
+    }
+}
+
 /// Snapshot of a single pending item resolved by Home one-tap Approve all.
 public struct BatchApprovalItem: Identifiable, Sendable, Equatable {
     public let cascadeId: String
@@ -838,6 +875,7 @@ public struct BatchApprovalItem: Identifiable, Sendable, Equatable {
     public let isPreselected: Bool
     public let updatedAt: Date
     public let opensPage: Bool
+    public let pendingSteps: [BatchApprovalStepSnapshot]
 
     public var id: String { cascadeId }
 
@@ -852,7 +890,8 @@ public struct BatchApprovalItem: Identifiable, Sendable, Equatable {
         riskReason: String?,
         isPreselected: Bool,
         updatedAt: Date,
-        opensPage: Bool = false
+        opensPage: Bool = false,
+        pendingSteps: [BatchApprovalStepSnapshot] = []
     ) {
         self.cascadeId = cascadeId
         self.title = title
@@ -865,13 +904,15 @@ public struct BatchApprovalItem: Identifiable, Sendable, Equatable {
         self.isPreselected = isPreselected
         self.updatedAt = updatedAt
         self.opensPage = opensPage
+        self.pendingSteps = pendingSteps
     }
 
     public func toTarget() -> BatchApprovalTarget {
         BatchApprovalTarget(
             cascadeId: cascadeId,
             expectedStepIndex: stepIndex,
-            expectedCommandPreview: commandPreview
+            expectedCommandPreview: commandPreview,
+            expectedSteps: pendingSteps
         )
     }
 }
@@ -881,15 +922,18 @@ public struct BatchApprovalTarget: Sendable, Equatable {
     public let cascadeId: String
     public let expectedStepIndex: Int?
     public let expectedCommandPreview: String
+    public let expectedSteps: [BatchApprovalStepSnapshot]
 
     public init(
         cascadeId: String,
         expectedStepIndex: Int?,
-        expectedCommandPreview: String
+        expectedCommandPreview: String,
+        expectedSteps: [BatchApprovalStepSnapshot] = []
     ) {
         self.cascadeId = cascadeId
         self.expectedStepIndex = expectedStepIndex
         self.expectedCommandPreview = expectedCommandPreview
+        self.expectedSteps = expectedSteps
     }
 }
 

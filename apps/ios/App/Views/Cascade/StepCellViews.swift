@@ -3203,6 +3203,42 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
                         .transition(.opacity.animation(AntigravityMotion.fade(0.15, reduceMotion: reduceMotion)))
                 }
             }
+        } else if step.isErrorMessageStep {
+            StepsRailRowContainer(mark: railMark, position: position, shouldAnimateLive: shouldAnimateLive) {
+                Button {
+                    onWillToggleInlineDetail()
+                    withAnimation(inlineExpandAnimation) {
+                        isInlineDetailExpanded.toggle()
+                    }
+                } label: {
+                    StepsRailSentenceLineView(
+                        sentence: sentence,
+                        isLive: false,
+                        isFailed: failed,
+                        isSkipped: skipped,
+                        diffAdditions: 0,
+                        diffDeletions: 0,
+                        chevron: isInlineDetailExpanded ? .down : .right,
+                        liveClockStartedAt: nil,
+                        liveClockFallbackSeconds: nil,
+                        shouldAnimateLive: shouldAnimateLive,
+                        lang: lang,
+                        failedSuffix: ""
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("row-step-error-collapsed-\(step.stepIndex)")
+            } detail: {
+                if isInlineDetailExpanded {
+                    RailRecoveredErrorDetailView(step: step, lang: lang)
+                        .padding(.leading, StepsRailMetrics.textLeadingFromGutter)
+                        .padding(.bottom, PocketIonSpacing.s8)
+                        .transition(.opacity.animation(AntigravityMotion.fade(0.15, reduceMotion: reduceMotion)))
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("step-error-\(step.stepIndex)")
         } else {
             StepsRailRowContainer(mark: railMark, position: position, shouldAnimateLive: shouldAnimateLive) {
                 StepsRailSentenceLineView(
@@ -4145,5 +4181,118 @@ private struct ErrorMessageStepCardView: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("btn-step-error-copy-\(step.stepIndex)")
+    }
+}
+
+/// Inline disclosure detail for an auto-retried error step folded inside an expanded work rail.
+private struct RailRecoveredErrorDetailView: View {
+    let step: CascadeStep
+    let lang: AppLanguage
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isDetailExpanded: Bool = false
+    @State private var didCopyDebugInfo: Bool = false
+
+    private var presentation: ErrorMessagePresentation {
+        step.resolveErrorPresentation()
+    }
+
+    private func copyDebugInfo() {
+        let payload = step.formatErrorDebugInfo()
+        guard !payload.isEmpty else { return }
+        #if canImport(UIKit)
+        UIPasteboard.general.string = payload
+        #endif
+        didCopyDebugInfo = true
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            didCopyDebugInfo = false
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+            if let message = presentation.headline {
+                Text(message)
+                    .pocketIonFont(.footnote)
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let reason = presentation.shortReason {
+                Text(reason)
+                    .pocketIonFont(.footnote)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let detail = presentation.detail {
+                Button {
+                    withAnimation(AntigravityMotion.fade(0.16, reduceMotion: reduceMotion)) {
+                        isDetailExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: PocketIonSpacing.s4) {
+                        Text(isDetailExpanded
+                             ? lang.t("Hide details", "收起详情")
+                             : lang.t("Show details", "查看详情"))
+                            .pocketIonFont(.caption1Bold)
+                        Image(systemName: isDetailExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                    }
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("btn-step-error-toggle-\(step.stepIndex)")
+
+                if isDetailExpanded {
+                    ScrollView(.vertical, showsIndicators: true) {
+                        Text(detail)
+                            .pocketIonFont(.monoSmall)
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(PocketIonSpacing.s8)
+                    }
+                    .frame(maxHeight: 200)
+                    .background(
+                        AntigravityTheme.surfaceCodeBlock,
+                        in: RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
+                    )
+                    .accessibilityIdentifier("panel-step-error-details-\(step.stepIndex)")
+                }
+            }
+            HStack(spacing: PocketIonSpacing.s8) {
+                Button {
+                    copyDebugInfo()
+                } label: {
+                    HStack(spacing: PocketIonSpacing.s4) {
+                        Image(systemName: didCopyDebugInfo ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                        Text(didCopyDebugInfo
+                             ? lang.t("Copied", "已复制")
+                             : lang.t("Copy debug info", "复制诊断信息"))
+                            .pocketIonFont(.caption1Bold)
+                    }
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .padding(.horizontal, PocketIonSpacing.s8)
+                    .padding(.vertical, PocketIonSpacing.s4)
+                    .background(AntigravityTheme.surfaceSubtleBox, in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .stroke(AntigravityTheme.glassHairline, lineWidth: 0.75)
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("btn-step-error-copy-\(step.stepIndex)")
+                Spacer(minLength: PocketIonSpacing.s4)
+            }
+        }
+        .padding(PocketIonSpacing.s12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AntigravityTheme.surfaceCard)
+        .overlay(
+            RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
+                .stroke(AntigravityTheme.glassHairline, lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous))
     }
 }

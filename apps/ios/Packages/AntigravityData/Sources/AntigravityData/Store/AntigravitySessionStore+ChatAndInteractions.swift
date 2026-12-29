@@ -2878,6 +2878,11 @@ extension AntigravitySessionStore {
     internal func hydratePersistedDeliveryState(now: Date = Date()) async {
         guard !isVerificationMode else { return }
 
+        let persistedQueued = await projectionStore.loadQueuedMessages()
+        if !persistedQueued.isEmpty {
+            restorePersistedQueuedMessages(persistedQueued)
+        }
+
         let persistedFailed = await projectionStore.loadFailedSends()
         var failedMap: [String: FailedSendSnapshot] = [:]
         for record in persistedFailed where !record.cascadeId.isEmpty {
@@ -3465,15 +3470,44 @@ extension AntigravitySessionStore {
         return (extraWaitings, activeLoadedWaitings, summaryWaitings)
     }
 
-    /// Returns `true` when the pending waiting interaction for `summary` is a structured question
+    private func isQuestionWaitingStep(_ step: CascadeStep?) -> Bool {
+        guard let kind = step?.effectiveRequestedInteraction?.kind else { return false }
+        return kind == .askQuestion || kind == .elicitation
+    }
+
+    /// All distinct active waiting steps for `cascadeId` across main-trajectory loaded steps,
+    /// subagent waiting overlays, and summary metadata, preferring richer loaded/extra copies.
+    public func waitingSteps(forCascadeId cascadeId: String) -> [CascadeStep] {
+        let trimmed = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let (extraWaitings, activeLoadedWaitings, summaryWaitings) = waitingStepCandidates(forCascadeId: trimmed)
+        var order: [String] = []
+        var byKey: [String: CascadeStep] = [:]
+        func upsert(_ step: CascadeStep) {
+            guard step.isWaitingForUser else { return }
+            let key = step.waitingInteractionKey
+            if let existing = byKey[key] {
+                if existing.requestedInteraction == nil && step.requestedInteraction != nil {
+                    byKey[key] = step
+                }
+            } else {
+                order.append(key)
+                byKey[key] = step
+            }
+        }
+        activeLoadedWaitings.forEach(upsert)
+        summaryWaitings.forEach(upsert)
+        extraWaitings.forEach(upsert)
+        return order.compactMap { byKey[$0] }
+    }
+
+    /// Returns `true` when every pending waiting interaction for `summary` is a structured question
     /// (`askQuestion` / `elicitation`) that requires opening the conversation to reply rather than
     /// a binary Approve/Deny action.
     public func isWaitingConversationQuestionOnly(_ summary: CascadeSummary) -> Bool {
-        guard let step = waitingStep(forCascadeId: summary.cascadeId),
-              let kind = step.effectiveRequestedInteraction?.kind else {
-            return false
-        }
-        return kind == .askQuestion || kind == .elicitation
+        let allWaitings = waitingSteps(forCascadeId: summary.cascadeId)
+        guard !allWaitings.isEmpty else { return false }
+        return allWaitings.allSatisfy(isQuestionWaitingStep)
     }
 
     /// Concise human-readable preview of the pending approval action for a summary card.
@@ -3511,19 +3545,46 @@ extension AntigravitySessionStore {
         return (resolved, isRunCommandKind)
     }
 
-    /// Returns true when the pending action for `summary` is classified as high-risk
+    private func riskClassification(
+        for step: CascadeStep?,
+        summary: CascadeSummary?
+    ) -> (level: WatchApprovalRiskLevel, reason: String) {
+        guard !isQuestionWaitingStep(step) else { return (.standard, "") }
+        let stepPreview = step.flatMap { WaitingInteractionPreviewFormatter.formatPreview(step: $0)?.trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+        let preview: String
+        if let summary {
+            preview = extractBatchApprovalCommandLine(
+                step: step,
+                summary: summary,
+                previewFallback: stepPreview.isEmpty ? (waitingApprovalPreview(for: summary) ?? "") : stepPreview
+            ).preview
+        } else if let cmd = step?.runCommand?.commandLine.trimmingCharacters(in: .whitespacesAndNewlines), !cmd.isEmpty {
+            preview = cmd
+        } else if let proposed = step?.effectiveRequestedInteraction?.runCommand?.proposedCommandLine.trimmingCharacters(in: .whitespacesAndNewlines), !proposed.isEmpty {
+            preview = proposed
+        } else {
+            preview = stepPreview
+        }
+        guard !preview.isEmpty else { return (.standard, "") }
+        return WatchApprovalRiskClassifier.classify(commandLine: preview)
+    }
+
+    /// Returns true when any pending approvable action for `summary` is classified as high-risk
     /// (excluding question-only interactions which cannot be batch-approved).
     public func isWaitingApprovalHighRisk(for summary: CascadeSummary) -> Bool {
         guard !isWaitingConversationQuestionOnly(summary) else { return false }
-        let step = waitingStep(forCascadeId: summary.cascadeId)
-        let previewFallback = waitingApprovalPreview(for: summary) ?? ""
-        let extracted = extractBatchApprovalCommandLine(
-            step: step,
-            summary: summary,
-            previewFallback: previewFallback
-        )
-        guard !extracted.preview.isEmpty else { return false }
-        return WatchApprovalRiskClassifier.classify(commandLine: extracted.preview).level == .high
+        let approvableSteps = waitingSteps(forCascadeId: summary.cascadeId).filter { !isQuestionWaitingStep($0) }
+        if approvableSteps.isEmpty {
+            let previewFallback = waitingApprovalPreview(for: summary) ?? ""
+            let extracted = extractBatchApprovalCommandLine(
+                step: nil,
+                summary: summary,
+                previewFallback: previewFallback
+            )
+            guard !extracted.preview.isEmpty else { return false }
+            return WatchApprovalRiskClassifier.classify(commandLine: extracted.preview).level == .high
+        }
+        return approvableSteps.contains { riskClassification(for: $0, summary: summary).level == .high }
     }
 
     /// A newer Antigravity asks for something this app can't answer yet.
@@ -3581,21 +3642,46 @@ extension AntigravitySessionStore {
         summaries
             .sorted { $0.updatedAt < $1.updatedAt }
             .map { summary in
-                let step = waitingStep(forCascadeId: summary.cascadeId)
-                let isQuestionOnly = isWaitingConversationQuestionOnly(summary)
-                let previewFallback = waitingApprovalPreview(for: summary) ?? ""
+                let allWaitings = waitingSteps(forCascadeId: summary.cascadeId)
+                let approvableSteps = allWaitings.filter { !isQuestionWaitingStep($0) }
+                let isQuestionOnly = !allWaitings.isEmpty && approvableSteps.isEmpty
+                let step = approvableSteps.last ?? waitingStep(forCascadeId: summary.cascadeId)
+                let stepPreviewFallback = step.flatMap { WaitingInteractionPreviewFormatter.formatPreview(step: $0)?.trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+                let previewFallback = stepPreviewFallback.isEmpty ? (waitingApprovalPreview(for: summary) ?? "") : stepPreviewFallback
                 let extracted = extractBatchApprovalCommandLine(
                     step: step,
                     summary: summary,
                     previewFallback: previewFallback
                 )
                 let classification: (level: WatchApprovalRiskLevel, reason: String)
-                if !isQuestionOnly && !extracted.preview.isEmpty {
-                    classification = WatchApprovalRiskClassifier.classify(commandLine: extracted.preview)
+                if !isQuestionOnly {
+                    let perStep = approvableSteps.map { riskClassification(for: $0, summary: summary) }
+                    if let high = perStep.first(where: { $0.level == .high }) {
+                        classification = high
+                    } else if !extracted.preview.isEmpty {
+                        classification = WatchApprovalRiskClassifier.classify(commandLine: extracted.preview)
+                    } else {
+                        classification = perStep.last ?? (.standard, "")
+                    }
                 } else {
                     classification = (.standard, "")
                 }
                 let riskReason = (!isQuestionOnly && classification.level == .high) ? classification.reason : nil
+                let stepSnapshots: [BatchApprovalStepSnapshot] = approvableSteps.map { ws in
+                    let wsFallback = WaitingInteractionPreviewFormatter.formatPreview(step: ws)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let wsExtracted = extractBatchApprovalCommandLine(
+                        step: ws,
+                        summary: summary,
+                        previewFallback: wsFallback
+                    )
+                    return BatchApprovalStepSnapshot(
+                        waitingInteractionKey: ws.waitingInteractionKey,
+                        stepIndex: ws.stepIndex,
+                        expectedCommandPreview: wsExtracted.preview,
+                        isSubagent: ws.isSubagentWaitingStep,
+                        sourceCascadeId: ws.sourceCascadeId
+                    )
+                }
                 return BatchApprovalItem(
                     cascadeId: summary.cascadeId,
                     title: displayTitle(for: summary),
@@ -3607,7 +3693,8 @@ extension AntigravitySessionStore {
                     riskReason: riskReason,
                     isPreselected: !isQuestionOnly && classification.level != .high,
                     updatedAt: summary.updatedAt,
-                    opensPage: step?.effectiveRequestedInteraction?.opensPage == true
+                    opensPage: step?.effectiveRequestedInteraction?.opensPage == true,
+                    pendingSteps: stepSnapshots
                 )
             }
     }
@@ -3713,7 +3800,8 @@ extension AntigravitySessionStore {
         allow: Bool,
         preferredStepIndex: Int? = nil,
         biometricVerified: Bool = false,
-        decisionOverride: InteractionDecision? = nil
+        decisionOverride: InteractionDecision? = nil,
+        stepOverride: CascadeStep? = nil
     ) async -> Bool {
         let targetCid = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !targetCid.isEmpty else { return false }
@@ -3724,7 +3812,7 @@ extension AntigravitySessionStore {
         let resolvedCid = summary?.cascadeId ?? targetCid
 
         guard !approvalNeedsCheck(resolvedCid) else { return false }
-        var targetStep = waitingStep(forCascadeId: resolvedCid, preferredStepIndex: preferredStepIndex)
+        var targetStep = stepOverride ?? waitingStep(forCascadeId: resolvedCid, preferredStepIndex: preferredStepIndex)
         let isLive = isLiveApprovalTarget
         if isLive && kmpEngine == nil && rpcClient == nil {
             return false
@@ -3769,7 +3857,7 @@ extension AntigravitySessionStore {
             }
         }
 
-        if let preferredStepIndex {
+        if stepOverride == nil, let preferredStepIndex {
             guard targetStep?.stepIndex == preferredStepIndex,
                   !isWaitingStepAmbiguous(at: preferredStepIndex, forCascadeId: resolvedCid) else {
                 return false
@@ -3831,18 +3919,40 @@ extension AntigravitySessionStore {
 
         if !isLive {
             if var steps = stepsByCascadeId[resolvedCid], let step = targetStep,
+               !isSubagentTarget,
                let idx = steps.firstIndex(where: { $0.stepIndex == step.stepIndex }) {
                 steps[idx].status = effectiveAllow ? .done : .cancelled
                 stepsByCascadeId[resolvedCid] = steps
                 confirmedServerStepsByCascadeId[resolvedCid] = MessageEchoReconciler.extractConfirmedServerSteps(steps)
             }
-            pendingSubagentWaitingStepsByCascadeId.removeValue(forKey: resolvedCid)
+            if let step = targetStep, let existingExtra = pendingSubagentWaitingStepsByCascadeId[resolvedCid], !existingExtra.isEmpty {
+                let remainingExtra = existingExtra.filter { ws in
+                    ws.waitingInteractionKey != step.waitingInteractionKey
+                        && (isSubagentTarget || ws.isSubagentWaitingStep || ws.stepIndex != step.stepIndex)
+                }
+                if remainingExtra.isEmpty {
+                    pendingSubagentWaitingStepsByCascadeId.removeValue(forKey: resolvedCid)
+                } else {
+                    pendingSubagentWaitingStepsByCascadeId[resolvedCid] = remainingExtra
+                }
+            } else if targetStep == nil {
+                pendingSubagentWaitingStepsByCascadeId.removeValue(forKey: resolvedCid)
+            }
+            let remaining = remainingWaitingSteps(afterResolving: targetStep, in: resolvedCid)
             if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == resolvedCid }) {
-                summaries[sumIdx].status = effectiveAllow ? .inProgress : .cancelled
-                summaries[sumIdx].statusSubtitle = effectiveAllow ? "Running" : CascadeSummary.deniedSubtitle
-                summaries[sumIdx].pendingInteractionTitle = nil
-                summaries[sumIdx].pendingWaitingSteps = []
-                summaries[sumIdx].blockedSubagentCount = 0
+                summaries[sumIdx].pendingWaitingSteps = remaining
+                summaries[sumIdx].blockedSubagentCount = remaining.filter(\.isSubagentWaitingStep).count
+                if remaining.isEmpty {
+                    summaries[sumIdx].status = effectiveAllow ? .inProgress : .cancelled
+                    summaries[sumIdx].statusSubtitle = effectiveAllow ? "Running" : CascadeSummary.deniedSubtitle
+                    summaries[sumIdx].pendingInteractionTitle = nil
+                } else {
+                    summaries[sumIdx].status = .waiting
+                    summaries[sumIdx].statusSubtitle = "Waiting for approval"
+                    summaries[sumIdx].pendingInteractionTitle = remaining.last.flatMap {
+                        WaitingInteractionPreviewFormatter.formatPreview(step: $0)
+                    }
+                }
                 summaries[sumIdx].updatedAt = Date()
             }
             onWatchCompanionStateDidChange?(true)
@@ -3897,7 +4007,6 @@ extension AntigravitySessionStore {
             }
             submittingApprovals[approvalKey] = nil
             approvalFailureByKey.removeValue(forKey: approvalKey)
-            stepConfirmedWaitingCascadeIds.remove(resolvedCid)
             approvalSyncCoordinator.markSubmissionConfirmed(identity: approvalIdentity)
             hostSyncHealthTracker.recordApprovalVerified(hostId: approvalHostId, fromCache: false)
             syncHealthRevision &+= 1
@@ -3916,8 +4025,12 @@ extension AntigravitySessionStore {
                 isSubagentTarget: isSubagentTarget,
                 isLive: true
             )
-            if effectiveAllow {
-                optimisticActiveUntilByCascadeId[resolvedCid] = Date().addingTimeInterval(6.0)
+            let hasRemainingWaitings = !waitingSteps(forCascadeId: resolvedCid).isEmpty
+            if !hasRemainingWaitings {
+                stepConfirmedWaitingCascadeIds.remove(resolvedCid)
+                if effectiveAllow {
+                    optimisticActiveUntilByCascadeId[resolvedCid] = Date().addingTimeInterval(6.0)
+                }
             }
             syncedStepsMarkerByCascadeId.removeValue(forKey: resolvedCid)
             if !isNetworkingSuspended {
@@ -3929,7 +4042,6 @@ extension AntigravitySessionStore {
             submittingApprovals[approvalKey] = nil
             if ProtocolCompatibilityEngine.isInteractionInputNotRegisteredError(error) {
                 approvalFailureByKey.removeValue(forKey: approvalKey)
-                stepConfirmedWaitingCascadeIds.remove(resolvedCid)
                 approvalSyncCoordinator.markSubmissionConfirmed(identity: approvalIdentity)
                 hostSyncHealthTracker.recordApprovalVerified(hostId: approvalHostId, fromCache: false)
                 syncHealthRevision &+= 1
@@ -3948,6 +4060,9 @@ extension AntigravitySessionStore {
                     isSubagentTarget: isSubagentTarget,
                     isLive: true
                 )
+                if waitingSteps(forCascadeId: resolvedCid).isEmpty {
+                    stepConfirmedWaitingCascadeIds.remove(resolvedCid)
+                }
                 syncedStepsMarkerByCascadeId.removeValue(forKey: resolvedCid)
                 if !isNetworkingSuspended {
                     followAfterSending(resolvedCid, pollUntilIdle: false, bypassIdleCache: true)
@@ -3971,39 +4086,32 @@ extension AntigravitySessionStore {
         }
     }
 
-    private func resolveBatchApprovalItemOnce(
-        _ target: BatchApprovalTarget
+    private func resolveSingleBatchStep(
+        resolvedCid: String,
+        step: CascadeStep?,
+        expectedStepIndex: Int?,
+        summary: CascadeSummary?,
+        isLive: Bool,
+        validatesAtDispatch: Bool
     ) async -> BatchApprovalItemOutcome {
-        if let testHandler = batchApprovalItemHandlerForTesting {
-            return await testHandler(target)
+        if isQuestionWaitingStep(step) {
+            return .skippedQuestion
         }
-        let targetCid = target.cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !targetCid.isEmpty else {
-            return .failed("Missing conversation identifier")
-        }
-        let summary = summaries.first(where: {
-            $0.cascadeId == targetCid || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, targetCid)
-        })
-        let resolvedCid = summary?.cascadeId ?? targetCid
-
-        if approvalNeedsCheck(resolvedCid) { return .checking }
-        let isLive = !isVerificationMode && (hasPairedBackend || isLiveBackendConnected)
-        let currentStep = waitingStep(forCascadeId: resolvedCid)
-        let validatesAtDispatch = kmpEngine?.validatesRelayCommandBeforeWrite == true &&
-            activeHost.channel == .cloudRelay
-        if isLive && (currentStep == nil || target.expectedStepIndex == nil) { return .changed }
         if isLive && !validatesAtDispatch {
-            guard let step = currentStep, target.expectedStepIndex == step.stepIndex else { return .changed }
+            guard let step else { return .changed }
             do {
-                let live = try await readApprovalStep(resolvedCid, step: step, owner: summary?.originInstanceUuid,
-                    cloud: resolveEffectiveCloudRuntime(for: resolvedCid, summary: summary))
+                let live = try await readApprovalStep(
+                    resolvedCid,
+                    step: step,
+                    owner: summary?.originInstanceUuid,
+                    cloud: resolveEffectiveCloudRuntime(for: resolvedCid, summary: summary)
+                )
                 if let live, !live.isWaitingForUser {
                     // Already resolved on Desktop: clear stale local approval state cleanly instead of surfacing an error.
                     let originUuid = summary?.originInstanceUuid
                     let approvalHostId = originUuid?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
                         ? originUuid!
                         : (summary?.isCloud == true ? "cloud" : activeHost.instanceId)
-                    stepConfirmedWaitingCascadeIds.remove(resolvedCid)
                     approvalSyncCoordinator.onStepPageReceived(
                         hostId: approvalHostId,
                         cascadeId: resolvedCid,
@@ -4030,10 +4138,17 @@ extension AntigravitySessionStore {
                         isSubagentTarget: step.isSubagentWaitingStep,
                         isLive: true
                     )
+                    if waitingSteps(forCascadeId: resolvedCid).isEmpty {
+                        stepConfirmedWaitingCascadeIds.remove(resolvedCid)
+                    }
                     return .approved
                 }
-                guard let live, live.isWaitingForUser, live.effectiveRequestedInteraction == step.effectiveRequestedInteraction,
-                      waitingStep(forCascadeId: resolvedCid)?.waitingInteractionKey == step.waitingInteractionKey,
+                let stillMatchesStep = waitingSteps(forCascadeId: resolvedCid).contains(where: {
+                    $0.waitingInteractionKey == step.waitingInteractionKey
+                })
+                guard let live, live.isWaitingForUser,
+                      live.effectiveRequestedInteraction == step.effectiveRequestedInteraction,
+                      stillMatchesStep,
                       summaries.first(where: { $0.cascadeId == resolvedCid })?.originInstanceUuid == summary?.originInstanceUuid
                 else { return .changed }
             } catch {
@@ -4041,9 +4156,135 @@ extension AntigravitySessionStore {
             }
         }
 
-        let currentKind = currentStep?.effectiveRequestedInteraction?.kind
-        if currentKind == .askQuestion || currentKind == .elicitation {
+        let decision = homeBatchApprovalDecision(
+            for: step,
+            riskLevel: riskClassification(for: step, summary: summary).level
+        )
+        let approved = await resolveWaitingApprovalForConversation(
+            resolvedCid,
+            allow: true,
+            preferredStepIndex: step?.stepIndex ?? expectedStepIndex,
+            biometricVerified: false,
+            decisionOverride: decision,
+            stepOverride: step
+        )
+        if approved {
+            return .approved
+        }
+        if approvalNeedsCheck(resolvedCid) { return .checking }
+        if let step,
+           let failure = approvalFailureMessage(for: step, cascadeId: resolvedCid),
+           !failure.isEmpty {
+            return .failed(failure)
+        }
+        if isLive && kmpEngine == nil && rpcClient == nil {
+            return .failed("host didn’t answer")
+        }
+        return .failed("Could not approve pending action")
+    }
+
+    private func resolveBatchApprovalItemOnce(
+        _ target: BatchApprovalTarget
+    ) async -> BatchApprovalItemOutcome {
+        if let testHandler = batchApprovalItemHandlerForTesting {
+            return await testHandler(target)
+        }
+        let targetCid = target.cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !targetCid.isEmpty else {
+            return .failed("Missing conversation identifier")
+        }
+        let summary = summaries.first(where: {
+            $0.cascadeId == targetCid || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, targetCid)
+        })
+        let resolvedCid = summary?.cascadeId ?? targetCid
+
+        if approvalNeedsCheck(resolvedCid) { return .checking }
+        let isLive = !isVerificationMode && (hasPairedBackend || isLiveBackendConnected)
+        let liveWaitings = waitingSteps(forCascadeId: resolvedCid)
+        let liveApprovable = liveWaitings.filter { !isQuestionWaitingStep($0) }
+        let currentStep = liveApprovable.last ?? waitingStep(forCascadeId: resolvedCid)
+        let validatesAtDispatch = kmpEngine?.validatesRelayCommandBeforeWrite == true &&
+            activeHost.channel == .cloudRelay
+        if isLive && (currentStep == nil || target.expectedStepIndex == nil) { return .changed }
+        if !liveWaitings.isEmpty && liveApprovable.isEmpty {
             return .skippedQuestion
+        }
+        if isQuestionWaitingStep(currentStep) {
+            return .skippedQuestion
+        }
+
+        if target.expectedSteps.count > 1 {
+            let liveByKey = Dictionary(liveApprovable.map { ($0.waitingInteractionKey, $0) }, uniquingKeysWith: { _, latest in latest })
+            var matchedSteps: [CascadeStep] = []
+            for snap in target.expectedSteps {
+                let matched: CascadeStep? = liveByKey[snap.waitingInteractionKey] ?? {
+                    let candidates = liveApprovable.filter {
+                        $0.stepIndex == snap.stepIndex && $0.isSubagentWaitingStep == snap.isSubagent
+                    }
+                    return candidates.count == 1 ? candidates[0] : nil
+                }()
+                guard let live = matched else { continue }
+                let expectedSnapPreview = snap.expectedCommandPreview.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !expectedSnapPreview.isEmpty, let summary {
+                    let liveFallback = WaitingInteractionPreviewFormatter.formatPreview(step: live)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let liveSnapPreview = extractBatchApprovalCommandLine(
+                        step: live,
+                        summary: summary,
+                        previewFallback: liveFallback
+                    ).preview.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if liveSnapPreview != expectedSnapPreview {
+                        return .changed
+                    }
+                }
+                matchedSteps.append(live)
+            }
+            guard !matchedSteps.isEmpty else { return .changed }
+            let limit = max(1, min(4, matchedSteps.count))
+            var nextIdx = 0
+            var outcomes: [BatchApprovalItemOutcome] = []
+            await withTaskGroup(of: BatchApprovalItemOutcome.self) { group in
+                while nextIdx < limit {
+                    let step = matchedSteps[nextIdx]
+                    nextIdx += 1
+                    group.addTask {
+                        await self.resolveSingleBatchStep(
+                            resolvedCid: resolvedCid,
+                            step: step,
+                            expectedStepIndex: step.stepIndex,
+                            summary: summary,
+                            isLive: isLive,
+                            validatesAtDispatch: validatesAtDispatch
+                        )
+                    }
+                }
+                for await outcome in group {
+                    outcomes.append(outcome)
+                    if nextIdx < matchedSteps.count {
+                        let step = matchedSteps[nextIdx]
+                        nextIdx += 1
+                        group.addTask {
+                            await self.resolveSingleBatchStep(
+                                resolvedCid: resolvedCid,
+                                step: step,
+                                expectedStepIndex: step.stepIndex,
+                                summary: summary,
+                                isLive: isLive,
+                                validatesAtDispatch: validatesAtDispatch
+                            )
+                        }
+                    }
+                }
+            }
+            if outcomes.contains(.checking) { return .checking }
+            if let failed = outcomes.first(where: { if case .failed = $0 { return true }; return false }) {
+                return failed
+            }
+            if outcomes.contains(.changed) { return .changed }
+            let stillWaiting = waitingSteps(forCascadeId: resolvedCid)
+            if !stillWaiting.isEmpty {
+                return stillWaiting.allSatisfy(isQuestionWaitingStep) ? .skippedQuestion : .changed
+            }
+            return .approved
         }
 
         if let expectedIdx = target.expectedStepIndex {
@@ -4054,35 +4295,32 @@ extension AntigravitySessionStore {
 
         let expectedPreview = target.expectedCommandPreview.trimmingCharacters(in: .whitespacesAndNewlines)
         if !expectedPreview.isEmpty, let summary {
+            let stepFallback = currentStep.flatMap { WaitingInteractionPreviewFormatter.formatPreview(step: $0)?.trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
             let latestPreview = extractBatchApprovalCommandLine(
                 step: currentStep,
                 summary: summary,
-                previewFallback: waitingApprovalPreview(for: summary) ?? ""
+                previewFallback: stepFallback.isEmpty ? (waitingApprovalPreview(for: summary) ?? "") : stepFallback
             ).preview.trimmingCharacters(in: .whitespacesAndNewlines)
             if latestPreview != expectedPreview {
                 return .changed
             }
         }
 
-        let approved = await resolveWaitingApprovalForConversation(
-            resolvedCid,
-            allow: true,
-            preferredStepIndex: currentStep?.stepIndex ?? target.expectedStepIndex,
-            biometricVerified: false
+        let outcome = await resolveSingleBatchStep(
+            resolvedCid: resolvedCid,
+            step: currentStep,
+            expectedStepIndex: currentStep?.stepIndex ?? target.expectedStepIndex,
+            summary: summary,
+            isLive: isLive,
+            validatesAtDispatch: validatesAtDispatch
         )
-        if approved {
-            return .approved
+        if outcome == .approved {
+            let stillWaiting = waitingSteps(forCascadeId: resolvedCid)
+            if !stillWaiting.isEmpty && stillWaiting.allSatisfy(isQuestionWaitingStep) {
+                return .skippedQuestion
+            }
         }
-        if approvalNeedsCheck(resolvedCid) { return .checking }
-        if let step = currentStep,
-           let failure = approvalFailureMessage(for: step, cascadeId: resolvedCid),
-           !failure.isEmpty {
-            return .failed(failure)
-        }
-        if isLive && kmpEngine == nil && rpcClient == nil {
-            return .failed("host didn’t answer")
-        }
-        return .failed("Could not approve pending action")
+        return outcome
     }
 
     /// Verifies that the target conversation's pending step index and command preview have not
@@ -4150,6 +4388,20 @@ extension AntigravitySessionStore {
         return approvalFailureByKey[Self.approvalStateKey(cascadeId: cid, step: step)]
     }
 
+    private func remainingWaitingSteps(
+        afterResolving targetStep: CascadeStep?,
+        in cid: String
+    ) -> [CascadeStep] {
+        waitingSteps(forCascadeId: cid).filter { ws in
+            guard let targetStep else { return false }
+            if ws.waitingInteractionKey == targetStep.waitingInteractionKey { return false }
+            if !targetStep.isSubagentWaitingStep && !ws.isSubagentWaitingStep && ws.stepIndex == targetStep.stepIndex {
+                return false
+            }
+            return true
+        }
+    }
+
     private func applyResolvedWaitingStepLocally(
         cascadeId cid: String,
         targetStep: CascadeStep,
@@ -4159,11 +4411,11 @@ extension AntigravitySessionStore {
     ) {
         if isSubagentTarget {
             let currentSubagentWaitings = pendingSubagentWaitingSteps(for: cid)
-            let remaining = currentSubagentWaitings.filter { $0.waitingInteractionKey != targetStep.waitingInteractionKey }
-            if remaining.isEmpty {
+            let remainingSubagent = currentSubagentWaitings.filter { $0.waitingInteractionKey != targetStep.waitingInteractionKey }
+            if remainingSubagent.isEmpty {
                 pendingSubagentWaitingStepsByCascadeId.removeValue(forKey: cid)
             } else {
-                pendingSubagentWaitingStepsByCascadeId[cid] = remaining
+                pendingSubagentWaitingStepsByCascadeId[cid] = remainingSubagent
             }
             if (decision == .alwaysAllowInTurn || decision == .allowInConversation || decision == .alwaysAllow),
                let pattern = targetStep.requestedInteraction?.permission?.suggestedPersistPattern {
@@ -4173,6 +4425,7 @@ extension AntigravitySessionStore {
                     addPermissionRule(PermissionRuleEntry(list: .allow, action: ruleAction, target: pattern))
                 }
             }
+            let remaining = remainingWaitingSteps(afterResolving: targetStep, in: cid)
             if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == cid }) {
                 summaries[sumIdx].pendingWaitingSteps = remaining
                 summaries[sumIdx].blockedSubagentCount = remaining.filter(\.isSubagentWaitingStep).count
@@ -4183,6 +4436,8 @@ extension AntigravitySessionStore {
                         : "Running"
                     summaries[sumIdx].pendingInteractionTitle = nil
                 } else {
+                    summaries[sumIdx].status = .waiting
+                    summaries[sumIdx].statusSubtitle = "Waiting for approval"
                     summaries[sumIdx].pendingInteractionTitle = remaining.last.flatMap {
                         WaitingInteractionPreviewFormatter.formatPreview(step: $0)
                     }
@@ -4210,13 +4465,23 @@ extension AntigravitySessionStore {
         case .reject:
             if let idx = matchedIdx {
                 steps[idx].status = .cancelled
+                stepsByCascadeId[cid] = steps
             }
+            let remaining = remainingWaitingSteps(afterResolving: targetStep, in: cid)
             if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == cid }) {
-                summaries[sumIdx].status = .cancelled
-                summaries[sumIdx].statusSubtitle = CascadeSummary.deniedSubtitle
-                summaries[sumIdx].pendingInteractionTitle = nil
-                summaries[sumIdx].pendingWaitingSteps = []
-                summaries[sumIdx].blockedSubagentCount = 0
+                summaries[sumIdx].pendingWaitingSteps = remaining
+                summaries[sumIdx].blockedSubagentCount = remaining.filter(\.isSubagentWaitingStep).count
+                if remaining.isEmpty {
+                    summaries[sumIdx].status = .cancelled
+                    summaries[sumIdx].statusSubtitle = CascadeSummary.deniedSubtitle
+                    summaries[sumIdx].pendingInteractionTitle = nil
+                } else {
+                    summaries[sumIdx].status = .waiting
+                    summaries[sumIdx].statusSubtitle = "Waiting for approval"
+                    summaries[sumIdx].pendingInteractionTitle = remaining.last.flatMap {
+                        WaitingInteractionPreviewFormatter.formatPreview(step: $0)
+                    }
+                }
                 summaries[sumIdx].updatedAt = Date()
             }
         case .allowOnce, .allowWithFaceID, .alwaysAllowInTurn, .allowInConversation, .alwaysAllow, .allowWithModifiedCommand, .answerQuestion:
@@ -4244,7 +4509,22 @@ extension AntigravitySessionStore {
                 steps[tbIdx].taskBoundary = boundary
             }
 
-            if !isLive {
+            if matchedIdx != nil {
+                stepsByCascadeId[cid] = steps
+            }
+            let remaining = remainingWaitingSteps(afterResolving: targetStep, in: cid)
+            if !remaining.isEmpty {
+                if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == cid }) {
+                    summaries[sumIdx].status = .waiting
+                    summaries[sumIdx].statusSubtitle = "Waiting for approval"
+                    summaries[sumIdx].pendingWaitingSteps = remaining
+                    summaries[sumIdx].blockedSubagentCount = remaining.filter(\.isSubagentWaitingStep).count
+                    summaries[sumIdx].pendingInteractionTitle = remaining.last.flatMap {
+                        WaitingInteractionPreviewFormatter.formatPreview(step: $0)
+                    }
+                    summaries[sumIdx].updatedAt = Date()
+                }
+            } else if !isLive {
                 let nextStepIndex = (steps.map(\.stepIndex).max() ?? targetStep.stepIndex) + 1
                 let followUp = CascadeStep(
                     cascadeId: cid,
@@ -4258,6 +4538,7 @@ extension AntigravitySessionStore {
                     )
                 )
                 steps.append(followUp)
+                stepsByCascadeId[cid] = steps
 
                 if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == cid }) {
                     summaries[sumIdx].status = .done
@@ -4277,9 +4558,6 @@ extension AntigravitySessionStore {
                 summaries[sumIdx].blockedSubagentCount = 0
                 summaries[sumIdx].updatedAt = Date()
             }
-        }
-        if matchedIdx != nil || !isLive {
-            stepsByCascadeId[cid] = steps
         }
     }
 
@@ -5075,15 +5353,21 @@ extension AntigravitySessionStore {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty else { return }
         let slotOrder = allocateQueuedMessageSlotOrder()
-        queuedMessages.append(
-            QueuedMessageItem(
-                cascadeId: activeCascadeId,
-                text: trimmed,
-                attachments: attachments,
-                slotOrder: slotOrder
-            )
+        let itemId = UUID().uuidString
+        let item = QueuedMessageItem(
+            id: itemId,
+            cascadeId: activeCascadeId,
+            text: trimmed,
+            attachments: attachments,
+            slotOrder: slotOrder,
+            clientMessageId: "msg-queued-\(itemId)"
         )
+        queuedMessages.append(item)
         notifyUserTaskDispatched()
+        persistQueuedMessagesAsync()
+        if shouldSyncQueuedMessageToServer(for: item.cascadeId) {
+            dispatchServerQueuedMessageAsync(item)
+        }
     }
 
     /// Immediately dispatches the current composer draft using step-boundary steering
@@ -5102,8 +5386,12 @@ extension AntigravitySessionStore {
     /// pauses automatic queue draining (`editingQueuedMessageId != nil`), and loads its text
     /// into the composer while safely preserving any pre-existing composer draft.
     public func beginEditingQueuedMessage(id: String) {
-        guard let item = queuedMessages.first(where: { $0.id == id }) else { return }
+        guard queuedMessages.contains(where: { $0.id == id }) else { return }
         if editingQueuedMessageId == id { return }
+        if editingQueuedMessageId != nil {
+            cancelEditingQueuedMessage()
+        }
+        guard let refreshed = queuedMessages.first(where: { $0.id == id }) else { return }
         if editingQueuedMessageId == nil {
             preEditQueuedComposerDraft = composerDraftText
             preEditQueuedComposerAttachments = composerAttachments
@@ -5113,9 +5401,13 @@ extension AntigravitySessionStore {
         editingQueuedMessageId = id
         setPickedCommands([], onHome: false)
         withSuppressedDraftPersistence {
-            composerDraftText = item.text
-            composerAttachments = item.attachments
+            composerDraftText = refreshed.text
+            composerAttachments = refreshed.attachments
             composerWorkflowCommand = nil
+        }
+        let targetCid = refreshed.cascadeId.isEmpty ? activeCascadeId : refreshed.cascadeId
+        if !targetCid.isEmpty && shouldSyncQueuedMessageToServer(for: targetCid) {
+            withdrawServerQueueSuffixForEdit(cascadeId: targetCid, startingAtLocalId: id)
         }
     }
 
@@ -5132,13 +5424,37 @@ extension AntigravitySessionStore {
             text: (newText ?? composerDraftText).trimmingCharacters(in: .whitespacesAndNewlines)
         )
         let resolvedAttachments = attachments ?? composerAttachments
+        let existingItem = queuedMessages.first(where: { $0.id == id })
+        let targetCid = existingItem.map { $0.cascadeId.isEmpty ? activeCascadeId : $0.cascadeId } ?? activeCascadeId
+        let heldForCascade = heldForEditServerQueueIdsByCascadeId[targetCid] ?? []
         finishEditingQueuedMessageState(restoreComposer: true)
 
         if resolvedText.isEmpty && resolvedAttachments.isEmpty {
             unsendQueuedMessage(id: id)
         } else if let idx = queuedMessages.firstIndex(where: { $0.id == id }) {
+            let previous = queuedMessages[idx]
+            heldForEditServerQueueIdsByCascadeId.removeValue(forKey: targetCid)
             queuedMessages[idx].text = resolvedText
             queuedMessages[idx].attachments = resolvedAttachments
+            persistQueuedMessagesAsync()
+            let shouldSync = (heldForCascade.contains(id)
+                || !heldForCascade.isEmpty
+                || shouldSyncQueuedMessageMutationToServer(previous))
+                && shouldSyncQueuedMessageToServer(for: targetCid)
+            if shouldSync {
+                var include = heldForCascade
+                include.insert(id)
+                syncServerQueueSuffixAsync(
+                    cascadeId: targetCid,
+                    startingAtLocalId: id,
+                    includeLocalIds: include
+                )
+            }
+        } else if !heldForCascade.isEmpty {
+            heldForEditServerQueueIdsByCascadeId.removeValue(forKey: targetCid)
+            if shouldSyncQueuedMessageToServer(for: targetCid) {
+                reEnqueueHeldQueueItemsAsync(cascadeId: targetCid, heldIds: heldForCascade)
+            }
         }
 
         if hasDeferredQueueFlushWhileEditing {
@@ -5148,10 +5464,19 @@ extension AntigravitySessionStore {
     }
 
     /// Cancels an active in-place edit without changing `queuedMessages`, restores any pre-edit
-    /// composer draft, and resumes queue draining if the active turn finished while editing.
+    /// composer draft, re-enqueues any server-withheld items in their exact original order, and
+    /// resumes queue draining if the active turn finished while editing.
     public func cancelEditingQueuedMessage() {
-        guard editingQueuedMessageId != nil else { return }
+        guard let editingId = editingQueuedMessageId else { return }
+        let editingItem = queuedMessages.first(where: { $0.id == editingId })
+        let targetCid = editingItem.map { $0.cascadeId.isEmpty ? activeCascadeId : $0.cascadeId } ?? activeCascadeId
         finishEditingQueuedMessageState(restoreComposer: true)
+        if !targetCid.isEmpty,
+           let held = heldForEditServerQueueIdsByCascadeId.removeValue(forKey: targetCid),
+           !held.isEmpty,
+           shouldSyncQueuedMessageToServer(for: targetCid) {
+            reEnqueueHeldQueueItemsAsync(cascadeId: targetCid, heldIds: held)
+        }
         if hasDeferredQueueFlushWhileEditing {
             hasDeferredQueueFlushWhileEditing = false
             flushNextQueuedMessageIfIdle()
@@ -5161,6 +5486,8 @@ extension AntigravitySessionStore {
     public func updateQueuedMessage(id: String, newText: String) {
         guard let idx = queuedMessages.firstIndex(where: { $0.id == id }) else { return }
         let trimmed = newText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetCid = queuedMessages[idx].cascadeId.isEmpty ? activeCascadeId : queuedMessages[idx].cascadeId
+        let heldForCascade = heldForEditServerQueueIdsByCascadeId[targetCid] ?? []
         if editingQueuedMessageId == id {
             finishEditingQueuedMessageState(restoreComposer: true)
         }
@@ -5168,7 +5495,23 @@ extension AntigravitySessionStore {
             unsendQueuedMessage(id: id)
             return
         }
+        let previous = queuedMessages[idx]
+        heldForEditServerQueueIdsByCascadeId.removeValue(forKey: targetCid)
         queuedMessages[idx].text = newText
+        persistQueuedMessagesAsync()
+        let shouldSync = (heldForCascade.contains(id)
+            || !heldForCascade.isEmpty
+            || shouldSyncQueuedMessageMutationToServer(previous))
+            && shouldSyncQueuedMessageToServer(for: targetCid)
+        if shouldSync {
+            var include = heldForCascade
+            include.insert(id)
+            syncServerQueueSuffixAsync(
+                cascadeId: targetCid,
+                startingAtLocalId: id,
+                includeLocalIds: include
+            )
+        }
         if hasDeferredQueueFlushWhileEditing && editingQueuedMessageId == nil {
             hasDeferredQueueFlushWhileEditing = false
             flushNextQueuedMessageIfIdle()
@@ -5181,7 +5524,11 @@ extension AntigravitySessionStore {
     public func unsendQueuedMessage(id: String) {
         guard let initialIdx = queuedMessages.firstIndex(where: { $0.id == id }) else { return }
         let cascadeId = queuedMessages[initialIdx].cascadeId
-        if editingQueuedMessageId == id {
+        let targetCid = cascadeId.isEmpty ? activeCascadeId : cascadeId
+        let wasEditing = editingQueuedMessageId == id
+        let heldForCascade = heldForEditServerQueueIdsByCascadeId[targetCid] ?? []
+        let wasHeld = heldForCascade.contains(id)
+        if wasEditing {
             finishEditingQueuedMessageState(restoreComposer: true)
         }
         normalizeQueuedSlotOrdersIfNeeded(for: cascadeId)
@@ -5189,6 +5536,18 @@ extension AntigravitySessionStore {
         let slotsBefore = queuedChatSlots(for: cascadeId)
         let slotIndex = slotsBefore.firstIndex(where: { $0.itemId == id }) ?? idx
         let item = queuedMessages.remove(at: idx)
+        persistQueuedMessagesAsync()
+        if !wasHeld && shouldSyncQueuedMessageMutationToServer(item) {
+            suppressAndDeleteServerQueuedItem(item)
+        }
+        if wasEditing || wasHeld {
+            var remainingHeld = heldForCascade
+            remainingHeld.remove(id)
+            heldForEditServerQueueIdsByCascadeId.removeValue(forKey: targetCid)
+            if !remainingHeld.isEmpty && shouldSyncQueuedMessageToServer(for: targetCid) {
+                reEnqueueHeldQueueItemsAsync(cascadeId: targetCid, heldIds: remainingHeld)
+            }
+        }
         unsentQueuedTombstoneDismissTasks.removeValue(forKey: item.id)?.cancel()
         unsentQueuedMessages.removeAll { $0.id == item.id }
         unsentQueuedMessages.append(
@@ -5301,11 +5660,17 @@ extension AntigravitySessionStore {
               matchingSlots.indices.contains(destinationIndex) else {
             return
         }
-        var subset = matchingSlots.map { queuedMessages[$0] }
+        let before = matchingSlots.map { queuedMessages[$0] }
+        var subset = before
         let moved = subset.remove(at: sourceIndex)
         subset.insert(moved, at: destinationIndex)
         for (slot, item) in zip(matchingSlots, subset) {
             queuedMessages[slot] = item
+        }
+        persistQueuedMessagesAsync()
+        if before.filter({ $0.isServerBacked || inFlightServerQueueIds.contains($0.id) }).count >= 2,
+           shouldSyncQueuedMessageToServer(for: cascadeId) {
+            syncServerQueueSuffixAsync(cascadeId: cascadeId, startingAtIndex: min(sourceIndex, destinationIndex))
         }
     }
 
@@ -5334,23 +5699,61 @@ extension AntigravitySessionStore {
         for (slot, item) in zip(matchingSlots, subset) {
             queuedMessages[slot] = item
         }
+        persistQueuedMessagesAsync()
+        if subset.filter({ $0.isServerBacked || inFlightServerQueueIds.contains($0.id) }).count >= 2,
+           shouldSyncQueuedMessageToServer(for: cascadeId) {
+            syncServerQueueSuffixAsync(cascadeId: cascadeId, startingAtIndex: 0)
+        }
     }
 
     public func removeQueuedMessage(id: String) {
-        if editingQueuedMessageId == id {
+        let existing = queuedMessages.first(where: { $0.id == id })
+        let targetCid = existing.map { $0.cascadeId.isEmpty ? activeCascadeId : $0.cascadeId } ?? activeCascadeId
+        let wasEditing = editingQueuedMessageId == id
+        let heldForCascade = heldForEditServerQueueIdsByCascadeId[targetCid] ?? []
+        let wasHeld = heldForCascade.contains(id)
+        if wasEditing {
             finishEditingQueuedMessageState(restoreComposer: true)
         }
         queuedMessages.removeAll { $0.id == id }
+        persistQueuedMessagesAsync()
+        if let existing, !wasHeld && shouldSyncQueuedMessageMutationToServer(existing) {
+            suppressAndDeleteServerQueuedItem(existing)
+        }
+        if wasEditing || wasHeld {
+            var remainingHeld = heldForCascade
+            remainingHeld.remove(id)
+            heldForEditServerQueueIdsByCascadeId.removeValue(forKey: targetCid)
+            if !remainingHeld.isEmpty && shouldSyncQueuedMessageToServer(for: targetCid) {
+                reEnqueueHeldQueueItemsAsync(cascadeId: targetCid, heldIds: remainingHeld)
+            }
+        }
     }
 
     /// Moves a queued follow-up back into the composer for editing when the composer is empty
     /// (or appends on a new line if the user already has draft text, never silently discarding input).
     public func restoreQueuedMessageToComposer(id: String) {
         guard let idx = queuedMessages.firstIndex(where: { $0.id == id }) else { return }
-        if editingQueuedMessageId == id {
+        let targetCid = queuedMessages[idx].cascadeId.isEmpty ? activeCascadeId : queuedMessages[idx].cascadeId
+        let wasEditing = editingQueuedMessageId == id
+        let heldForCascade = heldForEditServerQueueIdsByCascadeId[targetCid] ?? []
+        let wasHeld = heldForCascade.contains(id)
+        if wasEditing {
             finishEditingQueuedMessageState(restoreComposer: true)
         }
         let item = queuedMessages.remove(at: idx)
+        persistQueuedMessagesAsync()
+        if !wasHeld && shouldSyncQueuedMessageMutationToServer(item) {
+            suppressAndDeleteServerQueuedItem(item)
+        }
+        if wasEditing || wasHeld {
+            var remainingHeld = heldForCascade
+            remainingHeld.remove(id)
+            heldForEditServerQueueIdsByCascadeId.removeValue(forKey: targetCid)
+            if !remainingHeld.isEmpty && shouldSyncQueuedMessageToServer(for: targetCid) {
+                reEnqueueHeldQueueItemsAsync(cascadeId: targetCid, heldIds: remainingHeld)
+            }
+        }
         let existingTrimmed = composerDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
         if existingTrimmed.isEmpty {
             composerDraftText = item.text
@@ -5372,12 +5775,21 @@ extension AntigravitySessionStore {
             finishEditingQueuedMessageState(restoreComposer: true)
         }
         let next = queuedMessages.remove(at: idx)
+        persistQueuedMessagesAsync()
         let targetCid = next.cascadeId.isEmpty ? activeCascadeId : next.cascadeId
         let stepsCountBefore = (stepsByCascadeId[targetCid] ?? []).count
         let preservedDraft = composerDraftText
         let preservedAttachments = composerAttachments
         let preservedWorkflow = composerWorkflowCommand
         let strategy: MessageDeliveryStrategy = isCascadeStreaming ? .nextInvocation : .unspecified
+        let oldServerId = next.serverMessageId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let oldClientId = next.clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let oldServerId, !oldServerId.isEmpty {
+            pendingDeletedServerQueueIds.insert(oldServerId)
+        }
+        if let oldClientId, !oldClientId.isEmpty, next.isServerBacked {
+            pendingDeletedClientQueueIds.insert(oldClientId)
+        }
         withSuppressedDraftPersistence {
             composerWorkflowCommand = nil
             composerDraftText = next.text
@@ -5386,7 +5798,7 @@ extension AntigravitySessionStore {
                 bypassStreamingQueue: true,
                 skipUpgradeWait: true,
                 deliveryStrategyOverride: strategy,
-                clientMessageIdOverride: "msg-queued-\(next.id)"
+                clientMessageIdOverride: next.clientMessageId ?? "msg-queued-\(next.id)"
             )
             composerDraftText = preservedDraft
             composerAttachments = preservedAttachments
@@ -5394,7 +5806,12 @@ extension AntigravitySessionStore {
         }
         let stepsCountAfter = (stepsByCascadeId[targetCid] ?? []).count
         if stepsCountAfter <= stepsCountBefore && !queuedMessages.contains(where: { $0.id == next.id }) {
+            if let oldServerId { pendingDeletedServerQueueIds.remove(oldServerId) }
+            if let oldClientId { pendingDeletedClientQueueIds.remove(oldClientId) }
             queuedMessages.insert(next, at: min(idx, queuedMessages.count))
+            persistQueuedMessagesAsync()
+        } else if let oldServerId, !oldServerId.isEmpty {
+            deleteServerQueuedMessageAsync(cascadeId: targetCid, serverMessageId: oldServerId)
         }
     }
 
@@ -5426,10 +5843,19 @@ extension AntigravitySessionStore {
             return
         }
         clearUnsentQueuedMessages(for: activeCascadeId)
-        guard let idx = queuedMessages.firstIndex(where: { $0.cascadeId == activeCascadeId }) else {
+        // Server-backed WHEN_IDLE items are delivered automatically by PC/Cloud when idle.
+        // Only flush purely local/offline queued items from the phone.
+        let heldForActive = heldForEditServerQueueIdsByCascadeId[activeCascadeId] ?? []
+        guard let idx = queuedMessages.firstIndex(where: {
+            $0.cascadeId == activeCascadeId
+                && !$0.isServerBacked
+                && !inFlightServerQueueIds.contains($0.id)
+                && !heldForActive.contains($0.id)
+        }) else {
             return
         }
         let next = queuedMessages.remove(at: idx)
+        persistQueuedMessagesAsync()
         let preservedDraft = composerDraftText
         let preservedAttachments = composerAttachments
         let preservedWorkflow = composerWorkflowCommand
@@ -5440,11 +5866,416 @@ extension AntigravitySessionStore {
             sendCurrentDraft(
                 bypassStreamingQueue: true,
                 skipUpgradeWait: true,
-                clientMessageIdOverride: "msg-queued-\(next.id)"
+                clientMessageIdOverride: next.clientMessageId ?? "msg-queued-\(next.id)"
             )
             composerDraftText = preservedDraft
             composerAttachments = preservedAttachments
             composerWorkflowCommand = preservedWorkflow
+        }
+    }
+
+    // MARK: - Server-Synced Queue Helpers & Persistence
+
+    internal func restorePersistedQueuedMessages(_ persisted: [QueuedMessageItem]) {
+        guard !persisted.isEmpty else { return }
+        let existingIds = Set(queuedMessages.map(\.id))
+        let existingServerIds = Set(queuedMessages.compactMap { $0.serverMessageId?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
+        let existingClientIds = Set(queuedMessages.compactMap { $0.clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
+        let toAdd = persisted.filter { item in
+            !existingIds.contains(item.id)
+                && (item.serverMessageId.map { !existingServerIds.contains($0) } ?? true)
+                && (item.clientMessageId.map { !existingClientIds.contains($0) } ?? true)
+        }
+        guard !toAdd.isEmpty else { return }
+        queuedMessages = toAdd + queuedMessages
+        if let maxOrder = queuedMessages.map(\.slotOrder).max() {
+            nextQueuedMessageSlotOrder = max(nextQueuedMessageSlotOrder, maxOrder)
+        }
+    }
+
+    private func persistQueuedMessagesAsync() {
+        guard !isVerificationMode else { return }
+        let snapshot = queuedMessages
+        let storeRef = projectionStore
+        Task.detached(priority: .utility) {
+            await storeRef.saveQueuedMessages(snapshot)
+        }
+    }
+
+    private func shouldSyncQueuedMessageToServer(for cascadeId: String) -> Bool {
+        guard !isVerificationMode,
+              !cascadeId.isEmpty,
+              !cascadeId.hasPrefix("cas-"),
+              !cascadeId.hasPrefix("cascade-new-"),
+              kmpEngine != nil,
+              isDeviceNetworkReachable,
+              !isNetworkingSuspended else {
+            return false
+        }
+        let summary = summaries.first(where: {
+            $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
+        })
+        if hasPairedBackend && !isSummaryHostOnline(summary) {
+            return false
+        }
+        return true
+    }
+
+    private func shouldSyncQueuedMessageMutationToServer(_ item: QueuedMessageItem) -> Bool {
+        (item.isServerBacked || inFlightServerQueueIds.contains(item.id))
+            && shouldSyncQueuedMessageToServer(for: item.cascadeId)
+    }
+
+    private func dispatchServerQueuedMessageAsync(_ item: QueuedMessageItem) {
+        guard let engine = kmpEngine else { return }
+        inFlightServerQueueIds.insert(item.id)
+        let cascadeId = item.cascadeId
+        let summary = summaries.first(where: {
+            $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
+        })
+        let isCloud = resolveEffectiveCloudRuntime(for: cascadeId, summary: summary)
+        let cfg = effectiveModelConfig(for: cascadeId)
+        let modelId = cfg.modelId
+        let effort = cfg.effort
+        let mode = cfg.mode
+        let persona = cfg.agentPersona
+        let cloudProjectId = summary?.cloudProjectId
+        let permissionPreset = effectivePermissionPreset(for: cascadeId, isRemoteOverride: isCloud)
+        let instanceUuid = summary?.originInstanceUuid
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.inFlightServerQueueIds.remove(item.id) }
+            do {
+                let ok = try await engine.sendQueuedFollowUpToServer(
+                    cascadeId: cascadeId,
+                    text: item.text,
+                    attachments: item.attachments,
+                    clientMessageId: item.clientMessageId,
+                    modelId: modelId,
+                    effort: effort,
+                    mode: mode,
+                    agentPersona: persona,
+                    isCloud: isCloud,
+                    cloudProjectId: cloudProjectId,
+                    permissionPreset: permissionPreset,
+                    instanceUuidOverride: instanceUuid
+                )
+                if ok {
+                    if let idx = self.queuedMessages.firstIndex(where: { $0.id == item.id }) {
+                        self.queuedMessages[idx].dispatchedToServer = true
+                        self.persistQueuedMessagesAsync()
+                    } else if let cliId = item.clientMessageId, !cliId.isEmpty {
+                        self.pendingDeletedClientQueueIds.insert(cliId)
+                    }
+                }
+            } catch {
+                if let idx = self.queuedMessages.firstIndex(where: { $0.id == item.id }) {
+                    self.queuedMessages[idx].dispatchedToServer = false
+                    self.queuedMessages[idx].serverMessageId = nil
+                    self.persistQueuedMessagesAsync()
+                }
+            }
+        }
+    }
+
+    private func suppressAndDeleteServerQueuedItem(_ item: QueuedMessageItem) {
+        let srvId = item.serverMessageId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let cliId = item.clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !srvId.isEmpty { pendingDeletedServerQueueIds.insert(srvId) }
+        if !cliId.isEmpty { pendingDeletedClientQueueIds.insert(cliId) }
+        if !srvId.isEmpty {
+            deleteServerQueuedMessageAsync(cascadeId: item.cascadeId, serverMessageId: srvId)
+        }
+    }
+
+    private func deleteServerQueuedMessageAsync(cascadeId: String, serverMessageId: String) {
+        guard let engine = kmpEngine, !cascadeId.isEmpty, !serverMessageId.isEmpty else { return }
+        let summary = summaries.first(where: {
+            $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
+        })
+        let isCloud = resolveEffectiveCloudRuntime(for: cascadeId, summary: summary)
+        let instanceUuid = summary?.originInstanceUuid
+        Task {
+            _ = try? await engine.deleteServerAgentMessage(
+                cascadeId: cascadeId,
+                messageId: serverMessageId,
+                isCloud: isCloud,
+                instanceUuidOverride: instanceUuid
+            )
+        }
+    }
+
+    /// Immediately withdraws `startingAtLocalId` and any trailing server-backed queued items from
+    /// PC / Cloud via `DeleteAgentMessage` while the user edits in place so the server cannot
+    /// prematurely consume a stale version or let later queued items jump ahead.
+    private func withdrawServerQueueSuffixForEdit(
+        cascadeId: String,
+        startingAtLocalId: String
+    ) {
+        guard let engine = kmpEngine, !cascadeId.isEmpty else { return }
+        let itemsForCascade = queuedMessages.filter { $0.cascadeId == cascadeId }
+        guard let startIdx = itemsForCascade.firstIndex(where: { $0.id == startingAtLocalId }) else { return }
+        let serverBackedSuffix = itemsForCascade[startIdx...].filter {
+            $0.isServerBacked || inFlightServerQueueIds.contains($0.id)
+        }
+        guard !serverBackedSuffix.isEmpty else { return }
+
+        var held = heldForEditServerQueueIdsByCascadeId[cascadeId] ?? []
+        var serverIdsToDelete: [String] = []
+        for entry in serverBackedSuffix {
+            held.insert(entry.id)
+            let srvId = entry.serverMessageId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let cliId = entry.clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !srvId.isEmpty {
+                pendingDeletedServerQueueIds.insert(srvId)
+                serverIdsToDelete.append(srvId)
+            }
+            if !cliId.isEmpty {
+                pendingDeletedClientQueueIds.insert(cliId)
+            }
+            if let idx = queuedMessages.firstIndex(where: { $0.id == entry.id }) {
+                queuedMessages[idx].serverMessageId = nil
+                queuedMessages[idx].dispatchedToServer = false
+            }
+        }
+        heldForEditServerQueueIdsByCascadeId[cascadeId] = held
+        persistQueuedMessagesAsync()
+        guard !serverIdsToDelete.isEmpty else { return }
+
+        let summary = summaries.first(where: {
+            $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
+        })
+        let isCloud = resolveEffectiveCloudRuntime(for: cascadeId, summary: summary)
+        let instanceUuid = summary?.originInstanceUuid
+        let previousTask = queueServerMutationTaskByCascadeId[cascadeId]
+        let task = Task { @MainActor in
+            if let previousTask {
+                await previousTask.value
+            }
+            for srvId in serverIdsToDelete {
+                _ = try? await engine.deleteServerAgentMessage(
+                    cascadeId: cascadeId,
+                    messageId: srvId,
+                    isCloud: isCloud,
+                    instanceUuidOverride: instanceUuid
+                )
+            }
+        }
+        queueServerMutationTaskByCascadeId[cascadeId] = task
+    }
+
+    private func reEnqueueHeldQueueItemsAsync(
+        cascadeId: String,
+        heldIds: Set<String>
+    ) {
+        guard !heldIds.isEmpty else { return }
+        let itemsForCascade = queuedMessages.filter { $0.cascadeId == cascadeId }
+        guard let firstHeldIdx = itemsForCascade.firstIndex(where: { heldIds.contains($0.id) }) else { return }
+        syncServerQueueSuffixAsync(
+            cascadeId: cascadeId,
+            startingAtIndex: firstHeldIdx,
+            includeLocalIds: heldIds
+        )
+    }
+
+    private func syncServerQueueSuffixAsync(
+        cascadeId: String,
+        startingAtLocalId: String? = nil,
+        startingAtIndex: Int? = nil,
+        includeLocalIds: Set<String> = []
+    ) {
+        guard let engine = kmpEngine, !cascadeId.isEmpty else { return }
+        let previousTask = queueServerMutationTaskByCascadeId[cascadeId]
+        let task = Task { @MainActor [weak self] in
+            if let previousTask {
+                await previousTask.value
+            }
+            guard let self else { return }
+            let itemsForCascade = self.queuedMessages.filter { $0.cascadeId == cascadeId }
+            let startIdx: Int? = {
+                if let startingAtLocalId {
+                    return itemsForCascade.firstIndex(where: { $0.id == startingAtLocalId })
+                }
+                return startingAtIndex
+            }()
+            guard let startIdx, startIdx >= 0, startIdx < itemsForCascade.count else { return }
+            let suffix = itemsForCascade[startIdx...].filter {
+                $0.isServerBacked || self.inFlightServerQueueIds.contains($0.id) || includeLocalIds.contains($0.id)
+            }
+            guard !suffix.isEmpty else { return }
+            let summary = self.summaries.first(where: {
+                $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
+            })
+            let isCloud = self.resolveEffectiveCloudRuntime(for: cascadeId, summary: summary)
+            let cfg = self.effectiveModelConfig(for: cascadeId)
+            let modelId = cfg.modelId
+            let effort = cfg.effort
+            let mode = cfg.mode
+            let persona = cfg.agentPersona
+            let cloudProjectId = summary?.cloudProjectId
+            let permissionPreset = self.effectivePermissionPreset(for: cascadeId, isRemoteOverride: isCloud)
+            let instanceUuid = summary?.originInstanceUuid
+
+            var oldServerIdsToDelete: [String] = []
+            for entry in suffix {
+                let oldServerId = entry.serverMessageId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let oldClientId = entry.clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let newClientId = "msg-queued-\(entry.id)-r\(Int(Date().timeIntervalSince1970 * 1000))"
+                self.inFlightServerQueueIds.insert(entry.id)
+                if !oldServerId.isEmpty {
+                    self.pendingDeletedServerQueueIds.insert(oldServerId)
+                }
+                if !oldClientId.isEmpty {
+                    self.pendingDeletedClientQueueIds.insert(oldClientId)
+                }
+                // Update local clientMessageId BEFORE awaiting the RPC so any live stream echo
+                // arriving before the unary response reconciles in place without duplicates.
+                if let idx = self.queuedMessages.firstIndex(where: { $0.id == entry.id }) {
+                    self.queuedMessages[idx].clientMessageId = newClientId
+                    self.queuedMessages[idx].serverMessageId = nil
+                    self.queuedMessages[idx].dispatchedToServer = true
+                }
+                defer { self.inFlightServerQueueIds.remove(entry.id) }
+                let ok = (try? await engine.sendQueuedFollowUpToServer(
+                    cascadeId: cascadeId,
+                    text: entry.text,
+                    attachments: entry.attachments,
+                    clientMessageId: newClientId,
+                    modelId: modelId,
+                    effort: effort,
+                    mode: mode,
+                    agentPersona: persona,
+                    isCloud: isCloud,
+                    cloudProjectId: cloudProjectId,
+                    permissionPreset: permissionPreset,
+                    instanceUuidOverride: instanceUuid
+                )) ?? false
+                if ok {
+                    if !oldServerId.isEmpty {
+                        oldServerIdsToDelete.append(oldServerId)
+                    }
+                } else if let idx = self.queuedMessages.firstIndex(where: { $0.id == entry.id }) {
+                    self.queuedMessages[idx].clientMessageId = oldClientId.isEmpty ? newClientId : oldClientId
+                    self.queuedMessages[idx].serverMessageId = oldServerId.isEmpty ? nil : oldServerId
+                    self.queuedMessages[idx].dispatchedToServer = !oldServerId.isEmpty
+                }
+            }
+            self.persistQueuedMessagesAsync()
+            for oldServerId in oldServerIdsToDelete {
+                _ = try? await engine.deleteServerAgentMessage(
+                    cascadeId: cascadeId,
+                    messageId: oldServerId,
+                    isCloud: isCloud,
+                    instanceUuidOverride: instanceUuid
+                )
+            }
+        }
+        queueServerMutationTaskByCascadeId[cascadeId] = task
+    }
+
+    internal func reconcileServerPendingQueuedMessages(
+        for cascadeId: String,
+        serverQueued: [PendingAgentMessage]
+    ) {
+        guard !cascadeId.isEmpty else { return }
+        let currentServerIds = Set(serverQueued.map { $0.id.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
+        let currentClientIds = Set(serverQueued.compactMap { $0.clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
+
+        // Clean up any server message that was deleted locally while its initial WHEN_IDLE send was in-flight.
+        for srv in serverQueued {
+            let srvId = srv.id.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cliId = srv.clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !srvId.isEmpty && !cliId.isEmpty && pendingDeletedClientQueueIds.contains(cliId) && !pendingDeletedServerQueueIds.contains(srvId) {
+                pendingDeletedServerQueueIds.insert(srvId)
+                deleteServerQueuedMessageAsync(cascadeId: cascadeId, serverMessageId: srvId)
+            }
+        }
+
+        pendingDeletedServerQueueIds = pendingDeletedServerQueueIds.intersection(currentServerIds)
+        pendingDeletedClientQueueIds = pendingDeletedClientQueueIds.intersection(currentClientIds)
+
+        let filteredServer = serverQueued.filter { srv in
+            let srvId = srv.id.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cliId = srv.clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return (srvId.isEmpty || !pendingDeletedServerQueueIds.contains(srvId))
+                && (cliId.isEmpty || !pendingDeletedClientQueueIds.contains(cliId))
+        }
+
+        let otherCascadeItems = queuedMessages.filter { $0.cascadeId != cascadeId }
+        var availableLocal = queuedMessages.filter { $0.cascadeId == cascadeId }
+        let editingId = editingQueuedMessageId
+        var reconciledServerItems: [QueuedMessageItem] = []
+
+        func takeMatchingLocal(for srv: PendingAgentMessage) -> QueuedMessageItem? {
+            let srvId = srv.id.trimmingCharacters(in: .whitespacesAndNewlines)
+            let srvClientId = srv.clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !srvId.isEmpty, let idx = availableLocal.firstIndex(where: { $0.serverMessageId == srvId }) {
+                return availableLocal.remove(at: idx)
+            }
+            if !srvClientId.isEmpty, let idx = availableLocal.firstIndex(where: { $0.clientMessageId == srvClientId }) {
+                return availableLocal.remove(at: idx)
+            }
+            let normText = srv.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let idx = availableLocal.firstIndex(where: { local in
+                (local.dispatchedToServer || inFlightServerQueueIds.contains(local.id))
+                    && (local.serverMessageId?.isEmpty ?? true)
+                    && local.text.trimmingCharacters(in: .whitespacesAndNewlines) == normText
+            }) {
+                return availableLocal.remove(at: idx)
+            }
+            return nil
+        }
+
+        for srv in filteredServer {
+            let srvId = srv.id.trimmingCharacters(in: .whitespacesAndNewlines)
+            let srvClientId = srv.clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if var matched = takeMatchingLocal(for: srv) {
+                let preserveDraft = matched.id == editingId
+                if !preserveDraft && !srv.text.isEmpty {
+                    matched.text = srv.text
+                }
+                if !preserveDraft && matched.attachments.isEmpty && !srv.attachments.isEmpty {
+                    matched.attachments = srv.attachments
+                }
+                matched.serverMessageId = srvId.isEmpty ? matched.serverMessageId : srvId
+                matched.clientMessageId = (srvClientId?.isEmpty == false) ? srvClientId : matched.clientMessageId
+                matched.dispatchedToServer = true
+                reconciledServerItems.append(matched)
+            } else {
+                let slotOrder = allocateQueuedMessageSlotOrder()
+                let stableId = !srvId.isEmpty ? "srv-queued-\(srvId)" : "srv-queued-\(srvClientId ?? UUID().uuidString)"
+                reconciledServerItems.append(
+                    QueuedMessageItem(
+                        id: stableId,
+                        cascadeId: cascadeId,
+                        text: srv.text,
+                        attachments: srv.attachments,
+                        createdAt: srv.createdAt.timeIntervalSince1970 > 0 ? srv.createdAt : Date(),
+                        slotOrder: slotOrder,
+                        serverMessageId: srvId.isEmpty ? nil : srvId,
+                        clientMessageId: srvClientId,
+                        dispatchedToServer: true
+                    )
+                )
+            }
+        }
+
+        let heldIds = heldForEditServerQueueIdsByCascadeId[cascadeId] ?? []
+        let retainedLocal = availableLocal.filter { local in
+            local.id == editingId
+                || inFlightServerQueueIds.contains(local.id)
+                || heldIds.contains(local.id)
+                || !local.isServerBacked
+        }
+
+        let nextAll = otherCascadeItems + reconciledServerItems + retainedLocal
+        if nextAll != queuedMessages {
+            queuedMessages = nextAll
+            if let editingId, !nextAll.contains(where: { $0.id == editingId }) {
+                finishEditingQueuedMessageState(restoreComposer: true)
+            }
+            timelineInteractionRevision &+= 1
+            persistQueuedMessagesAsync()
         }
     }
 

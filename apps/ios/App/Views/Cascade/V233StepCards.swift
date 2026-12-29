@@ -1436,68 +1436,6 @@ internal struct ApprovalScrollableCodeBox: View {
     }
 }
 
-// MARK: - Inline Generic Interaction Card
-
-internal struct InlineGenericInteractionCardView: View {
-    @Bindable var store: AntigravitySessionStore
-    let step: CascadeStep
-    let interaction: RequestedInteraction
-
-    private var lang: AppLanguage { store.appearancePreferences.language }
-
-    var body: some View {
-        PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
-                    Text(
-                        interaction.kind == .askQuestion
-                            ? lang.t("Question pending", "待回答问题")
-                            : PocketIonConversationState.needsYou.word(lang) ?? ""
-                    )
-                    .pocketIonFont(.headline, maxPointSize: 19)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-
-                    let subtitle = interaction.askQuestion?.question
-                        ?? interaction.filePermission?.absolutePathUri
-                        ?? interaction.permission?.target
-                        ?? lang.t("An action in the project", "项目中的操作")
-                    Text(subtitle)
-                        .pocketIonFont(interaction.kind == .askQuestion ? .footnote : .monoRegular, maxPointSize: 15)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                if interaction.askQuestion != nil {
-                    PocketIonCapsuleButton(
-                        lang.t("Review & Answer", "查看并回答"),
-                        role: .prominent,
-                        size: .regular,
-                        isFullWidth: true
-                    ) {
-                        store.presentedSheet = .askQuestion(stepIndex: step.stepIndex)
-                    }
-                } else {
-                    PocketIonApprovalActionPair(
-                        denyTitle: PocketIonWords.deny(lang),
-                        allowTitle: PocketIonWords.allow(lang),
-                        allowSystemImage: nil,
-                        denyWidth: 104,
-                        denyRole: .secondary,
-                        buttonSize: .compact,
-                        onDeny: {
-                            store.resolveWaitingStep(stepIndex: step.stepIndex, decision: .reject, stepOverride: step)
-                        },
-                        onAllow: {
-                            store.resolveWaitingStep(stepIndex: step.stepIndex, decision: .allowOnce, stepOverride: step)
-                        }
-                    )
-                }
-            }
-            .padding(PocketIonSpacing.s16)
-        }
-    }
-}
-
 // MARK: - Referenced Artifact / File Pills (Board 078 MIT File Icons)
 
 internal struct ReferencedFilePillsRow: View {

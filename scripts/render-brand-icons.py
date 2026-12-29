@@ -843,11 +843,6 @@ def generate_apple_swift_brand_mark(mono_svg_path: Path, spec: dict[str, Any]) -
 
     # Core-only mark (elements tagged data-role="core", fallback to full shapes if untagged)
     core_shapes = [s for s in shapes if s.role == "core"] or shapes
-    cx0, cy0, cx1, cy1 = compute_shapes_bbox(core_shapes)
-    c_span = max(1.0, max(cx1 - cx0, cy1 - cy0))
-    c_ox = (cx0 + cx1) / 2.0 - c_span / 2.0
-    c_oy = (cy0 + cy1) / 2.0 - c_span / 2.0
-    core_layers = _emit_swift_path_statements(core_shapes, c_ox, c_oy, c_span, min_line_width=1.25)
 
     # Optional status dot inside the top-right ring opening (Board 003 Complication / conversation badge)
     mark_cfg = spec.get("mark", {})
@@ -1040,25 +1035,6 @@ public struct AntigravityBrandMark: View {{
                     .frame(width: size * {dot_nd:.5f}, height: size * {dot_nd:.5f})
                     .position(x: size * {dot_nx:.5f}, y: size * {dot_ny:.5f})
             }}
-        }}
-        .frame(width: size, height: size)
-    }}
-}}
-
-/// Ultra-compact inner core glyph (`data-role="core"` in `assets/brand/app-icon-monochrome.svg`)
-/// for tiny 9–14pt slots such as inside Dynamic Island's determinate progress ring.
-public struct AntigravityBrandCoreGlyph: View {{
-    public let tint: Color
-    public let size: CGFloat
-
-    public init(tint: Color, size: CGFloat) {{
-        self.tint = tint
-        self.size = size
-    }}
-
-    public var body: some View {{
-        ZStack {{
-{chr(10).join(core_layers)}
         }}
         .frame(width: size, height: size)
     }}

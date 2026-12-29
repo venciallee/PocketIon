@@ -2503,6 +2503,91 @@ final class KmpEnginePortTests: XCTestCase {
         store.suspendNetworkingForBackground()
     }
 
+    @MainActor
+    func testUnverifiedProbeDoesNotFlashOfflineCloudRelayHostOnline() {
+        let hostUuid = "uuid-ios-unverified-recovery"
+        let hostName = "Demo-Mac"
+        let host = RemoteHostInstance(
+            instanceId: hostUuid,
+            hostname: hostName,
+            version: "2.42.0",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/\(hostUuid)")!,
+            isOnline: false,
+            latencyMs: 0
+        )
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ag-unverified-recovery-\(UUID().uuidString)", isDirectory: true)
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: LocalProjectionStore(storageDirectory: tempDir),
+            secretStore: InMemorySecretStore(),
+            preferencesStore: InMemoryPreferencesStore()
+        )
+        store.activeHost = host
+        store.hosts = [host]
+        store.isLiveBackendConnected = false
+        store.isCloudOnline = true
+
+        let staleConnected = RelayInstanceInfo(uuid: hostUuid, name: hostName, version: "2.42.0", status: .connected)
+        // 1. Unverified probe (ListInstances CONNECTED without live E2E proof) must not flash offline host online.
+        store.applyRelayProbeMetadata(
+            HostReachabilityProbeResult(
+                latencyMs: 253,
+                availableRelayInstances: [staleConnected],
+                activeRelayInstance: staleConnected,
+                relayTopologyChanged: false,
+                relayMetadataChanged: false,
+                isSelectedHostOnline: true,
+                isCloudReachable: true,
+                controlPlaneRttMs: 253,
+                targetVerified: false,
+                targetVerificationSource: "unverified"
+            ),
+            allowCrossHostFallback: false
+        )
+        XCTAssertFalse(store.isLiveBackendConnected, "Unverified probe must not mark offline host connected")
+        XCTAssertFalse(store.activeHost.isOnline, "Unverified probe must keep activeHost offline")
+
+        // 2. Stale fresh_evidence reuse must also not recover an already-offline host.
+        store.applyRelayProbeMetadata(
+            HostReachabilityProbeResult(
+                latencyMs: 220,
+                availableRelayInstances: [staleConnected],
+                activeRelayInstance: staleConnected,
+                relayTopologyChanged: false,
+                relayMetadataChanged: false,
+                isSelectedHostOnline: true,
+                isCloudReachable: true,
+                controlPlaneRttMs: 220,
+                targetVerified: true,
+                targetVerificationSource: "fresh_evidence"
+            ),
+            allowCrossHostFallback: false
+        )
+        XCTAssertFalse(store.isLiveBackendConnected, "Stale fresh_evidence must not recover an offline host")
+        XCTAssertFalse(store.activeHost.isOnline)
+
+        // 3. Genuine live E2E probe recovers the host cleanly.
+        store.applyRelayProbeMetadata(
+            HostReachabilityProbeResult(
+                latencyMs: 310,
+                availableRelayInstances: [staleConnected],
+                activeRelayInstance: staleConnected,
+                relayTopologyChanged: true,
+                relayMetadataChanged: false,
+                isSelectedHostOnline: true,
+                isCloudReachable: true,
+                controlPlaneRttMs: 210,
+                targetLatencyMs: 310,
+                targetVerified: true,
+                targetVerificationSource: "target_rpc:GetWorkspaceInfos"
+            ),
+            allowCrossHostFallback: false
+        )
+        XCTAssertTrue(store.isLiveBackendConnected, "Verified E2E probe must recover the host")
+        XCTAssertTrue(store.activeHost.isOnline)
+    }
+
     /// Regression: `reconcileSelectedHostScopeWithHosts` migrates an offline old UUID in `hosts` to a
     /// rotated online same-host-family Relay instance, and `switchActiveHost` preserves Keychain sessionCookie.
     @MainActor

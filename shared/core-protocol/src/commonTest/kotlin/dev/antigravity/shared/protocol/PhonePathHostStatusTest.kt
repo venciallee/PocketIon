@@ -221,6 +221,37 @@ class PhonePathHostStatusTest {
         )
     }
 
+    @Test
+    fun `an offline or circuit-open host does not recover from stale list when e2e probe times out`() = runTest {
+        withContext(Dispatchers.Default) {
+            val arbiter = SmartHeartbeatCoordinator()
+            val relay = Relay().apply { isOtherHostAnswering = true }
+            relay.client.heartbeatArbiter = arbiter
+            relay.client.enablePathGuard = true
+            relay.client.resolveCloudRelayInstance()
+
+            // Simulate host marked offline / circuit-open in the arbiter while cachedRelayInstances still lists CONNECTED.
+            arbiter.markTargetOffline(hostId)
+            arbiter.recordTargetFailure(
+                hostId = hostId,
+                isStrongAnomaly = true,
+                isConfirmedUnregistered = true,
+                isConfirmedTunnelFailure = true,
+            )
+            assertTrue(arbiter.isHostOfflineOrCircuitOpen(hostId))
+            assertTrue(arbiter.shouldBypassFreshEvidenceReuse(hostId))
+
+            val probe = relay.client.probeHostReachability(
+                allowCrossHostFallback = false,
+                verifyEndToEnd = true,
+                totalBudgetMs = PROBE_BUDGET_MS,
+                requireVerifiedRecovery = true,
+            )
+            assertFalse(probe.isSelectedHostOnline, "Stale ListInstances CONNECTED must not recover an offline/circuit-open host when E2E probe times out")
+            assertFalse(probe.targetVerified)
+        }
+    }
+
     private companion object {
         const val CASCADE_ID = "demo-path-chat"
         const val PAGE_STEPS = 4

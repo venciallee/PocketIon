@@ -1,13 +1,11 @@
 package dev.antigravity.android.core.ui.components
 
-import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -28,7 +26,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -37,26 +34,6 @@ import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.shared.model.UeConversationState
 import dev.antigravity.shared.model.UeSpec
-
-/**
- * Shared monochrome brand glyph rendered from the single-source-of-truth `ic_stat_brand`
- * vector drawable (used in notifications, Live Updates cards, and compact badges).
- */
-@Composable
-fun AntigravityBrandStatusGlyph(
-    @DrawableRes iconResId: Int,
-    tint: Color,
-    size: Dp,
-    modifier: Modifier = Modifier,
-    contentDescription: String? = null,
-) {
-    Icon(
-        painter = painterResource(id = iconResId),
-        contentDescription = contentDescription,
-        tint = tint,
-        modifier = modifier.size(size),
-    )
-}
 
 /** The dot in the gap of the mark's ring. It says what waits for you; the ring is the same in every state. */
 enum class PocketIonBrandMarkStatus {

@@ -183,12 +183,13 @@ public struct WatchHoldToConfirmButton: View {
 /// Deny: glass, as high as Hold to allow. `onDeny` says whether the answer has arrived.
 struct WatchDenyButton: View {
     @Environment(\.watchLanguage) private var language
-    let isFullWidth: Bool
     let isSending: Bool
     let isEnabled: Bool
     let action: () -> Void
 
-    private static var width: CGFloat { 60 }
+    private static var width: CGFloat {
+        WatchTypography.screenWidth < WatchPillMetrics.shortWordsBelow ? 50 : 60
+    }
 
     var body: some View {
         Button(action: action) {
@@ -200,8 +201,7 @@ struct WatchDenyButton: View {
                     .minimumScaleFactor(WatchTypography.shrink)
             }
             .padding(.horizontal, WatchMetrics.pair)
-            .frame(maxWidth: isFullWidth ? .infinity : nil)
-            .frame(width: isFullWidth ? nil : Self.width, height: WatchMetrics.button)
+            .frame(width: Self.width, height: WatchMetrics.button)
             .background(WatchGlassCapsuleBackground())
             .opacity(isEnabled ? 1 : WatchHoldToConfirmButton.dimmed)
         }
@@ -213,74 +213,92 @@ struct WatchDenyButton: View {
     }
 }
 
-/// In place of Hold to allow while any part of the way from the Watch to the computer is broken: why, and a lock.
+/// On iPhone: white primary capsule beside Deny when the Watch can't show everything to allow.
+/// Loses its phone sign first when the words need the room, then takes `onIPhoneShort`.
+struct WatchOnIPhoneButton: View {
+    @Environment(\.watchLanguage) private var language
+    let isEnabled: Bool
+    var accessibilityId: String = "watch.approval.openOnPhone"
+    let action: () -> Void
+
+    private var title: String { PocketIonWords.onIPhone(language) }
+    private var shortTitle: String { PocketIonWords.onIPhoneShort(language) }
+
+    var body: some View {
+        Button(action: action) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    Image(systemName: "iphone")
+                        .watchSign(13)
+                        .accessibilityHidden(true)
+                    Text(title)
+                        .watchFont(.act, weight: .semibold)
+                        .lineLimit(1)
+                }
+                .fixedSize(horizontal: true, vertical: false)
+
+                Text(title)
+                    .watchFont(.act, weight: .semibold)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+
+                Text(shortTitle)
+                    .watchFont(.act, weight: .semibold)
+                    .lineLimit(1)
+                    .watchShrinkingName(toNormalSize: true)
+            }
+            .foregroundStyle(WatchTheme.v2InkOnPrimaryCTA)
+            .padding(.horizontal, WatchMetrics.pair)
+            .frame(maxWidth: .infinity)
+            .frame(height: WatchMetrics.button)
+            .background(Capsule().fill(WatchTheme.ink))
+            .opacity(isEnabled ? 1 : WatchHoldToConfirmButton.dimmed)
+        }
+        .buttonStyle(WatchTactileButtonStyle())
+        .disabled(!isEnabled)
+        .watchPrimaryDoubleTap(enabled: isEnabled)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier(accessibilityId)
+    }
+}
+
+/// In place of the approval buttons while any part of the way from the Watch to the computer is broken:
+/// one grey capsule over the whole width, sign in coral, words soft, nothing to press.
 public struct WatchLockedApprovalDock: View {
     @Environment(\.watchLanguage) private var language
     private let linkState: WatchLinkState
-    private let title: String?
-    private let isTight: Bool
-    private let accessibilityId: String
 
-    public init(
-        linkState: WatchLinkState,
-        buttonTitle: String? = nil,
-        isTight: Bool = false,
-        accessibilityId: String = "watch.approval.allow"
-    ) {
+    public init(linkState: WatchLinkState) {
         self.linkState = linkState
-        self.title = buttonTitle
-        self.isTight = isTight
-        self.accessibilityId = accessibilityId
     }
 
-    private var reason: String {
+    private var caption: String {
+        linkState.dockWords(language) ?? PocketIonWords.noIPhone(language)
+    }
+
+    private var spokenReason: String {
         linkState.blockedWords(language) ?? PocketIonWords.needsIPhoneToApprove(language)
     }
 
-    private var buttonTitle: String { title ?? PocketIonWords.holdToAllow(language) }
-
-    private static var tightGap: CGFloat { WatchTypography.isCompactWatch ? 2 : WatchMetrics.pair }
-    private static var tightHeight: CGFloat { WatchTypography.isCompactWatch ? 26 : WatchMetrics.control }
-
     public var body: some View {
-        VStack(spacing: isTight ? Self.tightGap : WatchMetrics.sibling) {
-            HStack(spacing: 6) {
-                Image(systemName: linkState.approvalBlockedSymbolName)
-                    .watchSign(11)
-                    .foregroundStyle(WatchTheme.coral)
-                Text(reason)
-                    .watchFont(.glance, weight: .semibold)
-                    .foregroundStyle(WatchTheme.soft)
-                    .lineLimit(3)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(reason)
-            .accessibilityAddTraits(.isStaticText)
-            .accessibilityIdentifier("watch.approval.blockedReason")
-
-            HStack(spacing: 7) {
-                Image(systemName: "lock.fill")
-                    .watchSign(11)
-                Text(buttonTitle)
-                    .watchFont(.act, weight: .semibold)
-                    .lineLimit(1)
-            }
-            .foregroundStyle(WatchTheme.soft)
-            .frame(maxWidth: .infinity)
-            // Nobody has to hit it, so it may be lower where the command needs the room.
-            .frame(height: isTight ? Self.tightHeight : WatchMetrics.button)
-            .background(
-                Capsule()
-                    .fill(WatchTheme.locked)
-            )
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(buttonTitle), \(reason)")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier(accessibilityId)
-            .disabled(true)
+        HStack(spacing: 7) {
+            Image(systemName: linkState.approvalBlockedSymbolName)
+                .watchSign(13)
+                .foregroundStyle(WatchTheme.coral)
+                .accessibilityHidden(true)
+            Text(caption)
+                .watchFont(.act, weight: .semibold)
+                .foregroundStyle(WatchTheme.soft)
+                .lineLimit(1)
+                .minimumScaleFactor(WatchTypography.shrink)
         }
+        .padding(.horizontal, WatchMetrics.padding)
+        .frame(maxWidth: .infinity)
+        .frame(height: WatchMetrics.button)
+        .background(Capsule().fill(WatchTheme.locked))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spokenReason)
+        .accessibilityAddTraits(.isStaticText)
+        .accessibilityIdentifier("watch.approval.blockedReason")
     }
 }

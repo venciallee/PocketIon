@@ -26,6 +26,7 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.isPresented) private var isPresented
     @Environment(\.pocketIonSheetPlace) private var place
+    @Environment(\.pocketIonSheetPop) private var sheetPop
 
     private let kind: PocketIonSheetKind
     private let header: PocketIonSheetHeader
@@ -344,6 +345,10 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
     private func leave(by wayOut: PocketIonSheetWayOut? = nil) {
         if let action = wayOut?.action {
             action()
+            return
+        }
+        if wayOut?.kind == .back, let sheetPop {
+            sheetPop()
             return
         }
         if wayOut?.kind != .back { onClose?() }

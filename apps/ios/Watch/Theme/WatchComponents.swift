@@ -737,56 +737,6 @@ public struct WatchQuietLink: View {
     }
 }
 
-/// Compact tinted capsule status badge built strictly on `WatchIconTone` (part of `WatchWords`).
-public struct WatchStatusPill: View {
-    public let text: String
-    public var tone: WatchIconTone
-    public var systemName: String?
-    public var showsDot: Bool
-    public var accessibilityId: String?
-
-    public init(
-        _ text: String,
-        tone: WatchIconTone = .neutral,
-        systemName: String? = nil,
-        showsDot: Bool = false,
-        accessibilityId: String? = nil
-    ) {
-        self.text = text
-        self.tone = tone
-        self.systemName = systemName
-        self.showsDot = showsDot
-        self.accessibilityId = accessibilityId
-    }
-
-    public var body: some View {
-        HStack(spacing: WatchMetrics.pair) {
-            if showsDot {
-                WatchStatusDot(color: tone.color)
-            } else if let systemName {
-                Image(systemName: systemName)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(tone.color)
-            }
-            Text(text)
-                .watchFont(.glance, weight: .semibold)
-                .foregroundStyle(tone.color)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, WatchMetrics.shapeEdge)
-        .padding(.vertical, WatchMetrics.pair)
-        .background(
-            Capsule()
-                .fill(tone.tileFill)
-                .overlay(
-                    Capsule()
-                        .strokeBorder(tone.tileBorder, lineWidth: 0.75)
-                )
-        )
-        .accessibilityIdentifier(accessibilityId ?? "watch.statusPill.\(text)")
-    }
-}
-
 // MARK: - Part 5 · WatchButton (White Capsule, 40 pt Tall, act Semibold)
 
 /// Canonical Watch v4 primary button: white capsule (`WatchTheme.ink`), `40 pt` tall, `act` semibold.
@@ -923,6 +873,7 @@ public extension WatchAsk where Extra == EmptyView {
 /// Monospaced command well (`mono`, corner `12`, `platter` fill).
 public struct WatchCodeWell: View {
     public let text: String
+    public var moreLines: String?
     public var lineLimit: Int?
     public var verticalPadding: CGFloat
     public var lineSpacing: CGFloat
@@ -930,20 +881,29 @@ public struct WatchCodeWell: View {
 
     public init(
         _ text: String,
+        moreLines: String? = nil,
         lineLimit: Int? = 4,
         verticalPadding: CGFloat = WatchMetrics.sibling,
         lineSpacing: CGFloat = 2,
         accessibilityId: String? = nil
     ) {
         self.text = text
+        self.moreLines = moreLines
         self.lineLimit = lineLimit
         self.verticalPadding = verticalPadding
         self.lineSpacing = lineSpacing
         self.accessibilityId = accessibilityId
     }
 
+    private var renderedText: Text {
+        if let moreLines {
+            return Text(text) + Text("\n\(moreLines)").foregroundStyle(WatchTheme.soft)
+        }
+        return Text(text)
+    }
+
     public var body: some View {
-        Text(text)
+        renderedText
             .watchFont(.mono)
             .foregroundStyle(WatchTheme.ink)
             .lineSpacing(lineSpacing)

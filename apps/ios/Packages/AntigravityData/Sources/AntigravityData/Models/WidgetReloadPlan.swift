@@ -69,3 +69,81 @@ public struct WidgetReloadPlan: Equatable, Sendable {
         return next
     }
 }
+
+/// Serializes persistence work off the main thread while collapsing rapid bursts into the latest value.
+///
+/// If several updates arrive while a filesystem write is blocked on `openat`/`fsync`/`renameat`,
+/// intermediate values are dropped and only the newest value is written next, while `flag` (such as
+/// whether a WidgetKit timeline reload is due) is OR-combined so no reload request is lost.
+public final class LatestWinsAsyncWriter<Value: Sendable>: @unchecked Sendable {
+    private let queue: DispatchQueue
+    private let lock = NSLock()
+    private var pendingValue: Value?
+    private var pendingFlag: Bool = false
+    private var isDraining: Bool = false
+    private var drainWaiters: [CheckedContinuation<Void, Never>] = []
+    private let write: @Sendable (Value, Bool) -> Void
+
+    public init(
+        label: String,
+        qos: DispatchQoS = .utility,
+        write: @escaping @Sendable (Value, Bool) -> Void
+    ) {
+        self.queue = DispatchQueue(label: label, qos: qos)
+        self.write = write
+    }
+
+    /// Enqueues `value` for off-main execution without blocking the caller.
+    public func enqueue(_ value: Value, flag: Bool = false) {
+        lock.lock()
+        pendingValue = value
+        pendingFlag = pendingFlag || flag
+        let shouldStart = !isDraining
+        if shouldStart {
+            isDraining = true
+        }
+        lock.unlock()
+
+        if shouldStart {
+            queue.async { [weak self] in
+                self?.drain()
+            }
+        }
+    }
+
+    /// Suspends until all currently queued and in-flight writes have finished.
+    public func drainAll() async {
+        await withCheckedContinuation { continuation in
+            lock.lock()
+            if !isDraining && pendingValue == nil {
+                lock.unlock()
+                continuation.resume()
+                return
+            }
+            drainWaiters.append(continuation)
+            lock.unlock()
+        }
+    }
+
+    private func drain() {
+        while true {
+            lock.lock()
+            guard let nextValue = pendingValue else {
+                isDraining = false
+                let waiters = drainWaiters
+                drainWaiters.removeAll()
+                lock.unlock()
+                for waiter in waiters {
+                    waiter.resume()
+                }
+                return
+            }
+            let nextFlag = pendingFlag
+            pendingValue = nil
+            pendingFlag = false
+            lock.unlock()
+
+            write(nextValue, nextFlag)
+        }
+    }
+}

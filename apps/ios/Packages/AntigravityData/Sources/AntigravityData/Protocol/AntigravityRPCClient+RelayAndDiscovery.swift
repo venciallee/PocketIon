@@ -1653,6 +1653,8 @@ extension AntigravityRPCClient {
             }()
             var definitelyFailedUuids = Set<String>()
             var transientFailedOnlineCandidates = Set<String>()
+            var liveVerifiedUuids = Set<String>()
+            var unverifiedProbeUuids = Set<String>()
             if !instancesToVerify.isEmpty && remainingProbeBudgetSeconds() > 0 {
                 let activeCandidateUuid: String? = {
                     if let prevActiveUuid, instancesToVerify.contains(where: { $0.uuid == prevActiveUuid }) {
@@ -1947,6 +1949,7 @@ extension AntigravityRPCClient {
                     switch outcome {
                     case .alive:
                         consecutiveTransientProbeFailuresByUuid.removeValue(forKey: uuid)
+                        liveVerifiedUuids.insert(uuid)
                     case .definitelyOffline:
                         consecutiveTransientProbeFailuresByUuid.removeValue(forKey: uuid)
                         if !preserveLiveCacheOnOffline || !prevReachableIds.contains(uuid) {
@@ -1954,7 +1957,9 @@ extension AntigravityRPCClient {
                         }
                         failedUuids.insert(uuid)
                         definitelyFailedUuids.insert(uuid)
+                        unverifiedProbeUuids.insert(uuid)
                     case .transientFailure:
+                        unverifiedProbeUuids.insert(uuid)
                         if prevDisconnectedIds.contains(uuid) {
                             failedUuids.insert(uuid)
                         } else if verifyEndToEnd && !knownLiveIds.contains(uuid) {
@@ -2130,11 +2135,25 @@ extension AntigravityRPCClient {
                 return nil
             }()
 
+            let verificationStatus: (String) -> (Bool, String?) = { uuid in
+                if liveVerifiedUuids.contains(uuid) {
+                    return (true, "target_rpc:GetWorkspaceInfos")
+                }
+                if unverifiedProbeUuids.contains(uuid) {
+                    return (false, "unverified")
+                }
+                if recentlyVerifiedIds.contains(uuid) {
+                    return (true, "fresh_evidence")
+                }
+                return (false, "unverified")
+            }
+
             if let chosen = onlineTargetMatch {
                 self.resolvedInstanceUuid = chosen.uuid
                 let newReachableIds = Set(reachable.map(\.uuid))
                 let topologyChanged = (newReachableIds != prevReachableIds) || (chosen.uuid != prevActiveUuid)
                 let elapsedMs = max(1, Int(Date().timeIntervalSince(start) * 1000.0))
+                let (chosenVerified, chosenSource) = verificationStatus(chosen.uuid)
                 return HostReachabilityProbeResult(
                     latencyMs: elapsedMs,
                     availableRelayInstances: instances,
@@ -2142,7 +2161,9 @@ extension AntigravityRPCClient {
                     relayTopologyChanged: topologyChanged,
                     relayMetadataChanged: metadataChanged,
                     isSelectedHostOnline: true,
-                    isCloudReachable: true
+                    isCloudReachable: true,
+                    targetVerified: chosenVerified,
+                    targetVerificationSource: chosenSource
                 )
             }
 
@@ -2152,6 +2173,7 @@ extension AntigravityRPCClient {
                 let newReachableIds = Set(reachable.map(\.uuid))
                 let topologyChanged = (newReachableIds != prevReachableIds) || (chosen.uuid != prevActiveUuid)
                 let elapsedMs = max(1, Int(Date().timeIntervalSince(start) * 1000.0))
+                let (chosenVerified, chosenSource) = verificationStatus(chosen.uuid)
                 return HostReachabilityProbeResult(
                     latencyMs: elapsedMs,
                     availableRelayInstances: instances,
@@ -2159,7 +2181,9 @@ extension AntigravityRPCClient {
                     relayTopologyChanged: topologyChanged,
                     relayMetadataChanged: metadataChanged,
                     isSelectedHostOnline: true,
-                    isCloudReachable: true
+                    isCloudReachable: true,
+                    targetVerified: chosenVerified,
+                    targetVerificationSource: chosenSource
                 )
             }
 

@@ -9,6 +9,7 @@ import dev.antigravity.shared.model.CascadeExecutionMode
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CodeActionPayload
+import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.ContextScopeKind
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
@@ -18,6 +19,8 @@ import dev.antigravity.shared.model.ErrorMessagePayload
 import dev.antigravity.shared.model.ExecuteUrlInteractionSpec
 import dev.antigravity.shared.model.FilePermissionInteractionSpec
 import dev.antigravity.shared.model.McpToolCallPayload
+import dev.antigravity.shared.model.MessageDeliveryStrategy
+import dev.antigravity.shared.model.PendingAgentMessage
 import dev.antigravity.shared.model.PermissionInteractionSpec
 import dev.antigravity.shared.model.PersistSuggestionType
 import dev.antigravity.shared.model.PlannerResponsePayload
@@ -272,6 +275,10 @@ public object ProtobufStepCodec {
         public val mainWaitingSteps: List<CascadeStep> = emptyList(),
         public val subtrajectoryWaitingStepsByKey: Map<String, List<CascadeStep>> = emptyMap(),
         public val hasSubtrajectoryUpdates: Boolean = false,
+        public val pendingAgentMessages: List<PendingAgentMessage> = emptyList(),
+        public val pendingAgentMessagesIndices: List<Int> = emptyList(),
+        public val pendingAgentMessagesTotalLength: Int? = null,
+        public val hasPendingAgentMessagesUpdate: Boolean = false,
     )
 
     public data class DecodedAgentStateUpdate(
@@ -284,6 +291,10 @@ public object ProtobufStepCodec {
         public val mainWaitingSteps: List<CascadeStep> = emptyList(),
         public val subtrajectoryWaitingStepsByKey: Map<String, List<CascadeStep>> = emptyMap(),
         public val hasSubtrajectoryUpdates: Boolean = false,
+        public val pendingAgentMessages: List<PendingAgentMessage> = emptyList(),
+        public val pendingAgentMessagesIndices: List<Int> = emptyList(),
+        public val pendingAgentMessagesTotalLength: Int? = null,
+        public val hasPendingAgentMessagesUpdate: Boolean = false,
     )
 
     /**
@@ -347,6 +358,10 @@ public object ProtobufStepCodec {
         var mainWaitingSteps: List<CascadeStep> = emptyList()
         val subtrajWaitingByKey = linkedMapOf<String, List<CascadeStep>>()
         var hasSubtrajectoryUpdates = false
+        var pendingAgentMessages: List<PendingAgentMessage> = emptyList()
+        var pendingAgentMessagesIndices: List<Int> = emptyList()
+        var pendingAgentMessagesTotalLength: Int? = null
+        var hasPendingAgentMessagesUpdate = false
 
         while (cursor.offset < data.size) {
             val tag = readVarint(data, cursor) ?: break
@@ -371,6 +386,12 @@ public object ProtobufStepCodec {
                     if (parsed.hasSubtrajectoryUpdates) {
                         hasSubtrajectoryUpdates = true
                         subtrajWaitingByKey.putAll(parsed.subtrajectoryWaitingStepsByKey)
+                    }
+                    if (parsed.hasPendingAgentMessagesUpdate) {
+                        hasPendingAgentMessagesUpdate = true
+                        pendingAgentMessages = parsed.pendingAgentMessages
+                        pendingAgentMessagesIndices = parsed.pendingAgentMessagesIndices
+                        pendingAgentMessagesTotalLength = parsed.pendingAgentMessagesTotalLength
                     }
                 }
                 fieldNumber == 3 && wireType == 2 -> {
@@ -397,6 +418,10 @@ public object ProtobufStepCodec {
             mainWaitingSteps = mainWaitingSteps,
             subtrajectoryWaitingStepsByKey = subtrajWaitingByKey,
             hasSubtrajectoryUpdates = hasSubtrajectoryUpdates,
+            pendingAgentMessages = pendingAgentMessages,
+            pendingAgentMessagesIndices = pendingAgentMessagesIndices,
+            pendingAgentMessagesTotalLength = pendingAgentMessagesTotalLength,
+            hasPendingAgentMessagesUpdate = hasPendingAgentMessagesUpdate,
         )
     }
 
@@ -428,6 +453,10 @@ public object ProtobufStepCodec {
         var mainWaitingSteps: List<CascadeStep> = emptyList()
         val subtrajWaitingByKey = linkedMapOf<String, List<CascadeStep>>()
         var hasSubtrajectoryUpdates = false
+        var pendingAgentMessages: List<PendingAgentMessage> = emptyList()
+        var pendingAgentMessagesIndices: List<Int> = emptyList()
+        var pendingAgentMessagesTotalLength: Int? = null
+        var hasPendingAgentMessagesUpdate = false
         while (cursor.offset < data.size) {
             val tag = readVarint(data, cursor) ?: break
             val fieldNumber = (tag shr 3).toInt()
@@ -510,6 +539,14 @@ public object ProtobufStepCodec {
                         if (runStatus == null) runStatus = CortexStepStatus.DONE
                     }
                 }
+                fieldNumber == 20 && wireType == 2 -> {
+                    val pendingBytes = readLengthDelimited(data, cursor) ?: break
+                    val parsedPending = decodePendingAgentMessagesUpdate(pendingBytes, cascadeId)
+                    hasPendingAgentMessagesUpdate = true
+                    pendingAgentMessages = parsedPending.messages
+                    pendingAgentMessagesIndices = parsedPending.indices
+                    pendingAgentMessagesTotalLength = parsedPending.totalLength
+                }
                 else -> skipField(wireType, data, cursor)
             }
         }
@@ -523,7 +560,252 @@ public object ProtobufStepCodec {
             mainWaitingSteps = mainWaitingSteps,
             subtrajectoryWaitingStepsByKey = subtrajWaitingByKey,
             hasSubtrajectoryUpdates = hasSubtrajectoryUpdates,
+            pendingAgentMessages = pendingAgentMessages,
+            pendingAgentMessagesIndices = pendingAgentMessagesIndices,
+            pendingAgentMessagesTotalLength = pendingAgentMessagesTotalLength,
+            hasPendingAgentMessagesUpdate = hasPendingAgentMessagesUpdate,
         )
+    }
+
+    private data class DecodedPendingAgentMessagesUpdate(
+        val indices: List<Int>,
+        val messages: List<PendingAgentMessage>,
+        val totalLength: Int?,
+    )
+
+    /**
+     * Decodes `exa.jetski_cortex_pb.PendingAgentMessagesUpdate` (AgentStateUpdate field 20):
+     * - `1`: `repeated uint32 indices`
+     * - `2`: `repeated .exa.cortex_pb.AgentMessage pending_agent_messages`
+     * - `3`: `optional uint32 total_length`
+     */
+    private fun decodePendingAgentMessagesUpdate(
+        data: ByteArray,
+        cascadeId: String,
+    ): DecodedPendingAgentMessagesUpdate {
+        val cursor = Cursor(0)
+        val rawIndices = mutableListOf<Int>()
+        val rawPayloads = mutableListOf<ByteArray>()
+        var totalLength: Int? = null
+        while (cursor.offset < data.size) {
+            val tag = readVarint(data, cursor) ?: break
+            val fieldNumber = (tag shr 3).toInt()
+            val wireType = (tag and 0x07UL).toInt()
+            when {
+                fieldNumber == 1 && wireType == 0 -> {
+                    val v = readVarint(data, cursor) ?: break
+                    rawIndices.add(v.toInt())
+                }
+                fieldNumber == 1 && wireType == 2 -> {
+                    val packed = readLengthDelimited(data, cursor) ?: break
+                    val pCursor = Cursor(0)
+                    while (pCursor.offset < packed.size) {
+                        val v = readVarint(packed, pCursor) ?: break
+                        rawIndices.add(v.toInt())
+                    }
+                }
+                fieldNumber == 2 && wireType == 2 -> {
+                    val sub = readLengthDelimited(data, cursor) ?: break
+                    rawPayloads.add(sub)
+                }
+                fieldNumber == 3 && wireType == 0 -> {
+                    val v = readVarint(data, cursor) ?: break
+                    totalLength = v.toInt()
+                }
+                else -> skipField(wireType, data, cursor)
+            }
+        }
+        val useExplicitIndices = rawIndices.size == rawPayloads.size
+        val decodedIndices = ArrayList<Int>(rawPayloads.size)
+        val decodedMessages = ArrayList<PendingAgentMessage>(rawPayloads.size)
+        for (i in rawPayloads.indices) {
+            val msg = decodeAgentMessage(rawPayloads[i], cascadeId) ?: continue
+            decodedMessages.add(msg)
+            if (useExplicitIndices) {
+                decodedIndices.add(rawIndices[i])
+            }
+        }
+        return DecodedPendingAgentMessagesUpdate(
+            indices = if (useExplicitIndices) decodedIndices else emptyList(),
+            messages = decodedMessages,
+            totalLength = totalLength,
+        )
+    }
+
+    /**
+     * Decodes `exa.cortex_pb.AgentMessage`:
+     * - `1`: `string id`
+     * - `2`: `string recipient`
+     * - `4`: `string content` (oneof payload)
+     * - `6`: `google.protobuf.Timestamp timestamp`
+     * - `9`: `bytes step_payload` (oneof payload; serialized `gemini_coder.Step`)
+     * - `11`: `bool hide_from_user`
+     * - `13`: `MessageDeliveryStrategy delivery_strategy`
+     */
+    private fun decodeAgentMessage(
+        data: ByteArray,
+        cascadeId: String,
+    ): PendingAgentMessage? {
+        val cursor = Cursor(0)
+        var id = ""
+        var recipient = ""
+        var contentText: String? = null
+        var timestampMs = 0L
+        var stepPayloadBytes: ByteArray? = null
+        var hideFromUser = false
+        var rawDeliveryStrategy = 0
+        while (cursor.offset < data.size) {
+            val tag = readVarint(data, cursor) ?: break
+            val fieldNumber = (tag shr 3).toInt()
+            val wireType = (tag and 0x07UL).toInt()
+            when {
+                fieldNumber == 1 && wireType == 2 -> {
+                    id = readLengthDelimited(data, cursor)?.decodeToString()?.trim().orEmpty()
+                }
+                fieldNumber == 2 && wireType == 2 -> {
+                    recipient = readLengthDelimited(data, cursor)?.decodeToString()?.trim().orEmpty()
+                }
+                fieldNumber == 4 && wireType == 2 -> {
+                    contentText = readLengthDelimited(data, cursor)?.decodeToString()
+                }
+                fieldNumber == 6 && wireType == 2 -> {
+                    readLengthDelimited(data, cursor)?.let { ts ->
+                        val seconds = extractVarintField(ts, 1)?.toLong() ?: 0L
+                        val nanos = extractVarintField(ts, 2)?.toLong() ?: 0L
+                        val ms = seconds * 1000L + (nanos / 1_000_000L)
+                        if (ms > 0L) timestampMs = ms
+                    }
+                }
+                fieldNumber == 9 && wireType == 2 -> {
+                    stepPayloadBytes = readLengthDelimited(data, cursor)
+                }
+                fieldNumber == 11 && wireType == 0 -> {
+                    hideFromUser = (readVarint(data, cursor) ?: 0UL) != 0UL
+                }
+                fieldNumber == 13 && wireType == 0 -> {
+                    rawDeliveryStrategy = (readVarint(data, cursor) ?: 0UL).toInt()
+                }
+                else -> skipField(wireType, data, cursor)
+            }
+        }
+        if (hideFromUser) return null
+        val effectiveStrategy = when (MessageDeliveryStrategy.fromProtoInt(rawDeliveryStrategy)) {
+            MessageDeliveryStrategy.WHEN_IDLE -> MessageDeliveryStrategy.WHEN_IDLE
+            else -> MessageDeliveryStrategy.NEXT_INVOCATION
+        }
+        val effectiveCascadeId = cascadeId.ifBlank { recipient }
+        val decodedStep = stepPayloadBytes?.takeIf { it.isNotEmpty() }?.let { bytes ->
+            decodePendingAgentMessageStepPayload(bytes, effectiveCascadeId)
+        }
+        return buildPendingAgentMessageFromDecoded(
+            id = id,
+            cascadeId = effectiveCascadeId,
+            deliveryStrategy = effectiveStrategy,
+            timestampMs = timestampMs,
+            step = decodedStep,
+            fallbackContent = contentText,
+        )
+    }
+
+    internal fun decodePendingAgentMessageStepPayload(
+        stepBytes: ByteArray,
+        cascadeId: String,
+    ): CascadeStep? = decodeSingleStep(stepBytes, cascadeId, defaultIndex = -1)
+
+    internal fun buildPendingAgentMessageFromDecoded(
+        id: String,
+        cascadeId: String,
+        deliveryStrategy: MessageDeliveryStrategy,
+        timestampMs: Long,
+        step: CascadeStep?,
+        fallbackContent: String?,
+    ): PendingAgentMessage? {
+        if (step != null && step.type != CortexStepType.USER_INPUT) {
+            return null
+        }
+        val normalizedStrategy = if (deliveryStrategy == MessageDeliveryStrategy.WHEN_IDLE) {
+            MessageDeliveryStrategy.WHEN_IDLE
+        } else {
+            MessageDeliveryStrategy.NEXT_INVOCATION
+        }
+        val text = step?.userInput?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fallbackContent?.trim()?.takeIf { it.isNotEmpty() }
+            ?: ""
+        val chips = step?.let { extractComposerAttachmentChipsFromStep(it) }.orEmpty()
+        if (text.isEmpty() && chips.isEmpty()) return null
+        val createdAt = when {
+            timestampMs > 0L -> timestampMs
+            (step?.createdAtEpochMs ?: 0L) > 0L -> step!!.createdAtEpochMs
+            else -> 0L
+        }
+        val enrichedStep = step?.copy(
+            cascadeId = cascadeId,
+            deliveryStrategy = normalizedStrategy,
+            serverMessageId = id.takeIf { it.isNotBlank() } ?: step.serverMessageId,
+            createdAtEpochMs = if (step.createdAtEpochMs > 0L) step.createdAtEpochMs else createdAt,
+            isOptimisticLocal = true,
+        )
+        return PendingAgentMessage(
+            id = id,
+            cascadeId = cascadeId,
+            text = text,
+            attachments = chips,
+            deliveryStrategy = normalizedStrategy,
+            clientMessageId = step?.clientMessageId?.trim()?.takeIf { it.isNotEmpty() },
+            createdAtEpochMs = createdAt,
+            step = enrichedStep,
+        )
+    }
+
+    private fun extractComposerAttachmentChipsFromStep(step: CascadeStep): List<ComposerAttachmentChip> {
+        val out = mutableListOf<ComposerAttachmentChip>()
+        val seenLabels = hashSetOf<String>()
+        for ((idx, media) in step.attachedMedia.withIndex()) {
+            val kind = when {
+                media.mimeType.startsWith("image/", ignoreCase = true) -> ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT
+                media.mimeType.equals("application/pdf", ignoreCase = true) -> ComposerAttachmentChip.Kind.PDF_DOCUMENT
+                media.mimeType.startsWith("audio/", ignoreCase = true) -> ComposerAttachmentChip.Kind.AUDIO_CLIP
+                media.mimeType.startsWith("video/", ignoreCase = true) -> ComposerAttachmentChip.Kind.VIDEO_CLIP
+                else -> ComposerAttachmentChip.Kind.FILE_MENTION
+            }
+            val label = media.label.ifBlank { "attachment-$idx" }
+            seenLabels.add(label.lowercase())
+            out.add(
+                ComposerAttachmentChip(
+                    id = media.id.ifBlank { "pending-media-$idx" },
+                    kind = kind,
+                    label = label,
+                    targetUri = media.uri,
+                    mimeType = media.mimeType.takeIf { it.isNotBlank() },
+                    inlinePayload = media.inlineBase64Data,
+                )
+            )
+        }
+        for ((idx, item) in step.userInputItems.withIndex()) {
+            val scopeKind = item.scopeKind ?: continue
+            val rawLabel = item.label?.trim().orEmpty()
+            if (rawLabel.isEmpty() || rawLabel.lowercase() in seenLabels) continue
+            val kind = when (scopeKind) {
+                ContextScopeKind.DIRECTORY -> ComposerAttachmentChip.Kind.FOLDER
+                ContextScopeKind.CONVERSATION -> ComposerAttachmentChip.Kind.CONVERSATION_MENTION
+                ContextScopeKind.RULE -> ComposerAttachmentChip.Kind.RULE_MENTION
+                ContextScopeKind.PLUGIN -> ComposerAttachmentChip.Kind.PLUGIN_MENTION
+                ContextScopeKind.SKILL -> ComposerAttachmentChip.Kind.SKILL
+                ContextScopeKind.SLASH_COMMAND -> ComposerAttachmentChip.Kind.WORKFLOW
+                ContextScopeKind.FILE_LINE_RANGE, ContextScopeKind.QUOTE -> ComposerAttachmentChip.Kind.DIFF_QUOTE
+                else -> ComposerAttachmentChip.Kind.FILE_MENTION
+            }
+            seenLabels.add(rawLabel.lowercase())
+            out.add(
+                ComposerAttachmentChip(
+                    id = "pending-scope-$idx-${rawLabel.hashCode()}",
+                    kind = kind,
+                    label = rawLabel,
+                    targetUri = item.targetUri,
+                )
+            )
+        }
+        return out
     }
 
     private fun decodeTrajectoryUpdate(
@@ -972,6 +1254,7 @@ public object ProtobufStepCodec {
         var attachedMedia: List<StepMediaAttachment> = emptyList()
         var recordedMode: CascadeExecutionMode? = null
         var recordedModelId: String? = null
+        var userInputClientMessageId: String? = null
 
         var plannerPayload: PlannerResponsePayload? = null
         var taskBoundaryPayload: TaskBoundaryPayload? = null
@@ -1124,6 +1407,7 @@ public object ProtobufStepCodec {
                         attachedMedia = parsed.media
                         recordedMode = parsed.mode
                         recordedModelId = parsed.modelId
+                        userInputClientMessageId = parsed.clientMessageId
                         if (stepType == CortexStepType.UNSPECIFIED) stepType = CortexStepType.USER_INPUT
                     }
                 }
@@ -1521,6 +1805,7 @@ public object ProtobufStepCodec {
             sourceCascadeId = sourceCascadeId,
             focusUpdate = focusUpdateText,
             stepPlan = stepPlanPayload,
+            clientMessageId = userInputClientMessageId,
         )
     }
 
@@ -1531,6 +1816,7 @@ public object ProtobufStepCodec {
         val media: List<StepMediaAttachment>,
         val mode: CascadeExecutionMode?,
         val modelId: String?,
+        val clientMessageId: String? = null,
     )
 
     private fun decodeUserInput(data: ByteArray, stepIndex: Int = 0): ParsedUserInput {
@@ -1543,6 +1829,7 @@ public object ProtobufStepCodec {
         val mediaItems = mutableListOf<StepMediaAttachment>()
         var recordedMode: CascadeExecutionMode? = null
         var recordedModelId: String? = null
+        var clientMessageId: String? = null
 
         while (cursor.offset < data.size) {
             val tag = readVarint(data, cursor) ?: break
@@ -1602,6 +1889,10 @@ public object ProtobufStepCodec {
                         if (m != null) recordedMode = m
                         if (mid != null) recordedModelId = mid
                     }
+                fieldNumber == 19 && wireType == 2 ->
+                    readLengthDelimited(data, cursor)?.let { rawId ->
+                        nonEmpty(rawId.decodeToString())?.let { clientMessageId = it }
+                    }
                 wireType == 2 -> {
                     val nested = readLengthDelimited(data, cursor)
                     if (nested != null) {
@@ -1618,7 +1909,7 @@ public object ProtobufStepCodec {
             }
         }
         val joinedItems = nonEmpty(itemTexts.joinToString("\n"))
-        return ParsedUserInput(userResponseText ?: joinedItems ?: queryText, orderedItems, mentions, mediaItems, recordedMode, recordedModelId)
+        return ParsedUserInput(userResponseText ?: joinedItems ?: queryText, orderedItems, mentions, mediaItems, recordedMode, recordedModelId, clientMessageId)
     }
 
     private fun formatScopeMentionChip(item: UserInputItem): String {
