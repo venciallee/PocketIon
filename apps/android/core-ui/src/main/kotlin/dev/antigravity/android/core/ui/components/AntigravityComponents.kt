@@ -1643,25 +1643,31 @@ fun AntigravityFloatingLoadingPill(
         colors.surfaceCard.copy(alpha = 0.97f)
     }
 
+    val hasTitle = showsTitle && title.isNotBlank()
+    val isRingOnly = !hasTitle && onRetry == null
+    val minPillSize = style.metrics.buttonSmallHeight
+
     Surface(
-        modifier = modifier,
+        modifier = modifier.defaultMinSize(minWidth = minPillSize, minHeight = minPillSize),
         shape = shape,
         color = containerColor,
         border = BorderStroke(style.metrics.dividerThickness, style.glass.controlBorder),
         shadowElevation = if (style.profile.supportsSurfaceBlur) spacing.s6 else spacing.s4,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = if (showsTitle) spacing.s16 else spacing.s8),
+            modifier = Modifier.padding(
+                horizontal = if (isRingOnly) 0.dp else spacing.s16,
+                vertical = if (onRetry == null) spacing.s8 else 0.dp,
+            ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.s8),
+            horizontalArrangement = if (isRingOnly) Arrangement.Center else Arrangement.spacedBy(spacing.s8),
         ) {
             PocketIonBrandRingSpinner(
-                modifier = Modifier.padding(vertical = spacing.s8),
                 size = UeSpec.Ring.INLINE.dp,
-                label = title.takeUnless { showsTitle },
+                label = title.takeIf { !hasTitle && it.isNotBlank() },
                 animated = animated,
             )
-            if (showsTitle) {
+            if (hasTitle) {
                 Text(
                     text = title,
                     style = style.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),

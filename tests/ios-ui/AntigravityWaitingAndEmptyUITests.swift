@@ -139,6 +139,19 @@ extension AntigravityInteractiveUITests {
         XCTAssertTrue(capsule.waitForExistence(timeout: 5))
         XCTAssertEqual(capsule.label, "Connecting to MacBook Pro in the Small Studio Downstairs")
         XCTAssertFalse(retry.exists)
+        XCTAssertGreaterThanOrEqual(
+            capsule.frame.width,
+            capsule.frame.height - 0.5,
+            "Ring-only floating loading pill must stay circular instead of becoming a vertical capsule"
+        )
+        if Date().timeIntervalSince(began) < 1.8 {
+            XCTAssertEqual(
+                capsule.frame.width,
+                capsule.frame.height,
+                accuracy: 1.0,
+                "Ring-only floating loading pill must be a circle"
+            )
+        }
         XCTAssertTrue(retry.waitForExistence(timeout: 16))
         XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(began), 10, "The way out comes after ten seconds")
         XCTAssertEqual(retry.label, "Retry")

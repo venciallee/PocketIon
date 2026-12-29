@@ -430,10 +430,14 @@ public struct AntigravityFloatingLoadingPill: View {
     }
 
     public var body: some View {
+        let shownTitle = title.flatMap { $0.isEmpty ? nil : $0 }
+        let isRingOnly = shownTitle == nil && onRetry == nil
+        let minSize = PocketIonMetrics.Button.compactHeight
+
         HStack(spacing: PocketIonSpacing.sm) {
             PocketIonRingSpinner(isAnimated: isAnimated, size: PocketIonSpec.Ring.inline)
-            if let title {
-                Text(title)
+            if let shownTitle {
+                Text(shownTitle)
                     .pocketIonFont(.subheadSemibold, maxPointSize: 16)
                     .foregroundStyle(AntigravityTheme.inkLabel)
                     .lineLimit(1)
@@ -457,8 +461,8 @@ public struct AntigravityFloatingLoadingPill: View {
                 .accessibilityIdentifier("btn-pill-retry")
             }
         }
-        .padding(.horizontal, title == nil ? PocketIonSpacing.s8 : PocketIonMetrics.GlassControl.pillHorizontalPadding)
-        .frame(minHeight: PocketIonMetrics.Button.compactHeight)
+        .padding(.horizontal, isRingOnly ? 0 : PocketIonMetrics.GlassControl.pillHorizontalPadding)
+        .frame(minWidth: minSize, minHeight: minSize)
         .antigravityLiquidGlass(in: Capsule(), isInteractive: false)
         .accessibilityElement(children: onRetry == nil ? .combine : .contain)
     }
