@@ -50,8 +50,10 @@ public object UeSpec {
         public const val BOX: Int = 20
         /** Between the rows of a box */
         public const val BETWEEN: Int = 4
-        /** Picture, code block */
+        /** Picture, code block, anywhere but in a reply */
         public const val CONTENT: Int = 12
+        /** What stands in a reply: code, a file, a picture, the changed files */
+        public const val REPLY: Int = 12
         /** Code in a sentence */
         public const val IN_TEXT: Int = 4
         /** A sheet */
@@ -143,6 +145,13 @@ public object UeSpec {
         public const val CORNER: Int = 28
         /** Its edge to what is in it */
         public const val INSET: Int = 24
+    }
+
+    public object Changes {
+        /** The changed files of a turn, opened: at most this high. Four rows and a half */
+        public const val LIST: Int = 292
+        /** The end of that list that is cut fades over */
+        public const val FADE: Int = 32
     }
 
     public object Suggestion {
@@ -1099,6 +1108,8 @@ public object UeWords {
     public fun planFile(language: AppLanguage): String = language.t("Plan", "计划")
     /** What the agent says it did, as a card. Not: walkthrough.md */
     public fun walkthroughFile(language: AppLanguage): String = language.t("Walkthrough", "变更说明")
+    /** Title of the review page, opened from one turn. Not: Conversation changes, Turn diff */
+    public fun turnChanges(language: AppLanguage): String = language.t("Changes in this turn", "这一轮的改动")
     /** The agent’s list, as a card. Not: task.md, Todo */
     public fun tasksFile(language: AppLanguage): String = language.t("Tasks", "任务")
     /** A table in an answer, before it is opened. Not: Data */

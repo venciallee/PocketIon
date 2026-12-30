@@ -223,7 +223,8 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 |---|---|---|---|
 | A box | 22 | 20 | `Corner.box` |
 | Between the rows of a box | 0 | 4 | `Corner.between` |
-| Picture, code block | 12 | 12 | `Corner.content` |
+| Picture, code block, anywhere but in a reply | 12 | 12 | `Corner.content` |
+| What stands in a reply: code, a file, a picture, the changed files | 16 | 12 | `Corner.reply` |
 | Code in a sentence | 5 | 4 | `Corner.inText` |
 | A sheet | 44 | 28 | `Corner.sheet` |
 
@@ -280,6 +281,11 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | An alert. iPhone: the system’s | the system’s | 312 | `Alert.width` |
 | Its corner | the system’s | 28 | `Alert.corner` |
 | Its edge to what is in it | the system’s | 24 | `Alert.inset` |
+
+| Changes | iPhone | Android | Name |
+|---|---|---|---|
+| The changed files of a turn, opened: at most this high. Four rows and a half | 274 | 292 | `Changes.list` |
+| The end of that list that is cut fades over | 32 | 32 | `Changes.fade` |
 
 | Suggestion | iPhone | Android | Name |
 |---|---|---|---|
@@ -864,6 +870,7 @@ That is iPhone. Android has the ripple.
 | Preview | 预览 | A page that runs, with its site under it | URL, Link |
 | Plan | 计划 | The plan of the agent, as a card | Implementation plan, implementation_plan.md |
 | Walkthrough | 变更说明 | What the agent says it did, as a card | walkthrough.md |
+| Changes in this turn | 这一轮的改动 | Title of the review page, opened from one turn | Conversation changes, Turn diff |
 | Tasks | 任务 | The agent’s list, as a card | task.md, Todo |
 | Table | 表格 | A table in an answer, before it is opened | Data |
 | Diagram | 图表 | A drawing in an answer, before it is opened | Chart, Mermaid |

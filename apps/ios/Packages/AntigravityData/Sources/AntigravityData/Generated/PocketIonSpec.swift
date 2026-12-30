@@ -51,8 +51,10 @@ public enum PocketIonSpec {
         public static let box: CGFloat = 22
         /// Between the rows of a box
         public static let between: CGFloat = 0
-        /// Picture, code block
+        /// Picture, code block, anywhere but in a reply
         public static let content: CGFloat = 12
+        /// What stands in a reply: code, a file, a picture, the changed files
+        public static let reply: CGFloat = 16
         /// Code in a sentence
         public static let inText: CGFloat = 5
         /// A sheet
@@ -135,6 +137,13 @@ public enum PocketIonSpec {
         public static let circle: CGFloat = 36
         /// From that button to the sides and the bottom
         public static let inset: CGFloat = 7
+    }
+
+    public enum Changes {
+        /// The changed files of a turn, opened: at most this high. Four rows and a half
+        public static let list: CGFloat = 274
+        /// The end of that list that is cut fades over
+        public static let fade: CGFloat = 32
     }
 
     public enum Suggestion {
@@ -1117,6 +1126,8 @@ public enum PocketIonWords {
     public static func planFile(_ language: AppLanguage) -> String { language.t("Plan", "计划") }
     /// What the agent says it did, as a card. Not: walkthrough.md
     public static func walkthroughFile(_ language: AppLanguage) -> String { language.t("Walkthrough", "变更说明") }
+    /// Title of the review page, opened from one turn. Not: Conversation changes, Turn diff
+    public static func turnChanges(_ language: AppLanguage) -> String { language.t("Changes in this turn", "这一轮的改动") }
     /// The agent’s list, as a card. Not: task.md, Todo
     public static func tasksFile(_ language: AppLanguage) -> String { language.t("Tasks", "任务") }
     /// A table in an answer, before it is opened. Not: Data

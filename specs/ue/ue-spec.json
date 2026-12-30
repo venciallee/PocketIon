@@ -45,7 +45,8 @@
     "corner": {
       "box": ["A box", 22, 20],
       "between": ["Between the rows of a box", 0, 4],
-      "content": ["Picture, code block", 12, 12],
+      "content": ["Picture, code block, anywhere but in a reply", 12, 12],
+      "reply": ["What stands in a reply: code, a file, a picture, the changed files", 16, 12],
       "inText": ["Code in a sentence", 5, 4],
       "sheet": ["A sheet", 44, 28]
     },
@@ -85,6 +86,10 @@
       "width": ["An alert. iPhone: the system’s", null, 312],
       "corner": ["Its corner", null, 28],
       "inset": ["Its edge to what is in it", null, 24]
+    },
+    "changes": {
+      "list": ["The changed files of a turn, opened: at most this high. Four rows and a half", 274, 292],
+      "fade": ["The end of that list that is cut fades over", 32, 32]
     },
     "suggestion": {
       "row": ["A row of the suggestions above the composer", 50, 56]
@@ -806,6 +811,7 @@
       "preview": ["Preview", "预览", "A page that runs, with its site under it", "URL, Link"],
       "planFile": ["Plan", "计划", "The plan of the agent, as a card", "Implementation plan, implementation_plan.md"],
       "walkthroughFile": ["Walkthrough", "变更说明", "What the agent says it did, as a card", "walkthrough.md"],
+      "turnChanges": ["Changes in this turn", "这一轮的改动", "Title of the review page, opened from one turn", "Conversation changes, Turn diff"],
       "tasksFile": ["Tasks", "任务", "The agent’s list, as a card", "task.md, Todo"],
       "table": ["Table", "表格", "A table in an answer, before it is opened", "Data"],
       "diagram": ["Diagram", "图表", "A drawing in an answer, before it is opened", "Chart, Mermaid"],
