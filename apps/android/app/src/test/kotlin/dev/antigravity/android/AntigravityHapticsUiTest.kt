@@ -23,6 +23,7 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -31,6 +32,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import dev.antigravity.android.core.ui.components.AntigravityFloatingLoadingPill
 import dev.antigravity.android.core.ui.components.LocalPocketIonToast
 import dev.antigravity.android.core.ui.components.PocketIonChoiceMenuItem
@@ -559,14 +562,58 @@ class AntigravityHapticsUiTest {
     @Test
     fun aPillWithOnlyItsRingSaysItsWordsAloud() {
         var showsTitle by mutableStateOf(false)
-        show { AntigravityFloatingLoadingPill(title = "Connecting to MacBook Pro", showsTitle = showsTitle, animated = false) }
+        show {
+            AntigravityFloatingLoadingPill(
+                title = "Connecting to MacBook Pro",
+                showsTitle = showsTitle,
+                animated = false,
+                modifier = Modifier.testTag("floating-loading-pill"),
+            )
+        }
         composeRule.onNodeWithText("Connecting to MacBook Pro").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("Connecting to MacBook Pro").assertIsDisplayed()
+        val ringOnlyBounds = composeRule.onNodeWithTag("floating-loading-pill").getUnclippedBoundsInRoot()
+        assertEquals(
+            "Ring-only loading pill must be circular (width == height)",
+            ringOnlyBounds.height.value,
+            ringOnlyBounds.width.value,
+            0.5f,
+        )
         // The words say it themselves, once.
         showsTitle = true
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Connecting to MacBook Pro").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Connecting to MacBook Pro").assertDoesNotExist()
+        val titledBounds = composeRule.onNodeWithTag("floating-loading-pill").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Titled loading pill must expand horizontally past its circular ring-only width",
+            titledBounds.width > titledBounds.height,
+        )
+        assertEquals(
+            "Expanding from ring-only to titled pill must preserve height",
+            ringOnlyBounds.height.value,
+            titledBounds.height.value,
+            0.5f,
+        )
+    }
+
+    @Test
+    fun aPillWithBlankTitleStaysCircular() {
+        show {
+            AntigravityFloatingLoadingPill(
+                title = "",
+                showsTitle = true,
+                animated = false,
+                modifier = Modifier.testTag("floating-loading-pill"),
+            )
+        }
+        val bounds = composeRule.onNodeWithTag("floating-loading-pill").getUnclippedBoundsInRoot()
+        assertEquals(
+            "Blank title must collapse to the circular ring-only pill",
+            bounds.height.value,
+            bounds.width.value,
+            0.5f,
+        )
     }
 
     @Test
