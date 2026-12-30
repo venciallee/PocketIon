@@ -82,13 +82,13 @@ fun SideQuestionBottomSheet(
     }
     val isCloudConversation = coordinator.isSummaryCloudRuntime(chat.activeCascadeId, activeSummary) ||
         chat.pendingDraftConversation?.isCloud == true
-    val selectedModelId = coordinator.settingsStore.state.value.selectedModelId.ifBlank { null }
     // Cloud sessions support real JetskiRemoteAgentProxyService/AskSideQuestion; Desktop remains demo-only.
     val isSupported = coordinator.isVerificationMode || (isCloudConversation && chat.activeCascadeId.isNotBlank())
 
     fun send() {
         val text = draft.trim()
         if (!isSupported || text.isEmpty()) return
+        val selectedModelId = coordinator.settingsStore.state.value.selectedModelId.ifBlank { null }
         haptics.sent()
         draft = ""
         scope.launch {

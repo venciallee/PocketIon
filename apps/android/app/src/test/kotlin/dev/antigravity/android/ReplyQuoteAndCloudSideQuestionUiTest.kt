@@ -68,7 +68,10 @@ class ReplyQuoteAndCloudSideQuestionUiTest {
 
     @Test
     fun sideQuestionSheetIsEnabledForCloudConversations() {
-        val coordinator = AntigravityCoreCoordinator(isVerificationMode = false)
+        val coordinator = AntigravityCoreCoordinator(
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+        )
         coordinator.conversationSyncStore.seedFixtureData(
             workspaces = emptyList(),
             projects = emptyList(),
