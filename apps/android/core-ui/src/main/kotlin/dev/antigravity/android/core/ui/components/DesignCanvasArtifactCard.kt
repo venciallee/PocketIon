@@ -49,12 +49,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.DesignArtifactDetection
 import dev.antigravity.shared.model.DesignArtifactKind
 import dev.antigravity.shared.model.ResolvedEmbedResource
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -235,7 +237,7 @@ fun DesignCanvasArtifactCard(
                             modifier = Modifier.size(13.dp),
                         )
                         Text(
-                            text = tr("Open", "打开"),
+                            text = UeWords.open(LocalAppLanguage.current),
                             style = style.typography.labelSmall,
                             color = colors.inkReading,
                             maxLines = 1,

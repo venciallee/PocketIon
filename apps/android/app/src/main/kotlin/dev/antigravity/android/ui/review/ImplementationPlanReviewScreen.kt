@@ -260,7 +260,7 @@ fun ImplementationPlanReviewScreen(
         if (effectiveMarkdown.isNotBlank()) {
             toast.shareArtifactPlainText(
                 context = context,
-                subject = livePlanArtifact?.title ?: lang.t("Implementation plan", "实施计划"),
+                subject = livePlanArtifact?.title ?: UeWords.implementationPlan(lang),
                 body = effectiveMarkdown,
             )
         }
@@ -279,7 +279,7 @@ fun ImplementationPlanReviewScreen(
         containerColor = colors.canvasObsidian,
         topBar = {
             PocketIonTopAppBar(
-                title = tr("Implementation plan", "实施计划"),
+                title = UeWords.implementationPlan(lang),
                 modifier = Modifier.statusBarsPadding(),
                 navigationIcon = {
                     PocketIonTopBarIconButton(

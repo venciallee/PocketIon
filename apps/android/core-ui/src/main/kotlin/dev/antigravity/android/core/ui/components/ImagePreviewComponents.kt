@@ -1051,7 +1051,7 @@ internal fun MarkdownInlineImageCard(
         isOnWeb || lower.startsWith("data:") -> ReplyFailedRow(
             name = name,
             reason = tr("Couldn’t load this picture", "无法加载这张图片"),
-            actionLabel = if (isOnWeb) tr("Open", "打开") else null,
+            actionLabel = if (isOnWeb) UeWords.open(LocalAppLanguage.current) else null,
             onAction = onFallbackClick,
             modifier = modifier,
         )

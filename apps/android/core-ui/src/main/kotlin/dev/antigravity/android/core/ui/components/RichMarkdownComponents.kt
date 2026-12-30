@@ -1265,7 +1265,7 @@ fun PocketIonMarkdownPluginCard(
                 },
                 trailing = {
                     ReplyRowButton(
-                        text = tr("Open", "打开"),
+                        text = UeWords.open(LocalAppLanguage.current),
                         onClick = { showDesktopDialog = true },
                         modifier = Modifier.testTag("markdown-plugin-open"),
                     )
