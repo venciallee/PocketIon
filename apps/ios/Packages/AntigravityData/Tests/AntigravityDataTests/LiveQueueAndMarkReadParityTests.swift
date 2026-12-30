@@ -29,7 +29,10 @@ private final class MockKmpMarkReadEngine: AntigravityKmpEnginePort, @unchecked 
 
     let lock = NSLock()
     var markReadCalls: [String] = []
+    var syncViewedCalls: [String] = []
     var unreadCalls: [(cascadeId: String, isUnread: Bool)] = []
+    var batchUnreadCalls: [(cascadeIds: [String], isUnread: Bool)] = []
+    var foregroundViewedIds: [String?] = []
     var nextError: Error? = nil
     var nextOutcome: KmpMarkReadOutcome = .confirmed
 
@@ -42,12 +45,35 @@ private final class MockKmpMarkReadEngine: AntigravityKmpEnginePort, @unchecked 
         return ret
     }
 
+    func syncConversationViewed(cascadeId: String, instanceUuidOverride: String?) async throws -> KmpMarkReadOutcome {
+        let (err, ret): (Error?, KmpMarkReadOutcome) = lock.withLock {
+            syncViewedCalls.append(cascadeId)
+            return (nextError, nextOutcome)
+        }
+        if let err { throw err }
+        return ret
+    }
+
     func setConversationUnread(cascadeId: String, isUnread: Bool, instanceUuidOverride: String?) async throws {
         let err: Error? = lock.withLock {
             unreadCalls.append((cascadeId: cascadeId, isUnread: isUnread))
             return nextError
         }
         if let err { throw err }
+    }
+
+    func setConversationsUnreadBatch(cascadeIds: [String], isUnread: Bool, instanceUuidOverride: String?) async throws {
+        let err: Error? = lock.withLock {
+            batchUnreadCalls.append((cascadeIds: cascadeIds, isUnread: isUnread))
+            return nextError
+        }
+        if let err { throw err }
+    }
+
+    func setForegroundViewedCascadeId(_ cascadeId: String?) {
+        lock.withLock {
+            foregroundViewedIds.append(cascadeId)
+        }
     }
 
     func connectDirectLan(endpointURLString: String, csrfToken: String, certSHA256: String?, hostName: String, isRestoringSavedSession: Bool) async throws -> BackendHandshakeResult {
@@ -847,5 +873,188 @@ struct LiveQueueAndMarkReadParityTests {
         store.markAllConversationsAsRead()
         let clearedByAll = Set(clearedNotifications.dropFirst(beforeAllCount))
         #expect(clearedByAll == Set(["cid-toggle", "cid-all"]))
+    }
+
+    @MainActor
+    @Test("selectCascade and Mark all read route through KMP engine first even when Swift rpcClient is present")
+    func selectCascadeAndMarkAllReadPreferKmpEngineOverSwiftRpcClient() async {
+        let host = RemoteHostInstance(
+            instanceId: "cloud-host-1",
+            hostname: "Cloud",
+            version: "2.4.0",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/auto")!,
+            isOnline: true,
+            latencyMs: 12
+        )
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kmp-first-read-sync-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let kmp = MockKmpMarkReadEngine()
+        var cloudOpen = makeSummary(id: "v1/default/jetski_remote_agents_3p_devbox/open-1", status: .done, isUnread: true, updatedAtOffset: -20)
+        cloudOpen.isCloud = true
+        var cloudBatch = makeSummary(id: "v1/default/jetski_remote_agents_3p_devbox/batch-1", status: .done, isUnread: true, updatedAtOffset: -10)
+        cloudBatch.isCloud = true
+
+        let store = AntigravitySessionStore(
+            activeHost: host,
+            summaries: [cloudOpen, cloudBatch],
+            projectionStore: LocalProjectionStore(storageDirectory: tempDir),
+            preferencesStore: InMemoryPrefsForMarkReadTests(),
+            kmpEngine: kmp,
+            createInitialRPCClient: true
+        )
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isCloudOnline = true
+        store.isDeviceNetworkReachable = true
+        #expect(store.rpcClient != nil)
+
+        // 1. Opening an unread Cloud conversation routes through KMP syncConversationViewed first
+        store.selectCascade(cloudOpen.cascadeId)
+        for _ in 0..<40 {
+            let calls = kmp.lock.withLock { kmp.syncViewedCalls }
+            if !calls.isEmpty { break }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(kmp.lock.withLock { kmp.syncViewedCalls } == [cloudOpen.cascadeId])
+        #expect(kmp.lock.withLock { kmp.foregroundViewedIds.last ?? nil } == cloudOpen.cascadeId)
+
+        // 2. Home "Mark all read" routes through KMP setConversationsUnreadBatch first
+        store.markHomeUnreadAsReadWithUndo([cloudBatch])
+        for _ in 0..<40 {
+            let calls = kmp.lock.withLock { kmp.batchUnreadCalls }
+            if !calls.isEmpty { break }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        let batchCalls = kmp.lock.withLock { kmp.batchUnreadCalls }
+        #expect(batchCalls.count == 1)
+        #expect(batchCalls[0].cascadeIds == [cloudBatch.cascadeId])
+        #expect(batchCalls[0].isUnread == false)
+    }
+
+    @MainActor
+    @Test("Reply finishing while viewing in foreground stays read and syncs read state to KMP")
+    func replyFinishingWhileViewingInForegroundSyncsReadState() async {
+        let host = RemoteHostInstance(
+            instanceId: "cloud-host-fg",
+            hostname: "Cloud",
+            version: "2.4.0",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/auto")!,
+            isOnline: true,
+            latencyMs: 12
+        )
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fg-finish-read-sync-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let kmp = MockKmpMarkReadEngine()
+        let baseDate = Date().addingTimeInterval(-30)
+        var running = makeSummary(id: "v1/default/jetski_remote_agents_3p_devbox/fg-1", status: .inProgress, isUnread: false, updatedAtOffset: -30)
+        running.isCloud = true
+        running.stepCount = 4
+        running.updatedAt = baseDate
+
+        let store = AntigravitySessionStore(
+            activeHost: host,
+            summaries: [running],
+            projectionStore: LocalProjectionStore(storageDirectory: tempDir),
+            preferencesStore: InMemoryPrefsForMarkReadTests(),
+            kmpEngine: kmp,
+            createInitialRPCClient: false
+        )
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isCloudOnline = true
+        store.isDeviceNetworkReachable = true
+
+        store.selectCascade(running.cascadeId)
+        #expect(kmp.lock.withLock { kmp.syncViewedCalls }.isEmpty)
+
+        // Reply finishes while user is actively viewing the chat
+        var finished = running
+        finished.status = .done
+        finished.stepCount = 6
+        finished.updatedAt = baseDate.addingTimeInterval(20)
+        finished.isUnread = true
+        await store.applyKmpSummaryUpdatesBatch([finished], generation: store.summaryStreamGeneration)
+
+        #expect(store.summaries.first(where: { $0.cascadeId == running.cascadeId })?.isUnread == false)
+        for _ in 0..<40 {
+            let calls = kmp.lock.withLock { kmp.syncViewedCalls }
+            if !calls.isEmpty { break }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(kmp.lock.withLock { kmp.syncViewedCalls } == [running.cascadeId])
+    }
+
+    @MainActor
+    @Test("Reconnect handshake and authoritative server-read timestamp updates never resurrect read conversations as unread")
+    func reconnectAndServerReadTimestampAdvancePreserveReadState() async {
+        let host = RemoteHostInstance(
+            instanceId: "cloud-host-reconn",
+            hostname: "Cloud",
+            version: "2.4.0",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/auto")!,
+            isOnline: true,
+            latencyMs: 12
+        )
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("reconn-read-preserve-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let kmp = MockKmpMarkReadEngine()
+        kmp.nextOutcome = .queuedPending
+        let baseDate = Date().addingTimeInterval(-60)
+        var cloudSummary = makeSummary(id: "v1/default/jetski_remote_agents_3p_devbox/reconn-1", status: .done, isUnread: true, updatedAtOffset: -60)
+        cloudSummary.isCloud = true
+        cloudSummary.updatedAt = baseDate
+        cloudSummary.stepCount = 6
+
+        let store = AntigravitySessionStore(
+            activeHost: host,
+            summaries: [cloudSummary],
+            projectionStore: LocalProjectionStore(storageDirectory: tempDir),
+            preferencesStore: InMemoryPrefsForMarkReadTests(),
+            kmpEngine: kmp,
+            createInitialRPCClient: false
+        )
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isCloudOnline = true
+        store.isDeviceNetworkReachable = true
+
+        // Open and leave conversation while remote write is still pending
+        store.selectCascade(cloudSummary.cascadeId)
+        store.activeRoute = .tabRoot
+        #expect(store.summaries.first?.isUnread == false)
+        #expect(store.pendingMarkReadSnapshot().count == 1)
+
+        // 1. Handshake reconnect returning stale remote isUnread=true must keep conversation read
+        let staleClient = AntigravityRPCClient(host: host, csrfToken: "test-csrf")
+        let handshake = BackendHandshakeResult(
+            latencyMs: 12,
+            workspaces: [],
+            summaries: [cloudSummary],
+            cloudProjects: [],
+            serverVersion: "2.4.0",
+            isSelectedHostOnline: true,
+            isCloudReachable: true
+        )
+        store.applyVerifiedLiveConnection(host: host, client: staleClient, handshake: handshake)
+        #expect(store.summaries.first(where: { $0.cascadeId == cloudSummary.cascadeId })?.isUnread == false)
+
+        // 2. Server metadata update advancing updatedAt with authoritative isUnread=false (lastUserViewTime >= updatedAt) must NOT flip back to unread
+        store.clearPendingMarkRead(cascadeId: cloudSummary.cascadeId)
+        var metadataRefresh = cloudSummary
+        metadataRefresh.updatedAt = baseDate.addingTimeInterval(10)
+        metadataRefresh.lastUserViewTime = baseDate.addingTimeInterval(12)
+        metadataRefresh.isUnread = false
+        metadataRefresh.hasAuthoritativeAnnotations = true
+        await store.applyKmpSummaryUpdatesBatch([metadataRefresh], generation: store.summaryStreamGeneration)
+        #expect(store.summaries.first(where: { $0.cascadeId == cloudSummary.cascadeId })?.isUnread == false)
     }
 }

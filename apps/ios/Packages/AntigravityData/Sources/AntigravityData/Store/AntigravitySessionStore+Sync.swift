@@ -2738,6 +2738,7 @@ extension AntigravitySessionStore {
             var pendingNotificationTransitions: [(previous: CascadeSummary?, updated: CascadeSummary)] = []
             var newlyUnreadCascadeIds: [String] = []
             var newlyInserted: [CascadeSummary] = []
+            var foregroundViewedToSync: [CascadeSummary] = []
 
             for decoded in upserts {
                 let cid = decoded.cascadeId
@@ -2849,15 +2850,23 @@ extension AntigravitySessionStore {
                         || merged.status == .waiting
                         || merged.status == .blocked
                     let hasNewActivity = stepCountAdvanced || timestampAdvanced
-                    if hasNewActivity {
-                        if activeRoute != .cascadeChat(cid) {
-                            merged.isUnread = (merged.status != .inProgress && merged.status != .pending)
-                            locallyViewedAtByCascadeId.removeValue(forKey: cid)
-                        } else {
-                            merged.isUnread = false
-                            locallyViewedAtByCascadeId[cid] = now
+                    let isForegroundViewing = activeRoute == .cascadeChat(cid)
+                        || (activeRoute == .cascadeChat(activeCascadeId) && AntigravityCloudDetector.matchesCascadeIdentifier(cid, activeCascadeId))
+                    if isForegroundViewing && !merged.isEffectivelyRunning && merged.status != .waiting && merged.status != .blocked {
+                        merged.isUnread = false
+                        if hasNewActivity || decoded.isUnread || existing.isEffectivelyRunning {
+                            let viewedStamp = max(now, merged.updatedAt)
+                            merged.lastUserViewTime = max(latestViewed ?? .distantPast, viewedStamp)
+                            locallyViewedAtByCascadeId[cid] = viewedStamp
+                            foregroundViewedToSync.append(merged)
                         }
-                    } else if merged.status == .inProgress || merged.status == .pending {
+                    } else if hasNewActivity {
+                        let nextUnread = resolveUnreadForNewSummaryActivity(merged: merged, incoming: decoded)
+                        merged.isUnread = nextUnread
+                        if nextUnread {
+                            locallyViewedAtByCascadeId.removeValue(forKey: cid)
+                        }
+                    } else if merged.isEffectivelyRunning {
                         merged.isUnread = false
                     } else if let latestViewed, merged.hasKnownTime {
                         merged.isUnread = merged.updatedAt.timeIntervalSince(latestViewed) > 0.5
@@ -2932,6 +2941,12 @@ extension AntigravitySessionStore {
                             isUnread: false
                         )
                     }
+                    fresh.isUnread = resolveMergedUnreadState(
+                        cascadeId: cid,
+                        fallbackUnread: fresh.isUnread,
+                        incoming: decoded,
+                        now: now
+                    )
                     newlyInserted.append(fresh)
                     indexById[cid] = -1
                     didMutateSummaries = true
@@ -2960,6 +2975,15 @@ extension AntigravitySessionStore {
                     if let reconciled = byIdMap[workingSummaries[idx].cascadeId] {
                         if let localViewed = locallyViewedAtByCascadeId[reconciled.cascadeId],
                            reconciled.updatedAt <= localViewed {
+                            continue
+                        }
+                        let resolvedUnread = resolveMergedUnreadState(
+                            cascadeId: reconciled.cascadeId,
+                            fallbackUnread: reconciled.isUnread,
+                            incoming: reconciled,
+                            now: now
+                        )
+                        if resolvedUnread != reconciled.isUnread {
                             continue
                         }
                         workingSummaries[idx] = reconciled
@@ -2993,6 +3017,9 @@ extension AntigravitySessionStore {
             }
             if !newlyUnreadCascadeIds.isEmpty {
                 scheduleConversationPreload(priorityCascadeIds: newlyUnreadCascadeIds)
+            }
+            for viewedSummary in foregroundViewedToSync {
+                syncViewedReadStateToBackend(cascadeId: viewedSummary.cascadeId, summary: viewedSummary)
             }
         }
 

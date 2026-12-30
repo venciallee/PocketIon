@@ -401,12 +401,22 @@ extension AntigravitySessionStore {
         expectedGeneration: Int?
     ) {
         guard !isVerificationMode, !targets.isEmpty else { return }
+        let syncItems = targets.filter { !$0.cascadeId.hasPrefix("cas-") }
+        guard !syncItems.isEmpty else { return }
+        if !isUnread {
+            let now = Date()
+            for item in syncItems {
+                _ = applyPendingMarkReadLocally(
+                    cascadeId: item.cascadeId,
+                    now: now,
+                    instanceUuidOverride: item.originInstanceUuid
+                )
+            }
+        }
         let canSync = hasPairedBackend || isLiveBackendConnected || (targets.contains(where: \.isCloud) && isCloudOnline)
         guard canSync else { return }
         let clientRef = rpcClient
         let engineRef = kmpEngine
-        let syncItems = targets.filter { !$0.cascadeId.hasPrefix("cas-") }
-        guard !syncItems.isEmpty else { return }
 
         Task { [weak self] in
             if let expectedGeneration, let self, self.unreadBatchWriteGeneration != expectedGeneration {
@@ -424,23 +434,31 @@ extension AntigravitySessionStore {
                 let updatedAtMap = Dictionary(uniqueKeysWithValues: items.map { ($0.cascadeId, $0.updatedAt) })
                 let hostUuid = (groupKey == "__cloud__" || groupKey.isEmpty) ? nil : groupKey
                 do {
-                    if let activeClient = self?.rpcClient ?? clientRef {
+                    if let engineRef, engineRef.supportsNativePinSync {
+                        try await engineRef.setConversationsUnreadBatch(
+                            cascadeIds: ids,
+                            isUnread: isUnread,
+                            instanceUuidOverride: hostUuid
+                        )
+                    } else if let activeClient = self?.rpcClient ?? clientRef {
                         try await activeClient.setCascadesUnreadBatch(
                             cascadeIds: ids,
                             isUnread: isUnread,
                             updatedAtByCascadeId: updatedAtMap,
                             instanceUuidOverride: hostUuid
                         )
-                    } else if let engineRef, engineRef.supportsNativePinSync {
-                        for item in items {
-                            try await engineRef.setConversationUnread(
-                                cascadeId: item.cascadeId,
-                                isUnread: isUnread,
-                                instanceUuidOverride: hostUuid
-                            )
+                    }
+                    if !isUnread, let self {
+                        for cid in ids {
+                            self.clearPendingMarkRead(cascadeId: cid)
                         }
                     }
                 } catch {
+                    if !isUnread, let self, Self.isExplicitHostRefusalForMarkRead(error) {
+                        for cid in ids {
+                            self.clearPendingMarkRead(cascadeId: cid)
+                        }
+                    }
                     await self?.refreshHostCapabilitiesFromClient()
                 }
             }

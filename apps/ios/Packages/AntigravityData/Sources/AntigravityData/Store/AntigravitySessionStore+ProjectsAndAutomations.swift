@@ -1318,6 +1318,7 @@ extension AntigravitySessionStore {
             var shouldResyncActiveCascade = false
             let now = Date()
             var matchedExistingIds = Set<String>()
+            var foregroundViewedToSync: [CascadeSummary] = []
 
             var mergedList: [CascadeSummary] = remoteSummaries.map { remote in
                 var copy = remote
@@ -1411,15 +1412,23 @@ extension AntigravitySessionStore {
                        copy.status != .waiting && copy.status != .blocked && copy.status != .error {
                         copy.status = .inProgress
                     }
-                    if hasNewActivity {
-                        if activeRoute != .cascadeChat(copy.cascadeId) {
-                            copy.isUnread = (copy.status != .inProgress && copy.status != .pending)
-                            locallyViewedAtByCascadeId.removeValue(forKey: copy.cascadeId)
-                        } else {
-                            copy.isUnread = false
-                            locallyViewedAtByCascadeId[copy.cascadeId] = now
+                    let isForegroundViewing = activeRoute == .cascadeChat(copy.cascadeId)
+                        || (activeRoute == .cascadeChat(activeCascadeId) && AntigravityCloudDetector.matchesCascadeIdentifier(copy.cascadeId, activeCascadeId))
+                    if isForegroundViewing && !copy.isEffectivelyRunning && copy.status != .waiting && copy.status != .blocked {
+                        copy.isUnread = false
+                        if hasNewActivity || remote.isUnread || existing.isEffectivelyRunning {
+                            let viewedStamp = max(now, copy.updatedAt)
+                            copy.lastUserViewTime = max(copy.lastUserViewTime ?? .distantPast, viewedStamp)
+                            locallyViewedAtByCascadeId[copy.cascadeId] = viewedStamp
+                            foregroundViewedToSync.append(copy)
                         }
-                    } else if copy.status == .inProgress || copy.status == .pending {
+                    } else if hasNewActivity {
+                        let nextUnread = resolveUnreadForNewSummaryActivity(merged: copy, incoming: remote)
+                        copy.isUnread = nextUnread
+                        if nextUnread {
+                            locallyViewedAtByCascadeId.removeValue(forKey: copy.cascadeId)
+                        }
+                    } else if copy.isEffectivelyRunning {
                         copy.isUnread = false
                     } else if remote.lastUserViewTime == nil && existing.isUnread {
                         copy.isUnread = true
@@ -1590,6 +1599,9 @@ extension AntigravitySessionStore {
                 }
                 if !pendingNotificationTransitions.isEmpty {
                     processSummaryNotificationTransitions(pendingNotificationTransitions)
+                }
+                for viewedSummary in foregroundViewedToSync {
+                    syncViewedReadStateToBackend(cascadeId: viewedSummary.cascadeId, summary: viewedSummary)
                 }
                 if reconciled.projectsChanged {
                     reconcileSelectedProjectForCurrentHostScope()

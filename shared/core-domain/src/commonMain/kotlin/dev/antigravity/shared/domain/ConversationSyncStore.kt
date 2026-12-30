@@ -217,6 +217,8 @@ public class ConversationSyncStore(
     }
     private val pendingMarkReadRecords = MutableStateFlow<Map<String, PendingMarkReadRecord>>(loadPersistedPendingMarkReads())
     private val activeViewedCascadeId = MutableStateFlow("")
+    private val foregroundViewedCascadeId = MutableStateFlow<String?>(null)
+    internal var onForegroundViewedActivitySettled: ((CascadeSummary) -> Unit)? = null
     private val observedCloudCascadeIds = MutableStateFlow<Set<String>>(emptySet())
     private val childWaitingByParentId =
         MutableStateFlow<Map<String, Map<String, JsonStepAndSummaryDecoder.ChildWaitingSummaryUpdate>>>(emptyMap())
@@ -258,6 +260,17 @@ public class ConversationSyncStore(
 
     public fun setActiveViewedCascadeId(cascadeId: String) {
         activeViewedCascadeId.value = cascadeId.trim()
+    }
+
+    public fun setForegroundViewedCascadeId(cascadeId: String?) {
+        foregroundViewedCascadeId.value = cascadeId?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    public fun currentForegroundViewedCascadeId(): String? = foregroundViewedCascadeId.value
+
+    public fun isForegroundViewed(cascadeId: String): Boolean {
+        val viewed = foregroundViewedCascadeId.value ?: return false
+        return viewed == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(viewed, cascadeId)
     }
 
     public fun protectSummaryTemporarily(cascadeId: String, ttlMs: Long = 120_000L) {
@@ -1895,12 +1908,14 @@ public class ConversationSyncStore(
 
         var committedTransitions: List<SummaryStatusTransition> = emptyList()
         var committedRemovedSummaries: List<CascadeSummary> = emptyList()
+        var committedForegroundViewedSync: List<CascadeSummary> = emptyList()
         _state.update { prev ->
             val byId = prev.summaries.associateBy { it.cascadeId }.toMutableMap()
             val nextHydrating = prev.hydratingCascadeIds.toMutableSet()
             val nextSettled = prev.settledEmptyTitleCascadeIds.toMutableSet()
             val transitions = mutableListOf<SummaryStatusTransition>()
             val removedSummaries = mutableListOf<CascadeSummary>()
+            val foregroundViewedSync = linkedMapOf<String, CascadeSummary>()
             val processedParentIds = hashSetOf<String>()
             for (removedId in event.removedCascadeIds) {
                 val matchedRemovalKey = if (removedId in byId) {
@@ -1943,6 +1958,20 @@ public class ConversationSyncStore(
                 val mergedItem = projectSummaryWithTrackedChildWaitings(normalizedRaw, updatedChildIndex)
                 byId[preferredCid] = mergedItem
                 processedParentIds.add(preferredCid)
+                val isForegroundSettledActivity = isForegroundViewed(preferredCid) &&
+                    !mergedItem.isEffectivelyRunning &&
+                    mergedItem.status != CortexStepStatus.WAITING &&
+                    mergedItem.status != CortexStepStatus.BLOCKED && (
+                        incoming.isUnread ||
+                            (existing != null && (
+                                existing.isEffectivelyRunning ||
+                                    mergedItem.stepCount > existing.stepCount ||
+                                    mergedItem.updatedAtEpochMs - existing.updatedAtEpochMs > 500L
+                                ))
+                        )
+                if (isForegroundSettledActivity) {
+                    foregroundViewedSync[preferredCid] = mergedItem
+                }
                 val waitingKeysChanged = existing != null &&
                     mergedItem.pendingWaitingSteps.map { it.waitingInteractionKey } !=
                     existing.pendingWaitingSteps.map { it.waitingInteractionKey }
@@ -1989,6 +2018,7 @@ public class ConversationSyncStore(
             )
             committedTransitions = transitions
             committedRemovedSummaries = removedSummaries
+            committedForegroundViewedSync = foregroundViewedSync.values.toList()
             prev.copy(
                 summaries = merged,
                 isStreamHealthy = true,
@@ -1999,6 +2029,14 @@ public class ConversationSyncStore(
         }
         if (committedTransitions.isNotEmpty()) {
             onSummaryTransitions?.invoke(committedTransitions, false)
+        }
+        if (committedForegroundViewedSync.isNotEmpty()) {
+            val callback = onForegroundViewedActivitySettled
+            if (callback != null) {
+                for (summary in committedForegroundViewedSync) {
+                    callback(summary)
+                }
+            }
         }
         return committedRemovedSummaries
     }
@@ -2239,14 +2277,28 @@ public class ConversationSyncStore(
                     resolved = resolved.copy(branchName = rememberedBranch)
                 }
             }
-            val effectiveUnread = resolveMergedUnreadState(
-                cascadeId = resolved.cascadeId,
-                fallbackUnread = resolved.isUnread,
-                incoming = resolved,
-            )
-            if (effectiveUnread != resolved.isUnread) {
+            val viewedInForeground = isForegroundViewed(resolved.cascadeId) &&
+                !resolved.isEffectivelyRunning &&
+                resolved.status != CortexStepStatus.WAITING &&
+                resolved.status != CortexStepStatus.BLOCKED
+            val effectiveUnread = if (viewedInForeground) {
+                false
+            } else {
+                resolveMergedUnreadState(
+                    cascadeId = resolved.cascadeId,
+                    fallbackUnread = resolved.isUnread,
+                    incoming = resolved,
+                )
+            }
+            val effectiveViewedAt = if (viewedInForeground) {
+                maxOf(resolved.lastUserViewTimeEpochMs ?: 0L, currentTimeMillis(), resolved.updatedAtEpochMs)
+            } else {
+                resolved.lastUserViewTimeEpochMs
+            }
+            if (effectiveUnread != resolved.isUnread || effectiveViewedAt != resolved.lastUserViewTimeEpochMs) {
                 resolved = resolved.copy(
                     isUnread = effectiveUnread,
+                    lastUserViewTimeEpochMs = effectiveViewedAt,
                     statusSubtitle = JsonStepAndSummaryDecoder.buildLiveStatusSubtitle(
                         status = resolved.status,
                         stepCount = resolved.stepCount,
@@ -2377,23 +2429,36 @@ public class ConversationSyncStore(
         val resolvedIsBackgroundWorking = (resolvedStatus == CortexStepStatus.DONE || resolvedStatus == CortexStepStatus.UNSPECIFIED) &&
             !resolvedHasRunningSubagents &&
             (resolvedNotFullyIdle || resolvedBackgroundTaskCount > 0)
+        val resolvedIsEffectivelyRunning = resolvedStatus == CortexStepStatus.IN_PROGRESS ||
+            resolvedStatus == CortexStepStatus.PENDING ||
+            resolvedNotFullyIdle ||
+            resolvedHasRunningSubagents ||
+            resolvedBackgroundTaskCount > 0
+        val resolvedIsWaiting = resolvedStatus == CortexStepStatus.WAITING || resolvedStatus == CortexStepStatus.BLOCKED
+        val viewedInForeground = isForegroundViewed(incoming.cascadeId) && !resolvedIsEffectivelyRunning && !resolvedIsWaiting
         val computedUnread = when {
-            resolvedStatus == CortexStepStatus.IN_PROGRESS ||
-                resolvedStatus == CortexStepStatus.PENDING ||
-                resolvedNotFullyIdle ||
-                resolvedHasRunningSubagents ||
-                resolvedBackgroundTaskCount > 0 -> false
-            resolvedStatus == CortexStepStatus.WAITING || resolvedStatus == CortexStepStatus.BLOCKED -> true
+            resolvedIsEffectivelyRunning -> false
+            resolvedIsWaiting -> true
+            viewedInForeground -> false
             hasNewActivity -> incoming.isUnread
             latestViewed != null && incomingUpdatedAtMs in 1L..latestViewed -> false
             else -> incoming.isUnread
         }
-        val effectiveUnread = resolveMergedUnreadState(
-            cascadeId = incoming.cascadeId,
-            fallbackUnread = computedUnread,
-            incoming = incoming,
-            nowMs = nowMs,
-        )
+        val effectiveUnread = if (viewedInForeground) {
+            false
+        } else {
+            resolveMergedUnreadState(
+                cascadeId = incoming.cascadeId,
+                fallbackUnread = computedUnread,
+                incoming = incoming,
+                nowMs = nowMs,
+            )
+        }
+        val effectiveLastViewed = if (viewedInForeground && (incoming.isUnread || hasNewActivity || existing.isEffectivelyRunning)) {
+            maxOf(latestViewed ?: 0L, nowMs, incomingUpdatedAtMs)
+        } else {
+            latestViewed
+        }
         val effectiveSubtitle = if (effectiveUnread == incoming.isUnread &&
             resolvedStatus == incoming.status &&
             resolvedIsBackgroundWorking == incoming.isBackgroundWorking &&
@@ -2494,7 +2559,7 @@ public class ConversationSyncStore(
             localProjectId = if (resolvedIsCloud) null else (incoming.localProjectId ?: existing.localProjectId),
             originInstanceUuid = resolvedOriginUuid,
             originHostName = resolvedOriginHostName,
-            lastUserViewTimeEpochMs = latestViewed,
+            lastUserViewTimeEpochMs = effectiveLastViewed,
             permissionPreset = resolvedPermissionPreset,
             pendingInteractionTitle = when {
                 resolvedStatus == CortexStepStatus.WAITING || resolvedStatus == CortexStepStatus.BLOCKED ->
@@ -3696,6 +3761,7 @@ public class ConversationSyncStore(
         pendingMarkReadRecords.value = emptyMap()
         persistPendingMarkReads(emptyMap())
         activeViewedCascadeId.value = ""
+        foregroundViewedCascadeId.value = null
         _state.value = ConversationSyncState()
     }
 
@@ -3729,6 +3795,7 @@ public class ConversationSyncStore(
         var committedMergedProjects: List<ProjectWorkspace> = emptyList()
         var committedNormalizedSummaries: List<CascadeSummary> = emptyList()
         var committedTransitions: List<SummaryStatusTransition> = emptyList()
+        var committedForegroundViewedSync: List<CascadeSummary> = emptyList()
 
         // Compute the entire merge atomically inside `_state.update` so concurrent mutations
         // (such as outbox draft `replaceCascadeId` / `upsertSummary` racing with `postConnectSyncJob`)
@@ -3737,6 +3804,7 @@ public class ConversationSyncStore(
             val existingById = prev.summaries.associateBy { it.cascadeId }
             val matchedExistingIds = HashSet<String>()
             val transitions = mutableListOf<SummaryStatusTransition>()
+            val foregroundViewedSync = linkedMapOf<String, CascadeSummary>()
             val reconciledIncomingSummaries = incomingSummaries.map { incoming ->
                 val exact = existingById[incoming.cascadeId]
                 val existing = exact ?: if (incoming.isCloud) {
@@ -3757,6 +3825,20 @@ public class ConversationSyncStore(
                 val normalizedIncoming = if (canonicalId == incoming.cascadeId) incoming else incoming.copy(cascadeId = canonicalId)
                 val mergedItem = mergeIncomingSummary(existing = existing, incoming = normalizedIncoming).let { merged ->
                     if (merged.cascadeId == canonicalId) merged else merged.copy(cascadeId = canonicalId)
+                }
+                if (isForegroundViewed(canonicalId) &&
+                    !mergedItem.isEffectivelyRunning &&
+                    mergedItem.status != CortexStepStatus.WAITING &&
+                    mergedItem.status != CortexStepStatus.BLOCKED && (
+                        normalizedIncoming.isUnread ||
+                            (existing != null && (
+                                existing.isEffectivelyRunning ||
+                                    mergedItem.stepCount > existing.stepCount ||
+                                    mergedItem.updatedAtEpochMs - existing.updatedAtEpochMs > 500L
+                                ))
+                        )
+                ) {
+                    foregroundViewedSync[canonicalId] = mergedItem
                 }
                 if (existing == null || existing.status != mergedItem.status) {
                     transitions.add(SummaryStatusTransition(previous = existing, updated = mergedItem))
@@ -3898,6 +3980,7 @@ public class ConversationSyncStore(
             committedMergedProjects = mergedProjects
             committedNormalizedSummaries = normalizedSummaries
             committedTransitions = transitions
+            committedForegroundViewedSync = foregroundViewedSync.values.toList()
 
             prev.copy(
                 workspaces = mergedWorkspaces,
@@ -3909,6 +3992,14 @@ public class ConversationSyncStore(
 
         if (committedTransitions.isNotEmpty()) {
             onSummaryTransitions?.invoke(committedTransitions, isInitialSync)
+        }
+        if (committedForegroundViewedSync.isNotEmpty()) {
+            val callback = onForegroundViewedActivitySettled
+            if (callback != null) {
+                for (summary in committedForegroundViewedSync) {
+                    callback(summary)
+                }
+            }
         }
 
         protectedSummaryExpiryMs.update { map ->

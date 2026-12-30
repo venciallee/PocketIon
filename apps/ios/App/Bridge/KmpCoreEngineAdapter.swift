@@ -1428,6 +1428,50 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         }
     }
 
+    public func setConversationsUnreadBatch(
+        cascadeIds: [String],
+        isUnread: Bool,
+        instanceUuidOverride: String?
+    ) async throws {
+        do {
+            try await coordinator.setConversationsUnreadBatch(
+                cascadeIds: cascadeIds,
+                isUnread: isUnread,
+                instanceUuidOverride: instanceUuidOverride
+            )
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
+    public func setForegroundViewedCascadeId(_ cascadeId: String?) {
+        coordinator.setForegroundViewedCascadeId(cascadeId: cascadeId)
+    }
+
+    public func syncConversationViewed(
+        cascadeId: String,
+        instanceUuidOverride: String?
+    ) async throws -> KmpMarkReadOutcome {
+        do {
+            let outcome = try await coordinator.syncConversationViewed(
+                cascadeId: cascadeId,
+                instanceUuidOverride: instanceUuidOverride
+            )
+            switch outcome {
+            case .confirmed:
+                return .confirmed
+            case .queuedPending:
+                return .queuedPending
+            case .refused:
+                return .refused
+            default:
+                return .queuedPending
+            }
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
     public func markRead(
         cascadeId: String,
         instanceUuidOverride: String?

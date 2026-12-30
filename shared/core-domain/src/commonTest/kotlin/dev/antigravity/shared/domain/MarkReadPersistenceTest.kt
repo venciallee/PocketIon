@@ -7,6 +7,7 @@ import dev.antigravity.shared.platform.InMemoryPreferencesStore
 import dev.antigravity.shared.platform.InMemorySecretStore
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.AntigravityRpcError
+import dev.antigravity.shared.protocol.JsonStepAndSummaryDecoder
 import dev.antigravity.shared.protocol.TlsEngineConfig
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -476,6 +477,121 @@ class MarkReadPersistenceTest {
             coordinator.markAllConversationsRead()
             assertTrue("cid-toggle" in cleared.drop(4))
             assertTrue("cid-all" in cleared.drop(4))
+        } finally {
+            coordinator.close()
+        }
+    }
+
+    @Test
+    fun replyFinishingWhileViewingInForegroundStaysReadAndSyncsToHost() = runTest {
+        val annotationsCalls = mutableListOf<String>()
+        val synced = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val coordinator = makeCoordinator(
+            mockResponder = { path ->
+                if (path.contains("UpdateConversationAnnotations")) {
+                    annotationsCalls += path
+                    if (!synced.isCompleted) synced.complete(Unit)
+                }
+                HttpStatusCode.OK to "{}"
+            },
+        )
+        try {
+            coordinator.connectDirectLan(
+                endpointUrlString = localTestEndpoint,
+                csrfToken = "test-csrf",
+                hostName = "studio-box",
+                startSummaryStream = false,
+            )
+            val hostId = coordinator.connectionState.value.activeHost?.instanceId ?: "host-1"
+            val running = makeUnreadSummary(
+                id = "cid-fg-finish",
+                updatedAtMs = baseNowMs - 10_000L,
+                stepCount = 4,
+                isUnread = false,
+            ).copy(
+                status = CortexStepStatus.IN_PROGRESS,
+                originInstanceUuid = hostId,
+            )
+            coordinator.conversationSyncStore.upsertSummary(running)
+
+            // User opens the running conversation in foreground (no RPC yet while running)
+            coordinator.setForegroundViewedCascadeId("cid-fg-finish")
+            coordinator.markConversationViewed("cid-fg-finish")
+            assertTrue(annotationsCalls.isEmpty())
+
+            // Reply finishes while the user is still inside the chat
+            val finished = running.copy(
+                status = CortexStepStatus.DONE,
+                stepCount = 6,
+                updatedAtEpochMs = baseNowMs,
+                isUnread = true,
+            )
+            coordinator.conversationSyncStore.applyStreamEvent(
+                JsonStepAndSummaryDecoder.JetboxDecodedEvent(summaries = listOf(finished)),
+            )
+
+            val stored = coordinator.syncState.value.summaries.first { it.cascadeId == "cid-fg-finish" }
+            assertFalse(stored.isUnread, "Conversation finishing while open in foreground must remain read")
+
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                kotlinx.coroutines.withTimeout(5_000L) { synced.await() }
+            }
+            assertTrue(annotationsCalls.isNotEmpty(), "Settled foreground-viewed reply must sync lastUserViewTime to host")
+        } finally {
+            coordinator.close()
+        }
+    }
+
+    @Test
+    fun transientFailureOnViewedAndBatchMarkReadRetainsDurablePendingRecord() = runTest {
+        var shouldFail = true
+        val attempts = mutableListOf<String>()
+        val firstAttempt = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val prefs = InMemoryPreferencesStore()
+        val coordinator = makeCoordinator(
+            preferencesStore = prefs,
+            mockResponder = { path ->
+                if (path.contains("UpdateConversationAnnotations")) {
+                    attempts += path
+                    if (!firstAttempt.isCompleted) firstAttempt.complete(Unit)
+                    if (shouldFail) {
+                        HttpStatusCode.ServiceUnavailable to """{"message":"temporary outage"}"""
+                    } else {
+                        HttpStatusCode.OK to "{}"
+                    }
+                } else {
+                    HttpStatusCode.OK to "{}"
+                }
+            },
+        )
+        try {
+            coordinator.connectDirectLan(
+                endpointUrlString = localTestEndpoint,
+                csrfToken = "test-csrf",
+                hostName = "studio-box",
+                startSummaryStream = false,
+            )
+            val hostId = coordinator.connectionState.value.activeHost?.instanceId ?: "host-1"
+            val s1 = makeUnreadSummary("cid-view-retry", updatedAtMs = baseNowMs - 5_000L).copy(originInstanceUuid = hostId)
+            coordinator.conversationSyncStore.upsertSummary(s1)
+
+            coordinator.markConversationViewed("cid-view-retry")
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                kotlinx.coroutines.withTimeout(5_000L) { firstAttempt.await() }
+            }
+            // Transient 503 keeps durable PendingMarkReadRecord so stale server snapshot never resurrects unread
+            assertEquals(1, coordinator.conversationSyncStore.pendingMarkReadSnapshot().size)
+            val replayed = coordinator.conversationSyncStore.mergeIncomingSummary(
+                existing = coordinator.syncState.value.summaries.first { it.cascadeId == "cid-view-retry" },
+                incoming = s1,
+            )
+            assertFalse(replayed.isUnread)
+
+            // Once backend recovers, flushPendingMarkReadRecords confirms and clears the pending record
+            shouldFail = false
+            val flushed = coordinator.flushPendingMarkReadRecords()
+            assertEquals(1, flushed)
+            assertTrue(coordinator.conversationSyncStore.pendingMarkReadSnapshot().isEmpty())
         } finally {
             coordinator.close()
         }
