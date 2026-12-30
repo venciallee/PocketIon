@@ -16675,6 +16675,91 @@ public class AntigravityCoreCoordinator(
     }
 
     /**
+     * Starts an implementation plan from either its inline turn card or the Plan Review page.
+     *
+     * Invariants (`prompts/turn-cards.md`):
+     * - Two taps send at most one answer (`tryBeginProceedPlan` atomic guard).
+     * - Resolves ONLY a waiting step with `asksOnlyForReview` (and `!isSubagentWaitingStep`).
+     *   A command or file permission waiting beside the plan is NEVER approved here.
+     * - Falls back to sending `"Approved. Please proceed with the implementation plan."` while
+     *   preserving any unsent composer draft when no `asksOnlyForReview` step is pending.
+     * - Returns `true` if the proceed action was applied, `false` if skipped as duplicate/no-op.
+     */
+    @Throws(Throwable::class)
+    public suspend fun proceedArtifactPlan(
+        cascadeId: String,
+        artifactPath: String,
+    ): Boolean {
+        val targetPath = artifactPath.trim().ifEmpty { "/brain/implementation_plan.md" }
+        if (!reviewStore.tryBeginProceedPlan(targetPath)) return false
+        val activeSteps = chatState.value.stepsByCascadeId[cascadeId] ?: chatState.value.activeSteps
+        val waitingStep = activeSteps.lastOrNull { it.asksOnlyForReview && !it.isSubagentWaitingStep }
+        if (isVerificationMode) {
+            if (isInteractiveDemoMode && waitingStep != null) {
+                answerRequestLocally(
+                    cascadeId = cascadeId,
+                    stepIndex = waitingStep.stepIndex,
+                    approved = true,
+                    waitingInteractionKey = waitingStep.waitingInteractionKey,
+                )
+            }
+            reviewStore.proceedPlan(targetPath)
+            return true
+        }
+        val activeSummary = conversationSyncStore.state.value.summaries.firstOrNull {
+            it.cascadeId == cascadeId ||
+                AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
+        }
+        val settingsState = settingsStore.state.value
+        try {
+            notifyUserTaskDispatched()
+            var isApplied = true
+            if (cascadeId.isNotBlank() && waitingStep != null) {
+                isApplied = try {
+                    resolveWaitingInteraction(
+                        cascadeId = cascadeId,
+                        stepIndex = waitingStep.stepIndex,
+                        decision = InteractionDecision.AllowOnce,
+                        workspaceUri = activeSummary?.workspaceUri,
+                        instanceUuidOverride = activeSummary?.originInstanceUuid,
+                        stepOverride = waitingStep,
+                        failIfAlreadySettled = true,
+                    )
+                    true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    if (!ProtocolCompatibilityEngine.isInteractionInputNotRegisteredError(e)) throw e
+                    false
+                }
+            } else if (cascadeId.isNotBlank()) {
+                sendMessage(
+                    cascadeId = cascadeId,
+                    message = "Approved. Please proceed with the implementation plan.",
+                    workspaceUri = activeSummary?.workspaceUri.orEmpty(),
+                    modelId = settingsState.selectedModelId,
+                    effort = settingsState.selectedEffort,
+                    mode = settingsState.selectedMode,
+                    agentPersona = settingsState.selectedAgentPersona,
+                    isCloud = activeSummary?.isCloud == true,
+                    cloudProjectId = activeSummary?.cloudProjectId,
+                    instanceUuidOverride = activeSummary?.originInstanceUuid,
+                    localProjectId = if (activeSummary?.isCloud == true) null else activeSummary?.localProjectId,
+                    preserveDraftInput = true,
+                )
+            }
+            reviewStore.proceedPlan(targetPath)
+            return isApplied
+        } catch (e: CancellationException) {
+            reviewStore.clearProceedingPlan(targetPath)
+            throw e
+        } catch (t: Throwable) {
+            reviewStore.clearProceedingPlan(targetPath)
+            throw t
+        }
+    }
+
+    /**
      * Zero-network L1 projection of any cached Swarm board for [cascadeId].
      */
     @Throws(Throwable::class)

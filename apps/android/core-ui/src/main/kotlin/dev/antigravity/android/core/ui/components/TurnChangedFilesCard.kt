@@ -360,7 +360,7 @@ private fun TurnChangesLineCounts(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     Row(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(style.spacing.s6),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -406,38 +406,14 @@ private fun TurnChangesReviewButton(
     onClick: () -> Unit,
     isProbe: Boolean = false,
 ) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    Box(
-        modifier = Modifier
-            .defaultMinSize(minHeight = UeSpec.Button.BAR.dp)
-            .then(
-                if (isProbe) {
-                    Modifier
-                } else {
-                    Modifier
-                        .clickable(role = Role.Button, onClick = onClick)
-                        .testTag("turn-changes-review-$stepIndex")
-                },
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .clip(CircleShape)
-                .background(colors.surfaceCapsule)
-                .heightIn(min = UeSpec.Button.ROW.dp)
-                .padding(horizontal = style.spacing.s16),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = text,
-                style = style.reply.button,
-                color = colors.inkReading,
-                maxLines = 1,
-            )
-        }
-    }
+    ReplyRowButton(
+        text = text,
+        onClick = onClick,
+        minHeight = UeSpec.Button.ROW.dp,
+        prominent = false,
+        interactive = !isProbe,
+        modifier = if (isProbe) Modifier else Modifier.testTag("turn-changes-review-$stepIndex"),
+    )
 }
 
 @Composable
@@ -536,7 +512,7 @@ private fun TurnChangesFileList(
                 ) {
                     Box(
                         modifier = Modifier
-                            .padding(top = 2.dp)
+                            .padding(top = style.spacing.s2)
                             .size(ReplyContentMetrics.RowIconSlot),
                         contentAlignment = Alignment.Center,
                     ) {

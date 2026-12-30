@@ -377,6 +377,10 @@ private fun CascadeChatRouteContent(
                 onDismissKeyboard()
                 onSetActiveChatOverlay(ChatOverlaySheet.OVERVIEW)
             },
+            onOpenArtifact = { artifact ->
+                onDismissKeyboard()
+                onSetPreviewArtifactSnapshot(artifact)
+            },
             onOpenSideQuestion = {
                 onDismissKeyboard()
                 onSetActiveChatOverlay(ChatOverlaySheet.SIDE_QUESTION)

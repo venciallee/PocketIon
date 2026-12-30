@@ -35,6 +35,10 @@ public data class ReviewAndVcsState(
     public val planComments: List<PlanInlineComment> = emptyList(),
     public val planCommentsSentCount: Int = 0,
     public val planProceeded: Boolean = false,
+    /** Normalized artifact paths currently submitting Proceed (prevents double taps). */
+    public val proceedingPlanPaths: Set<String> = emptySet(),
+    /** Normalized artifact paths already proceeded in this conversation. */
+    public val proceededPlanPaths: Set<String> = emptySet(),
     public val diffs: List<FilePatchDiff> = emptyList(),
     public val selectedDiffTurn: Int = 3,
     public val compareMode: DiffCompareMode = DiffCompareMode.TURN,
@@ -276,8 +280,51 @@ public class ReviewAndVcsStore(
         }
     }
 
-    public fun proceedPlan() {
-        _state.update { it.copy(planProceeded = true) }
+    public fun proceedPlan(artifactPath: String? = null) {
+        val norm = artifactPath?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let { dev.antigravity.shared.model.ResolvedEmbedResource.normalizePath(it).trim().lowercase() }
+        _state.update { prev ->
+            prev.copy(
+                planProceeded = true,
+                proceedingPlanPaths = if (norm != null) prev.proceedingPlanPaths - norm else prev.proceedingPlanPaths,
+                proceededPlanPaths = if (norm != null) prev.proceededPlanPaths + norm else prev.proceededPlanPaths,
+                artifacts = if (norm != null) {
+                    prev.artifacts.map { snap ->
+                        val snapKey = dev.antigravity.shared.model.ResolvedEmbedResource.normalizePath(snap.artifactPath).trim().lowercase()
+                        if (snapKey == norm) snap.copy(requestFeedback = false) else snap
+                    }
+                } else {
+                    prev.artifacts
+                },
+            )
+        }
+    }
+
+    /**
+     * Atomically marks [artifactPath] as in-flight for `Proceed`. Returns `false` if already
+     * in-flight or already proceeded so double taps send at most one answer.
+     */
+    public fun tryBeginProceedPlan(artifactPath: String): Boolean {
+        val norm = dev.antigravity.shared.model.ResolvedEmbedResource.normalizePath(artifactPath).trim().lowercase()
+        if (norm.isEmpty()) return false
+        var started = false
+        _state.update { prev ->
+            if (norm in prev.proceedingPlanPaths || norm in prev.proceededPlanPaths) {
+                prev
+            } else {
+                started = true
+                prev.copy(proceedingPlanPaths = prev.proceedingPlanPaths + norm)
+            }
+        }
+        return started
+    }
+
+    public fun clearProceedingPlan(artifactPath: String) {
+        val norm = dev.antigravity.shared.model.ResolvedEmbedResource.normalizePath(artifactPath).trim().lowercase()
+        if (norm.isEmpty()) return
+        _state.update { prev ->
+            prev.copy(proceedingPlanPaths = prev.proceedingPlanPaths - norm)
+        }
     }
 
     public fun resetForConversation() {
@@ -292,6 +339,8 @@ public class ReviewAndVcsStore(
         planComments = emptyList(),
         planCommentsSentCount = 0,
         planProceeded = false,
+        proceedingPlanPaths = emptySet(),
+        proceededPlanPaths = emptySet(),
         diffs = emptyList(),
         selectedDiffTurn = 0,
         selectedDiffFileIndex = 0,

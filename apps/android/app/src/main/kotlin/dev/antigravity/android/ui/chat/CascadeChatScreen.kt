@@ -406,6 +406,7 @@ fun CascadeChatScreen(
     onOpenModelAndMode: () -> Unit,
     onOpenPermissionsPreset: () -> Unit = {},
     onOpenOverview: () -> Unit,
+    onOpenArtifact: (dev.antigravity.shared.model.ArtifactSnapshot) -> Unit = {},
     onOpenSideQuestion: () -> Unit,
     onOpenSwarmBoard: () -> Unit,
     onOpenActivityCenter: () -> Unit = {},
@@ -596,8 +597,8 @@ fun CascadeChatScreen(
         (pendingExtraWaitingSteps + CascadeStep.activeMainWaitingSteps(chatState.activeSteps, pendingOptimisticStepIndices))
             .distinctBy { it.waitingInteractionKey }
     })
-    val pendingWaitingStep = allPendingWaitingSteps.firstOrNull()
-    val pendingWaitingCount = allPendingWaitingSteps.size
+    val pendingWaitingStep = allPendingWaitingSteps.firstOrNull { !it.asksOnlyForReview }
+    val pendingWaitingCount = allPendingWaitingSteps.count { !it.asksOnlyForReview }
     val terminalExpansionOverrides = remember(activeCascadeId) {
         returnPlace?.terminalExpansion ?: mutableStateMapOf<String, Boolean>()
     }
@@ -985,6 +986,8 @@ fun CascadeChatScreen(
                     onPinAndScrollForSend = pinAndScrollForSend,
                     onOpenPlanReview = onOpenPlanReview,
                     onOpenDiffReview = onOpenDiffReview,
+                    onOpenOverview = onOpenOverview,
+                    onOpenArtifact = onOpenArtifact,
                     onOpenFileDiff = onOpenFileDiff,
                     onOpenModelAndMode = onOpenModelAndMode,
                     onOpenPermissionsPreset = onOpenPermissionsPreset,
@@ -1305,6 +1308,8 @@ private fun ChatScreenBodyCanvas(
     onPinAndScrollForSend: () -> Unit,
     onOpenPlanReview: () -> Unit,
     onOpenDiffReview: () -> Unit,
+    onOpenOverview: () -> Unit,
+    onOpenArtifact: (dev.antigravity.shared.model.ArtifactSnapshot) -> Unit,
     onOpenFileDiff: (String, Int?) -> Unit,
     onOpenModelAndMode: () -> Unit,
     onOpenPermissionsPreset: () -> Unit,
@@ -1525,6 +1530,8 @@ private fun ChatScreenBodyCanvas(
                     onPinAndScrollForSend = onPinAndScrollForSend,
                     onOpenPlanReview = onOpenPlanReview,
                     onOpenDiffReview = onOpenDiffReview,
+                    onOpenOverview = onOpenOverview,
+                    onOpenArtifact = onOpenArtifact,
                     onOpenFileDiff = onOpenFileDiff,
                     onOpenSwarmBoard = onOpenSwarmBoard,
                     onOpenActivityCenter = onOpenActivityCenter,

@@ -138,6 +138,8 @@ internal fun ChatTimelineRowItem(
     onPinAndScrollForSend: () -> Unit,
     onOpenPlanReview: () -> Unit,
     onOpenDiffReview: () -> Unit = {},
+    onOpenOverview: () -> Unit = {},
+    onOpenArtifact: (dev.antigravity.shared.model.ArtifactSnapshot) -> Unit = {},
     onOpenFileDiff: (String, Int?) -> Unit,
     onOpenSwarmBoard: () -> Unit,
     onOpenActivityCenter: () -> Unit,
@@ -151,6 +153,7 @@ internal fun ChatTimelineRowItem(
     onDispatchWaitingDecision: (CascadeStep, InteractionDecision) -> Unit,
     renderAssistantProse: Boolean = true,
     overrideTopGapDp: Int? = null,
+    turnDeliverablesSlot: dev.antigravity.shared.model.TurnDeliverablesSlot? = null,
     turnChangesAnchor: dev.antigravity.shared.model.TurnChangesAnchor? = null,
     isTimelineScrolling: Boolean = false,
 ) {
@@ -326,6 +329,8 @@ internal fun ChatTimelineRowItem(
                 onPinAndScrollForSend = onPinAndScrollForSend,
                 onOpenPlanReview = onOpenPlanReview,
                 onOpenDiffReview = onOpenDiffReview,
+                onOpenOverview = onOpenOverview,
+                onOpenArtifact = onOpenArtifact,
                 onOpenFileDiff = onOpenFileDiff,
                 onOpenSwarmBoard = onOpenSwarmBoard,
                 onOpenActivityCenter = onOpenActivityCenter,
@@ -338,6 +343,7 @@ internal fun ChatTimelineRowItem(
                 onFork = onFork,
                 onDispatchWaitingDecision = onDispatchWaitingDecision,
                 openLinkInText = openLinkInText,
+                turnDeliverablesSlot = turnDeliverablesSlot,
                 turnChangesAnchor = turnChangesAnchor,
                 isTimelineScrolling = isTimelineScrolling,
             )
@@ -387,6 +393,8 @@ private fun ChatSingleStepTimelineRow(
     onPinAndScrollForSend: () -> Unit,
     onOpenPlanReview: () -> Unit,
     onOpenDiffReview: () -> Unit,
+    onOpenOverview: () -> Unit,
+    onOpenArtifact: (dev.antigravity.shared.model.ArtifactSnapshot) -> Unit,
     onOpenFileDiff: (String, Int?) -> Unit,
     onOpenSwarmBoard: () -> Unit,
     onOpenActivityCenter: () -> Unit,
@@ -399,6 +407,7 @@ private fun ChatSingleStepTimelineRow(
     onFork: (Int, ForkConversationTarget) -> Unit,
     onDispatchWaitingDecision: (CascadeStep, InteractionDecision) -> Unit,
     openLinkInText: (String) -> Unit,
+    turnDeliverablesSlot: dev.antigravity.shared.model.TurnDeliverablesSlot?,
     turnChangesAnchor: TurnChangesAnchor?,
     isTimelineScrolling: Boolean,
 ) {
@@ -669,16 +678,22 @@ private fun ChatSingleStepTimelineRow(
                 draftState.updateDraft(restoredDraft)
                 coordinator.chatStore.setDraft(restoredDraft)
             },
-            turnChangesSlot = if (turnChangesAnchor != null) {
+            turnChangesSlot = if (turnDeliverablesSlot != null || turnChangesAnchor != null) {
                 { hasFooterActionsBelow ->
-                    TurnChangedFilesSlot(
+                    TurnBottomCardsSlot(
                         coordinator = coordinator,
                         step = step,
-                        anchor = turnChangesAnchor,
+                        deliverablesSlot = turnDeliverablesSlot,
+                        changesAnchor = turnChangesAnchor,
                         projectRoot = activeSummary?.workspaceUri,
+                        computerName = hostNameInSentences,
                         isTimelineScrolling = isTimelineScrolling,
                         hasFooterActionsBelow = hasFooterActionsBelow,
                         onOpenDiffReview = onOpenDiffReview,
+                        onOpenPlanReview = onOpenPlanReview,
+                        onOpenOverview = onOpenOverview,
+                        onOpenArtifact = onOpenArtifact,
+                        onOpenLink = openLinkInText,
                     )
                 }
             } else {

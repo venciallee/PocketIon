@@ -185,7 +185,7 @@ internal struct TurnChangedFilesCardView: View {
 
     private var chevronView: some View {
         Image(systemName: reduceMotion && isExpanded ? "chevron.down" : "chevron.right")
-            .font(.system(size: 12, weight: .semibold))
+            .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
             .foregroundStyle(AntigravityTheme.inkMuted)
             .rotationEffect(reduceMotion ? .zero : .degrees(isExpanded ? 90 : 0))
             .animation(expandAnimation, value: isExpanded)
@@ -193,24 +193,12 @@ internal struct TurnChangedFilesCardView: View {
     }
 
     private var reviewButton: some View {
-        let capsuleHeight = max(PocketIonSpec.Button.row, 36)
-        let touchHeight = max(PocketIonMetrics.GlassControl.iconButtonSize, capsuleHeight)
-        return Button(action: onReview) {
-            Text(verbatim: reviewButtonTitle)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .lineLimit(1)
-                .fixedSize()
-                .padding(.horizontal, PocketIonSpacing.s16)
-                .frame(height: capsuleHeight)
-                .background(AntigravityTheme.surfaceTonalCapsule, in: Capsule())
-                .frame(minHeight: touchHeight)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(AntigravityTactileButtonStyle())
-        .padding(.vertical, (capsuleHeight - touchHeight) / 2)
-        .accessibilityLabel(reviewButtonTitle)
-        .accessibilityIdentifier("turn-changes-review-\(summary.requestStepIndex)")
+        TurnCardActionButton(
+            title: reviewButtonTitle,
+            style: .tonal,
+            accessibilityIdentifier: "turn-changes-review-\(summary.requestStepIndex)",
+            action: onReview
+        )
     }
 
     private func handleToggle() {
@@ -320,7 +308,7 @@ internal struct TurnChangedFilesCardView: View {
         HStack(alignment: .top, spacing: PocketIonSpacing.s12) {
             AntigravityFileIconView(path: file.normalizedPath, size: 22, style: .bare)
                 .frame(width: 24, height: 24)
-                .padding(.top, 2)
+                .padding(.top, PocketIonSpacing.s2)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
                 Text(verbatim: file.fileName)

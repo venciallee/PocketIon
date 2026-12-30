@@ -161,4 +161,104 @@ final class TurnChangesTests: XCTestCase {
         XCTAssertEqual(store.turnChangesSummary(for: "cas-iso", stepIndex: 4)?.fileCount, 1)
         XCTAssertTrue(store.activeTurnDiffs.isEmpty, "Per-turn card state must never mutate activeTurnDiffs")
     }
+
+    func testTurnDeliverablesOrderingCapExclusionsAndProceedStates() {
+        let cid = "cas-deliv"
+        let steps: [CascadeStep] = [
+            CascadeStep(cascadeId: cid, stepIndex: 0, type: .userInput, status: .done, userInput: "Ship tenant limits"),
+            CascadeStep(
+                cascadeId: cid, stepIndex: 1, type: .codeAction, status: .done,
+                codeAction: CodeActionPayload(targetFileUri: "/brain/reports/latency.html", description: "Edit", additions: 10, deletions: 0, isArtifactFile: true)
+            ),
+            CascadeStep(
+                cascadeId: cid, stepIndex: 2, type: .codeAction, status: .done,
+                codeAction: CodeActionPayload(targetFileUri: "/brain/walkthrough.md", description: "Edit", additions: 5, deletions: 0, isArtifactFile: true)
+            ),
+            CascadeStep(
+                cascadeId: cid, stepIndex: 3, type: .codeAction, status: .done,
+                codeAction: CodeActionPayload(targetFileUri: "/brain/implementation_plan.md", description: "Edit", additions: 20, deletions: 0, isArtifactFile: true)
+            ),
+            CascadeStep(
+                cascadeId: cid, stepIndex: 4, type: .codeAction, status: .done,
+                codeAction: CodeActionPayload(targetFileUri: "/brain/embedded.html", description: "Edit", additions: 4, deletions: 0, isArtifactFile: true)
+            ),
+            CascadeStep(
+                cascadeId: cid, stepIndex: 5, type: .codeAction, status: .done,
+                codeAction: CodeActionPayload(targetFileUri: "/brain/task.md", description: "Edit", additions: 2, deletions: 0, isArtifactFile: true)
+            ),
+            CascadeStep(
+                cascadeId: cid, stepIndex: 6, type: .codeAction, status: .done,
+                codeAction: CodeActionPayload(targetFileUri: "/brain/scratch/tmp.md", description: "Edit", additions: 2, deletions: 0, isArtifactFile: true)
+            ),
+            CascadeStep(
+                cascadeId: cid, stepIndex: 7, type: .plannerResponse, status: .done,
+                plannerResponse: PlannerResponsePayload(
+                    response: "Ready. <agent-embed src=\"file:///brain/embedded.html\"></agent-embed> https://github.com/acme/ledger-svc/pull/42",
+                    referencedFiles: ["/brain/implementation_plan.md", "middleware/ratelimit.go"]
+                )
+            )
+        ]
+        let remote: [ArtifactSnapshot] = [
+            ArtifactSnapshot(artifactPath: "/brain/reports/latency.html", title: "Latency report", summary: "", kind: .generativeUIHTML, content: "<html/>"),
+            ArtifactSnapshot(artifactPath: "/brain/walkthrough.md", title: "walkthrough.md", summary: "Tests, load test", kind: .walkthrough, content: "# W", version: 1),
+            ArtifactSnapshot(artifactPath: "/brain/implementation_plan.md", title: "implementation_plan.md", summary: "Bucket plan", kind: .implementationPlan, content: "# P", requestFeedback: true, version: 1),
+            ArtifactSnapshot(artifactPath: "/brain/embedded.html", title: "Embedded", summary: "", kind: .generativeUIHTML, content: "<html/>"),
+            ArtifactSnapshot(artifactPath: "/brain/task.md", title: "Tasks", summary: "", kind: .taskList, content: "- [x]"),
+            ArtifactSnapshot(artifactPath: "/brain/scratch/tmp.md", title: "Tmp", summary: "", kind: .implementationPlan, content: "tmp")
+        ]
+        let prs = [
+            GitHubPullRequestInfo(
+                ownerRepo: "acme/ledger-svc",
+                number: 42,
+                title: "Rate limits per tenant",
+                state: .open,
+                checksSummary: "",
+                url: "https://github.com/acme/ledger-svc/pull/42",
+                additions: 0,
+                deletions: 0
+            )
+        ]
+
+        let slot = TurnDeliverableResolver.resolve(
+            steps: steps,
+            remoteArtifacts: remote,
+            overviewPullRequests: prs,
+            projectRoot: "/brain",
+            language: .english
+        )[steps[7].id]
+
+        XCTAssertNotNil(slot)
+        XCTAssertEqual(slot?.visibleCards.count, 3)
+        XCTAssertEqual(slot?.overflowCount, 1)
+        XCTAssertEqual(slot?.allCards.map(\.title), ["Implementation plan", "Walkthrough", "Latency report", "Rate limits per tenant"])
+        XCTAssertEqual(slot?.allCards[0].planState, .waitingProceed)
+        XCTAssertEqual(slot?.allCards[0].actionLabel, "Proceed")
+        XCTAssertTrue(slot?.allCards[0].showsTitleChevron == true)
+        XCTAssertEqual(slot?.allCards[2].secondLine.text, "reports/latency.html")
+        XCTAssertEqual(slot?.allCards[3].secondLine.text, "Pull request #42 · github.com")
+
+        // Offline switches waiting plan to Open with "<Computer> is offline"
+        let offlineSlot = TurnDeliverableResolver.resolve(
+            steps: steps,
+            remoteArtifacts: remote,
+            overviewPullRequests: prs,
+            projectRoot: "/brain",
+            offlineComputerName: "MacBook Pro",
+            language: .english
+        )[steps[7].id]
+        XCTAssertEqual(offlineSlot?.visibleCards[0].planState, .offlineOpen)
+        XCTAssertEqual(offlineSlot?.visibleCards[0].secondLine.text, "MacBook Pro is offline")
+        XCTAssertEqual(offlineSlot?.visibleCards[0].actionLabel, "Open")
+    }
+
+    @MainActor
+    func testApproveArtifactPlanDoubleTapSendsOnceAndDoesNotApproveCommand() {
+        let store = AntigravitySessionStore()
+        store.activeCascadeId = "cas-plan-guard"
+        let first = store.approveArtifactPlan(artifactPath: "/brain/implementation_plan.md", navigateBackToChat: false)
+        let second = store.approveArtifactPlan(artifactPath: "/brain/implementation_plan.md", navigateBackToChat: false)
+        XCTAssertTrue(first)
+        XCTAssertFalse(second, "Double tap on Proceed must be ignored after first submission")
+    }
 }
+

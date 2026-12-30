@@ -964,6 +964,10 @@ public final class AntigravitySessionStore {
     public var expandedTurnChangesKeys: Set<TurnChangesKey> = []
     public var turnChangesOfflineNoticeByKey: [TurnChangesKey: String] = [:]
     public var activeTurnDiffReviewScope: TurnDiffReviewScope? = nil
+    /// Scoped `cascadeId|normalizedPath` keys currently submitting `Proceed` (prevents double taps).
+    public var proceedingPlanKeys: Set<String> = []
+    /// Scoped `cascadeId|normalizedPath` keys already proceeded in this session.
+    public var proceededPlanKeys: Set<String> = []
     @ObservationIgnored internal var inFlightTurnChangesKeys: Set<TurnChangesKey> = []
     @ObservationIgnored internal var turnChangesFetchQueue: [(key: TurnChangesKey, cascadeId: String, stepIndex: Int, instanceUuid: String?, isCloud: Bool)] = []
     @ObservationIgnored internal var turnChangesQueueTask: Task<Void, Never>? = nil

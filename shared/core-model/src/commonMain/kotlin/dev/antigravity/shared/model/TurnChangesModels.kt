@@ -190,12 +190,15 @@ public object TurnChangesAnchorResolver {
             if (agentSteps.isEmpty()) continue
 
             val hasActiveStep = agentSteps.any { step ->
-                step.status == CortexStepStatus.IN_PROGRESS ||
-                    step.status == CortexStepStatus.PENDING ||
-                    step.status == CortexStepStatus.WAITING ||
-                    step.isWaitingForUser
+                !step.asksOnlyForReview && (
+                    step.status == CortexStepStatus.IN_PROGRESS ||
+                        step.status == CortexStepStatus.PENDING ||
+                        step.status == CortexStepStatus.WAITING ||
+                        step.isWaitingForUser
+                    )
             }
-            val isEnded = if (isLatest) !isConversationRunning && !hasActiveStep else true
+            val hasPlanReviewPause = agentSteps.any { it.asksOnlyForReview }
+            val isEnded = if (isLatest) (!isConversationRunning || hasPlanReviewPause) && !hasActiveStep else true
             if (!isEnded) continue
 
             val userStep = turnSteps.firstOrNull { it.type == CortexStepType.USER_INPUT }

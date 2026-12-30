@@ -62,6 +62,39 @@ extension AntigravitySessionStore {
         return cachedTurnAnchorsByStepId[stepId]
     }
 
+    /// Resolves the deliverable cards (documents, HTML pages, links, waiting plan) anchored under `stepId`.
+    /// Zero network calls: derives from live steps, `activeArtifacts`, and `conversationOverview.pullRequests`.
+    public func turnDeliverablesSlot(
+        forStepId stepId: String,
+        cascadeId: String,
+        isRunning: Bool,
+        isReadOnly: Bool = false
+    ) -> TurnDeliverablesSlot? {
+        guard !isReadOnly else { return nil }
+        let cid = cascadeId.isEmpty ? activeCascadeId : cascadeId
+        let steps = untrackedStepsSnapshot(for: cid)
+        let prefix = "\(cid)|"
+        let proceeding = Set(proceedingPlanKeys.compactMap { $0.hasPrefix(prefix) ? String($0.dropFirst(prefix.count)) : nil })
+        let proceeded = Set(proceededPlanKeys.compactMap { $0.hasPrefix(prefix) ? String($0.dropFirst(prefix.count)) : nil })
+        let offlineComputer: String? = isConversationHostKnownOffline(for: cid)
+            ? openConversationComputerName(appearancePreferences.language)
+            : nil
+        let slots = TurnDeliverableResolver.resolve(
+            steps: steps,
+            remoteArtifacts: activeArtifacts,
+            overviewPullRequests: conversationOverview.pullRequests,
+            projectRoot: activeSummary?.workspaceUri ?? selectedWorkspaceUri,
+            isConversationRunning: isRunning,
+            isReadOnly: isReadOnly,
+            planCommentCount: planComments.count,
+            proceedingPlanPaths: proceeding,
+            proceededPlanPaths: proceeded,
+            offlineComputerName: offlineComputer,
+            language: appearancePreferences.language
+        )
+        return slots[stepId]
+    }
+
     public func scopedTurnDiffState(for scope: TurnDiffReviewScope) -> ScopedTurnDiffState {
         let key = TurnChangesKey(
             scopeKey: turnChangesScopeKey(for: scope.cascadeId),

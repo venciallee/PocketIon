@@ -253,12 +253,15 @@ public enum TurnChangesAnchorResolver {
             guard !agentSteps.isEmpty else { continue }
 
             let hasActiveStep = agentSteps.contains { step in
-                step.status == .inProgress
-                    || step.status == .pending
-                    || step.status == .waiting
-                    || step.isWaitingForUser
+                !step.asksOnlyForReview && (
+                    step.status == .inProgress
+                        || step.status == .pending
+                        || step.status == .waiting
+                        || step.isWaitingForUser
+                )
             }
-            let isEnded = isLatest ? (!isConversationRunning && !hasActiveStep) : true
+            let hasPlanReviewPause = agentSteps.contains { $0.asksOnlyForReview }
+            let isEnded = isLatest ? ((!isConversationRunning || hasPlanReviewPause) && !hasActiveStep) : true
             guard isEnded else { continue }
 
             let userStep = turnSteps.first(where: { $0.type == .userInput })

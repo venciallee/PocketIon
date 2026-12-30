@@ -391,7 +391,7 @@ public struct ImplementationPlanReviewViewController: View {
             .multilineTextAlignment(.center)
 
             PocketIonCapsuleButton(
-                lang.t("Approve plan", "批准计划"),
+                PocketIonWords.proceed(lang),
                 role: .prominent,
                 size: .large,
                 isFullWidth: true,
