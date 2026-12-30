@@ -185,47 +185,67 @@ public struct RichArtifactViewerSheet: View {
     }
 
     public var body: some View {
-        PocketIonFullScreenFrame(
-            title: headerTitle,
-            subtitle: headerSubtitle,
-            isPushed: isEmbeddedInNavigationStack,
-            standsBelowBar: isWebArtifact,
-            // It is opened in a sheet, which closes by a swipe itself.
-            swipeToClose: .never,
-            closeIdentifier: "btn-artifact-viewer-close",
-            shareIdentifier: "btn-artifact-viewer-share",
-            accessibilityIdentifier: "sheet_rich_artifact_viewer",
-            onClose: {
-                if isEmbeddedInNavigationStack, let sheetPop {
-                    sheetPop()
-                    return
+        if let art = artifact,
+           let designArtifact = DesignCanvasSessionController.detect(
+               path: art.artifactPath,
+               title: art.title,
+               contentHint: art.content.isEmpty ? resolvedResource?.textContent : art.content
+           ) {
+            DesignCanvasModalView(
+                descriptor: designArtifact,
+                store: store,
+                initialResolved: resolvedResource,
+                onClose: {
+                    AntigravityHaptics.selection()
+                    if !isEmbeddedInNavigationStack {
+                        store.presentedSheet = nil
+                    }
+                    dismiss()
                 }
-                if !isEmbeddedInNavigationStack {
-                    store.presentedSheet = nil
+            )
+        } else {
+            PocketIonFullScreenFrame(
+                title: headerTitle,
+                subtitle: headerSubtitle,
+                isPushed: isEmbeddedInNavigationStack,
+                standsBelowBar: isWebArtifact,
+                // It is opened in a sheet, which closes by a swipe itself.
+                swipeToClose: .never,
+                closeIdentifier: "btn-artifact-viewer-close",
+                shareIdentifier: "btn-artifact-viewer-share",
+                accessibilityIdentifier: "sheet_rich_artifact_viewer",
+                onClose: {
+                    if isEmbeddedInNavigationStack, let sheetPop {
+                        sheetPop()
+                        return
+                    }
+                    if !isEmbeddedInNavigationStack {
+                        store.presentedSheet = nil
+                    }
+                    dismiss()
+                },
+                onShare: copyableText.isEmpty ? nil : { sharedText = copyableText },
+                bottomBar: {
+                    if showsFloatingCopyDock {
+                        PocketIonFullScreenTextActions(
+                            language: lang,
+                            didCopy: didCopy,
+                            copyIdentifier: "btn-artifact-viewer-copy",
+                            onCopy: { copyArtifactText(copyableText) }
+                        )
+                    }
                 }
-                dismiss()
-            },
-            onShare: copyableText.isEmpty ? nil : { sharedText = copyableText },
-            bottomBar: {
-                if showsFloatingCopyDock {
-                    PocketIonFullScreenTextActions(
-                        language: lang,
-                        didCopy: didCopy,
-                        copyIdentifier: "btn-artifact-viewer-copy",
-                        onCopy: { copyArtifactText(copyableText) }
-                    )
-                }
+            ) {
+                viewerContent
             }
-        ) {
-            viewerContent
-        }
-        // As far from the grabber as the header of every other page of a sheet: the bar is a page's and has less above it.
-        .safeAreaPadding(.top, PocketIonPopupSpec.edge - (PocketIonSpec.Bar.height - PocketIonSpec.Button.bar) / 2)
-        .sharesText($sharedText)
-        .pageNow()
-        // Without a computer to ask the read ends at once and says nothing: it runs again when there is one.
-        .task(id: "\(artifactPath)#\(store.canAskConversationComputer)") {
-            await loadResource()
+            // As far from the grabber as the header of every other page of a sheet: the bar is a page's and has less above it.
+            .safeAreaPadding(.top, PocketIonPopupSpec.edge - (PocketIonSpec.Bar.height - PocketIonSpec.Button.bar) / 2)
+            .sharesText($sharedText)
+            .pageNow()
+            // Without a computer to ask the read ends at once and says nothing: it runs again when there is one.
+            .task(id: "\(artifactPath)#\(store.canAskConversationComputer)") {
+                await loadResource()
+            }
         }
     }
 

@@ -67,7 +67,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityBackButton
 import dev.antigravity.android.core.ui.components.AntigravityFileIcon
 import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
+import dev.antigravity.android.core.ui.components.DesignCanvasOpenRequest
 import dev.antigravity.android.core.ui.components.LocalPocketIonToast
+import dev.antigravity.android.ui.design.DesignCanvasModalScreen
+import dev.antigravity.shared.model.DesignArtifactDetector
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
 import dev.antigravity.android.core.ui.components.PocketIonDropdownMenu
@@ -1099,6 +1102,24 @@ fun RichArtifactViewerSheet(
     fun copyPayload(payload: String) {
         val mgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         mgr?.setPrimaryClip(ClipData.newPlainText(artifact.title, payload))
+    }
+
+    val detectedDesign = remember(artifact.artifactPath, artifact.title, artifact.content, resolvedResource?.textContent) {
+        DesignArtifactDetector.detectFromPath(
+            rawPath = artifact.artifactPath,
+            title = artifact.title,
+            contentHint = artifact.content.ifBlank { resolvedResource?.textContent },
+        )
+    }
+    if (detectedDesign != null) {
+        DesignCanvasModalScreen(
+            request = DesignCanvasOpenRequest(
+                detection = detectedDesign,
+                initialResolved = resolvedResource,
+            ),
+            onDismiss = onDismiss,
+        )
+        return
     }
 
     val subtitle = conversationTitle?.takeIf { it.isNotBlank() } ?: cleanPath
