@@ -362,7 +362,6 @@ public object DirectOnePlatformCodec {
         var rawHasActivity = false
         var rawBackgroundTaskCount = 0
         var rawHasRunningSubagents = false
-        var hasExplicitActivityField = false
         var lastUserInputStepIndex = 0
 
         while (r.hasRemaining) {
@@ -498,29 +497,14 @@ public object DirectOnePlatformCodec {
                         }
                     }
                 }
-                field == 18 && wire == 0 -> {
-                    rawHasActiveChildren = (r.readVarint() ?: 0UL) != 0UL
-                    hasExplicitActivityField = true
-                }
+                field == 18 && wire == 0 -> rawHasActiveChildren = (r.readVarint() ?: 0UL) != 0UL
                 field == 20 && wire == 0 -> trajectorySource = r.readVarint()?.toInt() ?: 0
-                field == 21 && wire == 0 -> {
-                    rawNotFullyIdle = (r.readVarint() ?: 0UL) != 0UL
-                    hasExplicitActivityField = true
-                }
+                field == 21 && wire == 0 -> rawNotFullyIdle = (r.readVarint() ?: 0UL) != 0UL
                 field == 22 && wire == 0 -> trajectoryType = r.readVarint()?.toInt() ?: 0
                 field == 23 && wire == 0 -> killed = (r.readVarint() ?: 0UL) != 0UL
-                field == 26 && wire == 0 -> {
-                    rawHasActivity = (r.readVarint() ?: 0UL) != 0UL
-                    hasExplicitActivityField = true
-                }
-                field == 29 && wire == 0 -> {
-                    rawBackgroundTaskCount = (r.readVarint()?.toInt() ?: 0).coerceAtLeast(0)
-                    hasExplicitActivityField = true
-                }
-                field == 30 && wire == 0 -> {
-                    rawHasRunningSubagents = (r.readVarint() ?: 0UL) != 0UL
-                    hasExplicitActivityField = true
-                }
+                field == 26 && wire == 0 -> rawHasActivity = (r.readVarint() ?: 0UL) != 0UL
+                field == 29 && wire == 0 -> rawBackgroundTaskCount = (r.readVarint()?.toInt() ?: 0).coerceAtLeast(0)
+                field == 30 && wire == 0 -> rawHasRunningSubagents = (r.readVarint() ?: 0UL) != 0UL
                 else -> r.skipField(wire)
             }
         }
@@ -661,7 +645,7 @@ public object DirectOnePlatformCodec {
                 hasRunningSubagents = hasRunningSubagents,
                 backgroundTaskCount = backgroundTaskCount,
                 hasAuthoritativeAnnotations = true,
-                hasAuthoritativeActivityState = hasExplicitActivityField,
+                hasAuthoritativeActivityState = true,
             ),
         )
     }

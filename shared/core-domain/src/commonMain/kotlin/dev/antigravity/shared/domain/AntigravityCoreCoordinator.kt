@@ -1148,6 +1148,7 @@ public class AntigravityCoreCoordinator(
         val summary = conversationSyncStore.state.value.summaries.firstOrNull {
             it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
         } ?: return
+        val isTerminalErrorOrCancel = status == CortexStepStatus.ERROR || status == CortexStepStatus.CANCELLED
         conversationSyncStore.upsertSummary(
             summary.copy(
                 status = status,
@@ -1155,6 +1156,10 @@ public class AntigravityCoreCoordinator(
                 pendingInteractionTitle = null,
                 pendingWaitingSteps = emptyList(),
                 blockedSubagentCount = 0,
+                notFullyIdle = if (isTerminalErrorOrCancel) false else summary.notFullyIdle,
+                hasActivity = if (isTerminalErrorOrCancel) false else summary.hasActivity,
+                hasRunningSubagents = if (isTerminalErrorOrCancel) false else summary.hasRunningSubagents,
+                backgroundTaskCount = if (isTerminalErrorOrCancel) 0 else summary.backgroundTaskCount,
                 updatedAtEpochMs = currentTimeMillis(),
             ),
         )

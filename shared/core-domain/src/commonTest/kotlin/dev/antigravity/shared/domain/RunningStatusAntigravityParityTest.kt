@@ -14,7 +14,9 @@ import dev.antigravity.shared.model.SidebarTaskStatusHelper
 import dev.antigravity.shared.platform.InMemorySecretStore
 import dev.antigravity.shared.platform.SavedBackendCredentials
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
+import dev.antigravity.shared.protocol.DirectOnePlatformCodec
 import dev.antigravity.shared.protocol.JsonStepAndSummaryDecoder
+import dev.antigravity.shared.protocol.ProtobufStepCodec
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -406,5 +408,110 @@ class RunningStatusAntigravityParityTest {
             coordinator.close()
             mockHttp.close()
         }
+    }
+
+    @Test
+    fun cloudListConversationsProto3OmittedActivityClearsStuckBackgroundLoading() = runTest {
+        fun pbVarint(field: Int, value: Long): ByteArray =
+            ProtobufStepCodec.encodeVarint((field.toULong() shl 3) or 0UL) + ProtobufStepCodec.encodeVarint(value.toULong())
+        fun pbLen(field: Int, payload: ByteArray): ByteArray =
+            ProtobufStepCodec.encodeVarint((field.toULong() shl 3) or 2UL) +
+                ProtobufStepCodec.encodeVarint(payload.size.toULong()) +
+                payload
+        fun pbStr(field: Int, text: String): ByteArray = pbLen(field, text.encodeToByteArray())
+
+        val cloudId = "v1/default/jetski_remote_agents_3p_devbox/cloud-proto3-clear-kmp"
+        val runningEntry = pbStr(1, "Sync repo changes") +
+            pbVarint(2, 18L) +
+            pbStr(4, cloudId) +
+            pbVarint(5, 2L) + // RUNNING
+            pbVarint(21, 1L) + // not_fully_idle = true
+            pbVarint(26, 1L) // has_activity = true
+        val runningSummary = DirectOnePlatformCodec.decodeListConversationsResponse(pbLen(1, runningEntry))
+            .summaries
+            .single()
+        assertTrue(runningSummary.hasAuthoritativeActivityState)
+        assertTrue(runningSummary.notFullyIdle)
+
+        // Task finishes on Cloud: status = 1 (DONE) and proto3 omits all false/0 activity fields.
+        val doneEntry = pbStr(1, "Sync repo changes") +
+            pbVarint(2, 19L) +
+            pbStr(4, cloudId) +
+            pbVarint(5, 1L) // DONE
+        val doneSummary = DirectOnePlatformCodec.decodeListConversationsResponse(pbLen(1, doneEntry))
+            .summaries
+            .single()
+        assertTrue(doneSummary.hasAuthoritativeActivityState)
+        assertFalse(doneSummary.notFullyIdle)
+        assertFalse(doneSummary.isBackgroundWorking)
+        assertEquals(0, doneSummary.effectiveRunningBackgroundTaskCount)
+
+        val store = ConversationSyncStore(
+            scope = backgroundScope,
+            projectionStorage = InMemoryProjectionStorage(),
+        )
+        val merged = store.mergeIncomingSummary(existing = runningSummary, incoming = doneSummary)
+        assertEquals(CortexStepStatus.DONE, merged.status)
+        assertFalse(merged.notFullyIdle)
+        assertFalse(merged.hasActivity)
+        assertEquals(0, merged.backgroundTaskCount)
+        assertFalse(merged.isBackgroundWorking)
+        assertEquals(0, merged.effectiveRunningBackgroundTaskCount)
+        assertFalse(merged.isEffectivelyRunning)
+    }
+
+    @Test
+    fun terminalErrorCancelAndStalePeerIdlePreserveActivityInvariants() = runTest {
+        val store = ConversationSyncStore(
+            scope = backgroundScope,
+            projectionStorage = InMemoryProjectionStorage(),
+        )
+        val activeBg = CascadeSummary(
+            cascadeId = "cid-peer-bg",
+            title = "Background test watch",
+            workspaceUri = "file:///Users/dev/sample-svc",
+            status = CortexStepStatus.DONE,
+            stepCount = 30,
+            originInstanceUuid = "host-owner",
+            originHostName = "Dev Mac",
+            notFullyIdle = true,
+            hasActivity = true,
+            backgroundTaskCount = 2,
+            hasAuthoritativeActivityState = true,
+        )
+
+        // Terminal error / cancel summaries never report a positive background task count.
+        assertEquals(0, activeBg.copy(status = CortexStepStatus.ERROR).effectiveRunningBackgroundTaskCount)
+        assertEquals(0, activeBg.copy(status = CortexStepStatus.CANCELLED).effectiveRunningBackgroundTaskCount)
+
+        // A stale peer window's IDLE frame at <= stepCount must not wipe the owning window's active background run.
+        val stalePeerIdle = CascadeSummary(
+            cascadeId = "cid-peer-bg",
+            title = "Background test watch",
+            workspaceUri = "file:///Users/dev/sample-svc",
+            status = CortexStepStatus.DONE,
+            stepCount = 30,
+            originInstanceUuid = "host-other-window",
+            originHostName = "Other Window",
+            notFullyIdle = false,
+            hasActivity = false,
+            backgroundTaskCount = 0,
+            hasAuthoritativeActivityState = true,
+        )
+        val afterStalePeer = store.mergeIncomingSummary(existing = activeBg, incoming = stalePeerIdle)
+        assertTrue(afterStalePeer.isBackgroundWorking)
+        assertEquals(2, afterStalePeer.effectiveRunningBackgroundTaskCount)
+        assertEquals("host-owner", afterStalePeer.originInstanceUuid)
+
+        // Marking conversation cancelled clears transient activity flags too.
+        store.upsertSummary(activeBg)
+        store.markConversationCancelled("cid-peer-bg")
+        val afterCancel = store.state.value.summaries.single { it.cascadeId == "cid-peer-bg" }
+        assertEquals(CortexStepStatus.CANCELLED, afterCancel.status)
+        assertFalse(afterCancel.notFullyIdle)
+        assertFalse(afterCancel.hasActivity)
+        assertFalse(afterCancel.hasRunningSubagents)
+        assertEquals(0, afterCancel.backgroundTaskCount)
+        assertEquals(0, afterCancel.effectiveRunningBackgroundTaskCount)
     }
 }

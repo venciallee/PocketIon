@@ -4852,6 +4852,13 @@ extension AntigravitySessionStore {
                     merged: &copy,
                     incoming: remote
                 )
+                if copy.status == .inProgress
+                    || copy.status == .pending
+                    || copy.notFullyIdle
+                    || copy.hasRunningSubagents
+                    || copy.backgroundTaskCount > 0 {
+                    copy.isUnread = false
+                }
                 if kmpEngine == nil {
                     copy = approvalSyncCoordinator.projectSummaryWithTrackedApprovals(
                         copy,

@@ -4397,6 +4397,7 @@ public struct CascadeSummary: Codable, Sendable, Equatable, Identifiable {
 
     /// Display count for `"N task(s) running"` when background tasks are active.
     public var effectiveRunningBackgroundTaskCount: Int {
+        if status == .error || status == .cancelled { return 0 }
         if backgroundTaskCount > 0 { return backgroundTaskCount }
         return isBackgroundWorking ? 1 : 0
     }

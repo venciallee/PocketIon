@@ -2800,9 +2800,11 @@ extension AntigravitySessionStore {
                         || existing.status == .pending
                         || existing.status == .waiting
                         || existing.status == .blocked
+                        || existing.isEffectivelyRunning
                     let isStalePeerIdle = !sameOrigin
                         && decoded.stepCount <= prevStepCount
                         && existingIsActive
+                        && !decoded.isEffectivelyRunning
                         && (merged.status == .unspecified || merged.status == .done)
                     if isStalePeerIdle {
                         merged.status = existing.status

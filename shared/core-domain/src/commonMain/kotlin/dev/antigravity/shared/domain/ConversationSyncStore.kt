@@ -2373,10 +2373,12 @@ public class ConversationSyncStore(
         val existingIsActive = existing.status == CortexStepStatus.IN_PROGRESS ||
             existing.status == CortexStepStatus.PENDING ||
             existing.status == CortexStepStatus.WAITING ||
-            existing.status == CortexStepStatus.BLOCKED
+            existing.status == CortexStepStatus.BLOCKED ||
+            existing.isEffectivelyRunning
         val preserveStalePeerIdle = !sameOrigin &&
             incoming.stepCount <= existing.stepCount &&
             existingIsActive &&
+            !effectiveIncoming.isEffectivelyRunning &&
             (effectiveIncoming.status == CortexStepStatus.UNSPECIFIED || effectiveIncoming.status == CortexStepStatus.DONE)
         val preserveOmittedStatus = !effectiveIncoming.hasExplicitStatus &&
             existing.status != CortexStepStatus.UNSPECIFIED
@@ -3083,15 +3085,20 @@ public class ConversationSyncStore(
             val pendingTitle = primaryWaiting?.let { WaitingInteractionPreviewFormatter.formatPreview(it) }
                 ?: if (nextStatus == CortexStepStatus.WAITING) current.pendingInteractionTitle else null
 
+            val nextIsTerminalErrorOrCancel = nextStatus == CortexStepStatus.ERROR || nextStatus == CortexStepStatus.CANCELLED
+            val nextNotFullyIdle = if (nextIsTerminalErrorOrCancel) false else current.notFullyIdle
+            val nextHasActivity = if (nextIsTerminalErrorOrCancel) false else current.hasActivity
+            val nextHasRunningSubagents = if (nextIsTerminalErrorOrCancel) false else current.hasRunningSubagents
+            val nextBackgroundTaskCount = if (nextIsTerminalErrorOrCancel) 0 else current.backgroundTaskCount
             val nextSubtitle = JsonStepAndSummaryDecoder.buildLiveStatusSubtitle(
                 status = nextStatus,
                 stepCount = nextStepCount,
                 isUnread = current.isUnread,
                 isBackgroundWorking = (nextStatus == CortexStepStatus.DONE || nextStatus == CortexStepStatus.UNSPECIFIED) &&
-                    !current.hasRunningSubagents &&
-                    (current.notFullyIdle || current.backgroundTaskCount > 0),
-                backgroundTaskCount = current.backgroundTaskCount,
-                hasRunningSubagents = current.hasRunningSubagents,
+                    !nextHasRunningSubagents &&
+                    (nextNotFullyIdle || nextBackgroundTaskCount > 0),
+                backgroundTaskCount = nextBackgroundTaskCount,
+                hasRunningSubagents = nextHasRunningSubagents,
             )
             val nextBlockedSubagentCount = effectiveWaitingList.count { it.isSubagentWaitingStep }
             val shouldSettleEmptyTitle = steps.isNotEmpty() &&
@@ -3107,7 +3114,11 @@ public class ConversationSyncStore(
                 pendingTitle == current.pendingInteractionTitle &&
                 nextSubtitle == current.statusSubtitle &&
                 effectiveWaitingList == current.pendingWaitingSteps &&
-                nextBlockedSubagentCount == current.blockedSubagentCount
+                nextBlockedSubagentCount == current.blockedSubagentCount &&
+                nextNotFullyIdle == current.notFullyIdle &&
+                nextHasActivity == current.hasActivity &&
+                nextHasRunningSubagents == current.hasRunningSubagents &&
+                nextBackgroundTaskCount == current.backgroundTaskCount
             ) {
                 committedTransition = null
                 return@update prev
@@ -3124,6 +3135,10 @@ public class ConversationSyncStore(
                 pendingInteractionTitle = pendingTitle,
                 pendingWaitingSteps = effectiveWaitingList,
                 blockedSubagentCount = nextBlockedSubagentCount,
+                notFullyIdle = nextNotFullyIdle,
+                hasActivity = nextHasActivity,
+                hasRunningSubagents = nextHasRunningSubagents,
+                backgroundTaskCount = nextBackgroundTaskCount,
             )
             val waitingKeysChanged = updated.pendingWaitingSteps.map { it.waitingInteractionKey } !=
                 current.pendingWaitingSteps.map { it.waitingInteractionKey }
@@ -3587,6 +3602,10 @@ public class ConversationSyncStore(
                         summary.copy(
                             status = CortexStepStatus.CANCELLED,
                             statusSubtitle = "Stopped",
+                            notFullyIdle = false,
+                            hasActivity = false,
+                            hasRunningSubagents = false,
+                            backgroundTaskCount = 0,
                         )
                     } else {
                         summary
@@ -3840,7 +3859,11 @@ public class ConversationSyncStore(
                 ) {
                     foregroundViewedSync[canonicalId] = mergedItem
                 }
-                if (existing == null || existing.status != mergedItem.status) {
+                if (existing == null ||
+                    existing.status != mergedItem.status ||
+                    existing.isEffectivelyRunning != mergedItem.isEffectivelyRunning ||
+                    existing.effectiveRunningBackgroundTaskCount != mergedItem.effectiveRunningBackgroundTaskCount
+                ) {
                     transitions.add(SummaryStatusTransition(previous = existing, updated = mergedItem))
                 }
                 mergedItem
