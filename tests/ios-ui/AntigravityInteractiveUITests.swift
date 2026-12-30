@@ -6505,7 +6505,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(moreButton.waitForExistence(timeout: 8), "Expected conversation overflow menu button")
         moreButton.tap()
 
-        let syncMenuItem = app.descendants(matching: .any)[PocketIonAccessibilityID.ChatMenu.syncToNotebookLM].firstMatch
+        let syncMenuItem = app.buttons["Sync to NotebookLM"].firstMatch
         XCTAssertTrue(syncMenuItem.waitForExistence(timeout: 5), "Expected Sync to NotebookLM in overflow menu")
         syncMenuItem.tap()
 

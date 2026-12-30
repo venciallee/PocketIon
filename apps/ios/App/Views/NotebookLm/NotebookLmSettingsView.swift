@@ -90,21 +90,21 @@ public struct NotebookLmSettingsView: View {
 
                 PocketIonGroupedCard(cornerRadius: PocketIonSpec.Corner.box) {
                     PocketIonListRow(
-                        leading: .systemIcon("eye", tint: AntigravityTheme.inkSecondary),
+                        leading: .bareSymbol(systemName: "eye", color: AntigravityTheme.inkSecondary),
                         title: PocketIonWords.onlyNotebooks(language),
                         subtitle: PocketIonWords.onlyNotebooksWhy(language),
                         subtitleLineLimit: 3
                     )
                     Divider().padding(.leading, 52)
                     PocketIonListRow(
-                        leading: .systemIcon("lock.fill", tint: AntigravityTheme.inkSecondary),
+                        leading: .bareSymbol(systemName: "lock.fill", color: AntigravityTheme.inkSecondary),
                         title: PocketIonWords.signInStaysHere(language),
                         subtitle: PocketIonWords.signInStaysHereWhy(language),
                         subtitleLineLimit: 3
                     )
                     Divider().padding(.leading, 52)
                     PocketIonListRow(
-                        leading: .systemIcon("person.fill", tint: AntigravityTheme.inkSecondary),
+                        leading: .bareSymbol(systemName: "person.2.fill", color: AntigravityTheme.inkSecondary),
                         title: PocketIonWords.personalAccount(language),
                         subtitle: PocketIonWords.personalAccountWhy(language),
                         subtitleLineLimit: 3
@@ -135,7 +135,7 @@ public struct NotebookLmSettingsView: View {
                 .list,
                 header: .search(PocketIonWords.searchNotebooks(language), text: $searchQuery),
                 state: service.isLoadingNotebooks && service.notebooks.isEmpty ? .loading : .content,
-                skeleton: .init(showsIcon: false, showsSubtitle: true)
+                skeleton: .init(showsIcon: false, showsSecondLine: true)
             ) {
                 let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
                 let list = trimmed.isEmpty

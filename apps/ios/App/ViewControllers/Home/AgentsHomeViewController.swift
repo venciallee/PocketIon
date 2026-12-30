@@ -5286,7 +5286,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                     return UIAction(title: title, image: image, attributes: attributes) { _ in onArchiveToggle() }
                 case .delete:
                     return UIAction(title: title, image: image, attributes: attributes) { _ in onDelete() }
-                case .overview, .fork, .backgroundTasks:
+                case .overview, .syncToNotebookLM, .fork, .backgroundTasks:
                     return nil
                 }
             }

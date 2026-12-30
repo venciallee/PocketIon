@@ -104,7 +104,7 @@ public final class NotebookLmService {
 
     @ObservationIgnored private var runningTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var openSheets: Set<String> = []
-    #if canImport(AuthenticationServices)
+    #if canImport(AuthenticationServices) && canImport(UIKit)
     @ObservationIgnored private var activeAuthSession: ASWebAuthenticationSession? = nil
     @ObservationIgnored private let presentationAnchor = NotebookLmAuthPresentationProvider()
     #endif
@@ -218,7 +218,7 @@ public final class NotebookLmService {
         guard !clientId.isEmpty else {
             return .failure(.clientNotConfigured)
         }
-        #if canImport(AuthenticationServices)
+        #if canImport(AuthenticationServices) && canImport(UIKit)
         let verifier = randomBase64Url(byteCount: 32)
         let challenge = sha256Base64Url(verifier)
         let state = randomBase64Url(byteCount: 16)
@@ -996,14 +996,14 @@ public final class NotebookLmService {
     }
 
     private func fetchTextResource(store: AntigravitySessionStore, cascadeId: String, uri: String) async -> String {
-        guard let resolved = try? await store.resolveEmbedResource(uri: uri, cascadeId: cascadeId) else { return "" }
+        guard let resolved = await store.resolveEmbedResource(uri: uri, cascadeId: cascadeId) else { return "" }
         if let txt = resolved.textContent { return txt }
         if let data = resolved.binaryData, let str = String(data: data, encoding: .utf8) { return str }
         return ""
     }
 
     private func fetchBinaryResource(store: AntigravitySessionStore, cascadeId: String, uri: String) async -> Data? {
-        guard let resolved = try? await store.resolveEmbedResource(uri: uri, cascadeId: cascadeId) else { return nil }
+        guard let resolved = await store.resolveEmbedResource(uri: uri, cascadeId: cascadeId) else { return nil }
         if let data = resolved.binaryData { return data }
         if let txt = resolved.textContent { return Data(txt.utf8) }
         return nil

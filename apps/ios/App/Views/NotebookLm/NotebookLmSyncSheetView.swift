@@ -69,7 +69,7 @@ public struct NotebookLmSyncSheetView: View {
     }
 
     private var classifiedArtifacts: [NotebookLmArtifactItem] {
-        store.artifacts.map { NotebookLmArtifactClassifier.classify($0) }
+        store.activeArtifacts.map { NotebookLmArtifactClassifier.classify($0) }
     }
 
     private var selectedArtifacts: [NotebookLmArtifactItem] {
@@ -109,7 +109,7 @@ public struct NotebookLmSyncSheetView: View {
     private var computerNames: [String] {
         var names: [String] = []
         if !store.activeHost.hostname.isEmpty { names.append(store.activeHost.hostname) }
-        for h in store.knownHosts where !h.hostname.isEmpty { names.append(h.hostname) }
+        for h in store.hosts where !h.hostname.isEmpty { names.append(h.hostname) }
         return Array(Set(names))
     }
 
@@ -209,19 +209,19 @@ public struct NotebookLmSyncSheetView: View {
 
             PocketIonSheetSection {
                 PocketIonListRow(
-                    leading: .systemIcon("eye", tint: AntigravityTheme.inkSecondary),
+                    leading: .bareSymbol(systemName: "eye", color: AntigravityTheme.inkSecondary),
                     title: PocketIonWords.onlyNotebooks(language),
                     subtitle: PocketIonWords.onlyNotebooksWhy(language),
                     subtitleLineLimit: 3
                 )
                 PocketIonListRow(
-                    leading: .systemIcon("lock.fill", tint: AntigravityTheme.inkSecondary),
+                    leading: .bareSymbol(systemName: "lock.fill", color: AntigravityTheme.inkSecondary),
                     title: PocketIonWords.signInStaysHere(language),
                     subtitle: PocketIonWords.signInStaysHereWhy(language),
                     subtitleLineLimit: 3
                 )
                 PocketIonListRow(
-                    leading: .systemIcon("person.fill", tint: AntigravityTheme.inkSecondary),
+                    leading: .bareSymbol(systemName: "person.2.fill", color: AntigravityTheme.inkSecondary),
                     title: PocketIonWords.personalAccount(language),
                     subtitle: PocketIonWords.personalAccountWhy(language),
                     subtitleLineLimit: 3
@@ -476,7 +476,7 @@ public struct NotebookLmSyncSheetView: View {
             .list,
             header: .search(PocketIonWords.searchNotebooks(language), text: $notebookSearch, wayOut: .back),
             state: state,
-            skeleton: .init(showsIcon: false, showsSubtitle: true)
+            skeleton: .init(showsIcon: false, showsSecondLine: true)
         ) {
             if !usedHere.isEmpty {
                 PocketIonSheetSection(PocketIonWords.usedHere(language)) {
@@ -600,7 +600,7 @@ public struct NotebookLmSyncSheetView: View {
                             if isOn { selectedArtifactPaths.remove(art.artifactPath) } else { selectedArtifactPaths.insert(art.artifactPath) }
                         } label: {
                             PocketIonListRow(
-                                leading: .systemIcon(artifactSymbol(art), tint: AntigravityTheme.inkSecondary),
+                                leading: .bareSymbol(systemName: artifactSymbol(art), color: AntigravityTheme.inkSecondary),
                                 title: art.displayName,
                                 subtitle: art.subtitle(language, markdownImageMode: markdownImageMode)
                             ) {
@@ -617,7 +617,7 @@ public struct NotebookLmSyncSheetView: View {
                 PocketIonSheetSection(PocketIonWords.cantSyncYet(language)) {
                     ForEach(unsupported) { art in
                         PocketIonListRow(
-                            leading: .systemIcon(artifactSymbol(art), tint: AntigravityTheme.inkMuted),
+                            leading: .bareSymbol(systemName: artifactSymbol(art), color: AntigravityTheme.inkMuted),
                             title: art.displayName,
                             subtitle: art.subtitle(language, markdownImageMode: markdownImageMode),
                             isDisabled: true
@@ -777,7 +777,7 @@ public struct NotebookLmSyncSheetView: View {
                 ForEach(job.sources) { source in
                     let canOpen = source.kind == .note && source.state == .ready && job.draftDocument != nil
                     let row = PocketIonListRow(
-                        leading: .systemIcon(sourceSymbol(source.kind), tint: AntigravityTheme.inkSecondary),
+                        leading: .bareSymbol(systemName: sourceSymbol(source.kind), color: AntigravityTheme.inkSecondary),
                         title: source.title,
                         subtitle: source.state.subtitle(language),
                         subtitleColor: source.state.isFailed ? AntigravityTheme.statusErrorText : AntigravityTheme.inkSecondary,

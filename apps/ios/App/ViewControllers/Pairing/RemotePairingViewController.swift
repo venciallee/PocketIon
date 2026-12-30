@@ -350,12 +350,7 @@ public struct RemotePairingViewController: View {
                             activeSubpage = .notebookLM
                         } label: {
                             PocketIonListRow(
-                                leading: .badge(
-                                    AntigravityIconBadge(slot: .ionBlue) {
-                                        Image(systemName: "book.closed.fill")
-                                            .font(.system(size: PocketIonSpec.Icon.badge, weight: .semibold))
-                                    }
-                                ),
+                                leading: .badge(systemName: "book.closed.fill", slot: .ionBlue),
                                 title: PocketIonWords.notebookApp(lang),
                                 subtitle: NotebookLmService.shared.connectedEmail ?? PocketIonWords.notConnected(lang),
                                 showsChevron: true
