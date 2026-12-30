@@ -10,7 +10,8 @@ extension AntigravitySessionStore {
     ) async -> String? {
         guard let client = rpcClient else { return nil }
         let isCloud = activeHost.channel == .cloudRelay
-        let effectiveModelId = selectedModelId.isEmpty ? "MODEL_PLACEHOLDER_M37" : selectedModelId
+        let chosenModel = selectedModelConfig.modelId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveModelId = chosenModel.isEmpty ? "MODEL_PLACEHOLDER_M37" : chosenModel
 
         let tempCascadeId: String
         do {
