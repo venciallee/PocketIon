@@ -335,7 +335,13 @@ public object JsonStepAndSummaryDecoder {
             (trajMeta?.bool("isCloud") == true)
 
         val statusEl = obj["status"] ?: obj["runStatus"] ?: obj["cascadeRunStatus"]
-        val hasRawStatusField = statusEl != null && statusEl !is JsonNull
+        val terminationReason = (
+            obj.str("latestExecutorTerminationReason")
+                ?: obj.str("latest_executor_termination_reason")
+            )?.trim()?.uppercase().orEmpty()
+        val isUserCanceledTermination = terminationReason.contains("USER_CANCELED") ||
+            terminationReason.contains("USER_CANCELLED")
+        val hasRawStatusField = (statusEl != null && statusEl !is JsonNull) || isUserCanceledTermination
         val statusRaw = (statusEl as? JsonPrimitive)?.contentOrNull ?: "CASCADE_RUN_STATUS_IDLE"
         var status = when (val code = (statusEl as? JsonPrimitive)?.fastIntOrNull()) {
             null -> CortexStepStatus.fromJsonName(statusRaw)
@@ -423,6 +429,14 @@ public object JsonStepAndSummaryDecoder {
         val isBackgroundWorking = (status == CortexStepStatus.DONE || status == CortexStepStatus.UNSPECIFIED) &&
             !hasRunningSubagents &&
             (notFullyIdle || backgroundTaskCount > 0)
+        if (isUserCanceledTermination &&
+            (status == CortexStepStatus.UNSPECIFIED || status == CortexStepStatus.DONE) &&
+            !hasExplicitWaitingFlag &&
+            !hasRunningSubagents &&
+            !isBackgroundWorking
+        ) {
+            status = CortexStepStatus.CANCELLED
+        }
         val isActiveRun = status == CortexStepStatus.IN_PROGRESS ||
             status == CortexStepStatus.PENDING ||
             status == CortexStepStatus.WAITING ||

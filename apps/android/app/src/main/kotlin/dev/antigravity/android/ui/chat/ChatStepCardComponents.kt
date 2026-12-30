@@ -2404,7 +2404,7 @@ internal fun EvidenceGroupHeaderRow(
  * row, with the space above and below the words, is the button. Coral only when the turn itself failed.
  */
 @Composable
-private fun WorkLine(
+internal fun WorkLine(
     title: String,
     isFailed: Boolean,
     isOpen: Boolean,

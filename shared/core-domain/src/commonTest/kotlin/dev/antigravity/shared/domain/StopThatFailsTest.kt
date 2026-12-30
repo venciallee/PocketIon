@@ -65,6 +65,69 @@ class StopThatFailsTest {
         }
     }
 
+    @Test
+    fun idleStepSyncPreservesCancelledSummaryWhenUserTurnHasNoReply() = runTest {
+        withContext(Dispatchers.Default) {
+            val coordinator = coordinatorFor(DemoMac())
+            coordinator.conversationSyncStore.upsertSummary(
+                CascadeSummary(
+                    cascadeId = CONVERSATION,
+                    title = "Cancelled turn",
+                    status = CortexStepStatus.CANCELLED,
+                    workspaceUri = "file:///Users/dev/demo",
+                    stepCount = 2,
+                    originInstanceUuid = DEMO_MAC,
+                    originHostName = "demo-mac",
+                ),
+            )
+            val steps = listOf(
+                CascadeStep(
+                    cascadeId = CONVERSATION,
+                    stepIndex = 0,
+                    type = CortexStepType.USER_INPUT,
+                    status = CortexStepStatus.DONE,
+                    userInput = "Review this change?",
+                ),
+                CascadeStep(
+                    cascadeId = CONVERSATION,
+                    stepIndex = 1,
+                    type = CortexStepType.EPHEMERAL_MESSAGE,
+                    status = CortexStepStatus.DONE,
+                    rawTypeName = "CORTEX_STEP_TYPE_SYSTEM_MESSAGE",
+                ),
+            )
+            coordinator.conversationSyncStore.reconcileLiveRunStatus(
+                cascadeId = CONVERSATION,
+                steps = steps,
+                totalLengthHint = 2,
+                runStatus = "CASCADE_RUN_STATUS_IDLE",
+            )
+            assertEquals(
+                CortexStepStatus.CANCELLED,
+                coordinator.conversationSyncStore.state.value.summaries.first { it.cascadeId == CONVERSATION }.status,
+            )
+
+            // Once a real assistant reply finishes, IDLE transitions cleanly to DONE.
+            val answered = steps + CascadeStep(
+                cascadeId = CONVERSATION,
+                stepIndex = 2,
+                type = CortexStepType.PLANNER_RESPONSE,
+                status = CortexStepStatus.DONE,
+                plannerResponse = dev.antigravity.shared.model.PlannerResponsePayload(response = "Looks good to merge."),
+            )
+            coordinator.conversationSyncStore.reconcileLiveRunStatus(
+                cascadeId = CONVERSATION,
+                steps = answered,
+                totalLengthHint = 3,
+                runStatus = "CASCADE_RUN_STATUS_IDLE",
+            )
+            assertEquals(
+                CortexStepStatus.DONE,
+                coordinator.conversationSyncStore.state.value.summaries.first { it.cascadeId == CONVERSATION }.status,
+            )
+        }
+    }
+
     private fun AntigravityCoreCoordinator.showARunningTurn() {
         conversationSyncStore.upsertSummary(
             CascadeSummary(

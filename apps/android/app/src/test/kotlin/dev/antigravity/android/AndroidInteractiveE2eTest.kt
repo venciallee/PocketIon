@@ -12590,6 +12590,29 @@ class AndroidInteractiveE2eTest {
             }
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Stopped after 2m", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("row-stopped-turn", useUnmergedTree = true).assertDoesNotExist()
+
+            // 5b. Stopped turn cancelled before any work group renders a standalone "Stopped" line
+            val stoppedBeforeWorkSteps = listOf(
+                runningSteps.first(),
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 1,
+                    type = CortexStepType.EPHEMERAL_MESSAGE,
+                    status = CortexStepStatus.DONE,
+                    rawTypeName = "CORTEX_STEP_TYPE_SYSTEM_MESSAGE",
+                ),
+            )
+            composeRule.runOnIdle {
+                coordinator.chatStore.applyAuthoritativeRollback(
+                    cascadeId = cid,
+                    truncatedSteps = stoppedBeforeWorkSteps,
+                    newTotalLength = stoppedBeforeWorkSteps.size,
+                )
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("row-stopped-turn", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Stopped", useUnmergedTree = true).assertIsDisplayed()
 
             // 6. Failed turn renders "Failed after …" AND preserves the error card + Retry
             val failedSteps = listOf(

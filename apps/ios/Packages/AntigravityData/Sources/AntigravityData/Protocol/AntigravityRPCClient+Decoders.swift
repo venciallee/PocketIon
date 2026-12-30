@@ -1670,7 +1670,15 @@ extension AntigravityRPCClient {
             || (trajMeta?["isCloud"]?.boolValue == true)
 
         let statusValue = obj["status"] ?? obj["runStatus"] ?? obj["cascadeRunStatus"]
+        let terminationReason = (
+            obj["latestExecutorTerminationReason"]?.stringValue
+                ?? obj["latest_executor_termination_reason"]?.stringValue
+                ?? ""
+        ).trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let isUserCanceledTermination = terminationReason.contains("USER_CANCELED")
+            || terminationReason.contains("USER_CANCELLED")
         let hasRawStatusField: Bool = {
+            if isUserCanceledTermination { return true }
             guard let statusValue else { return false }
             if case .null = statusValue { return false }
             return true
@@ -1957,6 +1965,13 @@ extension AntigravityRPCClient {
         let isBackgroundWorking = (status == .done || status == .unspecified)
             && !hasRunningSubagents
             && (notFullyIdle || backgroundTaskCount > 0)
+        if isUserCanceledTermination
+            && (status == .unspecified || status == .done)
+            && !hasExplicitWaitingFlag
+            && !hasRunningSubagents
+            && !isBackgroundWorking {
+            status = .cancelled
+        }
 
         let isUnread: Bool
         if let explicitUnread {

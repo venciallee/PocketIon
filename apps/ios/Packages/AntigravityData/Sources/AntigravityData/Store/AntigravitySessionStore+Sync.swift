@@ -3152,6 +3152,9 @@ extension AntigravitySessionStore {
                 if withinOptimisticSendWindow && !hasCompletedAssistantReply {
                     return (.inProgress, true)
                 }
+                if currentStatus == .cancelled && !hasCompletedAssistantReply {
+                    return (.cancelled, false)
+                }
                 return (explicitServerRunStatus, false)
             }
         }
@@ -3636,7 +3639,7 @@ extension AntigravitySessionStore {
         guard !summary.needsTitleHydration else { return false }
         // The bubble of a message that was not sent is no step of the host, and nobody is going to answer it.
         let hostSteps = cachedSteps.filter { !$0.isOptimisticLocal }
-        guard !CascadeStep.hasUnansweredLatestUserTurn(in: hostSteps) else { return false }
+        guard summary.status == .cancelled || !CascadeStep.hasUnansweredLatestUserTurn(in: hostSteps) else { return false }
         let knownCount = summary.stepCount
         let cachedExtent = CascadeStep.coveredStepExtent(in: hostSteps)
         let marker = syncedStepsMarkerByCascadeId[cascadeId]
@@ -3772,6 +3775,7 @@ extension AntigravitySessionStore {
             && lastFailedSendByCascadeId[cascadeId] == nil
         let isLocallyEmptyOrUnanswered = existingStepsAtEntry.isEmpty
             || (CascadeStep.hasUnansweredLatestUserTurn(in: existingStepsAtEntry)
+                && entrySummary?.status != .cancelled
                 && !isActiveRunAtEntry
                 && !hasOptimisticSendAtEntry)
         let knownCountForSync = entrySummary?.stepCount ?? 0
@@ -3988,8 +3992,10 @@ extension AntigravitySessionStore {
                         }
                         self.applyHydratedMetadataIfNeeded(cascadeId: cascadeId, steps: cached, persist: false)
                         if matchesActive {
+                            let isCancelledSummary = self.summaries.first(where: { $0.cascadeId == cascadeId })?.status == .cancelled
                             let stillConnectingForUnanswered = isActivelyConnectingNow
                                 && !isBrandNewEmptySession
+                                && !isCancelledSummary
                                 && CascadeStep.hasUnansweredLatestUserTurn(in: cached)
                             self.isLoadingSteps = stillConnectingForUnanswered
                             let stillConnecting = !self.isLiveBackendConnected

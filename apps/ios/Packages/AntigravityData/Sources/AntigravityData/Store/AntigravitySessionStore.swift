@@ -4270,8 +4270,13 @@ public final class AntigravitySessionStore {
                 summaryDidMutate = true
             }
 
+            let existingStatus = self.summaries[sumIdx].status
+            let effectiveCurrentStatus: CortexStepStatus =
+                (existingStatus == .cancelled && (parsedRunStatus == .done || parsedRunStatus == .unspecified))
+                ? .cancelled
+                : (parsedRunStatus ?? existingStatus)
             let reconciled = Self.reconcileSummaryStreamingStatus(
-                currentStatus: parsedRunStatus ?? self.summaries[sumIdx].status,
+                currentStatus: effectiveCurrentStatus,
                 remoteSteps: currentSteps,
                 withinOptimisticSendWindow: withinOptimistic,
                 explicitServerRunStatus: parsedRunStatus,
